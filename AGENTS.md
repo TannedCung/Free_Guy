@@ -70,6 +70,8 @@ Frontend uses **npm** (`package-lock.json` is present). Use `npm ci` to install.
 - `skills/cloud_agents_starter_skill.md`
   - Use this first when you need to run, test, or manually verify anything in this repo.
   - It includes practical setup, login, app startup, API smoke checks, and area-specific test workflows.
+- `skills/build_3d_map/SKILL.md`
+  - Use this when building, visually inspecting, or polishing stylized 3D Studio Ghibli & Nintendo-style maps in Three.js (`WebGPU`/`WebGL`) from Copernicus DEM, Sentinel-2, OpenStreetMap, and ESA WorldCover data, including Phase 6 multi-specialist 3D spatial soundscapes & non-spatial regional musical scores.
 
 ## Default workflow for cloud agents
 
