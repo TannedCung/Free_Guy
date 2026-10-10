@@ -1,0 +1,2808 @@
+import { useEffect, useRef, useState, useCallback, useMemo } from 'react'
+import * as THREE from 'three'
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
+import type { Agent } from '../api/simulations'
+import type { DiurnalPresetId, NaHangWeatherId } from './contracts'
+import type { LandmarkAnchor, NaHangWorldModel } from './core/worldTypes'
+import { getNaHangWorldModel } from './core/worldModel'
+import {
+  createGhibliShaderUniforms,
+  enforceGhibliGouacheMaterial,
+  type NaHangTerrainAccess,
+} from './GhibliMaterials'
+import { createNaHangTerrainSystem } from './TerrainShader'
+import { createNaHangWaterAndHydraulics } from './WaterAndHydraulics'
+import { createNaHangForestsAndMeadows } from './ForestsAndMeadows'
+import {
+  createNaHangSkyAndLighting,
+  type SkyAndLightingSystem,
+} from './SkyAndLighting'
+import {
+  assembleNaHangWorld,
+  type CraftArtisanInstance,
+  type WorldAssemblySystem,
+} from './WorldAssembly'
+import {
+  createNaHangKineticCorridors,
+  type KineticCorridorsSystem,
+} from './KineticCorridors'
+import {
+  NA_HANG_PERSONAS,
+  createNaHangAgentAvatars,
+  type AgentAvatarInstance,
+  type NaHangAgentAvatarsHandle,
+} from './AgentAvatar3D'
+import {
+  buildNaHangDropPlaces,
+  createNaHangPlayerController,
+  tileToWorldXZ,
+  worldXZToTile,
+  type DropPlaceOption,
+  type NaHangPlayerControllerHandle,
+  type PlayerCharacterSpec,
+  type PlayerTelemetrySnapshot,
+} from './PlayerController'
+import {
+  DropCharacterOverlay,
+  type DropWizardStep,
+  type NewSimCharacterForm,
+} from './DropCharacterOverlay'
+import {
+  createNaHangSpatialAudioEngine,
+  type NaHangSpatialAudioEngine,
+} from './audio/NaHangSpatialAudioEngine'
+import type {
+  NaHangAudioDiagnostics,
+  NaHangAudioMixerState,
+  NaHangMusicMode,
+} from './audio/audioContracts'
+
+declare global {
+  interface Window {
+    __naHangSetPreset?: (presetId: string) => void
+    __naHangFlyImmediate?: (presetId: string) => void
+    __naHangFocusArtisan?: (idOrIndex: string | number, immediate?: boolean) => boolean
+    __naHangSetMusicMode?: (mode: NaHangMusicMode) => void
+    __naHangAudioDiagnostics?: () => NaHangAudioDiagnostics
+    __naHangUnlockAudio?: () => Promise<boolean>
+  }
+}
+
+export type NaHangPresetId =
+  | 'overview'
+  | 'dam_spillway'
+  | 'powerhouse_grid'
+  | 'riverside_bridge_cafe'
+  | 'floating_village_cove'
+  | 'tay_foothill_terraces'
+
+export interface World3DCanvasProps {
+  className?: string
+  agents?: Agent[]
+  dropMode?: boolean
+  onMapClick?: (tileX: number, tileY: number) => void
+  /** Pre-selected character ID (e.g. `/map3d?characterId=3`) */
+  initialCharacterId?: number | null
+  /** Open the Drop Character wizard immediately on mount */
+  initialOpenDropWizard?: boolean
+  /** Optional simulation context when rendered inside `/simulate/:id` */
+  simId?: string
+  isSimAdmin?: boolean
+  isAuthenticated?: boolean
+  defaultExplorerName?: string
+  /** Incrementing nonce to open the Drop Character wizard from a parent toolbar */
+  openDropWizardNonce?: number
+  /** Incrementing nonce + agent to take control of a simulation agent from a parent sidebar */
+  externalControlRequest?: { nonce: number; agent: Agent } | null
+  /** Persist a dropped character into the simulation backend when inside `/simulate/:id` */
+  onDropCharacterToSimulation?: (params: {
+    spec: PlayerCharacterSpec
+    tilePos: { x: number; y: number }
+    worldPos: { x: number; z: number }
+    newSimCharForm?: NewSimCharacterForm
+  }) => Promise<{ agentId?: string; characterId?: number | null } | void>
+  /** Throttled callback as the controlled player moves across Reverie tiles */
+  onPlayerTileChange?: (agentId: string, tilePos: { x: number; y: number }) => void
+}
+
+interface CameraPresetSpec {
+  id: NaHangPresetId
+  keyLabel: string
+  shortLabel: string
+  position: THREE.Vector3
+  target: THREE.Vector3
+}
+
+interface SelectedVillagerInfo {
+  id: string
+  name: string
+  role: string
+  activity: string
+  pronunciatio: string
+  traitsSummary: string
+}
+
+interface SelectedFaunaInfo {
+  id: string
+  vietnameseName: string
+  speciesSubtitle: string
+  pronunciatio: string
+  motionSummary: string
+  acousticSummary: string
+  root: THREE.Object3D
+  eyeOffsetY: number
+  camDistM: number
+}
+
+type ActiveFollowTarget =
+  | { kind: 'villager'; id: string }
+  | { kind: 'artisan'; id: string }
+  | { kind: 'fauna'; id: string }
+
+interface DevTelemetrySnapshot {
+  fps: number
+  drawCalls: number
+  triangles: number
+  camPos: [number, number, number]
+  kineticConcentrationPct: number
+  activeSpatialVoices: number
+  audioAssetsSummary: string
+  dominantHydraulicZone: string
+  musicSummary: string
+}
+
+const DIURNAL_OPTIONS: ReadonlyArray<{ id: DiurnalPresetId; label: string }> = [
+  { id: 'dawn', label: 'Dawn' },
+  { id: 'day', label: 'Day' },
+  { id: 'golden_sunset', label: 'Sunset' },
+  { id: 'night', label: 'Night' },
+]
+
+const WEATHER_OPTIONS: ReadonlyArray<{ id: NaHangWeatherId; label: string }> = [
+  { id: 'clear', label: 'Clear' },
+  { id: 'sunny_breeze', label: 'Breeze' },
+  { id: 'morning_valley_mist', label: 'Mist' },
+  { id: 'sun_shower_rainbow', label: 'Rainbow' },
+  { id: 'tropical_rain', label: 'Rain' },
+  { id: 'monsoon_storm', label: 'Storm' },
+]
+
+function cubicEaseInOut(t: number): number {
+  return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2
+}
+
+/**
+ * Builds the 6 canonical camera presets directly from `NaHangWorldModel` landmark & hydraulic anchors.
+ */
+function buildCameraPresets(world: NaHangWorldModel): Record<NaHangPresetId, CameraPresetSpec> {
+  const weir = world.spillwayProfile.weirCenter
+  const pool = world.spillwayProfile.plungePoolCenter
+  const ph = world.landmarks.powerhouse
+  const cafe = world.landmarks.la_ca_quan_cafe
+  const bridge = world.landmarks.gam_river_bridge
+  const pier = world.landmarks.hao_nam_pier
+  const lc = world.landmarks.lang_chai_floating_village
+  const bc = world.landmarks.be_ca_fish_cages
+  const hs2 = world.landmarks.tay_homestead_west_2
+
+  const safeCamPos = (x: number, minLiftY: number, absY: number, z: number): THREE.Vector3 => {
+    const cx = THREE.MathUtils.clamp(x, -world.HALF_WORLD_W + 24, world.HALF_WORLD_W - 24)
+    const cz = THREE.MathUtils.clamp(z, -world.HALF_WORLD_D + 24, world.HALF_WORLD_D - 24)
+    const groundY = Math.max(world.getWalkableHeight(cx, cz), world.getWaterSurfaceY(cx, cz) ?? -Infinity)
+    return new THREE.Vector3(cx, Math.max(absY, groundY + minLiftY), cz)
+  }
+
+  return {
+    overview: {
+      id: 'overview',
+      keyLabel: '1',
+      shortLabel: 'Overview',
+      position: safeCamPos(-295, 58, 202, 342),
+      target: new THREE.Vector3(44, 68, -32),
+    },
+    dam_spillway: {
+      id: 'dam_spillway',
+      keyLabel: '2',
+      shortLabel: 'Spillway',
+      position: safeCamPos(pool[0] - 86, 36, world.TAILRACE_WATER_Y + 66, pool[1] + 92),
+      target: new THREE.Vector3(weir[0] + 22, world.TAILRACE_WATER_Y + 26, weir[1] + 36),
+    },
+    powerhouse_grid: {
+      id: 'powerhouse_grid',
+      keyLabel: '3',
+      shortLabel: 'Powerhouse & 220kV',
+      position: safeCamPos(ph.x - 164, 28, world.TAILRACE_WATER_Y + 58, ph.z + 176),
+      target: new THREE.Vector3(ph.x + 14, world.TAILRACE_WATER_Y + 18, ph.z + 46),
+    },
+    riverside_bridge_cafe: {
+      id: 'riverside_bridge_cafe',
+      keyLabel: '4',
+      shortLabel: 'Bridge & Café',
+      position: safeCamPos(cafe.x + 54, 22, world.TAILRACE_WATER_Y + 34, cafe.z - 66),
+      target: new THREE.Vector3((bridge.x + cafe.x) * 0.5, world.TAILRACE_WATER_Y + 8, (bridge.z + cafe.z) * 0.5),
+    },
+    floating_village_cove: {
+      id: 'floating_village_cove',
+      keyLabel: '5',
+      shortLabel: 'Floating Cove',
+      position: safeCamPos(lc.x + 88, 18, world.RESERVOIR_WATER_Y + 21, lc.z - 32),
+      target: new THREE.Vector3(0.5 * (lc.x + bc.x) - 2 + pier.x * 0.0, world.RESERVOIR_WATER_Y + 2.5, 0.5 * (lc.z + bc.z)),
+    },
+    tay_foothill_terraces: {
+      id: 'tay_foothill_terraces',
+      keyLabel: '6',
+      shortLabel: 'Tày Craft Village',
+      position: safeCamPos(-552, 20, hs2.y + 22, 304),
+      target: new THREE.Vector3(-598, hs2.y + 3.5, 254),
+    },
+  }
+}
+
+/**
+ * Prevents the interactive camera from dipping below terrain, bridge decks, or water surfaces.
+ */
+function clampCameraAboveTerrain(world: NaHangWorldModel, pos: THREE.Vector3, minClearanceM = 3.8): void {
+  pos.x = THREE.MathUtils.clamp(pos.x, -world.HALF_WORLD_W + 14, world.HALF_WORLD_W + 14)
+  pos.z = THREE.MathUtils.clamp(pos.z, -world.HALF_WORLD_D + 14, world.HALF_WORLD_D + 14)
+  const terrainY = world.getWalkableHeight(pos.x, pos.z)
+  const waterY = world.getWaterSurfaceY(pos.x, pos.z) ?? -Infinity
+  const floorY = Math.max(terrainY, waterY) + minClearanceM
+  if (pos.y < floorY) {
+    pos.y = floorY
+  }
+}
+
+/**
+ * Ray-marches the heightfield along a world camera ray (`O(1)` zero-mesh-raycast cost)
+ * to convert `dropMode` clicks into logical Reverie tile coordinates `[0..139, 0..99]`.
+ */
+function raymarchHeightfieldClick(
+  world: NaHangWorldModel,
+  rayOrigin: THREE.Vector3,
+  rayDir: THREE.Vector3,
+  outHit: THREE.Vector3,
+): boolean {
+  const maxDist = 2400
+  let prevT = 1.5
+  let prevDiff =
+    rayOrigin.y +
+    rayDir.y * prevT -
+    Math.max(
+      world.getWalkableHeight(rayOrigin.x + rayDir.x * prevT, rayOrigin.z + rayDir.z * prevT),
+      world.getWaterSurfaceY(rayOrigin.x + rayDir.x * prevT, rayOrigin.z + rayDir.z * prevT) ?? -Infinity,
+    )
+  for (let t = 4.5; t <= maxDist; t += 3.5) {
+    const px = rayOrigin.x + rayDir.x * t
+    const py = rayOrigin.y + rayDir.y * t
+    const pz = rayOrigin.z + rayDir.z * t
+    if (Math.abs(px) > world.HALF_WORLD_W && Math.abs(pz) > world.HALF_WORLD_D && t > 400) continue
+    const h = Math.max(world.getWalkableHeight(px, pz), world.getWaterSurfaceY(px, pz) ?? -Infinity)
+    const diff = py - h
+    if (diff <= 0 && prevDiff >= 0) {
+      const frac = prevDiff / Math.max(1e-4, prevDiff - diff)
+      const hitT = prevT + (t - prevT) * frac
+      outHit.set(rayOrigin.x + rayDir.x * hitT, rayOrigin.y + rayDir.y * hitT, rayOrigin.z + rayDir.z * hitT)
+      return true
+    }
+    prevT = t
+    prevDiff = diff
+  }
+  return false
+}
+
+function formatVillagerInfo(av: AgentAvatarInstance): SelectedVillagerInfo {
+  const ap = av.persona.appearance
+  return {
+    id: av.id,
+    name: av.persona.name,
+    role: av.persona.roleTitle,
+    activity: av.currentActivity,
+    pronunciatio: av.pronunciatio,
+    traitsSummary: `${ap.stature} • ${ap.bodyBuild} • ${ap.headgear.replace(/_/g, ' ')} • ${ap.heldProp.replace(/_/g, ' ')}`,
+  }
+}
+
+function inferPersonaStyleIndex(text: string, fallback = 6): number {
+  const hay = text.toLowerCase()
+  if (hay.includes('dam') || hay.includes('evn') || hay.includes('inspect')) return 0
+  if (hay.includes('weav') || hay.includes('chàm') || hay.includes('artisan')) return 1
+  if (hay.includes('220') || hay.includes('grid') || hay.includes('power') || hay.includes('tech')) return 2
+  if (hay.includes('cafe') || hay.includes('coffee') || hay.includes('barista') || hay.includes('tea')) return 3
+  if (hay.includes('fish') || hay.includes('angler')) return 4
+  if (hay.includes('boat') || hay.includes('skipper') || hay.includes('captain')) return 5
+  if (hay.includes('pinwheel') || hay.includes('school') || hay.includes('runner')) return 7
+  return fallback
+}
+
+interface RuntimeController {
+  flyToPreset: (presetId: NaHangPresetId, immediate?: boolean) => void
+  flyToPoint: (x: number, y: number, z: number) => void
+  flyToCameraTarget: (
+    camX: number,
+    camY: number,
+    camZ: number,
+    targetX: number,
+    targetY: number,
+    targetZ: number,
+    durationSec?: number,
+  ) => void
+  flyToPlayer3rdPerson: (x: number, y: number, z: number, yawRad?: number) => void
+  focusCraftArtisan: (artisanId: string, immediate?: boolean) => CraftArtisanInstance | null
+  focusVillagerPortrait: (villagerId: string) => AgentAvatarInstance | null
+  focusFaunaPortrait: (faunaId: string) => SelectedFaunaInfo | null
+  getFaunaList: () => ReadonlyArray<SelectedFaunaInfo>
+  resetPlayerFollowAnchor: () => void
+  setDiurnal: (preset: DiurnalPresetId) => void
+  setWeatherState: (weather: NaHangWeatherId) => void
+  setFollowTarget: (target: ActiveFollowTarget | null) => void
+  setSelectedAvatarId: (id: string | null) => void
+  setDevDebug: (enabled: boolean) => void
+  skySys: SkyAndLightingSystem
+  assemblySys: WorldAssemblySystem
+  kineticSys: KineticCorridorsSystem
+  avatarSys: NaHangAgentAvatarsHandle
+  playerSys: NaHangPlayerControllerHandle
+  audioSys: NaHangSpatialAudioEngine
+}
+// Pre-allocated scratch vectors for zero-GC camera flight, WASD & Follow-Cam
+const _camForward = new THREE.Vector3()
+const _camRight = new THREE.Vector3()
+const _upAxis = new THREE.Vector3(0, 1, 0)
+const _followPos = new THREE.Vector3()
+const _followLook = new THREE.Vector3()
+const _desiredFollowCam = new THREE.Vector3()
+const _npcFollowAnchor = new THREE.Vector3()
+const _faunaWorldPos = new THREE.Vector3()
+const _faunaPickProj = new THREE.Vector3()
+const _playerPos = new THREE.Vector3()
+const _playerFollowAnchor = new THREE.Vector3()
+const _desiredPlayerAnchor = new THREE.Vector3()
+const _rayOrigin = new THREE.Vector3()
+const _rayDir = new THREE.Vector3()
+const _dropHit = new THREE.Vector3()
+
+const PRESET_LIST: ReadonlyArray<{ id: NaHangPresetId; key: string; label: string }> = [
+  { id: 'overview', key: '1', label: 'Overview' },
+  { id: 'dam_spillway', key: '2', label: 'Spillway' },
+  { id: 'powerhouse_grid', key: '3', label: 'Powerhouse' },
+  { id: 'riverside_bridge_cafe', key: '4', label: 'Bridge & Café' },
+  { id: 'floating_village_cove', key: '5', label: 'Floating Cove' },
+  { id: 'tay_foothill_terraces', key: '6', label: 'Tày Terraces' },
+]
+
+export function World3DCanvas({
+  className = '',
+  agents,
+  dropMode = false,
+  onMapClick,
+  initialCharacterId = null,
+  initialOpenDropWizard = false,
+  simId,
+  isSimAdmin = false,
+  isAuthenticated = false,
+  defaultExplorerName = 'Valley Explorer',
+  openDropWizardNonce,
+  externalControlRequest = null,
+  onDropCharacterToSimulation,
+  onPlayerTileChange,
+}: World3DCanvasProps) {
+  const hostRef = useRef<HTMLDivElement | null>(null)
+  const compassDialRef = useRef<SVGGElement | null>(null)
+  const ctrlRef = useRef<RuntimeController | null>(null)
+
+  const dropModeRef = useRef(dropMode)
+  const onMapClickRef = useRef(onMapClick)
+  const agentsRef = useRef(agents)
+
+  const [isCaptureMode] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false
+    return new URLSearchParams(window.location.search).get('capture') === '1'
+  })
+
+  const worldModel = useMemo(() => getNaHangWorldModel(), [])
+  const dropPlaces = useMemo(() => buildNaHangDropPlaces(worldModel), [worldModel])
+
+  const [activePreset, setActivePreset] = useState<NaHangPresetId>('overview')
+  const [diurnal, setDiurnal] = useState<DiurnalPresetId>('day')
+  const [weather, setWeather] = useState<NaHangWeatherId>('sunny_breeze')
+  const [atmosphereOpen, setAtmosphereOpen] = useState<boolean>(false)
+  const [audioMixerOpen, setAudioMixerOpen] = useState<boolean>(false)
+  const [audioMixer, setAudioMixer] = useState<NaHangAudioMixerState>(() => ({
+    unlocked: false,
+    muted: isCaptureMode,
+    masterVolume: 0.85,
+    spatialVolume: 0.92,
+    musicVolume: 0.68,
+    musicMode: 'auto_diurnal',
+  }))
+  const [selectedArtisan, setSelectedArtisan] = useState<CraftArtisanInstance | null>(null)
+  const [selectedVillager, setSelectedVillager] = useState<SelectedVillagerInfo | null>(null)
+  const [selectedFauna, setSelectedFauna] = useState<SelectedFaunaInfo | null>(null)
+  const [selectedLandmark, setSelectedLandmark] = useState<LandmarkAnchor | null>(null)
+  const [followTarget, setFollowTargetState] = useState<ActiveFollowTarget | null>(null)
+  const [devOpen, setDevOpen] = useState<boolean>(false)
+  const [telemetry, setTelemetry] = useState<DevTelemetrySnapshot>({
+    fps: 60,
+    drawCalls: 0,
+    triangles: 0,
+    camPos: [0, 0, 0],
+    kineticConcentrationPct: 96.8,
+    activeSpatialVoices: 0,
+    audioAssetsSummary: '0 .ogg',
+    dominantHydraulicZone: 'song_gam_river',
+    musicSummary: 'day',
+  })
+
+  // Drop Character -> Pick Place -> Real-Time Player Control state
+  const [wizardStep, setWizardStep] = useState<DropWizardStep>(() => {
+    if (isCaptureMode) return 'closed'
+    if (initialCharacterId) return 'place'
+    if (initialOpenDropWizard) return 'character'
+    return 'closed'
+  })
+  const [pendingSpec, setPendingSpec] = useState<PlayerCharacterSpec>(() => ({
+    characterId: initialCharacterId ?? null,
+    agentId: null,
+    name: defaultExplorerName || 'Valley Explorer',
+    pronunciatio: '🧭',
+    styleIndex: 6,
+    currently: 'Exploring Na Hang Valley',
+  }))
+  const [previewPlaceId, setPreviewPlaceId] = useState<string | null>(null)
+  const [activePlayer, setActivePlayer] = useState<PlayerCharacterSpec | null>(null)
+  const [isControllingPlayer, setIsControllingPlayer] = useState<boolean>(false)
+  const [playerTelemetry, setPlayerTelemetry] = useState<PlayerTelemetrySnapshot | null>(null)
+  const [dropSubmitting, setDropSubmitting] = useState<boolean>(false)
+  const [dropError, setDropError] = useState<string | null>(null)
+
+  const wizardStepRef = useRef<DropWizardStep>(wizardStep)
+  const isControllingPlayerRef = useRef<boolean>(isControllingPlayer)
+  const pendingSpecRef = useRef<PlayerCharacterSpec>(pendingSpec)
+  const onPlayerTileChangeRef = useRef(onPlayerTileChange)
+  const confirmMapClickDropRef = useRef<(worldX: number, worldZ: number) => void>(() => {})
+
+  useEffect(() => {
+    dropModeRef.current = dropMode
+    onMapClickRef.current = onMapClick
+  }, [dropMode, onMapClick])
+
+  useEffect(() => {
+    wizardStepRef.current = wizardStep
+    if (wizardStep !== 'place') {
+      ctrlRef.current?.playerSys.setDropPreviewPoint(null)
+    } else if (ctrlRef.current && dropPlaces.length > 0) {
+      const targetPlace =
+        dropPlaces.find((p) => p.id === previewPlaceId) ?? dropPlaces[0]
+      ctrlRef.current.playerSys.setDropPreviewPoint({ x: targetPlace.x, z: targetPlace.z })
+    }
+  }, [wizardStep, previewPlaceId, dropPlaces])
+
+  useEffect(() => {
+    isControllingPlayerRef.current = isControllingPlayer
+    if (isControllingPlayer) {
+      ctrlRef.current?.resetPlayerFollowAnchor()
+    }
+  }, [isControllingPlayer])
+
+  useEffect(() => {
+    pendingSpecRef.current = pendingSpec
+  }, [pendingSpec])
+
+  useEffect(() => {
+    onPlayerTileChangeRef.current = onPlayerTileChange
+  }, [onPlayerTileChange])
+
+  useEffect(() => {
+    agentsRef.current = agents
+    if (agents && ctrlRef.current) {
+      ctrlRef.current.avatarSys.syncExternalAgents(agents)
+    }
+  }, [agents])
+
+  useEffect(() => {
+    const host = hostRef.current
+    if (!host) return
+
+    const initW = host.clientWidth || 1360
+    const initH = host.clientHeight || 768
+
+    const renderer = new THREE.WebGLRenderer({
+      antialias: true,
+      powerPreference: 'high-performance',
+      preserveDrawingBuffer: isCaptureMode,
+    })
+    renderer.setSize(initW, initH)
+    renderer.setPixelRatio(isCaptureMode ? 1 : Math.min(window.devicePixelRatio || 1, 2))
+    renderer.shadowMap.enabled = true
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap
+    renderer.toneMapping = THREE.ACESFilmicToneMapping
+    renderer.toneMappingExposure = 1.06
+    renderer.outputColorSpace = THREE.SRGBColorSpace
+    renderer.domElement.style.display = 'block'
+    renderer.domElement.style.width = '100%'
+    renderer.domElement.style.height = '100%'
+    host.innerHTML = ''
+    host.appendChild(renderer.domElement)
+
+    const world = getNaHangWorldModel()
+    const presets = buildCameraPresets(world)
+    const sharedUniforms = createGhibliShaderUniforms(world.TAILRACE_WATER_Y)
+
+    const scene = new THREE.Scene()
+    const camera = new THREE.PerspectiveCamera(46, initW / initH, 1.0, 5400)
+    camera.position.copy(presets.overview.position)
+
+    const controls = new OrbitControls(camera, renderer.domElement)
+    controls.enableDamping = true
+    controls.dampingFactor = 0.085
+    controls.maxPolarAngle = Math.PI * 0.488
+    controls.minDistance = 2.8
+    controls.maxDistance = 1350
+    controls.target.copy(presets.overview.target)
+    controls.update()
+
+    // Precompute spillway chute & SE CFRD rockfill prism axes so DEM never pokes through 3D hero faces
+    const weirPt = world.spillwayProfile.weirCenter
+    const chuteEndPt = world.spillwayProfile.chuteEnd
+    const dxCh = chuteEndPt[0] - weirPt[0]
+    const dzCh = chuteEndPt[1] - weirPt[1]
+    const lenCh = Math.hypot(dxCh, dzCh) || 1
+    const uxCh = dxCh / lenCh
+    const uzCh = dzCh / lenCh
+
+    const kneePt = world.damCrestPolyline[7]
+    const seEndPt = world.damCrestPolyline[world.damCrestPolyline.length - 1]
+    const dxSe = seEndPt[0] - kneePt[0]
+    const dzSe = seEndPt[1] - kneePt[1]
+    const lenSe = Math.hypot(dxSe, dzSe) || 1
+    const uxSe = dxSe / lenSe
+    const uzSe = dzSe / lenSe
+
+    const wingStartPt = world.damCrestPolyline[5]
+    const wingMidPt = world.damCrestPolyline[6]
+    const dxWingA = wingMidPt[0] - wingStartPt[0]
+    const dzWingA = wingMidPt[1] - wingStartPt[1]
+    const lenWingA = Math.hypot(dxWingA, dzWingA) || 1
+    const uxWingA = dxWingA / lenWingA
+    const uzWingA = dzWingA / lenWingA
+
+    const dxWingB = kneePt[0] - wingMidPt[0]
+    const dzWingB = kneePt[1] - wingMidPt[1]
+    const lenWingB = Math.hypot(dxWingB, dzWingB) || 1
+    const uxWingB = dxWingB / lenWingB
+    const uzWingB = dzWingB / lenWingB
+
+    const phAnchor = world.landmarks.powerhouse
+    const nwUx = -uzCh
+    const nwUz = uxCh
+    const phCx = phAnchor.x + uxCh * 8.5 + nwUx * 3.0
+    const phCz = phAnchor.z + uzCh * 8.5 + nwUz * 3.0
+
+    // Precomputed terrestrial compound terrace pads (preserves exact `world.getTerrainHeight(x, z)` at centers!)
+    const terracePadIds = [
+      { lm: world.landmarks.la_ca_quan_cafe, rInner: 8.5, rOuter: 19.0, maxCut: 1.8 },
+      { lm: world.landmarks.na_hang_camping, rInner: 10.5, rOuter: 22.0, maxCut: 1.2 },
+      { lm: world.landmarks.substation_220kv, rInner: 34.0, rOuter: 54.0, maxCut: 2.2 },
+      { lm: world.landmarks.tay_homestead_west_1, rInner: 7.5, rOuter: 15.5, maxCut: 1.3 },
+      { lm: world.landmarks.tay_homestead_west_2, rInner: 7.5, rOuter: 15.5, maxCut: 1.3 },
+      { lm: world.landmarks.tay_homestead_west_3, rInner: 7.5, rOuter: 15.5, maxCut: 1.3 },
+      { lm: world.landmarks.tay_homestead_west_4, rInner: 7.5, rOuter: 15.5, maxCut: 1.3 },
+      { lm: world.landmarks.tay_homestead_south_1, rInner: 7.5, rOuter: 15.5, maxCut: 1.3 },
+      { lm: world.landmarks.tay_homestead_south_2, rInner: 7.5, rOuter: 15.5, maxCut: 1.3 },
+      { lm: world.landmarks.tay_homestead_south_3, rInner: 7.5, rOuter: 15.5, maxCut: 1.3 },
+    ]
+    const terracePads = [
+      ...terracePadIds.map((p) => ({
+        x: p.lm.x,
+        z: p.lm.z,
+        centerY: world.getTerrainHeight(p.lm.x, p.lm.z),
+        rInner: p.rInner,
+        rOuter: p.rOuter,
+        maxCut: p.maxCut,
+      })),
+      { x: -584, z: 254, centerY: world.getTerrainHeight(-584, 254), rInner: 8.5, rOuter: 17.0, maxCut: 1.4 },
+      { x: -598, z: 274, centerY: world.getTerrainHeight(-598, 274), rInner: 5.5, rOuter: 12.0, maxCut: 1.1 },
+      { x: -622, z: 246, centerY: world.getTerrainHeight(-622, 246), rInner: 5.5, rOuter: 12.0, maxCut: 1.1 },
+      { x: -576, z: 236, centerY: world.getTerrainHeight(-576, 236), rInner: 8.0, rOuter: 16.5, maxCut: 1.6 },
+    ]
+
+    const sampleCarvedTerrainHeight = (x: number, z: number): number => {
+      let h = world.getTerrainHeight(x, z)
+
+      // 1. Recess DEM strictly INSIDE the NW concrete ski-jump spillway chute (`latCh <= 39.8m`),
+      //    AND smoothly grade BOTH outer chute flanks (`latCh = 39.2..62.0m`) to hug the outer concrete
+      //    training walls with zero trench drop!
+      const rxCh = x - weirPt[0]
+      const rzCh = z - weirPt[1]
+      const sCh = rxCh * uxCh + rzCh * uzCh
+      const latCh = Math.abs(-rxCh * uzCh + rzCh * uxCh)
+      const maxChuteReach = Math.max(lenCh + 14.0, 138.0)
+      if (sCh > -6.0 && sCh < maxChuteReach && latCh < 62.0) {
+        let chuteFloorTarget = 80.0
+        if (sCh <= 8.0) {
+          chuteFloorTarget = 80.0
+        } else if (sCh <= 56.0) {
+          chuteFloorTarget = THREE.MathUtils.lerp(80.0, 48.0, (sCh - 8.0) / 48.0)
+        } else if (sCh <= 100.0) {
+          chuteFloorTarget = 46.2
+        } else {
+          chuteFloorTarget = THREE.MathUtils.lerp(
+            46.2,
+            39.2,
+            THREE.MathUtils.clamp((sCh - 100.0) / Math.max(18.0, maxChuteReach - 100.0), 0, 1),
+          )
+        }
+
+        if (latCh < 40.2) {
+          const wLong =
+            THREE.MathUtils.smoothstep(sCh, -6.0, 4.0) *
+            (1.0 - THREE.MathUtils.smoothstep(sCh, maxChuteReach - 14.0, maxChuteReach))
+          const wLat = 1.0 - THREE.MathUtils.smoothstep(latCh, 36.8, 40.2)
+          const w = wLong * wLat
+          if (w > 0.001) {
+            h = THREE.MathUtils.lerp(h, Math.min(h, chuteFloorTarget), w)
+          }
+        } else if (sCh > 2.0 && sCh < 122.0 && !world.isTailraceWater(x, z) && !world.isReservoirWater(x, z)) {
+          const wLongSh =
+            THREE.MathUtils.smoothstep(sCh, 2.0, 12.0) *
+            (1.0 - THREE.MathUtils.smoothstep(sCh, 108.0, 122.0))
+          const wLatSh =
+            THREE.MathUtils.smoothstep(latCh, 39.2, 41.5) *
+            (1.0 - THREE.MathUtils.smoothstep(latCh, 46.0, 62.0))
+          const wSh = wLongSh * wLatSh * 0.72
+          if (wSh > 0.001) {
+            const wallShoulderY = Math.max(world.TAILRACE_WATER_Y + 0.8, chuteFloorTarget + 7.2)
+            h = THREE.MathUtils.lerp(h, wallShoulderY, wSh)
+          }
+        }
+      }
+
+      // 2. Recess DEM bulge inside the SE CFRD 1:1.45 stone riprap slope (`kneePt -> seEndPt`),
+      //    the Powerhouse-to-knee rockfill wing (`damCrestPolyline[5] -> kneePt`), AND the radial convex fan at `kneePt`!
+      const rxSe = x - kneePt[0]
+      const rzSe = z - kneePt[1]
+      const sSe = rxSe * uxSe + rzSe * uzSe
+      const dDownSe = -rxSe * uzSe + rzSe * uxSe
+      if (sSe > -6.0 && sSe < lenSe - 12.0 && dDownSe > 5.0 && dDownSe < 60.0) {
+        const wLong = THREE.MathUtils.smoothstep(sSe, -6.0, 6.0) * (1.0 - THREE.MathUtils.smoothstep(sSe, lenSe - 24.0, lenSe - 12.0))
+        const wDown = THREE.MathUtils.smoothstep(dDownSe, 5.0, 9.0) * (1.0 - THREE.MathUtils.smoothstep(dDownSe, 52.0, 60.0))
+        const w = wLong * wDown
+        if (w > 0.001) {
+          const riprapSlopeY = 96.5 - (dDownSe - 5.5) / 1.45 - 2.6
+          h = THREE.MathUtils.lerp(h, Math.min(h, riprapSlopeY), w)
+        }
+      }
+
+      const wingSegs: ReadonlyArray<{
+        p0: readonly [number, number]
+        ux: number
+        uz: number
+        len: number
+      }> = [
+        { p0: wingStartPt, ux: uxWingA, uz: uzWingA, len: lenWingA },
+        { p0: wingMidPt, ux: uxWingB, uz: uzWingB, len: lenWingB },
+      ]
+      // Compute true closest perpendicular distance to the 2-segment wing polyline `[5]->[6]->[7]`
+      // so concave turns NEVER carve inside `±5.2m` of the adjacent crest road segment!
+      let minAbsWingDist = Infinity
+      let bestSignedDownWing = -999.0
+      let bestAlongOk = false
+      for (let wi = 0; wi < wingSegs.length; wi++) {
+        const ws = wingSegs[wi]
+        const rxW = x - ws.p0[0]
+        const rzW = z - ws.p0[1]
+        const sClamped = THREE.MathUtils.clamp(rxW * ws.ux + rzW * ws.uz, 0, ws.len)
+        const cxW = ws.p0[0] + ws.ux * sClamped
+        const czW = ws.p0[1] + ws.uz * sClamped
+        const dSeg = Math.hypot(x - cxW, z - czW)
+        if (dSeg < minAbsWingDist) {
+          minAbsWingDist = dSeg
+          bestSignedDownWing = -(x - cxW) * ws.uz + (z - czW) * ws.ux
+          const rawS = rxW * ws.ux + rzW * ws.uz
+          bestAlongOk = (wi > 0 || rawS > 2.0) && (wi < wingSegs.length - 1 || rawS < ws.len + 16.0)
+        }
+      }
+      if (bestAlongOk && bestSignedDownWing > 5.0 && minAbsWingDist > 5.0 && minAbsWingDist < 60.0) {
+        const wDownW =
+          THREE.MathUtils.smoothstep(minAbsWingDist, 5.0, 8.2) *
+          (1.0 - THREE.MathUtils.smoothstep(minAbsWingDist, 50.0, 60.0))
+        if (wDownW > 0.001) {
+          const wingSlopeY = 96.5 - Math.max(0, minAbsWingDist - 5.2) / 1.45 - 3.4
+          h = THREE.MathUtils.lerp(h, Math.min(h, wingSlopeY), wDownW)
+        }
+      }
+
+      // Radial convex bend recession at `kneePt` (`[7]`) strictly outside `5.0m` crest core
+      const rKnee = Math.hypot(rxSe, rzSe)
+      if (rKnee > 5.0 && rKnee < 58.0 && (dDownSe > 3.5 || bestSignedDownWing > 3.5)) {
+        const wKnee =
+          THREE.MathUtils.smoothstep(rKnee, 5.0, 8.5) *
+          (1.0 - THREE.MathUtils.smoothstep(rKnee, 50.0, 58.0))
+        if (wKnee > 0.001) {
+          const kneeSlopeY = 96.5 - (rKnee - 5.5) / 1.45 - 3.2
+          h = THREE.MathUtils.lerp(h, Math.min(h, kneeSlopeY), wKnee)
+        }
+      }
+
+      // 3. Powerhouse draft-tube forebay, rear stepped Intake Retaining Headwall cut, & SE bank shoulder grading
+      const rxPh = x - phCx
+      const rzPh = z - phCz
+      const phLocalX = rxPh * nwUx + rzPh * nwUz
+      const phLocalZ = rxPh * uxCh + rzPh * uzCh
+      if (phLocalX > -45.0 && phLocalX < 25.0 && phLocalZ > 16.5 && phLocalZ < 48.0) {
+        const wPx =
+          THREE.MathUtils.smoothstep(phLocalX, -45.0, -40.0) *
+          (1.0 - THREE.MathUtils.smoothstep(phLocalX, 20.0, 25.0))
+        const wPz =
+          THREE.MathUtils.smoothstep(phLocalZ, 16.5, 20.0) *
+          (1.0 - THREE.MathUtils.smoothstep(phLocalZ, 40.0, 48.0))
+        const wP = wPx * wPz
+        if (wP > 0.001) {
+          h = THREE.MathUtils.lerp(h, Math.min(h, 39.2), wP)
+        }
+      } else if (phLocalX > -47.0 && phLocalX < 49.0 && phLocalZ > -52.0 && phLocalZ < -19.5) {
+        const wIx =
+          THREE.MathUtils.smoothstep(phLocalX, -47.0, -41.0) *
+          (1.0 - THREE.MathUtils.smoothstep(phLocalX, 43.0, 49.0))
+        const wIz =
+          THREE.MathUtils.smoothstep(phLocalZ, -52.0, -46.0) *
+          (1.0 - THREE.MathUtils.smoothstep(phLocalZ, -22.5, -19.5))
+        const wI = wIx * wIz
+        if (wI > 0.001) {
+          const uBack = THREE.MathUtils.clamp((-phLocalZ - 20.0) / 32.0, 0, 1)
+          const intakeCutY = 47.0 + uBack * 44.5
+          h = THREE.MathUtils.lerp(h, Math.min(h, intakeCutY), wI)
+        }
+      } else if (
+        phLocalX > 43.0 &&
+        phLocalX < 74.0 &&
+        phLocalZ > -18.0 &&
+        phLocalZ < 15.0 &&
+        !world.isTailraceWater(x, z)
+      ) {
+        const wBx =
+          THREE.MathUtils.smoothstep(phLocalX, 43.0, 47.5) *
+          (1.0 - THREE.MathUtils.smoothstep(phLocalX, 62.0, 74.0))
+        const wBz =
+          THREE.MathUtils.smoothstep(phLocalZ, -18.0, -12.0) *
+          (1.0 - THREE.MathUtils.smoothstep(phLocalZ, 9.5, 15.0))
+        const wB = wBx * wBz * 0.65
+        if (wB > 0.001) {
+          h = THREE.MathUtils.lerp(h, 53.0, wB)
+        }
+      }
+
+      // 4. Gentle perimeter terrace collar easing around terrestrial compounds (`centerY` strictly unchanged!)
+      for (let i = 0; i < terracePads.length; i++) {
+        const tp = terracePads[i]
+        const dxT = x - tp.x
+        const dzT = z - tp.z
+        if (Math.abs(dxT) > tp.rOuter || Math.abs(dzT) > tp.rOuter) continue
+        const r = Math.hypot(dxT, dzT)
+        if (r > 1.5 && r < tp.rOuter && !world.isTailraceWater(x, z) && !world.isReservoirWater(x, z)) {
+          const wIn = THREE.MathUtils.smoothstep(r, 1.5, tp.rInner * 0.55)
+          const wOut = 1.0 - THREE.MathUtils.smoothstep(r, tp.rInner, tp.rOuter)
+          const wPad = wIn * wOut * 0.68
+          if (wPad > 0.001) {
+            const clampedTarget = THREE.MathUtils.clamp(tp.centerY, h - tp.maxCut, h + tp.maxCut * 0.65)
+            h = THREE.MathUtils.lerp(h, clampedTarget, wPad)
+          }
+        }
+      }
+
+      // 5. Keep open-channel reservoir shoal vertices submerged (`<= RESERVOIR_WATER_Y - 1.8m`)
+      if (
+        world.isReservoirWater(x, z) &&
+        world.isReservoirWater(x + 8, z) &&
+        world.isReservoirWater(x - 8, z) &&
+        world.isReservoirWater(x, z + 8) &&
+        world.isReservoirWater(x, z - 8)
+      ) {
+        h = Math.min(h, world.RESERVOIR_WATER_Y - 1.85)
+      }
+
+      return h
+    }
+
+    // Forward reference so `terrainAccess.isStructureFootprint` uses exact assembled footprints
+    let assemblyRef: WorldAssemblySystem | null = null
+    const normalScratch = new THREE.Vector3()
+    const terrainAccess: NaHangTerrainAccess = {
+      worldWidthM: world.WORLD_WIDTH_M,
+      worldDepthM: world.WORLD_DEPTH_M,
+      reservoirWaterY: world.RESERVOIR_WATER_Y,
+      spillwayWeirY: world.SPILLWAY_WEIR_Y,
+      tailraceWaterY: world.TAILRACE_WATER_Y,
+      getTerrainHeight: sampleCarvedTerrainHeight,
+      getSkirtTerrainHeight: (x, z) => world.getSkirtTerrainHeight(x, z),
+      getTerrainNormal: (x, z, out) => {
+        const dst = out ?? normalScratch
+        const n = world.getTerrainNormal(x, z)
+        return dst.set(n[0], n[1], n[2])
+      },
+      getBiomeSample: (x, z) => world.biomeSampler.sampleBiome(x, z),
+      isReservoirWater: (x, z) => world.isReservoirWater(x, z),
+      isTailraceWater: (x, z) => world.isTailraceWater(x, z),
+      getRoadDistance: (x, z) => world.queryRoadNearest(x, z).distanceM,
+      isStructureFootprint: (x, z) => {
+        if (assemblyRef) return assemblyRef.isStructureFootprint(x, z)
+        for (const lm of Object.values(world.landmarks)) {
+          if (lm.category === 'natural_feature') continue
+          if (
+            Math.abs(x - lm.x) <= lm.footprintM[0] * 0.56 + 6 &&
+            Math.abs(z - lm.z) <= lm.footprintM[1] * 0.56 + 6
+          ) {
+            return true
+          }
+        }
+        return false
+      },
+    }
+
+    // 1. Sky, Cumulus Billows, Weather & Diurnal Lighting
+    const skySys = createNaHangSkyAndLighting({
+      sharedUniforms,
+      terrain: terrainAccess,
+      initialDiurnal: 'day',
+      initialWeather: 'sunny_breeze',
+      enableShadows: true,
+      shadowMapSize: 2048,
+    })
+    scene.add(skySys.group)
+
+    // 2. Water & Hydraulics (updated immediately with exact DamAndSpillway chute profile below)
+    const waterSys = createNaHangWaterAndHydraulics({
+      terrain: terrainAccess,
+      sharedUniforms,
+      skirtHalfExtentM: world.SKIRT_HALF_EXTENT_M,
+      spillwayFlowRate: 0.88,
+    })
+    scene.add(waterSys.group)
+
+    // 3. World Assembly (Hero Engineering, Bridges, Tày Homesteads, Floating Village, 220kV Grid)
+    const assemblySys = assembleNaHangWorld({
+      world,
+      sharedUniforms,
+      skySys,
+      waterSys,
+    })
+    assemblyRef = assemblySys
+    scene.add(assemblySys.group)
+
+    // 4. Terrain & Horizon Skirt (using exact road & courtyard gouache overlays from WorldAssembly)
+    const terrainSys = createNaHangTerrainSystem({
+      terrain: terrainAccess,
+      sharedUniforms,
+      skirtHalfExtentM: world.SKIRT_HALF_EXTENT_M,
+      roads: assemblySys.roadOverlays,
+      courtyards: assemblySys.courtyardOverlays,
+    })
+    scene.add(terrainSys.group)
+
+    // 5. Normal-Transferred Canopy Groves, Bamboo, Banana & Sunlit Ribbon Grass Meadows
+    const foliageSys = createNaHangForestsAndMeadows({
+      terrain: terrainAccess,
+      sharedUniforms,
+      meadowClearings: assemblySys.meadowClearings,
+    })
+    scene.add(foliageSys.group)
+
+    // 6. Concentrated Kinetic Corridors (`>= 85%` in 4 Focal Zones: Boats, Scooters, Carp, Egrets, Birds)
+    const kineticSys = createNaHangKineticCorridors({
+      world,
+      sharedUniforms,
+      skySys,
+      showDebugRoutes: false,
+    })
+    scene.add(kineticSys.group)
+    const kineticAudit = kineticSys.getKineticAuditStats()
+
+    // 7. Individualized 7D Studio Ghibli / Tày Personas (`+0.005m` walkable seating)
+    const avatarSys = createNaHangAgentAvatars(
+      { getWalkableHeight: (x, z) => world.getWalkableHeight(x, z) },
+      {
+        sharedUniforms,
+        externalAgents: agentsRef.current,
+        showDebugRoutes: false,
+      },
+    )
+    scene.add(avatarSys.group)
+
+    const applyGouacheToRoot = (root: THREE.Object3D): void => {
+      root.traverse((obj) => {
+        if (!(obj instanceof THREE.Mesh)) return
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material]
+        for (const m of mats) {
+          if (m instanceof THREE.MeshStandardMaterial) {
+            enforceGhibliGouacheMaterial(m, sharedUniforms)
+          }
+        }
+      })
+    }
+
+    // 8. Interactive User-Dropped Player Avatar, Ground Preview Beacon & Waypoint Controller
+    const playerSys = createNaHangPlayerController({
+      world,
+      sharedUniforms,
+      onMaterialCreated: applyGouacheToRoot,
+    })
+    scene.add(playerSys.group)
+    if (wizardStepRef.current === 'place' && playerSys.dropPlaces.length > 0) {
+      const p0 = playerSys.dropPlaces[0]
+      playerSys.setDropPreviewPoint({ x: p0.x, z: p0.z })
+    }
+
+    // Bind live `sharedUniforms` + Kazuo Oga gouache shader across all dynamic corridor & avatar meshes
+    for (const grp of [kineticSys.group, avatarSys.group]) {
+      applyGouacheToRoot(grp)
+    }
+
+    // 9. Phase 6 Multi-Specialist 3D Spatial Soundscape & Non-Spatial Ghibli × Tày Score
+    const audioSys = createNaHangSpatialAudioEngine({
+      world,
+      placedStructures: assemblySys.placedStructures,
+      spillwayProfileSpec: assemblySys.spillwayProfileSpec,
+      kineticEntities: kineticSys.acousticEntities,
+      getAvatars: () => avatarSys.avatars,
+      isCaptureMode,
+      onStateChange: (st) => setAudioMixer(st),
+    })
+    const playerAudioScratch = {
+      active: false,
+      x: 0,
+      y: 0,
+      z: 0,
+      isMoving: false,
+      isRunning: false,
+    }
+
+    // Build pickable & followable Highland Fauna registry from `kineticSys.acousticEntities`
+    const faunaTargets: SelectedFaunaInfo[] = []
+    kineticSys.acousticEntities.buffaloes.forEach((b, idx) => {
+      faunaTargets.push({
+        id: b.id,
+        vietnameseName: `Trâu Bản & Cò Đậu Lưng #${idx + 1}`,
+        speciesSubtitle: 'Highland Water Buffalo & Cattle Egret',
+        pronunciatio: '🐃',
+        motionSummary: 'Grazing highland meadow with nodding crescent horns, ear flicks & perched white egret',
+        acousticSummary: 'Deep nasal nghé ọ chest call + weathered bronze/bamboo neck-bell clinks',
+        root: b.root,
+        eyeOffsetY: 1.25,
+        camDistM: 6.4,
+      })
+    })
+    kineticSys.acousticEntities.dogs.forEach((d, idx) => {
+      faunaTargets.push({
+        id: d.id,
+        vietnameseName: `Chó Bắc Hà #${idx + 1}`,
+        speciesSubtitle: 'Fluffy Northern Highland Spitz',
+        pronunciatio: '🐕',
+        motionSummary: 'Alert bounding highland gait with plumed tail wag & curious head tilt',
+        acousticSummary: 'Friendly highland double-bark & playful greeting yips within 28m',
+        root: d.root,
+        eyeOffsetY: 0.58,
+        camDistM: 4.4,
+      })
+    })
+    kineticSys.acousticEntities.wadingEgrets.forEach((eg, idx) => {
+      faunaTargets.push({
+        id: eg.id,
+        vietnameseName: `Cò Trắng Sông Gâm #${idx + 1}`,
+        speciesSubtitle: 'Sculpted Riverbank White Egret',
+        pronunciatio: '🦩',
+        motionSummary: 'S-curved neck wading, patient water-pecking & preening along Sông Gâm',
+        acousticSummary: 'Gentle river-edge wading ripples & shorebird reed rustle',
+        root: eg.root,
+        eyeOffsetY: 0.72,
+        camDistM: 4.6,
+      })
+    })
+    kineticSys.acousticEntities.chickenFlocks.forEach((cf, idx) => {
+      faunaTargets.push({
+        id: cf.id,
+        vietnameseName: `Đàn Gà Bản Tày #${idx + 1}`,
+        speciesSubtitle: 'Village Rooster, Hens & Scurrying Chicks',
+        pronunciatio: '🐓',
+        motionSummary: 'Scratching courtyard earth, bobbing combs & foraging yellow chicks',
+        acousticSummary: 'Morning rooster crow & soft courtyard hen clucking',
+        root: cf.root,
+        eyeOffsetY: 0.45,
+        camDistM: 4.5,
+      })
+    })
+    kineticSys.acousticEntities.duckFlocks.forEach((df, idx) => {
+      faunaTargets.push({
+        id: df.id,
+        vietnameseName: `Đàn Vịt Bầu Suối #${idx + 1}`,
+        speciesSubtitle: 'Paddling Stream Mallards & Ducks',
+        pronunciatio: '🦆',
+        motionSummary: 'Bobbing & paddling across the clear mountain stream cove',
+        acousticSummary: 'Soft rhythmic quacking & webbed-foot water ripples',
+        root: df.root,
+        eyeOffsetY: 0.42,
+        camDistM: 4.8,
+      })
+    })
+
+    const faunaMap = new Map<string, SelectedFaunaInfo>()
+    for (let i = 0; i < faunaTargets.length; i++) {
+      faunaMap.set(faunaTargets[i].id, faunaTargets[i])
+    }
+
+    const pickFaunaAtNDC = (
+      ndcX: number,
+      ndcY: number,
+      cam: THREE.Camera,
+      maxNdcDist = 0.058,
+    ): SelectedFaunaInfo | null => {
+      let best: SelectedFaunaInfo | null = null
+      let bestD2 = maxNdcDist * maxNdcDist
+      for (let i = 0; i < faunaTargets.length; i++) {
+        const f = faunaTargets[i]
+        if (!f.root.visible) continue
+        f.root.updateWorldMatrix(true, false)
+        _faunaWorldPos.setFromMatrixPosition(f.root.matrixWorld)
+        _faunaPickProj
+          .set(_faunaWorldPos.x, _faunaWorldPos.y + f.eyeOffsetY * 0.85, _faunaWorldPos.z)
+          .project(cam)
+        if (_faunaPickProj.z < -1 || _faunaPickProj.z > 1) continue
+        const dx = _faunaPickProj.x - ndcX
+        const dy = _faunaPickProj.y - ndcY
+        const d2 = dx * dx + dy * dy
+        if (d2 < bestD2) {
+          bestD2 = d2
+          best = f
+        }
+      }
+      return best
+    }
+
+    // Smooth camera flight & delta-coupled 360° Follow-Cam state
+    const tweenStartPos = new THREE.Vector3()
+    const tweenEndPos = new THREE.Vector3()
+    const tweenStartTarget = new THREE.Vector3()
+    const tweenEndTarget = new THREE.Vector3()
+    let tweenActive = false
+    let tweenElapsed = 0
+    let activeTweenDuration = 0.95
+    let followAnchorInitialized = false
+    let npcFollowAnchorInit = false
+
+    let currentFollowTarget: ActiveFollowTarget | null = null
+    let currentSelectedAvatarId: string | null = null
+    let lastArtisanCycleIdx = -1
+    let devEnabled = false
+    let manualCaptureOverride = isCaptureMode
+    let simElapsedSec = 0
+    let lastCaptureSimT = 0
+
+    const pressedKeys = new Set<string>()
+
+    const flyToPreset = (presetId: NaHangPresetId, immediate = false): void => {
+      const spec = presets[presetId] ?? presets.overview
+      currentFollowTarget = null
+      npcFollowAnchorInit = false
+      if (immediate) {
+        tweenActive = false
+        camera.position.copy(spec.position)
+        controls.target.copy(spec.target)
+        camera.lookAt(spec.target)
+        controls.update()
+      } else {
+        tweenStartPos.copy(camera.position)
+        tweenEndPos.copy(spec.position)
+        tweenStartTarget.copy(controls.target)
+        tweenEndTarget.copy(spec.target)
+        activeTweenDuration = 0.95
+        tweenElapsed = 0
+        tweenActive = true
+      }
+    }
+
+    const flyToPoint = (x: number, y: number, z: number): void => {
+      currentFollowTarget = null
+      npcFollowAnchorInit = false
+      tweenStartPos.copy(camera.position)
+      tweenEndPos.set(x - 42, Math.max(y + 26, world.getWalkableHeight(x - 42, z + 48) + 16), z + 48)
+      tweenStartTarget.copy(controls.target)
+      tweenEndTarget.set(x, y + 3, z)
+      activeTweenDuration = 0.95
+      tweenElapsed = 0
+      tweenActive = true
+    }
+
+    const flyToCameraTarget = (
+      camX: number,
+      camY: number,
+      camZ: number,
+      targetX: number,
+      targetY: number,
+      targetZ: number,
+      durationSec = 0.9,
+    ): void => {
+      currentFollowTarget = null
+      npcFollowAnchorInit = false
+      tweenStartPos.copy(camera.position)
+      tweenEndPos.set(camX, camY, camZ)
+      clampCameraAboveTerrain(world, tweenEndPos, 1.4)
+      tweenStartTarget.copy(controls.target)
+      tweenEndTarget.set(targetX, targetY, targetZ)
+      activeTweenDuration = durationSec
+      tweenElapsed = 0
+      tweenActive = true
+    }
+
+    const flyToPlayer3rdPerson = (x: number, y: number, z: number, yawRad = 0): void => {
+      currentFollowTarget = null
+      npcFollowAnchorInit = false
+      followAnchorInitialized = false
+      const backDist = 15.5
+      const camX = x - Math.sin(yawRad) * backDist
+      const camZ = z - Math.cos(yawRad) * backDist
+      const camY = Math.max(y + 6.8, world.getWalkableHeight(camX, camZ) + 4.2)
+      flyToCameraTarget(camX, camY, camZ, x, y + 1.85, z, 0.72)
+    }
+
+    const focusCraftArtisan = (
+      artisanId: string,
+      immediate = false,
+    ): CraftArtisanInstance | null => {
+      const ca = assemblySys.getCraftArtisanById(artisanId)
+      if (!ca) return null
+      const idx = assemblySys.craftArtisans.findIndex((item) => item.id === ca.id)
+      if (idx >= 0) lastArtisanCycleIdx = idx
+      if (isControllingPlayerRef.current) {
+        isControllingPlayerRef.current = false
+        setIsControllingPlayer(false)
+      }
+      currentSelectedAvatarId = null
+      ca.getWorldFocusTarget(_followPos, _followLook, _desiredFollowCam)
+      clampCameraAboveTerrain(world, _desiredFollowCam, 1.35)
+      const nextFollow: ActiveFollowTarget = { kind: 'artisan', id: ca.id }
+      currentFollowTarget = nextFollow
+      npcFollowAnchorInit = false
+      setSelectedArtisan(ca)
+      setSelectedVillager(null)
+      setSelectedFauna(null)
+      setSelectedLandmark(null)
+      setFollowTargetState(nextFollow)
+      if (immediate) {
+        tweenActive = false
+        camera.position.copy(_desiredFollowCam)
+        controls.target.copy(_followLook)
+        camera.lookAt(controls.target)
+        controls.update()
+        renderer.render(scene, camera)
+      } else {
+        tweenStartPos.copy(camera.position)
+        tweenEndPos.copy(_desiredFollowCam)
+        tweenStartTarget.copy(controls.target)
+        tweenEndTarget.copy(_followLook)
+        activeTweenDuration = 0.78
+        tweenElapsed = 0
+        tweenActive = true
+      }
+      return ca
+    }
+
+    const focusVillagerPortrait = (villagerId: string): AgentAvatarInstance | null => {
+      const av = avatarSys.getAvatarById(villagerId)
+      if (!av) return null
+      if (isControllingPlayerRef.current) {
+        isControllingPlayerRef.current = false
+        setIsControllingPlayer(false)
+      }
+      currentSelectedAvatarId = av.id
+      avatarSys.getFollowTarget(av.id, _followPos, _followLook)
+      const yaw = av.headingYawRad
+      const fwdX = Math.sin(yaw)
+      const fwdZ = Math.cos(yaw)
+      const sideX = Math.cos(yaw)
+      const sideZ = -Math.sin(yaw)
+      _desiredFollowCam.set(
+        _followPos.x + fwdX * 5.2 + sideX * 2.6,
+        Math.max(_followPos.y + 2.35, world.getWalkableHeight(_followPos.x + fwdX * 5.2, _followPos.z + fwdZ * 5.2) + 2.0),
+        _followPos.z + fwdZ * 5.2 + sideZ * 2.6,
+      )
+      clampCameraAboveTerrain(world, _desiredFollowCam, 1.65)
+      const nextFollow: ActiveFollowTarget = { kind: 'villager', id: av.id }
+      currentFollowTarget = nextFollow
+      npcFollowAnchorInit = false
+      setSelectedVillager(formatVillagerInfo(av))
+      setSelectedArtisan(null)
+      setSelectedFauna(null)
+      setSelectedLandmark(null)
+      setFollowTargetState(nextFollow)
+      tweenStartPos.copy(camera.position)
+      tweenEndPos.copy(_desiredFollowCam)
+      tweenStartTarget.copy(controls.target)
+      tweenEndTarget.copy(_followLook)
+      activeTweenDuration = 0.76
+      tweenElapsed = 0
+      tweenActive = true
+      return av
+    }
+
+    const focusFaunaPortrait = (faunaId: string): SelectedFaunaInfo | null => {
+      const f = faunaMap.get(faunaId)
+      if (!f) return null
+      if (isControllingPlayerRef.current) {
+        isControllingPlayerRef.current = false
+        setIsControllingPlayer(false)
+      }
+      currentSelectedAvatarId = null
+      f.root.updateWorldMatrix(true, false)
+      _faunaWorldPos.setFromMatrixPosition(f.root.matrixWorld)
+      _followLook.set(_faunaWorldPos.x, _faunaWorldPos.y + f.eyeOffsetY, _faunaWorldPos.z)
+      const cx = _faunaWorldPos.x - f.camDistM * 0.68
+      const cz = _faunaWorldPos.z + f.camDistM * 0.74
+      const cy = Math.max(
+        _faunaWorldPos.y + f.eyeOffsetY + 1.45,
+        world.getWalkableHeight(cx, cz) + 1.85,
+      )
+      _desiredFollowCam.set(cx, cy, cz)
+      clampCameraAboveTerrain(world, _desiredFollowCam, 1.55)
+      const nextFollow: ActiveFollowTarget = { kind: 'fauna', id: f.id }
+      currentFollowTarget = nextFollow
+      npcFollowAnchorInit = false
+      setSelectedFauna(f)
+      setSelectedArtisan(null)
+      setSelectedVillager(null)
+      setSelectedLandmark(null)
+      setFollowTargetState(nextFollow)
+      tweenStartPos.copy(camera.position)
+      tweenEndPos.copy(_desiredFollowCam)
+      tweenStartTarget.copy(controls.target)
+      tweenEndTarget.copy(_followLook)
+      activeTweenDuration = 0.78
+      tweenElapsed = 0
+      tweenActive = true
+      return f
+    }
+
+    const resolveActiveFollowAnchor = (
+      target: ActiveFollowTarget,
+      outAnchor: THREE.Vector3,
+    ): boolean => {
+      if (target.kind === 'villager') {
+        return avatarSys.getFollowTarget(target.id, _followPos, outAnchor)
+      }
+      if (target.kind === 'artisan') {
+        const ca = assemblySys.getCraftArtisanById(target.id)
+        if (!ca) return false
+        ca.getWorldFocusTarget(_followPos, outAnchor, _desiredFollowCam)
+        return true
+      }
+      const f = faunaMap.get(target.id)
+      if (!f) return false
+      f.root.updateWorldMatrix(true, false)
+      _faunaWorldPos.setFromMatrixPosition(f.root.matrixWorld)
+      outAnchor.set(_faunaWorldPos.x, _faunaWorldPos.y + f.eyeOffsetY, _faunaWorldPos.z)
+      return true
+    }
+
+    const stepWorldSystems = (dt: number, absTimeSec: number): void => {
+      skySys.update(dt, absTimeSec, controls.target)
+      waterSys.update(dt, absTimeSec)
+      assemblySys.update(dt, absTimeSec)
+      foliageSys.update(dt, absTimeSec)
+      kineticSys.update(dt, absTimeSec)
+      avatarSys.update(
+        dt,
+        absTimeSec,
+        camera,
+        currentSelectedAvatarId,
+        sharedUniforms.uWindStrength.value,
+      )
+    }
+
+    const stepSimulation = (dt: number, absTimeSec: number): void => {
+      playerSys.update(
+        dt,
+        absTimeSec,
+        camera,
+        pressedKeys,
+        isControllingPlayerRef.current && wizardStepRef.current === 'closed',
+        sharedUniforms.uWindStrength.value,
+      )
+      stepWorldSystems(dt, absTimeSec)
+    }
+
+    // Warm-up 1 crisp initial frame before signaling `__naHangMapReady = true`
+    stepSimulation(1 / 30, 0.5)
+    lastCaptureSimT = 0.5
+    simElapsedSec = 0.5
+    renderer.render(scene, camera)
+
+    // Register deterministic headless capture hooks for `scripts/na_hang_ghibli/capture_gates.py`
+    window.__naHangSetPreset = (rawId: string) => {
+      manualCaptureOverride = true
+      const id = (rawId in presets ? rawId : 'overview') as NaHangPresetId
+      flyToPreset(id, true)
+    }
+    window.__naHangSetCamera = (px, py, pz, tx, ty, tz) => {
+      manualCaptureOverride = true
+      tweenActive = false
+      currentFollowTarget = null
+      npcFollowAnchorInit = false
+      camera.position.set(px, py, pz)
+      controls.target.set(tx, ty, tz)
+      camera.lookAt(controls.target)
+      controls.update()
+    }
+    window.__naHangSetTimePreset = (tod: DiurnalPresetId) => {
+      skySys.setDiurnalPreset(tod, true)
+    }
+    window.__naHangSetWeather = (wth: NaHangWeatherId) => {
+      skySys.setWeather(wth, true)
+    }
+    window.__naHangSetStageMode = (mode) => {
+      const showDetail = mode !== 'terrain_blockout'
+      foliageSys.group.visible = showDetail
+      assemblySys.group.visible = showDetail
+      kineticSys.group.visible = showDetail
+      avatarSys.group.visible = showDetail
+      playerSys.group.visible = showDetail
+    }
+    window.__naHangRenderAt = (simTimeSec: number) => {
+      manualCaptureOverride = true
+      const delta = simTimeSec - lastCaptureSimT
+      const fixedDt = 1 / 30
+      if (delta > 0 && delta <= 0.12) {
+        stepSimulation(delta, simTimeSec)
+      } else {
+        // Smooth deterministic warmup substeps when jumping to a new timestamp
+        const substeps = Math.min(75, Math.max(1, Math.round(Math.abs(delta) / fixedDt)))
+        const startT = simTimeSec - substeps * fixedDt
+        for (let s = 1; s <= substeps; s++) {
+          stepSimulation(fixedDt, startT + s * fixedDt)
+        }
+      }
+      lastCaptureSimT = simTimeSec
+      simElapsedSec = simTimeSec
+      renderer.render(scene, camera)
+    }
+    window.__naHangFlyImmediate = (rawId: string) => {
+      const id = (rawId in presets ? rawId : 'overview') as NaHangPresetId
+      setActivePreset(id)
+      flyToPreset(id, true)
+    }
+    window.__naHangFocusArtisan = (idOrIndex: string | number, immediate = true) => {
+      const list = assemblySys.craftArtisans
+      const resolved =
+        typeof idOrIndex === 'number'
+          ? list[((idOrIndex % list.length) + list.length) % list.length]?.id
+          : idOrIndex
+      if (!resolved) return false
+      return Boolean(focusCraftArtisan(resolved, immediate))
+    }
+    window.__naHangSetMusicMode = (mode: NaHangMusicMode) => {
+      audioSys.setMusicMode(mode)
+    }
+    window.__naHangAudioDiagnostics = () => audioSys.getDiagnostics()
+    window.__naHangUnlockAudio = () => audioSys.unlock()
+    window.__naHangMapReady = true
+
+    ctrlRef.current = {
+      flyToPreset,
+      flyToPoint,
+      flyToCameraTarget,
+      flyToPlayer3rdPerson,
+      focusCraftArtisan,
+      focusVillagerPortrait,
+      focusFaunaPortrait,
+      getFaunaList: () => faunaTargets,
+      resetPlayerFollowAnchor: () => {
+        followAnchorInitialized = false
+      },
+      setDiurnal: (p) => skySys.setDiurnalPreset(p, false),
+      setWeatherState: (w) => skySys.setWeather(w, false),
+      setFollowTarget: (target) => {
+        currentFollowTarget = target
+        npcFollowAnchorInit = false
+        tweenActive = false
+      },
+      setSelectedAvatarId: (id) => {
+        currentSelectedAvatarId = id
+      },
+      setDevDebug: (enabled) => {
+        devEnabled = enabled
+        avatarSys.setDebugRoutesVisible(enabled)
+        kineticSys.setDebugRoutesVisible(enabled)
+      },
+      skySys,
+      assemblySys,
+      kineticSys,
+      avatarSys,
+      playerSys,
+      audioSys,
+    }
+
+    // Pointer interaction (`<= 20 Hz` throttled hover + click picking + `dropMode` / Place-Pick / Click-to-Walk)
+    let pointerDownX = 0
+    let pointerDownY = 0
+    let lastHoverMs = 0
+    let lastGroundClickMs = 0
+
+    const onPointerDown = (ev: PointerEvent): void => {
+      pointerDownX = ev.clientX
+      pointerDownY = ev.clientY
+      if (!isCaptureMode && !audioSys.getMixerState().muted && !audioSys.getMixerState().unlocked) {
+        void audioSys.unlock()
+      }
+    }
+
+    const onPointerMove = (ev: PointerEvent): void => {
+      const now = performance.now()
+      if (now - lastHoverMs < 50) return // Throttle hover picking to 20 Hz
+      lastHoverMs = now
+      if (dropModeRef.current) {
+        renderer.domElement.style.cursor = 'crosshair'
+        return
+      }
+      const rect = renderer.domElement.getBoundingClientRect()
+      const ndcX = ((ev.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1
+      const ndcY = -(((ev.clientY - rect.top) / Math.max(1, rect.height)) * 2 - 1)
+
+      if (wizardStepRef.current === 'place') {
+        _rayOrigin.copy(camera.position)
+        _rayDir.set(ndcX, ndcY, 0.5).unproject(camera).sub(_rayOrigin).normalize()
+        if (raymarchHeightfieldClick(world, _rayOrigin, _rayDir, _dropHit)) {
+          playerSys.setDropPreviewPoint({ x: _dropHit.x, z: _dropHit.z })
+        }
+        renderer.domElement.style.cursor = 'crosshair'
+        return
+      }
+
+      const hitArtisan = assemblySys.pickCraftArtisanAtNDC(ndcX, ndcY, camera, 0.068)
+      const hitAv = hitArtisan ? null : avatarSys.pickAvatarAtNDC(ndcX, ndcY, camera)
+      const hitFauna = hitArtisan || hitAv ? null : pickFaunaAtNDC(ndcX, ndcY, camera, 0.056)
+      const hitLm =
+        hitArtisan || hitAv || hitFauna
+          ? null
+          : assemblySys.pickLandmarkAtNDC(ndcX, ndcY, camera, 0.055)
+      if (hitArtisan || hitAv || hitFauna || hitLm) {
+        renderer.domElement.style.cursor = 'pointer'
+      } else if (isControllingPlayerRef.current && wizardStepRef.current === 'closed') {
+        renderer.domElement.style.cursor = 'default'
+      } else {
+        renderer.domElement.style.cursor = 'grab'
+      }
+    }
+
+    const onPointerUp = (ev: PointerEvent): void => {
+      if (ev.button !== 0) return
+      if (Math.hypot(ev.clientX - pointerDownX, ev.clientY - pointerDownY) > 6) return
+      const rect = renderer.domElement.getBoundingClientRect()
+      const ndcX = ((ev.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1
+      const ndcY = -(((ev.clientY - rect.top) / Math.max(1, rect.height)) * 2 - 1)
+
+      if (dropModeRef.current && onMapClickRef.current) {
+        _rayOrigin.copy(camera.position)
+        _rayDir.set(ndcX, ndcY, 0.5).unproject(camera).sub(_rayOrigin).normalize()
+        if (raymarchHeightfieldClick(world, _rayOrigin, _rayDir, _dropHit)) {
+          const tile = worldXZToTile(world, _dropHit.x, _dropHit.z)
+          onMapClickRef.current(tile.x, tile.y)
+        }
+        return
+      }
+
+      // Step 2 ("Pick a Place"): clicking anywhere walkable on the 3D map drops the character right there
+      if (wizardStepRef.current === 'place') {
+        _rayOrigin.copy(camera.position)
+        _rayDir.set(ndcX, ndcY, 0.5).unproject(camera).sub(_rayOrigin).normalize()
+        if (raymarchHeightfieldClick(world, _rayOrigin, _rayDir, _dropHit)) {
+          confirmMapClickDropRef.current(_dropHit.x, _dropHit.z)
+        }
+        return
+      }
+
+      // 1. Station-bound Craft Artisans (`Đàn Tính`, `Rượu Men Lá`, `Thổ Cẩm`, `Trống Dao`, `Shan Tuyết`, `Sáo Trâu`)
+      const hitArtisan = assemblySys.pickCraftArtisanAtNDC(ndcX, ndcY, camera, 0.068)
+      if (hitArtisan) {
+        focusCraftArtisan(hitArtisan.id, false)
+        return
+      }
+
+      // 2. Walking 7D Personas
+      const hitAv = avatarSys.pickAvatarAtNDC(ndcX, ndcY, camera)
+      if (hitAv) {
+        currentSelectedAvatarId = hitAv.id
+        setSelectedVillager(formatVillagerInfo(hitAv))
+        setSelectedArtisan(null)
+        setSelectedFauna(null)
+        setSelectedLandmark(null)
+        return
+      }
+
+      // 3. Sculpted Highland Fauna (`Trâu Bản`, `Chó Bắc Hà`, `Cò Trắng`, `Đàn Gà`, `Vịt Bầu`)
+      const hitFauna = pickFaunaAtNDC(ndcX, ndcY, camera, 0.058)
+      if (hitFauna) {
+        focusFaunaPortrait(hitFauna.id)
+        return
+      }
+
+      // Active Player Control: clicking walkable ground / bridges navigates your character there
+      if (
+        isControllingPlayerRef.current &&
+        wizardStepRef.current === 'closed' &&
+        playerSys.hasActivePlayer()
+      ) {
+        _rayOrigin.copy(camera.position)
+        _rayDir.set(ndcX, ndcY, 0.5).unproject(camera).sub(_rayOrigin).normalize()
+        if (raymarchHeightfieldClick(world, _rayOrigin, _rayDir, _dropHit)) {
+          const nowMs = performance.now()
+          const isDoubleClick = nowMs - lastGroundClickMs <= 340
+          lastGroundClickMs = nowMs
+          playerSys.setWalkDestination(_dropHit.x, _dropHit.z, ev.shiftKey || isDoubleClick)
+        }
+        return
+      }
+
+      // 4. Geographic & Cultural Landmarks
+      const hitLm = assemblySys.pickLandmarkAtNDC(ndcX, ndcY, camera, 0.065)
+      if (hitLm) {
+        currentSelectedAvatarId = null
+        currentFollowTarget = null
+        npcFollowAnchorInit = false
+        setFollowTargetState(null)
+        setSelectedArtisan(null)
+        setSelectedVillager(null)
+        setSelectedFauna(null)
+        setSelectedLandmark(hitLm)
+      }
+    }
+
+    const onKeyDown = (ev: KeyboardEvent): void => {
+      const tag = (ev.target as HTMLElement | null)?.tagName
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return
+      const key = ev.key.toLowerCase()
+      const activelyControlling =
+        isControllingPlayerRef.current && wizardStepRef.current === 'closed'
+
+      if (
+        activelyControlling &&
+        (key === ' ' ||
+          key === 'arrowup' ||
+          key === 'arrowdown' ||
+          key === 'arrowleft' ||
+          key === 'arrowright')
+      ) {
+        ev.preventDefault()
+      }
+
+      pressedKeys.add(key)
+
+      if (!isCaptureMode && !audioSys.getMixerState().muted && !audioSys.getMixerState().unlocked) {
+        void audioSys.unlock()
+      }
+
+      if (key === 'm' && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
+        audioSys.toggleMute()
+        return
+      }
+
+      if (key === 'g' && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
+        const list = assemblySys.craftArtisans
+        if (list.length > 0) {
+          const nextIdx = (lastArtisanCycleIdx + 1) % list.length
+          lastArtisanCycleIdx = nextIdx
+          focusCraftArtisan(list[nextIdx].id, false)
+        }
+        return
+      }
+
+      if (key >= '1' && key <= '6') {
+        const idx = Number(key) - 1
+        const chosen = PRESET_LIST[idx]
+        if (chosen) {
+          setActivePreset(chosen.id)
+          setFollowTargetState(null)
+          if (isControllingPlayerRef.current) {
+            isControllingPlayerRef.current = false
+            setIsControllingPlayer(false)
+          }
+          flyToPreset(chosen.id, false)
+        }
+      } else if (
+        key === 'f3' ||
+        key === '`' ||
+        (key === 'd' && !activelyControlling && !ev.ctrlKey && !ev.metaKey)
+      ) {
+        const next = !devEnabled
+        devEnabled = next
+        avatarSys.setDebugRoutesVisible(next)
+        kineticSys.setDebugRoutesVisible(next)
+        setDevOpen(next)
+      } else if (key === 'escape') {
+        if (wizardStepRef.current !== 'closed') {
+          wizardStepRef.current = 'closed'
+          setWizardStep('closed')
+          playerSys.setDropPreviewPoint(null)
+          return
+        }
+        if (isControllingPlayerRef.current) {
+          isControllingPlayerRef.current = false
+          setIsControllingPlayer(false)
+          return
+        }
+        currentFollowTarget = null
+        npcFollowAnchorInit = false
+        currentSelectedAvatarId = null
+        setFollowTargetState(null)
+        setSelectedArtisan(null)
+        setSelectedVillager(null)
+        setSelectedFauna(null)
+        setSelectedLandmark(null)
+      }
+    }
+
+    const onKeyUp = (ev: KeyboardEvent): void => {
+      pressedKeys.delete(ev.key.toLowerCase())
+    }
+
+    const onResize = (): void => {
+      const w = host.clientWidth || 1360
+      const h = host.clientHeight || 768
+      camera.aspect = w / h
+      camera.updateProjectionMatrix()
+      renderer.setSize(w, h)
+    }
+
+    renderer.domElement.addEventListener('pointerdown', onPointerDown)
+    renderer.domElement.addEventListener('pointermove', onPointerMove)
+    renderer.domElement.addEventListener('pointerup', onPointerUp)
+    window.addEventListener('keydown', onKeyDown)
+    window.addEventListener('keyup', onKeyUp)
+    window.addEventListener('resize', onResize)
+
+    // Interactive Zero-GC `requestAnimationFrame` Loop
+    let rafId = 0
+    let lastFrameMs = performance.now()
+    let fpsFrames = 0
+    let fpsAccumMs = 0
+    let playerTelAccumMs = 0
+    let lastReportedTileX = -1
+    let lastReportedTileY = -1
+    let lastTileReportMs = 0
+
+    const animate = (nowMs: number): void => {
+      rafId = requestAnimationFrame(animate)
+      if (manualCaptureOverride) return
+
+      const rawDt = (nowMs - lastFrameMs) * 0.001
+      lastFrameMs = nowMs
+      const dt = Math.max(0.001, Math.min(0.066, rawDt))
+      simElapsedSec += dt
+
+      const controllingNow =
+        isControllingPlayerRef.current && wizardStepRef.current === 'closed'
+      playerSys.update(
+        dt,
+        simElapsedSec,
+        camera,
+        pressedKeys,
+        controllingNow,
+        sharedUniforms.uWindStrength.value,
+      )
+
+      // Smooth cubic ease-in-out preset / focus flight OR delta-coupled 360° Orbit Follow-Cam
+      if (tweenActive) {
+        tweenElapsed += dt
+        const t = Math.min(1, tweenElapsed / activeTweenDuration)
+        const e = cubicEaseInOut(t)
+        camera.position.lerpVectors(tweenStartPos, tweenEndPos, e)
+        controls.target.lerpVectors(tweenStartTarget, tweenEndTarget, e)
+        if (t >= 1) {
+          tweenActive = false
+          followAnchorInitialized = false
+          npcFollowAnchorInit = false
+        }
+      } else if (controllingNow && playerSys.getPosition(_playerPos)) {
+        // Delta-coupled 3rd-person Follow-Cam: lets user freely orbit 360 deg & scroll-zoom while WASD moves!
+        _desiredPlayerAnchor.set(_playerPos.x, _playerPos.y + 1.85, _playerPos.z)
+        if (!followAnchorInitialized) {
+          _playerFollowAnchor.copy(_desiredPlayerAnchor)
+          followAnchorInitialized = true
+        } else {
+          const damp = 1.0 - Math.exp(-11.0 * dt)
+          const dx = (_desiredPlayerAnchor.x - _playerFollowAnchor.x) * damp
+          const dy = (_desiredPlayerAnchor.y - _playerFollowAnchor.y) * damp
+          const dz = (_desiredPlayerAnchor.z - _playerFollowAnchor.z) * damp
+          _playerFollowAnchor.x += dx
+          _playerFollowAnchor.y += dy
+          _playerFollowAnchor.z += dz
+          controls.target.x += dx
+          controls.target.y += dy
+          controls.target.z += dz
+          camera.position.x += dx
+          camera.position.y += dy
+          camera.position.z += dz
+        }
+      } else if (
+        currentFollowTarget &&
+        resolveActiveFollowAnchor(currentFollowTarget, _followLook)
+      ) {
+        // Delta-coupled 360° Orbit + Zoom Follow-Cam for Artisans, Walking Villagers & Highland Fauna
+        if (!npcFollowAnchorInit) {
+          _npcFollowAnchor.copy(_followLook)
+          npcFollowAnchorInit = true
+        } else {
+          const damp = 1.0 - Math.exp(-9.0 * dt)
+          const dx = (_followLook.x - _npcFollowAnchor.x) * damp
+          const dy = (_followLook.y - _npcFollowAnchor.y) * damp
+          const dz = (_followLook.z - _npcFollowAnchor.z) * damp
+          _npcFollowAnchor.x += dx
+          _npcFollowAnchor.y += dy
+          _npcFollowAnchor.z += dz
+          controls.target.x += dx
+          controls.target.y += dy
+          controls.target.z += dz
+          camera.position.x += dx
+          camera.position.y += dy
+          camera.position.z += dz
+        }
+      } else if (pressedKeys.size > 0) {
+        const panSpeed = (pressedKeys.has('shift') ? 135 : 68) * dt
+        camera.getWorldDirection(_camForward)
+        _camForward.y = 0
+        if (_camForward.lengthSq() > 1e-5) _camForward.normalize()
+        _camRight.crossVectors(_camForward, _upAxis).normalize()
+
+        if (pressedKeys.has('w') || pressedKeys.has('arrowup')) {
+          camera.position.addScaledVector(_camForward, panSpeed)
+          controls.target.addScaledVector(_camForward, panSpeed)
+        }
+        if (pressedKeys.has('s') || pressedKeys.has('arrowdown')) {
+          camera.position.addScaledVector(_camForward, -panSpeed)
+          controls.target.addScaledVector(_camForward, -panSpeed)
+        }
+        if (pressedKeys.has('d') || pressedKeys.has('arrowright')) {
+          camera.position.addScaledVector(_camRight, panSpeed)
+          controls.target.addScaledVector(_camRight, panSpeed)
+        }
+        if (pressedKeys.has('a') || pressedKeys.has('arrowleft')) {
+          camera.position.addScaledVector(_camRight, -panSpeed)
+          controls.target.addScaledVector(_camRight, -panSpeed)
+        }
+      }
+
+      clampCameraAboveTerrain(
+        world,
+        camera.position,
+        currentFollowTarget ? 1.35 : controllingNow ? 2.4 : 3.8,
+      )
+      controls.update()
+
+      stepWorldSystems(dt, simElapsedSec)
+
+      // Step Phase 6 Spatial Soundscape & Non-Spatial Ghibli × Tày Score (`0` per-frame allocations)
+      const activeWeather = skySys.getWeather()
+      const rainTarget =
+        activeWeather === 'monsoon_storm'
+          ? 1.0
+          : activeWeather === 'tropical_rain'
+            ? 0.78
+            : activeWeather === 'sun_shower_rainbow'
+              ? 0.38
+              : 0.0
+      if (playerSys.getPosition(_playerPos)) {
+        const pSnap = playerSys.sampleTelemetry()
+        playerAudioScratch.active = true
+        playerAudioScratch.x = _playerPos.x
+        playerAudioScratch.y = _playerPos.y
+        playerAudioScratch.z = _playerPos.z
+        playerAudioScratch.isMoving = Boolean(pSnap?.isMoving)
+        playerAudioScratch.isRunning = Boolean(pSnap?.isRunning)
+      } else {
+        playerAudioScratch.active = false
+        playerAudioScratch.isMoving = false
+        playerAudioScratch.isRunning = false
+      }
+      audioSys.update({
+        dt,
+        elapsedSec: simElapsedSec,
+        camera,
+        diurnal: skySys.getDiurnalPreset(),
+        nocturnalFactor: skySys.getNocturnalFactor(),
+        weather: activeWeather,
+        windStrength: sharedUniforms.uWindStrength.value,
+        windDirX: sharedUniforms.uWindDir.value.x,
+        windDirZ: sharedUniforms.uWindDir.value.y,
+        rainIntensity: rainTarget,
+        spillwayFlowRate: 0.88,
+        player: playerAudioScratch,
+      })
+
+      renderer.render(scene, camera)
+
+      // Live rotating Compass Rose SVG update via DOM ref (`0` React re-renders!)
+      if (compassDialRef.current) {
+        camera.getWorldDirection(_camForward)
+        // North is `-Z`: heading 0 deg when looking `-Z`, +90 deg when looking `+X` (East)
+        const headingDeg = (Math.atan2(_camForward.x, -_camForward.z) * 180) / Math.PI
+        compassDialRef.current.setAttribute('transform', `rotate(${(-headingDeg).toFixed(1)} 16 16)`)
+      }
+
+      // Throttled Player Telemetry HUD & Simulation Tile Sync (`~4.5 Hz` UI, `<= 0.7 Hz` API)
+      playerTelAccumMs += rawDt * 1000
+      if (playerTelAccumMs >= 220) {
+        playerTelAccumMs = 0
+        if (playerSys.hasActivePlayer()) {
+          const snap = playerSys.sampleTelemetry()
+          setPlayerTelemetry(snap)
+          if (snap && onPlayerTileChangeRef.current) {
+            const spec = playerSys.getPlayerSpec()
+            if (
+              spec?.agentId &&
+              (snap.tileX !== lastReportedTileX || snap.tileY !== lastReportedTileY) &&
+              nowMs - lastTileReportMs >= 1400
+            ) {
+              lastReportedTileX = snap.tileX
+              lastReportedTileY = snap.tileY
+              lastTileReportMs = nowMs
+              onPlayerTileChangeRef.current(spec.agentId, {
+                x: snap.tileX,
+                y: snap.tileY,
+              })
+            }
+          }
+        }
+      }
+
+      if (devEnabled) {
+        fpsFrames++
+        fpsAccumMs += rawDt * 1000
+        if (fpsAccumMs >= 500) {
+          const currentFps = Math.round((fpsFrames * 1000) / fpsAccumMs)
+          fpsFrames = 0
+          fpsAccumMs = 0
+          const audioDiag = audioSys.getDiagnostics()
+          setTelemetry({
+            fps: currentFps,
+            drawCalls: renderer.info.render.calls,
+            triangles: renderer.info.render.triangles,
+            camPos: [
+              Math.round(camera.position.x),
+              Math.round(camera.position.y),
+              Math.round(camera.position.z),
+            ],
+            kineticConcentrationPct: Math.round(kineticAudit.concentrationRatio * 1000) / 10,
+            activeSpatialVoices: audioDiag.activeSpatialVoices,
+            audioAssetsSummary:
+              (audioDiag.assetBankTotalCount ?? 0) > 0
+                ? `${audioDiag.assetBankLoadedCount ?? 0}/${audioDiag.assetBankTotalCount} .ogg`
+                : 'synth',
+            dominantHydraulicZone: audioDiag.dominantHydraulicZone,
+            musicSummary: audioDiag.musicIsResting
+              ? `${audioDiag.musicSuite} (breathing rest)`
+              : `${audioDiag.musicCueName}${audioDiag.musicUsingAsset ? ` [${audioDiag.musicAssetId}.ogg]` : ''}`,
+          })
+        }
+      }
+    }
+
+    rafId = requestAnimationFrame(animate)
+
+    return () => {
+      cancelAnimationFrame(rafId)
+      renderer.domElement.removeEventListener('pointerdown', onPointerDown)
+      renderer.domElement.removeEventListener('pointermove', onPointerMove)
+      renderer.domElement.removeEventListener('pointerup', onPointerUp)
+      window.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('keyup', onKeyUp)
+      window.removeEventListener('resize', onResize)
+
+      delete window.__naHangMapReady
+      delete window.__naHangSetPreset
+      delete window.__naHangSetCamera
+      delete window.__naHangSetTimePreset
+      delete window.__naHangSetWeather
+      delete window.__naHangSetStageMode
+      delete window.__naHangRenderAt
+      delete window.__naHangFlyImmediate
+      delete window.__naHangFocusArtisan
+      delete window.__naHangSetMusicMode
+      delete window.__naHangAudioDiagnostics
+      delete window.__naHangUnlockAudio
+      ctrlRef.current = null
+
+      audioSys.dispose()
+      playerSys.dispose()
+      avatarSys.dispose()
+      kineticSys.dispose()
+      assemblySys.dispose()
+      foliageSys.dispose()
+      waterSys.dispose()
+      terrainSys.dispose()
+      skySys.dispose()
+      controls.dispose()
+      renderer.dispose()
+      if (renderer.domElement.parentElement === host) {
+        host.removeChild(renderer.domElement)
+      }
+    }
+  }, [isCaptureMode])
+
+  const activatePlayerAt = useCallback(
+    (spec: PlayerCharacterSpec, worldX: number, worldZ: number, yawRad?: number) => {
+      const ctrl = ctrlRef.current
+      if (!ctrl) return
+      const resolved = ctrl.playerSys.dropPlayerAt(spec, worldX, worldZ, yawRad)
+      ctrl.avatarSys.setHiddenAvatarId(spec.agentId ?? null)
+      ctrl.setFollowTarget(null)
+      setFollowTargetState(null)
+      setSelectedArtisan(null)
+      setSelectedVillager(null)
+      setSelectedFauna(null)
+      setSelectedLandmark(null)
+      setActivePlayer(spec)
+      setPendingSpec(spec)
+      setWizardStep('closed')
+      wizardStepRef.current = 'closed'
+      setIsControllingPlayer(true)
+      isControllingPlayerRef.current = true
+      setPlayerTelemetry(ctrl.playerSys.sampleTelemetry())
+      ctrl.flyToPlayer3rdPerson(
+        resolved.x,
+        resolved.y,
+        resolved.z,
+        yawRad ?? ctrl.playerSys.getHeadingYaw(),
+      )
+    },
+    [],
+  )
+
+  const handlePreviewPlace = useCallback((place: DropPlaceOption) => {
+    setPreviewPlaceId(place.id)
+    const ctrl = ctrlRef.current
+    if (!ctrl) return
+    const resolved = ctrl.playerSys.setDropPreviewPoint({ x: place.x, z: place.z })
+    const tx = resolved?.x ?? place.x
+    const ty = resolved?.y ?? place.y
+    const tz = resolved?.z ?? place.z
+    ctrl.flyToCameraTarget(
+      place.camPos[0],
+      place.camPos[1],
+      place.camPos[2],
+      tx,
+      ty + 2.0,
+      tz,
+      0.78,
+    )
+  }, [])
+
+  const handleConfirmDropAtPlace = useCallback(
+    async (
+      spec: PlayerCharacterSpec,
+      place: { x: number; z: number; yawRad?: number; label?: string },
+      newSimCharForm?: NewSimCharacterForm,
+    ) => {
+      setDropError(null)
+      let finalSpec: PlayerCharacterSpec = {
+        ...spec,
+        name: spec.name.trim() || defaultExplorerName || 'Valley Explorer',
+      }
+
+      if (onDropCharacterToSimulation) {
+        setDropSubmitting(true)
+        try {
+          const tilePos = worldXZToTile(worldModel, place.x, place.z)
+          const res = await onDropCharacterToSimulation({
+            spec: finalSpec,
+            tilePos,
+            worldPos: { x: place.x, z: place.z },
+            newSimCharForm,
+          })
+          if (res?.agentId) {
+            finalSpec = { ...finalSpec, agentId: res.agentId }
+          }
+          if (res?.characterId !== undefined) {
+            finalSpec = { ...finalSpec, characterId: res.characterId }
+          }
+        } catch (err) {
+          setDropError(err instanceof Error ? err.message : 'Failed to drop character into simulation')
+          setDropSubmitting(false)
+          return
+        }
+        setDropSubmitting(false)
+      }
+
+      activatePlayerAt(finalSpec, place.x, place.z, place.yawRad)
+    },
+    [activatePlayerAt, defaultExplorerName, onDropCharacterToSimulation, worldModel],
+  )
+
+  useEffect(() => {
+    confirmMapClickDropRef.current = (worldX: number, worldZ: number) => {
+      void handleConfirmDropAtPlace(pendingSpecRef.current, { x: worldX, z: worldZ })
+    }
+  }, [handleConfirmDropAtPlace])
+
+  const handleToggleControlling = useCallback(() => {
+    const ctrl = ctrlRef.current
+    if (!ctrl || !ctrl.playerSys.hasActivePlayer()) return
+    setIsControllingPlayer((prev) => {
+      const next = !prev
+      isControllingPlayerRef.current = next
+      if (next && ctrl.playerSys.getPosition(_playerPos)) {
+        ctrl.flyToPlayer3rdPerson(
+          _playerPos.x,
+          _playerPos.y,
+          _playerPos.z,
+          ctrl.playerSys.getHeadingYaw(),
+        )
+      }
+      return next
+    })
+  }, [])
+
+  const handleExitPlayer = useCallback(() => {
+    const ctrl = ctrlRef.current
+    if (ctrl) {
+      ctrl.playerSys.removePlayer()
+      ctrl.avatarSys.setHiddenAvatarId(null)
+    }
+    setActivePlayer(null)
+    setPlayerTelemetry(null)
+    setIsControllingPlayer(false)
+    isControllingPlayerRef.current = false
+  }, [])
+
+  const handleControlVillager = useCallback(
+    (villager: SelectedVillagerInfo) => {
+      const ctrl = ctrlRef.current
+      if (!ctrl) return
+      const av = ctrl.avatarSys.getAvatarById(villager.id)
+      const personaIdx = NA_HANG_PERSONAS.findIndex((p) => p.id === villager.id)
+      const styleIdx =
+        personaIdx >= 0
+          ? personaIdx
+          : inferPersonaStyleIndex(`${villager.name} ${villager.role} ${villager.activity}`, 6)
+      const targetX = av ? av.position.x : dropPlaces[0].x
+      const targetZ = av ? av.position.z : dropPlaces[0].z
+      const targetYaw = av ? av.headingYawRad : 0
+
+      activatePlayerAt(
+        {
+          characterId: null,
+          agentId: villager.id,
+          name: villager.name,
+          pronunciatio: villager.pronunciatio || '🧭',
+          styleIndex: styleIdx,
+          currently: villager.activity,
+        },
+        targetX,
+        targetZ,
+        targetYaw,
+      )
+    },
+    [activatePlayerAt, dropPlaces],
+  )
+
+  // External parent triggers (`openDropWizardNonce` & `externalControlRequest` from SimulatePage)
+  const lastWizardNonceRef = useRef<number | undefined>(openDropWizardNonce)
+  useEffect(() => {
+    if (openDropWizardNonce !== undefined && openDropWizardNonce !== lastWizardNonceRef.current) {
+      lastWizardNonceRef.current = openDropWizardNonce
+      if (openDropWizardNonce > 0) {
+        setDropError(null)
+        setWizardStep('character')
+      }
+    }
+  }, [openDropWizardNonce])
+
+  const lastExternalControlNonceRef = useRef<number | undefined>(externalControlRequest?.nonce)
+  useEffect(() => {
+    if (
+      externalControlRequest &&
+      externalControlRequest.nonce !== lastExternalControlNonceRef.current
+    ) {
+      lastExternalControlNonceRef.current = externalControlRequest.nonce
+      const ag = externalControlRequest.agent
+      const ctrl = ctrlRef.current
+      const av = ctrl?.avatarSys.getAvatarById(ag.id)
+      let targetX = dropPlaces[0]?.x ?? 0
+      let targetZ = dropPlaces[0]?.z ?? 0
+      let targetYaw = 0
+      if (av) {
+        targetX = av.position.x
+        targetZ = av.position.z
+        targetYaw = av.headingYawRad
+      } else if (ag.location) {
+        const xz = tileToWorldXZ(worldModel, ag.location.x, ag.location.y)
+        targetX = xz[0]
+        targetZ = xz[1]
+      }
+      activatePlayerAt(
+        {
+          characterId: null,
+          agentId: ag.id,
+          name: ag.name,
+          pronunciatio: ag.pronunciatio?.trim() || '🧭',
+          styleIndex: inferPersonaStyleIndex(
+            `${ag.name} ${ag.innate ?? ''} ${ag.currently ?? ''}`,
+            6,
+          ),
+          currently: ag.currently || 'Exploring Na Hang Valley',
+        },
+        targetX,
+        targetZ,
+        targetYaw,
+      )
+    }
+  }, [externalControlRequest, activatePlayerAt, dropPlaces, worldModel])
+
+  const handleSelectPreset = useCallback((presetId: NaHangPresetId) => {
+    setActivePreset(presetId)
+    setFollowTargetState(null)
+    if (isControllingPlayerRef.current) {
+      isControllingPlayerRef.current = false
+      setIsControllingPlayer(false)
+    }
+    ctrlRef.current?.flyToPreset(presetId, false)
+  }, [])
+
+  const handleSelectDiurnal = useCallback((next: DiurnalPresetId) => {
+    setDiurnal(next)
+    ctrlRef.current?.setDiurnal(next)
+  }, [])
+
+  const handleSelectWeather = useCallback((next: NaHangWeatherId) => {
+    setWeather(next)
+    ctrlRef.current?.setWeatherState(next)
+  }, [])
+
+  const handleSetMusicMode = useCallback((mode: NaHangMusicMode) => {
+    const ctrl = ctrlRef.current
+    if (!ctrl) return
+    if (!ctrl.audioSys.getMixerState().unlocked && !ctrl.audioSys.getMixerState().muted) {
+      void ctrl.audioSys.unlock()
+    }
+    ctrl.audioSys.setMusicMode(mode)
+  }, [])
+
+  const handleToggleVillagerFollow = useCallback(() => {
+    const ctrl = ctrlRef.current
+    if (!ctrl || !selectedVillager) return
+    const isFollowingThis =
+      followTarget?.kind === 'villager' && followTarget.id === selectedVillager.id
+    if (isFollowingThis) {
+      setFollowTargetState(null)
+      ctrl.setFollowTarget(null)
+    } else {
+      ctrl.focusVillagerPortrait(selectedVillager.id)
+    }
+  }, [selectedVillager, followTarget])
+
+  const handleCycleArtisan = useCallback(
+    (delta: number) => {
+      const ctrl = ctrlRef.current
+      if (!ctrl) return
+      const list = ctrl.assemblySys.craftArtisans
+      if (list.length === 0) return
+      const curIdx = selectedArtisan ? list.findIndex((a) => a.id === selectedArtisan.id) : -1
+      const nextIdx =
+        curIdx < 0
+          ? 0
+          : (((curIdx + delta) % list.length) + list.length) % list.length
+      if (!ctrl.audioSys.getMixerState().unlocked && !ctrl.audioSys.getMixerState().muted) {
+        void ctrl.audioSys.unlock()
+      }
+      ctrl.focusCraftArtisan(list[nextIdx].id, false)
+    },
+    [selectedArtisan],
+  )
+
+  const handleCycleVillager = useCallback(
+    (delta: number) => {
+      const ctrl = ctrlRef.current
+      if (!ctrl) return
+      const list = ctrl.avatarSys.avatars
+      if (list.length === 0) return
+      const curIdx = selectedVillager ? list.findIndex((a) => a.id === selectedVillager.id) : -1
+      const nextIdx =
+        curIdx < 0
+          ? 0
+          : (((curIdx + delta) % list.length) + list.length) % list.length
+      ctrl.focusVillagerPortrait(list[nextIdx].id)
+    },
+    [selectedVillager],
+  )
+
+  const handleCycleFauna = useCallback(
+    (delta: number) => {
+      const ctrl = ctrlRef.current
+      if (!ctrl) return
+      const list = ctrl.getFaunaList()
+      if (list.length === 0) return
+      const curIdx = selectedFauna ? list.findIndex((f) => f.id === selectedFauna.id) : -1
+      const nextIdx =
+        curIdx < 0
+          ? 0
+          : (((curIdx + delta) % list.length) + list.length) % list.length
+      if (!ctrl.audioSys.getMixerState().unlocked && !ctrl.audioSys.getMixerState().muted) {
+        void ctrl.audioSys.unlock()
+      }
+      ctrl.focusFaunaPortrait(list[nextIdx].id)
+    },
+    [selectedFauna],
+  )
+
+  return (
+    <div
+      className={`relative w-full h-full overflow-hidden select-none bg-[#1c2d35] ${className}`}
+      style={{ minHeight: '480px' }}
+    >
+      <div ref={hostRef} className="w-full h-full" />
+
+      {/* Progressive-Disclosure Spatial HUD (<= 12% viewport occlusion; hidden in ?capture=1) */}
+      {!isCaptureMode && (
+        <>
+          <div className="pointer-events-none absolute inset-0 z-10 flex flex-col justify-between p-3 text-[#f6f1e3]">
+            {/* Top Row: Compact Region + Compass + Atmosphere Pill (Left) & Collapsible Inspector (Right) */}
+            <div className="flex items-start justify-between gap-2">
+              <div className="pointer-events-auto flex max-w-[490px] flex-col gap-1.5 rounded-xl border border-[#e6dfd0]/25 bg-[#1d2b32]/82 px-3 py-2 shadow-lg backdrop-blur-md">
+                <div className="flex items-center gap-2">
+                  <svg width="32" height="32" viewBox="0 0 32 32" className="shrink-0">
+                    <circle cx="16" cy="16" r="14.5" fill="#152228" stroke="#c4ae88" strokeWidth="1.2" />
+                    <g ref={compassDialRef}>
+                      <polygon points="16,4 19,16 16,13.8 13,16" fill="#d95d43" />
+                      <polygon points="16,28 19,16 16,18.2 13,16" fill="#e6dfd0" fillOpacity="0.72" />
+                      <text x="16" y="10.5" textAnchor="middle" fontSize="5.2" fontWeight="700" fill="#ffe4a8">
+                        N
+                      </text>
+                    </g>
+                  </svg>
+                  <div className="leading-tight">
+                    <div className="text-xs font-bold tracking-wide text-[#faf4e4]">
+                      Na Hang • Tuyên Quang 342 MW
+                    </div>
+                    <div className="text-[10px] text-[#cbbfa8]">
+                      Sông Gâm Gorge &amp; Tày Foothills
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setAtmosphereOpen((v) => !v)}
+                    className="ml-0.5 rounded-lg border border-[#e6dfd0]/25 bg-[#2a3d46]/80 px-2 py-1 text-[10px] font-semibold whitespace-nowrap text-[#f7dca1] hover:bg-[#364f5a]"
+                  >
+                    {atmosphereOpen ? 'Hide Sky' : `${diurnal.replace('_', ' ')} • ${weather.split('_')[0]}`}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const ctrl = ctrlRef.current
+                      if (!ctrl) return
+                      if (!audioMixer.unlocked && !audioMixer.muted) {
+                        void ctrl.audioSys.unlock()
+                      } else {
+                        ctrl.audioSys.toggleMute()
+                      }
+                    }}
+                    title="Toggle Spatial Soundscape & Music [M]"
+                    className={`rounded-lg border px-2 py-1 text-[10px] font-semibold whitespace-nowrap transition ${
+                      !audioMixer.muted && audioMixer.unlocked
+                        ? 'border-[#4cb8a8]/55 bg-[#21454a]/90 text-[#9ff0e2] hover:bg-[#2a575d]'
+                        : audioMixer.muted
+                          ? 'border-[#e6dfd0]/20 bg-[#263840]/80 text-[#b9ae98] hover:bg-[#324954]'
+                          : 'border-[#e5a946]/50 bg-[#3a3322]/85 text-[#ffe29e] hover:bg-[#4b422b]'
+                    }`}
+                  >
+                    {audioMixer.muted ? '🔇 [M]' : audioMixer.unlocked ? '🔊 [M]' : '🔈 [M]'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAudioMixerOpen((v) => !v)}
+                    title="Audio Mixer (Spatial World vs Ghibli × Tày Score)"
+                    className="rounded-lg border border-[#e6dfd0]/20 bg-[#263840]/80 px-1.5 py-1 text-[10px] text-[#e6dfd0] hover:bg-[#324954]"
+                  >
+                    {audioMixerOpen ? '▴' : '🎚️'}
+                  </button>
+                </div>
+
+                {audioMixerOpen && (
+                  <div className="flex flex-col gap-1 border-t border-[#e6dfd0]/15 pt-1.5 text-[10px]">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="w-28 shrink-0 whitespace-nowrap text-[#cbbfa8]">Master</span>
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        value={Math.round(audioMixer.masterVolume * 100)}
+                        onChange={(e) => ctrlRef.current?.audioSys.setMasterVolume(Number(e.target.value) / 100)}
+                        className="h-1.5 min-w-0 flex-1 accent-[#e5a946]"
+                      />
+                      <span className="w-8 shrink-0 text-right font-mono text-[#faf4e4]">
+                        {Math.round(audioMixer.masterVolume * 100)}%
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="w-28 shrink-0 whitespace-nowrap text-[#8fd4c8]">3D Spatial</span>
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        value={Math.round(audioMixer.spatialVolume * 100)}
+                        onChange={(e) => ctrlRef.current?.audioSys.setSpatialVolume(Number(e.target.value) / 100)}
+                        className="h-1.5 min-w-0 flex-1 accent-[#4cb8a8]"
+                      />
+                      <span className="w-8 shrink-0 text-right font-mono text-[#faf4e4]">
+                        {Math.round(audioMixer.spatialVolume * 100)}%
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="w-28 shrink-0 whitespace-nowrap text-[#f7dca1]">Ghibli × Tày</span>
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        value={Math.round(audioMixer.musicVolume * 100)}
+                        onChange={(e) => ctrlRef.current?.audioSys.setMusicVolume(Number(e.target.value) / 100)}
+                        className="h-1.5 min-w-0 flex-1 accent-[#f6b94d]"
+                      />
+                      <span className="w-8 shrink-0 text-right font-mono text-[#faf4e4]">
+                        {Math.round(audioMixer.musicVolume * 100)}%
+                      </span>
+                    </div>
+                    <div className="mt-0.5 flex items-center gap-1 pt-0.5">
+                      <span className="shrink-0 text-[9.5px] text-[#cbbfa8]">Score:</span>
+                      <button
+                        type="button"
+                        onClick={() => handleSetMusicMode('auto_diurnal')}
+                        className={`flex-1 rounded-md px-1.5 py-0.5 text-[9.5px] font-semibold transition ${
+                          audioMixer.musicMode !== 'hat_then_dan_tinh'
+                            ? 'bg-[#e5a946] text-[#182228]'
+                            : 'bg-[#263840] text-[#e6dfd0] hover:bg-[#324954]'
+                        }`}
+                      >
+                        Auto Diurnal
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleSetMusicMode('hat_then_dan_tinh')}
+                        className={`flex-1 rounded-md px-1.5 py-0.5 text-[9.5px] font-semibold transition ${
+                          audioMixer.musicMode === 'hat_then_dan_tinh'
+                            ? 'bg-[#d95d43] text-[#faf4e4]'
+                            : 'bg-[#263840] text-[#ffe29e] hover:bg-[#324954]'
+                        }`}
+                      >
+                        🎶 Hát Then &amp; Đàn Tính
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {atmosphereOpen && (
+                  <div className="flex flex-col gap-1.5 border-t border-[#e6dfd0]/15 pt-1.5 text-[10px]">
+                    <div className="flex flex-wrap gap-1">
+                      {DIURNAL_OPTIONS.map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => handleSelectDiurnal(opt.id)}
+                          className={`rounded-md px-2 py-0.5 font-medium transition ${
+                            diurnal === opt.id
+                              ? 'bg-[#e5a946] text-[#182228]'
+                              : 'bg-[#263840] text-[#e6dfd0] hover:bg-[#324954]'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="flex flex-wrap gap-1">
+                      {WEATHER_OPTIONS.map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => handleSelectWeather(opt.id)}
+                          className={`rounded-md px-2 py-0.5 font-medium transition ${
+                            weather === opt.id
+                              ? 'bg-[#4cb8a8] text-[#132226]'
+                              : 'bg-[#263840] text-[#e6dfd0] hover:bg-[#324954]'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Top-Right Progressive-Disclosure Artisan / Villager / Fauna / Landmark Inspector */}
+              <div className="pointer-events-auto max-w-[308px] rounded-xl border border-[#e6dfd0]/25 bg-[#1d2b32]/82 px-3 py-2 text-xs shadow-lg backdrop-blur-md">
+                {selectedArtisan ? (
+                  <div className="flex flex-col gap-1">
+                    <div className="flex items-center justify-between gap-1.5">
+                      <span className="font-bold text-[#ffe29e]">
+                        {selectedArtisan.pronunciatio} {selectedArtisan.name}
+                      </span>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => handleCycleArtisan(-1)}
+                          title="Previous Craft Artisan"
+                          className="rounded bg-[#263840] px-1.5 py-0.5 text-[9.5px] text-[#e6dfd0] hover:bg-[#344d58]"
+                        >
+                          ◀
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleCycleArtisan(1)}
+                          title="Next Craft Artisan [G]"
+                          className="rounded bg-[#263840] px-1.5 py-0.5 text-[9.5px] text-[#e6dfd0] hover:bg-[#344d58]"
+                        >
+                          ▶
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedArtisan(null)
+                            setFollowTargetState(null)
+                            ctrlRef.current?.setFollowTarget(null)
+                          }}
+                          className="ml-0.5 text-[10px] text-[#cbbfa8] hover:text-white"
+                        >
+                          ✕
+                        </button>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1 text-[9.5px]">
+                      <span className="rounded bg-[#2e4652] px-1.5 py-0.5 font-semibold text-[#9ff0e2]">
+                        {selectedArtisan.ethnicGroup}
+                      </span>
+                      <span className="font-medium text-[#f7dca1]">{selectedArtisan.title}</span>
+                    </div>
+                    <div className="text-[10px] text-[#cbbfa8]">
+                      📍 {selectedArtisan.stationLandmarkName}
+                    </div>
+                    <div className="text-[10.5px] leading-snug text-[#f4efe3]">
+                      {selectedArtisan.activity}
+                    </div>
+                    <div className="rounded-md border border-[#4cb8a8]/30 bg-[#16272d]/80 px-2 py-1 text-[9.5px] text-[#9de7da]">
+                      🔊 {selectedArtisan.acousticCueSummary}
+                    </div>
+                    <div className="text-[9.5px] italic text-[#bfb49d]">
+                      {selectedArtisan.heritageNote}
+                    </div>
+                    <div className="mt-1 flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const ctrl = ctrlRef.current
+                          if (!ctrl) return
+                          if (
+                            !ctrl.audioSys.getMixerState().unlocked &&
+                            !ctrl.audioSys.getMixerState().muted
+                          ) {
+                            void ctrl.audioSys.unlock()
+                          }
+                          ctrl.focusCraftArtisan(selectedArtisan.id, false)
+                        }}
+                        className={`flex-1 rounded-md px-2 py-1 text-[10px] font-semibold transition ${
+                          followTarget?.kind === 'artisan' && followTarget.id === selectedArtisan.id
+                            ? 'bg-[#e5a946] text-[#182228]'
+                            : 'bg-[#2c434d] text-[#f6f1e3] hover:bg-[#395663]'
+                        }`}
+                      >
+                        {followTarget?.kind === 'artisan' && followTarget.id === selectedArtisan.id
+                          ? '🎥 360° Orbit Active'
+                          : '🔊 Focus & Listen'}
+                      </button>
+                      {selectedArtisan.role === 'tay_hat_then_singer' && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleSetMusicMode(
+                              audioMixer.musicMode === 'hat_then_dan_tinh'
+                                ? 'auto_diurnal'
+                                : 'hat_then_dan_tinh',
+                            )
+                          }
+                          className={`rounded-md px-2 py-1 text-[10px] font-bold transition ${
+                            audioMixer.musicMode === 'hat_then_dan_tinh'
+                              ? 'bg-[#d95d43] text-[#faf4e4]'
+                              : 'bg-[#4cb8a8] text-[#102126] hover:bg-[#5ec8b8]'
+                          }`}
+                        >
+                          {audioMixer.musicMode === 'hat_then_dan_tinh'
+                            ? '🎶 Hát Then On'
+                            : '🎵 Hát Then Score'}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ) : selectedVillager ? (
+                  <div className="flex flex-col gap-1">
+                    <div className="flex items-center justify-between gap-1.5">
+                      <span className="font-bold text-[#ffe29e]">
+                        {selectedVillager.pronunciatio} {selectedVillager.name}
+                      </span>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => handleCycleVillager(-1)}
+                          title="Previous Villager"
+                          className="rounded bg-[#263840] px-1.5 py-0.5 text-[9.5px] text-[#e6dfd0] hover:bg-[#344d58]"
+                        >
+                          ◀
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleCycleVillager(1)}
+                          title="Next Villager"
+                          className="rounded bg-[#263840] px-1.5 py-0.5 text-[9.5px] text-[#e6dfd0] hover:bg-[#344d58]"
+                        >
+                          ▶
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedVillager(null)
+                            setFollowTargetState(null)
+                            ctrlRef.current?.setFollowTarget(null)
+                            ctrlRef.current?.setSelectedAvatarId(null)
+                          }}
+                          className="ml-0.5 text-[10px] text-[#cbbfa8] hover:text-white"
+                        >
+                          ✕
+                        </button>
+                      </div>
+                    </div>
+                    <div className="text-[10px] font-medium text-[#8fd4c8]">{selectedVillager.role}</div>
+                    <div className="text-[11px] text-[#f2ece0]">{selectedVillager.activity}</div>
+                    <div className="text-[9.5px] text-[#b9ae98]">{selectedVillager.traitsSummary}</div>
+                    <div className="mt-1 flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={handleToggleVillagerFollow}
+                        className={`flex-1 rounded-md px-2 py-1 text-[10px] font-semibold transition ${
+                          followTarget?.kind === 'villager' &&
+                          followTarget.id === selectedVillager.id
+                            ? 'bg-[#e5a946] text-[#182228]'
+                            : 'bg-[#2c434d] text-[#f6f1e3] hover:bg-[#395663]'
+                        }`}
+                      >
+                        {followTarget?.kind === 'villager' &&
+                        followTarget.id === selectedVillager.id
+                          ? 'Following 360° (ESC)'
+                          : '🎥 Follow'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleControlVillager(selectedVillager)}
+                        className="flex-1 rounded-md bg-[#4cb8a8] px-2 py-1 text-[10px] font-bold text-[#102126] transition hover:bg-[#5ec8b8]"
+                      >
+                        🎮 Control
+                      </button>
+                    </div>
+                  </div>
+                ) : selectedFauna ? (
+                  <div className="flex flex-col gap-1">
+                    <div className="flex items-center justify-between gap-1.5">
+                      <span className="font-bold text-[#ffe29e]">
+                        {selectedFauna.pronunciatio} {selectedFauna.vietnameseName}
+                      </span>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => handleCycleFauna(-1)}
+                          title="Previous Highland Fauna"
+                          className="rounded bg-[#263840] px-1.5 py-0.5 text-[9.5px] text-[#e6dfd0] hover:bg-[#344d58]"
+                        >
+                          ◀
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleCycleFauna(1)}
+                          title="Next Highland Fauna"
+                          className="rounded bg-[#263840] px-1.5 py-0.5 text-[9.5px] text-[#e6dfd0] hover:bg-[#344d58]"
+                        >
+                          ▶
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedFauna(null)
+                            setFollowTargetState(null)
+                            ctrlRef.current?.setFollowTarget(null)
+                          }}
+                          className="ml-0.5 text-[10px] text-[#cbbfa8] hover:text-white"
+                        >
+                          ✕
+                        </button>
+                      </div>
+                    </div>
+                    <div className="text-[10px] font-medium text-[#8fd4c8]">
+                      {selectedFauna.speciesSubtitle}
+                    </div>
+                    <div className="text-[10.5px] text-[#f2ece0]">{selectedFauna.motionSummary}</div>
+                    <div className="rounded-md border border-[#4cb8a8]/30 bg-[#16272d]/80 px-2 py-1 text-[9.5px] text-[#9de7da]">
+                      🔊 {selectedFauna.acousticSummary}
+                    </div>
+                    <div className="mt-1 flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => ctrlRef.current?.focusFaunaPortrait(selectedFauna.id)}
+                        className={`flex-1 rounded-md px-2 py-1 text-[10px] font-semibold transition ${
+                          followTarget?.kind === 'fauna' && followTarget.id === selectedFauna.id
+                            ? 'bg-[#e5a946] text-[#182228]'
+                            : 'bg-[#2c434d] text-[#f6f1e3] hover:bg-[#395663]'
+                        }`}
+                      >
+                        {followTarget?.kind === 'fauna' && followTarget.id === selectedFauna.id
+                          ? '🎥 Following 360° (ESC)'
+                          : '🔊 Focus & Listen'}
+                      </button>
+                    </div>
+                  </div>
+                ) : selectedLandmark ? (
+                  <div className="flex flex-col gap-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-bold text-[#ffe29e]">{selectedLandmark.realWorldName}</span>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedLandmark(null)}
+                        className="text-[10px] text-[#cbbfa8] hover:text-white"
+                      >
+                        ✕
+                      </button>
+                    </div>
+                    <div className="text-[10px] text-[#8fd4c8]">
+                      {selectedLandmark.category.replace(/_/g, ' ')} • {selectedLandmark.y.toFixed(1)}m
+                    </div>
+                    <div className="text-[10px] text-[#ddd5c4]">{selectedLandmark.notes}</div>
+                    <div className="mt-1 flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          ctrlRef.current?.flyToPoint(
+                            selectedLandmark.x,
+                            selectedLandmark.y,
+                            selectedLandmark.z,
+                          )
+                        }
+                        className="flex-1 rounded-md bg-[#2c434d] px-2 py-1 text-[10px] font-semibold text-[#f6f1e3] hover:bg-[#395663]"
+                      >
+                        Focus Here
+                      </button>
+                      {activePlayer ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const ctrl = ctrlRef.current
+                            if (!ctrl) return
+                            ctrl.playerSys.setWalkDestination(
+                              selectedLandmark.x,
+                              selectedLandmark.z,
+                              false,
+                            )
+                            setIsControllingPlayer(true)
+                            isControllingPlayerRef.current = true
+                            setSelectedLandmark(null)
+                          }}
+                          className="flex-1 rounded-md bg-[#4cb8a8] px-2 py-1 text-[10px] font-bold text-[#102126] hover:bg-[#5ec8b8]"
+                        >
+                          🚶 Walk Here
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDropError(null)
+                            setWizardStep('character')
+                          }}
+                          className="flex-1 rounded-md bg-[#e5a946] px-2 py-1 text-[10px] font-bold text-[#182228] hover:bg-[#f0b857]"
+                        >
+                          🪂 Drop Here
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex flex-col gap-1 text-[10.5px] text-[#d8d0bf]">
+                    {dropMode ? (
+                      <span className="font-semibold text-[#ffe29e]">
+                        Drop Mode: Click terrain to place character
+                      </span>
+                    ) : isControllingPlayer ? (
+                      <span className="text-[#8fd4c8]">
+                        Controlling <strong>{activePlayer?.name}</strong> • Click ground to walk
+                      </span>
+                    ) : (
+                      <>
+                        <span>Click artisan, villager, fauna or landmark</span>
+                        <div className="flex items-center gap-1 pt-0.5">
+                          <button
+                            type="button"
+                            onClick={() => handleCycleArtisan(1)}
+                            className="rounded-md border border-[#e5a946]/45 bg-[#342f22]/85 px-2 py-0.5 text-[10px] font-semibold text-[#ffe29e] hover:bg-[#463f2c]"
+                          >
+                            🎶 Artisans [G]
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleCycleFauna(1)}
+                            className="rounded-md border border-[#4cb8a8]/40 bg-[#20383c]/85 px-2 py-0.5 text-[10px] font-semibold text-[#9ff0e2] hover:bg-[#2a4a4f]"
+                          >
+                            🐃 Fauna
+                          </button>
+                        </div>
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Bottom Row: Concise [1]-[6] Camera Preset Dock + Optional [F3]/[D] Dev Telemetry */}
+            <div className="flex items-end justify-between gap-2">
+              <div className="pointer-events-auto flex flex-wrap items-center gap-1 rounded-xl border border-[#e6dfd0]/25 bg-[#1d2b32]/82 px-2 py-1.5 shadow-lg backdrop-blur-md">
+                {PRESET_LIST.map((pr) => (
+                  <button
+                    key={pr.id}
+                    type="button"
+                    onClick={() => handleSelectPreset(pr.id)}
+                    className={`rounded-lg px-2.5 py-1 text-[10.5px] font-semibold transition ${
+                      activePreset === pr.id && !isControllingPlayer
+                        ? 'bg-[#e5a946] text-[#172126]'
+                        : 'bg-[#263840]/85 text-[#ece5d5] hover:bg-[#344d58]'
+                    }`}
+                  >
+                    <span className="mr-1 opacity-75">[{pr.key}]</span>
+                    {pr.label}
+                  </button>
+                ))}
+              </div>
+
+              {devOpen && (
+                <div className="pointer-events-auto rounded-xl border border-[#8fd4c8]/35 bg-[#152228]/90 px-3 py-1.5 font-mono text-[10px] text-[#bfe8df] shadow-lg">
+                  <div>
+                    {telemetry.fps} FPS • {telemetry.drawCalls} draws • {(telemetry.triangles / 1000).toFixed(1)}k tris
+                  </div>
+                  <div>
+                    Cam [{telemetry.camPos.join(', ')}] • Motion {telemetry.kineticConcentrationPct}% in 4 corridors
+                  </div>
+                  <div>
+                    Audio {telemetry.activeSpatialVoices} 3D voices • {telemetry.audioAssetsSummary} ({telemetry.dominantHydraulicZone}) • BGM {telemetry.musicSummary}
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+
+          <DropCharacterOverlay
+            wizardStep={wizardStep}
+            onChangeWizardStep={(step) => {
+              setDropError(null)
+              setWizardStep(step)
+            }}
+            dropPlaces={dropPlaces}
+            previewPlaceId={previewPlaceId}
+            onPreviewPlace={handlePreviewPlace}
+            onConfirmDropAtPlace={handleConfirmDropAtPlace}
+            pendingSpec={pendingSpec}
+            onChangePendingSpec={setPendingSpec}
+            activePlayer={activePlayer}
+            playerTelemetry={playerTelemetry}
+            isControlling={isControllingPlayer}
+            onToggleControlling={handleToggleControlling}
+            onExitPlayer={handleExitPlayer}
+            initialCharacterId={initialCharacterId}
+            simId={simId}
+            isSimAdmin={isSimAdmin}
+            simAgents={agents}
+            isAuthenticated={isAuthenticated}
+            defaultExplorerName={defaultExplorerName}
+            dropSubmitting={dropSubmitting}
+            dropError={dropError}
+          />
+        </>
+      )}
+    </div>
+  )
+}
+
+export default World3DCanvas
