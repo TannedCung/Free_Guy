@@ -1,0 +1,40 @@
+{
+  "domain": "music",
+  "assets": [
+    {
+      "id": "bgm_dawn_mist",
+      "kind": "bgm_track",
+      "duration_sec": 42.0,
+      "force_instrumental": true,
+      "prompt": "Intimate F Lydian pastoral chamber miniature at 74 BPM evoking mist rising over an emerald mountain gorge at dawn; warm felt upright piano playing open ninth and quartal voicings with gentle rubato, delicate breathy Vietnamese bamboo transverse flute melody, soft plucked three-string hollow gourd lute harmonics, crystalline celesta dewdrops, and lyrical solo cello sustain; purely instrumental acoustic chamber score, warm natural wooden hall."
+    },
+    {
+      "id": "bgm_day_terraces",
+      "kind": "bgm_track",
+      "duration_sec": 45.0,
+      "force_instrumental": true,
+      "prompt": "Warm sunlit pastoral chamber piece in G major add9 and pentatonic harmony at 88 BPM evoking peaceful green mountain terraces and a clear emerald river valley; buoyant felt upright piano voicings, cheerful plucked Vietnamese three-string gourd lute melody with graceful pentatonic ornaments, airy bamboo transverse flute phrases, and warm legato and pizzicato string quartet accompaniment; purely instrumental acoustic chamber score."
+    },
+    {
+      "id": "bgm_sunset_hearth",
+      "kind": "bgm_track",
+      "duration_sec": 45.0,
+      "force_instrumental": true,
+      "prompt": "Nostalgic golden-hour acoustic chamber ballad in E-flat major seventh and A-flat Lydian at 72 BPM evoking amber sunset light over mountain stilt houses and calm river reflections; singing expressive solo cello lead with warm vibrato, tender felt upright piano arpeggios, gentle bamboo transverse flute countermelody, and soft plucked three-string gourd lute; purely instrumental acoustic chamber score."
+    },
+    {
+      "id": "bgm_night_starlight",
+      "kind": "bgm_track",
+      "duration_sec": 42.0,
+      "force_instrumental": true,
+      "prompt": "Serene nocturnal mountain valley lullaby in D-flat major ninth and B-flat pentatonic at 60 BPM under clear starlight; sparse delicate high felt upright piano notes with generous rubato breathing space, soft crystalline celesta bell harmonics, whisper-gentle plucked three-string gourd lute, and warm muted solo cello harmonic sustain; purely instrumental acoustic nocturne."
+    },
+    {
+      "id": "bgm_hat_then_dan_tinh",
+      "kind": "bgm_track",
+      "duration_sec": 45.0,
+      "force_instrumental": true,
+      "prompt": "Traditional Northern Vietnam highland Tay folk chamber instrumental in pentatonic mode at 84 BPM; expressive plucked three-string hollow gourd lute playing lyrical melodic phrases with delicate upward pentatonic grace-note slides, subtle gentle rhythmic pulse of ceremonial brass jingle rings, airy mountain bamboo transverse flute responses, and warm acoustic chamber string drone; purely instrumental acoustic folk chamber recording."
+    }
+  ]
+}

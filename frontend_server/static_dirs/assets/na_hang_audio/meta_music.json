@@ -1,0 +1,70 @@
+{
+  "domain": "music",
+  "assets": [
+    {
+      "id": "bgm_dawn_mist",
+      "domain": "music",
+      "kind": "bgm_track",
+      "url": "/assets/na_hang_audio/bgm/bgm_dawn_mist.ogg",
+      "loop": false,
+      "spatial": false,
+      "codec": "vorbis",
+      "sampleRate": 48000,
+      "channels": 2,
+      "durationSec": 42.1,
+      "bytes": 790553
+    },
+    {
+      "id": "bgm_day_terraces",
+      "domain": "music",
+      "kind": "bgm_track",
+      "url": "/assets/na_hang_audio/bgm/bgm_day_terraces.ogg",
+      "loop": false,
+      "spatial": false,
+      "codec": "vorbis",
+      "sampleRate": 48000,
+      "channels": 2,
+      "durationSec": 45.1,
+      "bytes": 829172
+    },
+    {
+      "id": "bgm_sunset_hearth",
+      "domain": "music",
+      "kind": "bgm_track",
+      "url": "/assets/na_hang_audio/bgm/bgm_sunset_hearth.ogg",
+      "loop": false,
+      "spatial": false,
+      "codec": "vorbis",
+      "sampleRate": 48000,
+      "channels": 2,
+      "durationSec": 45.1,
+      "bytes": 820839
+    },
+    {
+      "id": "bgm_night_starlight",
+      "domain": "music",
+      "kind": "bgm_track",
+      "url": "/assets/na_hang_audio/bgm/bgm_night_starlight.ogg",
+      "loop": false,
+      "spatial": false,
+      "codec": "vorbis",
+      "sampleRate": 48000,
+      "channels": 2,
+      "durationSec": 42.1,
+      "bytes": 748728
+    },
+    {
+      "id": "bgm_hat_then_dan_tinh",
+      "domain": "music",
+      "kind": "bgm_track",
+      "url": "/assets/na_hang_audio/bgm/bgm_hat_then_dan_tinh.ogg",
+      "loop": false,
+      "spatial": false,
+      "codec": "vorbis",
+      "sampleRate": 48000,
+      "channels": 2,
+      "durationSec": 45.1,
+      "bytes": 823283
+    }
+  ]
+}
