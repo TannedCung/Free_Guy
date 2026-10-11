@@ -36,13 +36,23 @@ interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue | null>(null)
 
+function shouldSkipInitialAuthCheck(): boolean {
+  if (typeof window === 'undefined') return false
+  if (!window.location.pathname.startsWith('/map3d')) return false
+  const sp = new URLSearchParams(window.location.search)
+  return sp.get('capture') === '1' || !sp.has('characterId')
+}
+
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<UserData | null>(null)
-  const [isLoading, setIsLoading] = useState(true)
+  const [isLoading, setIsLoading] = useState(() => !shouldSkipInitialAuthCheck())
 
   // On mount, check if the server considers us authenticated.
   // apiFetch will transparently refresh the access cookie if it has expired.
   useEffect(() => {
+    if (shouldSkipInitialAuthCheck()) {
+      return
+    }
     apiFetchMe()
       .then((me) => setUser({ id: me.id, username: me.username, email: me.email }))
       .catch(() => {

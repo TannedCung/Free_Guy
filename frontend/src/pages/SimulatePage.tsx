@@ -1,6 +1,8 @@
-import { useEffect, useState, useCallback } from 'react'
+import { useEffect, useState, useCallback, useRef } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import GameCanvas from '../game/GameCanvas'
+import GameCanvas from '../world3d_nahang/World3DCanvas'
+import type { NewSimCharacterForm } from '../world3d_nahang/DropCharacterOverlay'
+import type { PlayerCharacterSpec } from '../world3d_nahang/PlayerController'
 import {
   fetchSimulation,
   fetchSimulationAgents,
@@ -8,11 +10,13 @@ import {
   fetchAgentDetail,
   fetchDebugStep,
   dropCharacter,
+  submitEnvironmentState,
   startSimulation,
   pauseSimulation,
   resumeSimulation,
   type Agent,
   type AgentDetail,
+  type AgentPosition,
   type SimulationMeta,
   type DebugStepData,
 } from '../api/simulations'
@@ -94,14 +98,35 @@ function SimulationPicker() {
 
 // ─── Agent sidebar card ───────────────────────────────────────────────────────
 
-function AgentCard({ agent }: { agent: Agent }) {
+function AgentCard({
+  agent,
+  onControl,
+}: {
+  agent: Agent
+  onControl?: (agent: Agent) => void
+}) {
   const location = agent.location
     ? `(${agent.location.x}, ${agent.location.y})`
     : 'Unknown'
 
   return (
     <div className="retro-panel p-3 mb-3">
-      <div className="font-semibold text-gray-900 text-sm">{agent.name}</div>
+      <div className="flex items-start justify-between gap-2">
+        <div className="font-semibold text-gray-900 text-sm">{agent.name}</div>
+        {onControl && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation()
+              onControl(agent)
+            }}
+            title={`Take control of ${agent.name} on the 3D map`}
+            className="shrink-0 rounded bg-teal-700 px-1.5 py-0.5 text-[10px] font-bold text-white transition hover:bg-teal-600"
+          >
+            🎮 Control
+          </button>
+        )}
+      </div>
       {agent.currently && (
         <div className="text-xs text-gray-600 mt-1 leading-snug">{agent.currently}</div>
       )}
@@ -403,10 +428,12 @@ function AdminToolbar({
   sim,
   onRefresh,
   onEnterDropMode,
+  onOpenDropWizard,
 }: {
   sim: SimulationMeta
   onRefresh: () => void
   onEnterDropMode: () => void
+  onOpenDropWizard: () => void
 }) {
   const [actionError, setActionError] = useState<string | null>(null)
 
@@ -450,10 +477,18 @@ function AdminToolbar({
         Settings
       </Link>
       <button
-        onClick={onEnterDropMode}
+        type="button"
+        onClick={onOpenDropWizard}
         className="retro-button retro-button-primary text-xs py-1 px-3"
       >
-        + Add Character
+        🪂 Drop &amp; Control
+      </button>
+      <button
+        type="button"
+        onClick={onEnterDropMode}
+        className="retro-button retro-button-ghost text-xs py-1 px-3"
+      >
+        + Add NPC
       </button>
       {sim.status !== 'running' && sim.status !== 'paused' && (
         <button
@@ -708,6 +743,15 @@ function SimulationViewer({ simId }: { simId: string }) {
   const [dropMode, setDropMode] = useState(false)
   const [spawnPos, setSpawnPos] = useState<{ x: number; y: number } | null>(null)
   const [showAddCharModal, setShowAddCharModal] = useState(false)
+  const [openDropWizardNonce, setOpenDropWizardNonce] = useState(0)
+  const [externalControlRequest, setExternalControlRequest] = useState<{
+    nonce: number
+    agent: Agent
+  } | null>(null)
+  const agentsLatestRef = useRef<Agent[]>(agents)
+  useEffect(() => {
+    agentsLatestRef.current = agents
+  }, [agents])
 
 
   const loadMeta = useCallback(() => {
@@ -810,6 +854,94 @@ function SimulationViewer({ simId }: { simId: string }) {
     setShowAddCharModal(true)
   }, [])
 
+  const handleRequestControlAgent = useCallback((agent: Agent) => {
+    setExternalControlRequest((prev) => ({
+      nonce: (prev?.nonce ?? 0) + 1,
+      agent,
+    }))
+  }, [])
+
+  const handleDropCharacterToSimulation = useCallback(
+    async ({
+      spec,
+      tilePos,
+      newSimCharForm,
+    }: {
+      spec: PlayerCharacterSpec
+      tilePos: { x: number; y: number }
+      worldPos: { x: number; z: number }
+      newSimCharForm?: NewSimCharacterForm
+    }) => {
+      // Non-admin observers or taking control of an already-present simulation agent
+      if (!isAdmin) {
+        return { agentId: spec.agentId || spec.name, characterId: spec.characterId ?? null }
+      }
+      if (spec.agentId && agentsLatestRef.current.some((a) => a.id === spec.agentId)) {
+        return { agentId: spec.agentId, characterId: spec.characterId ?? null }
+      }
+      if (spec.characterId) {
+        await dropCharacter(simId, spec.characterId, tilePos)
+        loadMeta()
+        void pollAgents()
+        return { agentId: spec.name, characterId: spec.characterId }
+      }
+      if (newSimCharForm) {
+        const created = await createCharacter({
+          name: newSimCharForm.name,
+          age: newSimCharForm.age,
+          traits: newSimCharForm.traits,
+          backstory: newSimCharForm.backstory,
+          currently: newSimCharForm.currently,
+        })
+        await dropCharacter(simId, created.id, tilePos)
+        loadMeta()
+        void pollAgents()
+        return { agentId: created.name, characterId: created.id }
+      }
+      return { agentId: spec.agentId || spec.name, characterId: null }
+    },
+    [isAdmin, loadMeta, pollAgents, simId],
+  )
+
+  const handlePlayerTileChange = useCallback(
+    (agentId: string, tilePos: { x: number; y: number }) => {
+      setAgents((prev) => {
+        const hasMatch = prev.some((a) => a.id === agentId || a.name === agentId)
+        if (!hasMatch) return prev
+        return prev.map((a) =>
+          a.id === agentId || a.name === agentId
+            ? {
+                ...a,
+                location: {
+                  maze: a.location?.maze ?? meta?.maze_name ?? 'the_ville',
+                  x: tilePos.x,
+                  y: tilePos.y,
+                },
+              }
+            : a,
+        )
+      })
+
+      if (isAdmin) {
+        const currentAgents = agentsLatestRef.current
+        const matched = currentAgents.find((a) => a.id === agentId || a.name === agentId)
+        if (matched) {
+          const positions: Record<string, AgentPosition> = {}
+          for (const ag of currentAgents) {
+            if (ag.location) {
+              positions[ag.name] = { x: ag.location.x, y: ag.location.y }
+            }
+          }
+          positions[matched.name] = { x: tilePos.x, y: tilePos.y }
+          void submitEnvironmentState(simId, step ?? 0, positions).catch(() => {
+            /* ignore background sync errors when simulation engine is idle */
+          })
+        }
+      }
+    },
+    [isAdmin, meta?.maze_name, simId, step],
+  )
+
   const [sidebarTab, setSidebarTab] = useState<'agents' | 'debug'>('agents')
 
   const statusColors: Record<string, string> = {
@@ -855,6 +987,7 @@ function SimulationViewer({ simId }: { simId: string }) {
             sim={meta}
             onRefresh={() => { loadMeta(); void pollAgents() }}
             onEnterDropMode={() => setDropMode(true)}
+            onOpenDropWizard={() => setOpenDropWizardNonce((n) => n + 1)}
           />
         )}
       </div>
@@ -867,6 +1000,14 @@ function SimulationViewer({ simId }: { simId: string }) {
             agents={agents}
             dropMode={dropMode}
             onMapClick={handleMapClick}
+            simId={simId}
+            isSimAdmin={isAdmin}
+            isAuthenticated={Boolean(user)}
+            defaultExplorerName={user?.username || 'Explorer'}
+            openDropWizardNonce={openDropWizardNonce}
+            externalControlRequest={externalControlRequest}
+            onDropCharacterToSimulation={handleDropCharacterToSimulation}
+            onPlayerTileChange={handlePlayerTileChange}
           />
 
           {/* Drop-mode placement banner */}
@@ -883,10 +1024,6 @@ function SimulationViewer({ simId }: { simId: string }) {
               </div>
             </div>
           )}
-
-          <div className="absolute bottom-2 left-2 text-xs text-white bg-black/50 px-2 py-1 rounded pointer-events-none">
-            Arrow keys to pan
-          </div>
         </div>
 
         {/* Agent sidebar */}
@@ -945,13 +1082,21 @@ function SimulationViewer({ simId }: { simId: string }) {
                 <p className="text-xs text-gray-600">No agents found.</p>
               ) : (
                 agents.map((agent) => (
-                  <button
+                  <div
                     key={agent.id}
+                    role="button"
+                    tabIndex={0}
                     onClick={() => selectAgent(agent.id)}
-                    className="w-full text-left"
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault()
+                        selectAgent(agent.id)
+                      }
+                    }}
+                    className="w-full text-left cursor-pointer"
                   >
-                    <AgentCard agent={agent} />
-                  </button>
+                    <AgentCard agent={agent} onControl={handleRequestControlAgent} />
+                  </div>
                 ))
               )}
             </div>
@@ -983,7 +1128,7 @@ function SimulationViewer({ simId }: { simId: string }) {
             className="absolute right-0 top-0 h-full w-80 bg-gray-900 border-l border-gray-700 overflow-y-auto p-4 z-50"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between mb-4">
+            <div className="flex items-center justify-between mb-3">
               <h2 className="text-sm font-semibold text-white">{agentDetail.name}</h2>
               <button
                 onClick={() => selectAgent(null)}
@@ -992,6 +1137,17 @@ function SimulationViewer({ simId }: { simId: string }) {
                 ×
               </button>
             </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                handleRequestControlAgent(agentDetail)
+                selectAgent(null)
+              }}
+              className="mb-4 w-full rounded bg-teal-600 py-1.5 px-3 text-xs font-bold text-white transition hover:bg-teal-500"
+            >
+              🎮 Control {agentDetail.name} on 3D Map
+            </button>
 
             {agentDetail.act_description && (
               <div className="mb-3">
@@ -1053,7 +1209,7 @@ export default function SimulatePage() {
         </h1>
         {id && (
           <p className="text-gray-400 text-sm ml-auto">
-            Arrow keys to pan · Polls every 5s
+            WASD / Click to walk · Polls every 5s
           </p>
         )}
       </header>

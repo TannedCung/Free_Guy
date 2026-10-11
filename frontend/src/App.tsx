@@ -14,6 +14,7 @@ import InvitesPage from './pages/InvitesPage'
 import ExplorePage from './pages/ExplorePage'
 import ReplayPage from './pages/ReplayPage'
 import DemoPage from './pages/DemoPage'
+import Map3DPage from './pages/Map3DPage'
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const { user, isLoading } = useAuth()
@@ -120,6 +121,7 @@ function App() {
           />
           <Route path="/demo" element={<DemoPage />} />
           <Route path="/demo/:id" element={<DemoPage />} />
+          <Route path="/map3d" element={<Map3DPage />} />
         </Routes>
       </BrowserRouter>
     </AuthProvider>

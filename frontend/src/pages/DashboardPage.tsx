@@ -140,6 +140,14 @@ export default function DashboardPage() {
                   {char.simulation && (
                     <p className="text-xs text-gray-400 mt-0.5">Sim: {char.simulation}</p>
                   )}
+                  <div className="mt-2">
+                    <Link
+                      to={`/map3d?characterId=${char.id}&drop=1`}
+                      className="text-xs retro-link font-semibold"
+                    >
+                      Drop to 3D Map →
+                    </Link>
+                  </div>
                 </div>
               ))}
             </div>
