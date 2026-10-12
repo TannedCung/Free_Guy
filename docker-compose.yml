@@ -27,8 +27,10 @@ services:
       - LLM_PROVIDER=${LLM_PROVIDER:-vllm}
       - LLM_MODEL=${LLM_MODEL:-llm}
       - LLM_BASE_URL=${LLM_BASE_URL:-http://vllm:8000/v1}
-      - EMBEDDING_PROVIDER=${EMBEDDING_PROVIDER:-openai}
-      - EMBEDDING_MODEL=${EMBEDDING_MODEL:-text-embedding-ada-002}
+      - EMBEDDING_PROVIDER=${EMBEDDING_PROVIDER:-ollama}
+      - EMBEDDING_MODEL=${EMBEDDING_MODEL:-nomic-embed-text}
+      - EMBEDDING_BASE_URL=${EMBEDDING_BASE_URL:-http://ollama:11434/v1}
+      - EMBEDDING_DIMENSION=${EMBEDDING_DIMENSION:-768}
     volumes:
       - ./backend_server:/backend_server:ro
     depends_on:

@@ -80,8 +80,10 @@ class LLMConfig:
     base_url: str = ""
     embedding_provider: str = ""
     embedding_model: str = ""
+    embedding_base_url: str = ""
     temperature: float = 0.0
     max_tokens: int = 4096
+    extra_body: dict = None  # type: ignore[assignment]
 
     def __post_init__(self) -> None:
         if not self.embedding_provider:
