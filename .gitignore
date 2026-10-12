@@ -140,3 +140,8 @@ credentials/
 
 # Reference
 reference/
+
+# Generated 3D map visual gate captures & reference image dumps
+docs/na_hang_v2_captures/
+docs/na_hang_ghibli_captures/
+docs/na_hang_ghibli_refs/
