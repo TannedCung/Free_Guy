@@ -96,10 +96,17 @@ def execute(persona: Persona, maze: Maze, personas: dict[str, Persona], plan: st
             # Retrieve the target addresses. Again, plan is an action address in its
             # string form. <maze.address_tiles> takes this and returns candidate
             # coordinates.
-            if plan not in maze.address_tiles:
-                maze.address_tiles["Johnson Park:park:park garden"]  # ERRORRRRRRR
+            # Fall back to progressively shorter parent addresses when the full
+            # address doesn't exist (e.g., LLM hallucinated "desk" instead of
+            # "computer desk" — the parent arena still resolves correctly).
+            candidate = plan
+            while candidate and candidate not in maze.address_tiles:
+                parts = candidate.rsplit(":", 1)
+                candidate = parts[0] if len(parts) > 1 else ""
+            if candidate:
+                target_tiles = list(maze.address_tiles[candidate])  # type: ignore[assignment]
             else:
-                target_tiles = list(maze.address_tiles[plan])  # type: ignore[assignment]
+                target_tiles = [persona.scratch.curr_tile]
 
         # There are sometimes more than one tile returned from this (e.g., a tabe
         # may stretch many coordinates). So, we sample a few here. And from that
