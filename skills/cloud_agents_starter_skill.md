@@ -140,6 +140,26 @@ LLM safety for tests:
 - If needed before pytest: `export OPENAI_API_KEY=test-key-for-testing`
 - Tests use fixtures from `backend_server/conftest.py` and should not require live model access.
 
+### D) `tools/gis_to_unity/`, `backend/` (FastAPI v2 3D), and `unity_client/` (Unity 6 Web)
+
+Minimum checks (from repo root):
+
+- Compile declarative GIS region bundle (`regions/na_hang/region_spec.yaml` -> `regions/na_hang/bundle/`):
+  - `.venv/bin/python -m tools.gis_to_unity.compile_region --spec regions/na_hang/region_spec.yaml`
+- Generate clean-slate glTF 2.0 (`.glb`) starter kit + Kazuo Oga palette atlas:
+  - `.venv/bin/python -m tools.dcc_blender.generate_clean_glb_kit`
+- Run GIS, GLB kit, and FastAPI v2 3D simulation tests:
+  - `.venv/bin/python -m pytest tools/gis_to_unity/tests/ backend/tests/ -v`
+- Start FastAPI v2 native left-handed Unity 3D backend (`:8001`, proxied by Vite/Nginx at `/api/v2/*`):
+  - `.venv/bin/uvicorn backend.api.main:app --host 0.0.0.0 --port 8001`
+- Dual-renderer switch in React (`/map3d` and `/simulate/:id`):
+  - `?renderer=unity` (default): Unity 6 LTS (`6000.0.38f1`) URP WebGPU + WebGL2 Brotli host (`UnityWorldHost.tsx`).
+  - `?renderer=three`: Retained legacy Three.js Na Hang renderer (`World3DCanvas.tsx`).
+- Build Unity 6 Web bundle 100% headlessly from terminal (native Unity CLI or local Docker `--docker`):
+  - `./scripts/build_unity_web_headless.sh --with-tests`
+- Future S3 / CDN hosting (zero Git binary assets):
+  - Set `VITE_UNITY_BUILD_BASE_URL` and `VITE_UNITY_ADDRESSABLES_URL` in `.env` (defaults to local `/unity-build` and `/unity-addressables` when unset).
+
 ## 6) Common failure fixes (quick runbook)
 
 - Django raises `DJANGO_SECRET_KEY environment variable is required`:

@@ -4,8 +4,11 @@ Read this reference when executing **Phase 0**, **Phase 1**, and **Phase 4 (Terr
 
 ---
 
-## 1. Phase 0: Strict ROI Scope Lock & Local Vibe Reconnaissance
+## 1. Phase 0: Origin Mode Classification, ROI Scope Lock & Vibe Reconnaissance
 
+First classify whether the user is requesting **Mode A (Real-World Geospatial Place)** or **Mode B (Original Imaginary / Concept Ghibli Scene)**:
+
+### Mode A — Real-World Geospatial Place
 1. **Inspect User Reference Image / Bounding Box First**:
    - When the user provides a map screenshot, aerial photo, or coordinate box, inspect it immediately with `read_file` before writing any script.
    - **Hard Stop Rule**: If a referenced screenshot path does not exist in the workspace (e.g., saved on a different local machine), **stop and ask the user to attach or copy it** — never invent an approximate bounding box.
@@ -13,10 +16,15 @@ Read this reference when executing **Phase 0**, **Phase 1**, and **Phase 4 (Terr
    - Inventory only the structures, river bends, roads, hills, and settlements that **actually exist inside** (or on the immediate visual horizon of) that exact ROI.
    - **Never teleport distant regional icons** from `5–30 km` away into the ROI. Capture regional identity through authentic local architecture, flora, watercraft, signage, and everyday cultural props that genuinely belong in that area.
 3. **Local Vibe Study (`<= 5` Area Context Photos)**:
-   - Search and download `3–5` real ground-level / oblique aerial photos of the exact target area (`docs/<slug>_refs/_area_vibe/`) and inspect them with `read_file` to lock down:
-     - Slope steepness, rock outcrop character, and vegetation density/layering,
-     - How buildings cluster along riverbanks, footslopes, and main streets,
-     - Water color, shoreline edge character (riprap, sandbars, lush banks, retaining walls), and local street furniture.
+   - Search and download `3–5` real ground-level / oblique aerial photos of the exact target area (`docs/<slug>_refs/_area_vibe/`) and inspect them with `read_file` to lock down slope steepness, rock strata, vegetation layering, shoreline character, and how buildings cluster along riverbanks and footslopes.
+
+### Mode B — Original Imaginary / Concept Studio Ghibli Scene
+When the user requests a **fictional / imaginary world** (e.g., a sunlit mountain-gorge waterwheel sawmill & blacksmith trip-hammer forge, a Miyazaki bathhouse valley, or a highland windmill workshop):
+1. **Skip GIS Network Fetches Cleanly**: Do **not** fabricate fake Sentinel-2/OSM coordinates or waste time nitpicking incidental 2D sketch ornament counts. Prioritize **convincing 3D Ghibli craft, crisp close-up materials/lighting, clean focal framing, and rock-solid working mechanics**.
+2. **Author an Analytical Landform & Hydraulic Gorge/Valley Blueprint**:
+   - Synthesize a continuous `96×96`–`160×160` `Float32Array` heightfield from directional ridge spines + multi-octave FBM rock strata + smooth $C^2$ carved stream/gorge channels + wide terraced stone/timber building benches + an outer horizon ridge skirt with Mie valley mist.
+   - Enforce the exact same **Ban on Circular Bowls & Volcano Pimples** and **Monotonic Hydraulic Head** ($Y_{\text{headpond}} > Y_{\text{sluice}} > Y_{\text{flume}}(s) > Y_{\text{wheel\_top}} > Y_{\text{tailrace\_stream}}$) as Mode A.
+   - Render `terrain_blockout.png` (top-down + gorge/valley establishing angle) to verify framing, sightlines, bridge crossings, and hydraulic drop before populating structures.
 
 ---
 
@@ -72,3 +80,8 @@ A simulation world for autonomous agents should **not** be a sterile 1:1 civil-C
    - Grade smooth cross-slope benches (`flatHalfW`, quintic smoothstep shoulder `24m–40m`) into the `Float32Array` heightfield LUT; keep separate 3D decks **only** for bridges, dam crests, and piers over water, meeting terrain portals within `Δy <= 0.03m`.
    - Render terrestrial roads, junctions, and courtyard aprons via a high-res world-space `CanvasTexture` (`uRoadOverlayMap`) injected **after** `#include <color_fragment>` (suppressing green terrain vertex tint wherever `roadSample.a > 0.01`) so warm ochre paths, sandstone cobbles, and weathered grey-slate asphalt keep their exact hand-painted colors.
    - **Never render debug route polylines** (e.g. red/cyan `THREE.Line` road graphs) in user-facing or captured views (`visible = false` unless Dev Telemetry is toggled on).
+4. **Automated Forensic Junction & Grounding Audit (`audit_junctions.ts` + Multi-Angle Sheet)**:
+   - Never trust a single high-altitude overview for terrain-asset collisions. Run a programmatic junction audit + multi-angle close-up sheet verifying `0` flags across:
+     - **Bridge / Footbridge Portals**: abutment decks meet graded terrain approaches within `|Δy| <= 0.03m` (no sudden vertical steps).
+     - **Road & Trail Freeboard**: `y_road(s) >= y_water(s) + 0.35m` everywhere (zero submerged road segments) and dam/flume parapets sit cleanly above adjacent grass berms (`0` grass poking through road decks).
+     - **Foundation, Stilt & Flume Trestle Embedment**: every stone plinth, timber stilt, retaining wall, and flume bent extends `-1.5m .. -5.0m` into solid rock/earth with zero floating gaps.

@@ -16,6 +16,9 @@ For every hero object inside the locked ROI (typically `4–8` hero archetypes p
    - Verify each downloaded image is valid and inspect **every image via `read_file`** (multimodal vision) before writing any geometry code.
 2. **State Unseen Sides Explicitly**:
    - When reference photos show only `1–3` sides of an asymmetric structure, infer unseen faces from engineering/architectural symmetry and explicitly note inferred faces in the spec rather than inventing random shapes.
+3. **Mode B Exception — Original Imaginary / Concept Ghibli Scenes**:
+   - When building an **imaginary world** (e.g., a sunlit gorge waterwheel sawmill & trip-hammer forge), **do not waste time nitpicking minor 2D concept sketch variations or ornament counts**.
+   - Instead, optionally inspect `<= 3–5` real functional craft/mechanism photos (e.g., overshot wooden waterwheel buckets, timber crown-and-lantern gear trains, reciprocating sash frame-saws, cam-wiper helve trip-hammers, hinged leather forge bellows) strictly to ground **honest load-bearing joinery and working kinematics**, and prioritize **convincing 3D Ghibli craft, complete inspectable interiors (Zero Empty Shells — see `references/coupled_mechanics_and_cutaway.md`), crisp close-up materials, and rock-solid mechanics**.
 
 ---
 

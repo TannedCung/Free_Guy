@@ -39,27 +39,24 @@ Eliminate robotic linear segments, jerky heading snaps, and ghosted frame-blende
 
 ---
 
-## 3. Phase 5C: 7-Dimension Individualized Personas (`AgentAvatar3D.ts`)
+## 3. Phase 5C: Coupled Interactive Machines, Articulated Characters & 7D Personas
 
-Every simulated villager/agent must be stylized in the Studio Ghibli / Nintendo aesthetic, scaled for clear readability alongside architecture (while staying strictly shorter than doorways, awnings, and boats), and individualized across **7 visual dimensions**:
-1. **Stature** (`short` / `average` / `tall`),
-2. **Body Build** (`slender` / `athletic` / `stocky` / `plump` torso & limb proportions),
-3. **Warm Skin Tone & Expressive 3D Face** (eyes with catchlights, brows, nose, blush, optional glasses/beard),
-4. **Sculpted 3D Hairstyle**,
-5. **Role/Regional 3D Headgear** (e.g., *Khăn chàm Tày*, *Nón lá*, engineer hard hat, sun hat),
-6. **Layered Vernacular/Occupational Attire**,
-7. **3D Held/Worn Prop** matching their daily simulation role, walking `100%` flush (`shoe sole y = +0.005m`) on `getWalkableSurfaceHeight(x, z)` via connected `ROAD_GRAPH` routing.
+1. **Interactive Coupled Water/Wind-to-Machine Kinematics**:
+   - Whenever the scene includes sluice gates, waterwheels, gear trains, sawmills, bellows, or cam-driven trip-hammers, follow **`references/coupled_mechanics_and_cutaway.md`** (`inertial omega integration` + `exact tooth/crank/cam phase lock` + `[C]` architectural cutaway toggle — **never** uncoupled `uTime * speed` loops).
+2. **Articulated `img2threejs` Craft Artisans, 7D Personas & Regional Fauna**:
+   - Sculpt humans and local fauna with multi-joint hierarchies (pelvis, torso, clavicles, upper/forearms, hands + craft props, thighs, calves, ankles, head/neck; quadruped spine, scapulae, hocks, tail, ears) driven by phase-coordinated gait & craft-work cycles (`shoe/hoof sole y = +0.005m` flush on `getWalkableSurfaceHeight(x, z)`).
+   - Individualize simulated villagers across **7 visual dimensions**: (1) Stature, (2) Body Build, (3) Warm Skin Tone & Expressive 3D Face, (4) Sculpted 3D Hairstyle, (5) Regional/Role Headgear, (6) Layered Vernacular/Occupational Attire, and (7) 3D Held/Worn Prop.
 
 ---
 
-## 4. Phase 7: Climate-True Atmosphere, Spatial UI & 60 FPS Performance
+## 4. Phase 7: Climate-True Atmosphere, Multi-Scale Camera Inspection & 60 FPS Performance
 
 1. **Climate-Authentic Diurnal & Weather States (`SkyAndLighting.ts`)**:
-   - Support smooth `dawn` / `day` / `golden_sunset` / `night` orbital lighting (warm nocturnal window/lantern glow, stars, fireflies in calm coves) and **climate-authentic weather presets** (e.g., `clear`, `sunny_breeze`, `morning_valley_mist`, `sun_shower_rainbow`, `tropical_rain`, `monsoon_storm` for Northern Vietnam — omit `snow`/`blizzard` unless the real region experiences snow!).
-   - Interpolate all sky, fog, sun/moon, wind, wave, and wet-roughness parameters smoothly via cubic smoothstep.
-2. **Progressive-Disclosure Spatial HUD (`<= 12%` Viewport Occlusion)**:
-   - Keep at least **`88%` of the 3D canvas unobstructed** by default: compact region/time/weather pill (top-left with rotating `CompassRose`), collapsible Agent/Landmark inspector chip (top-right), concise `[1]–[6]` camera preset dock (bottom), smooth `0.9s–1.3s` cubic camera flights with `clampCameraAboveTerrain`, locked `Follow-Cam`, 3-tier distance-LOD persona badges (`near` / `mid` / `far`), and gated `Dev (D)` telemetry.
+   - Support smooth `dawn` / `day` / `golden_sunset` / `night` orbital lighting (warm nocturnal window/lantern/hearth glow, stars, fireflies) and **climate-authentic weather presets** matching the setting's real or Alpine/highland gorge ecology, interpolated smoothly via cubic smoothstep.
+2. **Multi-Scale Camera Presets, Cutaway Controls & 360° Follow-Cam (`<= 12%` HUD)**:
+   - Keep at least **`88%` of the 3D canvas unobstructed** by default while exposing compact interactive controls for any active scene mechanics (e.g., `0%–100%` Sluice Flow slider, `[C]` Cutaway / Open-Mill toggle, `[M]` Audio Mixer).
+   - **Mandatory Multi-Scale Camera Presets**: Always wire smooth `0.9s–1.3s` cubic presets spanning **all focal scales** of the scene — e.g., `[1]` Wide Gorge/Valley Establishing, `[2]` Hydraulic Driver (Sluice, Flume & Waterwheel), `[3]` Cutaway Mechanism Interior (Shafts, Gears & Frame-Saw), and `[4]` `1.5m–2.8m` Craft/Forge Close-Up (Trip-Hammer, Glowing Billet & Anvil) — with `clampCameraAboveTerrain`.
+   - **Delta-Coupled 360° Orbit & Zoom Follow-Cam**: When inspecting any moving villager, craft artisan, animal, or mechanism, translate both `camera.position` and `controls.target` by the target's frame delta $\Delta\mathbf{p}$ while preserving full `OrbitControls` `360°` drag rotation and scroll zoom down to `1.8m–2.8m` (framing roofed artisans from open-eave oblique `3/4` front angles, never from behind solid back walls).
 3. **Rock-Solid 60 FPS & Clean VRAM Hygiene**:
    - Pre-bake a `Float32Array` terrain heightfield LUT (`O(1)` bilinear `getTerrainHeight(x, z)` + fast heightfield ray-marching on `20 Hz` throttled hover).
-   - Pre-allocate all `Vector3`/`Color`/trail `Float32Array` buffers outside `requestAnimationFrame` (**zero per-frame heap allocations**).
-   - Hide zero-intensity nocturnal `PointLight`s during daytime (`visible = false`), freeze static world matrices (`matrixAutoUpdate = false`), and dispose every `BufferGeometry`, `Material`, and `Texture` on unmount.
+   - Pre-allocate all `Vector3`/`Color`/particle `Float32Array` buffers outside `requestAnimationFrame` (**zero per-frame heap allocations**), freeze static matrices (`matrixAutoUpdate = false`), and dispose every `BufferGeometry`, `Material`, and `Texture` on unmount.

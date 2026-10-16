@@ -63,7 +63,23 @@ Read this reference before writing any terrain, foliage, water, sky, or building
 
 ---
 
-## 5. Phase 2 Hard Exit Gate (`style_gate_proof.png`)
+## 5. Close-Up Miyazaki Craft Materials (`1.5m–3m` Mill, Forge & Workshop Inspection)
+
+When camera presets zoom to `1.5m–3m` to inspect waterwheels, cutaway timber gear trains, frame-saws, bellows, or blacksmith anvils (*Princess Mononoke* Tatara-ba / *Howl* craft scenes), keep the **Studio Ghibli gouache foundation** (never glossy photorealistic PBR chrome!) while adding crisp tactile close-up craft:
+
+1. **Hand-Dressed Timber, End-Grain & Mossy Masonry**:
+   - Paint directional wood-plank grain, pegged mortise-and-tenon joinery, warm golden end-grain on sawn logs (`#d8b47c` concentric growth rings), and damp moss-darkened stone bases (`roughness >= 0.76`).
+2. **Controlled Wet-Surface Sheen (Coupled to Water Flow)**:
+   - Darken albedo by `18%–28%` and lower roughness selectively (`roughness = 0.28–0.44`) **only** on wet wooden flume troughs, splashed waterwheel buckets, quench-barrel rims, and stream-side boulders (`wetness` modulated live by `flowAtWheel` on flumes/wheels!).
+3. **Hand-Forged Charcoal Iron (Ban Mirror Chrome)**:
+   - Render anvils, trip-hammer heads, cams, sawblades, and strap hinges in matte soot-charcoal slate (`#343941`, `roughness = 0.52–0.68`, `metalness <= 0.22`) with subtle warm hand-painted edge wear (`#7b828c`) along struck anvil faces and gear contact teeth — **never** `metalness = 1.0` mirror reflections.
+4. **Gouache Blackbody Forge Embers, Glowing Billet & Painterly Sparks**:
+   - Shade coal hearths and hot iron billets with a warm **Miyazaki gouache blackbody ramp** driven by live bellows airflow: deep cherry-umber (`#4a160c`) $\to$ vermilion-orange (`#e85618`) $\to$ luminous marigold-ivory core (`#ffd875`), illuminating nearby timber and stone via a warm damped `PointLight`.
+   - Render anvil impact sparks and hearth embers as **warm streak-billboards / tapered droplets** (`#ffae38` $\to$ `#ff5912`) with ballistic arc and rapid cool-down — never harsh white sci-fi laser dots.
+
+---
+
+## 6. Phase 2 Hard Exit Gate (`style_gate_proof.png`)
 
 Before proceeding to Phase 3/4:
 1. Render `style_gate_proof.png` (`1360×768`) showing the real sculpted ROI terrain, water, sky/clouds, and one test grove + meadow clearing under daylight and golden-hour light.
