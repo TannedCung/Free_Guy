@@ -519,8 +519,22 @@ export function enforceGhibliGouacheMaterial(
 ): void {
   if (material instanceof THREE.MeshStandardMaterial) {
     material.fog = false
-    material.roughness = Math.max(0.74, material.roughness)
-    material.metalness = Math.min(0.08, Math.max(0.0, material.metalness))
+    const craftKind = material.userData?.ghibliCraftMaterial as
+      | 'wet_flume'
+      | 'forged_iron'
+      | undefined
+    if (craftKind === 'wet_flume') {
+      // Close-up Miyazaki wet flume / splashed millwheel timber sheen (coupled to flow, never plastic)
+      material.roughness = Math.max(0.3, material.roughness)
+      material.metalness = Math.min(0.08, Math.max(0.0, material.metalness))
+    } else if (craftKind === 'forged_iron') {
+      // Hand-forged soot-charcoal iron (anvils, trip-hammer heads, cams, sawblades — never mirror chrome)
+      material.roughness = Math.max(0.52, material.roughness)
+      material.metalness = Math.min(0.22, Math.max(0.0, material.metalness))
+    } else {
+      material.roughness = Math.max(0.74, material.roughness)
+      material.metalness = Math.min(0.08, Math.max(0.0, material.metalness))
+    }
     if (sharedUniforms) {
       material.userData.__ghibliUniforms = sharedUniforms
     }

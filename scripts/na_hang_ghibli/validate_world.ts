@@ -286,11 +286,22 @@ function main(): void {
         for (const m of mats) {
           if (m instanceof THREE.MeshStandardMaterial) {
             standardMatCount++
-            if (m.roughness < 0.74 - 1e-4) {
-              failures.push(`${item.label}/${obj.name || 'mesh'} roughness ${m.roughness.toFixed(3)} < 0.74`)
+            const craftKind = m.userData?.ghibliCraftMaterial as
+              | 'wet_flume'
+              | 'forged_iron'
+              | undefined
+            const minRough =
+              craftKind === 'wet_flume' ? 0.3 : craftKind === 'forged_iron' ? 0.52 : 0.74
+            const maxMetal = craftKind === 'forged_iron' ? 0.22 : 0.08
+            if (m.roughness < minRough - 1e-4) {
+              failures.push(
+                `${item.label}/${obj.name || 'mesh'} roughness ${m.roughness.toFixed(3)} < ${minRough}`,
+              )
             }
-            if (m.metalness > 0.08 + 1e-4) {
-              failures.push(`${item.label}/${obj.name || 'mesh'} metalness ${m.metalness.toFixed(3)} > 0.08`)
+            if (m.metalness > maxMetal + 1e-4) {
+              failures.push(
+                `${item.label}/${obj.name || 'mesh'} metalness ${m.metalness.toFixed(3)} > ${maxMetal}`,
+              )
             }
             if (m.fog !== false) {
               failures.push(`${item.label}/${obj.name || 'mesh'} material.fog must be false`)
