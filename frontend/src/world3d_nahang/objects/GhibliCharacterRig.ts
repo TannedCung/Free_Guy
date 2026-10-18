@@ -277,6 +277,7 @@ export type CraftArtisanRole =
   | 'dao_ritual_drummer'
   | 'shan_tea_roaster'
   | 'buffalo_flute_child'
+  | 'tay_dao_blacksmith'
 
 export type NaHangCraftArtisanRole = CraftArtisanRole
 
@@ -2767,6 +2768,33 @@ function getCraftArtisanSpec(role: CraftArtisanRole): GhibliCharacterSpec {
         },
         heldProp: 'bamboo_flute_sao',
       }
+    case 'tay_dao_blacksmith':
+      return {
+        stature: 'tall',
+        heightM: 1.69,
+        bodyBuild: 'stocky',
+        widthScale: 1.08,
+        face: {
+          skinTone: '#d4a079',
+          irisColor: '#35241a',
+          blushColor: '#d98474',
+          expression: 'focused',
+          facialHair: 'mustache',
+        },
+        hairStyle: 'cropped_neat',
+        hairColor: '#272428',
+        headgear: 'khan_cham_tay',
+        headgearColor: '#293c5c',
+        attire: {
+          style: 'barista_linen_apron', // Heavy leather smithy apron over highland indigo shirt
+          primaryColor: '#2c3f5e',
+          secondaryColor: '#6b442a',
+          accentColor: '#c4833d',
+          trouserColor: '#222f46',
+          shoeColor: '#423226',
+        },
+        heldProp: 'none',
+      }
   }
 }
 
@@ -2815,6 +2843,57 @@ export function createNaHangCraftArtisanGroup(
     const shuttleMesh = new THREE.Mesh(shuttleGeo, shuttleMat)
     shuttleMesh.position.set(-0.04 * rig.heightM, 0, 0.04 * rig.heightM)
     rig.propPivotR.add(shuttleMesh)
+  }
+
+  // Highland Blacksmith forged iron tongs + glowing `dao quắm` blank (left hand) & hammer (right hand)
+  if (options.role === 'tay_dao_blacksmith') {
+    const H = rig.heightM
+    const ironMat = regMat('#363b42', 0.78, 0.06)
+    const handleMat = regMat('#6d482d', 0.84, 0.02)
+    const hotTipMat = createGhibliGouacheMaterial({
+      color: '#e85b1a',
+      emissive: '#ff6e1f',
+      emissiveIntensity: 0.75,
+      sharedUniforms: options.sharedUniforms,
+      roughness: 0.78,
+      metalness: 0.04,
+    })
+    enforceGhibliGouacheMaterial(hotTipMat, options.sharedUniforms)
+    artisanExtraMats.push(hotTipMat)
+
+    const tongsGroup = new THREE.Group()
+    tongsGroup.name = 'forgedBlacksmithTongs'
+    const jawGeo = regGeo(new THREE.CylinderGeometry(0.006 * H, 0.008 * H, 0.34 * H, 7))
+    jawGeo.rotateX(Math.PI * 0.5)
+    for (const sx of [-0.011, 0.011]) {
+      const jaw = new THREE.Mesh(jawGeo, ironMat)
+      jaw.position.set(sx * H, 0, 0.14 * H)
+      jaw.rotation.y = sx > 0 ? -0.06 : 0.06
+      tongsGroup.add(jaw)
+    }
+    const hotBlank = new THREE.Mesh(
+      regGeo(new THREE.BoxGeometry(0.028 * H, 0.012 * H, 0.13 * H)),
+      hotTipMat,
+    )
+    hotBlank.position.set(0, 0, 0.34 * H)
+    tongsGroup.add(hotBlank)
+    rig.propPivotL.add(tongsGroup)
+
+    const hammerGroup = new THREE.Group()
+    hammerGroup.name = 'blacksmithHandHammer'
+    const haft = new THREE.Mesh(
+      regGeo(new THREE.CylinderGeometry(0.008 * H, 0.01 * H, 0.24 * H, 7)),
+      handleMat,
+    )
+    haft.rotation.x = Math.PI * 0.5
+    haft.position.z = 0.09 * H
+    const head = new THREE.Mesh(
+      regGeo(new THREE.BoxGeometry(0.036 * H, 0.078 * H, 0.036 * H)),
+      ironMat,
+    )
+    head.position.set(0, 0, 0.2 * H)
+    hammerGroup.add(haft, head)
+    rig.propPivotR.add(hammerGroup)
   }
 
   // `Đàn Tính` (Tày hollow gourd 3-string lute) + `Chùm Xóc Nhạc` brass ankle jingles
@@ -3112,6 +3191,19 @@ export function createNaHangCraftArtisanGroup(
       rig.elbowR.rotation.x = -1.24
       rig.shoulderL.rotation.set(-0.78, 0, 0.32)
       rig.elbowL.rotation.x = -1.16
+    } else if (options.role === 'tay_dao_blacksmith') {
+      // Master blacksmith turning glowing billet with tongs (left hand) & shaping taps (right hand)
+      const turn = Math.sin(ph * 0.95)
+      const tap = Math.sin(ph * 1.9)
+      rig.spineGroup.rotation.x = 0.16 + Math.max(0, tap) * 0.06
+      rig.spineGroup.rotation.y = turn * 0.1
+      rig.shoulderL.rotation.set(-0.72 + turn * 0.06, 0, 0.12)
+      rig.elbowL.rotation.x = -0.68
+      rig.handL.rotation.z = turn * 0.38
+      rig.shoulderR.rotation.set(-0.66 + tap * 0.34, 0, -0.14)
+      rig.elbowR.rotation.x = -0.84 - Math.max(0, -tap) * 0.28
+      rig.headPivot.rotation.x = 0.18
+      rig.headPivot.rotation.y = turn * 0.08
     }
   }
 
