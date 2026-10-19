@@ -15,6 +15,7 @@ import type { PlacedStructureRecord } from '../WorldAssembly'
 import type { SpillwayProfileSpec } from '../WaterAndHydraulics'
 import type { KineticAcousticEntities } from '../KineticCorridors'
 import type { AgentAvatarInstance } from '../AgentAvatar3D'
+import type { NaHangCoupledMechanicsSnapshot } from '../CoupledMechanics'
 import type {
   AudioAssetBankApi,
   AudioFrameContext,
@@ -25,10 +26,12 @@ import type {
   NonSpatialMusicModule,
   PlayerAudioFrameState,
   SpatialAudioSpecialistModule,
+  SpatialEmitterDebugPoint,
   SpatialSoundCategory,
 } from './audioContracts'
 import {
   createAudioAssetBank,
+  warmPrefetchAudioAssetBytes,
   type CreateAudioAssetBankOptions,
 } from './audioAssetBank'
 import {
@@ -41,7 +44,10 @@ import {
   type HydraulicsAndRiverAudioController,
 } from './HydraulicsAndRiverAudio'
 import { createFaunaSpatialAudio } from './FaunaSpatialAudio'
-import { createVillageAndMechanicalAudio } from './VillageAndMechanicalAudio'
+import {
+  createVillageAndMechanicalAudio,
+  type VillageAndMechanicalAudioController,
+} from './VillageAndMechanicalAudio'
 import { createWeatherAndAmbienceAudio } from './WeatherAndAmbienceAudio'
 import { createGhibliTayMusicScore } from './GhibliTayMusicScore'
 
@@ -73,6 +79,7 @@ export interface NaHangSpatialAudioFrameInput {
   rainIntensity: number
   spillwayFlowRate: number
   player: PlayerAudioFrameState
+  coupledMechanics?: Readonly<NaHangCoupledMechanicsSnapshot>
 }
 
 export interface NaHangSpatialAudioEngine {
@@ -86,6 +93,7 @@ export interface NaHangSpatialAudioEngine {
   getMusicMode(): NaHangMusicMode
   getMixerState(): NaHangAudioMixerState
   getDiagnostics(): NaHangAudioDiagnostics
+  getDebugEmittersSnapshot(): ReadonlyArray<SpatialEmitterDebugPoint>
   update(input: NaHangSpatialAudioFrameInput): void
   dispose(): void
 }
@@ -120,7 +128,7 @@ export function createNaHangSpatialAudioEngine(
 
   let hydraulicsMod: HydraulicsAndRiverAudioController | null = null
   let faunaMod: SpatialAudioSpecialistModule | null = null
-  let villageMod: SpatialAudioSpecialistModule | null = null
+  let villageMod: VillageAndMechanicalAudioController | null = null
   let weatherMod: SpatialAudioSpecialistModule | null = null
   let musicMod: NonSpatialMusicModule | null = null
 
@@ -174,6 +182,7 @@ export function createNaHangSpatialAudioEngine(
     spillwayFlowRate: number
     cascadeRoarProximity: number
     player: PlayerAudioFrameState
+    coupledMechanics?: Readonly<NaHangCoupledMechanicsSnapshot>
   } = {
     dt: 1 / 60,
     elapsedSec: 0,
@@ -189,6 +198,7 @@ export function createNaHangSpatialAudioEngine(
     spillwayFlowRate: 0.88,
     cascadeRoarProximity: 0,
     player: playerState,
+    coupledMechanics: undefined,
   }
 
   const notifyState = (): void => {
@@ -330,18 +340,30 @@ export function createNaHangSpatialAudioEngine(
     if (masterVolume > 0 && muted) {
       muted = false
     }
+    if (masterVolume > 0 && !muted && (!ctx || ctx.state === 'suspended')) {
+      void unlock()
+      return
+    }
     syncBusGains()
     notifyState()
   }
 
   const setSpatialVolume = (volume01: number): void => {
     spatialVolume = clamp01(volume01)
+    if (spatialVolume > 0 && !muted && (!ctx || ctx.state === 'suspended')) {
+      void unlock()
+      return
+    }
     syncBusGains()
     notifyState()
   }
 
   const setMusicVolume = (volume01: number): void => {
     musicVolume = clamp01(volume01)
+    if (musicVolume > 0 && !muted && (!ctx || ctx.state === 'suspended')) {
+      void unlock()
+      return
+    }
     syncBusGains()
     notifyState()
   }
@@ -423,6 +445,7 @@ export function createNaHangSpatialAudioEngine(
     mutableFrame.windDirZ = input.windDirZ
     mutableFrame.rainIntensity = input.rainIntensity
     mutableFrame.spillwayFlowRate = input.spillwayFlowRate
+    mutableFrame.coupledMechanics = input.coupledMechanics
 
     const frameView = mutableFrame as AudioFrameContext
 
@@ -465,6 +488,9 @@ export function createNaHangSpatialAudioEngine(
         assetBankLoadedCount: 0,
         assetBankTotalCount: 0,
         assetBankReady: false,
+        millWheelOmegaRadS: 0,
+        cutawayOcclusionHz: 1850,
+        anvilStrikeCount: 0,
         emitters: [],
       }
     }
@@ -479,6 +505,7 @@ export function createNaHangSpatialAudioEngine(
       cascadeRoarProximity: 0,
       riverFlowAlignmentDot: 0,
     }
+    const villageTel = villageMod?.getTelemetry()
     const musicStatus = musicMod?.getMusicStatus() ?? {
       suite: musicMode === 'hat_then_dan_tinh' ? 'hat_then_dan_tinh' : lastDiurnal,
       isResting: false,
@@ -506,9 +533,19 @@ export function createNaHangSpatialAudioEngine(
       assetBankLoadedCount: assetStats.loadedCount,
       assetBankTotalCount: assetStats.totalCount,
       assetBankReady: assetStats.ready,
+      millWheelOmegaRadS:
+        villageTel !== undefined
+          ? Math.round(villageTel.millWheelOmegaRadS * 1000) / 1000
+          : 0,
+      cutawayOcclusionHz:
+        villageTel !== undefined ? Math.round(villageTel.cutawayOcclusionHz) : 1850,
+      anvilStrikeCount: villageTel?.anvilStrikeCount ?? 0,
       emitters: pool.getDebugEmittersSnapshot(),
     }
   }
+
+  const getDebugEmittersSnapshot = (): ReadonlyArray<SpatialEmitterDebugPoint> =>
+    pool?.getDebugEmittersSnapshot() ?? []
 
   const dispose = (): void => {
     if (disposed) return
@@ -544,10 +581,19 @@ export function createNaHangSpatialAudioEngine(
     musicMod = null
   }
 
-  // Pre-decode all 53 .ogg assets (starting with the 5 stereo BGM suites) on browser mount
-  // so clicking [M] starts real .ogg studio music & 3D SFX instantaneously with zero synth leak!
+  // Warm-fetch .ogg bytes over HTTP on mount (zero AudioContext creation -> zero Chrome console warnings),
+  // and auto-unlock immediately if the document already has user activation (e.g. switched to Three.js tab)!
   if (!options.isCaptureMode && !options.createAudioContext && typeof window !== 'undefined') {
-    ensureGraphInitialized()
+    warmPrefetchAudioAssetBytes(options.assetBankOptions?.manifestUrl)
+    const navWithActivation = navigator as Navigator & {
+      userActivation?: { hasBeenActive?: boolean; isActive?: boolean }
+    }
+    if (
+      navWithActivation.userActivation?.hasBeenActive ||
+      navWithActivation.userActivation?.isActive
+    ) {
+      void unlock()
+    }
   }
 
   return {
@@ -561,6 +607,7 @@ export function createNaHangSpatialAudioEngine(
     getMusicMode,
     getMixerState,
     getDiagnostics,
+    getDebugEmittersSnapshot,
     update,
     dispose,
   }

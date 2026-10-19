@@ -4,6 +4,7 @@ import { getNaHangWorldModel } from '../core/worldModel'
 import type { PlacedStructureRecord } from '../WorldAssembly'
 import type { SpillwayProfileSpec } from '../WaterAndHydraulics'
 import type { KineticAcousticEntities } from '../KineticCorridors'
+import { createNaHangCoupledMechanics } from '../CoupledMechanics'
 import { createNaHangSpatialAudioEngine } from './NaHangSpatialAudioEngine'
 import { createGhibliTayMusicScore } from './GhibliTayMusicScore'
 import { createSharedAudioBuffers } from './spatialPool'
@@ -129,9 +130,20 @@ function createFullMockAudioContext() {
       }
     },
     createBufferSource() {
+      let assignedBuffer: AudioBuffer | null = null
       return {
         ...baseNode(),
-        buffer: null as AudioBuffer | null,
+        get buffer() {
+          return assignedBuffer
+        },
+        set buffer(next: AudioBuffer | null) {
+          if (assignedBuffer !== null && next !== null) {
+            throw new Error(
+              'InvalidStateError: Cannot reassign buffer on AudioBufferSourceNode once set',
+            )
+          }
+          assignedBuffer = next
+        },
         loop: false,
         loopStart: 0,
         loopEnd: 0,
@@ -695,7 +707,7 @@ describe('Phase 6 Multi-Specialist Spatial Soundscape & Musical Score Integratio
     expect(engine.getDiagnostics().activeSpatialVoices).toBe(0)
   })
 
-  it('drives all 5 specialist domains from decoded .ogg AudioAssetBank buffers (1ch 3D spatial SFX + 2ch non-spatial stereo BGM with breathing rest)', async () => {
+  it('drives all 5 specialist domains from decoded .ogg AudioAssetBank buffers with seamless Dual-Deck multi-movement BGM rotation', async () => {
     const mockCtx = createFullMockAudioContext()
     const rawCtx = mockCtx as unknown as AudioContext
     const monoLoop = (sec: number) => rawCtx.createBuffer(1, Math.round(sec * 24000), 24000)
@@ -719,7 +731,9 @@ describe('Phase 6 Multi-Specialist Spatial Soundscape & Musical Score Integratio
       wind_canopy_loop: monoLoop(7.6),
       bamboo_chime_01: monoLoop(2.2),
       bgm_day_terraces: stereoBgm(8.0),
+      bgm_day_river_breeze: stereoBgm(8.0),
       bgm_hat_then_dan_tinh: stereoBgm(8.0),
+      bgm_hat_then_moon_dance: stereoBgm(8.0),
     }
 
     const engine = createNaHangSpatialAudioEngine({
@@ -745,9 +759,8 @@ describe('Phase 6 Multi-Specialist Spatial Soundscape & Musical Score Integratio
     cam.lookAt(bridge.x, deckY + 1.5, bridge.z + 20)
     cam.updateMatrixWorld()
 
-    let sawBgmPlaying = false
-    let sawBgmBreathingRest = false
-    for (let step = 0; step < 110; step++) {
+    const seenBgmAssets = new Set<string>()
+    for (let step = 0; step < 160; step++) {
       mockCtx.advanceTime(0.1)
       engine.update({
         dt: 0.1,
@@ -771,17 +784,250 @@ describe('Phase 6 Multi-Specialist Spatial Soundscape & Musical Score Integratio
         },
       })
       const d = engine.getDiagnostics()
-      if (!d.musicIsResting) sawBgmPlaying = true
-      if (d.musicIsResting) sawBgmBreathingRest = true
+      expect(d.musicUsingAsset).toBe(true)
+      expect(d.musicIsResting).toBe(false)
+      if (d.musicAssetId) {
+        seenBgmAssets.add(d.musicAssetId)
+      }
     }
 
     const finalDiag = engine.getDiagnostics()
     expect(finalDiag.assetBankReady).toBe(true)
     expect(finalDiag.assetBankLoadedCount).toBe(Object.keys(initialBuffers).length)
-    expect(sawBgmPlaying).toBe(true)
-    expect(sawBgmBreathingRest).toBe(true)
+    expect(seenBgmAssets.has('bgm_day_terraces')).toBe(true)
+    expect(seenBgmAssets.has('bgm_day_river_breeze')).toBe(true)
 
     engine.dispose()
     expect(engine.getDiagnostics().activeSpatialVoices).toBe(0)
+  })
+
+  it('couples overshot watermill gears & phase-locked anvil strikes to wheelOmegaRadS and drops cleanly to 0 voices & 0 strikes on sluice coast-down', async () => {
+    const mockCtx = createFullMockAudioContext()
+    const rawCtx = mockCtx as unknown as AudioContext
+    const monoBuf = (sec: number) => rawCtx.createBuffer(1, Math.round(sec * 24000), 24000)
+
+    const engine = createNaHangSpatialAudioEngine({
+      world,
+      placedStructures,
+      spillwayProfileSpec: spillwaySpec,
+      kineticEntities,
+      getAvatars: () => [],
+      createAudioContext: () => rawCtx,
+      assetBankOptions: {
+        initialBuffers: {
+          waterwheel_loop: monoBuf(6.4),
+          temple_bell_01: monoBuf(2.8),
+          wooden_loom_01: monoBuf(1.5),
+        },
+        disableNetworkFetch: true,
+      },
+    })
+
+    const unlocked = await engine.unlock()
+    expect(unlocked).toBe(true)
+
+    const coupled = createNaHangCoupledMechanics({
+      initialMillSluice01: 0.92,
+      initialDamGate01: 0.85,
+      initialCutawayOpen: false,
+    })
+
+    const cam = new THREE.PerspectiveCamera(45, 16 / 9, 0.5, 4000)
+    cam.position.set(-625, 69.2, 231)
+    cam.lookAt(-634, 67.4, 224)
+    cam.updateMatrixWorld()
+
+    // 1. Active sluice (`wheelOmegaRadS > 2.0`) -> activates 3D mill emitter near (-634, 67, 224) & fires anvil strikes
+    const dt = 0.05
+    let elapsed = 0
+    for (let step = 0; step < 80; step++) {
+      elapsed += dt
+      mockCtx.advanceTime(dt)
+      const cmSnap = coupled.step(dt)
+      engine.update({
+        dt,
+        elapsedSec: elapsed,
+        camera: cam,
+        diurnal: 'day',
+        nocturnalFactor: 0,
+        weather: 'sunny_breeze',
+        windStrength: 0.36,
+        windDirX: 0.82,
+        windDirZ: 0.57,
+        rainIntensity: 0,
+        spillwayFlowRate: cmSnap.spillwayDischarge01,
+        player: { active: false, x: 0, y: 0, z: 0, isMoving: false, isRunning: false },
+        coupledMechanics: cmSnap,
+      })
+    }
+
+    const activeDiag = engine.getDiagnostics()
+    expect(coupled.snapshot.wheelOmegaRadS).toBeGreaterThan(2.0)
+    expect(activeDiag.millWheelOmegaRadS).toBeGreaterThan(2.0)
+    expect(activeDiag.anvilStrikeCount).toBeGreaterThan(0)
+
+    const activeMillEmitter = engine
+      .getDebugEmittersSnapshot()
+      .find((e) => e.id === 'tay_watermill_gears')
+    expect(activeMillEmitter).toBeDefined()
+    expect(activeMillEmitter!.effectiveGain).toBeGreaterThan(0.2)
+    expect(Math.abs(activeMillEmitter!.x - -634)).toBeLessThan(1.5)
+    expect(Math.abs(activeMillEmitter!.y - 67.4)).toBeLessThan(1.5)
+    expect(Math.abs(activeMillEmitter!.z - 224)).toBeLessThan(1.5)
+
+    // 2. Close sluice (`0%`) and coast completely to rest (`wheelOmegaRadS = 0, flumeFlowAtWheel01 = 0, anvilImpactVelocity = 0`)
+    coupled.setMillSluiceOpening(0)
+    for (let step = 0; step < 140; step++) {
+      elapsed += dt
+      mockCtx.advanceTime(dt)
+      const cmSnap = coupled.step(dt)
+      engine.update({
+        dt,
+        elapsedSec: elapsed,
+        camera: cam,
+        diurnal: 'day',
+        nocturnalFactor: 0,
+        weather: 'sunny_breeze',
+        windStrength: 0.36,
+        windDirX: 0.82,
+        windDirZ: 0.57,
+        rainIntensity: 0,
+        spillwayFlowRate: cmSnap.spillwayDischarge01,
+        player: { active: false, x: 0, y: 0, z: 0, isMoving: false, isRunning: false },
+        coupledMechanics: cmSnap,
+      })
+    }
+
+    expect(coupled.snapshot.wheelOmegaRadS).toBe(0)
+    expect(coupled.snapshot.flumeFlowAtWheel01).toBe(0)
+    expect(coupled.snapshot.anvilImpactVelocity).toBe(0)
+
+    const strikesOnceStopped = engine.getDiagnostics().anvilStrikeCount ?? 0
+
+    // Run 60 additional frames at rest -> 0 active mill voices and 0 new anvil strikes
+    for (let step = 0; step < 60; step++) {
+      elapsed += dt
+      mockCtx.advanceTime(dt)
+      const cmSnap = coupled.step(dt)
+      engine.update({
+        dt,
+        elapsedSec: elapsed,
+        camera: cam,
+        diurnal: 'day',
+        nocturnalFactor: 0,
+        weather: 'sunny_breeze',
+        windStrength: 0.36,
+        windDirX: 0.82,
+        windDirZ: 0.57,
+        rainIntensity: 0,
+        spillwayFlowRate: cmSnap.spillwayDischarge01,
+        player: { active: false, x: 0, y: 0, z: 0, isMoving: false, isRunning: false },
+        coupledMechanics: cmSnap,
+      })
+    }
+
+    const restDiag = engine.getDiagnostics()
+    expect(restDiag.millWheelOmegaRadS).toBe(0)
+    expect(restDiag.anvilStrikeCount).toBe(strikesOnceStopped)
+    const stoppedMillEmitter = engine
+      .getDebugEmittersSnapshot()
+      .find((e) => e.id === 'tay_watermill_gears')
+    expect(stoppedMillEmitter).toBeUndefined()
+
+    engine.dispose()
+  })
+
+  it('opens acoustic wall-shutter occlusion LPF cutoffHz (> +3000 Hz) on mill and 342 MW powerhouse when cutawayAmount01 toggles 0 -> 1', async () => {
+    const mockCtx = createFullMockAudioContext()
+    const engine = createNaHangSpatialAudioEngine({
+      world,
+      placedStructures,
+      spillwayProfileSpec: spillwaySpec,
+      kineticEntities,
+      getAvatars: () => [],
+      createAudioContext: () => mockCtx as unknown as AudioContext,
+    })
+
+    const unlocked = await engine.unlock()
+    expect(unlocked).toBe(true)
+
+    const coupled = createNaHangCoupledMechanics({
+      initialMillSluice01: 0.9,
+      initialDamGate01: 0.88,
+      initialCutawayOpen: false,
+    })
+
+    const cam = new THREE.PerspectiveCamera(45, 16 / 9, 0.5, 4000)
+    let elapsed = 0
+    const stepEngine = (frames: number) => {
+      for (let i = 0; i < frames; i++) {
+        elapsed += 0.05
+        mockCtx.advanceTime(0.05)
+        const cmSnap = coupled.step(0.05)
+        engine.update({
+          dt: 0.05,
+          elapsedSec: elapsed,
+          camera: cam,
+          diurnal: 'day',
+          nocturnalFactor: 0,
+          weather: 'sunny_breeze',
+          windStrength: 0.35,
+          windDirX: 0.82,
+          windDirZ: 0.57,
+          rainIntensity: 0,
+          spillwayFlowRate: cmSnap.spillwayDischarge01,
+          player: { active: false, x: 0, y: 0, z: 0, isMoving: false, isRunning: false },
+          coupledMechanics: cmSnap,
+        })
+      }
+    }
+
+    // 1. Check `tay_watermill_gears` closed (cutawayAmount01 = 0) vs open (cutawayAmount01 = 1)
+    cam.position.set(-624, 69.2, 232)
+    cam.lookAt(-634, 67.4, 224)
+    cam.updateMatrixWorld()
+
+    coupled.setCutawayOpen(0)
+    stepEngine(30)
+    expect(coupled.snapshot.cutawayAmount01).toBe(0)
+    const millClosed = engine
+      .getDebugEmittersSnapshot()
+      .find((e) => e.id === 'tay_watermill_gears')
+    expect(millClosed).toBeDefined()
+
+    coupled.setCutawayOpen(1)
+    stepEngine(35)
+    expect(coupled.snapshot.cutawayAmount01).toBe(1)
+    const millOpen = engine
+      .getDebugEmittersSnapshot()
+      .find((e) => e.id === 'tay_watermill_gears')
+    expect(millOpen).toBeDefined()
+    expect(millOpen!.cutoffHz).toBeGreaterThan(millClosed!.cutoffHz + 3000)
+    expect(engine.getDiagnostics().cutawayOcclusionHz).toBe(14500)
+
+    // 2. Check `village_powerhouse_342mw` closed (cutawayAmount01 = 0) vs open (cutawayAmount01 = 1)
+    const ph = world.landmarks.powerhouse
+    cam.position.set(ph.x + 12, ph.y + 6, ph.z + 10)
+    cam.lookAt(ph.x, ph.y + 4.5, ph.z)
+    cam.updateMatrixWorld()
+
+    coupled.setCutawayOpen(0)
+    stepEngine(35)
+    expect(coupled.snapshot.cutawayAmount01).toBe(0)
+    const phClosed = engine
+      .getDebugEmittersSnapshot()
+      .find((e) => e.id === 'village_powerhouse_342mw')
+    expect(phClosed).toBeDefined()
+
+    coupled.setCutawayOpen(1)
+    stepEngine(35)
+    expect(coupled.snapshot.cutawayAmount01).toBe(1)
+    const phOpen = engine
+      .getDebugEmittersSnapshot()
+      .find((e) => e.id === 'village_powerhouse_342mw')
+    expect(phOpen).toBeDefined()
+    expect(phOpen!.cutoffHz).toBeGreaterThan(phClosed!.cutoffHz + 3000)
+
+    engine.dispose()
   })
 })

@@ -208,6 +208,10 @@ interface WaterwheelSlot {
   readonly anchor: AnchorPoint3D
   readonly voice: ContinuousSpatialVoiceHandle | null
   readonly loopHandle: ManagedAssetLoopHandle | null
+  readonly basePlaybackRate: number
+  readonly baseCadenceHz: number
+  readonly wheelLfo: OscillatorNode | null
+  readonly cupLfo: OscillatorNode | null
   creakTimerSec: number
 }
 
@@ -218,12 +222,24 @@ interface VillagerFootstepSlot {
   isRightFoot: boolean
 }
 
+export interface VillageAndMechanicalAudioTelemetry {
+  millWheelOmegaRadS: number
+  cutawayOcclusionHz: number
+  anvilStrikeCount: number
+}
+
+export interface VillageAndMechanicalAudioController extends SpatialAudioSpecialistModule {
+  getTelemetry(): VillageAndMechanicalAudioTelemetry
+}
+
+const MILL_FORGE_FALLBACK_ANCHOR = { x: -634, y: 66.2, z: 224 } as const
+
 // ============================================================================
 // Specialist Factory (`createVillageAndMechanicalAudio`)
 // ============================================================================
 export function createVillageAndMechanicalAudio(
   deps: SpecialistWorldInitDeps,
-): SpatialAudioSpecialistModule {
+): VillageAndMechanicalAudioController {
   const { ctx, pool, assetBank, world, placedStructures, kineticEntities, getAvatars } = deps
   const shared = pool.sharedBuffers
   const rng = createMulberry32(0x54415956)
@@ -554,9 +570,19 @@ export function createVillageAndMechanicalAudio(
     bufOffset: number,
     assetOffsetRatio: number,
   ): WaterwheelSlot => {
+    const basePlaybackRate = assetOffsetRatio > 0.2 ? 1.025 : 0.985
     const anchor = resolveStructureAnchor(placedStructures, structureId)
     if (!anchor.found) {
-      return { anchor, voice: null, loopHandle: null, creakTimerSec: 4.5 }
+      return {
+        anchor,
+        voice: null,
+        loopHandle: null,
+        basePlaybackRate,
+        baseCadenceHz: cadenceHz,
+        wheelLfo: null,
+        cupLfo: null,
+        creakTimerSec: 4.5,
+      }
     }
     const voice = pool.acquireContinuousVoice({
       id: `village_${structureId}`,
@@ -577,7 +603,7 @@ export function createVillageAndMechanicalAudio(
       destination: voice.input,
       fallbackGainNode: wwFallbackGain,
       offsetRatio: assetOffsetRatio,
-      playbackRate: assetOffsetRatio > 0.2 ? 1.025 : 0.985,
+      playbackRate: basePlaybackRate,
       trimGain: 0.94,
     })
 
@@ -618,12 +644,100 @@ export function createVillageAndMechanicalAudio(
       anchor,
       voice,
       loopHandle,
+      basePlaybackRate,
+      baseCadenceHz: cadenceHz,
+      wheelLfo,
+      cupLfo,
       creakTimerSec: 2.2 + rng() * 3.5,
     }
   }
 
   const waterwheelNw = buildWaterwheelSlot('tay_waterwheel_nw_bank', 0.215, 0.37, 0.0)
   const waterwheelSe = buildWaterwheelSlot('tay_waterwheel_se_cafe', 0.228, 1.83, 0.47)
+
+  // --------------------------------------------------------------------------
+  // 3A-2. Coupled Overshot Sawmill Waterwheel & Wooden Gear Train (`tay_watermill_gears`)
+  // --------------------------------------------------------------------------
+  const millPlacedAnchor = resolveStructureAnchor(placedStructures, 'tay_watermill_forge')
+  const millGearsVoice = pool.acquireContinuousVoice({
+    id: 'tay_watermill_gears',
+    category: 'village_craft',
+    refDistance: 9,
+    maxDistance: 125,
+    rolloffFactor: 1.12,
+    enableOcclusion: true,
+  })
+  trackedVoices.push(millGearsVoice)
+
+  const millFallbackGain = trackNode(ctx.createGain())
+  millFallbackGain.gain.value = 1.0
+  millFallbackGain.connect(millGearsVoice.input)
+
+  const millGearsLoop = bindLoop({
+    assetId: 'waterwheel_loop',
+    destination: millGearsVoice.input,
+    fallbackGainNode: millFallbackGain,
+    offsetRatio: 0.29,
+    playbackRate: 1.0,
+    trimGain: 0.92,
+  })
+
+  // Warm filtered low-wood modal gear-train rumble (wooden crown & lantern cogs + timber axle)
+  const millGearBrownSrc = startLoopBuffer(shared.brownNoise, 0.63)
+  const millCrownModalBp = trackNode(ctx.createBiquadFilter())
+  millCrownModalBp.type = 'bandpass'
+  millCrownModalBp.frequency.value = 148.0
+  millCrownModalBp.Q.value = 2.3
+  const millCogMeshBp = trackNode(ctx.createBiquadFilter())
+  millCogMeshBp.type = 'bandpass'
+  millCogMeshBp.frequency.value = 312.0
+  millCogMeshBp.Q.value = 2.7
+  const millGearWoodLp = trackNode(ctx.createBiquadFilter())
+  millGearWoodLp.type = 'lowpass'
+  millGearWoodLp.frequency.value = 490.0
+  millGearWoodLp.Q.value = 0.85
+  const millGearRumbleGain = trackNode(ctx.createGain())
+  millGearRumbleGain.gain.value = 0.18
+  millGearBrownSrc.connect(millCrownModalBp)
+  millGearBrownSrc.connect(millCogMeshBp)
+  millCrownModalBp.connect(millGearWoodLp)
+  millCogMeshBp.connect(millGearWoodLp)
+  millGearWoodLp.connect(millGearRumbleGain)
+  millGearRumbleGain.connect(millGearsVoice.input)
+
+  // Procedural fallback: overshot flume bucket splash + warm timber axle hum
+  const millSplashSrc = startLoopBuffer(shared.waterTextureNoise, 1.19)
+  const millSplashBp = trackNode(ctx.createBiquadFilter())
+  millSplashBp.type = 'bandpass'
+  millSplashBp.frequency.value = 840.0
+  millSplashBp.Q.value = 0.72
+  const millBucketPeak = trackNode(ctx.createBiquadFilter())
+  millBucketPeak.type = 'peaking'
+  millBucketPeak.frequency.value = 435.0
+  millBucketPeak.Q.value = 2.1
+  millBucketPeak.gain.value = 3.2
+  const millSplashModGain = trackNode(ctx.createGain())
+  millSplashModGain.gain.value = 0.44
+  const millBucketLfo = startContinuousOsc('sine', 2.8)
+  const millBucketDepth = trackNode(ctx.createGain())
+  millBucketDepth.gain.value = 0.16
+  millBucketLfo.connect(millBucketDepth)
+  millBucketDepth.connect(millSplashModGain.gain)
+  millSplashSrc.connect(millSplashBp)
+  millSplashBp.connect(millBucketPeak)
+  millBucketPeak.connect(millSplashModGain)
+  millSplashModGain.connect(millFallbackGain)
+
+  const millAxleOsc = startContinuousOsc('triangle', 82.0)
+  const millAxleLp = trackNode(ctx.createBiquadFilter())
+  millAxleLp.type = 'lowpass'
+  millAxleLp.frequency.value = 225.0
+  millAxleLp.Q.value = 1.1
+  const millAxleGain = trackNode(ctx.createGain())
+  millAxleGain.gain.value = 0.11
+  millAxleOsc.connect(millAxleLp)
+  millAxleLp.connect(millAxleGain)
+  millAxleGain.connect(millFallbackGain)
 
   // --------------------------------------------------------------------------
   // 3B. 342 MW Powerhouse Turbine Hall (`powerhouse_hum_loop`)
@@ -635,6 +749,11 @@ export function createVillageAndMechanicalAudio(
   )
   let powerhouseVoice: ContinuousSpatialVoiceHandle | null = null
   let powerhouseLoop: ManagedAssetLoopHandle | null = null
+  let phOsc50: OscillatorNode | null = null
+  let phOsc50Warm: OscillatorNode | null = null
+  let phOsc100: OscillatorNode | null = null
+  let phOsc140: OscillatorNode | null = null
+  let phHallLowpass: BiquadFilterNode | null = null
   if (powerhouseAnchor.found) {
     powerhouseVoice = pool.acquireContinuousVoice({
       id: 'village_powerhouse_342mw',
@@ -663,6 +782,10 @@ export function createVillageAndMechanicalAudio(
     const osc50Warm = startContinuousOsc('triangle', 50.0)
     const osc100 = startContinuousOsc('triangle', 100.0)
     const osc140 = startContinuousOsc('sine', 140.0)
+    phOsc50 = osc50
+    phOsc50Warm = osc50Warm
+    phOsc100 = osc100
+    phOsc140 = osc140
 
     const g50 = trackNode(ctx.createGain())
     g50.gain.value = 0.32
@@ -685,6 +808,7 @@ export function createVillageAndMechanicalAudio(
     hallLowpass.type = 'lowpass'
     hallLowpass.frequency.value = 242.0
     hallLowpass.Q.value = 0.85
+    phHallLowpass = hallLowpass
 
     osc50.connect(g50)
     osc50Warm.connect(g50Warm)
@@ -873,6 +997,8 @@ export function createVillageAndMechanicalAudio(
   const distilleryAnchor = resolveStructureAnchor(placedStructures, 'ruou_men_la_distillery_hero')
   let distilleryVoice: ContinuousSpatialVoiceHandle | null = null
   let distilleryLoop: ManagedAssetLoopHandle | null = null
+  let distHearthDraftBp: BiquadFilterNode | null = null
+  let distEmberGain: GainNode | null = null
   let distilleryPopTimerSec = 1.8 + rng() * 2.5
   if (distilleryAnchor.found) {
     distilleryVoice = pool.acquireContinuousVoice({
@@ -902,6 +1028,7 @@ export function createVillageAndMechanicalAudio(
     hearthDraftBp.type = 'bandpass'
     hearthDraftBp.frequency.value = 185.0
     hearthDraftBp.Q.value = 0.95
+    distHearthDraftBp = hearthDraftBp
     const hearthDraftGain = trackNode(ctx.createGain())
     hearthDraftGain.gain.value = 0.26
     const flameLfo = startContinuousOsc('sine', 3.15)
@@ -921,6 +1048,7 @@ export function createVillageAndMechanicalAudio(
     emberBp.Q.value = 1.15
     const emberGain = trackNode(ctx.createGain())
     emberGain.gain.value = 0.11
+    distEmberGain = emberGain
     emberSrc.connect(emberBp)
     emberBp.connect(emberGain)
     emberGain.connect(distFallbackGain)
@@ -1609,6 +1737,296 @@ export function createVillageAndMechanicalAudio(
     }
   }
 
+  // --------------------------------------------------------------------------
+  // Coupled Watermill & Blacksmith Forge Telemetry + Event-Locked 3D One-Shots
+  // --------------------------------------------------------------------------
+  let anvilStrikeCount = 0
+  const telemetry: VillageAndMechanicalAudioTelemetry = {
+    millWheelOmegaRadS: 0,
+    cutawayOcclusionHz: 1850,
+    anvilStrikeCount: 0,
+  }
+
+  /**
+   * Event-locked Trip-Hammer Anvil Strike (`coupledMechanics.anvilImpactVelocity > 0`):
+   * Layers pitch-shifted `temple_bell_01` (`playbackRate: 1.42..1.54`, `maxDurationSec: 0.65`)
+   * with a warm inharmonic forged-iron anvil modal chime and hot-spark `pinkNoise` sizzle burst.
+   */
+  const triggerTripHammerAnvilStrike = (
+    x: number,
+    y: number,
+    z: number,
+    impactVelocity: number,
+  ): void => {
+    const velScale = clamp(impactVelocity / 3.2, 0.25, 1.0)
+    anvilStrikeCount += 1
+    telemetry.anvilStrikeCount = anvilStrikeCount
+
+    const dur = 0.66
+    const slot = pool.acquireOneShotSlot('village_craft', x, y, z, dur, {
+      refDistance: 10,
+      maxDistance: 185,
+      rolloffFactor: 1.08,
+      enableOcclusion: true,
+      gainScale: 0.56 * velScale,
+    })
+    if (!slot) return
+    const t0 = slot.startTime
+
+    const bellRate = 1.42 + rng() * 0.12
+    const playedBell =
+      assetBank?.playOneShot({
+        assetId: 'temple_bell_01',
+        destination: slot.input,
+        startTime: t0,
+        gain: 0.68 * velScale,
+        playbackRate: bellRate,
+        maxDurationSec: 0.65,
+      }) ?? null
+
+    const modalTrim = playedBell !== null ? 0.64 : 1.0
+    const strikeOut = ctx.createGain()
+    strikeOut.gain.setValueAtTime(modalTrim, t0)
+    strikeOut.connect(slot.input)
+
+    // 1. Heavy wrought-iron helve & billet compression thud
+    const thudOsc = ctx.createOscillator()
+    thudOsc.type = 'triangle'
+    thudOsc.frequency.setValueAtTime(142.0, t0)
+    thudOsc.frequency.exponentialRampToValueAtTime(94.0, t0 + 0.085)
+    const thudLp = ctx.createBiquadFilter()
+    thudLp.type = 'lowpass'
+    thudLp.frequency.setValueAtTime(340.0, t0)
+    const thudEnv = ctx.createGain()
+    thudEnv.gain.setValueAtTime(0.0001, t0)
+    thudEnv.gain.exponentialRampToValueAtTime(0.42 * velScale, t0 + 0.004)
+    thudEnv.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.105)
+    thudOsc.connect(thudLp)
+    thudLp.connect(thudEnv)
+    thudEnv.connect(strikeOut)
+    thudOsc.start(t0)
+    thudOsc.stop(t0 + 0.115)
+
+    // 2. Warm inharmonic forged-iron anvil modal chime (damped iron bar ratios 1 : 1.91 : 3.08)
+    const pitchJitter = 0.985 + rng() * 0.03
+    const anvilModes: ReadonlyArray<readonly [number, number, number, OscillatorType]> = [
+      [786.0 * pitchJitter, 0.31 * velScale, 0.48, 'sine'],
+      [1502.0 * pitchJitter, 0.24 * velScale, 0.34, 'triangle'],
+      [2420.0 * pitchJitter, 0.14 * velScale, 0.21, 'sine'],
+    ]
+    const ironWarmLp = ctx.createBiquadFilter()
+    ironWarmLp.type = 'lowpass'
+    ironWarmLp.frequency.setValueAtTime(3400.0, t0)
+    ironWarmLp.Q.setValueAtTime(0.75, t0)
+    ironWarmLp.connect(strikeOut)
+
+    let longestAnvilOsc: OscillatorNode | null = null
+    for (let i = 0; i < anvilModes.length; i++) {
+      const [freqHz, peakAmp, decaySec, wave] = anvilModes[i]
+      const osc = ctx.createOscillator()
+      osc.type = wave
+      osc.frequency.setValueAtTime(freqHz, t0)
+      const env = ctx.createGain()
+      env.gain.setValueAtTime(0.0001, t0)
+      env.gain.exponentialRampToValueAtTime(Math.max(0.001, peakAmp), t0 + 0.0045)
+      env.gain.exponentialRampToValueAtTime(0.0001, t0 + decaySec)
+      osc.connect(env)
+      env.connect(ironWarmLp)
+      osc.start(t0)
+      osc.stop(t0 + decaySec + 0.03)
+      if (i === 0) longestAnvilOsc = osc
+    }
+
+    // 3. Hot-billet scale & radial spark sizzle (`pinkNoise` bandpass burst — single `.buffer` assignment)
+    const sparkSrc = ctx.createBufferSource()
+    sparkSrc.buffer = shared.pinkNoise
+    const sparkBp = ctx.createBiquadFilter()
+    sparkBp.type = 'bandpass'
+    sparkBp.frequency.setValueAtTime(3850.0 + rng() * 550.0, t0)
+    sparkBp.Q.setValueAtTime(1.65, t0)
+    const sparkLp = ctx.createBiquadFilter()
+    sparkLp.type = 'lowpass'
+    sparkLp.frequency.setValueAtTime(6200.0, t0)
+    const sparkEnv = ctx.createGain()
+    sparkEnv.gain.setValueAtTime(0.0001, t0)
+    sparkEnv.gain.exponentialRampToValueAtTime(0.27 * velScale, t0 + 0.006)
+    sparkEnv.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.2)
+    sparkSrc.connect(sparkBp)
+    sparkBp.connect(sparkLp)
+    sparkLp.connect(sparkEnv)
+    sparkEnv.connect(strikeOut)
+    sparkSrc.start(t0, rng() * 2.4)
+    sparkSrc.stop(t0 + 0.22)
+
+    if (longestAnvilOsc) {
+      longestAnvilOsc.onended = () => {
+        try {
+          strikeOut.disconnect()
+        } catch {
+          // Safe cleanup
+        }
+      }
+    }
+  }
+
+  /**
+   * Event-locked Frame-Saw Kerf Bite (`coupledMechanics.sawBiteTrigger` within `95m`):
+   * Plays `wooden_loom_01` at `playbackRate: 0.82..0.90` + filtered cedar/pine wood-kerf rasp fallback.
+   */
+  const triggerFrameSawKerfBite = (
+    x: number,
+    y: number,
+    z: number,
+    wheelOmega: number,
+  ): void => {
+    const speedScale = clamp(wheelOmega / 2.45, 0.3, 1.05)
+    const dur = 0.5
+    const slot = pool.acquireOneShotSlot('village_craft', x, y, z, dur, {
+      refDistance: 8,
+      maxDistance: 95,
+      rolloffFactor: 1.18,
+      enableOcclusion: true,
+      gainScale: 0.4 * speedScale,
+    })
+    if (!slot) return
+    const t0 = slot.startTime
+
+    const sawRate = 0.82 + rng() * 0.08
+    const playedLoom =
+      assetBank?.playOneShot({
+        assetId: 'wooden_loom_01',
+        destination: slot.input,
+        startTime: t0,
+        gain: 0.78,
+        playbackRate: sawRate,
+        maxDurationSec: 0.46,
+      }) ?? null
+
+    const raspTrim = playedLoom !== null ? 0.35 : 1.0
+    const sawOut = ctx.createGain()
+    sawOut.gain.setValueAtTime(raspTrim, t0)
+    sawOut.connect(slot.input)
+
+    const raspSrc = ctx.createBufferSource()
+    raspSrc.buffer = shared.pinkNoise
+    const kerfBodyBp = ctx.createBiquadFilter()
+    kerfBodyBp.type = 'bandpass'
+    kerfBodyBp.frequency.setValueAtTime(615.0, t0)
+    kerfBodyBp.frequency.exponentialRampToValueAtTime(505.0, t0 + 0.28)
+    kerfBodyBp.Q.setValueAtTime(2.35, t0)
+
+    const kerfTeethBp = ctx.createBiquadFilter()
+    kerfTeethBp.type = 'bandpass'
+    kerfTeethBp.frequency.setValueAtTime(1660.0, t0)
+    kerfTeethBp.frequency.exponentialRampToValueAtTime(1320.0, t0 + 0.28)
+    kerfTeethBp.Q.setValueAtTime(1.85, t0)
+
+    const kerfWarmLp = ctx.createBiquadFilter()
+    kerfWarmLp.type = 'lowpass'
+    kerfWarmLp.frequency.setValueAtTime(2600.0, t0)
+
+    const kerfEnv = ctx.createGain()
+    kerfEnv.gain.setValueAtTime(0.0001, t0)
+    kerfEnv.gain.exponentialRampToValueAtTime(0.44, t0 + 0.026)
+    kerfEnv.gain.exponentialRampToValueAtTime(0.3, t0 + 0.18)
+    kerfEnv.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.34)
+
+    raspSrc.connect(kerfBodyBp)
+    raspSrc.connect(kerfTeethBp)
+    kerfBodyBp.connect(kerfWarmLp)
+    kerfTeethBp.connect(kerfWarmLp)
+    kerfWarmLp.connect(kerfEnv)
+    kerfEnv.connect(sawOut)
+
+    raspSrc.onended = () => {
+      try {
+        sawOut.disconnect()
+      } catch {
+        // Safe cleanup
+      }
+    }
+    raspSrc.start(t0, rng() * 2.2)
+    raspSrc.stop(t0 + 0.36)
+  }
+
+  /**
+   * Event-locked Forge Bellows Draught (`coupledMechanics.bellowsBreathTrigger` within `85m`):
+   * Warm leather-and-air draught puff (`brownNoise` + `pinkNoise` bandpass sweep) into the coal hearth.
+   */
+  const triggerForgeBellowsDraught = (
+    x: number,
+    y: number,
+    z: number,
+    airflow01: number,
+  ): void => {
+    const breathScale = clamp(0.45 + 0.55 * airflow01, 0.35, 1.05)
+    const dur = 0.54
+    const slot = pool.acquireOneShotSlot('village_craft', x, y, z, dur, {
+      refDistance: 7.5,
+      maxDistance: 85,
+      rolloffFactor: 1.2,
+      enableOcclusion: true,
+      gainScale: 0.38 * breathScale,
+    })
+    if (!slot) return
+    const t0 = slot.startTime
+
+    const breathOut = ctx.createGain()
+    breathOut.gain.setValueAtTime(1.0, t0)
+    breathOut.connect(slot.input)
+
+    // Deep leather accordion & iron tuyere draft (`brownNoise` bandpass)
+    const brownSrc = ctx.createBufferSource()
+    brownSrc.buffer = shared.brownNoise
+    const tuyereBp = ctx.createBiquadFilter()
+    tuyereBp.type = 'bandpass'
+    tuyereBp.frequency.setValueAtTime(195.0, t0)
+    tuyereBp.frequency.exponentialRampToValueAtTime(315.0, t0 + 0.14)
+    tuyereBp.frequency.exponentialRampToValueAtTime(175.0, t0 + 0.44)
+    tuyereBp.Q.setValueAtTime(1.35, t0)
+    const tuyereEnv = ctx.createGain()
+    tuyereEnv.gain.setValueAtTime(0.0001, t0)
+    tuyereEnv.gain.exponentialRampToValueAtTime(0.48 * breathScale, t0 + 0.085)
+    tuyereEnv.gain.exponentialRampToValueAtTime(0.32 * breathScale, t0 + 0.26)
+    tuyereEnv.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.46)
+    brownSrc.connect(tuyereBp)
+    tuyereBp.connect(tuyereEnv)
+    tuyereEnv.connect(breathOut)
+
+    // Warm coal-bed air rush (`pinkNoise` bandpass + soft lowpass)
+    const pinkSrc = ctx.createBufferSource()
+    pinkSrc.buffer = shared.pinkNoise
+    const coalAirBp = ctx.createBiquadFilter()
+    coalAirBp.type = 'bandpass'
+    coalAirBp.frequency.setValueAtTime(580.0, t0)
+    coalAirBp.frequency.exponentialRampToValueAtTime(920.0, t0 + 0.13)
+    coalAirBp.frequency.exponentialRampToValueAtTime(510.0, t0 + 0.42)
+    coalAirBp.Q.setValueAtTime(1.5, t0)
+    const coalAirLp = ctx.createBiquadFilter()
+    coalAirLp.type = 'lowpass'
+    coalAirLp.frequency.setValueAtTime(1650.0, t0)
+    const coalAirEnv = ctx.createGain()
+    coalAirEnv.gain.setValueAtTime(0.0001, t0)
+    coalAirEnv.gain.exponentialRampToValueAtTime(0.25 * breathScale, t0 + 0.075)
+    coalAirEnv.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.43)
+    pinkSrc.connect(coalAirBp)
+    coalAirBp.connect(coalAirLp)
+    coalAirLp.connect(coalAirEnv)
+    coalAirEnv.connect(breathOut)
+
+    brownSrc.onended = () => {
+      try {
+        breathOut.disconnect()
+      } catch {
+        // Safe cleanup
+      }
+    }
+    brownSrc.start(t0, rng() * 2.0)
+    brownSrc.stop(t0 + 0.48)
+    pinkSrc.start(t0, rng() * 2.0)
+    pinkSrc.stop(t0 + 0.45)
+  }
+
   /**
    * Surface-aware 3D footstep (`step_grass_01` / `step_earth_01` / `step_cobble_01` /
    * `step_asphalt_01` / `step_bridge_01` with `±7%` `playbackRate` jitter; procedural fallback).
@@ -1994,8 +2412,13 @@ export function createVillageAndMechanicalAudio(
     }
 
     // ------------------------------------------------------------------------
-    // 3. Waterwheels, 342 MW Powerhouse & 220kV Switchyard
+    // 3. Waterwheels, Coupled Mill/Forge, 342 MW Powerhouse & 220kV Switchyard
     // ------------------------------------------------------------------------
+    const cm = frame.coupledMechanics
+    const cutawayAmount01 = cm ? clamp(cm.cutawayAmount01, 0.0, 1.0) : 0.0
+    const interiorCutoffHz = 1850.0 + 12650.0 * cutawayAmount01
+    telemetry.cutawayOcclusionHz = interiorCutoffHz
+
     const updateWaterwheel = (ww: WaterwheelSlot): void => {
       if (!ww.anchor.found || !ww.voice) return
       const wx = ww.anchor.x
@@ -2003,11 +2426,17 @@ export function createVillageAndMechanicalAudio(
       const wz = ww.anchor.z
       const dist = Math.hypot(wx - lx, wy - ly, wz - lz)
       const prox = smoothProximityGain(dist, 18.0, 150.0)
+      const riverSpeed = cm ? clamp(cm.riverWheelSpeedFactor, 0.35, 1.85) : 1.0
+      if (cm) {
+        ww.loopHandle?.setPlaybackRate(ww.basePlaybackRate * riverSpeed, audioTime)
+        ww.wheelLfo?.frequency.setTargetAtTime(ww.baseCadenceHz * riverSpeed, audioTime, 0.08)
+        ww.cupLfo?.frequency.setTargetAtTime(ww.baseCadenceHz * 6.0 * riverSpeed, audioTime, 0.08)
+      }
       ww.voice.updatePoseAndGain(wx, wy, wz, 0.46 * prox, audioTime)
 
       // `waterwheel_loop.ogg` includes authentic wet-axle creaks; trigger synth creaks only in fallback mode
       if (dist < 92.0 && !ww.loopHandle?.isAssetActive()) {
-        ww.creakTimerSec -= dt
+        ww.creakTimerSec -= dt * riverSpeed
         if (ww.creakTimerSec <= 0.0) {
           triggerWaterwheelAxleCreak(wx, wy + 0.4, wz)
           ww.creakTimerSec = 4.2 + rng() * 2.8
@@ -2017,15 +2446,108 @@ export function createVillageAndMechanicalAudio(
     updateWaterwheel(waterwheelNw)
     updateWaterwheel(waterwheelSe)
 
+    // 3A-2. Coupled Overshot Sawmill Waterwheel, Gear Train & Phase-Locked Forge Foley
+    const hasMill = millPlacedAnchor.found || cm !== undefined
+    const millX = millPlacedAnchor.found ? millPlacedAnchor.x : MILL_FORGE_FALLBACK_ANCHOR.x
+    const millY = millPlacedAnchor.found ? millPlacedAnchor.y : MILL_FORGE_FALLBACK_ANCHOR.y
+    const millZ = millPlacedAnchor.found ? millPlacedAnchor.z : MILL_FORGE_FALLBACK_ANCHOR.z
+    if (!hasMill) {
+      telemetry.millWheelOmegaRadS = 0.0
+      millGearsVoice.updatePoseAndGain(millX, millY + 1.2, millZ, 0.0, audioTime, interiorCutoffHz)
+    } else {
+      const wheelOmega = cm ? Math.max(0.0, cm.wheelOmegaRadS) : 2.05
+      const flumeFlow = cm ? clamp(cm.flumeFlowAtWheel01, 0.0, 1.2) : 0.84
+      telemetry.millWheelOmegaRadS = wheelOmega
+
+      const mx = millX
+      const my = millY + 1.2
+      const mz = millZ
+      const millDist = Math.hypot(mx - lx, my - ly, mz - lz)
+      const millProx = smoothProximityGain(millDist, 16.0, 120.0)
+      const omegaNorm = clamp(wheelOmega / 2.45, 0.0, 1.15)
+      const millBaseGain =
+        wheelOmega <= 0.0 && flumeFlow <= 0.0
+          ? 0.0
+          : 0.58 * millProx * omegaNorm * (0.35 + 0.65 * flumeFlow)
+      const millPlaybackRate = 0.76 + 0.34 * clamp(wheelOmega / 2.45, 0.0, 1.3)
+
+      millGearsLoop?.setPlaybackRate(millPlaybackRate, audioTime)
+      millBucketLfo.frequency.setTargetAtTime(
+        Math.max(0.15, 2.8 * millPlaybackRate),
+        audioTime,
+        0.06,
+      )
+      millAxleOsc.frequency.setTargetAtTime(82.0 * millPlaybackRate, audioTime, 0.06)
+      millCogMeshBp.frequency.setTargetAtTime(312.0 * millPlaybackRate, audioTime, 0.06)
+      millGearRumbleGain.gain.setTargetAtTime(
+        0.18 * clamp(omegaNorm, 0.0, 1.0),
+        audioTime,
+        0.05,
+      )
+
+      millGearsVoice.updatePoseAndGain(
+        mx,
+        my,
+        mz,
+        millBaseGain,
+        audioTime,
+        interiorCutoffHz,
+      )
+
+      // Strictly zero triggers when `wheelOmega === 0`
+      if (cm && wheelOmega > 0.0) {
+        if (cm.anvilImpactVelocity > 0.0) {
+          triggerTripHammerAnvilStrike(
+            millX + 3.2,
+            millY + 1.2,
+            millZ + 0.5,
+            cm.anvilImpactVelocity,
+          )
+        }
+        if (cm.sawBiteTrigger) {
+          const sawX = millX - 1.1
+          const sawY = millY + 1.5
+          const sawZ = millZ
+          if (Math.hypot(sawX - lx, sawY - ly, sawZ - lz) <= 95.0) {
+            triggerFrameSawKerfBite(sawX, sawY, sawZ, wheelOmega)
+          }
+        }
+        if (cm.bellowsBreathTrigger) {
+          const belX = millX + 2.6
+          const belY = millY + 1.1
+          const belZ = millZ - 1.2
+          if (Math.hypot(belX - lx, belY - ly, belZ - lz) <= 85.0) {
+            triggerForgeBellowsDraught(belX, belY, belZ, cm.bellowsAirflow01)
+          }
+        }
+      }
+    }
+
     if (powerhouseAnchor.found && powerhouseVoice) {
       const px = powerhouseAnchor.x
       const py = powerhouseAnchor.y + 4.5
       const pz = powerhouseAnchor.z
       const dist = Math.hypot(px - lx, py - ly, pz - lz)
       const prox = smoothProximityGain(dist, 30.0, 240.0)
-      const loadFactor = 0.86 + 0.22 * clamp(frame.spillwayFlowRate, 0, 1.5)
-      const cutoffCap = powerhouseLoop?.isAssetActive() ? 1650.0 : 255.0
-      powerhouseVoice.updatePoseAndGain(px, py, pz, 0.54 * prox * loadFactor, audioTime, cutoffCap)
+      let loadFactor = 0.86 + 0.22 * clamp(frame.spillwayFlowRate, 0, 1.5)
+      if (cm) {
+        const turbineRate = clamp(0.84 + 0.24 * (cm.turbineOmegaRadS / 12.5), 0.5, 1.6)
+        powerhouseLoop?.setPlaybackRate(turbineRate, audioTime)
+        phOsc50?.frequency.setTargetAtTime(50.0 * turbineRate, audioTime, 0.06)
+        phOsc50Warm?.frequency.setTargetAtTime(50.0 * turbineRate, audioTime, 0.06)
+        phOsc100?.frequency.setTargetAtTime(100.0 * turbineRate, audioTime, 0.06)
+        phOsc140?.frequency.setTargetAtTime(140.0 * turbineRate, audioTime, 0.06)
+        phHallLowpass?.frequency.setTargetAtTime(242.0 + 178.0 * cutawayAmount01, audioTime, 0.06)
+        loadFactor = 0.82 + 0.26 * clamp(cm.turbineOmegaRadS / 12.5, 0, 1.5)
+      }
+      powerhouseVoice.updatePoseAndGain(
+        px,
+        py,
+        pz,
+        0.54 * prox * loadFactor,
+        audioTime,
+        interiorCutoffHz,
+      )
     }
 
     if (substationAnchor.found && substationVoice && substationCoronaGain) {
@@ -2123,7 +2645,21 @@ export function createVillageAndMechanicalAudio(
       const dist = Math.hypot(dx - lx, dy - ly, dz - lz)
       const prox = smoothProximityGain(dist, 12.0, 78.0)
       const hearthDiurnal = diurnal === 'night' ? 0.52 : 1.0
-      distilleryVoice.updatePoseAndGain(dx, dy, dz, 0.42 * prox * hearthDiurnal, audioTime)
+      let hearthWarmthScale = 1.0
+      if (cm) {
+        const glow = clamp(cm.hearthGlow01, 0.0, 1.0)
+        hearthWarmthScale = 0.68 + 0.52 * glow
+        distHearthDraftBp?.frequency.setTargetAtTime(165.0 + 75.0 * glow, audioTime, 0.08)
+        distEmberGain?.gain.setTargetAtTime(0.07 + 0.1 * glow, audioTime, 0.08)
+        distilleryLoop?.setTrimGain(0.76 + 0.28 * glow, audioTime, 0.08)
+      }
+      distilleryVoice.updatePoseAndGain(
+        dx,
+        dy,
+        dz,
+        0.42 * prox * hearthDiurnal * hearthWarmthScale,
+        audioTime,
+      )
 
       if (dist < 56.0 && !distilleryLoop?.isAssetActive()) {
         distilleryPopTimerSec -= dt
@@ -2365,6 +2901,7 @@ export function createVillageAndMechanicalAudio(
   return {
     name: 'VillageAndMechanicalAudio',
     update,
+    getTelemetry: () => telemetry,
     dispose,
   }
 }

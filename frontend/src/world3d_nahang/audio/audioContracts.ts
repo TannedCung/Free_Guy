@@ -15,6 +15,7 @@ import type { PlacedStructureRecord } from '../WorldAssembly'
 import type { SpillwayProfileSpec } from '../WaterAndHydraulics'
 import type { KineticAcousticEntities } from '../KineticCorridors'
 import type { AgentAvatarInstance } from '../AgentAvatar3D'
+import type { NaHangCoupledMechanicsSnapshot } from '../CoupledMechanics'
 
 export type SpatialSoundCategory =
   | 'hydraulics'
@@ -75,6 +76,7 @@ export interface AudioFrameContext {
   /** Instantaneous [0..1] loudness proximity of roaring spillway / thunder for BGM ducking */
   readonly cascadeRoarProximity: number
   readonly player: PlayerAudioFrameContextPlayer
+  readonly coupledMechanics?: Readonly<NaHangCoupledMechanicsSnapshot>
 }
 
 export type PlayerAudioFrameContextPlayer = PlayerAudioFrameState
@@ -292,5 +294,8 @@ export interface NaHangAudioDiagnostics {
   assetBankLoadedCount?: number
   assetBankTotalCount?: number
   assetBankReady?: boolean
+  millWheelOmegaRadS?: number
+  cutawayOcclusionHz?: number
+  anvilStrikeCount?: number
   emitters: ReadonlyArray<SpatialEmitterDebugPoint>
 }
