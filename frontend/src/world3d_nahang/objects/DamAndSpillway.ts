@@ -891,6 +891,7 @@ function createGhibliDamMaterials(
       ...params,
       roughness,
       metalness,
+      fog: false,
     })
   }
 
@@ -1859,70 +1860,129 @@ function buildPass3FormAndDetail(
   const gatesGroup = new THREE.Group()
   gatesGroup.name = 'radialTainterGates'
 
-  const trunnionY = dims.weirCrestY + 4.4
+  const trunnionY = dims.weirCrestY + 3.2
   const trunnionZ = 12.6
-  const gateRadius = 13.8
+  const gateRadius = 13.5
   const gateWidth = 14.7
-  const arcSpan = THREE.MathUtils.degToRad(50)
+  const closedBottomAngle = -0.2424
+  const arcSpan = THREE.MathUtils.degToRad(33)
+  const closedTopAngle = closedBottomAngle + arcSpan
+
+  // Ensure 100% open angle lifts bottom lip clear above reservoir level while keeping top lip strictly below bridge soffit
+  const bridgeClearSin = THREE.MathUtils.clamp((H - 2.45 - trunnionY) / gateRadius, 0.45, 0.96)
+  const maxOpenAngleRad = Math.max(
+    0.18,
+    Math.min(THREE.MathUtils.degToRad(24.5), Math.asin(bridgeClearSin) - closedTopAngle)
+  )
 
   // Curved cylindrical skinplate geometry centered around trunnion origin (0, 0, 0)
   const arcPts: Array<[number, number]> = []
-  const arcSteps = 12
+  const arcSteps = 14
   for (let i = 0; i <= arcSteps; i++) {
-    const a = THREE.MathUtils.lerp(-0.34, -0.34 + arcSpan, i / arcSteps)
+    const a = THREE.MathUtils.lerp(closedBottomAngle, closedTopAngle, i / arcSteps)
     // Upstream (-Z) from trunnion at (0,0)
     arcPts.push([-Math.cos(a) * gateRadius, Math.sin(a) * gateRadius])
   }
   for (let i = arcSteps; i >= 0; i--) {
-    const a = THREE.MathUtils.lerp(-0.34, -0.34 + arcSpan, i / arcSteps)
+    const a = THREE.MathUtils.lerp(closedBottomAngle, closedTopAngle, i / arcSteps)
     arcPts.push([-Math.cos(a) * (gateRadius - 0.55), Math.sin(a) * (gateRadius - 0.55)])
   }
   const skinplateGeom = buildProfileExtrudedAlongX(arcPts, -gateWidth * 0.5, gateWidth * 0.5, 6)
 
-  // Turned cylindrical steel trunnion pin bearing (`lathe-cylindrical`)
+  // Curved vertical web stiffener rib geometry on concave downstream back face
+  const vRibPts: Array<[number, number]> = []
+  for (let i = 0; i <= arcSteps; i++) {
+    const a = THREE.MathUtils.lerp(closedBottomAngle + 0.03, closedTopAngle - 0.03, i / arcSteps)
+    vRibPts.push([-Math.cos(a) * (gateRadius - 0.52), Math.sin(a) * (gateRadius - 0.52)])
+  }
+  for (let i = arcSteps; i >= 0; i--) {
+    const a = THREE.MathUtils.lerp(closedBottomAngle + 0.03, closedTopAngle - 0.03, i / arcSteps)
+    vRibPts.push([-Math.cos(a) * (gateRadius - 1.08), Math.sin(a) * (gateRadius - 1.08)])
+  }
+  const verticalWebRibGeom = buildProfileExtrudedAlongX(vRibPts, -0.14, 0.14, 4)
+
+  // Turned cylindrical steel trunnion pin bearing (`lathe-cylindrical`) coaxial with X axis
   const trunnionLathePts = [
-    new THREE.Vector2(0.0, -0.9),
-    new THREE.Vector2(0.95, -0.9),
-    new THREE.Vector2(0.95, -0.35),
-    new THREE.Vector2(0.68, -0.25),
-    new THREE.Vector2(0.68, 0.25),
-    new THREE.Vector2(0.95, 0.35),
-    new THREE.Vector2(0.95, 0.9),
-    new THREE.Vector2(0.0, 0.9),
+    new THREE.Vector2(0.0, -0.92),
+    new THREE.Vector2(0.92, -0.92),
+    new THREE.Vector2(0.92, -0.35),
+    new THREE.Vector2(0.66, -0.24),
+    new THREE.Vector2(0.66, 0.24),
+    new THREE.Vector2(0.92, 0.35),
+    new THREE.Vector2(0.92, 0.92),
+    new THREE.Vector2(0.0, 0.92),
   ]
   const trunnionHubGeom = new THREE.LatheGeometry(trunnionLathePts, 14)
   trunnionHubGeom.rotateZ(Math.PI * 0.5)
 
+  // Stationary pier trunnion anchor block & pillow-bearing housing geometry (anchored into concrete piers)
+  const trunnionCorbelGeom = new THREE.BoxGeometry(0.95, 2.85, 3.2)
+  const trunnionPillowGeom = new THREE.CylinderGeometry(1.12, 1.12, 0.62, 14)
+  trunnionPillowGeom.rotateZ(Math.PI * 0.5)
+  const bottomSealGeom = new THREE.BoxGeometry(gateWidth - 0.08, 0.22, 0.42)
+
   dims.bayCentersX.forEach((bayX, idx) => {
+    // Stationary pier trunnion blocks anchored to left & right concrete pier cheeks (never rotate!)
+    for (const side of [-1, 1] as const) {
+      const corbel = new THREE.Mesh(trunnionCorbelGeom, mats.concreteWeatheredPier)
+      corbel.position.set(bayX + side * (gateWidth * 0.505), trunnionY - 0.18, trunnionZ + 0.35)
+      corbel.name = `pierTrunnionBlock_${idx}_${side < 0 ? 'L' : 'R'}`
+      gatesGroup.add(corbel)
+
+      const pillow = new THREE.Mesh(trunnionPillowGeom, mats.galvanizedGuardrail)
+      pillow.position.set(bayX + side * (gateWidth * 0.49), trunnionY, trunnionZ)
+      gatesGroup.add(pillow)
+    }
+
+    // Coaxial rotating radial gate + V-arm pivot centered on exact trunnion pin axis (bayX, trunnionY, trunnionZ)
     const pivot = new THREE.Group()
     pivot.name = `radialGateLeaf_${idx}`
     pivot.position.set(bayX, trunnionY, trunnionZ)
+    pivot.userData.maxOpenAngleRad = maxOpenAngleRad
 
     const skinplate = new THREE.Mesh(skinplateGeom, mats.radialGateOxideRed)
     skinplate.name = `radialGateSkinplate_${idx}`
     pivot.add(skinplate)
 
-    // 4 horizontal stiffening girders + 4 vertical web ribs (`ref_02.jpg` waffle-ribbed back face!)
+    // Bottom rubber/steel sill seal along ogee contact edge
+    const bottomSeal = new THREE.Mesh(bottomSealGeom, mats.darkSluiceVoid)
+    bottomSeal.position.set(
+      0,
+      Math.sin(closedBottomAngle) * (gateRadius - 0.26),
+      -Math.cos(closedBottomAngle) * (gateRadius - 0.26)
+    )
+    bottomSeal.rotation.x = -closedBottomAngle
+    pivot.add(bottomSeal)
+
+    // 4 horizontal stiffening girders + 5 vertical curved web ribs (`ref_02.jpg` waffle-ribbed back face!)
     for (let r = 0; r < 4; r++) {
-      const a = THREE.MathUtils.lerp(-0.26, -0.34 + arcSpan - 0.08, r / 3)
+      const a = THREE.MathUtils.lerp(closedBottomAngle + 0.06, closedTopAngle - 0.06, r / 3)
       const rib = new THREE.Mesh(
         new THREE.BoxGeometry(gateWidth - 0.2, 0.42, 0.85),
         mats.radialGateOxideRed
       )
       rib.position.set(0, Math.sin(a) * (gateRadius - 0.72), -Math.cos(a) * (gateRadius - 0.72))
+      rib.rotation.x = -a
       pivot.add(rib)
     }
+    for (const vxFrac of [-0.44, -0.22, 0, 0.22, 0.44]) {
+      const vRib = new THREE.Mesh(verticalWebRibGeom, mats.radialGateOxideRed)
+      vRib.position.x = vxFrac * gateWidth
+      pivot.add(vRib)
+    }
 
-    // Twin V-strut radial steel arms converging to the left & right pier trunnion pins
+    // Twin V-strut radial steel arms converging cleanly to the left & right pier trunnion pin axis (0, 0)
+    const lowerArmAngle = closedBottomAngle + 0.08
+    const upperArmAngle = closedTopAngle - 0.08
     for (const side of [-1, 1] as const) {
       const armX = side * (gateWidth * 0.44)
-      for (const armAngle of [-0.24, 0.28]) {
+      const startPos = new THREE.Vector3(side * (gateWidth * 0.47), 0, 0)
+      for (const armAngle of [lowerArmAngle, upperArmAngle]) {
         const endPos = new THREE.Vector3(
           armX,
           Math.sin(armAngle) * (gateRadius - 0.8),
           -Math.cos(armAngle) * (gateRadius - 0.8)
         )
-        const startPos = new THREE.Vector3(side * (gateWidth * 0.47), 0, 0)
         const strutVec = new THREE.Vector3().subVectors(endPos, startPos)
         const strut = new THREE.Mesh(
           new THREE.BoxGeometry(0.42, strutVec.length(), 0.56),
@@ -1936,13 +1996,34 @@ function buildPass3FormAndDetail(
         pivot.add(strut)
       }
 
+      // Diagonal V-arm sway tie between upper and lower radial struts at mid-radius
+      const midR = gateRadius * 0.54
+      const pLowMid = new THREE.Vector3(
+        side * (gateWidth * 0.455),
+        Math.sin(lowerArmAngle) * midR,
+        -Math.cos(lowerArmAngle) * midR
+      )
+      const pUpMid = new THREE.Vector3(
+        side * (gateWidth * 0.455),
+        Math.sin(upperArmAngle) * midR,
+        -Math.cos(upperArmAngle) * midR
+      )
+      const tieVec = new THREE.Vector3().subVectors(pUpMid, pLowMid)
+      const tieMesh = new THREE.Mesh(
+        new THREE.BoxGeometry(0.28, tieVec.length(), 0.34),
+        mats.radialGateOxideRed
+      )
+      tieMesh.position.copy(pLowMid).addScaledVector(tieVec, 0.5)
+      tieMesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), tieVec.clone().normalize())
+      pivot.add(tieMesh)
+
       const hub = new THREE.Mesh(trunnionHubGeom, mats.galvanizedGuardrail)
       hub.position.set(side * (gateWidth * 0.48), 0, 0)
       pivot.add(hub)
     }
 
     // Rotate gate upward around its true trunnion pin axis by `gateOpeningRatio`
-    pivot.rotation.x = dims.gateOpeningRatio * THREE.MathUtils.degToRad(26)
+    pivot.rotation.x = dims.gateOpeningRatio * maxOpenAngleRad
 
     gatesGroup.add(pivot)
     namedNodes[pivot.name] = pivot
@@ -2385,11 +2466,69 @@ function verifyPass4GhibliMaterials(root: THREE.Object3D): void {
     const matList = Array.isArray(obj.material) ? obj.material : [obj.material]
     for (const mat of matList) {
       if (mat instanceof THREE.MeshStandardMaterial) {
+        mat.fog = false
         if (mat.roughness < 0.76) mat.roughness = 0.76
         if (mat.metalness > 0.08) mat.metalness = 0.08
       }
     }
   })
+}
+
+const DEFAULT_MAX_GATE_OPEN_RAD = THREE.MathUtils.degToRad(23)
+
+/**
+ * Zero-GC actuator helper rotating all 4 NW spillway curved oxide-red radial Tainter gates
+ * (`radialGateLeaf_0..3`) smoothly around their exact pier trunnion pin bearings:
+ *  - `opening01 = 0`: closed flush on the concrete ogee weir sill
+ *  - `opening01 = 1`: fully raised clear of the spillway nappe & below the crest bridge soffit
+ *
+ * Supports standalone `'all'` builds, `'nw_headworks'` builds, and dogleg `WorldAssembly`
+ * setups where `damBuild` may reference the `'se_embankment'` half paired with a sibling headworks group.
+ */
+export function setDamRadialGateOpening(damBuild: HeroObjectBuildResult, opening01: number): void {
+  const clamped = opening01 < 0 ? 0 : opening01 > 1 ? 1 : opening01
+  const ud = damBuild.group.userData as {
+    __radialGatePivots?: THREE.Object3D[]
+    __resolvedSiblingGatePivots?: THREE.Object3D[]
+  }
+
+  let pivots = ud.__radialGatePivots
+  if (!pivots || pivots.length === 0) {
+    pivots = ud.__resolvedSiblingGatePivots
+    if ((!pivots || pivots.length === 0) && damBuild.group.parent) {
+      const siblingChildren = damBuild.group.parent.children
+      for (let i = 0; i < siblingChildren.length; i++) {
+        const sibPivots = (
+          siblingChildren[i].userData as { __radialGatePivots?: THREE.Object3D[] } | undefined
+        )?.__radialGatePivots
+        if (sibPivots && sibPivots.length > 0) {
+          ud.__resolvedSiblingGatePivots = sibPivots
+          pivots = sibPivots
+          break
+        }
+      }
+    }
+  }
+
+  if (pivots && pivots.length > 0) {
+    for (let i = 0; i < pivots.length; i++) {
+      const pivot = pivots[i]
+      const maxAng =
+        (pivot.userData as { maxOpenAngleRad?: number }).maxOpenAngleRad ?? DEFAULT_MAX_GATE_OPEN_RAD
+      pivot.rotation.x = clamped * maxAng
+    }
+    return
+  }
+
+  // Fallback direct lookup in `namedNodes`
+  for (let i = 0; i < 4; i++) {
+    const pivot = damBuild.namedNodes[`radialGateLeaf_${i}`]
+    if (pivot) {
+      const maxAng =
+        (pivot.userData as { maxOpenAngleRad?: number }).maxOpenAngleRad ?? DEFAULT_MAX_GATE_OPEN_RAD
+      pivot.rotation.x = clamped * maxAng
+    }
+  }
 }
 
 /**
@@ -2470,6 +2609,14 @@ export function createDamAndSpillwayGroup(options?: DamAndSpillwayOptions): Hero
       delete namedNodes.seBelvedereSocket
     }
   }
+
+  // Cache mounted radial gate pivots on `group.userData` for O(1) zero-GC runtime actuation
+  const mountedGatePivots: THREE.Object3D[] = []
+  for (let i = 0; i < 4; i++) {
+    const gatePivot = namedNodes[`radialGateLeaf_${i}`]
+    if (gatePivot) mountedGatePivots.push(gatePivot)
+  }
+  group.userData.__radialGatePivots = mountedGatePivots
 
   // Convenience hydraulic flip-bucket socket for mist/plume emitters (omitted on SE embankment segment)
   if (dims.segmentMode !== 'se_embankment') {

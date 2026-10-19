@@ -184,13 +184,16 @@ export interface CulturalPropBaseOptions {
 export interface AnimatedCulturalBuildResult extends HeroObjectBuildResult {
   update: (dt: number, elapsed: number) => void
   dispose: () => void
+  setRiverFlowFactor?: (factor: number) => void
 }
 
 export interface TayWaterwheelOptions extends CulturalPropBaseOptions {
   wheelRpm?: number
   flowDirection?: 1 | -1
 }
-export type TayWaterwheelBuildResult = AnimatedCulturalBuildResult
+export interface TayWaterwheelBuildResult extends AnimatedCulturalBuildResult {
+  setRiverFlowFactor: (factor: number) => void
+}
 
 export type CayNeuOptions = CulturalPropBaseOptions
 export type CayNeuBuildResult = AnimatedCulturalBuildResult
@@ -828,9 +831,10 @@ export function createTayWaterwheelGroup(
   namedNodes.pouringWaterArcDroplets = pouringWaterArcDroplets
   group.add(pouringWaterArcDroplets)
 
-  const updateDrops = (elapsed: number): void => {
+  const updateDrops = (phaseOffset: number, flowScale: number): void => {
+    const dropSizeScale = THREE.MathUtils.clamp(0.45 + 0.55 * flowScale, 0.0, 1.35)
     for (let i = 0; i < dropCount; i++) {
-      const phase = ((elapsed * 1.35 + i / dropCount) % 1 + 1) % 1
+      const phase = ((phaseOffset + i / dropCount) % 1 + 1) % 1
       if (i < 22) {
         // Parabolic pouring arcs from upper rising bamboo tubes into receiving trough
         const streamSlot = (i % 4) - 1.5
@@ -840,21 +844,35 @@ export function createTayWaterwheelGroup(
         _scratchPos.set(x, y, z)
         _scratchEuler.set(0.35, 0, -0.25 * flowDir)
         _scratchQuat.setFromEuler(_scratchEuler)
-        const s = 0.75 + 0.55 * Math.sin(phase * Math.PI)
+        const s = (0.75 + 0.55 * Math.sin(phase * Math.PI)) * dropSizeScale
         _scratchScale.set(s * 0.85, s * 1.65, s * 0.85)
       } else {
         // Flowing water beads racing down the sloped bamboo aqueduct flume
         _scratchPos.lerpVectors(flumeStart, flumeEnd, phase)
         _scratchPos.y += 0.03
         _scratchQuat.identity()
-        _scratchScale.set(1.2, 0.65, 1.2)
+        _scratchScale.set(1.2 * dropSizeScale, 0.65 * dropSizeScale, 1.2 * dropSizeScale)
       }
       _scratchMat4.compose(_scratchPos, _scratchQuat, _scratchScale)
       pouringWaterArcDroplets.setMatrixAt(i, _scratchMat4)
     }
     pouringWaterArcDroplets.instanceMatrix.needsUpdate = true
   }
-  updateDrops(0)
+
+  // Stateful inertial river-discharge coupling (zero stateless `elapsed * omega` jumps)
+  const baseOmega = omegaRadPerSec
+  let targetFlowFactor = 1.0
+  let currentFlowFactor = 1.0
+  let currentAngle = 0.0
+  let dropPhaseAccum = 0.0
+
+  const setRiverFlowFactor = (factor: number): void => {
+    if (!Number.isFinite(factor)) return
+    targetFlowFactor = factor < 0 ? 0 : factor > 3.0 ? 3.0 : factor
+  }
+  group.userData.setRiverFlowFactor = setRiverFlowFactor
+
+  updateDrops(0, currentFlowFactor)
   enableShadows(group, true, true)
   pouringWaterArcDroplets.castShadow = false
 
@@ -863,12 +881,22 @@ export function createTayWaterwheelGroup(
     group,
     namedNodes,
     nocturnalMaterials,
+    setRiverFlowFactor,
     update(dt: number, elapsed: number): void {
       const clampedDt = Math.min(Math.max(dt, 0), 0.1)
-      wheelRotor.rotation.z += omegaRadPerSec * flowDir * clampedDt
+      if (clampedDt > 0) {
+        currentFlowFactor +=
+          (targetFlowFactor - currentFlowFactor) * (1 - Math.exp(-2.4 * clampedDt))
+        if (targetFlowFactor === 0 && currentFlowFactor < 0.002) {
+          currentFlowFactor = 0
+        }
+        currentAngle += baseOmega * currentFlowFactor * flowDir * clampedDt
+        wheelRotor.rotation.z = currentAngle
+        dropPhaseAccum = (dropPhaseAccum + 1.35 * currentFlowFactor * clampedDt) % 1
+      }
       const gust = sampleTravelingWindGust(options.worldX ?? 0, options.worldZ ?? 0, elapsed)
       lanternNode.rotation.z = Math.sin(elapsed * 2.1) * 0.06 * gust
-      updateDrops(elapsed)
+      updateDrops(dropPhaseAccum, currentFlowFactor)
     },
     dispose(): void {
       disposeGroupResources(group)
