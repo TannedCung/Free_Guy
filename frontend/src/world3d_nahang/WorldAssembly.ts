@@ -24,6 +24,7 @@ import {
   createDamAndSpillwayGroup,
   getSpillwayHydraulicsSpec,
   resolveDamSectionOffsets,
+  setDamRadialGateOpening,
   type DamAndSpillwayOptions,
 } from './objects/DamAndSpillway'
 import {
@@ -31,7 +32,16 @@ import {
   createPowerhouseGroup,
   createSubstation220kVGroup,
   string220kVGridCorridor,
+  updatePowerhouseMechanics,
 } from './objects/PowerhouseAndGrid'
+import {
+  createNaHangCoupledMechanics,
+  type NaHangCoupledMechanicsController,
+} from './CoupledMechanics'
+import {
+  createTayWatermillAndForgeGroup,
+  type TayWatermillForgeBuildResult,
+} from './objects/TayWatermillAndForge'
 import { createGamRiverBridgeGroup } from './objects/GamRiverBridge'
 import {
   createLaCaQuanCafeGroup,
@@ -114,6 +124,8 @@ export interface WorldAssemblySystem {
   readonly group: THREE.Group
   readonly placedStructures: ReadonlyArray<PlacedStructureRecord>
   readonly craftArtisans: CraftArtisanInstance[]
+  readonly mechanics: NaHangCoupledMechanicsController
+  readonly watermillForgeBuild: TayWatermillForgeBuildResult
   readonly damBuild: HeroObjectBuildResult
   readonly powerhouseBuild: HeroObjectBuildResult
   readonly substationBuild: HeroObjectBuildResult
@@ -4341,7 +4353,63 @@ export function assembleNaHangWorld(options: WorldAssemblyOptions): WorldAssembl
     seed: 8209,
   })
 
-  // (8) Six Station-Bound `img2threejs` Articulated Craft Artisans (`GhibliCharacterRig`)
+  // (7B) Studio Ghibli × Tày–Dao Coupled Waterwheel Sawmill & Blacksmith Trip-Hammer Forge (`TayWatermillAndForge`)
+  // Seated on the dead-level NW craft terrace (`y = 66.20m`) backed by the rising mountain gorge slope (`x < -645`)
+  const mechanics = createNaHangCoupledMechanics({
+    initialMillSluice01: 0.84,
+    initialDamGate01: 0.85,
+    initialCutawayOpen: false,
+  })
+  const millYaw = yawFromLocalPlusZ(0.62, 0.78)
+  const [millX, millZ] = resolveSafeTerrestrialSpot(-633, 226, [11.8, 8.8], 4.6, millYaw, {
+    maxRadiusM: 12,
+    minObbClearanceM: 3.5,
+    maxBurialM: 0.25,
+    maxDropM: 0.85,
+  })
+  const millY = world.getTerrainHeight(millX, millZ)
+  const watermillForgeBuild = createTayWatermillAndForgeGroup({
+    seed: 8801,
+    sharedUniforms,
+    worldX: millX,
+    worldZ: millZ,
+  })
+  watermillForgeBuild.updateMechanics(0, 0, mechanics.snapshot)
+  setDamRadialGateOpening(damBuild, mechanics.snapshot.damGateLift01)
+  updatePowerhouseMechanics(
+    powerhouseBuild,
+    mechanics.snapshot.turbineAngleRad,
+    mechanics.snapshot.cutawayAmount01,
+  )
+  registerHero(
+    {
+      id: 'tay_watermill_forge',
+      realWorldName: watermillForgeBuild.spec.realWorldName,
+      category: 'vernacular_homestead',
+      seatingMode: 'terrain',
+      group: watermillForgeBuild.group,
+      worldX: millX,
+      worldY: millY,
+      worldZ: millZ,
+      yawRad: millYaw,
+      footprintM: [11.8, 8.8],
+      skirtDepthM: 4.6,
+    },
+    watermillForgeBuild.nocturnalMaterials,
+  )
+  craftPoses.push({
+    id: 'tay_watermill_forge',
+    x: millX,
+    y: millY,
+    z: millZ,
+    yaw: millYaw,
+    rx: 6.4,
+    rz: 4.8,
+    withSteppingStones: true,
+    seed: 8801,
+  })
+
+  // (8) Seven Station-Bound `img2threejs` Articulated Craft Artisans (`GhibliCharacterRig`)
   const artisanDisposers: Array<() => void> = []
   const artisanBenchMat = createGhibliGouacheMaterial({
     color: KAZUO_OGA_PALETTE.warmTimber,
@@ -4453,6 +4521,18 @@ export function assembleNaHangWorld(options: WorldAssemblyOptions): WorldAssembl
   animatedUpdaters.push(fluteChildArtisan.update)
   nocturnalMaterials.push(...fluteChildArtisan.nocturnalMaterials)
   artisanDisposers.push(fluteChildArtisan.dispose)
+
+  const blacksmithArtisan = createNaHangCraftArtisanGroup({
+    role: 'tay_dao_blacksmith',
+    seed: 9106,
+    sharedUniforms,
+  })
+  blacksmithArtisan.group.position.set(2.74, 0.245, 0.56)
+  blacksmithArtisan.group.rotation.y = Math.atan2(3.55 - 2.74, 0.45 - 0.56)
+  watermillForgeBuild.group.add(blacksmithArtisan.group)
+  animatedUpdaters.push(blacksmithArtisan.update)
+  nocturnalMaterials.push(...blacksmithArtisan.nocturnalMaterials)
+  artisanDisposers.push(blacksmithArtisan.dispose)
 
   const makeArtisanFocusSolver = (
     artisanGroup: THREE.Object3D,
@@ -4610,6 +4690,29 @@ export function assembleNaHangWorld(options: WorldAssemblyOptions): WorldAssembl
       group: fluteChildArtisan.group,
       getWorldFocusTarget: makeArtisanFocusSolver(fluteChildArtisan.group, 'outdoor_front'),
     },
+    {
+      id: 'artisan_blacksmith',
+      role: 'tay_dao_blacksmith',
+      name: 'Ông Bàn Văn Rèn',
+      pronunciatio: '⚒️',
+      ethnicGroup: 'Dao Đỏ (Red Dao)',
+      title: 'Nghệ nhân Lò Rèn Búa Nước & Cưa Khung',
+      stationLandmarkName: 'Xưởng Cưa Nước & Lò Rèn Búa Máy Tày – Dao',
+      activity:
+        'Forging highland dao quắm blades on the anvil beneath the water-driven cam trip-hammer & bellows',
+      heritageNote:
+        'Waterwheel-coupled highland timber frame-sawing & blacksmithing of ironwood tools',
+      acousticCueSummary:
+        '3D cam-drop forged anvil strikes, pumping leather bellows & overshot millwheel gears',
+      toolsAndAttire:
+        'Forged soot-charcoal anvil tongs gripping glowing steel, hand hammer, leather smithy apron & Khăn chàm',
+      group: blacksmithArtisan.group,
+      getWorldFocusTarget: (outPos, outLookAt, outCamPos) => {
+        blacksmithArtisan.group.updateWorldMatrix(true, false)
+        outPos.setFromMatrixPosition(blacksmithArtisan.group.matrixWorld)
+        watermillForgeBuild.getFocusPose('forge_anvil_closeup', outLookAt, outCamPos)
+      },
+    },
   ]
 
   root.add(
@@ -4717,6 +4820,7 @@ export function assembleNaHangWorld(options: WorldAssemblyOptions): WorldAssembl
     { id: 'cy_cay_neu_plaza', style: 'compacted_earth', center: [cayNeuWestX, cayNeuWestZ], radiiM: [10.5, 10.5], rotationRad: 0.48 },
     { id: 'cy_tho_cam', style: 'compacted_earth', center: [thoCamX, thoCamZ], radiiM: [7.2, 6.2], rotationRad: thoCamYaw },
     { id: 'cy_dao_festival', style: 'sandstone_cobble', center: [daoFestX, daoFestZ], radiiM: [7.5, 6.8], rotationRad: daoFestYaw },
+    { id: 'cy_tay_watermill_forge', style: 'sandstone_cobble', center: [millX, millZ], radiiM: [7.6, 5.8], rotationRad: millYaw },
     { id: 'cy_shan_tea', style: 'compacted_earth', center: [shanTeaX, shanTeaZ], radiiM: [9.5, 8.2], rotationRad: shanTeaYaw },
     ...homesteadPoses.map((hp, idx) => ({
       id: `cy_${hp.id}_${idx}`,
@@ -4943,6 +5047,7 @@ export function assembleNaHangWorld(options: WorldAssemblyOptions): WorldAssembl
   }
 
   const dispose = (): void => {
+    watermillForgeBuild.dispose()
     for (let i = 0; i < artisanDisposers.length; i++) {
       artisanDisposers[i]()
     }
@@ -4965,6 +5070,14 @@ export function assembleNaHangWorld(options: WorldAssemblyOptions): WorldAssembl
   }
 
   const update = (dt: number, elapsed: number): void => {
+    const snap = mechanics.step(dt)
+    watermillForgeBuild.updateMechanics(dt, elapsed, snap)
+    setDamRadialGateOpening(damBuild, snap.damGateLift01)
+    updatePowerhouseMechanics(powerhouseBuild, snap.turbineAngleRad, snap.cutawayAmount01)
+    waterwheelNw.setRiverFlowFactor?.(snap.riverWheelSpeedFactor)
+    waterwheelSe.setRiverFlowFactor?.(snap.riverWheelSpeedFactor)
+    waterSys?.setSpillwayFlowRate(0.05 + 0.92 * snap.spillwayDischarge01)
+
     for (let i = 0; i < animatedUpdaters.length; i++) {
       animatedUpdaters[i](dt, elapsed)
     }
@@ -4974,6 +5087,8 @@ export function assembleNaHangWorld(options: WorldAssemblyOptions): WorldAssembl
     group: root,
     placedStructures,
     craftArtisans,
+    mechanics,
+    watermillForgeBuild,
     damBuild,
     powerhouseBuild,
     substationBuild,

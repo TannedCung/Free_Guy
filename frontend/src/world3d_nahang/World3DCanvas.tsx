@@ -56,12 +56,20 @@ import type {
   NaHangAudioMixerState,
   NaHangMusicMode,
 } from './audio/audioContracts'
+import type { NaHangCoupledMechanicsSnapshot } from './CoupledMechanics'
+
+export type MillWorkshopFocusView = 'sluice_wheel' | 'sawmill_cutaway' | 'forge_anvil_closeup'
 
 declare global {
   interface Window {
     __naHangSetPreset?: (presetId: string) => void
     __naHangFlyImmediate?: (presetId: string) => void
     __naHangFocusArtisan?: (idOrIndex: string | number, immediate?: boolean) => boolean
+    __naHangFocusMillView?: (view: MillWorkshopFocusView, immediate?: boolean) => void
+    __naHangSetMillSluice?: (opening01: number) => void
+    __naHangSetDamGates?: (opening01: number) => void
+    __naHangSetCutaway?: (open: boolean | number) => void
+    __naHangGetMechanics?: () => NaHangCoupledMechanicsSnapshot
     __naHangSetMusicMode?: (mode: NaHangMusicMode) => void
     __naHangAudioDiagnostics?: () => NaHangAudioDiagnostics
     __naHangUnlockAudio?: () => Promise<boolean>
@@ -75,6 +83,7 @@ export type NaHangPresetId =
   | 'riverside_bridge_cafe'
   | 'floating_village_cove'
   | 'tay_foothill_terraces'
+  | 'watermill_forge'
 
 export interface World3DCanvasProps {
   className?: string
@@ -235,6 +244,13 @@ function buildCameraPresets(world: NaHangWorldModel): Record<NaHangPresetId, Cam
       position: safeCamPos(-552, 20, hs2.y + 22, 304),
       target: new THREE.Vector3(-598, hs2.y + 3.5, 254),
     },
+    watermill_forge: {
+      id: 'watermill_forge',
+      keyLabel: '7',
+      shortLabel: 'Mill & Forge',
+      position: new THREE.Vector3(-622.5, 70.6, 236.2),
+      target: new THREE.Vector3(-632.5, 68.0, 226.0),
+    },
   }
 }
 
@@ -328,6 +344,7 @@ interface RuntimeController {
   ) => void
   flyToPlayer3rdPerson: (x: number, y: number, z: number, yawRad?: number) => void
   focusCraftArtisan: (artisanId: string, immediate?: boolean) => CraftArtisanInstance | null
+  focusMillView: (view: MillWorkshopFocusView, immediate?: boolean) => void
   focusVillagerPortrait: (villagerId: string) => AgentAvatarInstance | null
   focusFaunaPortrait: (faunaId: string) => SelectedFaunaInfo | null
   getFaunaList: () => ReadonlyArray<SelectedFaunaInfo>
@@ -368,6 +385,7 @@ const PRESET_LIST: ReadonlyArray<{ id: NaHangPresetId; key: string; label: strin
   { id: 'riverside_bridge_cafe', key: '4', label: 'Bridge & Café' },
   { id: 'floating_village_cove', key: '5', label: 'Floating Cove' },
   { id: 'tay_foothill_terraces', key: '6', label: 'Tày Terraces' },
+  { id: 'watermill_forge', key: '7', label: 'Mill & Forge' },
 ]
 
 export function World3DCanvas({
@@ -407,6 +425,16 @@ export function World3DCanvas({
   const [weather, setWeather] = useState<NaHangWeatherId>('sunny_breeze')
   const [atmosphereOpen, setAtmosphereOpen] = useState<boolean>(false)
   const [audioMixerOpen, setAudioMixerOpen] = useState<boolean>(false)
+  const [mechanicsOpen, setMechanicsOpen] = useState<boolean>(false)
+  const [cutawayOpen, setCutawayOpen] = useState<boolean>(false)
+  const [millSluicePct, setMillSluicePct] = useState<number>(84)
+  const [damGatesPct, setDamGatesPct] = useState<number>(85)
+  const [mechHudReadout, setMechHudReadout] = useState<{
+    wheelRpm: number
+    hearthTempC: number
+    turbineRpm: number
+    anvilStrikes: number
+  }>({ wheelRpm: 20.6, hearthTempC: 1015, turbineRpm: 115, anvilStrikes: 0 })
   const [audioMixer, setAudioMixer] = useState<NaHangAudioMixerState>(() => ({
     unlocked: false,
     muted: isCaptureMode,
@@ -529,14 +557,14 @@ export function World3DCanvas({
     const sharedUniforms = createGhibliShaderUniforms(world.TAILRACE_WATER_Y)
 
     const scene = new THREE.Scene()
-    const camera = new THREE.PerspectiveCamera(46, initW / initH, 1.0, 5400)
+    const camera = new THREE.PerspectiveCamera(46, initW / initH, 0.3, 5400)
     camera.position.copy(presets.overview.position)
 
     const controls = new OrbitControls(camera, renderer.domElement)
     controls.enableDamping = true
     controls.dampingFactor = 0.085
     controls.maxPolarAngle = Math.PI * 0.488
-    controls.minDistance = 2.8
+    controls.minDistance = 1.65
     controls.maxDistance = 1350
     controls.target.copy(presets.overview.target)
     controls.update()
@@ -1185,6 +1213,44 @@ export function World3DCanvas({
       return ca
     }
 
+    const focusMillView = (view: MillWorkshopFocusView, immediate = false): void => {
+      if (isControllingPlayerRef.current) {
+        isControllingPlayerRef.current = false
+        setIsControllingPlayer(false)
+      }
+      currentFollowTarget = null
+      npcFollowAnchorInit = false
+      currentSelectedAvatarId = null
+      setFollowTargetState(null)
+      setSelectedArtisan(null)
+      setSelectedVillager(null)
+      setSelectedFauna(null)
+      setSelectedLandmark(null)
+      setActivePreset('watermill_forge')
+      if (view === 'sawmill_cutaway') {
+        assemblySys.mechanics.setCutawayOpen(true)
+        setCutawayOpen(true)
+      }
+      assemblySys.watermillForgeBuild.getFocusPose(view, _followLook, _desiredFollowCam)
+      clampCameraAboveTerrain(world, _desiredFollowCam, 1.25)
+      if (immediate) {
+        tweenActive = false
+        camera.position.copy(_desiredFollowCam)
+        controls.target.copy(_followLook)
+        camera.lookAt(controls.target)
+        controls.update()
+        renderer.render(scene, camera)
+      } else {
+        tweenStartPos.copy(camera.position)
+        tweenEndPos.copy(_desiredFollowCam)
+        tweenStartTarget.copy(controls.target)
+        tweenEndTarget.copy(_followLook)
+        activeTweenDuration = 0.78
+        tweenElapsed = 0
+        tweenActive = true
+      }
+    }
+
     const focusVillagerPortrait = (villagerId: string): AgentAvatarInstance | null => {
       const av = avatarSys.getAvatarById(villagerId)
       if (!av) return null
@@ -1351,8 +1417,8 @@ export function World3DCanvas({
       if (delta > 0 && delta <= 0.12) {
         stepSimulation(delta, simTimeSec)
       } else {
-        // Smooth deterministic warmup substeps when jumping to a new timestamp
-        const substeps = Math.min(75, Math.max(1, Math.round(Math.abs(delta) / fixedDt)))
+        // Smooth deterministic warmup substeps when jumping to a new timestamp (up to 8.0s coast-down)
+        const substeps = Math.min(240, Math.max(1, Math.round(Math.abs(delta) / fixedDt)))
         const startT = simTimeSec - substeps * fixedDt
         for (let s = 1; s <= substeps; s++) {
           stepSimulation(fixedDt, startT + s * fixedDt)
@@ -1376,6 +1442,24 @@ export function World3DCanvas({
       if (!resolved) return false
       return Boolean(focusCraftArtisan(resolved, immediate))
     }
+    window.__naHangFocusMillView = (view: MillWorkshopFocusView, immediate = true) => {
+      focusMillView(view, immediate)
+    }
+    window.__naHangSetMillSluice = (opening01: number) => {
+      const clamped = Math.max(0, Math.min(1, opening01))
+      assemblySys.mechanics.setMillSluiceOpening(clamped)
+      setMillSluicePct(Math.round(clamped * 100))
+    }
+    window.__naHangSetDamGates = (opening01: number) => {
+      const clamped = Math.max(0, Math.min(1, opening01))
+      assemblySys.mechanics.setDamGateOpening(clamped)
+      setDamGatesPct(Math.round(clamped * 100))
+    }
+    window.__naHangSetCutaway = (open: boolean | number) => {
+      assemblySys.mechanics.setCutawayOpen(open)
+      setCutawayOpen(typeof open === 'boolean' ? open : open >= 0.5)
+    }
+    window.__naHangGetMechanics = () => ({ ...assemblySys.mechanics.snapshot })
     window.__naHangSetMusicMode = (mode: NaHangMusicMode) => {
       audioSys.setMusicMode(mode)
     }
@@ -1389,6 +1473,7 @@ export function World3DCanvas({
       flyToCameraTarget,
       flyToPlayer3rdPerson,
       focusCraftArtisan,
+      focusMillView,
       focusVillagerPortrait,
       focusFaunaPortrait,
       getFaunaList: () => faunaTargets,
@@ -1573,13 +1658,18 @@ export function World3DCanvas({
 
       pressedKeys.add(key)
 
-      if (!isCaptureMode && !audioSys.getMixerState().muted && !audioSys.getMixerState().unlocked) {
-        void audioSys.unlock()
+      if (key === 'm' && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
+        const st = audioSys.getMixerState()
+        if (!st.unlocked && !st.muted) {
+          void audioSys.unlock()
+        } else {
+          audioSys.toggleMute()
+        }
+        return
       }
 
-      if (key === 'm' && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
-        audioSys.toggleMute()
-        return
+      if (!isCaptureMode && !audioSys.getMixerState().muted && !audioSys.getMixerState().unlocked) {
+        void audioSys.unlock()
       }
 
       if (key === 'g' && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
@@ -1592,7 +1682,23 @@ export function World3DCanvas({
         return
       }
 
-      if (key >= '1' && key <= '6') {
+      if (key === 'c' && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
+        const nextOpen = assemblySys.mechanics.toggleCutaway()
+        setCutawayOpen(nextOpen)
+        return
+      }
+
+      if (key === '8' && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
+        focusMillView('sawmill_cutaway', false)
+        return
+      }
+
+      if (key === '9' && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
+        focusMillView('forge_anvil_closeup', false)
+        return
+      }
+
+      if (key >= '1' && key <= '7') {
         const idx = Number(key) - 1
         const chosen = PRESET_LIST[idx]
         if (chosen) {
@@ -1649,9 +1755,22 @@ export function World3DCanvas({
       renderer.setSize(w, h)
     }
 
+    const onGlobalUserGesture = (ev: Event): void => {
+      if (isCaptureMode) return
+      const targetEl = ev.target as Element | null
+      if (targetEl?.closest?.('[data-audio-mute-toggle="true"]')) return
+      const st = audioSys.getMixerState()
+      if (!st.muted && !st.unlocked) {
+        void audioSys.unlock()
+      }
+    }
+
     renderer.domElement.addEventListener('pointerdown', onPointerDown)
     renderer.domElement.addEventListener('pointermove', onPointerMove)
     renderer.domElement.addEventListener('pointerup', onPointerUp)
+    window.addEventListener('pointerup', onGlobalUserGesture, { capture: true })
+    window.addEventListener('click', onGlobalUserGesture, { capture: true })
+    window.addEventListener('touchend', onGlobalUserGesture, { capture: true })
     window.addEventListener('keydown', onKeyDown)
     window.addEventListener('keyup', onKeyUp)
     window.addEventListener('resize', onResize)
@@ -1767,10 +1886,11 @@ export function World3DCanvas({
         }
       }
 
+      const camSpan = camera.position.distanceTo(controls.target)
       clampCameraAboveTerrain(
         world,
         camera.position,
-        currentFollowTarget ? 1.35 : controllingNow ? 2.4 : 3.8,
+        currentFollowTarget || camSpan < 18.0 ? 1.25 : controllingNow ? 2.4 : 3.8,
       )
       controls.update()
 
@@ -1799,6 +1919,7 @@ export function World3DCanvas({
         playerAudioScratch.isMoving = false
         playerAudioScratch.isRunning = false
       }
+      const mechSnap = assemblySys.mechanics.snapshot
       audioSys.update({
         dt,
         elapsedSec: simElapsedSec,
@@ -1810,7 +1931,8 @@ export function World3DCanvas({
         windDirX: sharedUniforms.uWindDir.value.x,
         windDirZ: sharedUniforms.uWindDir.value.y,
         rainIntensity: rainTarget,
-        spillwayFlowRate: 0.88,
+        spillwayFlowRate: 0.05 + 0.92 * mechSnap.spillwayDischarge01,
+        coupledMechanics: mechSnap,
         player: playerAudioScratch,
       })
 
@@ -1824,10 +1946,16 @@ export function World3DCanvas({
         compassDialRef.current.setAttribute('transform', `rotate(${(-headingDeg).toFixed(1)} 16 16)`)
       }
 
-      // Throttled Player Telemetry HUD & Simulation Tile Sync (`~4.5 Hz` UI, `<= 0.7 Hz` API)
+      // Throttled Player & Coupled Mechanics Telemetry HUD (`~4.5 Hz` UI, `<= 0.7 Hz` API)
       playerTelAccumMs += rawDt * 1000
       if (playerTelAccumMs >= 220) {
         playerTelAccumMs = 0
+        setMechHudReadout({
+          wheelRpm: Math.round(mechSnap.wheelRpm * 10) / 10,
+          hearthTempC: mechSnap.hearthTempCelsius,
+          turbineRpm: Math.round(mechSnap.turbineRpm * 10) / 10,
+          anvilStrikes: mechSnap.anvilImpactCount,
+        })
         if (playerSys.hasActivePlayer()) {
           const snap = playerSys.sampleTelemetry()
           setPlayerTelemetry(snap)
@@ -1889,6 +2017,9 @@ export function World3DCanvas({
       renderer.domElement.removeEventListener('pointerdown', onPointerDown)
       renderer.domElement.removeEventListener('pointermove', onPointerMove)
       renderer.domElement.removeEventListener('pointerup', onPointerUp)
+      window.removeEventListener('pointerup', onGlobalUserGesture, { capture: true })
+      window.removeEventListener('click', onGlobalUserGesture, { capture: true })
+      window.removeEventListener('touchend', onGlobalUserGesture, { capture: true })
       window.removeEventListener('keydown', onKeyDown)
       window.removeEventListener('keyup', onKeyUp)
       window.removeEventListener('resize', onResize)
@@ -1902,6 +2033,11 @@ export function World3DCanvas({
       delete window.__naHangRenderAt
       delete window.__naHangFlyImmediate
       delete window.__naHangFocusArtisan
+      delete window.__naHangFocusMillView
+      delete window.__naHangSetMillSluice
+      delete window.__naHangSetDamGates
+      delete window.__naHangSetCutaway
+      delete window.__naHangGetMechanics
       delete window.__naHangSetMusicMode
       delete window.__naHangAudioDiagnostics
       delete window.__naHangUnlockAudio
@@ -2271,10 +2407,12 @@ export function World3DCanvas({
                   </button>
                   <button
                     type="button"
+                    data-audio-mute-toggle="true"
                     onClick={() => {
                       const ctrl = ctrlRef.current
                       if (!ctrl) return
-                      if (!audioMixer.unlocked && !audioMixer.muted) {
+                      const st = ctrl.audioSys.getMixerState()
+                      if (!st.unlocked && !st.muted) {
                         void ctrl.audioSys.unlock()
                       } else {
                         ctrl.audioSys.toggleMute()
@@ -2299,7 +2437,137 @@ export function World3DCanvas({
                   >
                     {audioMixerOpen ? '▴' : '🎚️'}
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const ctrl = ctrlRef.current
+                      if (!ctrl) return
+                      const next = ctrl.assemblySys.mechanics.toggleCutaway()
+                      setCutawayOpen(next)
+                    }}
+                    title="Toggle Architectural Cutaway / Open-Shell Inspection [C]"
+                    className={`rounded-lg border px-2 py-1 text-[10px] font-semibold whitespace-nowrap transition ${
+                      cutawayOpen
+                        ? 'border-[#e5a946]/70 bg-[#4c3a1f]/90 text-[#ffe29e] hover:bg-[#5e4726]'
+                        : 'border-[#e6dfd0]/20 bg-[#263840]/80 text-[#e6dfd0] hover:bg-[#324954]'
+                    }`}
+                  >
+                    {cutawayOpen ? '🪟 Open [C]' : '🏠 [C]'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMechanicsOpen((v) => !v)}
+                    title="Coupled Sluice, Waterwheel, Sawmill, Forge & Dam Gate Controls"
+                    className={`rounded-lg border px-1.5 py-1 text-[10px] transition ${
+                      mechanicsOpen
+                        ? 'border-[#4cb8a8]/60 bg-[#21454a]/90 text-[#9ff0e2]'
+                        : 'border-[#e6dfd0]/20 bg-[#263840]/80 text-[#e6dfd0] hover:bg-[#324954]'
+                    }`}
+                  >
+                    {mechanicsOpen ? '▴' : '⚙️'}
+                  </button>
                 </div>
+
+                {mechanicsOpen && (
+                  <div className="flex flex-col gap-1.5 border-t border-[#e6dfd0]/15 pt-1.5 text-[10px]">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="w-24 shrink-0 whitespace-nowrap font-semibold text-[#9ff0e2]">
+                        Mill Sluice
+                      </span>
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        value={millSluicePct}
+                        onChange={(e) => {
+                          const pct = Number(e.target.value)
+                          setMillSluicePct(pct)
+                          ctrlRef.current?.assemblySys.mechanics.setMillSluiceOpening(pct / 100)
+                        }}
+                        className="h-1.5 min-w-0 flex-1 accent-[#4cb8a8]"
+                      />
+                      <span className="w-8 shrink-0 text-right font-mono text-[#faf4e4]">
+                        {millSluicePct}%
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const next = millSluicePct > 0 ? 0 : 90
+                          setMillSluicePct(next)
+                          ctrlRef.current?.assemblySys.mechanics.setMillSluiceOpening(next / 100)
+                        }}
+                        className="rounded bg-[#263840] px-1.5 py-0.5 text-[9px] font-semibold text-[#ffe29e] hover:bg-[#344d58]"
+                      >
+                        {millSluicePct > 0 ? 'Coast 0%' : 'Open 90%'}
+                      </button>
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="w-24 shrink-0 whitespace-nowrap font-semibold text-[#f7dca1]">
+                        Dam Gates
+                      </span>
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        value={damGatesPct}
+                        onChange={(e) => {
+                          const pct = Number(e.target.value)
+                          setDamGatesPct(pct)
+                          ctrlRef.current?.assemblySys.mechanics.setDamGateOpening(pct / 100)
+                        }}
+                        className="h-1.5 min-w-0 flex-1 accent-[#e5a946]"
+                      />
+                      <span className="w-8 shrink-0 text-right font-mono text-[#faf4e4]">
+                        {damGatesPct}%
+                      </span>
+                      <span className="shrink-0 font-mono text-[9px] text-[#cbbfa8]">
+                        {mechHudReadout.turbineRpm.toFixed(0)} RPM
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between rounded-md bg-[#152228]/80 px-2 py-1 font-mono text-[9.5px] text-[#d8e8e4]">
+                      <span>🎡 Wheel {mechHudReadout.wheelRpm.toFixed(1)} RPM</span>
+                      <span className="text-[#ffad66]">🔥 Hearth {mechHudReadout.hearthTempC}°C</span>
+                      <span className="text-[#ffe29e]">⚒️ {mechHudReadout.anvilStrikes} strikes</span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                      <button
+                        type="button"
+                        onClick={() => ctrlRef.current?.focusMillView('sluice_wheel', false)}
+                        className="rounded-md bg-[#263840] px-2 py-0.5 text-[9.5px] font-semibold text-[#9ff0e2] hover:bg-[#324954]"
+                      >
+                        💧 Sluice &amp; Wheel
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => ctrlRef.current?.focusMillView('sawmill_cutaway', false)}
+                        className="rounded-md bg-[#263840] px-2 py-0.5 text-[9.5px] font-semibold text-[#ffe29e] hover:bg-[#324954]"
+                      >
+                        🪚 Gears &amp; Saw [8]
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => ctrlRef.current?.focusMillView('forge_anvil_closeup', false)}
+                        className="rounded-md bg-[#3c2b22] px-2 py-0.5 text-[9.5px] font-semibold text-[#ffbe85] hover:bg-[#4f382c]"
+                      >
+                        ⚒️ Anvil &amp; Hammer [9]
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const ctrl = ctrlRef.current
+                          if (!ctrl) return
+                          ctrl.assemblySys.mechanics.setCutawayOpen(true)
+                          setCutawayOpen(true)
+                          setActivePreset('powerhouse_grid')
+                          ctrl.flyToPreset('powerhouse_grid', false)
+                        }}
+                        className="rounded-md bg-[#263840] px-2 py-0.5 text-[9.5px] font-semibold text-[#c7dff7] hover:bg-[#324954]"
+                      >
+                        ⚡ 342MW Cutaway
+                      </button>
+                    </div>
+                  </div>
+                )}
 
                 {audioMixerOpen && (
                   <div className="flex flex-col gap-1 border-t border-[#e6dfd0]/15 pt-1.5 text-[10px]">
@@ -2412,7 +2680,7 @@ export function World3DCanvas({
               </div>
 
               {/* Top-Right Progressive-Disclosure Artisan / Villager / Fauna / Landmark Inspector */}
-              <div className="pointer-events-auto max-w-[308px] rounded-xl border border-[#e6dfd0]/25 bg-[#1d2b32]/82 px-3 py-2 text-xs shadow-lg backdrop-blur-md">
+              <div className="pointer-events-auto mt-8 max-w-[308px] rounded-xl border border-[#e6dfd0]/25 bg-[#1d2b32]/82 px-3 py-2 text-xs shadow-lg backdrop-blur-md">
                 {selectedArtisan ? (
                   <div className="flex flex-col gap-1">
                     <div className="flex items-center justify-between gap-1.5">
