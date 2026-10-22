@@ -1,10 +1,22 @@
 /**
- * Na Hang Hydroelectric Dam & Tày Valley — Phase 5B & Phase 5C
- * - Phase 5B: Arc-length C² centripetal Catmull-Rom routes, cubic/quadratic road-junction fillets,
- *   frame-rate-independent exponential damping (`1 - Math.exp(-stiffness * dt)`), zero-GC loop.
- * - Phase 5C: 7-dimension individualized Studio Ghibli / Nintendo 3D personas walking flush
- *   (`shoeSoleOffset = +0.005m`) on `world.getWalkableHeight(x, z)`, concentrated 100% (>= 85%)
- *   into the 4 primary kinetic corridors of Na Hang.
+ * Na Hang Hydroelectric Dam & Tày Valley — Character Studio Villager Personas & Social Choreography Runtime
+ * (`AgentAvatar3D.ts`).
+ *
+ * Consolidates all 8 signature Na Hang 7D+ villagers and dynamic Django/FastAPI simulation agents onto
+ * the unified Studio Ghibli **Character Studio** (`assembleCharacterInStudio` + `solveCharacterMotionZeroGC`
+ * + `HeroPersonasCatalog`):
+ *  - Arc-length C² centripetal Catmull-Rom routes with quadratic Bezier road-junction fillets,
+ *    concentrated 100% (>= 85%) inside the 4 primary kinetic corridors of Na Hang.
+ *  - Exact `+0.005m` walkable sole seating (`SHOE_SOLE_OFFSET_M`) with live longitudinal terrain slope
+ *    (`groundSlopeRad` sampled `+0.40m / -0.40m` along heading), bilateral per-foot ground offsets
+ *    (`footGroundOffsetYL`, `footGroundOffsetYR`), and smoothed angular yaw velocity (`turnRateRadPerSec`)
+ *    for natural centripetal curve banking and uphill/bridge-ramp stride adaptation.
+ *  - Bespoke per-villager motion signatures (`strideCadenceScale`, `postureWarmth`, level phin-tray
+ *    upper-body stabilization, child skip/jog bursts with velocity-coupled 6-vane `pinwheelRotor`,
+ *    and role-authentic station-pause `CharacterActivityPose` + gaze-scan choreography).
+ *  - Zero-GC Proximity Social Interaction (`<= 2.6m` compatible-speed encounters, co-station pauses,
+ *    and LLM `Agent` conversing/chatting action strings -> mutual eye-level `gazeYawRad`/`gazePitchRad`,
+ *    `'waving'` / `'conversing'` gestures, and natural syllable `talkIntensity` jaw motion).
  */
 import * as THREE from 'three'
 import { KAZUO_OGA_PALETTE } from './contracts'
@@ -13,18 +25,52 @@ import {
   type GhibliShaderUniforms,
 } from './GhibliMaterials'
 import {
-  animateGhibliCharacterWalkZeroGC,
-  buildGhibliCharacterRig,
-  type BuiltGhibliCharacterRig,
+  TWO_PI,
+  type CharacterActivityPose,
+  type GhibliAgeCharacter,
   type GhibliAttireStyle,
+  type GhibliBrowArch,
+  type GhibliEarringStyle,
+  type GhibliEyeShape,
+  type GhibliFacialExpression,
+  type GhibliFacialHairStyle,
+  type GhibliGlassesStyle,
+  type GhibliHairStyle,
   type GhibliHeadgear,
   type GhibliHeldProp,
-} from './objects/GhibliCharacterRig'
+  type GhibliNoseProfile,
+  type StudioCharacterRig,
+  type StudioMotionParams,
+} from './character_studio/CharacterStudioContracts'
+import { assembleCharacterInStudio } from './character_studio/SkeletonRigStudio'
+import { solveCharacterMotionZeroGC } from './character_studio/MotionEngine'
+import {
+  EXTENDED_SIMULATION_ARCHETYPES,
+  HERO_PERSONAS_CATALOG,
+  hashPersonaSeedFNV1a,
+  resolveSimulationAgentStudioSpec,
+  type HeroPersonaCatalogEntry,
+  type HeroPersonaMotionSignature,
+  type ResolvedSimulationAgentStudioSpec,
+  type StationGazeScanPattern,
+} from './character_studio/HeroPersonasCatalog'
 import type { Agent } from '../api/simulations'
+
+export {
+  EXTENDED_SIMULATION_ARCHETYPES,
+  HERO_PERSONAS_CATALOG,
+  resolveSimulationAgentStudioSpec,
+  type HeroPersonaCatalogEntry,
+  type HeroPersonaMotionSignature,
+  type ResolvedSimulationAgentStudioSpec,
+  type StationGazeScanPattern,
+}
 
 export const SHOE_SOLE_OFFSET_M = 0.005
 /** Readable Ghibli/Nintendo diorama scale — strictly shorter than 2.6m–3.2m doorways & boat cabins */
 export const PERSONA_DIORAMA_SCALE = 1.38
+/** Pairwise horizontal distance threshold (`m`) triggering neighbor gaze & greeting choreography */
+export const SOCIAL_PROXIMITY_RADIUS_M = 2.6
 
 export type CorridorFocalId =
   | 'town_cafe_promenade'
@@ -55,7 +101,7 @@ export interface PersonaWorldAccess {
 export type BadgeLodTier = 'near' | 'mid' | 'far'
 
 // ============================================================================
-// Phase 5C: 7-Dimension Individualized Persona Schema
+// Consolidated 7D+ Individualized Studio Persona Schema (100% Backward-Compatible)
 // ============================================================================
 export type PersonaStature = 'short' | 'average' | 'tall'
 export type PersonaBodyBuild = 'slender' | 'athletic' | 'stocky' | 'plump'
@@ -64,18 +110,17 @@ export interface PersonaFaceSpec {
   skinTone: string
   irisColor: string
   blushColor: string
-  expression: 'warm_smile' | 'focused' | 'cheerful' | 'serene'
-  glasses?: 'round_wire' | 'safety_clear' | 'none'
-  facialHair?: 'wispy_beard' | 'mustache' | 'none'
+  expression: GhibliFacialExpression
+  glasses?: GhibliGlassesStyle
+  facialHair?: GhibliFacialHairStyle
+  eyeShape?: GhibliEyeShape
+  browArch?: GhibliBrowArch
+  noseProfile?: GhibliNoseProfile
+  ageCharacter?: GhibliAgeCharacter
+  earrings?: GhibliEarringStyle
 }
 
-export type PersonaHairStyle =
-  | 'tay_chignon_bun'
-  | 'short_parted'
-  | 'cropped_neat'
-  | 'wavy_bob'
-  | 'braided_pigtails'
-  | 'windswept_fringe'
+export type PersonaHairStyle = GhibliHairStyle
 
 export type PersonaHeadgear = GhibliHeadgear
 
@@ -99,7 +144,7 @@ export interface PersonaAppearance7D {
   /** 2. Body build */
   bodyBuild: PersonaBodyBuild
   widthScale: number
-  /** 3. Warm skin tone & expressive 3D face */
+  /** 3. Warm skin tone & expressive 3D Studio Ghibli face physiognomy */
   face: PersonaFaceSpec
   /** 4. Sculpted normal-softened 3D hairstyle */
   hairStyle: PersonaHairStyle
@@ -129,9 +174,11 @@ export interface NaHangPersonaDef {
   routePoints: readonly [number, number][]
   routeClosed?: boolean
   laneOffsetM?: number
-  /** Optional normalized arc-length stations `[0..1)` where the persona briefly pauses for local life */
+  /** Normalized arc-length stations `[0..1)` where the persona pauses for role-authentic choreography */
   pauseStations: readonly number[]
   appearance: PersonaAppearance7D
+  /** Optional Studio biomechanical & social motion signature (inferred automatically if omitted) */
+  motionSignature?: HeroPersonaMotionSignature
 }
 
 // ============================================================================
@@ -209,614 +256,134 @@ export const DEFAULT_NA_HANG_CORRIDORS: PersonaCorridorDef[] = [
   },
 ]
 
-// ============================================================================
-// 8 Authentic Na Hang / Tuyên Quang 7D Personas
-// ============================================================================
-export const NA_HANG_PERSONAS: readonly NaHangPersonaDef[] = [
-  {
-    id: 'nahang_evn_inspector',
-    name: 'Kỹ sư Trần Minh Đức',
-    shortName: 'KS. Minh Đức',
-    roleTitle: 'EVN Tuyên Quang Dam & Spillway Inspector',
-    corridorId: 'dam_spillway_grid',
-    focalZone: 'dam_spillway_grid',
-    homeHub: 'Đập Thủy điện & Cầu Tràn Xả Lũ',
-    pronunciatio: '📋',
-    currently: 'Checking radial-gate piezometer gauges along the CFRD dam crest',
-    walkSpeedMps: 1.42,
-    initialU: 0.08,
-    routePoints: [
-      [265.0, 148.0],
-      [205.0, 51.1],
-      [125.8, -72.9],
-      [58.9, -89.3],
-      [9.5, -91.5],
-      [-57.4, -118.8],
-      [-110.0, -162.0],
-    ],
-    laneOffsetM: 1.65,
-    pauseStations: [0.34, 0.48],
-    appearance: {
-      stature: 'tall',
-      heightM: 1.75,
-      bodyBuild: 'athletic',
-      widthScale: 1.05,
-      face: {
-        skinTone: '#ddb18a',
-        irisColor: '#2d231e',
-        blushColor: '#d98a76',
-        expression: 'focused',
-        glasses: 'safety_clear',
-        facialHair: 'none',
-      },
-      hairStyle: 'short_parted',
-      hairColor: '#2a221f',
-      headgear: 'evn_hard_hat',
-      headgearColor: KAZUO_OGA_PALETTE.lanternAmber,
-      attire: {
-        style: 'evn_inspector_vest',
-        primaryColor: KAZUO_OGA_PALETTE.steelBlueGrey,
-        secondaryColor: '#d8963a',
-        accentColor: KAZUO_OGA_PALETTE.creamMarking,
-        trouserColor: '#36414f',
-        shoeColor: '#3b2b22',
-      },
-      heldProp: 'dam_clipboard_gauge',
-    },
-  },
-  {
-    id: 'nahang_tay_weaver',
-    name: 'Bà Nông Thị Mây',
-    shortName: 'Bà Thị Mây',
-    roleTitle: 'Tày Elder Brocade Weaver (Khăn Chàm)',
-    corridorId: 'town_cafe_promenade',
-    focalZone: 'town_cafe_promenade',
-    homeHub: 'Bản Tày Ven Đồi Tây (Trần Nhật Duật)',
-    pronunciatio: '🧶',
-    currently: 'Carrying hand-dyed indigo brocade rolls from the Tày stilt loom',
-    walkSpeedMps: 1.08,
-    initialU: 0.14,
-    routePoints: [
-      [-517.2, 291.0],
-      [-568.3, 317.1],
-      [-594.3, 329.7],
-      [-617.4, 341.6],
-      [-670.2, 364.2],
-    ],
-    laneOffsetM: 1.45,
-    pauseStations: [0.22, 0.72],
-    appearance: {
-      stature: 'short',
-      heightM: 1.51,
-      bodyBuild: 'plump',
-      widthScale: 1.13,
-      face: {
-        skinTone: '#e3b993',
-        irisColor: '#322620',
-        blushColor: '#dc9080',
-        expression: 'warm_smile',
-        glasses: 'round_wire',
-        facialHair: 'none',
-      },
-      hairStyle: 'tay_chignon_bun',
-      hairColor: '#4c4744',
-      headgear: 'khan_cham_tay',
-      headgearColor: KAZUO_OGA_PALETTE.tayIndigo,
-      attire: {
-        style: 'tay_cham_indigo_tunic',
-        primaryColor: KAZUO_OGA_PALETTE.tayIndigo,
-        secondaryColor: KAZUO_OGA_PALETTE.terracottaRoof,
-        accentColor: KAZUO_OGA_PALETTE.creamMarking,
-        trouserColor: '#253552',
-        shoeColor: '#3d2c22',
-      },
-      heldProp: 'woven_brocade_basket',
-    },
-  },
-  {
-    id: 'nahang_grid_tech',
-    name: 'Anh Lê Hoàng Nam',
-    shortName: 'Anh Hoàng Nam',
-    roleTitle: '220kV Switchyard & Turbine Grid Technician',
-    corridorId: 'dam_spillway_grid',
-    focalZone: 'dam_spillway_grid',
-    homeHub: 'Trạm Biến Áp 220kV TĐ Tuyên Quang',
-    pronunciatio: '⚡',
-    currently: 'Logging 220kV busbar transformer thermals along DL 279',
-    walkSpeedMps: 1.36,
-    initialU: 0.42,
-    routePoints: [
-      [-219.8, 354.9],
-      [-175.0, 361.5],
-      [-125.9, 368.9],
-      [-35.1, 386.2],
-      [59.0, 392.1],
-    ],
-    laneOffsetM: 1.55,
-    pauseStations: [0.18, 0.64],
-    appearance: {
-      stature: 'average',
-      heightM: 1.68,
-      bodyBuild: 'stocky',
-      widthScale: 1.1,
-      face: {
-        skinTone: '#d6a47c',
-        irisColor: '#2b221d',
-        blushColor: '#cf8470',
-        expression: 'focused',
-        glasses: 'none',
-        facialHair: 'mustache',
-      },
-      hairStyle: 'cropped_neat',
-      hairColor: '#26201d',
-      headgear: 'evn_hard_hat',
-      headgearColor: KAZUO_OGA_PALETTE.tourBoatCream,
-      attire: {
-        style: 'hv_grid_coveralls',
-        primaryColor: '#485c70',
-        secondaryColor: KAZUO_OGA_PALETTE.darkStiltTimber,
-        accentColor: KAZUO_OGA_PALETTE.lanternAmber,
-        trouserColor: '#384858',
-        shoeColor: '#33261f',
-      },
-      heldProp: 'hv_insulated_meter',
-    },
-  },
-  {
-    id: 'nahang_barista',
-    name: 'Chị Hoàng Thu Thảo',
-    shortName: 'Thu Thảo',
-    roleTitle: 'La Cà Quán Garden Café Barista',
-    corridorId: 'town_cafe_promenade',
-    focalZone: 'town_cafe_promenade',
-    homeHub: 'La Cà Quán Riverside Garden Café',
-    pronunciatio: '☕',
-    currently: 'Serving hot phin drip coffee & Shan Tuyết tea on the riverside terrace',
-    walkSpeedMps: 1.26,
-    initialU: 0.31,
-    routePoints: [
-      [-551.6, 405.3],
-      [-537.5, 441.0],
-      [-526.2, 475.8],
-      [-556.0, 505.0],
-      [-581.5, 529.9],
-    ],
-    laneOffsetM: 1.3,
-    pauseStations: [0.06, 0.52],
-    appearance: {
-      stature: 'average',
-      heightM: 1.6,
-      bodyBuild: 'slender',
-      widthScale: 0.93,
-      face: {
-        skinTone: '#ecc4a0',
-        irisColor: '#362720',
-        blushColor: '#e8968a',
-        expression: 'cheerful',
-        glasses: 'none',
-        facialHair: 'none',
-      },
-      hairStyle: 'wavy_bob',
-      hairColor: '#3b2920',
-      headgear: 'none',
-      headgearColor: KAZUO_OGA_PALETTE.hoaBanBlush,
-      attire: {
-        style: 'barista_linen_apron',
-        primaryColor: KAZUO_OGA_PALETTE.richMoss,
-        secondaryColor: KAZUO_OGA_PALETTE.tourBoatCream,
-        accentColor: KAZUO_OGA_PALETTE.warmTimber,
-        trouserColor: '#473c35',
-        shoeColor: '#5c3e2b',
-      },
-      heldProp: 'phin_coffee_tray',
-    },
-  },
-  {
-    id: 'nahang_fisherman',
-    name: 'Bác Ma Văn Sơn',
-    shortName: 'Bác Văn Sơn',
-    roleTitle: 'Bè Cá Cove Fisherman (Nón Lá)',
-    corridorId: 'bridge_pier_waterfront',
-    focalZone: 'bridge_pier_waterfront',
-    homeHub: 'Bè Cá & Bến Làng Chài Hồ Na Hang',
-    pronunciatio: '🐟',
-    currently: 'Mending bamboo fish traps for the Sông Gâm specialty cage rafts',
-    walkSpeedMps: 1.15,
-    initialU: 0.55,
-    routePoints: [
-      [-84.8, -433.2],
-      [-68.0, -440.5],
-      [-45.8, -449.6],
-      [-18.7, -446.5],
-    ],
-    laneOffsetM: 1.25,
-    pauseStations: [0.25, 0.76],
-    appearance: {
-      stature: 'average',
-      heightM: 1.63,
-      bodyBuild: 'stocky',
-      widthScale: 1.07,
-      face: {
-        skinTone: '#cf9a72',
-        irisColor: '#2d231d',
-        blushColor: '#c97f6c',
-        expression: 'serene',
-        glasses: 'none',
-        facialHair: 'wispy_beard',
-      },
-      hairStyle: 'cropped_neat',
-      hairColor: '#3e3a37',
-      headgear: 'non_la_conical',
-      headgearColor: KAZUO_OGA_PALETTE.agedBamboo,
-      attire: {
-        style: 'river_fisher_shirt',
-        primaryColor: KAZUO_OGA_PALETTE.bambooJade,
-        secondaryColor: KAZUO_OGA_PALETTE.agedBamboo,
-        accentColor: KAZUO_OGA_PALETTE.palmThatch,
-        trouserColor: '#3c423b',
-        shoeColor: '#4d3524',
-      },
-      heldProp: 'bamboo_fish_trap',
-    },
-  },
-  {
-    id: 'nahang_boat_skipper',
-    name: 'Anh Nguyễn Văn Hải',
-    shortName: 'Thuyền trưởng Hải',
-    roleTitle: 'Hào Nam Cove Tour Boat Skipper',
-    corridorId: 'bridge_pier_waterfront',
-    focalZone: 'bridge_pier_waterfront',
-    homeHub: 'Bến Thuyền Du Lịch Hào Nam',
-    pronunciatio: '🛥️',
-    currently: 'Preparing mooring lines & welcoming reservoir cruise passengers',
-    walkSpeedMps: 1.34,
-    initialU: 0.2,
-    routePoints: [
-      [-371.8, -188.8],
-      [-364.0, -195.0],
-      [-357.2, -200.7],
-      [-345.0, -240.0],
-      [-334.4, -265.9],
-    ],
-    laneOffsetM: 1.35,
-    pauseStations: [0.05, 0.5],
-    appearance: {
-      stature: 'tall',
-      heightM: 1.73,
-      bodyBuild: 'athletic',
-      widthScale: 1.04,
-      face: {
-        skinTone: '#d9a77f',
-        irisColor: '#2b211b',
-        blushColor: '#d48673',
-        expression: 'cheerful',
-        glasses: 'none',
-        facialHair: 'none',
-      },
-      hairStyle: 'windswept_fringe',
-      hairColor: '#2e241e',
-      headgear: 'skipper_visored_cap',
-      headgearColor: KAZUO_OGA_PALETTE.tourBoatTealTrim,
-      attire: {
-        style: 'skipper_life_vest',
-        primaryColor: KAZUO_OGA_PALETTE.tourBoatCream,
-        secondaryColor: KAZUO_OGA_PALETTE.terracottaRoof,
-        accentColor: KAZUO_OGA_PALETTE.tourBoatTealTrim,
-        trouserColor: KAZUO_OGA_PALETTE.tayIndigo,
-        shoeColor: '#362a23',
-      },
-      heldProp: 'coiled_mooring_rope',
-    },
-  },
-  {
-    id: 'nahang_sketch_artist',
-    name: 'Bạn Vũ Minh Châu',
-    shortName: 'Minh Châu',
-    roleTitle: 'Na Hang Camping Plein-Air Sketch Artist',
-    corridorId: 'camping_meadow_overlook',
-    focalZone: 'camping_meadow_overlook',
-    homeHub: 'Na Hang Camping SE Bridgehead Meadow',
-    pronunciatio: '🎨',
-    currently: 'Painting gouache studies of Sông Gâm mist and the distant dam gorge',
-    walkSpeedMps: 1.1,
-    initialU: 0.66,
-    routePoints: [
-      [-617.2, 487.1],
-      [-605.5, 497.5],
-      [-611.8, 512.5],
-      [-628.2, 505.2],
-      [-627.4, 490.4],
-    ],
-    routeClosed: true,
-    laneOffsetM: 0.0,
-    pauseStations: [0.12, 0.62],
-    appearance: {
-      stature: 'average',
-      heightM: 1.61,
-      bodyBuild: 'slender',
-      widthScale: 0.94,
-      face: {
-        skinTone: '#eac09c',
-        irisColor: '#382820',
-        blushColor: '#e59284',
-        expression: 'serene',
-        glasses: 'round_wire',
-        facialHair: 'none',
-      },
-      hairStyle: 'windswept_fringe',
-      hairColor: '#452f24',
-      headgear: 'canvas_sun_hat',
-      headgearColor: KAZUO_OGA_PALETTE.sandstoneCobble,
-      attire: {
-        style: 'plein_air_smock',
-        primaryColor: KAZUO_OGA_PALETTE.strawOchre,
-        secondaryColor: KAZUO_OGA_PALETTE.tourBoatTealTrim,
-        accentColor: KAZUO_OGA_PALETTE.terracottaRoof,
-        trouserColor: '#4b5649',
-        shoeColor: '#573d2b',
-      },
-      heldProp: 'plein_air_sketchbook',
-    },
-  },
-  {
-    id: 'nahang_tay_schoolchild',
-    name: 'Em Nông Thảo Linh',
-    shortName: 'Bé Thảo Linh',
-    roleTitle: 'Tày Valley Schoolchild',
-    corridorId: 'bridge_pier_waterfront',
-    focalZone: 'bridge_pier_waterfront',
-    homeHub: 'Cầu Sông Gâm & Bản Tày Ven Đồi',
-    pronunciatio: '🎐',
-    currently: 'Skipping across Cầu Sông Gâm with a spinning bamboo pinwheel',
-    walkSpeedMps: 1.46,
-    initialU: 0.78,
-    routePoints: [
-      [-688.5, 375.8],
-      [-671.0, 404.0],
-      [-653.9, 432.6],
-      [-638.5, 469.0],
-      [-623.6, 506.5],
-    ],
-    laneOffsetM: 1.4,
-    pauseStations: [0.46],
-    appearance: {
-      stature: 'short',
-      heightM: 1.28,
-      bodyBuild: 'slender',
-      widthScale: 0.9,
-      face: {
-        skinTone: '#eabfa0',
-        irisColor: '#2e221c',
-        blushColor: '#eb9488',
-        expression: 'cheerful',
-        glasses: 'none',
-        facialHair: 'none',
-      },
-      hairStyle: 'braided_pigtails',
-      hairColor: '#261f1c',
-      headgear: 'none',
-      headgearColor: KAZUO_OGA_PALETTE.terracottaRoof,
-      attire: {
-        style: 'school_scarf_uniform',
-        primaryColor: KAZUO_OGA_PALETTE.tourBoatCream,
-        secondaryColor: KAZUO_OGA_PALETTE.terracottaRoof,
-        accentColor: KAZUO_OGA_PALETTE.tayIndigo,
-        trouserColor: KAZUO_OGA_PALETTE.tayIndigo,
-        shoeColor: '#3d2f28',
-      },
-      heldProp: 'school_satchel_pinwheel',
-    },
-  },
-  {
-    id: 'nahang_red_dao_festival_woman',
-    name: 'Chị Triệu Thị Hồng',
-    shortName: 'Thị Hồng',
-    roleTitle: 'Red Dao Brocade & Festival Woman (Khăn Đỏ)',
-    corridorId: 'town_cafe_promenade',
-    focalZone: 'town_cafe_promenade',
-    homeHub: 'Không Gian Văn Hóa Tày – Dao Ven Đồi Tây',
-    pronunciatio: '🌺',
-    currently: 'Strolling through the Tày–Dao craft courtyard in scarlet Khăn Đỏ & silver clasps',
-    walkSpeedMps: 1.14,
-    initialU: 0.28,
-    routePoints: [
-      [-616.0, 250.0],
-      [-596.0, 246.0],
-      [-578.0, 254.0],
-      [-584.0, 272.0],
-      [-608.0, 270.0],
-    ],
-    routeClosed: true,
-    laneOffsetM: 0.0,
-    pauseStations: [0.24, 0.72],
-    appearance: {
-      stature: 'average',
-      heightM: 1.61,
-      bodyBuild: 'slender',
-      widthScale: 0.98,
-      face: {
-        skinTone: '#e2b38c',
-        irisColor: '#35241b',
-        blushColor: '#e58c82',
-        expression: 'cheerful',
-        glasses: 'none',
-        facialHair: 'none',
-      },
-      hairStyle: 'tay_chignon_bun',
-      hairColor: '#211f25',
-      headgear: 'khan_do_dao_turban',
-      headgearColor: '#c82624',
-      attire: {
-        style: 'dao_do_ceremonial_tunic',
-        primaryColor: '#232c43',
-        secondaryColor: '#8f2224',
-        accentColor: '#deb048',
-        trouserColor: '#1f283d',
-        shoeColor: '#9c362e',
-      },
-      heldProp: 'woven_brocade_basket',
-    },
-  },
-  {
-    id: 'nahang_tay_ruou_distiller',
-    name: 'Ông Nông Văn Phúc',
-    shortName: 'Ông Văn Phúc',
-    roleTitle: 'Tày Rượu Men Lá Master Distiller',
-    corridorId: 'town_cafe_promenade',
-    focalZone: 'town_cafe_promenade',
-    homeHub: 'Xưởng Chưng Cất Rượu Men Lá Na Hang',
-    pronunciatio: '🍶',
-    currently: 'Delivering forest-herb men lá corn wine between the stilt distillery and Trần Nhật Duật',
-    walkSpeedMps: 1.18,
-    initialU: 0.44,
-    routePoints: [
-      [-618.0, 260.0],
-      [-592.0, 268.0],
-      [-568.3, 292.0],
-      [-545.0, 304.0],
-    ],
-    laneOffsetM: 1.15,
-    pauseStations: [0.12, 0.58],
-    appearance: {
-      stature: 'average',
-      heightM: 1.66,
-      bodyBuild: 'stocky',
-      widthScale: 1.06,
-      face: {
-        skinTone: '#d9a982',
-        irisColor: '#36261c',
-        blushColor: '#d98a7c',
-        expression: 'warm_smile',
-        glasses: 'none',
-        facialHair: 'mustache',
-      },
-      hairStyle: 'cropped_neat',
-      hairColor: '#2a2729',
-      headgear: 'khan_cham_tay',
-      headgearColor: KAZUO_OGA_PALETTE.tayIndigo,
-      attire: {
-        style: 'tay_cham_indigo_tunic',
-        primaryColor: '#2d4163',
-        secondaryColor: '#1d2536',
-        accentColor: KAZUO_OGA_PALETTE.agedBamboo,
-        trouserColor: '#23324d',
-        shoeColor: '#4a382b',
-      },
-      heldProp: 'bamboo_wine_ladle',
-    },
-  },
-  {
-    id: 'nahang_shan_tea_elder',
-    name: 'Bà Hoàng Thị Ngân',
-    shortName: 'Bà Thị Ngân',
-    roleTitle: 'Chè Shan Tuyết Cổ Thụ Harvester',
-    corridorId: 'town_cafe_promenade',
-    focalZone: 'town_cafe_promenade',
-    homeHub: 'Đồi Chè Shan Tuyết Cổ Thụ Na Hang',
-    pronunciatio: '🍵',
-    currently: 'Carrying silvery Shan Tuyết tea buds in a woven bamboo Gùi back-basket',
-    walkSpeedMps: 1.06,
-    initialU: 0.62,
-    routePoints: [
-      [-622.0, 242.0],
-      [-604.0, 248.0],
-      [-586.0, 262.0],
-      [-574.0, 278.0],
-    ],
-    laneOffsetM: 1.05,
-    pauseStations: [0.18, 0.66],
-    appearance: {
-      stature: 'short',
-      heightM: 1.55,
-      bodyBuild: 'slender',
-      widthScale: 0.96,
-      face: {
-        skinTone: '#dba980',
-        irisColor: '#38281d',
-        blushColor: '#d88c7e',
-        expression: 'warm_smile',
-        glasses: 'none',
-        facialHair: 'none',
-      },
-      hairStyle: 'tay_chignon_bun',
-      hairColor: '#56555c',
-      headgear: 'non_la_conical',
-      headgearColor: '#d8c189',
-      attire: {
-        style: 'shan_tea_harvester_tunic',
-        primaryColor: '#31496b',
-        secondaryColor: '#4c3828',
-        accentColor: '#88a86c',
-        trouserColor: '#263854',
-        shoeColor: '#574131',
-      },
-      heldProp: 'shan_tea_gui_basket',
-    },
-  },
-  {
-    id: 'nahang_dao_ritual_master',
-    name: 'Thầy Tào Bàn Văn Lý',
-    shortName: 'Thầy Bàn Lý',
-    roleTitle: 'Dao Lễ Cấp Sắc Bell & Drum Master',
-    corridorId: 'town_cafe_promenade',
-    focalZone: 'town_cafe_promenade',
-    homeHub: 'Sân Lễ Hội Chuông Trống Người Dao & Cây Nêu',
-    pronunciatio: '🥁',
-    currently: 'Performing the bronze chuông Dao bell & festival drum procession around Cây Nêu',
-    walkSpeedMps: 1.12,
-    initialU: 0.81,
-    routePoints: [
-      [-594.0, 250.0],
-      [-578.0, 248.0],
-      [-574.0, 264.0],
-      [-590.0, 266.0],
-    ],
-    routeClosed: true,
-    laneOffsetM: 0.0,
-    pauseStations: [0.3, 0.8],
-    appearance: {
-      stature: 'tall',
-      heightM: 1.7,
-      bodyBuild: 'athletic',
-      widthScale: 1.03,
-      face: {
-        skinTone: '#dba980',
-        irisColor: '#332319',
-        blushColor: '#d68576',
-        expression: 'focused',
-        glasses: 'none',
-        facialHair: 'wispy_beard',
-      },
-      hairStyle: 'tay_chignon_bun',
-      hairColor: '#242226',
-      headgear: 'dao_ritual_crown',
-      headgearColor: '#d8b45c',
-      attire: {
-        style: 'dao_shaman_ritual_robe',
-        primaryColor: '#222838',
-        secondaryColor: '#9e2a28',
-        accentColor: '#dfc06b',
-        trouserColor: '#1f283b',
-        shoeColor: '#8c352d',
-      },
-      heldProp: 'dao_drum_beater_bell',
-    },
-  },
-]
-
-function hashStringFNV1a(input: string): number {
-  let h = 0x811c9dc5
-  for (let i = 0; i < input.length; i++) {
-    h ^= input.charCodeAt(i)
-    h = Math.imul(h, 0x01000193)
+function catalogEntryToPersonaDef(entry: HeroPersonaCatalogEntry): NaHangPersonaDef {
+  return {
+    id: entry.id,
+    name: entry.name,
+    shortName: entry.shortName,
+    roleTitle: entry.roleTitle,
+    corridorId: entry.corridorId,
+    focalZone: entry.focalZone,
+    homeHub: entry.homeHub,
+    pronunciatio: entry.pronunciatio,
+    currently: entry.currently,
+    walkSpeedMps: entry.walkSpeedMps,
+    initialU: entry.initialU,
+    routePoints: entry.routePoints,
+    routeClosed: entry.routeClosed,
+    laneOffsetM: entry.laneOffsetM,
+    pauseStations: entry.pauseStations,
+    appearance: entry.appearance,
+    motionSignature: entry.motionSignature,
   }
-  return h >>> 0
+}
+
+// ============================================================================
+// All 8 Signature Na Hang 7D+ Studio Personas (`NA_HANG_PERSONAS` & `DEFAULT_NA_HANG_PERSONAS`)
+// ============================================================================
+export const NA_HANG_PERSONAS: readonly NaHangPersonaDef[] =
+  HERO_PERSONAS_CATALOG.map(catalogEntryToPersonaDef)
+
+export const DEFAULT_NA_HANG_PERSONAS: readonly NaHangPersonaDef[] = NA_HANG_PERSONAS
+
+const DEFAULT_FALLBACK_MOTION_SIGNATURE: HeroPersonaMotionSignature = {
+  strideCadenceScale: 1.0,
+  postureWarmth: 0.8,
+  stationPose: 'waving',
+  secondaryStationPose: 'conversing',
+  stationPauseDurationSec: 3.2,
+  stationGazePitchRad: 0.0,
+  stationGazeSweepRad: 0.26,
+  gazeScanPattern: 'social_horizon',
+  locomotionRunBlendBase: 0,
+  skipBurstAmplitude: 0,
+  trayStabilizeUpperBody: false,
+  pinwheelVelocitySpinGain: 0,
+}
+
+function inferMotionSignatureForPersona(persona: NaHangPersonaDef): HeroPersonaMotionSignature {
+  if (persona.motionSignature) return persona.motionSignature
+  const prop = persona.appearance.heldProp
+  const isChild =
+    persona.appearance.face.ageCharacter === 'child' ||
+    (persona.appearance.stature === 'short' && persona.appearance.heightM < 1.38)
+
+  if (prop === 'dam_clipboard_gauge' || prop === 'hv_insulated_meter') {
+    return {
+      ...DEFAULT_FALLBACK_MOTION_SIGNATURE,
+      strideCadenceScale: 1.06,
+      postureWarmth: 0.6,
+      stationPose: 'inspecting_clipboard',
+      secondaryStationPose: 'inspecting_clipboard',
+      stationGazePitchRad: -0.1,
+      gazeScanPattern:
+        prop === 'hv_insulated_meter' ? 'hv_busbar_and_meter' : 'dam_gates_and_gauge',
+    }
+  }
+  if (prop === 'phin_coffee_tray') {
+    return {
+      ...DEFAULT_FALLBACK_MOTION_SIGNATURE,
+      strideCadenceScale: 0.97,
+      postureWarmth: 0.9,
+      stationPose: 'serving_phin_coffee',
+      secondaryStationPose: 'serving_phin_coffee',
+      gazeScanPattern: 'cafe_terrace_offer',
+      trayStabilizeUpperBody: true,
+    }
+  }
+  if (prop === 'bamboo_fish_trap') {
+    return {
+      ...DEFAULT_FALLBACK_MOTION_SIGNATURE,
+      strideCadenceScale: 0.89,
+      stationPose: 'fishing_trap',
+      secondaryStationPose: 'fishing_trap',
+      stationGazePitchRad: 0.15,
+      gazeScanPattern: 'pier_water_and_trap',
+    }
+  }
+  if (prop === 'plein_air_sketchbook') {
+    return {
+      ...DEFAULT_FALLBACK_MOTION_SIGNATURE,
+      strideCadenceScale: 0.92,
+      stationPose: 'sketching_easel',
+      secondaryStationPose: 'sketching_easel',
+      stationGazePitchRad: -0.06,
+      gazeScanPattern: 'vista_and_sketchpad',
+    }
+  }
+  if (prop === 'school_satchel_pinwheel' || isChild) {
+    return {
+      ...DEFAULT_FALLBACK_MOTION_SIGNATURE,
+      strideCadenceScale: 1.32,
+      postureWarmth: 0.95,
+      stationGazePitchRad: -0.08,
+      gazeScanPattern: 'child_curious_upward',
+      locomotionRunBlendBase: 0.14,
+      skipBurstAmplitude: 0.24,
+      pinwheelVelocitySpinGain: 4.4,
+    }
+  }
+  if (prop === 'dan_tinh_lute') {
+    return {
+      ...DEFAULT_FALLBACK_MOTION_SIGNATURE,
+      stationPose: 'playing_dan_tinh',
+      secondaryStationPose: 'waving',
+    }
+  }
+  if (prop === 'bamboo_flute_sao') {
+    return {
+      ...DEFAULT_FALLBACK_MOTION_SIGNATURE,
+      stationPose: 'playing_flute',
+      secondaryStationPose: 'waving',
+    }
+  }
+  return DEFAULT_FALLBACK_MOTION_SIGNATURE
 }
 
 /**
- * Dynamic fallback mapper for external `Agent[]` from `src/api/simulations`.
- * Preserves live simulation IDs, names, emoji `pronunciatio`, and `currently` descriptions
- * while deterministically assigning rich 7D Ghibli/Tày appearances & concentrated focal corridors.
+ * Dynamic Studio mapper for external `Agent[]` from `src/api/simulations` (Django Reverie & FastAPI).
+ * Preserves live simulation IDs, names, emoji `pronunciatio`, and `currently` descriptions while
+ * deterministically resolving rich 7D+ Studio Ghibli appearances, cultural garments, and motion signatures.
  */
 export function resolvePersonasFromAgents(
   externalAgents?: readonly Agent[] | null,
@@ -844,75 +411,84 @@ export function resolvePersonasFromAgents(
   }
 
   return externalAgents.map((agent, index) => {
-    const hay = `${agent.name} ${agent.innate ?? ''} ${agent.currently ?? ''}`.toLowerCase()
-    let templateIdx = hashStringFNV1a(agent.id || agent.name || String(index)) % NA_HANG_PERSONAS.length
-    if (hay.includes('dam') || hay.includes('evn') || hay.includes('inspect')) templateIdx = 0
-    else if (hay.includes('weav') || hay.includes('thổ cẩm') || hay.includes('elder')) templateIdx = 1
-    else if (hay.includes('220') || hay.includes('grid') || hay.includes('power')) templateIdx = 2
-    else if (hay.includes('cafe') || hay.includes('cà phê') || hay.includes('barista')) templateIdx = 3
-    else if (hay.includes('fish') || hay.includes('cá')) templateIdx = 4
-    else if (hay.includes('boat') || hay.includes('thuyền') || hay.includes('skipper')) templateIdx = 5
-    else if (hay.includes('art') || hay.includes('sketch') || hay.includes('camp')) templateIdx = 6
-    else if (hay.includes('school') || hay.includes('child') || (agent.age !== null && agent.age < 15)) {
-      templateIdx = 7
-    } else if (hay.includes('dao') && (hay.includes('khăn đỏ') || hay.includes('red') || hay.includes('thêu'))) {
-      templateIdx = 8
-    } else if (hay.includes('rượu') || hay.includes('men lá') || hay.includes('distill')) {
-      templateIdx = 9
-    } else if (hay.includes('shan') || hay.includes('chè') || hay.includes('tea')) {
-      templateIdx = 10
-    } else if (hay.includes('trống') || hay.includes('chuông') || hay.includes('ritual') || hay.includes('tào')) {
-      templateIdx = 11
-    }
-
-    const base = bindCorridorOverride(NA_HANG_PERSONAS[templateIdx], index)
-    const h = hashStringFNV1a(`${agent.id}:${index}`)
-    const statureOverride: PersonaStature =
-      agent.age !== null && agent.age < 14
-        ? 'short'
-        : agent.age !== null && agent.age > 62
-          ? 'short'
-          : base.appearance.stature
-    const heightM =
-      statureOverride === 'short' && (agent.age ?? 30) < 14
-        ? 1.28
-        : statureOverride === 'short'
-          ? 1.52
-          : base.appearance.heightM
+    const resolved = resolveSimulationAgentStudioSpec(agent, index)
+    const h = hashPersonaSeedFNV1a(`${agent.id || agent.name}:${index}`)
     const shortName =
       agent.first_name && agent.first_name.trim().length > 0
         ? agent.first_name.trim()
-        : agent.name.split(/\s+/).slice(-2).join(' ')
+        : (agent.name || '').trim().split(/\s+/).slice(-2).join(' ')
 
     const assignedCorridor = activeCorridors[index % activeCorridors.length]
-    const useCustomCorridor = Boolean(corridors && corridors.length > 0 && assignedCorridor.points.length >= 2)
+    const useCustomCorridor = Boolean(
+      corridors && corridors.length > 0 && assignedCorridor && assignedCorridor.points.length >= 2,
+    )
 
-    return {
-      ...base,
-      id: agent.id || `${base.id}_${index}`,
-      name: agent.name || base.name,
-      shortName: shortName || base.shortName,
-      pronunciatio:
-        agent.pronunciatio && agent.pronunciatio.trim().length > 0
-          ? agent.pronunciatio.trim()
-          : base.pronunciatio,
+    const basePersona: NaHangPersonaDef = {
+      id: agent.id || `${resolved.archetypeId}_${index}`,
+      name: agent.name || resolved.roleTitle,
+      shortName: shortName || agent.name || 'Villager',
+      roleTitle: resolved.roleTitle,
+      corridorId: useCustomCorridor ? assignedCorridor.id : resolved.corridorId,
+      focalZone: (useCustomCorridor && assignedCorridor.focalZone) || resolved.focalZone,
+      homeHub: resolved.homeHub,
+      pronunciatio: resolved.pronunciatio,
       currently:
-        agent.currently && agent.currently.trim().length > 0 ? agent.currently.trim() : base.currently,
+        agent.currently && agent.currently.trim().length > 0
+          ? agent.currently.trim()
+          : `Exploring ${resolved.homeHub}`,
+      walkSpeedMps: resolved.walkSpeedMps,
       initialU: ((h % 97) / 97 + index * 0.137) % 1.0,
-      corridorId: useCustomCorridor ? assignedCorridor.id : base.corridorId,
-      routePoints: useCustomCorridor ? assignedCorridor.points : base.routePoints,
-      routeClosed: useCustomCorridor ? assignedCorridor.closed : base.routeClosed,
-      appearance: {
-        ...base.appearance,
-        stature: statureOverride,
-        heightM,
-      },
+      routePoints: useCustomCorridor ? assignedCorridor.points : resolved.routePoints,
+      routeClosed: useCustomCorridor ? assignedCorridor.closed : resolved.routeClosed,
+      laneOffsetM: useCustomCorridor
+        ? (assignedCorridor.laneOffsetM ?? resolved.laneOffsetM)
+        : resolved.laneOffsetM,
+      pauseStations: resolved.pauseStations,
+      appearance: resolved.spec,
+      motionSignature: resolved.motionSignature,
     }
+
+    return useCustomCorridor ? basePersona : bindCorridorOverride(basePersona, index)
   })
 }
 
 // ============================================================================
-// GPU Resource Registry & Matte Gouache Material Pool (roughness >= 0.78)
+// Pre-Parsed Social Action Keyword Classifier (Called ONLY at Spawn / Sync — 0 Per-Frame GC!)
+// ============================================================================
+interface ParsedSocialActionFlags {
+  isConversing: boolean
+  isWaving: boolean
+}
+
+function classifySocialActionText(currently: string, pronunciatio: string): ParsedSocialActionFlags {
+  const hay = `${currently} ${pronunciatio}`.toLowerCase()
+  const isWaving =
+    hay.includes('waving') ||
+    hay.includes('wave ') ||
+    hay.includes('greet') ||
+    hay.includes('welcom') ||
+    hay.includes('vẫy tay') ||
+    hay.includes('chào') ||
+    pronunciatio.includes('👋')
+  const isConversing =
+    hay.includes('convers') ||
+    hay.includes('chat') ||
+    hay.includes('talk') ||
+    hay.includes('discuss') ||
+    hay.includes('speaking') ||
+    hay.includes('sharing stories') ||
+    hay.includes('trò chuyện') ||
+    hay.includes('nói chuyện') ||
+    hay.includes('tâm sự') ||
+    hay.includes('hỏi thăm') ||
+    hay.includes('kể chuyện') ||
+    pronunciatio.includes('💬') ||
+    pronunciatio.includes('🗣️')
+  return { isConversing, isWaving }
+}
+
+// ============================================================================
+// GPU Resource Registry & Studio Character Builder (`assembleCharacterInStudio`)
 // ============================================================================
 export interface PersonaResourceRegistry {
   geometries: Set<THREE.BufferGeometry>
@@ -963,7 +539,8 @@ function trackGeo<T extends THREE.BufferGeometry>(reg: PersonaResourceRegistry, 
 }
 
 export interface BuiltPersonaRig {
-  characterRig: BuiltGhibliCharacterRig
+  characterRig: StudioCharacterRig
+  studioRig: StudioCharacterRig
   root: THREE.Group
   bodyGroup: THREE.Group
   headPivot: THREE.Group
@@ -979,10 +556,8 @@ export interface BuiltPersonaRig {
 }
 
 /**
- * Sculpted `img2threejs` 7-Dimension Studio Ghibli / Tày–Dao 3D Villager Builder.
- * Delegates to `buildGhibliCharacterRig` (`LatheGeometry` multi-joint hip->knee->ankle->slipper limbs,
- * split `Áo chàm` / Red Dao brocade tunic skirt panels, blinking Ghibli eyes, procedural cultural textiles).
- * Inside `bodyGroup`, the shoe sole bottom sits at exact `y = 0.000m` so setting
+ * Builds a full 32-joint Studio Ghibli / Tày–Dao 3D villager through `assembleCharacterInStudio`.
+ * Rest-pose shoe/slipper soles sit flush at `y = 0.000m` inside `bodyGroup`, so setting
  * `root.position.y = getWalkableHeight(x, z) + 0.005` seats soles 100% flush (`+0.005m`).
  */
 export function buildPersonaRig3D(
@@ -990,32 +565,36 @@ export function buildPersonaRig3D(
   reg: PersonaResourceRegistry,
   seedOverride?: number,
 ): BuiltPersonaRig {
-  const seed = seedOverride ?? (hashStringFNV1a(persona.id) % 10000) + 17
-  const characterRig = buildGhibliCharacterRig(persona.appearance, {
+  const seed = seedOverride ?? (hashPersonaSeedFNV1a(persona.id) % 10000) + 17
+  const motionSig = inferMotionSignatureForPersona(persona)
+  const studioRig = assembleCharacterInStudio(persona.appearance, {
     id: persona.id,
     seed,
     dioramaScale: PERSONA_DIORAMA_SCALE,
+    wearSilverEarrings: persona.appearance.face.earrings === 'silver_hoop',
     sharedUniforms: reg.sharedUniforms,
+    activityPose: motionSig.trayStabilizeUpperBody ? 'serving_phin_coffee' : 'locomotion',
   })
-  characterRig.root.name = `persona_${persona.id}`
-  characterRig.root.userData.agentId = persona.id
+  studioRig.root.name = `persona_${persona.id}`
+  studioRig.root.userData.agentId = persona.id
   if (!reg.childDisposers) reg.childDisposers = []
-  reg.childDisposers.push(characterRig.dispose)
+  reg.childDisposers.push(studioRig.dispose)
 
   return {
-    characterRig,
-    root: characterRig.root,
-    bodyGroup: characterRig.bodyGroup,
-    headPivot: characterRig.headPivot,
-    legL: characterRig.legL,
-    legR: characterRig.legR,
-    armL: characterRig.armL,
-    armR: characterRig.armR,
-    propPivot: characterRig.propPivot,
-    pinwheelRotor: characterRig.pinwheelRotor,
-    restArmRPitchRad: characterRig.restArmRPitchRad,
-    restArmRRollRad: characterRig.restArmRRollRad,
-    scaledHeightM: characterRig.scaledHeightM,
+    characterRig: studioRig,
+    studioRig,
+    root: studioRig.root,
+    bodyGroup: studioRig.bodyGroup,
+    headPivot: studioRig.headPivot,
+    legL: studioRig.legL,
+    legR: studioRig.legR,
+    armL: studioRig.armL,
+    armR: studioRig.armR,
+    propPivot: studioRig.propPivot,
+    pinwheelRotor: studioRig.pinwheelRotor,
+    restArmRPitchRad: studioRig.restArmRPitchRad,
+    restArmRRollRad: studioRig.restArmRRollRad,
+    scaledHeightM: studioRig.scaledHeightM,
   }
 }
 
@@ -1080,7 +659,7 @@ function getOrCreateBadgeTexture(
 }
 
 // ============================================================================
-// Phase 5B: Filleted C² Centripetal Catmull-Rom Routes & Exponential Damping
+// Module-Scope Zero-GC Scratch Registers & Math Primitives
 // ============================================================================
 const _tmpCurvePos = new THREE.Vector3()
 const _tmpTanA = new THREE.Vector3()
@@ -1089,13 +668,47 @@ const _tmpTan = new THREE.Vector3()
 const _tmpCamPos = new THREE.Vector3()
 const _tmpPickProj = new THREE.Vector3()
 
+const _motionParams: StudioMotionParams = {
+  stridePhaseRad: 0,
+  gaitBlend: 0,
+  elapsedSec: 0,
+  dt: 0,
+  gust: 0,
+  pauseGesturePhase: 0,
+  gazeYawRad: 0,
+  gazePitchRad: 0,
+  speedMps: 0,
+  runBlend: 0,
+  turnRateRadPerSec: 0,
+  groundSlopeRad: 0,
+  footGroundOffsetYL: 0,
+  footGroundOffsetYR: 0,
+  activityPose: 'locomotion',
+  activityPhase: 0,
+  talkIntensity: 0,
+}
+
+function clampScalar(v: number, lo: number, hi: number): number {
+  return v < lo ? lo : v > hi ? hi : v
+}
+
+function clamp01(v: number): number {
+  return v < 0 ? 0 : v > 1 ? 1 : v
+}
+
 function expDamp(current: number, target: number, stiffness: number, dt: number): number {
+  if (dt <= 0) return current
   const alpha = 1.0 - Math.exp(-stiffness * dt)
   return current + (target - current) * alpha
 }
 
+function shortestAngleDiffRad(fromRad: number, toRad: number): number {
+  return Math.atan2(Math.sin(toRad - fromRad), Math.cos(toRad - fromRad))
+}
+
 function expDampAngle(currentRad: number, targetRad: number, stiffness: number, dt: number): number {
-  const diff = Math.atan2(Math.sin(targetRad - currentRad), Math.cos(targetRad - currentRad))
+  if (dt <= 0) return currentRad
+  const diff = shortestAngleDiffRad(currentRad, targetRad)
   const alpha = 1.0 - Math.exp(-stiffness * dt)
   return currentRad + diff * alpha
 }
@@ -1109,9 +722,8 @@ export function filletPolylineCornersXZ(
   const n = pts.length
   if (n < 3) return pts.map((p) => [p[0], p[1]])
   const out: [number, number][] = []
-  const count = closed ? n : n
 
-  for (let i = 0; i < count; i++) {
+  for (let i = 0; i < n; i++) {
     if (!closed && (i === 0 || i === n - 1)) {
       out.push([pts[i][0], pts[i][1]])
       continue
@@ -1265,7 +877,8 @@ function sampleCurveTangentZeroGC(
 export interface AgentAvatarInstance {
   readonly id: string
   readonly persona: NaHangPersonaDef
-  readonly characterRig: BuiltGhibliCharacterRig
+  readonly motionSignature: HeroPersonaMotionSignature
+  readonly characterRig: StudioCharacterRig
   readonly root: THREE.Group
   readonly bodyGroup: THREE.Group
   readonly headPivot: THREE.Group
@@ -1287,11 +900,30 @@ export interface AgentAvatarInstance {
   uStation: number
   headingYawRad: number
   targetYawRad: number
+  turnRateRadPerSec: number
+  groundSlopeRad: number
+  footGroundOffsetYL: number
+  footGroundOffsetYR: number
   gazeYawRad: number
+  gazePitchRad: number
   gaitBlend: number
+  runBlend: number
+  liveSpeedMps: number
   stridePhaseRad: number
   pauseCooldownSec: number
   pauseRemainingSec: number
+  stationVisitCount: number
+  activePose: CharacterActivityPose
+  talkIntensity: number
+  socialPartnerId: string | null
+  socialPartnerIdx: number
+  socialPartnerDistM: number
+  socialBlend: number
+  socialEncounterSec: number
+  socialPauseRemainingSec: number
+  socialPauseCooldownSec: number
+  isActionConversing: boolean
+  isActionWaving: boolean
   badgeTier: BadgeLodTier
   badgeDirty: boolean
   pronunciatio: string
@@ -1326,10 +958,74 @@ export interface NaHangAgentAvatarsHandle {
   syncExternalAgents(agents: readonly Agent[]): void
   getAvatarById(id: string): AgentAvatarInstance | undefined
   getFollowTarget(id: string, outPosition: THREE.Vector3, outLookAt?: THREE.Vector3): boolean
-  pickAvatarAtNDC(ndcX: number, ndcY: number, camera: THREE.Camera, maxNdcDist?: number): AgentAvatarInstance | null
+  pickAvatarAtNDC(
+    ndcX: number,
+    ndcY: number,
+    camera: THREE.Camera,
+    maxNdcDist?: number,
+  ): AgentAvatarInstance | null
   setHiddenAvatarId(id: string | null): void
   setDebugRoutesVisible(visible: boolean): void
   dispose(): void
+}
+
+let _scanGazeYaw = 0
+let _scanGazePitch = 0
+
+function evaluateStationGazeScanZeroGC(
+  sig: HeroPersonaMotionSignature,
+  elapsedSec: number,
+  avatarIndex: number,
+): void {
+  const phase = elapsedSec + avatarIndex * 1.37
+  switch (sig.gazeScanPattern) {
+    case 'dam_gates_and_gauge': {
+      // Kỹ sư Minh alternates between checking clipboard piezometer log (+0.15) & glancing UP at dam gates (-0.16)
+      const lookUpGate = clamp01(Math.sin(phase * 1.21) * 1.15 + 0.25)
+      _scanGazePitch = 0.15 * (1.0 - lookUpGate) + -0.16 * lookUpGate
+      _scanGazeYaw = Math.sin(phase * 0.85) * sig.stationGazeSweepRad * (0.35 + 0.65 * lookUpGate)
+      break
+    }
+    case 'hv_busbar_and_meter': {
+      // Anh Tuấn alternates between overhead 220kV busbar insulators (-0.18) & digital multimeter (+0.13)
+      const lookOverhead = clamp01(Math.sin(phase * 1.08 + 0.6) * 1.2 + 0.2)
+      _scanGazePitch = 0.13 * (1.0 - lookOverhead) + -0.18 * lookOverhead
+      _scanGazeYaw = Math.cos(phase * 0.78) * sig.stationGazeSweepRad
+      break
+    }
+    case 'vista_and_sketchpad': {
+      // Cô Mai alternates between distant Na Hang limestone mountain vista (-0.12) & gouache watercolor pad (+0.16)
+      const observeMountain = clamp01(Math.sin(phase * 1.05) * 1.25 + 0.15)
+      _scanGazePitch = 0.16 * (1.0 - observeMountain) + -0.12 * observeMountain
+      _scanGazeYaw = Math.sin(phase * 0.62) * sig.stationGazeSweepRad * (0.4 + 0.6 * observeMountain)
+      break
+    }
+    case 'pier_water_and_trap': {
+      // Ông Páo inspects lifted bamboo fish trap (+0.16) & glances across Bè Cá cove (+0.02)
+      const inspectTrap = (Math.sin(phase * 1.35) + 1.0) * 0.5
+      _scanGazePitch = 0.02 + 0.15 * inspectTrap
+      _scanGazeYaw = Math.sin(phase * 0.72) * sig.stationGazeSweepRad
+      break
+    }
+    case 'cafe_terrace_offer': {
+      // Chị Hương scans warmly across La Cà Quán lakeview terrace tables
+      _scanGazePitch = sig.stationGazePitchRad + Math.sin(phase * 0.9) * 0.035
+      _scanGazeYaw = Math.sin(phase * 0.85) * sig.stationGazeSweepRad
+      break
+    }
+    case 'child_curious_upward': {
+      // Bé Hà looks up curiously at spinning pinwheel vanes, egrets & bridge towers
+      _scanGazePitch = sig.stationGazePitchRad + Math.sin(phase * 1.45) * 0.06
+      _scanGazeYaw = Math.sin(phase * 1.3) * sig.stationGazeSweepRad
+      break
+    }
+    case 'social_horizon':
+    default: {
+      _scanGazePitch = sig.stationGazePitchRad + Math.cos(phase * 0.8) * 0.035
+      _scanGazeYaw = Math.sin(phase * 1.05) * sig.stationGazeSweepRad
+      break
+    }
+  }
 }
 
 export function createNaHangAgentAvatars(
@@ -1383,6 +1079,7 @@ export function createNaHangAgentAvatars(
   let hiddenAvatarId: string | null = null
 
   function spawnPersonaInstance(persona: NaHangPersonaDef, idx: number): AgentAvatarInstance {
+    const motionSignature = inferMotionSignatureForPersona(persona)
     const built = buildPersonaRig3D(persona, reg, idx * 37 + 19)
     const { curve, totalLengthM } = buildClosedCentripetalRouteCurve(
       persona.routePoints,
@@ -1440,10 +1137,16 @@ export function createNaHangAgentAvatars(
 
     group.add(built.root)
 
+    const socialFlags = classifySocialActionText(persona.currently, persona.pronunciatio)
+    const initialPose: CharacterActivityPose = motionSignature.trayStabilizeUpperBody
+      ? 'serving_phin_coffee'
+      : 'locomotion'
+
     const inst: AgentAvatarInstance = {
       id: persona.id,
       persona,
-      characterRig: built.characterRig,
+      motionSignature,
+      characterRig: built.studioRig,
       root: built.root,
       bodyGroup: built.bodyGroup,
       headPivot: built.headPivot,
@@ -1465,11 +1168,30 @@ export function createNaHangAgentAvatars(
       uStation: u0,
       headingYawRad: initYaw,
       targetYawRad: initYaw,
+      turnRateRadPerSec: 0,
+      groundSlopeRad: 0,
+      footGroundOffsetYL: 0,
+      footGroundOffsetYR: 0,
       gazeYawRad: 0,
+      gazePitchRad: 0,
       gaitBlend: 1.0,
+      runBlend: motionSignature.locomotionRunBlendBase,
+      liveSpeedMps: persona.walkSpeedMps,
       stridePhaseRad: idx * 1.15,
-      pauseCooldownSec: 4.0 + (idx % 4) * 2.2,
+      pauseCooldownSec: 3.6 + (idx % 4) * 1.9,
       pauseRemainingSec: 0,
+      stationVisitCount: 0,
+      activePose: initialPose,
+      talkIntensity: 0,
+      socialPartnerId: null,
+      socialPartnerIdx: -1,
+      socialPartnerDistM: Infinity,
+      socialBlend: 0,
+      socialEncounterSec: 0,
+      socialPauseRemainingSec: 0,
+      socialPauseCooldownSec: 4.5 + (idx % 3) * 1.8,
+      isActionConversing: socialFlags.isConversing,
+      isActionWaving: socialFlags.isWaving,
       badgeTier: initialTier,
       badgeDirty: false,
       pronunciatio: persona.pronunciatio,
@@ -1518,12 +1240,25 @@ export function createNaHangAgentAvatars(
     }
     const windDirX = reg.sharedUniforms?.uWindDir.value.x ?? 0.82
     const windDirZ = reg.sharedUniforms?.uWindDir.value.y ?? 0.57
+    const avatarCount = avatars.length
 
-    for (let i = 0; i < avatars.length; i++) {
+    // ------------------------------------------------------------------------
+    // Pass 1: Station Timers, Route Advancement, Turn Rate & Live Terrain/Foot Sampling (0 GC)
+    // ------------------------------------------------------------------------
+    for (let i = 0; i < avatarCount; i++) {
       const av = avatars[i]
       const p = av.persona
+      const sig = av.motionSignature
 
-      // Check brief local-life activity pauses at designated stations
+      av.socialPartnerIdx = -1
+      av.socialPartnerDistM = Infinity
+
+      if (av.socialPauseRemainingSec > 0) {
+        av.socialPauseRemainingSec = Math.max(0, av.socialPauseRemainingSec - dt)
+      } else {
+        av.socialPauseCooldownSec = Math.max(0, av.socialPauseCooldownSec - dt)
+      }
+
       if (av.pauseRemainingSec > 0) {
         av.pauseRemainingSec = Math.max(0, av.pauseRemainingSec - dt)
       } else {
@@ -1532,18 +1267,37 @@ export function createNaHangAgentAvatars(
           for (let s = 0; s < p.pauseStations.length; s++) {
             const distU = Math.abs(av.uStation - p.pauseStations[s])
             if (distU < 0.012 || distU > 0.988) {
-              av.pauseRemainingSec = 2.6 + (i % 3) * 0.8
-              av.pauseCooldownSec = 14.0
+              av.pauseRemainingSec = sig.stationPauseDurationSec + (i % 3) * 0.4
+              av.pauseCooldownSec = 13.5
+              av.stationVisitCount++
               break
             }
           }
         }
       }
 
-      const targetGait = av.pauseRemainingSec > 0 ? 0.0 : 1.0
-      av.gaitBlend = expDamp(av.gaitBlend, targetGait, 6.2, dt)
+      const isPaused = av.pauseRemainingSec > 0 || av.socialPauseRemainingSec > 0
+      const passingGreetSlowdown = !isPaused && av.socialBlend > 0.45 ? 0.68 : 1.0
+      const targetGait = isPaused ? 0.0 : passingGreetSlowdown
+      av.gaitBlend = expDamp(av.gaitBlend, targetGait, 6.4, dt)
 
-      const stepDist = p.walkSpeedMps * av.gaitBlend * dt
+      // Energetic child skip/jog bursts (`runBlend ~ 0.35` peaks for Bé Hà) vs calm adult stroll
+      let targetRunBlend = 0
+      if (!isPaused && av.gaitBlend > 0.25) {
+        const skipWave =
+          sig.skipBurstAmplitude > 0
+            ? Math.max(0, Math.sin(elapsedSec * 0.68 + i * 1.93))
+            : 0
+        targetRunBlend = clamp01(
+          (sig.locomotionRunBlendBase + sig.skipBurstAmplitude * skipWave) *
+            (av.socialBlend > 0.35 ? 0.25 : 1.0),
+        )
+      }
+      av.runBlend = expDamp(av.runBlend, targetRunBlend, 6.8, dt)
+
+      const runSpeedFactor = 1.0 + av.runBlend * 0.48
+      av.liveSpeedMps = p.walkSpeedMps * runSpeedFactor * av.gaitBlend
+      const stepDist = av.liveSpeedMps * dt
       av.uStation = (av.uStation + stepDist / av.curveLengthM) % 1.0
 
       av.curve.getPointAt(av.uStation, _tmpCurvePos)
@@ -1553,12 +1307,95 @@ export function createNaHangAgentAvatars(
       const walkableY = world.getWalkableHeight(_tmpCurvePos.x, _tmpCurvePos.z)
       av.root.position.set(_tmpCurvePos.x, walkableY + SHOE_SOLE_OFFSET_M, _tmpCurvePos.z)
 
-      // Exponentially damped heading yaw (`1 - exp(-stiffness * dt)`)
+      // Exponentially damped heading yaw + live smoothed `turnRateRadPerSec` for centripetal banking
+      const prevYaw = av.headingYawRad
       av.targetYawRad = Math.atan2(_tmpTan.x, _tmpTan.z)
-      av.headingYawRad = expDampAngle(av.headingYawRad, av.targetYawRad, 7.8, dt)
+      av.headingYawRad = expDampAngle(prevYaw, av.targetYawRad, 7.8, dt)
       av.root.rotation.y = av.headingYawRad
 
-      // Synchronized traveling wind gust (`O(1)` zero-GC scalar math)
+      const deltaYaw = shortestAngleDiffRad(prevYaw, av.headingYawRad)
+      const instTurnRate = dt > 1e-5 ? clampScalar(deltaYaw / dt, -6.0, 6.0) : 0
+      av.turnRateRadPerSec = expDamp(av.turnRateRadPerSec, instTurnRate, 10.0, dt)
+
+      // Live longitudinal terrain slope (`+0.40m / -0.40m` along heading) & bilateral foot offsets
+      const sinH = Math.sin(av.headingYawRad)
+      const cosH = Math.cos(av.headingYawRad)
+      const px = av.root.position.x
+      const pz = av.root.position.z
+
+      const hAhead = world.getWalkableHeight(px + sinH * 0.4, pz + cosH * 0.4)
+      const hBehind = world.getWalkableHeight(px - sinH * 0.4, pz - cosH * 0.4)
+      const dhAhead = Math.abs(hAhead - walkableY) <= 0.65 ? hAhead - walkableY : 0
+      const dhBehind = Math.abs(hBehind - walkableY) <= 0.65 ? walkableY - hBehind : 0
+      av.groundSlopeRad = Math.atan2(dhAhead + dhBehind, 0.8)
+
+      const rig = av.characterRig
+      const invScale = 1.0 / rig.dioramaScale
+      const footSpanWorld = rig.hipHalfX * rig.dioramaScale
+      const hFootL = world.getWalkableHeight(px - cosH * footSpanWorld, pz + sinH * footSpanWorld)
+      const hFootR = world.getWalkableHeight(px + cosH * footSpanWorld, pz - sinH * footSpanWorld)
+      av.footGroundOffsetYL =
+        Math.abs(hFootL - walkableY) <= 0.48 ? (hFootL - walkableY) * invScale : 0
+      av.footGroundOffsetYR =
+        Math.abs(hFootR - walkableY) <= 0.48 ? (hFootR - walkableY) * invScale : 0
+    }
+
+    // ------------------------------------------------------------------------
+    // Pass 2: Zero-GC Pairwise Proximity Social Encounter Scan (`<= 2.6m` + Compatible Speeds)
+    // ------------------------------------------------------------------------
+    for (let i = 0; i < avatarCount; i++) {
+      const avA = avatars[i]
+      if (!avA.root.visible) continue
+      const ax = avA.root.position.x
+      const ay = avA.root.position.y
+      const az = avA.root.position.z
+      const sinA = Math.sin(avA.headingYawRad)
+      const cosA = Math.cos(avA.headingYawRad)
+
+      for (let j = i + 1; j < avatarCount; j++) {
+        const avB = avatars[j]
+        if (!avB.root.visible) continue
+        const dy = Math.abs(avB.root.position.y - ay)
+        if (dy > 1.85) continue
+
+        const dx = avB.root.position.x - ax
+        const dz = avB.root.position.z - az
+        const d2 = dx * dx + dz * dz
+        const llmChatPair = avA.isActionConversing || avB.isActionConversing
+        const maxRadius = llmChatPair ? 5.8 : SOCIAL_PROXIMITY_RADIUS_M
+        if (d2 > maxRadius * maxRadius) continue
+
+        const bothPaused = avA.liveSpeedMps < 0.45 && avB.liveSpeedMps < 0.45
+        const speedDiff = Math.abs(avA.liveSpeedMps - avB.liveSpeedMps)
+        if (!bothPaused && !llmChatPair && speedDiff > 1.55) continue
+
+        const dist = Math.sqrt(d2)
+        const invDist = dist > 1e-4 ? 1.0 / dist : 0
+        const fwdDotA = (dx * sinA + dz * cosA) * invDist
+        const fwdDotB =
+          (-dx * Math.sin(avB.headingYawRad) - dz * Math.cos(avB.headingYawRad)) * invDist
+
+        if (bothPaused || llmChatPair || dist < 1.85 || fwdDotA > -0.7 || fwdDotB > -0.7) {
+          if (dist < avA.socialPartnerDistM) {
+            avA.socialPartnerIdx = j
+            avA.socialPartnerDistM = dist
+          }
+          if (dist < avB.socialPartnerDistM) {
+            avB.socialPartnerIdx = i
+            avB.socialPartnerDistM = dist
+          }
+        }
+      }
+    }
+
+    // ------------------------------------------------------------------------
+    // Pass 3: Social/Station Choreography, Gaze Target, 32-Joint Studio Motion & Badges (0 GC)
+    // ------------------------------------------------------------------------
+    for (let i = 0; i < avatarCount; i++) {
+      const av = avatars[i]
+      const p = av.persona
+      const sig = av.motionSignature
+
       const gust = sampleTravelingWindGust(
         av.root.position.x,
         av.root.position.z,
@@ -1568,27 +1405,141 @@ export function createNaHangAgentAvatars(
         windStrength,
       )
 
-      // Multi-joint 2-joint leg gait, exact stance-foot y=0.000m grounding, spine counter-twist,
-      // blinking Studio Ghibli eyelids, role-specific pause gestures & spring-damped cloth/tassels!
-      av.stridePhaseRad = (av.stridePhaseRad + dt * (2.6 + p.walkSpeedMps * 3.1) * av.gaitBlend) % (Math.PI * 2)
+      const strideRate =
+        (2.45 + av.liveSpeedMps * 2.95) * sig.strideCadenceScale * av.gaitBlend
+      av.stridePhaseRad = (av.stridePhaseRad + dt * strideRate) % TWO_PI
 
-      const targetGaze =
-        av.pauseRemainingSec > 0
-          ? Math.sin(elapsedSec * 1.15 + i * 1.7) * 0.34
-          : Math.sin(elapsedSec * 0.55 + i * 2.3) * 0.14
-      av.gazeYawRad = expDamp(av.gazeYawRad, targetGaze, 4.2, dt)
+      const hasProximityPartner = av.socialPartnerIdx >= 0
+      const hasSocialTrigger =
+        hasProximityPartner || av.isActionConversing || av.isActionWaving
 
-      animateGhibliCharacterWalkZeroGC(av.characterRig, {
-        stridePhaseRad: av.stridePhaseRad,
-        gaitBlend: av.gaitBlend,
-        elapsedSec,
-        dt,
-        gust,
-        gazeYawRad: av.gazeYawRad,
-        gazePitchRad: av.pauseRemainingSec > 0 ? 0.08 : 0,
-        pauseGesturePhase: elapsedSec * 2.6 + i * 1.3,
-      })
-      av.headPivot.rotation.z = gust * 0.035
+      let targetGazeYaw = 0
+      let targetGazePitch = 0
+
+      if (hasProximityPartner) {
+        const partner = avatars[av.socialPartnerIdx]
+        av.socialPartnerId = partner.id
+        av.socialBlend = expDamp(av.socialBlend, 1.0, 6.8, dt)
+        av.socialEncounterSec += dt
+
+        // Brief warm neighborhood chat pause when two warm villagers meet closely off cooldown
+        if (
+          av.socialPartnerDistM <= 2.15 &&
+          av.socialPauseCooldownSec <= 0 &&
+          av.pauseRemainingSec <= 0 &&
+          av.socialPauseRemainingSec <= 0 &&
+          (sig.postureWarmth + partner.motionSignature.postureWarmth) * 0.5 >= 0.74
+        ) {
+          av.socialPauseRemainingSec = 1.9 + (i % 2) * 0.45
+          av.socialPauseCooldownSec = 18.0
+        }
+
+        const dxP = partner.root.position.x - av.root.position.x
+        const dzP = partner.root.position.z - av.root.position.z
+        const bearingToPartner = Math.atan2(dxP, dzP)
+        targetGazeYaw = clampScalar(
+          shortestAngleDiffRad(av.headingYawRad, bearingToPartner),
+          -1.08,
+          1.08,
+        )
+
+        const selfEyeY = av.root.position.y + av.scaledHeightM * 0.86
+        const partnerEyeY = partner.root.position.y + partner.scaledHeightM * 0.86
+        targetGazePitch = clampScalar(
+          -Math.atan2(partnerEyeY - selfEyeY, Math.max(0.75, av.socialPartnerDistM)),
+          -0.32,
+          0.32,
+        )
+      } else if (hasSocialTrigger) {
+        av.socialPartnerId = null
+        av.socialBlend = expDamp(av.socialBlend, 0.9, 5.8, dt)
+        av.socialEncounterSec += dt
+        targetGazeYaw = Math.sin(elapsedSec * 0.92 + i * 1.47) * 0.24
+        targetGazePitch = -0.02 + Math.cos(elapsedSec * 0.74 + i) * 0.03
+      } else {
+        av.socialPartnerId = null
+        av.socialBlend = expDamp(av.socialBlend, 0.0, 5.2, dt)
+        if (av.socialBlend < 0.05) {
+          av.socialEncounterSec = 0
+        }
+      }
+
+      const isStationOrChatPaused =
+        av.pauseRemainingSec > 0 || av.socialPauseRemainingSec > 0
+      let pose: CharacterActivityPose
+      let talkIntensity = 0
+
+      if (av.socialBlend > 0.32) {
+        if (sig.trayStabilizeUpperBody) {
+          // Chị Hương keeps her right palm level under the phin coffee tray while gesturing/speaking!
+          pose = av.gaitBlend < 0.35 ? 'conversing' : 'serving_phin_coffee'
+          talkIntensity = (0.68 + 0.24 * sig.postureWarmth) * av.socialBlend
+        } else if (
+          av.isActionWaving ||
+          (!av.isActionConversing && (av.gaitBlend > 0.42 || av.socialEncounterSec < 1.05))
+        ) {
+          pose = 'waving'
+          talkIntensity = (0.48 + 0.26 * sig.postureWarmth) * av.socialBlend
+        } else {
+          pose = 'conversing'
+          talkIntensity = (0.74 + 0.22 * sig.postureWarmth) * av.socialBlend
+        }
+      } else if (isStationOrChatPaused) {
+        pose =
+          av.stationVisitCount % 2 === 0 ? sig.stationPose : sig.secondaryStationPose
+        talkIntensity =
+          pose === 'conversing' ? 0.82 : pose === 'waving' ? 0.45 : 0
+        evaluateStationGazeScanZeroGC(sig, elapsedSec, i)
+        targetGazeYaw = _scanGazeYaw
+        targetGazePitch = _scanGazePitch
+      } else {
+        pose = sig.trayStabilizeUpperBody ? 'serving_phin_coffee' : 'locomotion'
+        talkIntensity = 0
+        const lookAheadCurveYaw = clampScalar(av.turnRateRadPerSec * 0.12, -0.24, 0.24)
+        const strollCuriosityYaw =
+          Math.sin(elapsedSec * 0.52 + i * 2.3) * (0.08 + 0.08 * sig.postureWarmth)
+        targetGazeYaw = lookAheadCurveYaw + strollCuriosityYaw
+        targetGazePitch = sig.gazeScanPattern === 'child_curious_upward' ? -0.04 : 0
+      }
+
+      av.gazeYawRad =
+        dt <= 0 ? targetGazeYaw : expDamp(av.gazeYawRad, targetGazeYaw, 5.4, dt)
+      av.gazePitchRad =
+        dt <= 0 ? targetGazePitch : expDamp(av.gazePitchRad, targetGazePitch, 5.4, dt)
+      av.activePose = pose
+      av.talkIntensity = talkIntensity
+
+      // Populate shared zero-GC motion struct & solve full 32-joint Studio biomechanics
+      _motionParams.stridePhaseRad = av.stridePhaseRad
+      _motionParams.gaitBlend = av.gaitBlend
+      _motionParams.elapsedSec = elapsedSec
+      _motionParams.dt = dt
+      _motionParams.gust = gust
+      _motionParams.pauseGesturePhase = elapsedSec * 2.6 + i * 1.3
+      _motionParams.gazeYawRad = av.gazeYawRad
+      _motionParams.gazePitchRad = av.gazePitchRad
+      _motionParams.speedMps = av.liveSpeedMps
+      _motionParams.runBlend = av.runBlend
+      _motionParams.turnRateRadPerSec = sig.trayStabilizeUpperBody
+        ? av.turnRateRadPerSec * 0.48
+        : av.turnRateRadPerSec
+      _motionParams.groundSlopeRad = sig.trayStabilizeUpperBody
+        ? av.groundSlopeRad * 0.65
+        : av.groundSlopeRad
+      _motionParams.footGroundOffsetYL = av.footGroundOffsetYL
+      _motionParams.footGroundOffsetYR = av.footGroundOffsetYR
+      _motionParams.activityPose = pose
+      _motionParams.activityPhase = elapsedSec * 2.25 + i * 0.91
+      _motionParams.talkIntensity = talkIntensity
+
+      solveCharacterMotionZeroGC(av.characterRig, _motionParams)
+
+      // Extra forward-velocity rotor coupling for Bé Hà's 6-vane bamboo pinwheel
+      if (av.pinwheelRotor && sig.pinwheelVelocitySpinGain > 0 && dt > 0) {
+        av.pinwheelRotor.rotation.z =
+          (av.pinwheelRotor.rotation.z + dt * av.liveSpeedMps * sig.pinwheelVelocitySpinGain) %
+          TWO_PI
+      }
 
       const isSelected = selectedId !== null && selectedId === av.id
       av.selectionRing.visible = isSelected
@@ -1605,7 +1556,13 @@ export function createNaHangAgentAvatars(
           const nextTier: BadgeLodTier =
             isSelected || dist < 88 ? 'near' : dist < 210 ? 'mid' : 'far'
           if (nextTier !== av.badgeTier || av.badgeDirty) {
-            const tex = getOrCreateBadgeTexture(reg, p, nextTier, av.pronunciatio, av.currentActivity)
+            const tex = getOrCreateBadgeTexture(
+              reg,
+              p,
+              nextTier,
+              av.pronunciatio,
+              av.currentActivity,
+            )
             if (tex) av.badgeMaterial.map = tex
             av.badgeMaterial.needsUpdate = true
             av.badgeTier = nextTier
@@ -1627,7 +1584,8 @@ export function createNaHangAgentAvatars(
   }
 
   function syncExternalAgents(agents: readonly Agent[]): void {
-    const corridorPool = world.corridors && world.corridors.length > 0 ? world.corridors : DEFAULT_NA_HANG_CORRIDORS
+    const corridorPool =
+      world.corridors && world.corridors.length > 0 ? world.corridors : DEFAULT_NA_HANG_CORRIDORS
     for (let i = 0; i < agents.length; i++) {
       const a = agents[i]
       let target = avatarMap.get(a.id)
@@ -1665,11 +1623,18 @@ export function createNaHangAgentAvatars(
         }
       }
       if (!target) continue
-      const nextPron = a.pronunciatio && a.pronunciatio.trim().length > 0 ? a.pronunciatio.trim() : target.pronunciatio
-      const nextAct = a.currently && a.currently.trim().length > 0 ? a.currently.trim() : target.currentActivity
+      const nextPron =
+        a.pronunciatio && a.pronunciatio.trim().length > 0
+          ? a.pronunciatio.trim()
+          : target.pronunciatio
+      const nextAct =
+        a.currently && a.currently.trim().length > 0 ? a.currently.trim() : target.currentActivity
       if (nextPron !== target.pronunciatio || nextAct !== target.currentActivity) {
         target.pronunciatio = nextPron
         target.currentActivity = nextAct
+        const flags = classifySocialActionText(nextAct, nextPron)
+        target.isActionConversing = flags.isConversing
+        target.isActionWaving = flags.isWaving
         target.badgeDirty = true
       }
     }
@@ -1683,7 +1648,11 @@ export function createNaHangAgentAvatars(
     }
   }
 
-  function getFollowTarget(id: string, outPosition: THREE.Vector3, outLookAt?: THREE.Vector3): boolean {
+  function getFollowTarget(
+    id: string,
+    outPosition: THREE.Vector3,
+    outLookAt?: THREE.Vector3,
+  ): boolean {
     const av = avatarMap.get(id)
     if (!av || !av.root.visible) return false
     outPosition.copy(av.root.position)
@@ -1708,7 +1677,11 @@ export function createNaHangAgentAvatars(
     for (let i = 0; i < avatars.length; i++) {
       const av = avatars[i]
       if (!av.root.visible) continue
-      _tmpPickProj.set(av.root.position.x, av.root.position.y + av.scaledHeightM * 0.55, av.root.position.z)
+      _tmpPickProj.set(
+        av.root.position.x,
+        av.root.position.y + av.scaledHeightM * 0.55,
+        av.root.position.z,
+      )
       _tmpPickProj.project(camera)
       if (_tmpPickProj.z < -1 || _tmpPickProj.z > 1) continue
       const dx = _tmpPickProj.x - ndcX
@@ -1743,5 +1716,100 @@ export function createNaHangAgentAvatars(
       debugRouteGroup.visible = visible
     },
     dispose,
+  }
+}
+
+/**
+ * Backward-compatible class wrapper around `createNaHangAgentAvatars` so callers importing
+ * `AgentAvatarManager` (as either a class or interface) integrate with zero friction.
+ */
+export class AgentAvatarManager implements NaHangAgentAvatarsHandle {
+  private readonly handle: NaHangAgentAvatarsHandle
+  readonly group: THREE.Group
+  readonly avatars: readonly AgentAvatarInstance[]
+  readonly rigs: readonly AgentAvatarInstance[]
+
+  constructor(
+    worldOrOptions: PersonaWorldAccess | CreateNaHangAgentAvatarsOptions,
+    maybeOptions?: Omit<CreateNaHangAgentAvatarsOptions, 'world'>,
+  ) {
+    this.handle =
+      'getWalkableHeight' in worldOrOptions
+        ? createNaHangAgentAvatars(worldOrOptions, maybeOptions)
+        : createNaHangAgentAvatars(worldOrOptions)
+    this.group = this.handle.group
+    this.avatars = this.handle.avatars
+    this.rigs = this.handle.rigs
+  }
+
+  update(
+    dtSec: number,
+    camera?: THREE.Camera | null,
+    selectedId?: string | null,
+    windStrength?: number,
+  ): void
+  update(
+    dtSec: number,
+    elapsedSec: number,
+    camera?: THREE.Camera | null,
+    selectedId?: string | null,
+    windStrength?: number,
+  ): void
+  update(
+    dtSec: number,
+    arg2?: number | THREE.Camera | null,
+    arg3?: THREE.Camera | string | null,
+    arg4?: string | number | null,
+    arg5?: number,
+  ): void {
+    if (typeof arg2 === 'number') {
+      this.handle.update(
+        dtSec,
+        arg2,
+        arg3 as THREE.Camera | null | undefined,
+        arg4 as string | null | undefined,
+        arg5,
+      )
+    } else {
+      this.handle.update(
+        dtSec,
+        arg2,
+        arg3 as string | null | undefined,
+        typeof arg4 === 'number' ? arg4 : undefined,
+      )
+    }
+  }
+
+  syncExternalAgents(agents: readonly Agent[]): void {
+    this.handle.syncExternalAgents(agents)
+  }
+
+  getAvatarById(id: string): AgentAvatarInstance | undefined {
+    return this.handle.getAvatarById(id)
+  }
+
+  getFollowTarget(id: string, outPosition: THREE.Vector3, outLookAt?: THREE.Vector3): boolean {
+    return this.handle.getFollowTarget(id, outPosition, outLookAt)
+  }
+
+  pickAvatarAtNDC(
+    ndcX: number,
+    ndcY: number,
+    camera: THREE.Camera,
+    maxNdcDist?: number,
+  ): AgentAvatarInstance | null {
+    return this.handle.pickAvatarAtNDC(ndcX, ndcY, camera, maxNdcDist)
+  }
+
+  setHiddenAvatarId(id: string | null): void {
+    this.handle.setHiddenAvatarId(id)
+  }
+
+  setDebugRoutesVisible(visible: boolean): void {
+    this.handle.setDebugRoutesVisible(visible)
+  }
+
+  dispose(): void {
+    this.handle.dispose()
   }
 }
