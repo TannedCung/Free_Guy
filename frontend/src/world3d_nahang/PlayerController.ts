@@ -1,34 +1,51 @@
 /**
- * Na Hang 3D Interactive Player Drop & Control System
+ * Na Hang 3D Interactive Player Drop, Character Studio Avatar & Biomechanical Control System
  *
  * Implements:
  *  1. Curated Named Drop Places across Na Hang (guaranteed walkable & scenic)
  *  2. Bidirectional Reverie Tile `[0..139, 0..99]` <-> Diorama Meter `[-720..720, -560..560]` mapping
  *  3. Terrain, Bridge-Deck, Shoreline, Spillway & Cliff Walkability + Smooth Deflection Sliding
  *  4. Road- & Bridge-Aware Multi-Waypoint Path Planner for Click-to-Walk across rivers/gorges
- *  5. Zero-GC 3D Studio Ghibli Player Rig, Drop Preview Beacon, & Click-to-Walk Waypoint Marker
+ *  5. Consolidated 32-Joint Character Studio Avatar Builder (`assembleCharacterInStudio`),
+ *     Curated Na Hang Cultural Archetypes (`DEFAULT_PLAYER_PRESETS`), Intelligent `/api/v1/characters/`
+ *     7D+ Appearance Resolver, and Zero-GC Nintendo/Ghibli Biomechanical Locomotion (`solveCharacterMotionZeroGC`)
  */
 import * as THREE from 'three'
 import { KAZUO_OGA_PALETTE } from './contracts'
 import type { LandmarkCategory, NaHangWorldModel, Vec2XZ } from './core/worldTypes'
 import { sampleTravelingWindGust, type GhibliShaderUniforms } from './GhibliMaterials'
 import {
-  NA_HANG_PERSONAS,
-  PERSONA_DIORAMA_SCALE,
-  SHOE_SOLE_OFFSET_M,
-  buildPersonaRig3D,
-  createPersonaResourceRegistry,
-  disposePersonaResourceRegistry,
-  type BuiltPersonaRig,
-  type NaHangPersonaDef,
-} from './AgentAvatar3D'
+  DEFAULT_GHIBLI_DIORAMA_SCALE,
+  TWO_PI,
+  seededUnit,
+  type CharacterActivityPose,
+  type GhibliAgeCharacter,
+  type GhibliBodyBuild,
+  type GhibliBrowArch,
+  type GhibliCharacterSpec,
+  type GhibliEarringStyle,
+  type GhibliEyeShape,
+  type GhibliFacialExpression,
+  type GhibliFacialHairStyle,
+  type GhibliGlassesStyle,
+  type GhibliNoseProfile,
+  type GhibliStature,
+  type StudioCharacterRig,
+  type StudioMotionParams,
+} from './character_studio/CharacterStudioContracts'
+import { solveCharacterMotionZeroGC } from './character_studio/MotionEngine'
+import { assembleCharacterInStudio } from './character_studio/SkeletonRigStudio'
 
 export const REVERIE_MAX_TILE_X = 139
 export const REVERIE_MAX_TILE_Y = 99
 
-export const PLAYER_WALK_SPEED_MPS = 5.4
-export const PLAYER_RUN_SPEED_MPS = 11.6
+/** Natural Studio Ghibli highland walk speed (`~3.1 m/s`, `runBlend = 0`) */
+export const PLAYER_WALK_SPEED_MPS = 3.15
+/** Energetic Studio Ghibli / Nintendo sprint & jog speed (`~5.4 m/s`, `runBlend -> 1`) */
+export const PLAYER_RUN_SPEED_MPS = 5.45
 export const MAX_STEP_HEIGHT_DELTA_M = 2.8
+
+const PLAYER_SHOE_SOLE_OFFSET_M = 0.005
 
 export interface DropPlaceOption {
   id: string
@@ -51,74 +68,724 @@ export interface PlayerStylePreset {
   icon: string
   accentHex: string
   roleHint: string
+  /** Secondary & trouser Kazuo Oga gouache swatch hexes for 7D Studio cards */
+  secondaryHex: string
+  trouserHex: string
+  /** Crisp 7D Studio attire, headgear & held-prop badges */
+  attireTag: string
+  headgearTag: string
+  propTag: string
+  /** Role-matched interactive `KeyF` emote pose & HUD badge label */
+  emotePose: CharacterActivityPose
+  emoteLabel: string
+  /** Stride cadence multiplier (`~0.92..1.14`) matching stature & personality */
+  cadenceScale: number
+  /** Full 7D+ Character Studio baseline specification */
+  studioSpec: GhibliCharacterSpec
 }
 
-export const PLAYER_STYLE_PRESETS: readonly PlayerStylePreset[] = [
-  {
-    index: 6,
-    id: 'explorer_artist',
-    label: 'Valley Explorer',
-    icon: '🧭',
-    accentHex: KAZUO_OGA_PALETTE.strawOchre,
-    roleHint: 'Canvas sun hat & ochre field smock',
+// ============================================================================
+// Curated Na Hang 7D+ Studio Archetypes (100% Index-Compatible with Villagers 0..11 + Extended 12..13)
+// ============================================================================
+
+const ARCHETYPE_BY_STYLE_INDEX: Readonly<Record<number, PlayerStylePreset>> = {
+  0: {
+    index: 0,
+    id: 'dam_engineer',
+    label: 'EVN Hydro Engineer',
+    icon: '📋',
+    accentHex: KAZUO_OGA_PALETTE.lanternAmber,
+    secondaryHex: KAZUO_OGA_PALETTE.steelBlueGrey,
+    trouserHex: '#36414f',
+    roleHint: 'Amber hard hat, hi-vis vest & piezometer gauge',
+    attireTag: 'EVN Hi-Vis Vest',
+    headgearTag: 'Safety Helmet',
+    propTag: 'Dam Gauge Board',
+    emotePose: 'inspecting_clipboard',
+    emoteLabel: 'Check Gauge',
+    cadenceScale: 0.98,
+    studioSpec: {
+      stature: 'tall',
+      heightM: 1.75,
+      bodyBuild: 'athletic',
+      widthScale: 1.05,
+      face: {
+        skinTone: '#ddb18a',
+        irisColor: '#2d231e',
+        blushColor: '#d98a76',
+        expression: 'focused',
+        glasses: 'safety_clear',
+        facialHair: 'none',
+        eyeShape: 'round_warm',
+        browArch: 'determined',
+        noseProfile: 'straight_bridge',
+        ageCharacter: 'adult',
+        earrings: 'none',
+      },
+      hairStyle: 'short_parted',
+      hairColor: '#2a221f',
+      headgear: 'evn_hard_hat',
+      headgearColor: KAZUO_OGA_PALETTE.lanternAmber,
+      attire: {
+        style: 'evn_inspector_vest',
+        primaryColor: KAZUO_OGA_PALETTE.steelBlueGrey,
+        secondaryColor: '#d8963a',
+        accentColor: KAZUO_OGA_PALETTE.creamMarking,
+        trouserColor: '#36414f',
+        shoeColor: '#3b2b22',
+      },
+      heldProp: 'dam_clipboard_gauge',
+    },
   },
-  {
-    index: 3,
-    id: 'cafe_host',
-    label: 'Garden Barista',
-    icon: '☕',
-    accentHex: KAZUO_OGA_PALETTE.richMoss,
-    roleHint: 'Moss linen apron & riverside phin tray',
-  },
-  {
-    index: 5,
-    id: 'river_skipper',
-    label: 'Cove Skipper',
-    icon: '🛥️',
-    accentHex: KAZUO_OGA_PALETTE.tourBoatTealTrim,
-    roleHint: 'Skipper cap & cream-terracotta vest',
-  },
-  {
+  1: {
     index: 1,
     id: 'tay_artisan',
     label: 'Tày Brocade Artisan',
     icon: '🧶',
     accentHex: KAZUO_OGA_PALETTE.tayIndigo,
-    roleHint: 'Hand-dyed indigo tunic & woven basket',
+    secondaryHex: KAZUO_OGA_PALETTE.terracottaRoof,
+    trouserHex: '#253552',
+    roleHint: 'Hand-dyed Áo chàm, Khăn chàm & brocade basket',
+    attireTag: 'Tày Áo Chàm',
+    headgearTag: 'Khăn Chàm',
+    propTag: 'Brocade Basket',
+    emotePose: 'waving',
+    emoteLabel: 'Village Greeting',
+    cadenceScale: 1.02,
+    studioSpec: {
+      stature: 'short',
+      heightM: 1.54,
+      bodyBuild: 'plump',
+      widthScale: 1.11,
+      face: {
+        skinTone: '#e3b993',
+        irisColor: '#322620',
+        blushColor: '#dc9080',
+        expression: 'warm_smile',
+        glasses: 'round_wire',
+        facialHair: 'none',
+        eyeShape: 'wise_narrow',
+        browArch: 'kind_droop',
+        noseProfile: 'broad_warm',
+        ageCharacter: 'elder',
+        earrings: 'silver_hoop',
+      },
+      hairStyle: 'tay_chignon_bun',
+      hairColor: '#4c4744',
+      headgear: 'khan_cham_tay',
+      headgearColor: KAZUO_OGA_PALETTE.tayIndigo,
+      attire: {
+        style: 'tay_cham_indigo_tunic',
+        primaryColor: KAZUO_OGA_PALETTE.tayIndigo,
+        secondaryColor: KAZUO_OGA_PALETTE.terracottaRoof,
+        accentColor: KAZUO_OGA_PALETTE.creamMarking,
+        trouserColor: '#253552',
+        shoeColor: '#3d2c22',
+      },
+      heldProp: 'woven_brocade_basket',
+    },
   },
-  {
-    index: 0,
-    id: 'dam_engineer',
-    label: 'Dam Engineer',
-    icon: '📋',
-    accentHex: KAZUO_OGA_PALETTE.lanternAmber,
-    roleHint: 'Amber hard hat & inspector vest',
-  },
-  {
+  2: {
     index: 2,
     id: 'grid_specialist',
-    label: '220kV Grid Tech',
+    label: '220kV Grid Engineer',
     icon: '⚡',
     accentHex: KAZUO_OGA_PALETTE.steelBlueGrey,
-    roleHint: 'Switchyard coveralls & insulated meter',
+    secondaryHex: KAZUO_OGA_PALETTE.lanternAmber,
+    trouserHex: '#384858',
+    roleHint: 'Switchyard coveralls, helmet & HV thermal meter',
+    attireTag: 'HV Coveralls',
+    headgearTag: 'EVN Helmet',
+    propTag: 'HV Meter',
+    emotePose: 'inspecting_clipboard',
+    emoteLabel: 'Log Telemetry',
+    cadenceScale: 1.0,
+    studioSpec: {
+      stature: 'average',
+      heightM: 1.69,
+      bodyBuild: 'stocky',
+      widthScale: 1.09,
+      face: {
+        skinTone: '#d6a47c',
+        irisColor: '#2b221d',
+        blushColor: '#cf8470',
+        expression: 'focused',
+        glasses: 'none',
+        facialHair: 'mustache',
+        eyeShape: 'round_warm',
+        browArch: 'determined',
+        noseProfile: 'straight_bridge',
+        ageCharacter: 'adult',
+        earrings: 'none',
+      },
+      hairStyle: 'cropped_neat',
+      hairColor: '#26201d',
+      headgear: 'evn_hard_hat',
+      headgearColor: KAZUO_OGA_PALETTE.tourBoatCream,
+      attire: {
+        style: 'hv_grid_coveralls',
+        primaryColor: '#485c70',
+        secondaryColor: KAZUO_OGA_PALETTE.darkStiltTimber,
+        accentColor: KAZUO_OGA_PALETTE.lanternAmber,
+        trouserColor: '#384858',
+        shoeColor: '#33261f',
+      },
+      heldProp: 'hv_insulated_meter',
+    },
   },
-  {
+  3: {
+    index: 3,
+    id: 'cafe_host',
+    label: 'La Cà Quán Barista',
+    icon: '☕',
+    accentHex: KAZUO_OGA_PALETTE.richMoss,
+    secondaryHex: KAZUO_OGA_PALETTE.tourBoatCream,
+    trouserHex: '#473c35',
+    roleHint: 'Moss linen apron & ceramic phin coffee tray',
+    attireTag: 'Linen Apron',
+    headgearTag: 'Wavy Bob',
+    propTag: 'Phin Coffee Tray',
+    emotePose: 'serving_phin_coffee',
+    emoteLabel: 'Offer Phin Coffee',
+    cadenceScale: 1.03,
+    studioSpec: {
+      stature: 'average',
+      heightM: 1.61,
+      bodyBuild: 'slender',
+      widthScale: 0.94,
+      face: {
+        skinTone: '#ecc4a0',
+        irisColor: '#362720',
+        blushColor: '#e8968a',
+        expression: 'cheerful',
+        glasses: 'none',
+        facialHair: 'none',
+        eyeShape: 'almond_gentle',
+        browArch: 'soft_arch',
+        noseProfile: 'button',
+        ageCharacter: 'adult',
+        earrings: 'silver_hoop',
+      },
+      hairStyle: 'wavy_bob',
+      hairColor: '#3b2920',
+      headgear: 'none',
+      headgearColor: KAZUO_OGA_PALETTE.hoaBanBlush,
+      attire: {
+        style: 'barista_linen_apron',
+        primaryColor: KAZUO_OGA_PALETTE.richMoss,
+        secondaryColor: KAZUO_OGA_PALETTE.tourBoatCream,
+        accentColor: KAZUO_OGA_PALETTE.warmTimber,
+        trouserColor: '#473c35',
+        shoeColor: '#5c3e2b',
+      },
+      heldProp: 'phin_coffee_tray',
+    },
+  },
+  4: {
     index: 4,
     id: 'cove_angler',
     label: 'Sông Gâm Angler',
     icon: '🐟',
     accentHex: KAZUO_OGA_PALETTE.bambooJade,
-    roleHint: 'Conical nón lá & bamboo fish trap',
+    secondaryHex: KAZUO_OGA_PALETTE.agedBamboo,
+    trouserHex: '#3c423b',
+    roleHint: 'Conical Nón lá, rolled shirt & bamboo đó tre trap',
+    attireTag: 'Fisher Shirt',
+    headgearTag: 'Nón Lá',
+    propTag: 'Đó Tre Trap',
+    emotePose: 'fishing_trap',
+    emoteLabel: 'Check Fish Trap',
+    cadenceScale: 0.99,
+    studioSpec: {
+      stature: 'average',
+      heightM: 1.64,
+      bodyBuild: 'stocky',
+      widthScale: 1.07,
+      face: {
+        skinTone: '#cf9a72',
+        irisColor: '#2d231d',
+        blushColor: '#c97f6c',
+        expression: 'serene',
+        glasses: 'none',
+        facialHair: 'wispy_beard',
+        eyeShape: 'wise_narrow',
+        browArch: 'kind_droop',
+        noseProfile: 'broad_warm',
+        ageCharacter: 'elder',
+        earrings: 'none',
+      },
+      hairStyle: 'cropped_neat',
+      hairColor: '#484442',
+      headgear: 'non_la_conical',
+      headgearColor: KAZUO_OGA_PALETTE.agedBamboo,
+      attire: {
+        style: 'river_fisher_shirt',
+        primaryColor: KAZUO_OGA_PALETTE.bambooJade,
+        secondaryColor: KAZUO_OGA_PALETTE.agedBamboo,
+        accentColor: KAZUO_OGA_PALETTE.palmThatch,
+        trouserColor: '#3c423b',
+        shoeColor: '#4d3524',
+      },
+      heldProp: 'bamboo_fish_trap',
+    },
   },
-  {
+  5: {
+    index: 5,
+    id: 'river_skipper',
+    label: 'Sông Gâm River Skipper',
+    icon: '🛥️',
+    accentHex: KAZUO_OGA_PALETTE.tourBoatTealTrim,
+    secondaryHex: KAZUO_OGA_PALETTE.terracottaRoof,
+    trouserHex: KAZUO_OGA_PALETTE.tayIndigo,
+    roleHint: 'Visored skipper cap, life-vest & coiled mooring rope',
+    attireTag: 'Skipper Vest',
+    headgearTag: 'Visored Cap',
+    propTag: 'Mooring Rope',
+    emotePose: 'waving',
+    emoteLabel: 'Skipper Wave',
+    cadenceScale: 0.98,
+    studioSpec: {
+      stature: 'tall',
+      heightM: 1.73,
+      bodyBuild: 'athletic',
+      widthScale: 1.04,
+      face: {
+        skinTone: '#d9a77f',
+        irisColor: '#2b211b',
+        blushColor: '#d48673',
+        expression: 'cheerful',
+        glasses: 'none',
+        facialHair: 'none',
+        eyeShape: 'round_warm',
+        browArch: 'soft_arch',
+        noseProfile: 'straight_bridge',
+        ageCharacter: 'adult',
+        earrings: 'none',
+      },
+      hairStyle: 'windswept_fringe',
+      hairColor: '#2e241e',
+      headgear: 'skipper_visored_cap',
+      headgearColor: KAZUO_OGA_PALETTE.tourBoatTealTrim,
+      attire: {
+        style: 'skipper_life_vest',
+        primaryColor: KAZUO_OGA_PALETTE.tourBoatCream,
+        secondaryColor: KAZUO_OGA_PALETTE.terracottaRoof,
+        accentColor: KAZUO_OGA_PALETTE.tourBoatTealTrim,
+        trouserColor: KAZUO_OGA_PALETTE.tayIndigo,
+        shoeColor: '#362a23',
+      },
+      heldProp: 'coiled_mooring_rope',
+    },
+  },
+  6: {
+    index: 6,
+    id: 'explorer_artist',
+    label: 'Plein-Air Sketch Artist',
+    icon: '🎨',
+    accentHex: KAZUO_OGA_PALETTE.strawOchre,
+    secondaryHex: KAZUO_OGA_PALETTE.tourBoatTealTrim,
+    trouserHex: '#4b5649',
+    roleHint: 'Canvas sun hat, ochre field smock & gouache pad',
+    attireTag: 'Field Smock',
+    headgearTag: 'Canvas Sun Hat',
+    propTag: 'Watercolor Pad',
+    emotePose: 'sketching_easel',
+    emoteLabel: 'Sketch Vista',
+    cadenceScale: 1.02,
+    studioSpec: {
+      stature: 'average',
+      heightM: 1.62,
+      bodyBuild: 'slender',
+      widthScale: 0.95,
+      face: {
+        skinTone: '#eac09c',
+        irisColor: '#382820',
+        blushColor: '#e59284',
+        expression: 'serene',
+        glasses: 'round_wire',
+        facialHair: 'none',
+        eyeShape: 'almond_gentle',
+        browArch: 'soft_arch',
+        noseProfile: 'button',
+        ageCharacter: 'adult',
+        earrings: 'none',
+      },
+      hairStyle: 'windswept_fringe',
+      hairColor: '#452f24',
+      headgear: 'canvas_sun_hat',
+      headgearColor: KAZUO_OGA_PALETTE.sandstoneCobble,
+      attire: {
+        style: 'plein_air_smock',
+        primaryColor: KAZUO_OGA_PALETTE.strawOchre,
+        secondaryColor: KAZUO_OGA_PALETTE.tourBoatTealTrim,
+        accentColor: KAZUO_OGA_PALETTE.terracottaRoof,
+        trouserColor: '#4b5649',
+        shoeColor: '#573d2b',
+      },
+      heldProp: 'plein_air_sketchbook',
+    },
+  },
+  7: {
     index: 7,
     id: 'valley_sprinter',
-    label: 'Pinwheel Walker',
+    label: 'Pinwheel Sprinter',
     icon: '🎐',
     accentHex: KAZUO_OGA_PALETTE.terracottaRoof,
-    roleHint: 'Red kerchief & spinning wind pinwheel',
+    secondaryHex: KAZUO_OGA_PALETTE.tourBoatCream,
+    trouserHex: KAZUO_OGA_PALETTE.tayIndigo,
+    roleHint: 'Highland student red scarf & spinning wind pinwheel',
+    attireTag: 'Red Scarf Shirt',
+    headgearTag: 'Braided Pigtails',
+    propTag: 'Bamboo Pinwheel',
+    emotePose: 'waving',
+    emoteLabel: 'Cheerful Wave',
+    cadenceScale: 1.15,
+    studioSpec: {
+      stature: 'short',
+      heightM: 1.3,
+      bodyBuild: 'slender',
+      widthScale: 0.91,
+      face: {
+        skinTone: '#eabfa0',
+        irisColor: '#2e221c',
+        blushColor: '#eb9488',
+        expression: 'cheerful',
+        glasses: 'none',
+        facialHair: 'none',
+        eyeShape: 'bright_child',
+        browArch: 'soft_arch',
+        noseProfile: 'button',
+        ageCharacter: 'child',
+        earrings: 'none',
+      },
+      hairStyle: 'braided_pigtails',
+      hairColor: '#261f1c',
+      headgear: 'none',
+      headgearColor: KAZUO_OGA_PALETTE.terracottaRoof,
+      attire: {
+        style: 'school_scarf_uniform',
+        primaryColor: KAZUO_OGA_PALETTE.tourBoatCream,
+        secondaryColor: KAZUO_OGA_PALETTE.terracottaRoof,
+        accentColor: KAZUO_OGA_PALETTE.tayIndigo,
+        trouserColor: KAZUO_OGA_PALETTE.tayIndigo,
+        shoeColor: '#3d2f28',
+      },
+      heldProp: 'school_satchel_pinwheel',
+    },
   },
+  8: {
+    index: 8,
+    id: 'red_dao_explorer',
+    label: 'Red Dao Festival Explorer',
+    icon: '🌺',
+    accentHex: '#c8342d',
+    secondaryHex: '#deb048',
+    trouserHex: '#1f283d',
+    roleHint: 'Scarlet Khăn đỏ turban, 7 silver nẹp bạc & brocade',
+    attireTag: 'Dao Đỏ + Nẹp Bạc',
+    headgearTag: 'Khăn Đỏ Turban',
+    propTag: 'Brocade Basket',
+    emotePose: 'waving',
+    emoteLabel: 'Festival Wave',
+    cadenceScale: 1.02,
+    studioSpec: {
+      stature: 'average',
+      heightM: 1.61,
+      bodyBuild: 'slender',
+      widthScale: 0.98,
+      face: {
+        skinTone: '#e2b38c',
+        irisColor: '#35241b',
+        blushColor: '#e58c82',
+        expression: 'cheerful',
+        glasses: 'none',
+        facialHair: 'none',
+        eyeShape: 'almond_gentle',
+        browArch: 'soft_arch',
+        noseProfile: 'button',
+        ageCharacter: 'adult',
+        earrings: 'dao_tassel_stud',
+      },
+      hairStyle: 'dao_shaved_forehead',
+      hairColor: '#211f25',
+      headgear: 'khan_do_dao_turban',
+      headgearColor: '#c82624',
+      attire: {
+        style: 'dao_do_ceremonial_tunic',
+        primaryColor: '#232c43',
+        secondaryColor: '#99282a',
+        accentColor: '#deb048',
+        trouserColor: '#1f283d',
+        shoeColor: '#9c362e',
+      },
+      heldProp: 'woven_brocade_basket',
+    },
+  },
+  9: {
+    index: 9,
+    id: 'tay_ruou_distiller',
+    label: 'Rượu Men Lá Craftsman',
+    icon: '🍶',
+    accentHex: KAZUO_OGA_PALETTE.agedBamboo,
+    secondaryHex: KAZUO_OGA_PALETTE.tayIndigo,
+    trouserHex: '#23324d',
+    roleHint: 'Indigo Áo chàm & forest-herb bamboo wine ladle',
+    attireTag: 'Indigo Áo Chàm',
+    headgearTag: 'Khăn Chàm',
+    propTag: 'Bamboo Ladle',
+    emotePose: 'distilling_wine',
+    emoteLabel: 'Toast Men Lá',
+    cadenceScale: 1.0,
+    studioSpec: {
+      stature: 'average',
+      heightM: 1.66,
+      bodyBuild: 'stocky',
+      widthScale: 1.06,
+      face: {
+        skinTone: '#d9a982',
+        irisColor: '#36261c',
+        blushColor: '#d98a7c',
+        expression: 'warm_smile',
+        glasses: 'none',
+        facialHair: 'mustache',
+        eyeShape: 'round_warm',
+        browArch: 'soft_arch',
+        noseProfile: 'broad_warm',
+        ageCharacter: 'adult',
+        earrings: 'none',
+      },
+      hairStyle: 'cropped_neat',
+      hairColor: '#2a2729',
+      headgear: 'khan_cham_tay',
+      headgearColor: KAZUO_OGA_PALETTE.tayIndigo,
+      attire: {
+        style: 'tay_cham_indigo_tunic',
+        primaryColor: '#2d4163',
+        secondaryColor: '#1d2536',
+        accentColor: KAZUO_OGA_PALETTE.agedBamboo,
+        trouserColor: '#23324d',
+        shoeColor: '#4a382b',
+      },
+      heldProp: 'bamboo_wine_ladle',
+    },
+  },
+  10: {
+    index: 10,
+    id: 'shan_tea_trekker',
+    label: 'Shan Tuyết Tea Trekker',
+    icon: '🍵',
+    accentHex: KAZUO_OGA_PALETTE.sunlitSage,
+    secondaryHex: '#d8c189',
+    trouserHex: '#263854',
+    roleHint: 'Conical Nón lá, highland tunic & woven Gùi back-basket',
+    attireTag: 'Shan Tea Tunic',
+    headgearTag: 'Nón Lá',
+    propTag: 'Woven Gùi Basket',
+    emotePose: 'waving',
+    emoteLabel: 'Highland Wave',
+    cadenceScale: 1.03,
+    studioSpec: {
+      stature: 'average',
+      heightM: 1.59,
+      bodyBuild: 'athletic',
+      widthScale: 0.97,
+      face: {
+        skinTone: '#dfb089',
+        irisColor: '#38281d',
+        blushColor: '#dc8f80',
+        expression: 'warm_smile',
+        glasses: 'none',
+        facialHair: 'none',
+        eyeShape: 'round_warm',
+        browArch: 'soft_arch',
+        noseProfile: 'straight_bridge',
+        ageCharacter: 'adult',
+        earrings: 'silver_hoop',
+      },
+      hairStyle: 'tay_chignon_bun',
+      hairColor: '#302926',
+      headgear: 'non_la_conical',
+      headgearColor: '#d8c189',
+      attire: {
+        style: 'shan_tea_harvester_tunic',
+        primaryColor: '#31496b',
+        secondaryColor: '#4c3828',
+        accentColor: '#88a86c',
+        trouserColor: '#263854',
+        shoeColor: '#574131',
+      },
+      heldProp: 'shan_tea_gui_basket',
+    },
+  },
+  11: {
+    index: 11,
+    id: 'dao_ritual_master',
+    label: 'Dao Lễ Cấp Sắc Master',
+    icon: '🥁',
+    accentHex: '#dfc06b',
+    secondaryHex: '#9e2a28',
+    trouserHex: '#1f283b',
+    roleHint: '5-peak ceremonial crown, tapestry robe & bronze bell',
+    attireTag: 'Thầy Tào Robe',
+    headgearTag: '5-Peak Crown',
+    propTag: 'Chuông & Drumstick',
+    emotePose: 'drumming_ritual',
+    emoteLabel: 'Ring Chuông Dao',
+    cadenceScale: 0.96,
+    studioSpec: {
+      stature: 'tall',
+      heightM: 1.7,
+      bodyBuild: 'athletic',
+      widthScale: 1.03,
+      face: {
+        skinTone: '#dba980',
+        irisColor: '#332319',
+        blushColor: '#d68576',
+        expression: 'focused',
+        glasses: 'none',
+        facialHair: 'wispy_beard',
+        eyeShape: 'wise_narrow',
+        browArch: 'determined',
+        noseProfile: 'straight_bridge',
+        ageCharacter: 'elder',
+        earrings: 'none',
+      },
+      hairStyle: 'elder_silver_bun',
+      hairColor: '#3c3a40',
+      headgear: 'dao_ritual_crown',
+      headgearColor: '#d8b45c',
+      attire: {
+        style: 'dao_shaman_ritual_robe',
+        primaryColor: '#222838',
+        secondaryColor: '#9e2a28',
+        accentColor: '#dfc06b',
+        trouserColor: '#1f283b',
+        shoeColor: '#8c352d',
+      },
+      heldProp: 'dao_drum_beater_bell',
+    },
+  },
+  12: {
+    index: 12,
+    id: 'tay_hat_then_traveler',
+    label: 'Tày Hát Then Musician',
+    icon: '🪕',
+    accentHex: '#35507a',
+    secondaryHex: KAZUO_OGA_PALETTE.terracottaRoof,
+    trouserHex: '#22314c',
+    roleHint: 'Indigo 5-panel Áo chàm, silver Kiềng cổ & Đàn tính lute',
+    attireTag: '5-Panel Áo Chàm',
+    headgearTag: 'Khăn Chàm',
+    propTag: 'Đàn Tính Lute',
+    emotePose: 'playing_dan_tinh',
+    emoteLabel: 'Play Đàn Tính',
+    cadenceScale: 1.02,
+    studioSpec: {
+      stature: 'average',
+      heightM: 1.62,
+      bodyBuild: 'slender',
+      widthScale: 0.96,
+      face: {
+        skinTone: '#e8be9a',
+        irisColor: '#33241d',
+        blushColor: '#e49285',
+        expression: 'serene',
+        glasses: 'none',
+        facialHair: 'none',
+        eyeShape: 'almond_gentle',
+        browArch: 'soft_arch',
+        noseProfile: 'button',
+        ageCharacter: 'adult',
+        earrings: 'silver_hoop',
+      },
+      hairStyle: 'long_indigo_braid',
+      hairColor: '#242024',
+      headgear: 'khan_cham_tay',
+      headgearColor: KAZUO_OGA_PALETTE.tayIndigo,
+      attire: {
+        style: 'tay_cham_indigo_tunic',
+        primaryColor: KAZUO_OGA_PALETTE.tayIndigo,
+        secondaryColor: KAZUO_OGA_PALETTE.terracottaRoof,
+        accentColor: KAZUO_OGA_PALETTE.creamMarking,
+        trouserColor: '#22314c',
+        shoeColor: '#422f24',
+      },
+      heldProp: 'dan_tinh_lute',
+    },
+  },
+  13: {
+    index: 13,
+    id: 'highland_flute_wanderer',
+    label: 'Highland Flute Traveler',
+    icon: '🪈',
+    accentHex: KAZUO_OGA_PALETTE.waterShallowJade,
+    secondaryHex: KAZUO_OGA_PALETTE.agedBamboo,
+    trouserHex: '#263652',
+    roleHint: 'Conical Nón lá, indigo tunic & transverse bamboo sáo trúc',
+    attireTag: 'Indigo Traveler',
+    headgearTag: 'Nón Lá',
+    propTag: 'Sáo Trúc Flute',
+    emotePose: 'playing_flute',
+    emoteLabel: 'Play Sáo Trúc',
+    cadenceScale: 1.05,
+    studioSpec: {
+      stature: 'average',
+      heightM: 1.56,
+      bodyBuild: 'slender',
+      widthScale: 0.94,
+      face: {
+        skinTone: '#e6bc98',
+        irisColor: '#31231c',
+        blushColor: '#e28f82',
+        expression: 'warm_smile',
+        glasses: 'none',
+        facialHair: 'none',
+        eyeShape: 'round_warm',
+        browArch: 'soft_arch',
+        noseProfile: 'button',
+        ageCharacter: 'youth',
+        earrings: 'none',
+      },
+      hairStyle: 'windswept_fringe',
+      hairColor: '#28211e',
+      headgear: 'non_la_conical',
+      headgearColor: KAZUO_OGA_PALETTE.agedBamboo,
+      attire: {
+        style: 'tay_cham_indigo_tunic',
+        primaryColor: '#2f466b',
+        secondaryColor: KAZUO_OGA_PALETTE.waterShallowJade,
+        accentColor: KAZUO_OGA_PALETTE.terracottaRoof,
+        trouserColor: '#263652',
+        shoeColor: '#483428',
+      },
+      heldProp: 'bamboo_flute_sao',
+    },
+  },
+}
+
+const ARCHETYPE_COUNT = 14
+
+/**
+ * Curated player presets showcased in `DropCharacterOverlay.tsx` Step 1, ordered with signature
+ * Na Hang cultural travelers & explorers right up front.
+ */
+export const DEFAULT_PLAYER_PRESETS: readonly PlayerStylePreset[] = [
+  ARCHETYPE_BY_STYLE_INDEX[6], // Plein-Air Sketch Artist / Valley Explorer
+  ARCHETYPE_BY_STYLE_INDEX[12], // Tày Indigo Traveler / Hát Then Musician
+  ARCHETYPE_BY_STYLE_INDEX[8], // Red Dao Festival Explorer (Khăn đỏ & silver nẹp bạc)
+  ARCHETYPE_BY_STYLE_INDEX[10], // Shan Tuyết Highland Tea Trekker (Nón lá & Gùi basket)
+  ARCHETYPE_BY_STYLE_INDEX[0], // EVN Hydro Engineer
+  ARCHETYPE_BY_STYLE_INDEX[5], // Sông Gâm River Skipper
+  ARCHETYPE_BY_STYLE_INDEX[3], // La Cà Quán Barista
+  ARCHETYPE_BY_STYLE_INDEX[13], // Highland Flute Traveler
+  ARCHETYPE_BY_STYLE_INDEX[1], // Tày Brocade Artisan
+  ARCHETYPE_BY_STYLE_INDEX[4], // Sông Gâm Angler
+  ARCHETYPE_BY_STYLE_INDEX[2], // 220kV Grid Engineer
+  ARCHETYPE_BY_STYLE_INDEX[7], // Pinwheel Sprinter
 ]
+
+/** Backward-compatible alias consumed by existing overlay imports */
+export const PLAYER_STYLE_PRESETS: readonly PlayerStylePreset[] = DEFAULT_PLAYER_PRESETS
 
 export interface PlayerCharacterSpec {
   /** Backend character PK if backed by `/api/v1/characters/`, else null */
@@ -130,6 +797,412 @@ export interface PlayerCharacterSpec {
   styleIndex: number
   traits?: string
   currently?: string
+  /** Optional rich `/api/v1/characters/` biographical metadata for intelligent 7D+ Studio mapping */
+  age?: number | null
+  backstory?: string
+  lifestyle?: string
+  livingArea?: string
+  dailyPlan?: string
+  /** True when player explicitly picked a Studio outfit card in the overlay */
+  styleManuallyChosen?: boolean
+  /** Optional explicit 7D+ `GhibliCharacterSpec` override */
+  studioSpecOverride?: GhibliCharacterSpec
+}
+
+export interface ResolvedPlayerStudioProfile {
+  preset: PlayerStylePreset
+  studioSpec: GhibliCharacterSpec
+  emotePose: CharacterActivityPose
+  emoteLabel: string
+  seed: number
+  cadenceScale: number
+}
+
+function hashPlayerSeed(input: string): number {
+  let h = 2166136261
+  for (let i = 0; i < input.length; i++) {
+    h ^= input.charCodeAt(i)
+    h = Math.imul(h, 16777619)
+  }
+  return (h >>> 0) % 9973 + 11
+}
+
+const WARM_SKIN_PALETTE = [
+  '#ecc4a0',
+  '#e6bc98',
+  '#e2b38c',
+  '#ddb18a',
+  '#d9a77f',
+  '#d5a077',
+] as const
+
+const WARM_BLUSH_PALETTE = [
+  '#e8968a',
+  '#e49285',
+  '#e08d7f',
+  '#d98a76',
+  '#d48673',
+  '#cf826f',
+] as const
+
+/**
+ * Intelligently maps occupation, biography, traits & activity text (English + Vietnamese)
+ * onto the best-fitting Na Hang 7D+ Studio archetype index (`0..13`).
+ */
+export function inferPlayerStyleIndexFromText(text: string, fallback = 6): number {
+  const hay = text.toLowerCase()
+  if (
+    hay.includes('hát then') ||
+    hay.includes('hat then') ||
+    hay.includes('đàn tính') ||
+    hay.includes('dan tinh') ||
+    hay.includes('lute') ||
+    hay.includes('singer') ||
+    hay.includes('music') ||
+    hay.includes('poet')
+  ) {
+    return 12
+  }
+  if (
+    hay.includes('flute') ||
+    hay.includes('sáo') ||
+    hay.includes('piping') ||
+    hay.includes('buffalo')
+  ) {
+    return 13
+  }
+  if (
+    hay.includes('dao đỏ') ||
+    hay.includes('red dao') ||
+    hay.includes('khăn đỏ') ||
+    hay.includes('khan do') ||
+    hay.includes('nẹp bạc') ||
+    hay.includes('triệu') ||
+    hay.includes('festival')
+  ) {
+    return 8
+  }
+  if (
+    hay.includes('thầy tào') ||
+    hay.includes('shaman') ||
+    hay.includes('cấp sắc') ||
+    hay.includes('ritual') ||
+    hay.includes('drum') ||
+    hay.includes('chuông')
+  ) {
+    return 11
+  }
+  if (
+    hay.includes('shan tuyết') ||
+    hay.includes('shan tuyet') ||
+    hay.includes('tea') ||
+    hay.includes('chè') ||
+    hay.includes('gùi') ||
+    hay.includes('trekker') ||
+    hay.includes('hiker') ||
+    hay.includes('botan') ||
+    hay.includes('herbal') ||
+    hay.includes('forest')
+  ) {
+    return 10
+  }
+  if (
+    hay.includes('rượu') ||
+    hay.includes('men lá') ||
+    hay.includes('distill') ||
+    hay.includes('brew') ||
+    hay.includes('wine')
+  ) {
+    return 9
+  }
+  if (
+    hay.includes('dam') ||
+    hay.includes('thủy điện') ||
+    hay.includes('evn') ||
+    hay.includes('inspect') ||
+    hay.includes('spillway') ||
+    hay.includes('hydro') ||
+    hay.includes('civil')
+  ) {
+    return 0
+  }
+  if (
+    hay.includes('weav') ||
+    hay.includes('dệt') ||
+    hay.includes('thổ cẩm') ||
+    hay.includes('brocade') ||
+    hay.includes('chàm') ||
+    hay.includes('indigo') ||
+    hay.includes('artisan')
+  ) {
+    return 1
+  }
+  if (
+    hay.includes('220') ||
+    hay.includes('grid') ||
+    hay.includes('power') ||
+    hay.includes('turbine') ||
+    hay.includes('electric') ||
+    hay.includes('tech')
+  ) {
+    return 2
+  }
+  if (
+    hay.includes('cafe') ||
+    hay.includes('cà phê') ||
+    hay.includes('coffee') ||
+    hay.includes('barista') ||
+    hay.includes('phin') ||
+    hay.includes('baker') ||
+    hay.includes('cook') ||
+    hay.includes('chef')
+  ) {
+    return 3
+  }
+  if (
+    hay.includes('fish') ||
+    hay.includes('angler') ||
+    hay.includes('câu cá') ||
+    hay.includes('chài') ||
+    hay.includes('bè cá')
+  ) {
+    return 4
+  }
+  if (
+    hay.includes('boat') ||
+    hay.includes('thuyền') ||
+    hay.includes('skipper') ||
+    hay.includes('captain') ||
+    hay.includes('sail') ||
+    hay.includes('pier') ||
+    hay.includes('cruise')
+  ) {
+    return 5
+  }
+  if (
+    hay.includes('pinwheel') ||
+    hay.includes('school') ||
+    hay.includes('học sinh') ||
+    hay.includes('student') ||
+    hay.includes('runner') ||
+    hay.includes('child')
+  ) {
+    return 7
+  }
+  if (
+    hay.includes('paint') ||
+    hay.includes('sketch') ||
+    hay.includes('artist') ||
+    hay.includes('họa sĩ') ||
+    hay.includes('photo') ||
+    hay.includes('writer') ||
+    hay.includes('architect') ||
+    hay.includes('explor')
+  ) {
+    return 6
+  }
+  return fallback
+}
+
+/**
+ * Synthesizes a complete 7D+ `GhibliCharacterSpec` and signature `KeyF` emote from a
+ * `PlayerCharacterSpec` (supporting both curated presets AND custom `/api/v1/characters/` records).
+ */
+export function resolvePlayerStudioProfile(spec: PlayerCharacterSpec): ResolvedPlayerStudioProfile {
+  const bioCorpus = [
+    spec.name,
+    spec.traits ?? '',
+    spec.backstory ?? '',
+    spec.currently ?? '',
+    spec.lifestyle ?? '',
+    spec.livingArea ?? '',
+    spec.dailyPlan ?? '',
+  ]
+    .join(' ')
+    .trim()
+  const hay = bioCorpus.toLowerCase()
+
+  const seedKey = `${spec.characterId ?? ''}:${spec.agentId ?? ''}:${spec.name}:${spec.styleIndex}`
+  const seed = hashPlayerSeed(seedKey)
+
+  const resolvedIndex =
+    spec.styleManuallyChosen || (!spec.characterId && !spec.traits && !spec.backstory)
+      ? ((spec.styleIndex % ARCHETYPE_COUNT) + ARCHETYPE_COUNT) % ARCHETYPE_COUNT
+      : inferPlayerStyleIndexFromText(
+          bioCorpus,
+          ((spec.styleIndex % ARCHETYPE_COUNT) + ARCHETYPE_COUNT) % ARCHETYPE_COUNT,
+        )
+
+  const preset = ARCHETYPE_BY_STYLE_INDEX[resolvedIndex] ?? ARCHETYPE_BY_STYLE_INDEX[6]
+  if (spec.studioSpecOverride) {
+    return {
+      preset,
+      studioSpec: spec.studioSpecOverride,
+      emotePose: preset.emotePose,
+      emoteLabel: preset.emoteLabel,
+      seed,
+      cadenceScale: preset.cadenceScale,
+    }
+  }
+
+  const base = preset.studioSpec
+  const hasRichCustomBio = Boolean(
+    spec.characterId ||
+      (spec.traits && spec.traits.trim().length > 0) ||
+      (spec.backstory && spec.backstory.trim().length > 0) ||
+      typeof spec.age === 'number',
+  )
+
+  if (!hasRichCustomBio) {
+    return {
+      preset,
+      studioSpec: {
+        ...base,
+        face: { ...base.face },
+        attire: { ...base.attire },
+      },
+      emotePose: preset.emotePose,
+      emoteLabel: preset.emoteLabel,
+      seed,
+      cadenceScale: preset.cadenceScale,
+    }
+  }
+
+  // Adapt age, stature, build, glasses, facial hair & expression from custom character profile!
+  let ageCharacter: GhibliAgeCharacter = base.face.ageCharacter ?? 'adult'
+  let stature: GhibliStature = base.stature
+  let heightM = base.heightM
+  let cadenceScale = preset.cadenceScale
+
+  if (typeof spec.age === 'number' && Number.isFinite(spec.age)) {
+    if (spec.age <= 12) {
+      ageCharacter = 'child'
+      stature = 'short'
+      heightM = 1.26 + seededUnit(seed, 3.1) * 0.08
+      cadenceScale = 1.14
+    } else if (spec.age <= 17) {
+      ageCharacter = 'youth'
+      stature = 'short'
+      heightM = 1.48 + seededUnit(seed, 3.7) * 0.08
+      cadenceScale = 1.07
+    } else if (spec.age >= 62) {
+      ageCharacter = 'elder'
+      heightM = Math.min(heightM, 1.62)
+      cadenceScale = 0.96
+    } else {
+      ageCharacter = 'adult'
+      heightM = THREE.MathUtils.clamp(
+        base.heightM + (seededUnit(seed, 5.3) - 0.5) * 0.06,
+        1.54,
+        1.78,
+      )
+    }
+  } else if (hay.includes('elder') || hay.includes('grandma') || hay.includes('grandpa') || hay.startsWith('ông ') || hay.startsWith('bà ')) {
+    ageCharacter = 'elder'
+    cadenceScale = 0.96
+  } else if (hay.includes('child') || hay.startsWith('bé ')) {
+    ageCharacter = 'child'
+    stature = 'short'
+    heightM = 1.3
+    cadenceScale = 1.14
+  }
+
+  let bodyBuild: GhibliBodyBuild = base.bodyBuild
+  let widthScale = base.widthScale
+  if (hay.includes('athletic') || hay.includes('sporty') || hay.includes('strong') || hay.includes('fit')) {
+    bodyBuild = 'athletic'
+    widthScale = 1.04
+  } else if (hay.includes('stocky') || hay.includes('sturdy') || hay.includes('broad')) {
+    bodyBuild = 'stocky'
+    widthScale = 1.09
+  } else if (hay.includes('plump') || hay.includes('jolly') || hay.includes('round')) {
+    bodyBuild = 'plump'
+    widthScale = 1.13
+  } else if (hay.includes('slender') || hay.includes('slim') || hay.includes('graceful')) {
+    bodyBuild = 'slender'
+    widthScale = 0.94
+  }
+
+  let expression: GhibliFacialExpression = base.face.expression
+  let browArch: GhibliBrowArch = base.face.browArch ?? 'soft_arch'
+  let eyeShape: GhibliEyeShape =
+    ageCharacter === 'child'
+      ? 'bright_child'
+      : ageCharacter === 'elder'
+        ? 'wise_narrow'
+        : base.face.eyeShape ?? 'round_warm'
+
+  if (hay.includes('cheerful') || hay.includes('energetic') || hay.includes('optimistic') || hay.includes('happy') || hay.includes('vui')) {
+    expression = 'cheerful'
+    browArch = 'soft_arch'
+  } else if (hay.includes('focused') || hay.includes('analytical') || hay.includes('serious') || hay.includes('diligent')) {
+    expression = 'focused'
+    browArch = 'determined'
+  } else if (hay.includes('serene') || hay.includes('calm') || hay.includes('gentle') || hay.includes('quiet') || hay.includes('poetic')) {
+    expression = 'serene'
+    eyeShape = ageCharacter === 'child' ? 'bright_child' : 'almond_gentle'
+  } else if (hay.includes('kind') || hay.includes('warm') || hay.includes('friendly')) {
+    expression = 'warm_smile'
+    browArch = ageCharacter === 'elder' ? 'kind_droop' : 'soft_arch'
+  }
+
+  let glasses: GhibliGlassesStyle = base.face.glasses ?? 'none'
+  if (
+    hay.includes('glasses') ||
+    hay.includes('spectacles') ||
+    hay.includes('scholar') ||
+    hay.includes('bookworm') ||
+    hay.includes('professor') ||
+    hay.includes('researcher') ||
+    hay.includes('kính')
+  ) {
+    glasses = base.headgear === 'evn_hard_hat' ? 'safety_clear' : 'round_wire'
+  }
+
+  let facialHair: GhibliFacialHairStyle = base.face.facialHair ?? 'none'
+  if (hay.includes('beard') || hay.includes('râu')) {
+    facialHair = 'wispy_beard'
+  } else if (hay.includes('mustache')) {
+    facialHair = 'mustache'
+  } else if (ageCharacter === 'child' || ageCharacter === 'youth') {
+    facialHair = 'none'
+  }
+
+  const toneIdx = Math.floor(seededUnit(seed, 19.7) * WARM_SKIN_PALETTE.length) % WARM_SKIN_PALETTE.length
+  const noseProfile: GhibliNoseProfile =
+    ageCharacter === 'child' ? 'button' : base.face.noseProfile ?? 'straight_bridge'
+  const earrings: GhibliEarringStyle = base.face.earrings ?? 'none'
+  const hairColor = ageCharacter === 'elder' ? '#524f54' : base.hairColor
+
+  return {
+    preset,
+    studioSpec: {
+      ...base,
+      stature,
+      heightM,
+      bodyBuild,
+      widthScale,
+      hairColor,
+      face: {
+        ...base.face,
+        skinTone: WARM_SKIN_PALETTE[toneIdx],
+        blushColor: WARM_BLUSH_PALETTE[toneIdx],
+        expression,
+        glasses,
+        facialHair,
+        eyeShape,
+        browArch,
+        noseProfile,
+        ageCharacter,
+        earrings,
+      },
+      attire: { ...base.attire },
+    },
+    emotePose: preset.emotePose,
+    emoteLabel: preset.emoteLabel,
+    seed,
+    cadenceScale,
+  }
 }
 
 export interface WalkablePointResult {
@@ -662,7 +1735,7 @@ export function planWalkWaypoints(
     }
   }
 
-  // Fallback if start or goal is deep in a meadow >165m from a road node: connect to closest 3 nodes
+  // Fallback if start or goal is deep in a meadow >165m from a road node: connect to closest node
   if (startLinks.length === 0) {
     let bestI = 0
     let bestD = Infinity
@@ -768,9 +1841,13 @@ export function planWalkWaypoints(
 }
 
 // ============================================================================
-// 3D Player Avatar, Ground Beacon & Real-Time Controller
+// 3D Studio Player Avatar, Ground Beacon & Real-Time Biomechanical Controller
 // ============================================================================
-function createPlayerBadgeTexture(name: string, pronunciatio: string): THREE.CanvasTexture | null {
+function createPlayerBadgeTexture(
+  name: string,
+  pronunciatio: string,
+  roleLabel: string,
+): THREE.CanvasTexture | null {
   if (typeof document === 'undefined') return null
   const canvas = document.createElement('canvas')
   canvas.width = 480
@@ -792,31 +1869,19 @@ function createPlayerBadgeTexture(name: string, pronunciatio: string): THREE.Can
   const shortName = name.length > 22 ? `${name.slice(0, 20)}…` : name
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
-  ctx.font = '700 27px system-ui, sans-serif'
+  ctx.font = '700 26px system-ui, sans-serif'
   ctx.fillStyle = '#fffaf0'
-  ctx.fillText(`${pronunciatio} ${shortName}`, w * 0.5, h * 0.38)
+  ctx.fillText(`${pronunciatio} ${shortName}`, w * 0.5, h * 0.37)
 
-  ctx.font = '600 18px system-ui, sans-serif'
-  ctx.fillStyle = '#7fe3cf'
-  ctx.fillText('YOU • CONTROLLABLE', w * 0.5, h * 0.73)
+  const subtitle = roleLabel ? `YOU • ${roleLabel.toUpperCase()}` : 'YOU • CONTROLLABLE'
+  ctx.font = '600 16px system-ui, sans-serif'
+  ctx.fillStyle = '#8ce6d4'
+  ctx.fillText(subtitle.length > 34 ? `${subtitle.slice(0, 32)}…` : subtitle, w * 0.5, h * 0.73)
 
   const tex = new THREE.CanvasTexture(canvas)
   tex.colorSpace = THREE.SRGBColorSpace
   tex.needsUpdate = true
   return tex
-}
-
-function buildPersonaDefForPlayer(spec: PlayerCharacterSpec): NaHangPersonaDef {
-  const safeIdx = ((spec.styleIndex % NA_HANG_PERSONAS.length) + NA_HANG_PERSONAS.length) % NA_HANG_PERSONAS.length
-  const template = NA_HANG_PERSONAS[safeIdx]
-  return {
-    ...template,
-    id: spec.agentId || `player_${spec.characterId ?? 'local'}`,
-    name: spec.name.trim() || 'Explorer',
-    shortName: spec.name.trim() || 'Explorer',
-    pronunciatio: spec.pronunciatio || '🧭',
-    currently: spec.currently || 'Exploring Na Hang Valley',
-  }
 }
 
 export interface PlayerTelemetrySnapshot {
@@ -829,6 +1894,8 @@ export interface PlayerTelemetrySnapshot {
   isMoving: boolean
   isRunning: boolean
   hasDestination: boolean
+  activeEmote?: CharacterActivityPose | null
+  archetypeLabel?: string
 }
 
 export interface NaHangPlayerControllerHandle {
@@ -851,8 +1918,10 @@ export interface NaHangPlayerControllerHandle {
   /** Sets a click-to-walk target on the map (`run = true` for brisk jog) */
   setWalkDestination(x: number, z: number, run?: boolean): WalkablePointResult | null
   clearWalkDestination(): void
+  /** Triggers an expressive `'waving'` greeting or the character's role-matched prop gesture */
+  triggerEmote(poseOverride?: CharacterActivityPose): void
   removePlayer(): void
-  /** Zero-GC per-frame update. When `acceptKeyboardInput` is true, WASD/Arrows/Shift/Space move the player. */
+  /** Zero-GC per-frame update. When `acceptKeyboardInput` is true, WASD/Arrows/Shift/Space/F control the player. */
   update(
     dtSec: number,
     elapsedSec: number,
@@ -874,8 +1943,12 @@ function expDamp(current: number, target: number, stiffness: number, dt: number)
   return current + (target - current) * (1.0 - Math.exp(-stiffness * dt))
 }
 
+function shortestAngleDiff(fromRad: number, toRad: number): number {
+  return Math.atan2(Math.sin(toRad - fromRad), Math.cos(toRad - fromRad))
+}
+
 function expDampAngle(currentRad: number, targetRad: number, stiffness: number, dt: number): number {
-  const diff = Math.atan2(Math.sin(targetRad - currentRad), Math.cos(targetRad - currentRad))
+  const diff = shortestAngleDiff(currentRad, targetRad)
   return currentRad + diff * (1.0 - Math.exp(-stiffness * dt))
 }
 
@@ -885,9 +1958,11 @@ export function createNaHangPlayerController(options: {
   onMaterialCreated?: (root: THREE.Object3D) => void
 }): NaHangPlayerControllerHandle {
   const { world, sharedUniforms, onMaterialCreated } = options
-  const reg = createPersonaResourceRegistry(sharedUniforms)
   const navGraph = buildWalkableNavGraph(world)
   const dropPlaces = buildNaHangDropPlaces(world)
+
+  const sharedGeos: THREE.BufferGeometry[] = []
+  const sharedMats: THREE.Material[] = []
 
   const group = new THREE.Group()
   group.name = 'na_hang_player_controller'
@@ -898,7 +1973,7 @@ export function createNaHangPlayerController(options: {
   previewGroup.visible = false
   const prevOuterGeo = new THREE.RingGeometry(1.15, 1.48, 32)
   prevOuterGeo.rotateX(-Math.PI * 0.5)
-  reg.geometries.add(prevOuterGeo)
+  sharedGeos.push(prevOuterGeo)
   const prevOuterMat = new THREE.MeshBasicMaterial({
     color: KAZUO_OGA_PALETTE.lanternAmber,
     transparent: true,
@@ -906,14 +1981,14 @@ export function createNaHangPlayerController(options: {
     side: THREE.DoubleSide,
     depthWrite: false,
   })
-  reg.basicMaterials.add(prevOuterMat)
+  sharedMats.push(prevOuterMat)
   const prevOuterRing = new THREE.Mesh(prevOuterGeo, prevOuterMat)
   prevOuterRing.position.y = 0.08
   previewGroup.add(prevOuterRing)
 
   const prevBeamGeo = new THREE.CylinderGeometry(0.42, 0.92, 9.5, 20, 1, true)
   prevBeamGeo.translate(0, 4.75, 0)
-  reg.geometries.add(prevBeamGeo)
+  sharedGeos.push(prevBeamGeo)
   const prevBeamMat = new THREE.MeshBasicMaterial({
     color: KAZUO_OGA_PALETTE.waterShallowJade,
     transparent: true,
@@ -921,17 +1996,17 @@ export function createNaHangPlayerController(options: {
     side: THREE.DoubleSide,
     depthWrite: false,
   })
-  reg.basicMaterials.add(prevBeamMat)
+  sharedMats.push(prevBeamMat)
   const prevBeam = new THREE.Mesh(prevBeamGeo, prevBeamMat)
   previewGroup.add(prevBeam)
 
   const prevPinGeo = new THREE.ConeGeometry(0.55, 1.25, 6)
   prevPinGeo.rotateX(Math.PI)
-  reg.geometries.add(prevPinGeo)
+  sharedGeos.push(prevPinGeo)
   const prevPinMat = new THREE.MeshBasicMaterial({
     color: KAZUO_OGA_PALETTE.lanternAmber,
   })
-  reg.basicMaterials.add(prevPinMat)
+  sharedMats.push(prevPinMat)
   const prevPin = new THREE.Mesh(prevPinGeo, prevPinMat)
   prevPin.position.y = 3.2
   previewGroup.add(prevPin)
@@ -943,7 +2018,7 @@ export function createNaHangPlayerController(options: {
   waypointGroup.visible = false
   const wpRingGeo = new THREE.RingGeometry(0.52, 0.74, 28)
   wpRingGeo.rotateX(-Math.PI * 0.5)
-  reg.geometries.add(wpRingGeo)
+  sharedGeos.push(wpRingGeo)
   const wpRingMat = new THREE.MeshBasicMaterial({
     color: KAZUO_OGA_PALETTE.waterShallowJade,
     transparent: true,
@@ -951,17 +2026,17 @@ export function createNaHangPlayerController(options: {
     side: THREE.DoubleSide,
     depthWrite: false,
   })
-  reg.basicMaterials.add(wpRingMat)
+  sharedMats.push(wpRingMat)
   const wpRing = new THREE.Mesh(wpRingGeo, wpRingMat)
   wpRing.position.y = 0.06
   waypointGroup.add(wpRing)
 
   const wpDiamondGeo = new THREE.OctahedronGeometry(0.28, 0)
-  reg.geometries.add(wpDiamondGeo)
+  sharedGeos.push(wpDiamondGeo)
   const wpDiamondMat = new THREE.MeshBasicMaterial({
     color: KAZUO_OGA_PALETTE.lanternAmber,
   })
-  reg.basicMaterials.add(wpDiamondMat)
+  sharedMats.push(wpDiamondMat)
   const wpDiamond = new THREE.Mesh(wpDiamondGeo, wpDiamondMat)
   wpDiamond.position.y = 1.15
   waypointGroup.add(wpDiamond)
@@ -970,28 +2045,50 @@ export function createNaHangPlayerController(options: {
   // 3. Player Ground Aura Halo Geometry & Material (reused across character switches)
   const auraOuterGeo = new THREE.RingGeometry(0.54, 0.72, 28)
   auraOuterGeo.rotateX(-Math.PI * 0.5)
-  reg.geometries.add(auraOuterGeo)
+  sharedGeos.push(auraOuterGeo)
   const auraOuterMat = new THREE.MeshBasicMaterial({
     color: KAZUO_OGA_PALETTE.lanternAmber,
     transparent: true,
     opacity: 0.9,
     depthWrite: false,
   })
-  reg.basicMaterials.add(auraOuterMat)
+  sharedMats.push(auraOuterMat)
 
   const auraInnerGeo = new THREE.RingGeometry(0.36, 0.46, 24)
   auraInnerGeo.rotateX(-Math.PI * 0.5)
-  reg.geometries.add(auraInnerGeo)
+  sharedGeos.push(auraInnerGeo)
   const auraInnerMat = new THREE.MeshBasicMaterial({
     color: KAZUO_OGA_PALETTE.waterShallowJade,
     transparent: true,
     opacity: 0.75,
     depthWrite: false,
   })
-  reg.basicMaterials.add(auraInnerMat)
+  sharedMats.push(auraInnerMat)
+
+  // Pre-allocated zero-GC motion solver parameter block
+  const motionParams: StudioMotionParams = {
+    stridePhaseRad: 0,
+    gaitBlend: 0,
+    elapsedSec: 0,
+    dt: 0.016,
+    gust: 0,
+    pauseGesturePhase: 0,
+    gazeYawRad: 0,
+    gazePitchRad: 0,
+    speedMps: 0,
+    runBlend: 0,
+    turnRateRadPerSec: 0,
+    groundSlopeRad: 0,
+    footGroundOffsetYL: 0,
+    footGroundOffsetYR: 0,
+    activityPose: 'locomotion',
+    activityPhase: 0,
+    talkIntensity: 0,
+  }
 
   let activeSpec: PlayerCharacterSpec | null = null
-  let builtRig: BuiltPersonaRig | null = null
+  let activeProfile: ResolvedPlayerStudioProfile | null = null
+  let builtRig: StudioCharacterRig | null = null
   let badgeSprite: THREE.Sprite | null = null
   let badgeMat: THREE.SpriteMaterial | null = null
   let badgeTex: THREE.CanvasTexture | null = null
@@ -1002,6 +2099,10 @@ export function createNaHangPlayerController(options: {
   let posZ = 0
   let headingYaw = 0
   let targetYaw = 0
+  let smoothedTurnRate = 0
+  let currentSpeedMps = 0
+  let moveDirX = 0
+  let moveDirZ = 1
   let gaitBlend = 0
   let runBlend = 0
   let stridePhase = 0
@@ -1009,10 +2110,18 @@ export function createNaHangPlayerController(options: {
 
   // Parachute/hop entrance & Spacebar jump physics
   let dropEntranceRemSec = 0
-  const dropEntranceDurSec = 0.46
+  const dropEntranceDurSec = 0.34
   let jumpOffsetY = 0
   let jumpVelY = 0
   let spaceWasDown = false
+
+  // Expressive `KeyF` emote state (`'waving'` or role-matched prop gesture)
+  let fWasDown = false
+  let activeEmotePose: CharacterActivityPose = 'waving'
+  let emoteRemSec = 0
+  let emoteAgeSec = 0
+  let emoteStartedWhileMoving = false
+  let emoteToggleCounter = 0
 
   // Click-to-walk queue
   let waypoints: Vec2XZ[] = []
@@ -1021,11 +2130,15 @@ export function createNaHangPlayerController(options: {
   let isCurrentlyMoving = false
   let isCurrentlyRunning = false
 
-  function rebuildPlayerRig(spec: PlayerCharacterSpec): void {
-    if (builtRig) {
-      if (builtRig.root.parent) builtRig.root.parent.remove(builtRig.root)
-      builtRig = null
+  function teardownActiveRig(): void {
+    if (auraGroup && auraGroup.parent) {
+      auraGroup.parent.remove(auraGroup)
     }
+    auraGroup = null
+    if (badgeSprite && badgeSprite.parent) {
+      badgeSprite.parent.remove(badgeSprite)
+    }
+    badgeSprite = null
     if (badgeTex) {
       badgeTex.dispose()
       badgeTex = null
@@ -1034,9 +2147,25 @@ export function createNaHangPlayerController(options: {
       badgeMat.dispose()
       badgeMat = null
     }
+    if (builtRig) {
+      if (builtRig.root.parent) builtRig.root.parent.remove(builtRig.root)
+      builtRig.dispose()
+      builtRig = null
+    }
+  }
 
-    const personaDef = buildPersonaDefForPlayer(spec)
-    const built = buildPersonaRig3D(personaDef, reg)
+  function rebuildPlayerRig(spec: PlayerCharacterSpec): void {
+    teardownActiveRig()
+
+    const profile = resolvePlayerStudioProfile(spec)
+    activeProfile = profile
+
+    const built = assembleCharacterInStudio(profile.studioSpec, {
+      id: spec.agentId || `player_${spec.characterId ?? 'local'}`,
+      seed: profile.seed,
+      dioramaScale: DEFAULT_GHIBLI_DIORAMA_SCALE,
+      sharedUniforms,
+    })
     onMaterialCreated?.(built.root)
 
     auraGroup = new THREE.Group()
@@ -1045,7 +2174,7 @@ export function createNaHangPlayerController(options: {
     auraGroup.add(new THREE.Mesh(auraInnerGeo, auraInnerMat))
     built.root.add(auraGroup)
 
-    badgeTex = createPlayerBadgeTexture(spec.name, spec.pronunciatio)
+    badgeTex = createPlayerBadgeTexture(spec.name, spec.pronunciatio, profile.preset.label)
     badgeMat = new THREE.SpriteMaterial({
       ...(badgeTex ? { map: badgeTex } : {}),
       transparent: true,
@@ -1075,7 +2204,13 @@ export function createNaHangPlayerController(options: {
       activeSpec.pronunciatio !== spec.pronunciatio ||
       activeSpec.styleIndex !== spec.styleIndex ||
       activeSpec.agentId !== spec.agentId ||
-      activeSpec.characterId !== spec.characterId
+      activeSpec.characterId !== spec.characterId ||
+      activeSpec.traits !== spec.traits ||
+      activeSpec.currently !== spec.currently ||
+      activeSpec.age !== spec.age ||
+      activeSpec.backstory !== spec.backstory ||
+      activeSpec.lifestyle !== spec.lifestyle ||
+      activeSpec.styleManuallyChosen !== spec.styleManuallyChosen
 
     activeSpec = { ...spec }
     if (specChanged || !builtRig) {
@@ -1089,6 +2224,14 @@ export function createNaHangPlayerController(options: {
       headingYaw = yawRad
       targetYaw = yawRad
     }
+    moveDirX = Math.sin(headingYaw)
+    moveDirZ = Math.cos(headingYaw)
+    currentSpeedMps = 0
+    smoothedTurnRate = 0
+    gaitBlend = 0
+    runBlend = 0
+    emoteRemSec = 0
+    emoteAgeSec = 0
     waypoints = []
     waypointIdx = 0
     waypointGroup.visible = false
@@ -1099,7 +2242,7 @@ export function createNaHangPlayerController(options: {
 
     if (builtRig) {
       builtRig.root.visible = true
-      builtRig.root.position.set(posX, posY + SHOE_SOLE_OFFSET_M + 5.5, posZ)
+      builtRig.root.position.set(posX, posY + PLAYER_SHOE_SOLE_OFFSET_M + 2.8, posZ)
       builtRig.root.rotation.y = headingYaw
     }
     return resolved
@@ -1122,6 +2265,7 @@ export function createNaHangPlayerController(options: {
     waypoints = planWalkWaypoints(world, navGraph, posX, posZ, resolved.x, resolved.z)
     waypointIdx = 0
     walkToRunMode = run
+    emoteRemSec = 0
     if (waypoints.length > 0) {
       const finalPt = waypoints[waypoints.length - 1]
       const fy = world.getWalkableHeight(finalPt[0], finalPt[1])
@@ -1137,14 +2281,35 @@ export function createNaHangPlayerController(options: {
     waypointGroup.visible = false
   }
 
+  function triggerEmote(poseOverride?: CharacterActivityPose): void {
+    if (!builtRig || !activeProfile) return
+    const rolePose = activeProfile.emotePose
+    let chosen: CharacterActivityPose
+    if (poseOverride) {
+      chosen = poseOverride
+    } else if (isCurrentlyMoving) {
+      // Strolling greeting wave keeps lower body comfortable while right hand waves warmly
+      chosen = 'waving'
+    } else if (rolePose !== 'waving' && emoteRemSec > 0.3 && activeEmotePose === rolePose) {
+      // Pressing `F` again during a prop performance alternates to a warm `'waving'` greeting
+      chosen = 'waving'
+    } else {
+      chosen = rolePose
+      emoteToggleCounter++
+    }
+    activeEmotePose = chosen
+    emoteStartedWhileMoving = isCurrentlyMoving
+    emoteAgeSec = 0
+    emoteRemSec = isCurrentlyMoving ? 1.65 : chosen === 'waving' ? 2.9 : 4.2
+  }
+
   function removePlayer(): void {
     activeSpec = null
+    activeProfile = null
+    emoteRemSec = 0
     clearWalkDestination()
     previewGroup.visible = false
-    if (builtRig) {
-      if (builtRig.root.parent) builtRig.root.parent.remove(builtRig.root)
-      builtRig = null
-    }
+    teardownActiveRig()
   }
 
   function resolveLocationLabel(x: number, z: number): string {
@@ -1190,13 +2355,14 @@ export function createNaHangPlayerController(options: {
       wpDiamond.rotation.y = elapsedSec * 2.4
     }
 
-    if (!builtRig || !activeSpec) return
+    if (!builtRig || !activeSpec || !activeProfile) return
 
-    // 1. Directional input (WASD / Arrow keys relative to current camera horizontal heading)
+    // 1. Directional & Action Input (WASD / Arrows, Shift Sprint, Space Hop, F Emote)
     let moveInX = 0
     let moveInZ = 0
     let shiftHeld = false
     let spaceDown = false
+    let fDown = false
 
     if (acceptKeyboardInput) {
       if (pressedKeys.has('w') || pressedKeys.has('arrowup')) moveInZ += 1
@@ -1205,19 +2371,22 @@ export function createNaHangPlayerController(options: {
       if (pressedKeys.has('a') || pressedKeys.has('arrowleft')) moveInX -= 1
       shiftHeld = pressedKeys.has('shift')
       spaceDown = pressedKeys.has(' ')
+      fDown = pressedKeys.has('f') || pressedKeys.has('keyf')
     }
 
     if (spaceDown && !spaceWasDown && jumpOffsetY <= 0.01 && dropEntranceRemSec <= 0) {
-      jumpVelY = 6.6
+      jumpVelY = 6.2
+      emoteRemSec = 0
     }
     spaceWasDown = spaceDown
 
     let desiredDirX = 0
     let desiredDirZ = 0
-    let activeSpeed = 0
-    isCurrentlyRunning = false
+    let targetSpeedMps = 0
+    let wantsRun = false
+    const hasManualMoveInput = moveInX !== 0 || moveInZ !== 0
 
-    if (moveInX !== 0 || moveInZ !== 0) {
+    if (hasManualMoveInput) {
       // Manual keyboard input cancels click-to-walk destination
       if (waypoints.length > 0) clearWalkDestination()
 
@@ -1234,14 +2403,14 @@ export function createNaHangPlayerController(options: {
         desiredDirX /= dirLen
         desiredDirZ /= dirLen
       }
-      isCurrentlyRunning = shiftHeld
-      activeSpeed = shiftHeld ? PLAYER_RUN_SPEED_MPS : PLAYER_WALK_SPEED_MPS
+      wantsRun = shiftHeld
+      targetSpeedMps = wantsRun ? PLAYER_RUN_SPEED_MPS : PLAYER_WALK_SPEED_MPS
     } else if (waypointIdx < waypoints.length) {
       const wp = waypoints[waypointIdx]
       const dx = wp[0] - posX
       const dz = wp[1] - posZ
       const dist = Math.hypot(dx, dz)
-      const reachRadius = waypointIdx < waypoints.length - 1 ? 1.8 : 0.65
+      const reachRadius = waypointIdx < waypoints.length - 1 ? 1.8 : 0.62
       if (dist <= reachRadius) {
         waypointIdx++
         if (waypointIdx >= waypoints.length) {
@@ -1250,48 +2419,88 @@ export function createNaHangPlayerController(options: {
       } else {
         desiredDirX = dx / dist
         desiredDirZ = dz / dist
-        isCurrentlyRunning = walkToRunMode || shiftHeld
-        const baseSpd = isCurrentlyRunning ? PLAYER_RUN_SPEED_MPS : PLAYER_WALK_SPEED_MPS
-        // Smooth deceleration into final target point
+        wantsRun = walkToRunMode || shiftHeld
+        const baseSpd = wantsRun ? PLAYER_RUN_SPEED_MPS : PLAYER_WALK_SPEED_MPS
+        // Smooth arrival deceleration into final waypoint
         const slowFactor =
-          waypointIdx === waypoints.length - 1 ? Math.min(1, Math.max(0.32, dist / 2.8)) : 1
-        activeSpeed = baseSpd * slowFactor
+          waypointIdx === waypoints.length - 1 ? Math.min(1, Math.max(0.32, dist / 2.6)) : 1
+        targetSpeedMps = baseSpd * slowFactor
       }
     }
 
+    // Smooth Nintendo-grade acceleration (`stiffness 14`) & crisp coast-stop deceleration (`stiffness 16`)
+    if (targetSpeedMps > 0.01) {
+      moveDirX = desiredDirX
+      moveDirZ = desiredDirZ
+      currentSpeedMps = expDamp(currentSpeedMps, targetSpeedMps, 14.0, dt)
+    } else {
+      currentSpeedMps = expDamp(currentSpeedMps, 0, 16.5, dt)
+      if (currentSpeedMps < 0.14) currentSpeedMps = 0
+    }
+
     let movedThisFrame = false
-    if (activeSpeed > 0.01 && dropEntranceRemSec <= 0.12) {
-      const stepDist = activeSpeed * dt
+    if (currentSpeedMps > 0.04 && dropEntranceRemSec <= 0.28) {
+      const stepDist = currentSpeedMps * dt
       movedThisFrame = stepWalkableMove(
         world,
         posX,
         posZ,
-        desiredDirX * stepDist,
-        desiredDirZ * stepDist,
+        moveDirX * stepDist,
+        moveDirZ * stepDist,
         _stepOutXZ,
       )
       if (movedThisFrame) {
         posX = _stepOutXZ[0]
         posZ = _stepOutXZ[1]
-        targetYaw = Math.atan2(desiredDirX, desiredDirZ)
-      } else if (waypointIdx < waypoints.length) {
-        // Reached shoreline/guardrail boundary during click-to-walk — stop cleanly
-        clearWalkDestination()
+        if (targetSpeedMps > 0.01) {
+          targetYaw = Math.atan2(moveDirX, moveDirZ)
+        }
+      } else {
+        currentSpeedMps = 0
+        if (waypointIdx < waypoints.length) {
+          // Reached shoreline/guardrail boundary during click-to-walk — stop cleanly
+          clearWalkDestination()
+        }
       }
     }
 
-    isCurrentlyMoving = movedThisFrame
+    isCurrentlyMoving = movedThisFrame && targetSpeedMps > 0.01
+    isCurrentlyRunning = isCurrentlyMoving && wantsRun
     posY = world.getWalkableHeight(posX, posZ)
 
-    // 2. Drop-in entrance & Jump vertical arcs
+    // 2. Expressive `KeyF` Emote Trigger & Instant Locomotion Blend-Out
+    if (fDown && !fWasDown && dropEntranceRemSec <= 0 && jumpOffsetY <= 0.02) {
+      if (shiftHeld) {
+        triggerEmote('waving')
+      } else {
+        triggerEmote()
+      }
+    }
+    fWasDown = fDown
+
+    if (emoteRemSec > 0) {
+      // Stationary emotes cancel immediately the instant the player starts walking/running;
+      // strolling waves cancel immediately if the player sprints!
+      if (
+        (!emoteStartedWhileMoving && isCurrentlyMoving && emoteAgeSec > 0.06) ||
+        isCurrentlyRunning
+      ) {
+        emoteRemSec = 0
+      } else {
+        emoteRemSec = Math.max(0, emoteRemSec - dt)
+        emoteAgeSec += dt
+      }
+    }
+
+    // 3. Drop-in entrance & Spacebar jump vertical arcs
     let extraLiftY = 0
     if (dropEntranceRemSec > 0) {
       dropEntranceRemSec = Math.max(0, dropEntranceRemSec - dt)
       const u = dropEntranceRemSec / dropEntranceDurSec // 1 -> 0
-      extraLiftY = u * u * 5.8
+      extraLiftY = u * u * 2.8
     } else if (jumpOffsetY > 0 || jumpVelY > 0) {
       jumpOffsetY += jumpVelY * dt
-      jumpVelY -= 22.5 * dt
+      jumpVelY -= 21.5 * dt
       if (jumpOffsetY <= 0) {
         jumpOffsetY = 0
         jumpVelY = 0
@@ -1299,54 +2508,122 @@ export function createNaHangPlayerController(options: {
       extraLiftY = jumpOffsetY
     }
 
-    builtRig.root.position.set(posX, posY + SHOE_SOLE_OFFSET_M + extraLiftY, posZ)
-    headingYaw = expDampAngle(headingYaw, targetYaw, 10.5, dt)
+    builtRig.root.position.set(posX, posY + PLAYER_SHOE_SOLE_OFFSET_M + extraLiftY, posZ)
+
+    // 4. Centripetal Turn Banking & Look-Ahead Head-Lead
+    const prevHeadingYaw = headingYaw
+    const yawStiffness = movedThisFrame ? (isCurrentlyRunning ? 11.8 : 10.2) : 7.5
+    headingYaw = expDampAngle(headingYaw, targetYaw, yawStiffness, dt)
     builtRig.root.rotation.y = headingYaw
 
-    // 3. Articulated Studio Ghibli Stride, Run Lean & Breathing Animation
-    const targetGait = movedThisFrame ? 1.0 : 0.0
-    const targetRun = movedThisFrame && isCurrentlyRunning ? 1.0 : 0.0
-    gaitBlend = expDamp(gaitBlend, targetGait, 8.5, dt)
-    runBlend = expDamp(runBlend, targetRun, 7.5, dt)
+    const yawStepDelta = shortestAngleDiff(prevHeadingYaw, headingYaw)
+    const instTurnRate = yawStepDelta / dt
+    smoothedTurnRate = expDamp(smoothedTurnRate, instTurnRate, 12.0, dt)
 
-    const cadence = 6.8 + runBlend * 5.4
-    stridePhase = (stridePhase + dt * cadence * Math.max(0.15, gaitBlend)) % (Math.PI * 2)
-    const swingAmp = (0.52 + runBlend * 0.34) * gaitBlend
-    const swing = Math.sin(stridePhase) * swingAmp
-    const idleBreath = Math.sin(elapsedSec * 2.2) * (1.0 - gaitBlend * 0.65)
+    const remYawErr = shortestAngleDiff(headingYaw, targetYaw)
+    const desiredGazeYaw = movedThisFrame
+      ? THREE.MathUtils.clamp(remYawErr * 0.45 + smoothedTurnRate * 0.055, -0.44, 0.44)
+      : emoteRemSec > 0
+        ? 0
+        : Math.sin(elapsedSec * 0.76 + activeProfile.seed * 0.23) * 0.14
+    gazeYaw = expDamp(gazeYaw, desiredGazeYaw, movedThisFrame ? 9.5 : 4.2, dt)
+
+    // 5. Live Terrain Slope (`groundSlopeRad`) & Bilateral Foot Grounding (`footGroundOffsetYL/R`)
+    const sinYaw = Math.sin(headingYaw)
+    const cosYaw = Math.cos(headingYaw)
+    const probeFwdM = 0.44
+    const hAhead = world.getWalkableHeight(posX + sinYaw * probeFwdM, posZ + cosYaw * probeFwdM)
+    const hBehind = world.getWalkableHeight(posX - sinYaw * probeFwdM, posZ - cosYaw * probeFwdM)
+    let dhFwd = 0
+    const aheadValid = Math.abs(hAhead - posY) <= 0.85
+    const behindValid = Math.abs(hBehind - posY) <= 0.85
+    if (aheadValid && behindValid) {
+      dhFwd = hAhead - hBehind
+    } else if (aheadValid) {
+      dhFwd = (hAhead - posY) * 2.0
+    } else if (behindValid) {
+      dhFwd = (posY - hBehind) * 2.0
+    }
+    const groundAirFade = Math.max(0, 1.0 - extraLiftY * 2.5)
+    const rawSlopeRad = Math.atan2(dhFwd, probeFwdM * 2.0) * groundAirFade
+
+    // In `StudioCharacterRig`, `hipL` sits at local `-X` (`(-cosYaw, +sinYaw)` world)
+    // and `hipR` sits at local `+X` (`(+cosYaw, -sinYaw)` world)
+    const footLatM = builtRig.hipHalfX * builtRig.dioramaScale
+    const hFootL = world.getWalkableHeight(posX - cosYaw * footLatM, posZ + sinYaw * footLatM)
+    const hFootR = world.getWalkableHeight(posX + cosYaw * footLatM, posZ - sinYaw * footLatM)
+    const footOffYL =
+      Math.abs(hFootL - posY) <= 0.52
+        ? ((hFootL - posY) / builtRig.dioramaScale) * groundAirFade
+        : 0
+    const footOffYR =
+      Math.abs(hFootR - posY) <= 0.52
+        ? ((hFootR - posY) / builtRig.dioramaScale) * groundAirFade
+        : 0
+
+    // 6. Multi-Regime Gait Blending (`Walk <-> Sprint`) & Zero-GC `solveCharacterMotionZeroGC`
+    const speedRatio = Math.min(1.0, currentSpeedMps / PLAYER_WALK_SPEED_MPS)
+    const airbornePoseBoost = extraLiftY > 0.04 ? 0.52 : 0.0
+    const targetGait = movedThisFrame ? Math.max(0.28, speedRatio) : airbornePoseBoost
+    const targetRun =
+      movedThisFrame && isCurrentlyRunning
+        ? THREE.MathUtils.clamp(
+            (currentSpeedMps - PLAYER_WALK_SPEED_MPS * 0.82) /
+              (PLAYER_RUN_SPEED_MPS - PLAYER_WALK_SPEED_MPS * 0.82),
+            0,
+            1,
+          )
+        : extraLiftY > 0.08
+          ? 0.42
+          : 0.0
+
+    gaitBlend = expDamp(gaitBlend, targetGait, 9.5, dt)
+    runBlend = expDamp(runBlend, targetRun, 7.8, dt)
+
+    const cadence =
+      (6.6 * Math.max(0.32, speedRatio) + runBlend * 4.8) * activeProfile.cadenceScale
+    stridePhase = (stridePhase + dt * cadence * Math.max(0.08, gaitBlend)) % TWO_PI
 
     const windDirX = sharedUniforms?.uWindDir.value.x ?? 0.82
     const windDirZ = sharedUniforms?.uWindDir.value.y ?? 0.57
     const gust = sampleTravelingWindGust(posX, posZ, elapsedSec, windDirX, windDirZ, windStrength)
 
-    builtRig.legL.rotation.x = swing
-    builtRig.legR.rotation.x = -swing
-    builtRig.armL.rotation.x = -swing * 0.84 + idleBreath * 0.03
-    builtRig.armL.rotation.z = -0.07 - gust * 0.04
-    builtRig.armR.rotation.x =
-      builtRig.restArmRPitchRad +
-      swing * 0.32 +
-      (1.0 - gaitBlend) * -0.09 * Math.sin(elapsedSec * 2.6)
-    builtRig.armR.rotation.z = builtRig.restArmRRollRad + gust * 0.03
+    // When strolling during a `KeyF` wave, soften `motionParams.gaitBlend` slightly so upper-body wave shines
+    const effectiveGaitForRig =
+      emoteRemSec > 0 && emoteStartedWhileMoving ? Math.min(gaitBlend, 0.36) : gaitBlend
 
-    // Positive-only mid-stride bounce + subtle forward sprint lean
-    builtRig.bodyGroup.position.y =
-      Math.abs(Math.sin(stridePhase)) * (0.018 + runBlend * 0.016) * gaitBlend
-    builtRig.bodyGroup.rotation.x = runBlend * 0.095
-    builtRig.bodyGroup.rotation.z = Math.sin(stridePhase) * 0.025 * gaitBlend
+    motionParams.stridePhaseRad = stridePhase
+    motionParams.gaitBlend = effectiveGaitForRig
+    motionParams.elapsedSec = elapsedSec
+    motionParams.dt = dt
+    motionParams.gust = gust
+    motionParams.pauseGesturePhase = elapsedSec * 2.5 + activeProfile.seed * 0.13
+    motionParams.gazeYawRad = gazeYaw
+    motionParams.gazePitchRad = extraLiftY > 0.06 ? -0.08 : 0
+    motionParams.speedMps = currentSpeedMps
+    motionParams.runBlend = runBlend
+    motionParams.turnRateRadPerSec = smoothedTurnRate
+    motionParams.groundSlopeRad = rawSlopeRad
+    motionParams.footGroundOffsetYL = footOffYL
+    motionParams.footGroundOffsetYR = footOffYR
+    motionParams.activityPose = emoteRemSec > 0 ? activeEmotePose : 'locomotion'
+    motionParams.activityPhase =
+      emoteRemSec > 0
+        ? emoteAgeSec * 2.4 + emoteToggleCounter * 0.7
+        : elapsedSec * 2.2
+    motionParams.talkIntensity =
+      emoteRemSec > 0 &&
+      (activeEmotePose === 'waving' ||
+        activeEmotePose === 'conversing' ||
+        activeEmotePose === 'playing_dan_tinh')
+        ? 0.65
+        : 0
 
-    const targetGaze = movedThisFrame ? 0 : Math.sin(elapsedSec * 0.85) * 0.18
-    gazeYaw = expDamp(gazeYaw, targetGaze, 4.5, dt)
-    builtRig.headPivot.rotation.y = gazeYaw
-    builtRig.headPivot.rotation.x = idleBreath * 0.028 - runBlend * 0.04
-    builtRig.headPivot.rotation.z = gust * 0.04
+    solveCharacterMotionZeroGC(builtRig, motionParams)
 
-    if (builtRig.pinwheelRotor) {
-      builtRig.pinwheelRotor.rotation.z += dt * (4.8 + gust * 9.0 + gaitBlend * 5.0 + runBlend * 6.0)
-    }
     if (auraGroup) {
-      auraGroup.rotation.z = elapsedSec * 0.85
-      const s = 1 + Math.sin(elapsedSec * 3.2) * 0.04
+      auraGroup.rotation.z = elapsedSec * (0.85 + runBlend * 0.9)
+      const s = 1 + Math.sin(elapsedSec * (3.2 + runBlend * 2.2)) * 0.045
       auraGroup.scale.setScalar(s)
     }
 
@@ -1356,7 +2633,7 @@ export function createNaHangPlayerController(options: {
       const scaleMul = THREE.MathUtils.clamp(camDist / 42, 0.85, 2.8)
       badgeSprite.scale.set(2.9 * scaleMul, 0.64 * scaleMul, 1)
       badgeSprite.position.y =
-        builtRig.scaledHeightM + 0.62 + (scaleMul - 1) * 0.35 / PERSONA_DIORAMA_SCALE
+        builtRig.scaledHeightM + 0.62 + ((scaleMul - 1) * 0.35) / builtRig.dioramaScale
     }
   }
 
@@ -1373,13 +2650,21 @@ export function createNaHangPlayerController(options: {
       isMoving: isCurrentlyMoving,
       isRunning: isCurrentlyRunning,
       hasDestination: waypointIdx < waypoints.length,
+      activeEmote: emoteRemSec > 0 ? activeEmotePose : null,
+      archetypeLabel: activeProfile?.preset.label,
     }
   }
 
   function dispose(): void {
-    if (badgeTex) badgeTex.dispose()
-    if (badgeMat) badgeMat.dispose()
-    disposePersonaResourceRegistry(reg)
+    teardownActiveRig()
+    for (let i = 0; i < sharedGeos.length; i++) {
+      sharedGeos[i].dispose()
+    }
+    for (let i = 0; i < sharedMats.length; i++) {
+      sharedMats[i].dispose()
+    }
+    sharedGeos.length = 0
+    sharedMats.length = 0
     group.clear()
     if (group.parent) group.parent.remove(group)
   }
@@ -1400,6 +2685,7 @@ export function createNaHangPlayerController(options: {
     setDropPreviewPoint,
     setWalkDestination,
     clearWalkDestination,
+    triggerEmote,
     removePlayer,
     update,
     sampleTelemetry,
