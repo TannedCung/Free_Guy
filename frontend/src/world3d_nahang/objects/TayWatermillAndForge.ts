@@ -88,6 +88,16 @@ export const TAY_WATERMILL_FORGE_SCULPT_SPEC: ObjectSculptSpec = {
 // Public Options & Result Interfaces
 // ============================================================================
 
+export interface TayForgeArtisanSyncState {
+  camShaftAngleRad: number
+  wheelOmegaRadS: number
+  hammerAngleRad: number
+  hammerIsFreeFalling: boolean
+  billetGlow01: number
+  hearthGlow01: number
+  anvilImpactVelocity: number
+}
+
 export interface TayWatermillForgeOptions {
   seed?: number
   sharedUniforms?: GhibliShaderUniforms
@@ -97,6 +107,7 @@ export interface TayWatermillForgeOptions {
 
 export interface TayWatermillForgeBuildResult extends HeroObjectBuildResult {
   readonly hearthPointLight: THREE.PointLight
+  readonly forgeArtisanSync: Readonly<TayForgeArtisanSyncState>
   /** Updates all coupled shafts, gears, pinned saw linkage, bellows, hearth glow, cam hammer, sparks & cutaway shutters (zero GC!) */
   updateMechanics(dt: number, elapsed: number, snap: Readonly<NaHangCoupledMechanicsSnapshot>): void
   /** World-space focus helpers for presets (1: sluice & wheel, 2: cutaway sawmill gears, 3: trip-hammer & anvil close-up) */
@@ -2928,6 +2939,17 @@ export function createTayWatermillAndForgeGroup(
   let swayX = 0
   let swayZ = 0
 
+  const forgeArtisanSync: TayForgeArtisanSyncState = {
+    camShaftAngleRad: 0,
+    wheelOmegaRadS: 0,
+    hammerAngleRad: 0,
+    hammerIsFreeFalling: false,
+    billetGlow01: 0,
+    hearthGlow01: 0,
+    anvilImpactVelocity: 0,
+  }
+  root.userData.tayForgeLiveSync = forgeArtisanSync
+
   const alignPitmanLink = (
     mesh: THREE.Mesh,
     x1: number,
@@ -3129,6 +3151,28 @@ export function createTayWatermillAndForgeGroup(
     mats.hotBillet.color.copy(_colCoalBaseCold).lerp(_colMarigold, bGlow)
     mats.hotBillet.emissiveIntensity = 0.48 + 2.05 * bGlow
 
+    // Sync anvil billet micro-turn during cam-wiper lift window & publish live state to child blacksmith artisan
+    const camSectorSpan = (Math.PI * 2) / CAM_WIPER_COUNT
+    const camSectorU =
+      (((Math.abs(snap.camShaftAngleRad) % camSectorSpan) + camSectorSpan) % camSectorSpan) /
+      camSectorSpan
+    if (snap.wheelOmegaRadS > 0.04 && camSectorU > 0.04 && camSectorU < 0.34) {
+      const turnPulse = Math.sin(((camSectorU - 0.04) / 0.3) * Math.PI)
+      hammerRefs.hotBilletMesh.rotation.y = 0.18 + turnPulse * 0.16
+      hammerRefs.hotBilletMesh.rotation.z = turnPulse * 0.06
+    } else {
+      hammerRefs.hotBilletMesh.rotation.y = 0.18
+      hammerRefs.hotBilletMesh.rotation.z = 0
+    }
+
+    forgeArtisanSync.camShaftAngleRad = snap.camShaftAngleRad
+    forgeArtisanSync.wheelOmegaRadS = snap.wheelOmegaRadS
+    forgeArtisanSync.hammerAngleRad = snap.hammerAngleRad
+    forgeArtisanSync.hammerIsFreeFalling = snap.hammerIsFreeFalling
+    forgeArtisanSync.billetGlow01 = bGlow
+    forgeArtisanSync.hearthGlow01 = hGlow
+    forgeArtisanSync.anvilImpactVelocity = snap.anvilImpactVelocity
+
     if (snap.anvilImpactVelocity > 0) {
       const burstCount = Math.min(
         SPARK_COUNT,
@@ -3268,6 +3312,7 @@ export function createTayWatermillAndForgeGroup(
     namedNodes,
     nocturnalMaterials: mats.nocturnalMaterials,
     hearthPointLight: hearthRefs.hearthPointLight,
+    forgeArtisanSync,
     updateMechanics,
     getFocusPose,
     dispose: () => disposeWorkshopGroup(root, hearthRefs.hearthPointLight),
