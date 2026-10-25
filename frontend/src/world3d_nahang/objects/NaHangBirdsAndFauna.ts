@@ -1,18 +1,107 @@
+/**
+ * Na Hang Hydroelectric Dam & Tày–Dao Valley — Consolidated Avian, Aquatic Piscine &
+ * Lepidoptera Fauna Facade & 4-Angle Courtyard/Stream Showcase (`NaHangBirdsAndFauna.ts`).
+ *
+ * 100% of species anatomical sculpting, procedural Kazuo Oga matte-gouache CanvasTextures,
+ * 3-joint reversed-hock avian leg kinematics, avian head-fixation thrust-and-hold walks,
+ * 3-joint cambered soaring flight wings, 5-segment carangiform fish waves, burst-and-coast
+ * schooling, mother-hen + trailing-chicks boid foraging, and `Papilio paris` flower-hop
+ * butterfly flight route cleanly through `../fauna_studio/`.
+ *
+ * Preserves 100% backward export compatibility for `KineticCorridors.ts`, `TurntableHarness.tsx`,
+ * `WorldAssembly.ts`, `FaunaStudio.test.ts`, and `validate_world.ts`.
+ */
 import * as THREE from 'three'
-import {
-  createGhibliGouacheMaterial,
-  enforceGhibliGouacheMaterial,
-  sampleTravelingWindGust,
-  type GhibliShaderUniforms,
-} from '../GhibliMaterials'
+import { type GhibliShaderUniforms } from '../GhibliMaterials'
 import {
   KAZUO_OGA_PALETTE,
   type HeroObjectBuildResult,
   type ObjectSculptSpec,
 } from '../contracts'
+import {
+  applyOutwardSphericalGouacheNormals,
+  buildCarangiformFishStudioRig,
+  buildHighlandPoultryStudioRig,
+  buildPapilioButterflyStudioRig,
+  buildSoaringEgretStudioRig,
+  buildStreamDuckStudioRig,
+  buildWadingEgretStudioRig,
+  createDeterministicAvianRng,
+  createOutwardVerticalLathe,
+  getAvianShankScuteTexture,
+  getDuckPlumageGouacheTexture,
+  getFishScaleGouacheTexture,
+  getPapilioParisWingTexture,
+  getRoosterPlumageTexture,
+  weldPositionSmoothNormals,
+} from '../fauna_studio/AvianAndAquaticAtelier'
+import {
+  faunaClamp,
+  faunaExpDamp,
+  faunaExpDampAngle,
+  solveAvianMotionZeroGC,
+  solveButterflyMotionZeroGC,
+  solveCarangiformFishZeroGC,
+} from '../fauna_studio/FaunaMotionEngine'
+import {
+  computeTerrainAxleSlopeZeroGC,
+  createBurstAndCoastFishMemberState,
+  createFlowerHopButterflyMemberState,
+  createHenAndChicksForagingState,
+  sampleClosedSplineCurvatureZeroGC,
+  stepBurstAndCoastFishZeroGC,
+  stepFlowerHopButterflyZeroGC,
+  stepHenAndChicksForagingZeroGC,
+} from '../fauna_studio/FaunaMovementEcology'
+import {
+  createFaunaTracker,
+  disposeFaunaTracker,
+  enforceFaunaGouache,
+  makeFaunaGouacheMat,
+  trackFaunaGeo,
+  type AvianAnatomicalLeg,
+  type AvianBehaviorMode,
+  type AvianMotionParams,
+  type AvianStudioRig,
+  type AvianWingChain,
+  type BurstAndCoastFishMemberState,
+  type ButterflyLepidopteraRig,
+  type CarangiformFishRig,
+  type FlowerHopButterflyMemberState,
+  type HenAndChicksForagingState,
+} from '../fauna_studio/FaunaStudioContracts'
 
 // ============================================================================
-// ObjectSculptSpec Export (1:1 mapped to sculpt_spec.json & named child groups)
+// 1. Re-Export Shared Fauna Studio Textures, Builders & Types
+// ============================================================================
+
+export {
+  buildCarangiformFishStudioRig,
+  buildHighlandPoultryStudioRig,
+  buildPapilioButterflyStudioRig,
+  buildSoaringEgretStudioRig,
+  buildStreamDuckStudioRig,
+  buildWadingEgretStudioRig,
+  getAvianShankScuteTexture,
+  getDuckPlumageGouacheTexture,
+  getFishScaleGouacheTexture,
+  getPapilioParisWingTexture,
+  getRoosterPlumageTexture,
+  weldPositionSmoothNormals,
+}
+
+export type {
+  AvianAnatomicalLeg,
+  AvianBehaviorMode,
+  AvianMotionParams,
+  AvianStudioRig,
+  AvianWingChain,
+  ButterflyLepidopteraRig,
+  CarangiformFishRig,
+}
+
+// ============================================================================
+// 2. ObjectSculptSpec Export (1:1 Mapped to sculpt_spec.json & Named Nodes)
 // ============================================================================
 
 export const NAHANG_FAUNA_SHOWCASE_SPEC: ObjectSculptSpec = {
@@ -34,28 +123,28 @@ export const NAHANG_FAUNA_SHOWCASE_SPEC: ObjectSculptSpec = {
   },
   detailInventory: {
     courtyardRiverbankDioramaBase:
-      '7.8m × 6.0m half-homestead earthen/grassy courtyard & half-crystal-jade Sông Gâm stream channel with mossy limestone cobbles, bamboo paddy tray, wildflowers, and slope-safe y = -2.2m .. 0m foundation skirt',
+      '7.8m × 6.0m half-homestead earthen/grassy courtyard & half-crystal-jade Sông Gâm stream channel with mossy limestone cobbles, bamboo paddy tray, normal-transferred wildflower shrubs, and slope-safe y = -2.2m .. 0m foundation skirt',
     roosterHackleAndCombRig:
-      'Highland Gà trống bản rooster (ref_03.jpg) with boat-keel LatheGeometry torso, flared golden-ochre hackle collar & speckled umber breast via getRoosterPlumageTexture(), 5-point extruded crimson comb, pale earlobes, and twin crimson wattles',
+      'Highland Gà trống bản rooster (ref_03.jpg) with boat-keel torso, layered golden-ochre hackle lance cape, cascading saddle feathers, speckled breast via getRoosterPlumageTexture(), 5-point crimson comb, pale earlobes, swinging wattles, blinking eyelids, and articulated beak',
     roosterSickleTailAndScaledLegs:
-      '5-plume parabolic TubeGeometry arched sickle tail in crisp ivory-white & iridescent deep viridian-slate plus 2-joint scaled walking/scratching legs (thigh -> tarsus -> 3-toe foot + spur) flush at y = 0.000m',
+      '7-plume parabolic TubeGeometry sickle tail in snow-ivory & iridescent viridian-black plus 3-joint reversed-hock scaled legs (tibiotarsus -> reversed hock -> yellow/ivory tarsus + rooster spur -> 3 splaying front toes + hallux) flush at y = 0.000m',
     motherHenAndGoldenChicksFlock:
-      'Warm russet-chestnut Gà mái hoa mơ mother hen + 4 normal-transferred downy golden-cream Gà con chicks (ref_01.jpg) executing avian head thrust-bob walks, 7 Hz multi-tap grain pecking, and ground scratching',
+      'Warm russet-chestnut Gà mái hoa mơ mother hen + 4 normal-transferred downy golden-cream Gà con chicks (ref_01.jpg) executing avian head-fixation thrust-and-hold walks, earth scratching, 7 Hz grain pecking, and cohesive boid-lite trailing scurry',
     northernStreamDucksAndRipples:
-      'Pair of buoyant LatheGeometry Vịt bầu suối stream ducks (emerald-head white-ringed drake with curly tail & warm mottled buff female) with submerged alternating webbed paddles (paddleL/paddleR), dabbling tip-ups, and foamCream V-ripples',
+      'Pair of buoyant Vịt bầu suối stream ducks (mallard-viridian white-ringed drake with twin upturned tail curls & mottled warm-buff hen) with alternating submerged orange webbed paddles (paddleL/R), tail-wag shakes, dabbling tip-ups, and dual foamCream V-wake chevrons',
     wadingWhiteEgretsSNeck:
-      'Pair of Egretta garzetta Cò trắng wading egrets (ref_04.jpg) with teardrop ivory LatheGeometry bodies, lacy breeding plumes (aigrettes), 3-joint S-curve necks (neckBase -> neckMid -> headNode) with fish-spear strike, and 2-joint yellow-toed wading legs',
+      'Pair of Egretta garzetta Cò trắng wading egrets (ref_04.jpg) with lacy dorsal aigrettes, occipital crest plumes, 3-joint S-curve necks (neckBase -> neckMid -> neckUpper -> headPivot), 3-joint yellow-toed wading legs, stealth stalk, fish-spear strike ripple, and swallow',
     soaringCamberedWingEgret:
-      'Streamlined soaring Cò trắng with trailing legs and 2-joint cambered wings (innerWingL/R -> outerWingTipL/R) exhibiting -0.65 rad outer primary-feather phase lag during Studio Ghibli fluid wingbeats',
+      'Streamlined soaring Cò trắng with retracted S-flight neck, tucked trailing legs, and 3-joint cambered flight wings (shoulder -> ulna -> handWing) with layered coverts & 5 slotted primary finger-tip feathers blending upstroke wrist-fold into thermal glides',
     sinuousCaLangCatfishRig:
-      "3-segment sinuous Cá Lăng Sông Gâm river catfish (headSegment -> midBodySegment -> tailPeduncle -> forked caudalFin) with long curved whisker barbels (barbelL/barbelR) and olive-slate mottled getFishScaleGouacheTexture('ca_lang_catfish')",
+      "5-segment carangiform Cá Lăng Sông Gâm catfish (headOperculum with breathing gillL/R & 2 pairs of sweeping whisker barbels -> trunkAnt with sculling pectoralL/R -> trunkMid with dorsalFin -> caudalPeduncle with adipose fin -> forked caudalFin)",
     sinuousGoldenCarpSchool:
-      "Pair of 3-segment sinuous Cá Chép Vàng golden carp textured with vermilion-gold getFishScaleGouacheTexture('golden_carp') scales swimming via traveling sinusoidal axial body waves in the crystal-jade stream channel",
+      "Pair of 5-segment carangiform Cá Chép Vàng golden carp textured with vermilion-gold getFishScaleGouacheTexture('golden_carp') scales swimming via quadratic nose-to-tail waves and dart -> coast -> swirl schooling",
     papilioParisButterflySwarm:
-      'Swarm of 6 Bướm Phượng Xanh (Papilio paris, ref_02.jpg) swallowtail butterflies with scalloped forewings, spooned swallowtail hindwings, getPapilioParisWingTexture() (#1b2a22 base, #4cd4c8 turquoise patch, crimson eyespot), clubbed antennae, and 3D Lissajous flight',
+      'Swarm of 6 Bướm Phượng Xanh (Papilio paris, ref_02.jpg) swallowtail butterflies with counter-pitching thorax & segmented abdomen, scalloped forewings, turquoise-patched spooned swallowtail hindwings, clubbed antennae, coiled proboscis, and wildflower basking',
   },
   unseenSidesNote:
-    'Reference photo ref_01 captures the dorsal/three-quarter view of the russet-chestnut mother hen and golden downy chicks pecking courtyard grain; ref_02 captures the full dorsal open-wing venation and markings of Papilio paris; ref_03 captures the right-front lateral profile of the highland rooster comb, wattles, golden hackle, speckled breast, white-and-viridian sickle tail, and scaled shanks; ref_04 captures the right lateral wading profile and water reflection of Egretta garzetta. Unseen bilateral flanks, ventral feather contours, ventral butterfly wing shading, submerged duck webbed paddles, and 3-segment underwater fish anatomy are reconstructed via strict bilateral biological symmetry, with a full 360-degree y = -2.2m .. 0m stone-and-earth diorama skirt.',
+    'Reference photo ref_01 captures the dorsal/three-quarter view of the russet-chestnut mother hen and golden downy chicks pecking courtyard grain; ref_02 captures the full dorsal open-wing venation and markings of Papilio paris; ref_03 captures the right-front lateral profile of the highland rooster comb, wattles, golden hackle, speckled breast, white-and-viridian sickle tail, and scaled shanks; ref_04 captures the right lateral wading profile and water reflection of Egretta garzetta. Unseen bilateral flanks, ventral feather contours, ventral butterfly wing shading, submerged duck webbed paddles, and 5-segment underwater fish anatomy are reconstructed via strict bilateral biological symmetry, with a full 360-degree y = -2.2m .. 0m stone-and-earth diorama skirt.',
   referencePhotos: [
     'docs/na_hang_ghibli_refs/nahang_poultry_egret_fauna/ref_01.jpg',
     'docs/na_hang_ghibli_refs/nahang_poultry_egret_fauna/ref_02.jpg',
@@ -70,459 +159,14 @@ export const NAHANG_FAUNA_SHOWCASE_SPEC: ObjectSculptSpec = {
 }
 
 // ============================================================================
-// Zero-GC Module-Scope Scratch Math & Biomechanics Helpers
+// 3. Module-Scope Zero-GC Scratch Vectors
 // ============================================================================
 
-const _v3A = new THREE.Vector3()
-const _v3B = new THREE.Vector3()
-const _v3C = new THREE.Vector3()
-const _tanA = new THREE.Vector3()
-const _tanB = new THREE.Vector3()
-
-function createDeterministicRng(seed: number): () => number {
-  let s = (Math.imul(seed | 0, 1664525) + 1013904223) >>> 0
-  if (s === 0) s = 0x9e3779b9
-  return () => {
-    s ^= s << 13
-    s ^= s >>> 17
-    s ^= s << 5
-    return (s >>> 0) / 4294967296
-  }
-}
-
-function expDamp(current: number, target: number, stiffness: number, dt: number): number {
-  const alpha = 1.0 - Math.exp(-stiffness * Math.max(0, Math.min(0.12, dt)))
-  return current + (target - current) * alpha
-}
-
-function expDampAngle(currentRad: number, targetRad: number, stiffness: number, dt: number): number {
-  let diff = ((targetRad - currentRad + Math.PI) % (Math.PI * 2)) - Math.PI
-  if (diff < -Math.PI) diff += Math.PI * 2
-  const alpha = 1.0 - Math.exp(-stiffness * Math.max(0, Math.min(0.12, dt)))
-  return currentRad + diff * alpha
-}
-
-function sampleClosedCurveZeroGC(
-  curve: THREE.CatmullRomCurve3,
-  u: number,
-  outPos: THREE.Vector3,
-  outTan: THREE.Vector3
-): number {
-  const eps = 0.004
-  const u1 = ((u % 1.0) + 1.0) % 1.0
-  const u0 = (u1 - eps + 1.0) % 1.0
-  const u2 = (u1 + eps) % 1.0
-  curve.getPointAt(u0, _v3A)
-  curve.getPointAt(u1, outPos)
-  curve.getPointAt(u2, _v3C)
-
-  _tanA.subVectors(outPos, _v3A)
-  _tanB.subVectors(_v3C, outPos)
-  const lenA = _tanA.length() || 1e-5
-  const lenB = _tanB.length() || 1e-5
-  _tanA.divideScalar(lenA)
-  _tanB.divideScalar(lenB)
-
-  outTan.subVectors(_v3C, _v3A)
-  const chord = outTan.length() || 1e-5
-  outTan.divideScalar(chord)
-
-  const crossY = _tanA.z * _tanB.x - _tanA.x * _tanB.z
-  return crossY / Math.max(0.25, 0.5 * (lenA + lenB))
-}
-
-/**
- * Blends surface normals toward a soft spherical puff normal so downy chicks,
- * plumage collars, and organic avian breasts shade like Kazuo Oga gouache brushstrokes.
- */
-function applySoftSphericalNormals(
-  geo: THREE.BufferGeometry,
-  centerX: number,
-  centerY: number,
-  centerZ: number,
-  blend = 0.68
-): THREE.BufferGeometry {
-  geo.computeVertexNormals()
-  const pos = geo.attributes.position as THREE.BufferAttribute
-  const norm = geo.attributes.normal as THREE.BufferAttribute
-  for (let i = 0; i < pos.count; i++) {
-    const dx = pos.getX(i) - centerX
-    const dy = pos.getY(i) - centerY
-    const dz = pos.getZ(i) - centerZ
-    const dLen = Math.hypot(dx, dy, dz) || 1
-    const sx = dx / dLen
-    const sy = dy / dLen
-    const sz = dz / dLen
-    const nx = norm.getX(i) * (1 - blend) + sx * blend
-    const ny = norm.getY(i) * (1 - blend) + sy * blend
-    const nz = norm.getZ(i) * (1 - blend) + sz * blend
-    const nLen = Math.hypot(nx, ny, nz) || 1
-    norm.setXYZ(i, nx / nLen, ny / nLen, nz / nLen)
-  }
-  norm.needsUpdate = true
-  return geo
-}
-
-/**
- * Sculpts an organic boat-keel avian or watercraft hull from a 2D Lathe profile
- * oriented with +Z forward, +Y dorsal, and deeper ventral keel fullness.
- */
-function createBoatKeelLatheGeometry(
-  profilePts: ReadonlyArray<[number, number]>,
-  widthRatio: number,
-  keelDrop: number,
-  dorsalFlatten: number,
-  radialSegments = 18
-): THREE.BufferGeometry {
-  const lathePts = profilePts.map(([zPos, radius]) => new THREE.Vector2(Math.max(0.001, radius), zPos))
-  const geo = new THREE.LatheGeometry(lathePts, radialSegments)
-  geo.rotateX(Math.PI * 0.5)
-  const pos = geo.attributes.position as THREE.BufferAttribute
-  for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i) * widthRatio
-    let y = pos.getY(i)
-    const z = pos.getZ(i)
-    if (y < 0) {
-      y *= 1.0 + keelDrop
-    } else {
-      y *= 1.0 - dorsalFlatten
-    }
-    pos.setXYZ(i, x, y, z)
-  }
-  applySoftSphericalNormals(geo, 0, 0, 0, 0.36)
-  return geo
-}
-
-function enforceGroupGouacheMaterials(
-  root: THREE.Object3D,
-  sharedUniforms?: GhibliShaderUniforms,
-  castShadow = true
-): void {
-  root.traverse((obj) => {
-    if (obj instanceof THREE.Mesh) {
-      obj.castShadow = castShadow
-      obj.receiveShadow = true
-      if (Array.isArray(obj.material)) {
-        for (const m of obj.material) enforceGhibliGouacheMaterial(m, sharedUniforms)
-      } else if (obj.material) {
-        enforceGhibliGouacheMaterial(obj.material, sharedUniforms)
-      }
-    }
-  })
-}
+const _splinePos = new THREE.Vector3()
+const _splineTan = new THREE.Vector3()
 
 // ============================================================================
-// 1. Procedural Matte Gouache CanvasTextures (Cached & SSR-Safe)
-// ============================================================================
-
-const _roosterPlumageCache = new Map<'rooster' | 'hen', THREE.Texture>()
-let _papilioWingTexCache: THREE.Texture | null = null
-const _fishScaleTexCache = new Map<'ca_lang_catfish' | 'golden_carp', THREE.Texture>()
-
-function createSsrFallbackTexture(hexColor: string): THREE.DataTexture {
-  const c = new THREE.Color(hexColor)
-  const data = new Uint8Array([
-    Math.round(c.r * 255),
-    Math.round(c.g * 255),
-    Math.round(c.b * 255),
-    255,
-  ])
-  const tex = new THREE.DataTexture(data, 1, 1, THREE.RGBAFormat)
-  tex.colorSpace = THREE.SRGBColorSpace
-  tex.needsUpdate = true
-  return tex
-}
-
-export function getRoosterPlumageTexture(variant: 'rooster' | 'hen' = 'rooster'): THREE.Texture {
-  const cached = _roosterPlumageCache.get(variant)
-  if (cached) return cached
-  if (typeof document === 'undefined') {
-    const fallback = createSsrFallbackTexture(variant === 'rooster' ? '#c98835' : '#9c4822')
-    _roosterPlumageCache.set(variant, fallback)
-    return fallback
-  }
-
-  const size = 256
-  const canvas = document.createElement('canvas')
-  canvas.width = size
-  canvas.height = size
-  const ctx = canvas.getContext('2d')
-  if (!ctx) {
-    const fallback = createSsrFallbackTexture('#b8682b')
-    _roosterPlumageCache.set(variant, fallback)
-    return fallback
-  }
-
-  const rng = createDeterministicRng(variant === 'rooster' ? 3011 : 1097)
-  const grad = ctx.createLinearGradient(0, 0, 0, size)
-  if (variant === 'rooster') {
-    // Top (v=1 anterior chest/neck) golden-ochre hackle -> mid speckled russet -> lower umber thigh
-    grad.addColorStop(0.0, '#eab94f')
-    grad.addColorStop(0.30, '#d28931')
-    grad.addColorStop(0.58, '#a85523')
-    grad.addColorStop(0.84, '#6e3c24')
-    grad.addColorStop(1.0, '#362d29')
-  } else {
-    grad.addColorStop(0.0, '#c87732')
-    grad.addColorStop(0.28, '#a64d23')
-    grad.addColorStop(0.72, '#8f3f1d')
-    grad.addColorStop(1.0, '#5a2d1b')
-  }
-  ctx.fillStyle = grad
-  ctx.fillRect(0, 0, size, size)
-
-  // Overlapping hand-painted Kazuo Oga gouache feather arcs & spangles (ref_01.jpg, ref_03.jpg)
-  for (let row = 0; row < 22; row++) {
-    const y = (row / 22) * size
-    const cols = 16
-    for (let col = 0; col < cols; col++) {
-      const x = ((col + (row % 2) * 0.5) / cols) * size
-      const r = 8 + rng() * 3.5
-      if (variant === 'rooster' && row < 7) {
-        // Pointed golden-straw hackle lance strokes
-        ctx.fillStyle = rng() > 0.45 ? '#f2d374' : '#d89634'
-        ctx.beginPath()
-        ctx.moveTo(x - 4, y)
-        ctx.lineTo(x + 4, y)
-        ctx.lineTo(x + (rng() - 0.5) * 3, y + 18)
-        ctx.closePath()
-        ctx.fill()
-      } else if (variant === 'rooster') {
-        // Speckled russet-buff feather with dark umber-charcoal crescent lacing (matte gouache)
-        ctx.fillStyle = rng() > 0.5 ? '#c67532' : '#9e4c21'
-        ctx.beginPath()
-        ctx.arc(x, y, r, 0, Math.PI, false)
-        ctx.fill()
-        ctx.strokeStyle = '#2b221e'
-        ctx.lineWidth = 2.4
-        ctx.beginPath()
-        ctx.arc(x, y + 1.5, r * 0.82, 0.15 * Math.PI, 0.85 * Math.PI, false)
-        ctx.stroke()
-      } else {
-        // Warm russet-chestnut hen feather with golden-cinnamon shaft & soft umber margin
-        ctx.fillStyle = rng() > 0.45 ? '#b45828' : '#893b1b'
-        ctx.beginPath()
-        ctx.arc(x, y, r, 0, Math.PI, false)
-        ctx.fill()
-        ctx.strokeStyle = row < 6 ? '#dfa04e' : '#5c2614'
-        ctx.lineWidth = 1.6
-        ctx.beginPath()
-        ctx.arc(x, y + 1, r * 0.85, 0.12 * Math.PI, 0.88 * Math.PI, false)
-        ctx.stroke()
-      }
-    }
-  }
-
-  const tex = new THREE.CanvasTexture(canvas)
-  tex.wrapS = THREE.RepeatWrapping
-  tex.wrapT = THREE.ClampToEdgeWrapping
-  tex.colorSpace = THREE.SRGBColorSpace
-  tex.needsUpdate = true
-  _roosterPlumageCache.set(variant, tex)
-  return tex
-}
-
-export function getPapilioParisWingTexture(): THREE.Texture {
-  if (_papilioWingTexCache) return _papilioWingTexCache
-  if (typeof document === 'undefined') {
-    _papilioWingTexCache = createSsrFallbackTexture('#234236')
-    return _papilioWingTexCache
-  }
-
-  const size = 512
-  const canvas = document.createElement('canvas')
-  canvas.width = size
-  canvas.height = size
-  const ctx = canvas.getContext('2d')
-  if (!ctx) {
-    _papilioWingTexCache = createSsrFallbackTexture('#234236')
-    return _papilioWingTexCache
-  }
-
-  // UV convention for unilateral right-wing plane (mirrored via UV/scale for left wing):
-  // u = 0.0 (thorax hinge) -> u = 1.0 (outer wing margin); v = 1.0 (forewing apex) -> v = 0.0 (swallowtail tip)
-  const bg = ctx.createRadialGradient(40, size * 0.44, 20, size * 0.55, size * 0.5, size * 0.72)
-  bg.addColorStop(0.0, '#1b2a22')
-  bg.addColorStop(0.65, '#203328')
-  bg.addColorStop(1.0, '#1c2b23')
-  ctx.fillStyle = bg
-  ctx.fillRect(0, 0, size, size)
-
-  // Subtle radiating wing venation in deep forest-slate (#16221b)
-  ctx.strokeStyle = '#16221b'
-  ctx.lineWidth = 2.6
-  const veinTargets: Array<[number, number]> = [
-    [size * 0.96, size * 0.08],
-    [size * 0.98, size * 0.22],
-    [size * 0.94, size * 0.36],
-    [size * 0.84, size * 0.50],
-    [size * 0.76, size * 0.66],
-    [size * 0.64, size * 0.82],
-    [size * 0.46, size * 0.97],
-    [size * 0.24, size * 0.86],
-  ]
-  for (const [vx, vy] of veinTargets) {
-    ctx.beginPath()
-    ctx.moveTo(14, size * 0.44)
-    ctx.quadraticCurveTo(size * 0.36, (size * 0.44 + vy) * 0.48, vx, vy)
-    ctx.stroke()
-  }
-
-  // Soft emerald-chartreuse post-discal forewing band (ref_02.jpg)
-  const fwBand = ctx.createLinearGradient(size * 0.28, size * 0.42, size * 0.62, size * 0.28)
-  fwBand.addColorStop(0.0, 'rgba(98, 212, 102, 0.0)')
-  fwBand.addColorStop(0.45, 'rgba(116, 224, 108, 0.55)')
-  fwBand.addColorStop(1.0, 'rgba(98, 212, 102, 0.0)')
-  ctx.fillStyle = fwBand
-  ctx.beginPath()
-  ctx.ellipse(size * 0.42, size * 0.39, size * 0.22, size * 0.05, -0.35, 0, Math.PI * 2)
-  ctx.fill()
-
-  // Luminous turquoise-jade hindwing patch (#4cd4c8 -> #86f5ed, ref_02.jpg)
-  const patchGrad = ctx.createRadialGradient(
-    size * 0.36,
-    size * 0.56,
-    8,
-    size * 0.40,
-    size * 0.58,
-    size * 0.21
-  )
-  patchGrad.addColorStop(0.0, '#8cf7ee')
-  patchGrad.addColorStop(0.55, '#4cd4c8')
-  patchGrad.addColorStop(0.88, '#28a99e')
-  patchGrad.addColorStop(1.0, 'rgba(32, 51, 40, 0.0)')
-  ctx.fillStyle = patchGrad
-  ctx.beginPath()
-  ctx.moveTo(size * 0.24, size * 0.47)
-  ctx.quadraticCurveTo(size * 0.36, size * 0.44, size * 0.47, size * 0.53)
-  ctx.quadraticCurveTo(size * 0.60, size * 0.60, size * 0.56, size * 0.66)
-  ctx.quadraticCurveTo(size * 0.38, size * 0.67, size * 0.21, size * 0.61)
-  ctx.closePath()
-  ctx.fill()
-
-  // Tornal terracotta-crimson eyespot ring (ocellus) + violet-blue arc & plum pupil
-  const eyeX = size * 0.16
-  const eyeY = size * 0.64
-  ctx.fillStyle = '#cf472e'
-  ctx.beginPath()
-  ctx.ellipse(eyeX, eyeY, 22, 17, -0.2, 0, Math.PI * 2)
-  ctx.fill()
-  ctx.fillStyle = '#251e2b'
-  ctx.beginPath()
-  ctx.ellipse(eyeX + 1, eyeY + 4, 15, 11, -0.2, 0, Math.PI * 2)
-  ctx.fill()
-  ctx.strokeStyle = '#7592e0'
-  ctx.lineWidth = 3.2
-  ctx.beginPath()
-  ctx.arc(eyeX, eyeY + 2, 13, Math.PI * 1.12, Math.PI * 1.88)
-  ctx.stroke()
-
-  // Fine chartreuse-gold & emerald iridescent scale speckles across velvet wings
-  const rng = createDeterministicRng(8821)
-  for (let i = 0; i < 2400; i++) {
-    const sx = rng() * size
-    const sy = rng() * size
-    // Lighter dusting over the turquoise patch core so patch stays luminous
-    const inPatch = Math.hypot(sx - size * 0.38, sy - size * 0.57) < size * 0.12
-    if (inPatch && rng() > 0.15) continue
-    ctx.fillStyle = rng() > 0.38 ? '#9ce368' : '#58c977'
-    ctx.globalAlpha = 0.42 + rng() * 0.48
-    const sr = 0.9 + rng() * 1.35
-    ctx.fillRect(sx, sy, sr, sr)
-  }
-  ctx.globalAlpha = 1.0
-
-  // Pale cream marginal lunules along scalloped hindwing notches
-  ctx.strokeStyle = '#efe9d5'
-  ctx.lineWidth = 3.5
-  const lunules: Array<[number, number]> = [
-    [size * 0.66, size * 0.66],
-    [size * 0.57, size * 0.76],
-    [size * 0.34, size * 0.81],
-  ]
-  for (const [lx, ly] of lunules) {
-    ctx.beginPath()
-    ctx.arc(lx, ly, 9, Math.PI * 0.65, Math.PI * 1.35)
-    ctx.stroke()
-  }
-
-  const tex = new THREE.CanvasTexture(canvas)
-  tex.colorSpace = THREE.SRGBColorSpace
-  tex.needsUpdate = true
-  _papilioWingTexCache = tex
-  return tex
-}
-
-export function getFishScaleGouacheTexture(
-  variant: 'ca_lang_catfish' | 'golden_carp'
-): THREE.Texture {
-  const cached = _fishScaleTexCache.get(variant)
-  if (cached) return cached
-  if (typeof document === 'undefined') {
-    const fb = createSsrFallbackTexture(variant === 'ca_lang_catfish' ? '#566450' : '#e68432')
-    _fishScaleTexCache.set(variant, fb)
-    return fb
-  }
-
-  const size = 256
-  const canvas = document.createElement('canvas')
-  canvas.width = size
-  canvas.height = size
-  const ctx = canvas.getContext('2d')
-  if (!ctx) {
-    const fb = createSsrFallbackTexture('#e68432')
-    _fishScaleTexCache.set(variant, fb)
-    return fb
-  }
-
-  const rng = createDeterministicRng(variant === 'ca_lang_catfish' ? 4409 : 7713)
-  const grad = ctx.createLinearGradient(0, 0, size, 0)
-  if (variant === 'ca_lang_catfish') {
-    // Olive-slate dorsal -> bronze-sage lateral -> pale cream-silver catfish belly
-    grad.addColorStop(0.0, '#414f40')
-    grad.addColorStop(0.45, '#64725a')
-    grad.addColorStop(0.78, '#aeb5a2')
-    grad.addColorStop(1.0, '#dfdcd0')
-    ctx.fillStyle = grad
-    ctx.fillRect(0, 0, size, size)
-    for (let i = 0; i < 68; i++) {
-      ctx.fillStyle = rng() > 0.5 ? 'rgba(44, 58, 46, 0.46)' : 'rgba(122, 134, 102, 0.34)'
-      ctx.beginPath()
-      ctx.ellipse(rng() * size * 0.78, rng() * size, 6 + rng() * 14, 4 + rng() * 9, rng() * 3, 0, Math.PI * 2)
-      ctx.fill()
-    }
-  } else {
-    // Warm vermilion-gold carp dorsal -> tangerine flank -> butter-gold belly
-    grad.addColorStop(0.0, '#cc4f22')
-    grad.addColorStop(0.42, '#ea8c2f')
-    grad.addColorStop(0.80, '#f4be52')
-    grad.addColorStop(1.0, '#f8de8e')
-    ctx.fillStyle = grad
-    ctx.fillRect(0, 0, size, size)
-    for (let row = 0; row < 18; row++) {
-      const y = (row / 18) * size
-      for (let col = 0; col < 14; col++) {
-        const x = ((col + (row % 2) * 0.5) / 14) * size
-        ctx.strokeStyle = 'rgba(168, 58, 22, 0.45)'
-        ctx.lineWidth = 1.8
-        ctx.beginPath()
-        ctx.arc(x, y, 9.5, 0, Math.PI, false)
-        ctx.stroke()
-      }
-    }
-  }
-
-  const tex = new THREE.CanvasTexture(canvas)
-  tex.wrapS = THREE.RepeatWrapping
-  tex.wrapT = THREE.RepeatWrapping
-  tex.colorSpace = THREE.SRGBColorSpace
-  tex.needsUpdate = true
-  _fishScaleTexCache.set(variant, tex)
-  return tex
-}
-
-// ============================================================================
-// 2. Hero Creature Group 1: Đàn Gà Bản (Rooster, Mother Hen & Golden Chicks)
+// 4. Hero Creature Group 1: Đàn Gà Bản (Rooster, Mother Hen & Golden Chicks)
 // ============================================================================
 
 export type ChickenVariant = 'rooster' | 'hen' | 'chick'
@@ -534,9 +178,12 @@ export interface SingleChickenRigOptions {
   sharedUniforms?: GhibliShaderUniforms
 }
 
-export interface ChickenLegJoints {
+export interface ChickenLegJoints extends AvianAnatomicalLeg {
+  /** Backward-compatible alias for `hipPivot` */
   thigh: THREE.Group
+  /** Backward-compatible alias for `hockPivot` */
   tarsus: THREE.Group
+  /** Backward-compatible alias for `footPivot` */
   foot: THREE.Group
 }
 
@@ -546,103 +193,41 @@ export interface SingleChickenRig {
   hipHeightM: number
   bodyPivot: THREE.Group
   neckPivot: THREE.Group
+  neckMid: THREE.Group
+  neckUpper: THREE.Group
   headPivot: THREE.Group
+  beakUpper: THREE.Object3D | null
+  beakLower: THREE.Object3D | null
+  eyelidL: THREE.Object3D | null
+  eyelidR: THREE.Object3D | null
   eyelids: THREE.Mesh[]
+  wattlePivotL: THREE.Object3D | null
+  wattlePivotR: THREE.Object3D | null
   wingL: THREE.Group
   wingR: THREE.Group
+  wingChainL: AvianWingChain
+  wingChainR: AvianWingChain
   tailPivot: THREE.Group
   legL: ChickenLegJoints
   legR: ChickenLegJoints
-  update(dt: number, elapsed: number): void
+  studioRig: AvianStudioRig
+  update(
+    dt: number,
+    elapsed: number,
+    behaviorOverride?: AvianBehaviorMode,
+    speedMps?: number,
+    groundSlopeRad?: number,
+  ): void
+  dispose(): void
 }
 
-function createFivePointCombGeometry(scaleFactor: number): THREE.ExtrudeGeometry {
-  const s = scaleFactor
-  const shape = new THREE.Shape()
-  shape.moveTo(-0.028 * s, 0)
-  shape.quadraticCurveTo(-0.036 * s, 0.018 * s, -0.024 * s, 0.032 * s)
-  shape.lineTo(-0.017 * s, 0.019 * s)
-  shape.lineTo(-0.011 * s, 0.041 * s)
-  shape.lineTo(-0.004 * s, 0.023 * s)
-  shape.lineTo(0.004 * s, 0.046 * s)
-  shape.lineTo(0.011 * s, 0.024 * s)
-  shape.lineTo(0.019 * s, 0.040 * s)
-  shape.lineTo(0.024 * s, 0.020 * s)
-  shape.lineTo(0.032 * s, 0.031 * s)
-  shape.quadraticCurveTo(0.034 * s, 0.010 * s, 0.022 * s, 0)
-  shape.closePath()
-
-  const geo = new THREE.ExtrudeGeometry(shape, {
-    depth: 0.007 * s,
-    bevelEnabled: true,
-    bevelThickness: 0.0025 * s,
-    bevelSize: 0.002 * s,
-    bevelSegments: 2,
-  })
-  geo.rotateY(Math.PI * 0.5)
-  geo.translate(0, 0, 0)
-  return geo
-}
-
-function buildChickenLeg(
-  sideSign: number,
-  hipX: number,
-  hipY: number,
-  hipZ: number,
-  isRooster: boolean,
-  thighMat: THREE.Material,
-  shankMat: THREE.Material
-): ChickenLegJoints {
-  const toeRadius = hipY * 0.035
-  const thighLen = hipY * 0.465
-  const tarsusLen = hipY * 0.50
-
-  const thigh = new THREE.Group()
-  thigh.name = sideSign < 0 ? 'chicken_legL_thigh' : 'chicken_legR_thigh'
-  thigh.position.set(sideSign * hipX, hipY, hipZ)
-
-  const thighGeo = new THREE.CylinderGeometry(hipY * 0.055, hipY * 0.11, thighLen, 9)
-  thighGeo.translate(0, -thighLen * 0.5, 0)
-  thigh.add(new THREE.Mesh(thighGeo, thighMat))
-
-  const tarsus = new THREE.Group()
-  tarsus.name = sideSign < 0 ? 'chicken_legL_tarsus' : 'chicken_legR_tarsus'
-  tarsus.position.set(0, -thighLen, 0)
-  thigh.add(tarsus)
-
-  const shankGeo = new THREE.CylinderGeometry(toeRadius * 0.85, toeRadius * 1.15, tarsusLen, 8)
-  shankGeo.translate(0, -tarsusLen * 0.5, 0)
-  tarsus.add(new THREE.Mesh(shankGeo, shankMat))
-
-  if (isRooster) {
-    const spurGeo = new THREE.ConeGeometry(toeRadius * 0.75, tarsusLen * 0.28, 6)
-    spurGeo.rotateX(-Math.PI * 0.62)
-    spurGeo.rotateZ(sideSign * 0.32)
-    const spur = new THREE.Mesh(spurGeo, shankMat)
-    spur.position.set(-sideSign * toeRadius * 0.9, -tarsusLen * 0.58, -toeRadius * 1.4)
-    tarsus.add(spur)
+function wrapChickenLegJoints(leg: AvianAnatomicalLeg): ChickenLegJoints {
+  return {
+    ...leg,
+    thigh: leg.hipPivot,
+    tarsus: leg.hockPivot,
+    foot: leg.footPivot,
   }
-
-  const foot = new THREE.Group()
-  foot.name = sideSign < 0 ? 'chicken_legL_foot' : 'chicken_legR_foot'
-  foot.position.set(0, -tarsusLen, 0)
-  tarsus.add(foot)
-
-  const toeLen = hipY * 0.25
-  for (const yaw of [-0.46, 0.0, 0.46]) {
-    const toeGeo = new THREE.CylinderGeometry(toeRadius * 0.58, toeRadius * 0.92, toeLen, 6)
-    toeGeo.rotateX(Math.PI * 0.5)
-    toeGeo.translate(0, 0, toeLen * 0.48)
-    const toe = new THREE.Mesh(toeGeo, shankMat)
-    toe.rotation.y = yaw
-    foot.add(toe)
-  }
-  const halluxGeo = new THREE.CylinderGeometry(toeRadius * 0.55, toeRadius * 0.8, toeLen * 0.52, 6)
-  halluxGeo.rotateX(-Math.PI * 0.5)
-  halluxGeo.translate(0, 0, -toeLen * 0.24)
-  foot.add(new THREE.Mesh(halluxGeo, shankMat))
-
-  return { thigh, tarsus, foot }
 }
 
 export function createSingleChickenRig(options: SingleChickenRigOptions = {}): SingleChickenRig {
@@ -651,376 +236,121 @@ export function createSingleChickenRig(options: SingleChickenRigOptions = {}): S
   const seed = options.seed ?? 17
   const sharedUniforms = options.sharedUniforms
 
-  const group = new THREE.Group()
-  group.name = `chicken_rig_${variant}`
-
-  const isRooster = variant === 'rooster'
-  const isChick = variant === 'chick'
-  const hipY = isChick ? 0.056 : isRooster ? 0.215 : 0.162
-
-  const combMat = createGhibliGouacheMaterial({
-    color: '#cf2d30',
-    roughness: 0.78,
-    sharedUniforms,
-  })
-  const beakMat = createGhibliGouacheMaterial({
-    color: isChick ? '#eb9b38' : '#e2b659',
-    roughness: 0.76,
-    sharedUniforms,
-  })
-  const shankMat = createGhibliGouacheMaterial({
-    color: isChick ? '#e38b3d' : isRooster ? '#e5dec8' : '#d6ae5a',
-    roughness: 0.82,
-    sharedUniforms,
-  })
-  const eyeMat = createGhibliGouacheMaterial({
-    color: '#261e1b',
-    roughness: 0.75,
-    sharedUniforms,
-  })
-  const catchlightMat = createGhibliGouacheMaterial({
-    color: '#fffaf0',
-    roughness: 0.8,
-    sharedUniforms,
-  })
-
-  const bodyPivot = new THREE.Group()
-  bodyPivot.name = 'bodyPivot'
-  bodyPivot.position.set(0, hipY, 0)
-  group.add(bodyPivot)
-
-  const neckPivot = new THREE.Group()
-  neckPivot.name = 'neckPivot'
-  bodyPivot.add(neckPivot)
-
-  const headPivot = new THREE.Group()
-  headPivot.name = 'headPivot'
-  neckPivot.add(headPivot)
-
-  const wingL = new THREE.Group()
-  wingL.name = 'wingL'
-  const wingR = new THREE.Group()
-  wingR.name = 'wingR'
-  bodyPivot.add(wingL, wingR)
-
-  const tailPivot = new THREE.Group()
-  tailPivot.name = 'tailPivot'
-  bodyPivot.add(tailPivot)
-
-  const eyelids: THREE.Mesh[] = []
-  let thighMat: THREE.Material
-
-  if (isChick) {
-    // Pass 1-4 Chick: Soft normal-transferred round golden-cream downy puff (ref_01.jpg)
-    const downMat = createGhibliGouacheMaterial({
-      color: '#f3dc92',
-      roughness: 0.9,
-      sharedUniforms,
-    })
-    const honeyBackMat = createGhibliGouacheMaterial({
-      color: '#dda04e',
-      roughness: 0.9,
-      sharedUniforms,
-    })
-    thighMat = downMat
-
-    const puffGeo = applySoftSphericalNormals(new THREE.SphereGeometry(0.043, 14, 12), 0, 0, 0, 0.85)
-    puffGeo.scale(0.92, 0.88, 1.12)
-    bodyPivot.add(new THREE.Mesh(puffGeo, downMat))
-
-    const backCapGeo = applySoftSphericalNormals(
-      new THREE.SphereGeometry(0.036, 12, 10),
-      0,
-      0.01,
-      0,
-      0.85
-    )
-    backCapGeo.scale(0.85, 0.55, 0.98)
-    const backCap = new THREE.Mesh(backCapGeo, honeyBackMat)
-    backCap.position.set(0, 0.016, -0.004)
-    bodyPivot.add(backCap)
-
-    neckPivot.position.set(0, 0.022, 0.032)
-    headPivot.position.set(0, 0.018, 0.008)
-    const headGeo = applySoftSphericalNormals(new THREE.SphereGeometry(0.026, 12, 10), 0, 0, 0, 0.88)
-    headPivot.add(new THREE.Mesh(headGeo, downMat))
-
-    const beakGeo = new THREE.ConeGeometry(0.007, 0.019, 7)
-    beakGeo.rotateX(Math.PI * 0.5)
-    const beak = new THREE.Mesh(beakGeo, beakMat)
-    beak.position.set(0, -0.002, 0.028)
-    headPivot.add(beak)
-
-    for (const s of [-1, 1]) {
-      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.0045, 7, 6), eyeMat)
-      eye.position.set(s * 0.018, 0.005, 0.015)
-      headPivot.add(eye)
-      const glint = new THREE.Mesh(new THREE.SphereGeometry(0.0018, 5, 5), catchlightMat)
-      glint.position.set(s * 0.021, 0.007, 0.017)
-      headPivot.add(glint)
-
-      const wGeo = applySoftSphericalNormals(new THREE.SphereGeometry(0.022, 9, 8), 0, 0, 0, 0.8)
-      wGeo.scale(0.32, 0.68, 1.15)
-      const wMesh = new THREE.Mesh(wGeo, honeyBackMat)
-      wMesh.position.set(s * 0.006, -0.006, -0.01)
-      const wTarget = s < 0 ? wingL : wingR
-      wTarget.position.set(s * 0.034, 0.008, 0.005)
-      wTarget.add(wMesh)
-    }
-
-    tailPivot.position.set(0, 0.012, -0.044)
-    const tailTuftGeo = new THREE.ConeGeometry(0.014, 0.026, 7)
-    tailTuftGeo.rotateX(-Math.PI * 0.36)
-    tailPivot.add(new THREE.Mesh(tailTuftGeo, downMat))
-  } else {
-    // Adult Rooster (ref_03.jpg) & Mother Hen (ref_01.jpg)
-    const bodyTex = getRoosterPlumageTexture(isRooster ? 'rooster' : 'hen')
-    const plumageMat = createGhibliGouacheMaterial({
-      color: '#ffffff',
-      map: bodyTex,
-      roughness: 0.84,
-      sharedUniforms,
-    })
-    const hackleMat = createGhibliGouacheMaterial({
-      color: isRooster ? '#e2a93b' : '#b85c27',
-      roughness: 0.82,
-      sharedUniforms,
-    })
-    const wingMat = createGhibliGouacheMaterial({
-      color: isRooster ? '#9e471e' : '#8c3d1b',
-      roughness: 0.84,
-      sharedUniforms,
-    })
-    thighMat = createGhibliGouacheMaterial({
-      color: isRooster ? '#473932' : '#7b381b',
-      roughness: 0.86,
-      sharedUniforms,
-    })
-
-    const bScale = isRooster ? 1.0 : 0.86
-    const keelGeo = createBoatKeelLatheGeometry(
-      [
-        [-0.145 * bScale, 0.018 * bScale],
-        [-0.115 * bScale, 0.068 * bScale],
-        [-0.060 * bScale, 0.098 * bScale],
-        [0.010 * bScale, 0.106 * bScale],
-        [0.075 * bScale, 0.095 * bScale],
-        [0.125 * bScale, 0.064 * bScale],
-        [0.150 * bScale, 0.026 * bScale],
-      ],
-      0.82,
-      0.28,
-      0.10,
-      18
-    )
-    const bodyMesh = new THREE.Mesh(keelGeo, plumageMat)
-    bodyMesh.rotation.x = isRooster ? -0.18 : -0.06
-    bodyMesh.position.set(0, 0.032 * bScale, 0.005 * bScale)
-    bodyPivot.add(bodyMesh)
-
-    // Flared hackle neck collar (LatheGeometry bell)
-    neckPivot.position.set(0, 0.068 * bScale, 0.098 * bScale)
-    const neckLen = isRooster ? 0.125 : 0.088
-    const hacklePts = [
-      new THREE.Vector2(0.066 * bScale, -0.018),
-      new THREE.Vector2(0.056 * bScale, neckLen * 0.28),
-      new THREE.Vector2(0.042 * bScale, neckLen * 0.68),
-      new THREE.Vector2(0.028 * bScale, neckLen),
-    ]
-    const hackleGeo = new THREE.LatheGeometry(hacklePts, 16)
-    applySoftSphericalNormals(hackleGeo, 0, neckLen * 0.4, 0, 0.45)
-    const hackleMesh = new THREE.Mesh(hackleGeo, hackleMat)
-    hackleMesh.rotation.x = 0.16
-    neckPivot.add(hackleMesh)
-
-    headPivot.position.set(0, neckLen * 0.96, 0.016)
-    const skullGeo = applySoftSphericalNormals(
-      new THREE.SphereGeometry(0.032 * bScale, 12, 10),
-      0,
-      0,
-      0,
-      0.6
-    )
-    skullGeo.scale(0.84, 0.92, 1.15)
-    headPivot.add(new THREE.Mesh(skullGeo, hackleMat))
-
-    // 5-point serrated crimson comb + twin crimson wattles + pale earlobe (ref_03.jpg)
-    const combGeo = createFivePointCombGeometry(isRooster ? 1.18 : 0.62)
-    const combMesh = new THREE.Mesh(combGeo, combMat)
-    combMesh.position.set(0, 0.022 * bScale, 0.006 * bScale)
-    headPivot.add(combMesh)
-
-    const wattleR = isRooster ? 0.016 : 0.008
-    const wattleLen = isRooster ? 0.036 : 0.016
-    const wattleGeo = new THREE.LatheGeometry(
-      [
-        new THREE.Vector2(0.003, 0),
-        new THREE.Vector2(wattleR, -wattleLen * 0.58),
-        new THREE.Vector2(wattleR * 0.55, -wattleLen),
-        new THREE.Vector2(0.001, -wattleLen * 1.05),
-      ],
-      10
-    )
-    wattleGeo.scale(0.45, 1.0, 1.0)
-    const earlobeMat = createGhibliGouacheMaterial({
-      color: '#ede3cf',
-      roughness: 0.82,
-      sharedUniforms,
-    })
-    const lidMat = createGhibliGouacheMaterial({
-      color: '#c9433b',
-      roughness: 0.82,
-      sharedUniforms,
-    })
-
-    for (const s of [-1, 1]) {
-      const wattle = new THREE.Mesh(wattleGeo, combMat)
-      wattle.position.set(s * 0.009 * bScale, -0.012 * bScale, 0.022 * bScale)
-      wattle.rotation.z = s * 0.14
-      headPivot.add(wattle)
-
-      if (isRooster) {
-        const lobe = new THREE.Mesh(new THREE.SphereGeometry(0.010, 8, 7), earlobeMat)
-        lobe.scale.set(0.38, 1.15, 0.85)
-        lobe.position.set(s * 0.026, -0.006, -0.002)
-        headPivot.add(lobe)
-      }
-
-      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.0055 * bScale, 8, 7), eyeMat)
-      eye.position.set(s * 0.024 * bScale, 0.006 * bScale, 0.015 * bScale)
-      headPivot.add(eye)
-      const glint = new THREE.Mesh(new THREE.SphereGeometry(0.0022 * bScale, 5, 5), catchlightMat)
-      glint.position.set(s * 0.028 * bScale, 0.008 * bScale, 0.017 * bScale)
-      headPivot.add(glint)
-
-      const lid = new THREE.Mesh(new THREE.SphereGeometry(0.0062 * bScale, 8, 6), lidMat)
-      lid.position.copy(eye.position)
-      lid.scale.set(1, 0.12, 1)
-      lid.visible = false
-      headPivot.add(lid)
-      eyelids.push(lid)
-
-      // Cambered folded wing shell
-      const wCurve = new THREE.CatmullRomCurve3([
-        new THREE.Vector3(0, 0.01, 0.04 * bScale),
-        new THREE.Vector3(s * 0.016 * bScale, -0.012 * bScale, -0.03 * bScale),
-        new THREE.Vector3(s * 0.006 * bScale, -0.028 * bScale, -0.11 * bScale),
-      ])
-      const wShellGeo = new THREE.TubeGeometry(wCurve, 10, 0.034 * bScale, 8, false)
-      wShellGeo.scale(0.38, 1.28, 1.0)
-      const wTarget = s < 0 ? wingL : wingR
-      wTarget.position.set(s * 0.068 * bScale, 0.052 * bScale, 0.028 * bScale)
-      wTarget.add(new THREE.Mesh(wShellGeo, wingMat))
-    }
-
-    const upperBeakGeo = new THREE.ConeGeometry(0.011 * bScale, 0.032 * bScale, 8)
-    upperBeakGeo.rotateX(Math.PI * 0.54)
-    const upperBeak = new THREE.Mesh(upperBeakGeo, beakMat)
-    upperBeak.position.set(0, -0.001 * bScale, 0.044 * bScale)
-    headPivot.add(upperBeak)
-
-    // 5-plume arched sickle tail (TubeGeometry parabolic arcs for rooster, fan tail for hen)
-    tailPivot.position.set(0, 0.062 * bScale, -0.118 * bScale)
-    if (isRooster) {
-      const viridianMat = createGhibliGouacheMaterial({
-        color: '#1e3d36',
-        roughness: 0.78,
-        sharedUniforms,
-      })
-      const creamPlumeMat = createGhibliGouacheMaterial({
-        color: '#f2efe4',
-        roughness: 0.82,
-        sharedUniforms,
-      })
-      for (let p = 0; p < 5; p++) {
-        const spread = (p - 2) * 0.018
-        const archH = 0.19 + (2 - Math.abs(p - 2)) * 0.036
-        const dropZ = -0.17 - (2 - Math.abs(p - 2)) * 0.035
-        const plumeCurve = new THREE.CatmullRomCurve3([
-          new THREE.Vector3(spread * 0.25, 0, 0),
-          new THREE.Vector3(spread * 0.65, archH * 0.72, dropZ * 0.34),
-          new THREE.Vector3(spread, archH, dropZ * 0.72),
-          new THREE.Vector3(spread * 1.18, archH * 0.56, dropZ),
-        ])
-        const plumeGeo = new THREE.TubeGeometry(plumeCurve, 14, 0.013, 6, false)
-        plumeGeo.scale(0.52, 1.35, 1.0)
-        // Alternate white & deep viridian-slate sickles just like ref_03.jpg!
-        const isCream = p === 1 || p === 3
-        tailPivot.add(new THREE.Mesh(plumeGeo, isCream ? creamPlumeMat : viridianMat))
-      }
-    } else {
-      const henTailDarkMat = createGhibliGouacheMaterial({
-        color: '#2e2420',
-        roughness: 0.84,
-        sharedUniforms,
-      })
-      for (let p = 0; p < 5; p++) {
-        const spread = (p - 2) * 0.011
-        const fanCurve = new THREE.CatmullRomCurve3([
-          new THREE.Vector3(spread * 0.3, 0, 0),
-          new THREE.Vector3(spread * 0.8, 0.065, -0.045),
-          new THREE.Vector3(spread, 0.105, -0.085),
-        ])
-        const fanGeo = new THREE.TubeGeometry(fanCurve, 8, 0.011, 6, false)
-        fanGeo.scale(0.45, 1.3, 1.0)
-        tailPivot.add(new THREE.Mesh(fanGeo, p % 2 === 0 ? henTailDarkMat : wingMat))
-      }
-    }
-  }
-
-  const hipHalfX = isChick ? 0.018 : isRooster ? 0.044 : 0.038
-  const legL = buildChickenLeg(-1, hipHalfX, hipY, -0.008, isRooster, thighMat, shankMat)
-  const legR = buildChickenLeg(1, hipHalfX, hipY, -0.008, isRooster, thighMat, shankMat)
-  group.add(legL.thigh, legR.thigh)
-
-  group.scale.setScalar(scale)
-  enforceGroupGouacheMaterials(group, sharedUniforms)
-
+  const built = buildHighlandPoultryStudioRig(variant, scale, seed, sharedUniforms)
+  const sr = built.studioRig
+  const legL = wrapChickenLegJoints(sr.legL!)
+  const legR = wrapChickenLegJoints(sr.legR!)
   const phaseOffset = (seed % 97) * 0.13
-  const update = (_dt: number, elapsed: number): void => {
+
+  const update = (
+    dt: number,
+    elapsed: number,
+    behaviorOverride?: AvianBehaviorMode,
+    speedMps?: number,
+    groundSlopeRad = 0,
+  ): void => {
     const t = elapsed + phaseOffset
-    const cycle = t % 5.2
-    if (cycle < 1.8) {
-      // Rapid 7 Hz multi-tap ground pecking
-      const peckWave = Math.abs(Math.sin(cycle * Math.PI * 7.0))
-      bodyPivot.rotation.x = 0.28 + peckWave * 0.14
-      neckPivot.rotation.x = 0.52 + peckWave * 0.36
-      headPivot.rotation.x = 0.18
-      legL.thigh.rotation.x = 0
-      legR.thigh.rotation.x = 0
+    let mode: AvianBehaviorMode
+    let modeTimer = t
+    let effSpeed = speedMps ?? 0
+
+    if (behaviorOverride !== undefined) {
+      mode = behaviorOverride
+      if (mode === 'walking' && effSpeed <= 0) {
+        effSpeed = (variant === 'chick' ? 0.32 : variant === 'rooster' ? 0.42 : 0.36) * scale
+      }
+    } else if (variant === 'rooster') {
+      const cyc = ((t % 7.4) + 7.4) % 7.4
+      if (cyc < 2.2) {
+        mode = 'walking'
+        effSpeed = 0.40 * scale
+      } else if (cyc < 4.0) {
+        mode = 'rooster_crow'
+        modeTimer = cyc - 2.2
+      } else if (cyc < 5.6) {
+        mode = 'foraging_peck'
+        modeTimer = cyc - 4.0
+      } else {
+        mode = 'idle_lookout'
+        modeTimer = cyc - 5.6
+      }
+    } else if (variant === 'hen') {
+      const cyc = ((t % 6.8) + 6.8) % 6.8
+      if (cyc < 2.2) {
+        mode = 'walking'
+        effSpeed = 0.36 * scale
+      } else if (cyc < 3.7) {
+        mode = 'ground_scratch'
+        modeTimer = cyc - 2.2
+      } else if (cyc < 5.5) {
+        mode = 'foraging_peck'
+        modeTimer = cyc - 3.7
+      } else {
+        mode = 'idle_lookout'
+        modeTimer = cyc - 5.5
+      }
     } else {
-      // Alert standing breathe + avian head-scan
-      bodyPivot.rotation.x = Math.sin(t * 2.4) * 0.03
-      neckPivot.rotation.x = -0.06 + Math.sin(t * 3.1) * 0.04
-      headPivot.rotation.y = Math.sin(t * 1.7) * 0.32
-      headPivot.rotation.x = 0
+      const cyc = ((t % 5.2) + 5.2) % 5.2
+      if (cyc < 2.0) {
+        mode = 'walking'
+        effSpeed = 0.32 * scale
+      } else if (cyc < 3.9) {
+        mode = 'foraging_peck'
+        modeTimer = cyc - 2.0
+      } else {
+        mode = 'idle_lookout'
+        modeTimer = cyc - 3.9
+      }
     }
-    tailPivot.rotation.x = Math.sin(t * 3.8) * 0.05
-    const blinking = (t * 0.45) % 1.0 > 0.95
-    for (let i = 0; i < eyelids.length; i++) {
-      eyelids[i].visible = blinking
+
+    solveAvianMotionZeroGC(sr, {
+      dt,
+      elapsed,
+      behavior: mode,
+      speedMps: effSpeed,
+      modeTimerSec: modeTimer,
+      groundSlopeRad,
+    })
+
+    // Playful tiny downy wing-flutter hops when chicks scurry fast!
+    if (variant === 'chick' && mode === 'walking' && effSpeed > 0.36 * scale) {
+      const hopFlutter = 0.22 + Math.abs(Math.sin(t * 18.0)) * 0.46
+      sr.wingR.shoulderPivot.rotation.z = hopFlutter
+      sr.wingL.shoulderPivot.rotation.z = -hopFlutter
     }
   }
 
   return {
-    group,
+    group: sr.root,
     variant,
-    hipHeightM: hipY * scale,
-    bodyPivot,
-    neckPivot,
-    headPivot,
-    eyelids,
-    wingL,
-    wingR,
-    tailPivot,
+    hipHeightM: sr.hipHeightM,
+    bodyPivot: sr.keelBodyGroup,
+    neckPivot: sr.neckBase,
+    neckMid: sr.neckMid,
+    neckUpper: sr.neckUpper,
+    headPivot: sr.headPivot,
+    beakUpper: sr.beakUpper,
+    beakLower: sr.beakLower,
+    eyelidL: sr.eyelidL,
+    eyelidR: sr.eyelidR,
+    eyelids: built.eyelids,
+    wattlePivotL: sr.wattlePivotL ?? null,
+    wattlePivotR: sr.wattlePivotR ?? null,
+    wingL: sr.wingL.shoulderPivot,
+    wingR: sr.wingR.shoulderPivot,
+    wingChainL: sr.wingL,
+    wingChainR: sr.wingR,
+    tailPivot: sr.tailFanPivot,
     legL,
     legR,
+    studioRig: sr,
     update,
+    dispose: built.dispose,
   }
 }
 
 // ============================================================================
-// 2B. Highland Chicken Flock State Machine (Walk, 7 Hz Peck, Scratch & Flap)
+// 4B. Highland Chicken Flock (Rooster Patrol + Hen & Chicks Boid Foraging)
 // ============================================================================
 
 export interface HighlandChickenFlockOptions {
@@ -1040,32 +370,31 @@ export interface HighlandChickenFlockResult {
   birds: SingleChickenRig[]
   nocturnalMaterials: THREE.MeshStandardMaterial[]
   update(dt: number, elapsed: number): void
+  dispose(): void
 }
 
-type ChickenBehaviorMode = 0 | 1 | 2 | 3 // 0=walk, 1=peck(7Hz), 2=scratch_scan, 3=proud_flap
-
-interface ChickenAgentState {
+interface RoosterPatrolSlot {
   rig: SingleChickenRig
   x: number
   z: number
-  yaw: number
+  yawRad: number
   targetX: number
   targetZ: number
-  mode: ChickenBehaviorMode
-  timer: number
-  modeDuration: number
-  gaitPhase: number
-  bodyPitch: number
-  neckPitch: number
-  headYaw: number
-  targetHeadYaw: number
-  wingFlapAngle: number
-  tailSway: number
-  motherIndex: number
+  speedMps: number
+  mode: 'walking' | 'rooster_crow' | 'foraging_peck' | 'ground_scratch'
+  timerSec: number
+  durationSec: number
+  seed: number
+}
+
+interface BroodFamilySlot {
+  henRig: SingleChickenRig | null
+  chickRigs: SingleChickenRig[]
+  ecologyState: HenAndChicksForagingState
 }
 
 export function createHighlandChickenFlockGroup(
-  options: HighlandChickenFlockOptions = {}
+  options: HighlandChickenFlockOptions = {},
 ): HighlandChickenFlockResult {
   const [cx, cz] = options.centerXZ ?? [0, 0]
   const radiusM = options.radiusM ?? 1.45
@@ -1077,237 +406,246 @@ export function createHighlandChickenFlockGroup(
   const seed = options.seed ?? 307
   const sharedUniforms = options.sharedUniforms
 
-  const rng = createDeterministicRng(seed)
+  const rng = createDeterministicAvianRng(seed)
   const group = new THREE.Group()
   group.name = 'highland_chicken_flock_group'
 
   const birds: SingleChickenRig[] = []
-  const states: ChickenAgentState[] = []
-  const henIndices: number[] = []
+  const roosters: RoosterPatrolSlot[] = []
+  const families: BroodFamilySlot[] = []
 
-  const spawnBird = (variant: ChickenVariant, motherIndex: number): void => {
+  // 1. Spawn proud patrolling Highland Roosters
+  for (let r = 0; r < roosterCount; r++) {
+    const rSeed = seed + r * 67 + 11
     const rig = createSingleChickenRig({
-      variant,
-      scale: dioramaScale * (0.94 + rng() * 0.12),
-      seed: Math.floor(rng() * 10000),
+      variant: 'rooster',
+      scale: dioramaScale * (0.98 + rng() * 0.08),
+      seed: rSeed,
       sharedUniforms,
     })
     const ang = rng() * Math.PI * 2
-    const dist = Math.sqrt(rng()) * radiusM * (variant === 'chick' ? 0.55 : 0.78)
-    const bx = cx + Math.cos(ang) * dist
-    const bz = cz + Math.sin(ang) * dist
-    const by = getGroundY(bx, bz) + 0.003
-    const initYaw = rng() * Math.PI * 2
+    const dist = (0.35 + rng() * 0.45) * radiusM
+    const rx = cx + Math.cos(ang) * dist
+    const rz = cz + Math.sin(ang) * dist
+    const nextAng = ang + 1.9
+    const tx = cx + Math.cos(nextAng) * (0.55 * radiusM)
+    const tz = cz + Math.sin(nextAng) * (0.55 * radiusM)
+    const ryaw = Math.atan2(tx - rx, tz - rz)
 
-    rig.group.position.set(bx, by, bz)
-    rig.group.rotation.y = initYaw
+    rig.group.position.set(rx, getGroundY(rx, rz), rz)
+    rig.group.rotation.y = ryaw
     group.add(rig.group)
-
-    const idx = birds.length
     birds.push(rig)
-    if (variant === 'hen') henIndices.push(idx)
 
-    const nextAng = rng() * Math.PI * 2
-    const nextDist = (0.25 + rng() * 0.65) * radiusM
-    states.push({
+    roosters.push({
       rig,
-      x: bx,
-      z: bz,
-      yaw: initYaw,
-      targetX: cx + Math.cos(nextAng) * nextDist,
-      targetZ: cz + Math.sin(nextAng) * nextDist,
-      mode: (idx % 3) as ChickenBehaviorMode,
-      timer: rng() * 0.6,
-      modeDuration: 1.1 + rng() * 1.2,
-      gaitPhase: rng() * Math.PI * 2,
-      bodyPitch: 0,
-      neckPitch: 0,
-      headYaw: 0,
-      targetHeadYaw: 0,
-      wingFlapAngle: 0,
-      tailSway: 0,
-      motherIndex,
+      x: rx,
+      z: rz,
+      yawRad: ryaw,
+      targetX: tx,
+      targetZ: tz,
+      speedMps: 0.42 * dioramaScale,
+      mode: r % 2 === 0 ? 'walking' : 'rooster_crow',
+      timerSec: rng() * 0.5,
+      durationSec: 1.8 + rng() * 0.9,
+      seed: rSeed,
     })
   }
 
-  for (let i = 0; i < roosterCount; i++) spawnBird('rooster', -1)
-  for (let i = 0; i < henCount; i++) spawnBird('hen', -1)
-  for (let i = 0; i < chickCount; i++) {
-    const mIdx = henIndices.length > 0 ? henIndices[i % henIndices.length] : -1
-    spawnBird('chick', mIdx)
+  // 2. Spawn Mother Hens + Cohesive Boid-Lite Trailing Chicks via `stepHenAndChicksForagingZeroGC`
+  const familyCount = Math.max(henCount, chickCount > 0 ? 1 : 0)
+  const hens: SingleChickenRig[] = []
+  for (let h = 0; h < henCount; h++) {
+    const hRig = createSingleChickenRig({
+      variant: 'hen',
+      scale: dioramaScale * (0.95 + rng() * 0.08),
+      seed: seed + 211 + h * 53,
+      sharedUniforms,
+    })
+    group.add(hRig.group)
+    birds.push(hRig)
+    hens.push(hRig)
   }
 
-  const pickNextWaypoint = (st: ChickenAgentState): void => {
-    if (st.motherIndex >= 0 && st.motherIndex < states.length) {
-      const mom = states[st.motherIndex]
-      const a = rng() * Math.PI * 2
-      const r = (0.18 + rng() * 0.36) * dioramaScale
-      const tx = mom.x + Math.cos(a) * r
-      const tz = mom.z + Math.sin(a) * r
-      const dx = tx - cx
-      const dz = tz - cz
-      const d = Math.hypot(dx, dz)
-      if (d > radiusM * 0.92) {
-        st.targetX = cx + (dx / d) * radiusM * 0.88
-        st.targetZ = cz + (dz / d) * radiusM * 0.88
-      } else {
-        st.targetX = tx
-        st.targetZ = tz
-      }
-      return
+  const chicksPerFamily: SingleChickenRig[][] = Array.from({ length: familyCount }, () => [])
+  for (let c = 0; c < chickCount; c++) {
+    const cRig = createSingleChickenRig({
+      variant: 'chick',
+      scale: dioramaScale * (0.94 + rng() * 0.12),
+      seed: seed + 503 + c * 37,
+      sharedUniforms,
+    })
+    group.add(cRig.group)
+    birds.push(cRig)
+    chicksPerFamily[c % familyCount].push(cRig)
+  }
+
+  for (let f = 0; f < familyCount; f++) {
+    const henRig = f < hens.length ? hens[f] : null
+    const famChicks = chicksPerFamily[f]
+    const famAngle = (f / Math.max(1, familyCount)) * Math.PI * 2
+    const famOffset = familyCount > 1 ? radiusM * 0.28 : 0
+    const famCx = cx + Math.cos(famAngle) * famOffset
+    const famCz = cz + Math.sin(famAngle) * famOffset
+    const famRadius = familyCount > 1 ? radiusM * 0.72 : radiusM
+
+    const ecologyState = createHenAndChicksForagingState({
+      centerXZ: [famCx, famCz],
+      radiusM: famRadius,
+      chickCount: famChicks.length,
+      dioramaScale,
+      seed: seed + 701 + f * 89,
+      getGroundY,
+    })
+
+    if (henRig) {
+      henRig.group.position.set(ecologyState.henX, ecologyState.henY, ecologyState.henZ)
+      henRig.group.rotation.y = ecologyState.henYawRad
     }
-    const a = rng() * Math.PI * 2
-    const r = (0.2 + rng() * 0.72) * radiusM
-    st.targetX = cx + Math.cos(a) * r
-    st.targetZ = cz + Math.sin(a) * r
+    for (let k = 0; k < famChicks.length; k++) {
+      const slot = ecologyState.chicks[k]
+      famChicks[k].group.position.set(slot.x, slot.y, slot.z)
+      famChicks[k].group.rotation.y = slot.yawRad
+    }
+
+    families.push({ henRig, chickRigs: famChicks, ecologyState })
   }
 
   const update = (dt: number, elapsed: number): void => {
-    const safeDt = Math.max(0.0001, Math.min(0.08, dt))
-    for (let i = 0; i < states.length; i++) {
-      const st = states[i]
-      const rig = st.rig
-      st.timer += safeDt
+    const safeDt = faunaClamp(dt, 0.0001, 0.08)
 
-      if (st.timer >= st.modeDuration) {
-        st.timer = 0
-        if (st.mode === 0) {
-          st.mode = 1
-          st.modeDuration = 0.85 + rng() * 0.55
-        } else if (st.mode === 1) {
-          if (rig.variant === 'rooster' && rng() > 0.52) {
-            st.mode = 3
-            st.modeDuration = 1.15
-          } else {
-            st.mode = 2
-            st.modeDuration = 1.35 + rng() * 0.55
-          }
+    // Step patrolling & crowing Highland Roosters
+    for (let i = 0; i < roosters.length; i++) {
+      const r = roosters[i]
+      r.timerSec += safeDt
+      if (r.timerSec >= r.durationSec) {
+        r.timerSec = 0
+        if (r.mode === 'walking') {
+          r.mode = rng() > 0.42 ? 'rooster_crow' : 'ground_scratch'
+          r.durationSec = r.mode === 'rooster_crow' ? 1.75 : 1.45
+        } else if (r.mode === 'rooster_crow' || r.mode === 'ground_scratch') {
+          r.mode = 'foraging_peck'
+          r.durationSec = 1.2 + rng() * 0.6
         } else {
-          st.mode = 0
-          st.modeDuration = 1.6 + rng() * 1.3
-          pickNextWaypoint(st)
+          r.mode = 'walking'
+          r.durationSec = 2.1 + rng() * 1.3
+          const a = rng() * Math.PI * 2
+          const rad = (0.25 + rng() * 0.65) * radiusM
+          r.targetX = cx + Math.cos(a) * rad
+          r.targetZ = cz + Math.sin(a) * rad
         }
       }
 
-      let tgtBodyPitch = 0.02
-      let tgtNeckPitch = -0.05
-      let tgtWingFlap = 0
-      let legLThigh = 0
-      let legLTarsus = 0
-      let legRThigh = 0
-      let legRTarsus = 0
-      let bodyRoll = 0
-      let hipBobY = 0
-
-      if (st.mode === 0) {
-        // Walk state with avian head thrust-and-hold & flush stance foot
-        const dx = st.targetX - st.x
-        const dz = st.targetZ - st.z
+      if (r.mode === 'walking') {
+        const dx = r.targetX - r.x
+        const dz = r.targetZ - r.z
         const dist = Math.hypot(dx, dz)
-        if (dist < 0.12 * dioramaScale) {
-          pickNextWaypoint(st)
+        if (dist < 0.14 * dioramaScale) {
+          const a = rng() * Math.PI * 2
+          const rad = (0.25 + rng() * 0.65) * radiusM
+          r.targetX = cx + Math.cos(a) * rad
+          r.targetZ = cz + Math.sin(a) * rad
         } else {
-          const desiredYaw = Math.atan2(dx, dz)
-          st.yaw = expDampAngle(st.yaw, desiredYaw, 7.5, safeDt)
-          const walkSpeed =
-            (rig.variant === 'chick' ? 0.34 : rig.variant === 'rooster' ? 0.44 : 0.38) *
-            dioramaScale
-          st.x += Math.sin(st.yaw) * walkSpeed * safeDt
-          st.z += Math.cos(st.yaw) * walkSpeed * safeDt
-          const cadence = rig.variant === 'chick' ? 13.5 : 9.2
-          st.gaitPhase += safeDt * cadence
-
-          const sL = Math.sin(st.gaitPhase)
-          const sR = -sL
-          const liftL = Math.max(0, sL)
-          const liftR = Math.max(0, sR)
-          legLThigh = -sL * 0.44 - liftL * 0.22
-          legLTarsus = liftL * 0.58
-          legRThigh = -sR * 0.44 - liftR * 0.22
-          legRTarsus = liftR * 0.58
-
-          // Classic avian double-frequency head thrust-and-hold!
-          const thrustHold = Math.sin(st.gaitPhase * 2.0)
-          tgtBodyPitch = 0.06 + Math.abs(sL) * 0.04
-          tgtNeckPitch = 0.12 + thrustHold * 0.24
-          bodyRoll = sL * 0.055
-          hipBobY = Math.abs(sL) * 0.006
-          st.targetHeadYaw = 0
-        }
-      } else if (st.mode === 1) {
-        // Rapid 3-tap ground pecking at 7 Hz!
-        const burstEnv = st.timer < 0.46 ? 1.0 : st.timer < 0.68 ? 0.15 : 1.0
-        const peckTap = Math.abs(Math.sin(st.timer * Math.PI * 7.0)) * burstEnv
-        tgtBodyPitch = (rig.variant === 'chick' ? 0.34 : 0.42) + peckTap * 0.14
-        tgtNeckPitch = 0.56 + peckTap * 0.42
-        st.targetHeadYaw = Math.sin(st.timer * 4.0) * 0.08
-      } else if (st.mode === 2) {
-        // Single-foot ground scratch (first 0.65s) -> alert head-up scan!
-        if (st.timer < 0.65) {
-          const scratchStroke = Math.sin(st.timer * Math.PI * 6.5)
-          bodyRoll = -0.07
-          tgtBodyPitch = 0.16
-          tgtNeckPitch = 0.22
-          legRThigh = 0.36 + scratchStroke * 0.48
-          legRTarsus = Math.max(0, -scratchStroke) * 0.62
-        } else {
-          tgtBodyPitch = -0.08
-          tgtNeckPitch = -0.18
-          const stepIdx = Math.floor((st.timer - 0.65) * 2.8)
-          st.targetHeadYaw = ((stepIdx % 3) - 1) * 0.42
+          r.yawRad = faunaExpDampAngle(r.yawRad, Math.atan2(dx, dz), 7.2, safeDt)
+          r.speedMps = faunaExpDamp(r.speedMps, 0.42 * dioramaScale, 8.0, safeDt)
+          r.x += Math.sin(r.yawRad) * r.speedMps * safeDt
+          r.z += Math.cos(r.yawRad) * r.speedMps * safeDt
         }
       } else {
-        // Rooster proud chest-puff & 4-beat wing-flap!
-        tgtBodyPitch = -0.24
-        tgtNeckPitch = -0.26
-        tgtWingFlap = 0.35 + Math.abs(Math.sin(st.timer * Math.PI * 7.5)) * 0.88
-        hipBobY = 0.012
+        r.speedMps = faunaExpDamp(r.speedMps, 0.0, 10.0, safeDt)
       }
 
-      st.bodyPitch = expDamp(st.bodyPitch, tgtBodyPitch, 14.0, safeDt)
-      st.neckPitch = expDamp(st.neckPitch, tgtNeckPitch, 18.0, safeDt)
-      st.headYaw = expDamp(st.headYaw, st.targetHeadYaw, 16.0, safeDt)
-      st.wingFlapAngle = expDamp(st.wingFlapAngle, tgtWingFlap, 20.0, safeDt)
-      st.tailSway = expDamp(
-        st.tailSway,
-        Math.sin(elapsed * 3.4 + i * 1.7) * 0.07 + bodyRoll * 0.9,
-        10.0,
-        safeDt
-      )
+      const gy = getGroundY(r.x, r.z)
+      const slope = computeTerrainAxleSlopeZeroGC(r.x, r.z, r.yawRad, 0.24 * dioramaScale, getGroundY)
+      r.rig.group.position.set(r.x, gy, r.z)
+      r.rig.group.rotation.y = r.yawRad
 
-      const groundY = getGroundY(st.x, st.z) + 0.003
-      rig.group.position.set(st.x, groundY, st.z)
-      rig.group.rotation.y = st.yaw
+      solveAvianMotionZeroGC(r.rig.studioRig, {
+        dt: safeDt,
+        elapsed,
+        behavior: r.mode,
+        speedMps: r.speedMps,
+        modeTimerSec: r.timerSec,
+        groundSlopeRad: slope,
+      })
+    }
 
-      rig.bodyPivot.position.y = (rig.hipHeightM / rig.group.scale.y) + hipBobY
-      rig.bodyPivot.rotation.set(st.bodyPitch, 0, bodyRoll)
-      rig.neckPivot.rotation.set(st.neckPitch, 0, 0)
-      rig.headPivot.rotation.set(-st.bodyPitch * 0.25, st.headYaw, 0)
+    // Step Mother Hens + Boid-Lite Trailing Chicks (`stepHenAndChicksForagingZeroGC`)
+    for (let f = 0; f < families.length; f++) {
+      const fam = families[f]
+      const st = fam.ecologyState
+      stepHenAndChicksForagingZeroGC(st, {
+        dt: safeDt,
+        elapsed,
+        getGroundY,
+        dioramaScale,
+      })
 
-      rig.wingL.rotation.z = -st.wingFlapAngle
-      rig.wingR.rotation.z = st.wingFlapAngle
-      rig.tailPivot.rotation.set(-st.bodyPitch * 0.35 + Math.sin(elapsed * 4.2 + i) * 0.04, st.tailSway, 0)
+      if (fam.henRig) {
+        const hSlope = computeTerrainAxleSlopeZeroGC(
+          st.henX,
+          st.henZ,
+          st.henYawRad,
+          0.20 * dioramaScale,
+          getGroundY,
+        )
+        fam.henRig.group.position.set(st.henX, st.henY, st.henZ)
+        fam.henRig.group.rotation.y = st.henYawRad
+        solveAvianMotionZeroGC(fam.henRig.studioRig, {
+          dt: safeDt,
+          elapsed,
+          behavior: st.henBehavior,
+          speedMps: st.henSpeedMps,
+          modeTimerSec: st.henTimerSec,
+          groundSlopeRad: hSlope,
+        })
+      }
 
-      rig.legL.thigh.rotation.x = expDamp(rig.legL.thigh.rotation.x, legLThigh, 18.0, safeDt)
-      rig.legL.tarsus.rotation.x = expDamp(rig.legL.tarsus.rotation.x, legLTarsus, 18.0, safeDt)
-      rig.legL.foot.rotation.x = -(rig.legL.thigh.rotation.x + rig.legL.tarsus.rotation.x) * 0.85
+      for (let k = 0; k < fam.chickRigs.length; k++) {
+        const slot = st.chicks[k]
+        const cRig = fam.chickRigs[k]
+        const cSlope = computeTerrainAxleSlopeZeroGC(
+          slot.x,
+          slot.z,
+          slot.yawRad,
+          0.12 * dioramaScale,
+          getGroundY,
+        )
+        // Tiny excited wing-hop bounce during chick catch-up sprints!
+        const isSprinting = slot.speedMps > 0.34 * dioramaScale
+        const hopY = isSprinting
+          ? Math.max(0, Math.sin(elapsed * 19.0 + slot.seed)) * 0.012 * dioramaScale
+          : 0
+        cRig.group.position.set(slot.x, slot.y + hopY, slot.z)
+        cRig.group.rotation.y = slot.yawRad
 
-      rig.legR.thigh.rotation.x = expDamp(rig.legR.thigh.rotation.x, legRThigh, 18.0, safeDt)
-      rig.legR.tarsus.rotation.x = expDamp(rig.legR.tarsus.rotation.x, legRTarsus, 18.0, safeDt)
-      rig.legR.foot.rotation.x = -(rig.legR.thigh.rotation.x + rig.legR.tarsus.rotation.x) * 0.85
-
-      const blink = ((elapsed * 0.52 + i * 0.31) % 1.0) > 0.955
-      for (let e = 0; e < rig.eyelids.length; e++) {
-        rig.eyelids[e].visible = blink
+        solveAvianMotionZeroGC(cRig.studioRig, {
+          dt: safeDt,
+          elapsed,
+          behavior: slot.behavior,
+          speedMps: slot.speedMps,
+          modeTimerSec: slot.modeTimerSec,
+          groundSlopeRad: cSlope,
+        })
+        if (isSprinting) {
+          const flutter = 0.25 + Math.abs(Math.sin(elapsed * 22.0 + slot.seed)) * 0.52
+          cRig.studioRig.wingR.shoulderPivot.rotation.z = flutter
+          cRig.studioRig.wingL.shoulderPivot.rotation.z = -flutter
+        }
       }
     }
   }
 
-  return { group, birds, nocturnalMaterials: [], update }
+  const dispose = (): void => {
+    for (let i = 0; i < birds.length; i++) birds[i].dispose()
+    group.clear()
+  }
+
+  return { group, birds, nocturnalMaterials: [], update, dispose }
 }
 
 // ============================================================================
-// 3. Hero Creature Group 2: Vịt Bầu Suối (Northern Stream Ducks)
+// 5. Hero Creature Group 2: Vịt Bầu Suối (Northern Stream Ducks)
 // ============================================================================
 
 export type StreamDuckVariant = 'drake' | 'hen'
@@ -1331,7 +669,10 @@ export interface StreamDuckRig {
   paddleL: THREE.Group
   paddleR: THREE.Group
   wakeRipple: THREE.Mesh
-  update(dt: number, elapsed: number): void
+  wakeRippleOuter: THREE.Mesh
+  studioRig: AvianStudioRig
+  update(dt: number, elapsed: number, behaviorOverride?: AvianBehaviorMode, modeTimerSec?: number): void
+  dispose(): void
 }
 
 export function createStreamDuckRig(options: StreamDuckRigOptions = {}): StreamDuckRig {
@@ -1339,271 +680,69 @@ export function createStreamDuckRig(options: StreamDuckRigOptions = {}): StreamD
   const scale = options.scale ?? 1.0
   const seed = options.seed ?? 53
   const sharedUniforms = options.sharedUniforms
-  const isDrake = variant === 'drake'
 
-  const group = new THREE.Group()
-  group.name = `stream_duck_rig_${variant}`
-
-  const bodyMat = createGhibliGouacheMaterial({
-    color: isDrake ? '#c7bfae' : '#b78552',
-    roughness: 0.84,
-    sharedUniforms,
-  })
-  const breastMat = createGhibliGouacheMaterial({
-    color: isDrake ? '#7d442b' : '#9c6b3d',
-    roughness: 0.84,
-    sharedUniforms,
-  })
-  const headMat = createGhibliGouacheMaterial({
-    color: isDrake ? '#1f6457' : '#8c5d36',
-    roughness: 0.8,
-    sharedUniforms,
-  })
-  const ringMat = createGhibliGouacheMaterial({
-    color: '#f5f2e6',
-    roughness: 0.84,
-    sharedUniforms,
-  })
-  const speculumMat = createGhibliGouacheMaterial({
-    color: '#296c7d',
-    roughness: 0.8,
-    sharedUniforms,
-  })
-  const billMat = createGhibliGouacheMaterial({
-    color: isDrake ? '#e0b03e' : '#cc8e39',
-    roughness: 0.78,
-    sharedUniforms,
-  })
-  const paddleMat = createGhibliGouacheMaterial({
-    color: '#de782c',
-    roughness: 0.82,
-    side: THREE.DoubleSide,
-    sharedUniforms,
-  })
-  const eyeMat = createGhibliGouacheMaterial({
-    color: '#241d1a',
-    roughness: 0.76,
-    sharedUniforms,
-  })
-  const wakeMat = createGhibliGouacheMaterial({
-    color: KAZUO_OGA_PALETTE.foamCream,
-    roughness: 0.88,
-    transparent: true,
-    opacity: 0.56,
-    side: THREE.DoubleSide,
-    sharedUniforms,
-  })
-  wakeMat.depthWrite = false
-
-  // Translucent foamCream V-ripple ring on water surface (stays level while body tips up!)
-  const wakeShape = new THREE.Shape()
-  wakeShape.moveTo(0, 0.25)
-  wakeShape.quadraticCurveTo(0.18, 0.04, 0.27, -0.32)
-  wakeShape.lineTo(0.21, -0.34)
-  wakeShape.quadraticCurveTo(0.13, 0.01, 0, 0.18)
-  wakeShape.quadraticCurveTo(-0.13, 0.01, -0.21, -0.34)
-  wakeShape.lineTo(-0.27, -0.32)
-  wakeShape.quadraticCurveTo(-0.18, 0.04, 0, 0.25)
-  const wakeGeo = new THREE.ShapeGeometry(wakeShape, 10)
-  wakeGeo.rotateX(-Math.PI * 0.5)
-  const wakeRipple = new THREE.Mesh(wakeGeo, wakeMat)
-  wakeRipple.name = 'wakeRipple'
-  wakeRipple.position.set(0, 0.006, 0.02)
-  group.add(wakeRipple)
-
-  const bodyPivot = new THREE.Group()
-  bodyPivot.name = 'bodyPivot'
-  bodyPivot.position.set(0, 0.015, 0)
-  group.add(bodyPivot)
-
-  // Buoyant watercraft-hull LatheGeometry duck body
-  const hullGeo = createBoatKeelLatheGeometry(
-    [
-      [-0.20, 0.014],
-      [-0.14, 0.066],
-      [-0.05, 0.104],
-      [0.05, 0.108],
-      [0.14, 0.088],
-      [0.19, 0.036],
-    ],
-    1.12,
-    0.08,
-    0.22,
-    18
-  )
-  bodyPivot.add(new THREE.Mesh(hullGeo, bodyMat))
-
-  const breastGeo = applySoftSphericalNormals(new THREE.SphereGeometry(0.086, 12, 10), 0, 0, 0, 0.65)
-  breastGeo.scale(1.04, 0.78, 0.92)
-  const breastMesh = new THREE.Mesh(breastGeo, breastMat)
-  breastMesh.position.set(0, 0.014, 0.115)
-  bodyPivot.add(breastMesh)
-
-  // S-curved duck neck + white drake collar ring + spatulate yellow bill
-  const neckPivot = new THREE.Group()
-  neckPivot.name = 'neckPivot'
-  neckPivot.position.set(0, 0.052, 0.138)
-  bodyPivot.add(neckPivot)
-
-  const neckCurve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(0, -0.01, 0),
-    new THREE.Vector3(0, 0.045, 0.022),
-    new THREE.Vector3(0, 0.105, 0.006),
-  ])
-  neckPivot.add(new THREE.Mesh(new THREE.TubeGeometry(neckCurve, 10, 0.031, 10, false), headMat))
-
-  if (isDrake) {
-    const collarGeo = new THREE.TorusGeometry(0.032, 0.0065, 7, 14)
-    collarGeo.rotateX(Math.PI * 0.45)
-    const collar = new THREE.Mesh(collarGeo, ringMat)
-    collar.position.set(0, 0.026, 0.015)
-    neckPivot.add(collar)
-  }
-
-  const headPivot = new THREE.Group()
-  headPivot.name = 'headPivot'
-  headPivot.position.set(0, 0.112, 0.008)
-  neckPivot.add(headPivot)
-
-  const skullGeo = applySoftSphericalNormals(new THREE.SphereGeometry(0.038, 12, 10), 0, 0, 0, 0.65)
-  skullGeo.scale(0.88, 0.88, 1.18)
-  headPivot.add(new THREE.Mesh(skullGeo, headMat))
-
-  // Flat ochre-yellow spatulate duck bill
-  const billShape = new THREE.Shape()
-  billShape.moveTo(-0.017, 0)
-  billShape.quadraticCurveTo(-0.021, 0.032, -0.014, 0.052)
-  billShape.quadraticCurveTo(0, 0.062, 0.014, 0.052)
-  billShape.quadraticCurveTo(0.021, 0.032, 0.017, 0)
-  billShape.closePath()
-  const billGeo = new THREE.ExtrudeGeometry(billShape, {
-    depth: 0.008,
-    bevelEnabled: true,
-    bevelThickness: 0.003,
-    bevelSize: 0.002,
-    bevelSegments: 2,
-  })
-  billGeo.rotateX(Math.PI * 0.52)
-  const billMesh = new THREE.Mesh(billGeo, billMat)
-  billMesh.position.set(0, -0.002, 0.034)
-  headPivot.add(billMesh)
-
-  const wingL = new THREE.Group()
-  wingL.name = 'wingL'
-  const wingR = new THREE.Group()
-  wingR.name = 'wingR'
-  bodyPivot.add(wingL, wingR)
-
-  for (const s of [-1, 1]) {
-    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.0055, 7, 6), eyeMat)
-    eye.position.set(s * 0.029, 0.008, 0.016)
-    headPivot.add(eye)
-
-    const wCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(0, 0.008, 0.05),
-      new THREE.Vector3(s * 0.016, 0.002, -0.04),
-      new THREE.Vector3(s * 0.005, 0.006, -0.14),
-    ])
-    const wGeo = new THREE.TubeGeometry(wCurve, 10, 0.032, 8, false)
-    wGeo.scale(0.36, 0.95, 1.0)
-    const wNode = s < 0 ? wingL : wingR
-    wNode.position.set(s * 0.088, 0.035, 0.01)
-    wNode.add(new THREE.Mesh(wGeo, bodyMat))
-
-    const specGeo = new THREE.BoxGeometry(0.008, 0.018, 0.058)
-    const spec = new THREE.Mesh(specGeo, speculumMat)
-    spec.position.set(s * 0.014, -0.004, -0.055)
-    wNode.add(spec)
-  }
-
-  // Upturned curly drake tail feather (TubeGeometry curl) + pointed fan tail
-  const tailPivot = new THREE.Group()
-  tailPivot.name = 'tailPivot'
-  tailPivot.position.set(0, 0.032, -0.178)
-  bodyPivot.add(tailPivot)
-
-  const fanTailGeo = new THREE.ConeGeometry(0.034, 0.075, 7)
-  fanTailGeo.scale(1.15, 0.35, 1.0)
-  fanTailGeo.rotateX(-Math.PI * 0.36)
-  tailPivot.add(new THREE.Mesh(fanTailGeo, bodyMat))
-
-  if (isDrake) {
-    const curlCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(0, 0.01, -0.02),
-      new THREE.Vector3(0, 0.036, -0.055),
-      new THREE.Vector3(0, 0.064, -0.042),
-      new THREE.Vector3(0, 0.056, -0.018),
-    ])
-    const curlMat = createGhibliGouacheMaterial({
-      color: '#203632',
-      roughness: 0.78,
-      sharedUniforms,
-    })
-    tailPivot.add(new THREE.Mesh(new THREE.TubeGeometry(curlCurve, 12, 0.007, 6, false), curlMat))
-  }
-
-  // Submerged alternating webbed paddles (paddleL, paddleR)
-  const buildWebbedPaddle = (sideSign: number): THREE.Group => {
-    const pGroup = new THREE.Group()
-    pGroup.name = sideSign < 0 ? 'paddleL' : 'paddleR'
-    pGroup.position.set(sideSign * 0.056, -0.042, -0.035)
-    const legStalkGeo = new THREE.CylinderGeometry(0.0055, 0.005, 0.052, 6)
-    legStalkGeo.translate(0, -0.026, 0)
-    pGroup.add(new THREE.Mesh(legStalkGeo, paddleMat))
-
-    const webShape = new THREE.Shape()
-    webShape.moveTo(0, 0)
-    webShape.lineTo(-0.024, 0.042)
-    webShape.quadraticCurveTo(0, 0.052, 0.024, 0.042)
-    webShape.closePath()
-    const webGeo = new THREE.ShapeGeometry(webShape)
-    webGeo.rotateX(-Math.PI * 0.42)
-    const webMesh = new THREE.Mesh(webGeo, paddleMat)
-    webMesh.position.set(0, -0.05, 0)
-    pGroup.add(webMesh)
-    return pGroup
-  }
-
-  const paddleL = buildWebbedPaddle(-1)
-  const paddleR = buildWebbedPaddle(1)
-  bodyPivot.add(paddleL, paddleR)
-
-  group.scale.setScalar(scale)
-  enforceGroupGouacheMaterials(group, sharedUniforms)
-  wakeRipple.castShadow = false
-
+  const built = buildStreamDuckStudioRig(variant, scale, seed, sharedUniforms)
+  const sr = built.studioRig
   const phaseOffset = (seed % 71) * 0.19
-  const update = (_dt: number, elapsed: number): void => {
-    const t = elapsed + phaseOffset
-    const cyc = t % 8.4
-    // Occasional dabbling tip-up (head dips underwater while curly tail points skyward!)
-    const dabble =
-      cyc > 5.8 && cyc < 7.5 ? Math.sin(((cyc - 5.8) / 1.7) * Math.PI) : 0
-    bodyPivot.rotation.x = dabble * 1.28 + Math.sin(t * 2.6) * 0.035
-    bodyPivot.position.y = 0.015 + Math.sin(t * 2.9) * 0.007 - dabble * 0.025
-    neckPivot.rotation.x = dabble * 0.35 + Math.sin(t * 3.1) * 0.05
-    tailPivot.rotation.y = Math.sin(t * 9.5) * (cyc > 7.5 && cyc < 8.1 ? 0.34 : 0.05)
 
-    const padSpeed = dabble > 0.2 ? 11.0 : 6.4
-    paddleL.rotation.x = Math.sin(t * padSpeed) * 0.65
-    paddleR.rotation.x = -Math.sin(t * padSpeed) * 0.65
-    const ripplePulse = 0.92 + 0.14 * Math.sin(t * 3.8)
-    wakeRipple.scale.set(ripplePulse, 1, ripplePulse)
+  const update = (
+    dt: number,
+    elapsed: number,
+    behaviorOverride?: AvianBehaviorMode,
+    modeTimerSec?: number,
+  ): void => {
+    const t = elapsed + phaseOffset
+    const cyc = ((t % 9.2) + 9.2) % 9.2
+    let mode: AvianBehaviorMode
+    let timer = modeTimerSec ?? 0
+
+    if (behaviorOverride !== undefined) {
+      mode = behaviorOverride
+    } else if (cyc >= 6.2 && cyc < 7.9) {
+      mode = 'duck_dabble'
+      timer = cyc - 6.2
+    } else if (cyc >= 7.9 && cyc < 8.6) {
+      mode = 'duck_tail_shake'
+      timer = cyc - 7.9
+    } else {
+      mode = 'duck_swim'
+      timer = cyc
+    }
+
+    solveAvianMotionZeroGC(sr, {
+      dt,
+      elapsed: t,
+      behavior: mode,
+      modeTimerSec: timer,
+    })
+
+    // Folding webbed-foot feathering on forward recovery stroke + wide splay on power stroke!
+    const padVelL = Math.cos(sr.paddleL!.rotation.x)
+    built.paddleWebL.rotation.x = sr.paddleL!.rotation.x < 0 ? 0.42 * padVelL : -0.10
+    built.paddleWebR.rotation.x = sr.paddleR!.rotation.x < 0 ? 0.42 * Math.cos(sr.paddleR!.rotation.x) : -0.10
+
+    // Outer secondary V-wake chevron expands out-of-phase with inner wake ripple
+    const outerPulse =
+      0.92 + 0.16 * Math.sin(t * 3.4 - 1.1) + sr.state.dabbleBlend * 0.28
+    built.wakeRippleOuter.scale.set(outerPulse, 1.0, outerPulse)
   }
 
   return {
-    group,
+    group: sr.root,
     variant,
-    bodyPivot,
-    neckPivot,
-    headPivot,
-    tailPivot,
-    wingL,
-    wingR,
-    paddleL,
-    paddleR,
-    wakeRipple,
+    bodyPivot: sr.keelBodyGroup,
+    neckPivot: sr.neckBase,
+    headPivot: sr.headPivot,
+    tailPivot: sr.tailFanPivot,
+    wingL: sr.wingL.shoulderPivot,
+    wingR: sr.wingR.shoulderPivot,
+    paddleL: built.paddleL,
+    paddleR: built.paddleR,
+    wakeRipple: built.wakeRipple,
+    wakeRippleOuter: built.wakeRippleOuter,
+    studioRig: sr,
     update,
+    dispose: built.dispose,
   }
 }
 
@@ -1623,10 +762,11 @@ export interface StreamDuckFlockResult {
   ducks: StreamDuckRig[]
   nocturnalMaterials: THREE.MeshStandardMaterial[]
   update(dt: number, elapsed: number): void
+  dispose(): void
 }
 
 export function createStreamDuckFlockGroup(
-  options: StreamDuckFlockOptions = {}
+  options: StreamDuckFlockOptions = {},
 ): StreamDuckFlockResult {
   const [cx, cz] = options.centerXZ ?? [0, 0]
   const r = options.radiusM ?? 1.25
@@ -1645,7 +785,7 @@ export function createStreamDuckFlockGroup(
   const curve = new THREE.CatmullRomCurve3(
     rawPts.map(([px, pz]) => new THREE.Vector3(px, waterY, pz)),
     true,
-    'centripetal'
+    'centripetal',
   )
   curve.updateArcLengths()
   const loopLen = Math.max(0.5, curve.getLength())
@@ -1655,7 +795,6 @@ export function createStreamDuckFlockGroup(
   const ducks: StreamDuckRig[] = []
   const uArr = new Float32Array(count)
   const yawArr = new Float32Array(count)
-  const pitchArr = new Float32Array(count)
   const rollArr = new Float32Array(count)
 
   for (let i = 0; i < count; i++) {
@@ -1667,75 +806,71 @@ export function createStreamDuckFlockGroup(
     })
     const u0 = (i / count) % 1.0
     uArr[i] = u0
-    sampleClosedCurveZeroGC(curve, u0, _v3B, _tanA)
-    const initYaw = Math.atan2(_tanA.x, _tanA.z)
+    sampleClosedSplineCurvatureZeroGC(curve, u0, _splinePos, _splineTan)
+    const initYaw = Math.atan2(_splineTan.x, _splineTan.z)
     yawArr[i] = initYaw
-    duck.group.position.set(_v3B.x, waterY, _v3B.z)
+    duck.group.position.set(_splinePos.x, waterY, _splinePos.z)
     duck.group.rotation.y = initYaw
     group.add(duck.group)
     ducks.push(duck)
   }
 
   const update = (dt: number, elapsed: number): void => {
-    const safeDt = Math.max(0.0001, Math.min(0.08, dt))
+    const safeDt = faunaClamp(dt, 0.0001, 0.08)
     for (let i = 0; i < count; i++) {
       const duck = ducks[i]
-      const cyc = (elapsed + i * 2.9) % 9.2
-      const isDabbling = cyc > 6.4 && cyc < 8.1
-      const dabbleEnv = isDabbling ? Math.sin(((cyc - 6.4) / 1.7) * Math.PI) : 0
-      const swimSpeed = (isDabbling ? 0.08 : 0.42) * dioramaScale
+      const cyc = ((elapsed + i * 2.9) % 9.4 + 9.4) % 9.4
+      const isDabbling = cyc >= 6.4 && cyc < 8.1
+      const isShaking = cyc >= 8.1 && cyc < 8.8
+      const swimSpeed = (isDabbling ? 0.07 : 0.42) * dioramaScale
       uArr[i] = (uArr[i] + (swimSpeed * safeDt) / loopLen) % 1.0
 
-      const curv = sampleClosedCurveZeroGC(curve, uArr[i], _v3B, _tanA)
-      const desiredYaw = Math.atan2(_tanA.x, _tanA.z)
-      yawArr[i] = expDampAngle(yawArr[i], desiredYaw, 5.5, safeDt)
-      rollArr[i] = expDamp(rollArr[i], Math.max(-0.22, Math.min(0.22, -curv * 0.35)), 6.0, safeDt)
-      pitchArr[i] = expDamp(
-        pitchArr[i],
-        dabbleEnv * 1.32 + Math.sin(elapsed * 2.7 + i * 1.4) * 0.035,
-        8.5,
-        safeDt
-      )
+      const curv = sampleClosedSplineCurvatureZeroGC(curve, uArr[i], _splinePos, _splineTan)
+      const desiredYaw = Math.atan2(_splineTan.x, _splineTan.z)
+      yawArr[i] = faunaExpDampAngle(yawArr[i], desiredYaw, 5.5, safeDt)
+      rollArr[i] = faunaExpDamp(rollArr[i], faunaClamp(-curv * 0.35, -0.22, 0.22), 6.0, safeDt)
 
-      const lateralOffset = (i % 2 === 0 ? 1 : -1) * 0.09 * dioramaScale
-      const nx = -_tanA.z
-      const nz = _tanA.x
+      const lateralOffset = (i % 2 === 0 ? 1 : -1) * 0.10 * dioramaScale
+      const nx = -_splineTan.z
+      const nz = _splineTan.x
       duck.group.position.set(
-        _v3B.x + nx * lateralOffset,
+        _splinePos.x + nx * lateralOffset,
         waterY,
-        _v3B.z + nz * lateralOffset
+        _splinePos.z + nz * lateralOffset,
       )
       duck.group.rotation.y = yawArr[i]
 
-      duck.bodyPivot.position.y =
-        0.015 + Math.sin(elapsed * 3.1 + i * 1.9) * 0.008 - dabbleEnv * 0.026
-      duck.bodyPivot.rotation.set(pitchArr[i], 0, rollArr[i])
-      duck.neckPivot.rotation.x = dabbleEnv * 0.32 + Math.sin(elapsed * 3.6 + i) * 0.05
-      duck.headPivot.rotation.y = dabbleEnv < 0.1 ? Math.sin(elapsed * 1.8 + i * 2.1) * 0.22 : 0
-
-      // Brisk tail-wag shake right after resurfacing from dabble!
-      const isShakingTail = cyc >= 8.1 && cyc < 8.75
-      duck.tailPivot.rotation.y = Math.sin(elapsed * 18.0 + i) * (isShakingTail ? 0.36 : 0.04)
-
-      const padOmega = isDabbling ? 11.5 : 6.8
-      duck.paddleL.rotation.x = Math.sin(elapsed * padOmega + i) * 0.68
-      duck.paddleR.rotation.x = -Math.sin(elapsed * padOmega + i) * 0.68
-      const wakeScale = 0.88 + 0.18 * Math.sin(elapsed * 4.2 + i * 1.3) + dabbleEnv * 0.22
-      duck.wakeRipple.scale.set(wakeScale, 1, wakeScale)
+      const mode: AvianBehaviorMode = isDabbling
+        ? 'duck_dabble'
+        : isShaking
+          ? 'duck_tail_shake'
+          : 'duck_swim'
+      const modeTimer = isDabbling ? cyc - 6.4 : isShaking ? cyc - 8.1 : cyc
+      duck.update(safeDt, elapsed + i * 1.7, mode, modeTimer)
+      duck.bodyPivot.rotation.z += rollArr[i]
     }
   }
 
-  return { group, ducks, nocturnalMaterials: [], update }
+  const dispose = (): void => {
+    for (let i = 0; i < ducks.length; i++) ducks[i].dispose()
+    group.clear()
+  }
+
+  return { group, ducks, nocturnalMaterials: [], update, dispose }
 }
 
 // ============================================================================
-// 4A. Hero Creature Group 3A: Multi-Joint Wading Cò Trắng (Egretta garzetta)
+// 6A. Hero Creature Group 3A: Wading Cò Trắng (Egretta garzetta)
 // ============================================================================
 
-export interface EgretWadingLegJoints {
+export interface EgretWadingLegJoints extends AvianAnatomicalLeg {
+  /** Backward-compatible alias for `hipPivot` */
   tibiotarsus: THREE.Group
+  /** Backward-compatible alias for `hockPivot` */
   ankleHinge: THREE.Group
+  /** Backward-compatible alias for `tarsusPivot` */
   tarsus: THREE.Group
+  /** Backward-compatible alias for `footPivot` */
   foot: THREE.Group
 }
 
@@ -1751,371 +886,142 @@ export interface SculptedWhiteEgretRig {
   pelvisPivot: THREE.Group
   neckBase: THREE.Group
   neckMid: THREE.Group
+  neckUpper: THREE.Group
   headNode: THREE.Group
   lowerMandible: THREE.Group
+  eyelidL: THREE.Object3D | null
+  eyelidR: THREE.Object3D | null
   breastPlumesPivot: THREE.Group
   backPlumesPivot: THREE.Group
   wingL: THREE.Group
   wingR: THREE.Group
   legL: EgretWadingLegJoints
   legR: EgretWadingLegJoints
-  update(dt: number, elapsed: number): void
+  strikeRippleRing: THREE.Mesh
+  studioRig: AvianStudioRig
+  update(dt: number, elapsed: number, behaviorOverride?: AvianBehaviorMode, speedMps?: number): void
+  dispose(): void
 }
 
-function buildEgretWadingLeg(
-  sideSign: number,
-  hipX: number,
-  hipY: number,
-  legMat: THREE.Material,
-  yellowToeMat: THREE.Material
-): EgretWadingLegJoints {
-  const toeRadius = 0.005
-  const tibioLen = (hipY - toeRadius) * 0.48
-  const tarsusLen = (hipY - toeRadius) * 0.52
-
-  const tibiotarsus = new THREE.Group()
-  tibiotarsus.name = sideSign < 0 ? 'egret_legL' : 'egret_legR'
-  tibiotarsus.position.set(sideSign * hipX, hipY, -0.01)
-
-  const tibioGeo = new THREE.CylinderGeometry(0.0065, 0.013, tibioLen, 8)
-  tibioGeo.translate(0, -tibioLen * 0.5, 0)
-  tibiotarsus.add(new THREE.Mesh(tibioGeo, legMat))
-
-  const ankleHinge = new THREE.Group()
-  ankleHinge.name = sideSign < 0 ? 'ankleHingeL' : 'ankleHingeR'
-  ankleHinge.position.set(0, -tibioLen, 0)
-  tibiotarsus.add(ankleHinge)
-
-  const knob = new THREE.Mesh(new THREE.SphereGeometry(0.0075, 7, 6), legMat)
-  ankleHinge.add(knob)
-
-  const tarsus = new THREE.Group()
-  tarsus.name = sideSign < 0 ? 'tarsusL' : 'tarsusR'
-  ankleHinge.add(tarsus)
-
-  const tarsusGeo = new THREE.CylinderGeometry(0.0045, 0.0062, tarsusLen, 8)
-  tarsusGeo.translate(0, -tarsusLen * 0.5, 0)
-  tarsus.add(new THREE.Mesh(tarsusGeo, legMat))
-
-  const foot = new THREE.Group()
-  foot.name = sideSign < 0 ? 'egretFootL' : 'egretFootR'
-  foot.position.set(0, -tarsusLen, 0)
-  tarsus.add(foot)
-
-  // Signature Egretta garzetta bright golden-yellow splayed toes (ref_04.jpg)
-  for (const yaw of [-0.48, 0.0, 0.48]) {
-    const toeGeo = new THREE.CylinderGeometry(0.0028, 0.0045, 0.058, 6)
-    toeGeo.rotateX(Math.PI * 0.5)
-    toeGeo.translate(0, 0, 0.028)
-    const toe = new THREE.Mesh(toeGeo, yellowToeMat)
-    toe.rotation.y = yaw
-    foot.add(toe)
+function wrapEgretLegJoints(leg: AvianAnatomicalLeg): EgretWadingLegJoints {
+  return {
+    ...leg,
+    tibiotarsus: leg.hipPivot,
+    ankleHinge: leg.hockPivot,
+    tarsus: leg.tarsusPivot,
+    foot: leg.footPivot,
   }
-  const hindToeGeo = new THREE.CylinderGeometry(0.0025, 0.004, 0.028, 6)
-  hindToeGeo.rotateX(-Math.PI * 0.5)
-  hindToeGeo.translate(0, 0, -0.014)
-  foot.add(new THREE.Mesh(hindToeGeo, yellowToeMat))
-
-  return { tibiotarsus, ankleHinge, tarsus, foot }
 }
 
 export function createSculptedWhiteEgretRig(
-  options: SculptedWhiteEgretOptions = {}
+  options: SculptedWhiteEgretOptions = {},
 ): SculptedWhiteEgretRig {
   const scale = options.scale ?? 1.0
   const seed = options.seed ?? 613
   const walkRadiusM = options.walkRadiusM ?? 0.0
   const sharedUniforms = options.sharedUniforms
 
-  const group = new THREE.Group()
-  group.name = 'sculpted_white_egret_rig'
-  const hipY = 0.365
+  const built = buildWadingEgretStudioRig(scale, seed, sharedUniforms)
+  const sr = built.studioRig
+  const legL = wrapEgretLegJoints(sr.legL!)
+  const legR = wrapEgretLegJoints(sr.legR!)
 
-  const ivoryMat = createGhibliGouacheMaterial({
-    color: '#f8f6ee',
-    roughness: 0.84,
-    shadowCoolTint: 0.34,
-    sharedUniforms,
-  })
-  const plumeMat = createGhibliGouacheMaterial({
-    color: '#fbf9f2',
-    roughness: 0.86,
-    sharedUniforms,
-  })
-  const daggerBeakMat = createGhibliGouacheMaterial({
-    color: '#252a30',
-    roughness: 0.78,
-    sharedUniforms,
-  })
-  const loreMat = createGhibliGouacheMaterial({
-    color: '#d8cf52',
-    roughness: 0.8,
-    sharedUniforms,
-  })
-  const darkLegMat = createGhibliGouacheMaterial({
-    color: '#2b3236',
-    roughness: 0.82,
-    sharedUniforms,
-  })
-  const yellowToeMat = createGhibliGouacheMaterial({
-    color: '#e2c444',
-    roughness: 0.8,
-    sharedUniforms,
-  })
-
-  const pelvisPivot = new THREE.Group()
-  pelvisPivot.name = 'pelvisPivot'
-  pelvisPivot.position.set(0, hipY, 0)
-  group.add(pelvisPivot)
-
-  // Sleek teardrop LatheGeometry ivory body (ref_04.jpg)
-  const bodyGeo = createBoatKeelLatheGeometry(
-    [
-      [-0.175, 0.012],
-      [-0.120, 0.046],
-      [-0.045, 0.074],
-      [0.035, 0.082],
-      [0.105, 0.066],
-      [0.145, 0.030],
-    ],
-    0.78,
-    0.16,
-    0.12,
-    18
-  )
-  const bodyMesh = new THREE.Mesh(bodyGeo, ivoryMat)
-  bodyMesh.rotation.x = -0.14
-  bodyMesh.position.set(0, 0.025, 0.01)
-  pelvisPivot.add(bodyMesh)
-
-  // Delicate lacy trailing breeding plumes (aigrettes) along breast & scapular back (ref_04.jpg)
-  const breastPlumesPivot = new THREE.Group()
-  breastPlumesPivot.name = 'breastPlumesPivot'
-  breastPlumesPivot.position.set(0, 0.005, 0.118)
-  pelvisPivot.add(breastPlumesPivot)
-  for (let p = -2; p <= 2; p++) {
-    const pCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(p * 0.009, 0.015, 0),
-      new THREE.Vector3(p * 0.013, -0.045, 0.018),
-      new THREE.Vector3(p * 0.016, -0.095, -0.005),
-    ])
-    breastPlumesPivot.add(new THREE.Mesh(new THREE.TubeGeometry(pCurve, 8, 0.0038, 5, false), plumeMat))
-  }
-
-  const backPlumesPivot = new THREE.Group()
-  backPlumesPivot.name = 'backPlumesPivot'
-  backPlumesPivot.position.set(0, 0.068, -0.035)
-  pelvisPivot.add(backPlumesPivot)
-  for (let p = -2; p <= 2; p++) {
-    const bCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(p * 0.011, 0, 0),
-      new THREE.Vector3(p * 0.015, 0.014, -0.095),
-      new THREE.Vector3(p * 0.019, -0.012, -0.185),
-    ])
-    backPlumesPivot.add(new THREE.Mesh(new THREE.TubeGeometry(bCurve, 9, 0.0036, 5, false), plumeMat))
-  }
-
-  const wingL = new THREE.Group()
-  wingL.name = 'wingL'
-  const wingR = new THREE.Group()
-  wingR.name = 'wingR'
-  pelvisPivot.add(wingL, wingR)
-  for (const s of [-1, 1]) {
-    const wCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(0, 0.012, 0.06),
-      new THREE.Vector3(s * 0.014, -0.006, -0.04),
-      new THREE.Vector3(s * 0.005, -0.022, -0.145),
-    ])
-    const wGeo = new THREE.TubeGeometry(wCurve, 10, 0.028, 8, false)
-    wGeo.scale(0.35, 1.25, 1.0)
-    const wTarget = s < 0 ? wingL : wingR
-    wTarget.position.set(s * 0.056, 0.042, 0.02)
-    wTarget.add(new THREE.Mesh(wGeo, ivoryMat))
-  }
-
-  // True 3-Joint Articulated S-Curve Neck (neckBase -> neckMid -> headNode)
-  const neckBase = new THREE.Group()
-  neckBase.name = 'neckBase'
-  neckBase.position.set(0, 0.048, 0.118)
-  pelvisPivot.add(neckBase)
-
-  const seg1Curve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(0, -0.008, -0.005),
-    new THREE.Vector3(0, 0.042, 0.042),
-    new THREE.Vector3(0, 0.098, 0.048),
-  ])
-  neckBase.add(new THREE.Mesh(new THREE.TubeGeometry(seg1Curve, 10, 0.021, 9, false), ivoryMat))
-
-  const neckMid = new THREE.Group()
-  neckMid.name = 'neckMid'
-  neckMid.position.set(0, 0.096, 0.046)
-  neckBase.add(neckMid)
-
-  const seg2Curve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(0, -0.005, 0),
-    new THREE.Vector3(0, 0.058, -0.036),
-    new THREE.Vector3(0, 0.122, -0.028),
-  ])
-  neckMid.add(new THREE.Mesh(new THREE.TubeGeometry(seg2Curve, 10, 0.016, 9, false), ivoryMat))
-
-  const headNode = new THREE.Group()
-  headNode.name = 'headNode'
-  headNode.position.set(0, 0.120, -0.026)
-  neckMid.add(headNode)
-
-  const headGeo = applySoftSphericalNormals(new THREE.SphereGeometry(0.024, 12, 10), 0, 0, 0, 0.65)
-  headGeo.scale(0.80, 0.84, 1.32)
-  headNode.add(new THREE.Mesh(headGeo, ivoryMat))
-
-  // Trailing white occipital crest plumes + yellow lore + black dagger beak
-  const crestCurve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(0, 0.012, -0.015),
-    new THREE.Vector3(0, 0.006, -0.068),
-    new THREE.Vector3(0, -0.012, -0.105),
-  ])
-  headNode.add(new THREE.Mesh(new THREE.TubeGeometry(crestCurve, 8, 0.0032, 5, false), plumeMat))
-
-  const upperBeakGeo = new THREE.ConeGeometry(0.0085, 0.118, 8)
-  upperBeakGeo.rotateX(Math.PI * 0.5)
-  upperBeakGeo.translate(0, 0.002, 0.078)
-  headNode.add(new THREE.Mesh(upperBeakGeo, daggerBeakMat))
-
-  const lowerMandible = new THREE.Group()
-  lowerMandible.name = 'lowerMandible'
-  lowerMandible.position.set(0, -0.003, 0.022)
-  const lowerBeakGeo = new THREE.ConeGeometry(0.0062, 0.108, 7)
-  lowerBeakGeo.rotateX(Math.PI * 0.5)
-  lowerBeakGeo.translate(0, 0, 0.054)
-  lowerMandible.add(new THREE.Mesh(lowerBeakGeo, daggerBeakMat))
-  headNode.add(lowerMandible)
-
-  for (const s of [-1, 1]) {
-    const lore = new THREE.Mesh(new THREE.SphereGeometry(0.0055, 6, 5), loreMat)
-    lore.scale.set(0.5, 0.8, 1.5)
-    lore.position.set(s * 0.016, 0.003, 0.022)
-    headNode.add(lore)
-    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.0045, 7, 6), daggerBeakMat)
-    eye.position.set(s * 0.018, 0.005, 0.013)
-    headNode.add(eye)
-  }
-
-  const legL = buildEgretWadingLeg(-1, 0.036, hipY, darkLegMat, yellowToeMat)
-  const legR = buildEgretWadingLeg(1, 0.036, hipY, darkLegMat, yellowToeMat)
-  group.add(legL.tibiotarsus, legR.tibiotarsus)
-
-  group.scale.setScalar(scale)
-  enforceGroupGouacheMaterials(group, sharedUniforms)
-
-  let nBasePitch = 0
-  let nMidPitch = 0
-  let headPitch = 0
-  let headYaw = 0
   const phaseOffset = (seed % 89) * 0.23
+  let walkOrbitAngle = phaseOffset
+  const rippleMat = built.strikeRippleRing.material as THREE.MeshStandardMaterial
 
-  const update = (dt: number, elapsed: number): void => {
-    const safeDt = Math.max(0.0001, Math.min(0.08, dt))
+  const update = (
+    dt: number,
+    elapsed: number,
+    behaviorOverride?: AvianBehaviorMode,
+    speedMps?: number,
+  ): void => {
+    const safeDt = faunaClamp(dt, 0.0001, 0.08)
     const t = elapsed + phaseOffset
-    const cyc = t % 9.0
+    const cyc = ((t % 9.2) + 9.2) % 9.2
 
-    let tgtBase = 0.04
-    let tgtMid = -0.08
-    let tgtHead = 0.08
-    let tgtHeadYaw = 0
-    let tgtBodyPitch = 0
-    let jawOpen = 0
-    let strideAmp = 0
+    let mode: AvianBehaviorMode
+    let timer = 0
+    let effSpeed = speedMps ?? 0
 
-    if (cyc < 4.6) {
-      // Stealthy high-stepping heron walk + head-stabilized scanning
-      strideAmp = 1.0
-      const stepPhase = cyc * 2.4
-      tgtBase = 0.08 - Math.sin(stepPhase * 2.0) * 0.06
-      tgtMid = -0.10 + Math.sin(stepPhase * 2.0) * 0.05
-      tgtHead = 0.06
-      tgtHeadYaw = Math.sin(cyc * 1.4) * 0.24
-      if (walkRadiusM > 0.01) {
-        const loopAng = elapsed * 0.38 + phaseOffset
-        group.position.x = Math.cos(loopAng) * walkRadiusM
-        group.position.z = Math.sin(loopAng) * walkRadiusM
-        group.rotation.y = Math.atan2(-Math.sin(loopAng), Math.cos(loopAng))
+    if (behaviorOverride !== undefined) {
+      mode = behaviorOverride
+      if (mode === 'wading_stalk' && effSpeed <= 0) {
+        effSpeed = 0.20 * scale
       }
-    } else if (cyc < 6.3) {
-      // Coiled S-silhouette laser-aiming down at shallow fish
-      tgtBodyPitch = 0.16
-      tgtBase = 0.34
-      tgtMid = -0.48
-      tgtHead = 0.56
-    } else if (cyc < 6.68) {
-      // Rapid S-neck uncoil fish-spear strike!
-      tgtBodyPitch = 0.36
-      tgtBase = 0.92
-      tgtMid = 0.38
-      tgtHead = 0.28
-      jawOpen = 0.22
-    } else if (cyc < 7.85) {
-      // Swallow head-toss skyward with throat gulp!
-      const tossBob = Math.sin((cyc - 6.68) * 14.0) * 0.08
-      tgtBodyPitch = -0.10
-      tgtBase = -0.22 + tossBob
-      tgtMid = 0.14
-      tgtHead = -0.44 + tossBob
-      jawOpen = 0.08
+    } else if (cyc < 4.6) {
+      mode = 'wading_stalk'
+      timer = cyc
+      effSpeed = 0.20 * scale
+      if (walkRadiusM > 0.01) {
+        walkOrbitAngle += (effSpeed / Math.max(0.25, walkRadiusM)) * safeDt
+        sr.root.position.x = Math.cos(walkOrbitAngle) * walkRadiusM
+        sr.root.position.z = Math.sin(walkOrbitAngle) * walkRadiusM
+        sr.root.rotation.y = Math.atan2(-Math.sin(walkOrbitAngle), Math.cos(walkOrbitAngle))
+      }
+    } else if (cyc < 6.25) {
+      mode = 'egret_coil'
+      timer = cyc - 4.6
+    } else if (cyc < 6.66) {
+      mode = 'egret_spear_strike'
+      timer = cyc - 6.25
+    } else if (cyc < 7.90) {
+      mode = 'egret_swallow'
+      timer = cyc - 6.66
     } else {
-      // Calm poised S-curve lookout
-      tgtBase = 0.02
-      tgtMid = -0.06
-      tgtHead = 0.06
+      mode = 'idle_lookout'
+      timer = cyc - 7.90
     }
 
-    const stiff = cyc >= 6.3 && cyc < 6.68 ? 32.0 : 10.0
-    nBasePitch = expDamp(nBasePitch, tgtBase, stiff, safeDt)
-    nMidPitch = expDamp(nMidPitch, tgtMid, stiff, safeDt)
-    headPitch = expDamp(headPitch, tgtHead, stiff, safeDt)
-    headYaw = expDamp(headYaw, tgtHeadYaw, 9.0, safeDt)
+    solveAvianMotionZeroGC(sr, {
+      dt: safeDt,
+      elapsed: t,
+      behavior: mode,
+      speedMps: effSpeed,
+      modeTimerSec: timer,
+    })
 
-    pelvisPivot.rotation.x = expDamp(pelvisPivot.rotation.x, tgtBodyPitch, 10.0, safeDt)
-    neckBase.rotation.x = nBasePitch
-    neckMid.rotation.x = nMidPitch
-    headNode.rotation.set(headPitch, headYaw, 0)
-    lowerMandible.rotation.x = jawOpen
+    // Water-droplet strike ring ripple & silver minnow swallow visual storytelling!
+    if (mode === 'egret_spear_strike' || (mode === 'egret_swallow' && timer < 0.95)) {
+      const rippleAge = mode === 'egret_spear_strike' ? timer : 0.41 + timer
+      const rippleNorm = faunaClamp(rippleAge / 1.35, 0, 1)
+      built.strikeRippleRing.visible = true
+      const rScale = 0.55 + rippleNorm * 2.85
+      built.strikeRippleRing.scale.set(rScale, 1.0, rScale)
+      rippleMat.opacity = 0.65 * (1.0 - rippleNorm)
+    } else {
+      built.strikeRippleRing.visible = false
+      rippleMat.opacity = 0.0
+    }
 
-    // High-stepping heron knee-lifts (ankleHinge flexes during swing while stance foot stays flush!)
-    const walkWave = Math.sin(t * 2.4) * strideAmp
-    const liftL = Math.max(0, walkWave)
-    const liftR = Math.max(0, -walkWave)
-
-    legL.tibiotarsus.rotation.x = -walkWave * 0.34 - liftL * 0.36
-    legL.ankleHinge.rotation.x = liftL * 0.95
-    legL.foot.rotation.x = -(legL.tibiotarsus.rotation.x + legL.ankleHinge.rotation.x) * 0.88 + liftL * 0.32
-
-    legR.tibiotarsus.rotation.x = walkWave * 0.34 - liftR * 0.36
-    legR.ankleHinge.rotation.x = liftR * 0.95
-    legR.foot.rotation.x = -(legR.tibiotarsus.rotation.x + legR.ankleHinge.rotation.x) * 0.88 + liftR * 0.32
-
-    pelvisPivot.rotation.z = walkWave * 0.045
-    breastPlumesPivot.rotation.x = Math.sin(t * 2.8) * 0.06 - pelvisPivot.rotation.x * 0.5
-    backPlumesPivot.rotation.x = Math.sin(t * 2.5 + 1.1) * 0.05
+    built.preyMinnowMesh.visible = mode === 'egret_swallow' && timer < 0.72
   }
 
   return {
-    group,
-    pelvisPivot,
-    neckBase,
-    neckMid,
-    headNode,
-    lowerMandible,
-    breastPlumesPivot,
-    backPlumesPivot,
-    wingL,
-    wingR,
+    group: sr.root,
+    pelvisPivot: sr.keelBodyGroup,
+    neckBase: sr.neckBase,
+    neckMid: sr.neckMid,
+    neckUpper: sr.neckUpper,
+    headNode: sr.headPivot,
+    lowerMandible: sr.beakLower as THREE.Group,
+    eyelidL: sr.eyelidL,
+    eyelidR: sr.eyelidR,
+    breastPlumesPivot: sr.breastPlumesPivot as THREE.Group,
+    backPlumesPivot: sr.backPlumesPivot as THREE.Group,
+    wingL: sr.wingL.shoulderPivot,
+    wingR: sr.wingR.shoulderPivot,
     legL,
     legR,
+    strikeRippleRing: built.strikeRippleRing,
+    studioRig: sr,
     update,
+    dispose: built.dispose,
   }
 }
 
 // ============================================================================
-// 4B. Hero Creature Group 3B: Soaring 2-Joint Cambered Wing Egret
+// 6B. Hero Creature Group 3B: Soaring 3-Joint Cambered-Wing Egret
 // ============================================================================
 
 export interface SoaringEgretBirdOptions {
@@ -2127,237 +1033,141 @@ export interface SoaringEgretBirdOptions {
 export interface SoaringEgretBirdRig {
   group: THREE.Group
   fuselagePivot: THREE.Group
+  /** Backward-compatible alias for `shoulderL` */
   innerWingL: THREE.Group
+  /** Backward-compatible alias for `handWingL` */
   outerWingTipL: THREE.Group
+  /** Backward-compatible alias for `shoulderR` */
   innerWingR: THREE.Group
+  /** Backward-compatible alias for `handWingR` */
   outerWingTipR: THREE.Group
+  shoulderL: THREE.Group
+  ulnaL: THREE.Group
+  handWingL: THREE.Group
+  shoulderR: THREE.Group
+  ulnaR: THREE.Group
+  handWingR: THREE.Group
+  wingChainL: AvianWingChain
+  wingChainR: AvianWingChain
   tailPivot: THREE.Group
   trailingLegsPivot: THREE.Group
-  applyWingbeatPhase(phaseRad: number, flapEnvelope?: number): void
-  update(dt: number, elapsed: number): void
-}
-
-function createCamberedWingSegmentGeo(
-  spanM: number,
-  rootChordM: number,
-  tipChordM: number,
-  sweepZ: number,
-  camberArchY: number,
-  isOuterTip: boolean
-): THREE.BufferGeometry {
-  // Builds a cambered 3D airfoil ribbon along +X (mirrored via scale.x = -1 for left wing)
-  const cols = 6
-  const rows = 4
-  const positions: number[] = []
-  const indices: number[] = []
-
-  for (let i = 0; i <= cols; i++) {
-    const u = i / cols
-    const x = u * spanM
-    const chord = rootChordM + (tipChordM - rootChordM) * (isOuterTip ? Math.pow(u, 0.75) : u)
-    const leadZ = sweepZ * u * u
-    const archSpan = Math.sin(u * Math.PI) * camberArchY * 0.45
-    for (let j = 0; j <= rows; j++) {
-      const v = j / rows
-      const z = leadZ + (0.36 - v) * chord
-      const chordCamber = Math.sin(v * Math.PI) * camberArchY * (1.0 - 0.35 * u)
-      positions.push(x, chordCamber + archSpan, z)
-    }
-  }
-
-  for (let i = 0; i < cols; i++) {
-    for (let j = 0; j < rows; j++) {
-      const a = i * (rows + 1) + j
-      const b = (i + 1) * (rows + 1) + j
-      const c = (i + 1) * (rows + 1) + (j + 1)
-      const d = i * (rows + 1) + (j + 1)
-      indices.push(a, b, d, b, c, d)
-    }
-  }
-
-  const geo = new THREE.BufferGeometry()
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
-  geo.setIndex(indices)
-  geo.computeVertexNormals()
-  return geo
+  studioRig: AvianStudioRig
+  applyWingbeatPhase(phaseRad: number, flapEnvelope?: number, glideBlend?: number): void
+  update(dt: number, elapsed: number, glideBlend?: number): void
+  dispose(): void
 }
 
 export function createSoaringEgretBirdRig(
-  options: SoaringEgretBirdOptions = {}
+  options: SoaringEgretBirdOptions = {},
 ): SoaringEgretBirdRig {
   const scale = options.scale ?? 1.0
   const seed = options.seed ?? 701
   const sharedUniforms = options.sharedUniforms
 
-  const group = new THREE.Group()
-  group.name = 'soaring_egret_bird_rig'
-
-  const ivoryWingMat = createGhibliGouacheMaterial({
-    color: '#f8f6ee',
-    roughness: 0.82,
-    side: THREE.DoubleSide,
-    shadowCoolTint: 0.32,
-    sharedUniforms,
-  })
-  const beakMat = createGhibliGouacheMaterial({
-    color: '#262b31',
-    roughness: 0.78,
-    sharedUniforms,
-  })
-  const yellowFootMat = createGhibliGouacheMaterial({
-    color: '#e0c243',
-    roughness: 0.8,
-    sharedUniforms,
-  })
-
-  const fuselagePivot = new THREE.Group()
-  fuselagePivot.name = 'fuselagePivot'
-  group.add(fuselagePivot)
-
-  const bodyGeo = createBoatKeelLatheGeometry(
-    [
-      [-0.19, 0.012],
-      [-0.12, 0.044],
-      [-0.02, 0.068],
-      [0.08, 0.064],
-      [0.16, 0.032],
-    ],
-    0.78,
-    0.18,
-    0.14,
-    16
-  )
-  fuselagePivot.add(new THREE.Mesh(bodyGeo, ivoryWingMat))
-
-  // Tucked flight S-neck + black dagger beak
-  const flightNeckCurve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(0, 0.02, 0.14),
-    new THREE.Vector3(0, -0.015, 0.195),
-    new THREE.Vector3(0, 0.035, 0.215),
-    new THREE.Vector3(0, 0.042, 0.265),
-  ])
-  fuselagePivot.add(
-    new THREE.Mesh(new THREE.TubeGeometry(flightNeckCurve, 10, 0.018, 8, false), ivoryWingMat)
-  )
-  const beakGeo = new THREE.ConeGeometry(0.008, 0.115, 7)
-  beakGeo.rotateX(Math.PI * 0.5)
-  const beak = new THREE.Mesh(beakGeo, beakMat)
-  beak.position.set(0, 0.042, 0.325)
-  fuselagePivot.add(beak)
-
-  // Fanned flight tail + long trailing heron legs
-  const tailPivot = new THREE.Group()
-  tailPivot.name = 'tailPivot'
-  tailPivot.position.set(0, 0.01, -0.17)
-  const tailShape = new THREE.Shape()
-  tailShape.moveTo(0, 0)
-  tailShape.lineTo(-0.055, -0.105)
-  tailShape.quadraticCurveTo(0, -0.125, 0.055, -0.105)
-  tailShape.closePath()
-  const tailGeo = new THREE.ShapeGeometry(tailShape)
-  tailGeo.rotateX(-Math.PI * 0.5)
-  tailPivot.add(new THREE.Mesh(tailGeo, ivoryWingMat))
-  fuselagePivot.add(tailPivot)
-
-  const trailingLegsPivot = new THREE.Group()
-  trailingLegsPivot.name = 'trailingLegsPivot'
-  trailingLegsPivot.position.set(0, -0.018, -0.13)
-  for (const s of [-1, 1]) {
-    const legGeo = new THREE.CylinderGeometry(0.004, 0.0055, 0.28, 6)
-    legGeo.rotateX(Math.PI * 0.48)
-    const leg = new THREE.Mesh(legGeo, beakMat)
-    leg.position.set(s * 0.018, -0.008, -0.14)
-    trailingLegsPivot.add(leg)
-    const foot = new THREE.Mesh(new THREE.ConeGeometry(0.008, 0.042, 5), yellowFootMat)
-    foot.rotation.x = -Math.PI * 0.5
-    foot.position.set(s * 0.018, -0.015, -0.29)
-    trailingLegsPivot.add(foot)
-  }
-  fuselagePivot.add(trailingLegsPivot)
-
-  // 2-Joint Cambered Wings (innerWing -> outerWingTip)
-  const innerSpan = 0.24
-  const outerSpan = 0.27
-  const innerGeoR = createCamberedWingSegmentGeo(innerSpan, 0.165, 0.135, -0.025, 0.024, false)
-  const outerGeoR = createCamberedWingSegmentGeo(outerSpan, 0.135, 0.036, -0.085, 0.016, true)
-
-  const innerWingR = new THREE.Group()
-  innerWingR.name = 'innerWingR'
-  innerWingR.position.set(0.042, 0.032, 0.03)
-  innerWingR.add(new THREE.Mesh(innerGeoR, ivoryWingMat))
-
-  const outerWingTipR = new THREE.Group()
-  outerWingTipR.name = 'outerWingTipR'
-  outerWingTipR.position.set(innerSpan, 0.004, -0.025)
-  outerWingTipR.add(new THREE.Mesh(outerGeoR, ivoryWingMat))
-  innerWingR.add(outerWingTipR)
-
-  const innerWingL = new THREE.Group()
-  innerWingL.name = 'innerWingL'
-  innerWingL.position.set(-0.042, 0.032, 0.03)
-  const innerMeshL = new THREE.Mesh(innerGeoR, ivoryWingMat)
-  innerMeshL.scale.x = -1
-  innerWingL.add(innerMeshL)
-
-  const outerWingTipL = new THREE.Group()
-  outerWingTipL.name = 'outerWingTipL'
-  outerWingTipL.position.set(-innerSpan, 0.004, -0.025)
-  const outerMeshL = new THREE.Mesh(outerGeoR, ivoryWingMat)
-  outerMeshL.scale.x = -1
-  outerWingTipL.add(outerMeshL)
-  innerWingL.add(outerWingTipL)
-
-  fuselagePivot.add(innerWingL, innerWingR)
-
-  group.scale.setScalar(scale)
-  enforceGroupGouacheMaterials(group, sharedUniforms)
-
+  const built = buildSoaringEgretStudioRig(scale, seed, sharedUniforms)
+  const sr = built.studioRig
   const phaseSeed = (seed % 83) * 0.29
 
-  const applyWingbeatPhase = (phaseRad: number, flapEnvelope = 1.0): void => {
-    // Inner wing primary stroke + outer primary-feather -0.65 rad phase lag!
-    const innerStroke = Math.sin(phaseRad) * 0.56 * flapEnvelope + (1.0 - flapEnvelope) * 0.08
-    const outerLagStroke =
-      Math.sin(phaseRad - 0.65) * 0.64 * flapEnvelope - (1.0 - flapEnvelope) * 0.06
-    const wristPitch = Math.cos(phaseRad - 0.5) * 0.16 * flapEnvelope
+  const updateSlottedPrimariesZeroGC = (phi: number, activeFlap: number, glideAmt: number): void => {
+    const upstroke = Math.max(0, Math.sin(phi))
+    const downstroke = Math.max(0, -Math.sin(phi))
+    for (let p = 0; p < built.primaryFeathersR.length; p++) {
+      const frac = p / Math.max(1, built.primaryFeathersR.length - 1)
+      // Negative pitch twist on upstroke slices cleanly upward; cambered dihedral splay on glide/downstroke!
+      const aeroPitch = upstroke * (0.18 + frac * 0.20) * activeFlap - 0.04 * glideAmt
+      const tipDihedral =
+        (downstroke * 0.14 * activeFlap + 0.11 * glideAmt) * (0.4 + 0.6 * frac) -
+        upstroke * 0.10 * activeFlap
 
-    innerWingR.rotation.z = innerStroke
-    outerWingTipR.rotation.z = outerLagStroke
-    outerWingTipR.rotation.x = wristPitch
-
-    innerWingL.rotation.z = -innerStroke
-    outerWingTipL.rotation.z = -outerLagStroke
-    outerWingTipL.rotation.x = wristPitch
-
-    fuselagePivot.position.y = -Math.sin(phaseRad) * 0.024 * flapEnvelope
-    trailingLegsPivot.rotation.x = Math.sin(phaseRad - 0.8) * 0.06 * flapEnvelope
+      const fR = built.primaryFeathersR[p]
+      const fL = built.primaryFeathersL[p]
+      fR.rotation.x = aeroPitch
+      fR.rotation.z = tipDihedral
+      fL.rotation.x = aeroPitch
+      fL.rotation.z = -tipDihedral
+    }
   }
 
-  const update = (_dt: number, elapsed: number): void => {
+  const applyWingbeatPhase = (
+    phaseRad: number,
+    flapEnvelope?: number,
+    glideBlend?: number,
+  ): void => {
+    const resolvedFlap =
+      glideBlend !== undefined
+        ? faunaClamp(1.0 - glideBlend, 0.0, 1.0)
+        : faunaClamp(flapEnvelope ?? 1.0, 0.0, 1.0)
+    // Snap glideBlend immediately when driven explicitly per-frame by `applyWingbeatPhase`
+    sr.state.glideBlend = 1.0 - resolvedFlap
+    solveAvianMotionZeroGC(sr, {
+      dt: 1 / 60,
+      elapsed: phaseRad / 7.2,
+      behavior: resolvedFlap < 0.25 ? 'thermal_glide' : 'soaring_flap',
+      flapEnvelope: resolvedFlap,
+      wingPhaseOverrideRad: phaseRad,
+    })
+    updateSlottedPrimariesZeroGC(phaseRad, resolvedFlap, 1.0 - resolvedFlap)
+  }
+
+  const update = (dt: number, elapsed: number, glideBlend?: number): void => {
+    const safeDt = faunaClamp(dt, 0.0001, 0.08)
     const t = elapsed + phaseSeed
-    // Natural cycle: 4.5s rhythmic Studio Ghibli wingbeats -> 2.5s thermal cambered glide
-    const cyc = t % 7.0
-    const glideBlend =
-      cyc < 4.5 ? 1.0 : cyc < 5.0 ? 1.0 - (cyc - 4.5) * 2.0 : cyc > 6.5 ? (cyc - 6.5) * 2.0 : 0.08
-    applyWingbeatPhase(t * 7.2, glideBlend)
+
+    let resolvedFlapEnv: number
+    if (glideBlend !== undefined) {
+      resolvedFlapEnv = faunaClamp(1.0 - glideBlend, 0.0, 1.0)
+    } else {
+      // Natural Studio Ghibli flight cycle: 4.4s climbing wingbeats -> 2.6s outstretched thermal glide
+      const cyc = ((t % 7.0) + 7.0) % 7.0
+      resolvedFlapEnv =
+        cyc < 4.2
+          ? 1.0
+          : cyc < 4.8
+            ? 1.0 - (cyc - 4.2) / 0.6
+            : cyc > 6.4
+              ? (cyc - 6.4) / 0.6
+              : 0.04
+    }
+
+    solveAvianMotionZeroGC(sr, {
+      dt: safeDt,
+      elapsed: t,
+      behavior: resolvedFlapEnv < 0.25 ? 'thermal_glide' : 'soaring_flap',
+      flapEnvelope: resolvedFlapEnv,
+    })
+    updateSlottedPrimariesZeroGC(
+      sr.state.wingPhaseRad,
+      1.0 - sr.state.glideBlend,
+      sr.state.glideBlend,
+    )
   }
 
   return {
-    group,
-    fuselagePivot,
-    innerWingL,
-    outerWingTipL,
-    innerWingR,
-    outerWingTipR,
-    tailPivot,
-    trailingLegsPivot,
+    group: sr.root,
+    fuselagePivot: sr.keelBodyGroup,
+    innerWingL: sr.wingL.shoulderPivot,
+    outerWingTipL: sr.wingL.handCarpusPivot,
+    innerWingR: sr.wingR.shoulderPivot,
+    outerWingTipR: sr.wingR.handCarpusPivot,
+    shoulderL: sr.wingL.shoulderPivot,
+    ulnaL: sr.wingL.ulnaElbowPivot,
+    handWingL: sr.wingL.handCarpusPivot,
+    shoulderR: sr.wingR.shoulderPivot,
+    ulnaR: sr.wingR.ulnaElbowPivot,
+    handWingR: sr.wingR.handCarpusPivot,
+    wingChainL: sr.wingL,
+    wingChainR: sr.wingR,
+    tailPivot: sr.tailFanPivot,
+    trailingLegsPivot: sr.trailingLegsPivot!,
+    studioRig: sr,
     applyWingbeatPhase,
     update,
+    dispose: built.dispose,
   }
 }
 
 // ============================================================================
-// 5A. Hero Creature Group 4A: 3-Segment Sinuous Cá Lăng & Cá Chép River Fish
+// 7A. Hero Creature Group 4A: 5-Segment Carangiform `Cá Lăng` & `Cá Chép Vàng`
 // ============================================================================
 
 export type RiverFishVariant = 'ca_lang_catfish' | 'golden_carp'
@@ -2372,247 +1182,92 @@ export interface SinuousRiverFishOptions {
 export interface SinuousRiverFishRig {
   group: THREE.Group
   variant: RiverFishVariant
+  /** Segment 1: Head + breathing opercular gills + whisker barbels */
+  headOperculum: THREE.Group
+  /** Backward-compatible alias for `headOperculum` */
   headSegment: THREE.Group
+  gillL: THREE.Object3D
+  gillR: THREE.Object3D
+  /** Segment 2: Anterior ribcage + sculling `pectoralL/R` */
+  trunkAnt: THREE.Group
+  pectoralL: THREE.Group
+  pectoralR: THREE.Group
+  /** Backward-compatible alias for `pectoralL` */
+  pectoralFinL: THREE.Group
+  /** Backward-compatible alias for `pectoralR` */
+  pectoralFinR: THREE.Group
+  /** Segment 3: Muscular mid-trunk + `dorsalFin` */
+  trunkMid: THREE.Group
+  /** Backward-compatible alias for `trunkMid` */
   midBodySegment: THREE.Group
+  dorsalFin: THREE.Object3D
+  /** Segment 4: Caudal peduncle + adipose & anal fins */
+  caudalPeduncle: THREE.Group
+  /** Backward-compatible alias for `caudalPeduncle` */
   tailPeduncle: THREE.Group
+  /** Segment 5: Translucent gouache forked tail fin */
   caudalFin: THREE.Group
+  forkedCaudalFin: THREE.Group
   barbelL: THREE.Mesh | null
   barbelR: THREE.Mesh | null
-  pectoralFinL: THREE.Group
-  pectoralFinR: THREE.Group
-  update(dt: number, elapsed: number, speedScale?: number): void
+  chinBarbelL: THREE.Mesh | null
+  chinBarbelR: THREE.Mesh | null
+  studioRig: CarangiformFishRig
+  update(dt: number, elapsed: number, speedScale?: number, turnCurvature?: number): void
+  dispose(): void
 }
 
 export function createSinuousRiverFishRig(
-  options: SinuousRiverFishOptions = {}
+  options: SinuousRiverFishOptions = {},
 ): SinuousRiverFishRig {
   const variant: RiverFishVariant = options.variant ?? 'ca_lang_catfish'
   const scale = options.scale ?? 1.0
   const seed = options.seed ?? 809
   const sharedUniforms = options.sharedUniforms
-  const isCatfish = variant === 'ca_lang_catfish'
 
-  const group = new THREE.Group()
-  group.name = `sinuous_fish_rig_${variant}`
+  const built = buildCarangiformFishStudioRig(variant, scale, seed, sharedUniforms)
+  const sr = built.studioRig
 
-  const skinMat = createGhibliGouacheMaterial({
-    color: '#ffffff',
-    map: getFishScaleGouacheTexture(variant),
-    roughness: 0.78,
-    sharedUniforms,
-  })
-  const finMat = createGhibliGouacheMaterial({
-    color: isCatfish ? '#556350' : '#ea722c',
-    roughness: 0.8,
-    transparent: true,
-    opacity: 0.9,
-    side: THREE.DoubleSide,
-    sharedUniforms,
-  })
-  const barbelMat = createGhibliGouacheMaterial({
-    color: isCatfish ? '#3b463a' : '#d6682c',
-    roughness: 0.82,
-    sharedUniforms,
-  })
-  const eyeMat = createGhibliGouacheMaterial({
-    color: '#221d1a',
-    roughness: 0.76,
-    sharedUniforms,
-  })
-
-  // Segment 1: headSegment (+Z snout forward, pivots near center of mass)
-  const headSegment = new THREE.Group()
-  headSegment.name = 'headSegment'
-  group.add(headSegment)
-
-  const headGeo = createBoatKeelLatheGeometry(
-    [
-      [-0.015, isCatfish ? 0.056 : 0.064],
-      [0.045, isCatfish ? 0.054 : 0.060],
-      [0.105, isCatfish ? 0.042 : 0.044],
-      [0.155, 0.014],
-    ],
-    isCatfish ? 1.18 : 0.76,
-    0.05,
-    isCatfish ? 0.34 : 0.06,
-    16
-  )
-  headSegment.add(new THREE.Mesh(headGeo, skinMat))
-
-  let barbelL: THREE.Mesh | null = null
-  let barbelR: THREE.Mesh | null = null
-
-  for (const s of [-1, 1]) {
-    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.007, 7, 6), eyeMat)
-    eye.position.set(s * (isCatfish ? 0.038 : 0.032), 0.012, 0.105)
-    headSegment.add(eye)
-
-    if (isCatfish) {
-      // Famous Cá Lăng Sông Gâm long sweeping maxillary whisker barbels!
-      const bCurve = new THREE.CatmullRomCurve3([
-        new THREE.Vector3(s * 0.026, -0.002, 0.142),
-        new THREE.Vector3(s * 0.072, -0.010, 0.128),
-        new THREE.Vector3(s * 0.108, -0.020, 0.065),
-        new THREE.Vector3(s * 0.122, -0.026, -0.015),
-      ])
-      const bMesh = new THREE.Mesh(new THREE.TubeGeometry(bCurve, 10, 0.0028, 5, false), barbelMat)
-      bMesh.name = s < 0 ? 'barbelL' : 'barbelR'
-      headSegment.add(bMesh)
-      if (s < 0) barbelL = bMesh
-      else barbelR = bMesh
-
-      // Shorter mandibular chin barbel
-      const chinCurve = new THREE.CatmullRomCurve3([
-        new THREE.Vector3(s * 0.016, -0.012, 0.132),
-        new THREE.Vector3(s * 0.036, -0.026, 0.105),
-        new THREE.Vector3(s * 0.046, -0.034, 0.068),
-      ])
-      headSegment.add(
-        new THREE.Mesh(new THREE.TubeGeometry(chinCurve, 6, 0.002, 5, false), barbelMat)
-      )
-    } else {
-      // Short golden carp corner barbels
-      const carpBarb = new THREE.CatmullRomCurve3([
-        new THREE.Vector3(s * 0.016, -0.008, 0.138),
-        new THREE.Vector3(s * 0.032, -0.022, 0.122),
-      ])
-      headSegment.add(
-        new THREE.Mesh(new THREE.TubeGeometry(carpBarb, 5, 0.0022, 5, false), barbelMat)
-      )
-    }
-  }
-
-  // Segment 2: midBodySegment (with dorsal fin + pectoralFinL/R)
-  const midBodySegment = new THREE.Group()
-  midBodySegment.name = 'midBodySegment'
-  midBodySegment.position.set(0, 0, -0.01)
-  headSegment.add(midBodySegment)
-
-  const midLen = isCatfish ? 0.18 : 0.15
-  const midGeo = createBoatKeelLatheGeometry(
-    [
-      [-midLen, isCatfish ? 0.038 : 0.042],
-      [-midLen * 0.5, isCatfish ? 0.052 : 0.062],
-      [0.012, isCatfish ? 0.056 : 0.064],
-    ],
-    isCatfish ? 0.92 : 0.72,
-    0.08,
-    isCatfish ? 0.18 : 0.04,
-    16
-  )
-  midBodySegment.add(new THREE.Mesh(midGeo, skinMat))
-
-  // Cambered dorsal fin
-  const dorsalShape = new THREE.Shape()
-  dorsalShape.moveTo(0, 0)
-  dorsalShape.quadraticCurveTo(-0.02, isCatfish ? 0.078 : 0.065, -0.075, isCatfish ? 0.058 : 0.052)
-  dorsalShape.lineTo(-0.11, 0)
-  dorsalShape.closePath()
-  const dorsalGeo = new THREE.ShapeGeometry(dorsalShape)
-  dorsalGeo.rotateY(Math.PI * 0.5)
-  const dorsalFin = new THREE.Mesh(dorsalGeo, finMat)
-  dorsalFin.name = 'dorsalFin'
-  dorsalFin.position.set(0, isCatfish ? 0.044 : 0.056, -0.02)
-  midBodySegment.add(dorsalFin)
-
-  const pectoralFinL = new THREE.Group()
-  pectoralFinL.name = 'pectoralFinL'
-  const pectoralFinR = new THREE.Group()
-  pectoralFinR.name = 'pectoralFinR'
-  const pecShape = new THREE.Shape()
-  pecShape.moveTo(0, 0)
-  pecShape.quadraticCurveTo(0.055, -0.01, 0.075, -0.055)
-  pecShape.quadraticCurveTo(0.028, -0.062, 0, -0.022)
-  pecShape.closePath()
-  const pecGeoR = new THREE.ShapeGeometry(pecShape)
-  pecGeoR.rotateX(-Math.PI * 0.36)
-  pectoralFinR.position.set(0.038, -0.022, 0.005)
-  pectoralFinR.add(new THREE.Mesh(pecGeoR, finMat))
-
-  const pecMeshL = new THREE.Mesh(pecGeoR, finMat)
-  pecMeshL.scale.x = -1
-  pectoralFinL.position.set(-0.038, -0.022, 0.005)
-  pectoralFinL.add(pecMeshL)
-  midBodySegment.add(pectoralFinL, pectoralFinR)
-
-  // Segment 3: tailPeduncle (+ catfish adipose fin)
-  const tailPeduncle = new THREE.Group()
-  tailPeduncle.name = 'tailPeduncle'
-  tailPeduncle.position.set(0, 0, -midLen + 0.008)
-  midBodySegment.add(tailPeduncle)
-
-  const pedLen = isCatfish ? 0.14 : 0.11
-  const pedGeo = createBoatKeelLatheGeometry(
-    [
-      [-pedLen, 0.015],
-      [-pedLen * 0.5, 0.028],
-      [0.01, isCatfish ? 0.038 : 0.042],
-    ],
-    0.72,
-    0.05,
-    0.05,
-    14
-  )
-  tailPeduncle.add(new THREE.Mesh(pedGeo, skinMat))
-
-  if (isCatfish) {
-    const adipShape = new THREE.Shape()
-    adipShape.moveTo(0, 0)
-    adipShape.quadraticCurveTo(-0.03, 0.032, -0.065, 0.018)
-    adipShape.lineTo(-0.075, 0)
-    const adipGeo = new THREE.ShapeGeometry(adipShape)
-    adipGeo.rotateY(Math.PI * 0.5)
-    const adip = new THREE.Mesh(adipGeo, finMat)
-    adip.position.set(0, 0.025, -0.025)
-    tailPeduncle.add(adip)
-  }
-
-  // Segment 4: Forked bilobed caudalFin
-  const caudalFin = new THREE.Group()
-  caudalFin.name = 'caudalFin'
-  caudalFin.position.set(0, 0, -pedLen)
-  tailPeduncle.add(caudalFin)
-
-  const tailFinShape = new THREE.Shape()
-  tailFinShape.moveTo(0, 0.012)
-  tailFinShape.quadraticCurveTo(-0.055, 0.068, -0.115, 0.078)
-  tailFinShape.quadraticCurveTo(-0.078, 0.018, -0.048, 0)
-  tailFinShape.quadraticCurveTo(-0.078, -0.018, -0.115, -0.078)
-  tailFinShape.quadraticCurveTo(-0.055, -0.068, 0, -0.012)
-  tailFinShape.closePath()
-  const caudalGeo = new THREE.ShapeGeometry(tailFinShape)
-  caudalGeo.rotateY(Math.PI * 0.5)
-  caudalFin.add(new THREE.Mesh(caudalGeo, finMat))
-
-  group.scale.setScalar(scale)
-  enforceGroupGouacheMaterials(group, sharedUniforms)
-
-  const phaseOffset = (seed % 79) * 0.37
-  const update = (_dt: number, elapsed: number, speedScale = 1.0): void => {
-    const omega = (isCatfish ? 6.8 : 7.6) * speedScale
-    const phi = omega * elapsed + phaseOffset
-    // True traveling sinusoidal axial body wave: yaw_k = amp_k * sin(omega * t - k * 0.85)
-    headSegment.rotation.y = -0.055 * Math.sin(phi)
-    midBodySegment.rotation.y = 0.145 * Math.sin(phi - 0.85)
-    tailPeduncle.rotation.y = 0.245 * Math.sin(phi - 1.70)
-    caudalFin.rotation.y = 0.340 * Math.sin(phi - 2.55)
-
-    pectoralFinL.rotation.z = -0.18 + Math.sin(phi * 0.8) * 0.16
-    pectoralFinR.rotation.z = 0.18 - Math.sin(phi * 0.8) * 0.16
+  const update = (
+    dt: number,
+    elapsed: number,
+    speedScale = 1.0,
+    turnCurvature = 0.0,
+  ): void => {
+    solveCarangiformFishZeroGC(sr, {
+      dt,
+      elapsed,
+      speedScale,
+      turnCurvature,
+    })
   }
 
   return {
-    group,
+    group: sr.root,
     variant,
-    headSegment,
-    midBodySegment,
-    tailPeduncle,
-    caudalFin,
-    barbelL,
-    barbelR,
-    pectoralFinL,
-    pectoralFinR,
+    headOperculum: sr.headOperculum,
+    headSegment: sr.headOperculum,
+    gillL: sr.gillL,
+    gillR: sr.gillR,
+    trunkAnt: sr.trunkAnt,
+    pectoralL: sr.pectoralL,
+    pectoralR: sr.pectoralR,
+    pectoralFinL: sr.pectoralL,
+    pectoralFinR: sr.pectoralR,
+    trunkMid: sr.trunkMid,
+    midBodySegment: sr.trunkMid,
+    dorsalFin: sr.dorsalFin,
+    caudalPeduncle: sr.caudalPeduncle,
+    tailPeduncle: sr.caudalPeduncle,
+    caudalFin: sr.caudalFin,
+    forkedCaudalFin: sr.caudalFin,
+    barbelL: built.barbelMeshL,
+    barbelR: built.barbelMeshR,
+    chinBarbelL: built.chinBarbelMeshL,
+    chinBarbelR: built.chinBarbelMeshR,
+    studioRig: sr,
     update,
+    dispose: built.dispose,
   }
 }
 
@@ -2621,17 +1276,23 @@ export interface SinuousRiverFishSchoolOptions {
   centerXZ?: [number, number]
   radiusM?: number
   swimY?: number
+  waterCeilingY?: number
   variants?: ReadonlyArray<RiverFishVariant>
   dioramaScale?: number
   seed?: number
   sharedUniforms?: GhibliShaderUniforms
 }
 
-export function createSinuousRiverFishSchoolGroup(options: SinuousRiverFishSchoolOptions = {}): {
+export interface SinuousRiverFishSchoolResult {
   group: THREE.Group
   fish: SinuousRiverFishRig[]
   update(dt: number, elapsed: number): void
-} {
+  dispose(): void
+}
+
+export function createSinuousRiverFishSchoolGroup(
+  options: SinuousRiverFishSchoolOptions = {},
+): SinuousRiverFishSchoolResult {
   const [cx, cz] = options.centerXZ ?? [0, 0]
   const r = options.radiusM ?? 1.15
   const swimY = options.swimY ?? -0.18
@@ -2649,7 +1310,7 @@ export function createSinuousRiverFishSchoolGroup(options: SinuousRiverFishSchoo
   const curve = new THREE.CatmullRomCurve3(
     rawPts.map(([px, pz]) => new THREE.Vector3(px, swimY, pz)),
     true,
-    'centripetal'
+    'centripetal',
   )
   curve.updateArcLengths()
   const loopLen = Math.max(0.5, curve.getLength())
@@ -2657,181 +1318,140 @@ export function createSinuousRiverFishSchoolGroup(options: SinuousRiverFishSchoo
   const group = new THREE.Group()
   group.name = 'sinuous_river_fish_school'
   const fish: SinuousRiverFishRig[] = []
-  const uArr = new Float32Array(variants.length)
-  const yawArr = new Float32Array(variants.length)
+  const schoolStates: BurstAndCoastFishMemberState[] = []
 
   for (let i = 0; i < variants.length; i++) {
+    const fSeed = seed + i * 47
     const rig = createSinuousRiverFishRig({
       variant: variants[i],
-      scale: dioramaScale * (variants[i] === 'ca_lang_catfish' ? 1.08 : 0.92),
-      seed: seed + i * 47,
+      scale: dioramaScale * (variants[i] === 'ca_lang_catfish' ? 1.08 : 0.94),
+      seed: fSeed,
       sharedUniforms,
     })
-    const u0 = (i / variants.length) % 1.0
-    uArr[i] = u0
-    sampleClosedCurveZeroGC(curve, u0, _v3B, _tanA)
-    yawArr[i] = Math.atan2(_tanA.x, _tanA.z)
-    rig.group.position.set(_v3B.x, swimY - (i % 2) * 0.04, _v3B.z)
-    rig.group.rotation.y = yawArr[i]
+    const st = createBurstAndCoastFishMemberState(curve, {
+      initialU: (i / variants.length) % 1.0,
+      baseSwimSpeedMps: (0.54 + (i % 3) * 0.08) * dioramaScale,
+      laneOffsetM: (i - (variants.length - 1) * 0.5) * 0.11 * dioramaScale,
+      depthOffsetM: -(i % 2) * 0.04,
+      seed: fSeed,
+    })
+    rig.group.position.set(st.x, st.y, st.z)
+    rig.group.rotation.y = st.yawRad
     group.add(rig.group)
     fish.push(rig)
+    schoolStates.push(st)
   }
 
   const update = (dt: number, elapsed: number): void => {
-    const safeDt = Math.max(0.0001, Math.min(0.08, dt))
-    for (let i = 0; i < fish.length; i++) {
-      const speed = (0.52 + (i % 3) * 0.09) * dioramaScale
-      uArr[i] = (uArr[i] + (speed * safeDt) / loopLen) % 1.0
-      const curv = sampleClosedCurveZeroGC(curve, uArr[i], _v3B, _tanA)
-      yawArr[i] = expDampAngle(yawArr[i], Math.atan2(_tanA.x, _tanA.z), 7.5, safeDt)
+    const safeDt = faunaClamp(dt, 0.0001, 0.08)
+    stepBurstAndCoastFishZeroGC(schoolStates, {
+      dt: safeDt,
+      elapsed,
+      curve,
+      curveLengthM: loopLen,
+      baseSwimSpeedMps: 0.56 * dioramaScale,
+      waterCeilingY: options.waterCeilingY,
+      laneAmplitudeM: 0.09 * dioramaScale,
+    })
 
-      const lat = Math.sin(elapsed * 1.4 + i * 2.1) * 0.08 * dioramaScale
-      fish[i].group.position.set(
-        _v3B.x - _tanA.z * lat,
-        swimY - (i % 2) * 0.045 + Math.sin(elapsed * 2.0 + i) * 0.015,
-        _v3B.z + _tanA.x * lat
-      )
-      fish[i].group.rotation.set(0, yawArr[i], Math.max(-0.24, Math.min(0.24, -curv * 0.4)))
-      fish[i].update(safeDt, elapsed, 1.0 + (i % 2) * 0.15)
+    for (let i = 0; i < fish.length; i++) {
+      const st = schoolStates[i]
+      fish[i].group.position.set(st.x, st.y, st.z)
+      fish[i].group.rotation.set(st.pitchRad, st.yawRad, st.rollRad)
+      fish[i].update(safeDt, elapsed, st.speedScale, st.turnCurvature)
     }
   }
 
-  return { group, fish, update }
+  const dispose = (): void => {
+    for (let i = 0; i < fish.length; i++) fish[i].dispose()
+    group.clear()
+  }
+
+  return { group, fish, update, dispose }
 }
 
 // ============================================================================
-// 5B. Hero Creature Group 4B: Bướm Phượng Xanh (Papilio paris Swallowtail Swarm)
+// 7B. Hero Creature Group 4B: Bướm Phượng Xanh (`Papilio paris` Swallowtails)
 // ============================================================================
 
 export interface PapilioButterflyRigOptions {
   scale?: number
+  seed?: number
   sharedUniforms?: GhibliShaderUniforms
 }
 
 export interface PapilioButterflyRig {
   group: THREE.Group
+  thoraxPivot: THREE.Group
+  abdomenPivot: THREE.Group
   wingPivotL: THREE.Group
   wingPivotR: THREE.Group
+  forewingL: THREE.Group
+  forewingR: THREE.Group
+  hindwingL: THREE.Group
+  hindwingR: THREE.Group
+  proboscisPivot: THREE.Object3D | null
+  studioRig: ButterflyLepidopteraRig
   setWingFlapAngle(angleRad: number): void
-}
-
-let _cachedPapilioRightWingGeo: THREE.BufferGeometry | null = null
-
-function getPapilioRightWingGeometry(): THREE.BufferGeometry {
-  if (_cachedPapilioRightWingGeo) return _cachedPapilioRightWingGeo
-
-  // Unilateral right-wing silhouette in XY (then rotated flat to XZ with +X span, +Z forewing, -Z swallowtail)
-  const W = 0.108
-  const zMin = -0.086
-  const zMax = 0.074
-  const shape = new THREE.Shape()
-  // Start at anterior thorax wing root
-  shape.moveTo(0.002, 0.024)
-  // Sweeping arched forewing costal margin to rounded falcate apex (ref_02.jpg)
-  shape.bezierCurveTo(W * 0.34, 0.068, W * 0.78, zMax, W * 0.98, 0.036)
-  // Gently scalloped outer forewing margin down to forewing tornus
-  shape.bezierCurveTo(W * 1.02, 0.008, W * 0.88, -0.014, W * 0.66, -0.018)
-  // Scalloped crenate hindwing notches leading to the spooned swallowtail!
-  shape.quadraticCurveTo(W * 0.68, -0.030, W * 0.58, -0.036)
-  shape.quadraticCurveTo(W * 0.55, -0.048, W * 0.45, -0.052)
-  // Narrow neck widening into characteristic spatulate/spooned swallowtail (đuôi phượng)!
-  shape.bezierCurveTo(W * 0.43, -0.066, W * 0.49, -0.082, W * 0.43, zMin)
-  shape.bezierCurveTo(W * 0.36, -0.088, W * 0.34, -0.072, W * 0.35, -0.056)
-  // Inner scalloped notch & tornal eyespot lobe back to abdomen margin
-  shape.quadraticCurveTo(W * 0.25, -0.062, W * 0.16, -0.048)
-  shape.quadraticCurveTo(W * 0.07, -0.034, 0.002, -0.016)
-  shape.closePath()
-
-  const geo = new THREE.ShapeGeometry(shape, 10)
-  // Rotate so shape X -> +X lateral span, shape Y -> -Z/+Z fore-aft, with gentle dorsal camber
-  const pos = geo.attributes.position as THREE.BufferAttribute
-  const uv = geo.attributes.uv as THREE.BufferAttribute
-  for (let i = 0; i < pos.count; i++) {
-    const sx = pos.getX(i)
-    const sz = pos.getY(i)
-    const u = Math.max(0, Math.min(1, sx / W))
-    const v = Math.max(0, Math.min(1, (sz - zMin) / (zMax - zMin)))
-    const camberY = Math.sin(u * Math.PI) * 0.008
-    pos.setXYZ(i, sx, camberY, sz)
-    uv.setXY(i, u, v)
-  }
-  pos.needsUpdate = true
-  uv.needsUpdate = true
-  geo.computeVertexNormals()
-  _cachedPapilioRightWingGeo = geo
-  return geo
+  update(
+    dt: number,
+    elapsed: number,
+    isPerchedBasking?: boolean,
+    glideFactor?: number,
+    flapHz?: number,
+  ): void
+  dispose(): void
 }
 
 export function createPapilioParisButterflyRig(
-  options: PapilioButterflyRigOptions = {}
+  options: PapilioButterflyRigOptions = {},
 ): PapilioButterflyRig {
   const scale = options.scale ?? 1.0
+  const seed = options.seed ?? 1207
   const sharedUniforms = options.sharedUniforms
 
-  const group = new THREE.Group()
-  group.name = 'papilio_paris_butterfly_rig'
-
-  const wingMat = createGhibliGouacheMaterial({
-    color: '#ffffff',
-    map: getPapilioParisWingTexture(),
-    roughness: 0.78,
-    side: THREE.DoubleSide,
-    sharedUniforms,
-  })
-  const thoraxMat = createGhibliGouacheMaterial({
-    color: '#1e3328',
-    roughness: 0.82,
-    sharedUniforms,
-  })
-
-  // Slender emerald-velvet thorax + abdomen + head + clubbed antennae
-  const bodyPts = [
-    new THREE.Vector2(0.0015, -0.036),
-    new THREE.Vector2(0.0048, -0.018),
-    new THREE.Vector2(0.0058, 0.008),
-    new THREE.Vector2(0.0045, 0.024),
-    new THREE.Vector2(0.001, 0.031),
-  ]
-  const bodyGeo = new THREE.LatheGeometry(bodyPts, 8)
-  bodyGeo.rotateX(Math.PI * 0.5)
-  group.add(new THREE.Mesh(bodyGeo, thoraxMat))
-
-  for (const s of [-1, 1]) {
-    const antCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(s * 0.002, 0.003, 0.028),
-      new THREE.Vector3(s * 0.014, 0.012, 0.048),
-      new THREE.Vector3(s * 0.026, 0.018, 0.064),
-    ])
-    group.add(new THREE.Mesh(new THREE.TubeGeometry(antCurve, 6, 0.0009, 4, false), thoraxMat))
-    const club = new THREE.Mesh(new THREE.SphereGeometry(0.002, 5, 5), thoraxMat)
-    club.position.set(s * 0.026, 0.018, 0.064)
-    group.add(club)
-  }
-
-  const rightWingGeo = getPapilioRightWingGeometry()
-
-  const wingPivotR = new THREE.Group()
-  wingPivotR.name = 'wingPivotR'
-  wingPivotR.position.set(0.003, 0.002, 0.004)
-  wingPivotR.add(new THREE.Mesh(rightWingGeo, wingMat))
-
-  const wingPivotL = new THREE.Group()
-  wingPivotL.name = 'wingPivotL'
-  wingPivotL.position.set(-0.003, 0.002, 0.004)
-  const leftMesh = new THREE.Mesh(rightWingGeo, wingMat)
-  leftMesh.scale.x = -1
-  wingPivotL.add(leftMesh)
-
-  group.add(wingPivotL, wingPivotR)
-  group.scale.setScalar(scale)
-  enforceGroupGouacheMaterials(group, sharedUniforms, false)
+  const built = buildPapilioButterflyStudioRig(scale, seed, sharedUniforms)
+  const sr = built.studioRig
 
   const setWingFlapAngle = (angleRad: number): void => {
-    wingPivotR.rotation.z = angleRad
-    wingPivotL.rotation.z = -angleRad
+    sr.forewingR.rotation.z = angleRad
+    sr.forewingL.rotation.z = -angleRad
+    sr.hindwingR.rotation.z = angleRad * 0.92
+    sr.hindwingL.rotation.z = -angleRad * 0.92
   }
 
-  return { group, wingPivotL, wingPivotR, setWingFlapAngle }
+  const update = (
+    dt: number,
+    elapsed: number,
+    isPerchedBasking = false,
+    glideFactor = 0.0,
+    flapHz = 11.2,
+  ): void => {
+    solveButterflyMotionZeroGC(sr, {
+      dt,
+      elapsed,
+      flapHz,
+      isPerchedBasking,
+      glideFactor,
+    })
+  }
+
+  return {
+    group: sr.root,
+    thoraxPivot: sr.thoraxPivot,
+    abdomenPivot: sr.abdomenPivot,
+    wingPivotL: built.wingPivotL,
+    wingPivotR: built.wingPivotR,
+    forewingL: sr.forewingL,
+    forewingR: sr.forewingR,
+    hindwingL: sr.hindwingL,
+    hindwingR: sr.hindwingR,
+    proboscisPivot: sr.proboscisPivot,
+    studioRig: sr,
+    setWingFlapAngle,
+    update,
+    dispose: built.dispose,
+  }
 }
 
 export interface SwallowtailButterflySwarmOptions {
@@ -2850,119 +1470,129 @@ export interface SwallowtailButterflySwarmResult {
   butterflies: PapilioButterflyRig[]
   nocturnalMaterials: THREE.MeshStandardMaterial[]
   update(dt: number, elapsed: number): void
+  dispose(): void
 }
 
 export function createSwallowtailButterflySwarmGroup(
-  options: SwallowtailButterflySwarmOptions = {}
+  options: SwallowtailButterflySwarmOptions = {},
 ): SwallowtailButterflySwarmResult {
   const count = Math.max(1, options.count ?? 6)
   const [cx, cz] = options.centerXZ ?? [0, 0]
   const radiusM = options.radiusM ?? 1.45
-  const [minH, maxH] = options.heightRangeM ?? [0.42, 1.48]
+  const heightRangeM: [number, number] = options.heightRangeM ?? [0.42, 1.48]
   const getGroundY = options.getGroundY ?? (() => 0)
   const dioramaScale = options.dioramaScale ?? 1.0
   const seed = options.seed ?? 1207
   const sharedUniforms = options.sharedUniforms
 
-  const rng = createDeterministicRng(seed)
+  const rng = createDeterministicAvianRng(seed)
   const group = new THREE.Group()
   group.name = 'papilio_paris_butterfly_swarm'
 
   const butterflies: PapilioButterflyRig[] = []
-  // Pre-allocated typed buffers — zero heap allocations inside update(dt, elapsed)!
-  const freqX = new Float32Array(count)
-  const freqZ = new Float32Array(count)
-  const freqY = new Float32Array(count)
-  const phase = new Float32Array(count)
-  const radX = new Float32Array(count)
-  const radZ = new Float32Array(count)
-  const flapHz = new Float32Array(count)
-  const prevX = new Float32Array(count)
-  const prevZ = new Float32Array(count)
-  const smoothYaw = new Float32Array(count)
+  const memberStates: FlowerHopButterflyMemberState[] = []
 
   for (let i = 0; i < count; i++) {
+    const bSeed = seed + i * 73
     const rig = createPapilioParisButterflyRig({
-      scale: dioramaScale * (0.9 + rng() * 0.25),
+      scale: dioramaScale * (0.92 + rng() * 0.24),
+      seed: bSeed,
       sharedUniforms,
     })
-    freqX[i] = 0.42 + rng() * 0.34
-    freqZ[i] = 0.64 + rng() * 0.42
-    freqY[i] = 1.15 + rng() * 0.65
-    phase[i] = rng() * Math.PI * 2
-    radX[i] = (0.45 + rng() * 0.55) * radiusM
-    radZ[i] = (0.45 + rng() * 0.55) * radiusM
-    flapHz[i] = 10.2 + rng() * 3.6 // 10-14 Hz asymmetric clap-and-glide wingbeats!
-
-    const x0 = cx + Math.sin(phase[i]) * radX[i]
-    const z0 = cz + Math.sin(phase[i] * 1.5 + 0.8) * radZ[i]
-    prevX[i] = x0
-    prevZ[i] = z0
-    rig.group.position.set(x0, getGroundY(x0, z0) + 0.5 * (minH + maxH), z0)
+    const st = createFlowerHopButterflyMemberState({
+      centerXZ: [cx, cz],
+      radiusM,
+      heightRangeM,
+      getGroundY,
+      seed: bSeed,
+    })
+    rig.group.position.set(st.x, st.y, st.z)
+    rig.group.rotation.set(st.pitchRad, st.yawRad, st.rollRad)
     group.add(rig.group)
     butterflies.push(rig)
+    memberStates.push(st)
   }
 
   const update = (dt: number, elapsed: number): void => {
-    const safeDt = Math.max(0.0001, Math.min(0.08, dt))
-    const midH = 0.5 * (minH + maxH)
-    const halfSpanH = 0.5 * (maxH - minH)
+    const safeDt = faunaClamp(dt, 0.0001, 0.08)
+    stepFlowerHopButterflyZeroGC(memberStates, {
+      dt: safeDt,
+      elapsed,
+      centerX: cx,
+      centerZ: cz,
+      heightRangeM,
+      getGroundY,
+    })
 
     for (let i = 0; i < count; i++) {
-      const p = phase[i]
-      // Smooth 3D Lissajous / figure-8 floral hovering orbit + gentle traveling wind drift
-      const windPush = sampleTravelingWindGust(prevX[i], prevZ[i], elapsed) * 0.14
-      const nx =
-        cx +
-        Math.sin(elapsed * freqX[i] + p) * radX[i] +
-        Math.cos(elapsed * freqX[i] * 0.5 - p) * radX[i] * 0.24 +
-        windPush
-      const nz =
-        cz +
-        Math.sin(elapsed * freqZ[i] + p * 1.7) * radZ[i] +
-        windPush * 0.6
-
-      // Asymmetric 10-14 Hz clap-and-glide wingbeat with brief cambered glide window
-      const glideMod = 0.5 + 0.5 * Math.sin(elapsed * 1.35 + p)
-      const beatWave = Math.sin(elapsed * Math.PI * 2 * flapHz[i] + p)
-      // Asymmetric stroke: brisk high dorsal clap (+1.12 rad) & softer ventral glide (-0.42 rad)
-      const shapedStroke = beatWave >= 0 ? Math.pow(beatWave, 0.72) * 1.12 : beatWave * 0.52
-      const wingAngle = glideMod > 0.18 ? shapedStroke : 0.18 + Math.sin(elapsed * 5.0 + p) * 0.12
-      butterflies[i].setWingFlapAngle(wingAngle)
-
-      const ny =
-        getGroundY(nx, nz) +
-        midH +
-        Math.sin(elapsed * freqY[i] + p) * halfSpanH -
-        wingAngle * 0.018
-
-      const vx = nx - prevX[i]
-      const vz = nz - prevZ[i]
-      if (vx * vx + vz * vz > 1e-7) {
-        smoothYaw[i] = expDampAngle(smoothYaw[i], Math.atan2(vx, vz), 8.5, safeDt)
-      }
-      prevX[i] = nx
-      prevZ[i] = nz
-
-      butterflies[i].group.position.set(nx, ny, nz)
-      butterflies[i].group.rotation.set(
-        -0.16 + Math.sin(elapsed * 3.8 + p) * 0.08,
-        smoothYaw[i],
-        Math.sin(elapsed * 2.4 + p) * 0.14
-      )
+      const st = memberStates[i]
+      const bf = butterflies[i]
+      bf.update(safeDt, elapsed, st.isPerchedBasking, st.glideFactor, st.flapHz)
+      bf.group.position.set(st.x, st.y, st.z)
+      bf.group.rotation.set(st.pitchRad, st.yawRad, st.rollRad)
     }
   }
 
-  return { group, butterflies, nocturnalMaterials: [], update }
+  const dispose = (): void => {
+    for (let i = 0; i < butterflies.length; i++) butterflies[i].dispose()
+    group.clear()
+  }
+
+  return { group, butterflies, nocturnalMaterials: [], update, dispose }
 }
 
 // ============================================================================
-// 6. 4-Angle Turntable Showcase (7.8m × 6.0m Half-Courtyard / Half-Stream Base)
+// 8. 4-Angle Turntable Showcase (7.8m × 6.0m Half-Courtyard / Half-Stream Base)
 // ============================================================================
 
+export type PoultryEgretShowcaseBuildResult = HeroObjectBuildResult & {
+  update(dt: number, elapsed: number): void
+  dispose(): void
+}
+
+function createRoundedDioramaSlabGeometry(
+  widthX: number,
+  heightY: number,
+  depthZ: number,
+  cornerRadiusM = 0.08,
+  bevelM = 0.014,
+): THREE.BufferGeometry {
+  const safeBevel = Math.min(bevelM, heightY * 0.28, widthX * 0.12, depthZ * 0.12)
+  const hx = Math.max(0.01, widthX * 0.5 - safeBevel)
+  const hz = Math.max(0.01, depthZ * 0.5 - safeBevel)
+  const r = Math.min(cornerRadiusM, hx * 0.45, hz * 0.45)
+
+  const shape = new THREE.Shape()
+  shape.moveTo(-hx + r, -hz)
+  shape.lineTo(hx - r, -hz)
+  shape.quadraticCurveTo(hx, -hz, hx, -hz + r)
+  shape.lineTo(hx, hz - r)
+  shape.quadraticCurveTo(hx, hz, hx - r, hz)
+  shape.lineTo(-hx + r, hz)
+  shape.quadraticCurveTo(-hx, hz, -hx, hz - r)
+  shape.lineTo(-hx, -hz + r)
+  shape.quadraticCurveTo(-hx, -hz, -hx + r, -hz)
+  shape.closePath()
+
+  const coreDepth = Math.max(0.004, heightY - 2 * safeBevel)
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: coreDepth,
+    curveSegments: 10,
+    bevelEnabled: true,
+    bevelThickness: safeBevel,
+    bevelSize: safeBevel,
+    bevelSegments: 4,
+  })
+  // Rotate extrusion +Z -> +Y and center vertically at y = 0
+  geo.rotateX(-Math.PI * 0.5)
+  geo.translate(0, -coreDepth * 0.5, 0)
+  return weldPositionSmoothNormals(geo, 1.5e-4, true)
+}
+
 export function createPoultryEgretFaunaShowcaseGroup(
-  sharedUniforms?: GhibliShaderUniforms
-): HeroObjectBuildResult & { update(dt: number, elapsed: number): void } {
+  sharedUniforms?: GhibliShaderUniforms,
+): PoultryEgretShowcaseBuildResult {
+  const stageTracker = createFaunaTracker(sharedUniforms)
   const group = new THREE.Group()
   group.name = 'nahang_poultry_egret_fauna_showcase'
 
@@ -2970,147 +1600,193 @@ export function createPoultryEgretFaunaShowcaseGroup(
   baseGroup.name = 'courtyardRiverbankDioramaBase'
   group.add(baseGroup)
 
-  // Deep slope-safe foundation skirt (7.8m × 6.0m, y = -2.2m .. 0.0m)
-  const skirtMat = createGhibliGouacheMaterial({
-    color: KAZUO_OGA_PALETTE.riprapWarmGrey,
-    roughness: 0.9,
-    sharedUniforms,
-  })
-  const earthMat = createGhibliGouacheMaterial({
-    color: '#9e8462',
-    roughness: 0.9,
-    sharedUniforms,
-  })
-  const meadowMat = createGhibliGouacheMaterial({
-    color: KAZUO_OGA_PALETTE.sunlitSage,
-    roughness: 0.88,
-    sharedUniforms,
-  })
-  const sandBedMat = createGhibliGouacheMaterial({
-    color: '#959883',
-    roughness: 0.88,
-    sharedUniforms,
-  })
-  const jadeStreamMat = createGhibliGouacheMaterial({
-    color: KAZUO_OGA_PALETTE.waterShallowJade,
-    roughness: 0.76,
+  // Deep slope-safe foundation skirt (7.8m × 6.0m, y = -2.20m .. +0.02m) — strictly above
+  // TurntableHarness's `plinthMesh` (`y = -0.02m`) so the crystal-jade stream channel never Z-fights!
+  const skirtMat = makeFaunaGouacheMat(stageTracker, KAZUO_OGA_PALETTE.riprapWarmGrey, 0.90)
+  const earthMat = makeFaunaGouacheMat(stageTracker, '#9f8563', 0.90)
+  const meadowMat = makeFaunaGouacheMat(stageTracker, KAZUO_OGA_PALETTE.sunlitSage, 0.88)
+  const sandBedMat = makeFaunaGouacheMat(stageTracker, '#949880', 0.88)
+  const jadeStreamMat = makeFaunaGouacheMat(stageTracker, KAZUO_OGA_PALETTE.waterShallowJade, 0.76, {
     transparent: true,
-    opacity: 0.76,
-    sharedUniforms,
+    opacity: 0.72,
+    depthWrite: false,
   })
-  const bambooMat = createGhibliGouacheMaterial({
-    color: KAZUO_OGA_PALETTE.agedBamboo,
-    roughness: 0.85,
-    sharedUniforms,
-  })
-  const grainMat = createGhibliGouacheMaterial({
-    color: '#ecc654',
-    roughness: 0.82,
-    sharedUniforms,
-  })
+  const bambooMat = makeFaunaGouacheMat(stageTracker, KAZUO_OGA_PALETTE.agedBamboo, 0.85)
+  const grainMat = makeFaunaGouacheMat(stageTracker, '#eec856', 0.82)
+  const mossRockMat = makeFaunaGouacheMat(stageTracker, '#7c8470', 0.88)
+  const leafLightMat = makeFaunaGouacheMat(stageTracker, KAZUO_OGA_PALETTE.sunlitSage, 0.86)
+  const leafDeepMat = makeFaunaGouacheMat(stageTracker, KAZUO_OGA_PALETTE.richMoss, 0.86)
+  const blossomPinkMat = makeFaunaGouacheMat(stageTracker, KAZUO_OGA_PALETTE.hoaBanBlush, 0.82)
+  const blossomGoldMat = makeFaunaGouacheMat(stageTracker, KAZUO_OGA_PALETTE.lanternAmber, 0.82)
 
-  // Lower foundation block (y = -2.20m .. -0.34m) across full 7.8m × 6.0m footprint
-  const skirtGeo = new THREE.BoxGeometry(7.8, 1.86, 6.0)
+  // Smoothly beveled foundation plinth block (`y = -2.20m .. +0.02m`, zero raw BoxGeometry!)
+  const skirtGeo = trackFaunaGeo(
+    stageTracker,
+    createRoundedDioramaSlabGeometry(7.8, 2.22, 6.0, 0.14, 0.024),
+  )
   const skirtMesh = new THREE.Mesh(skirtGeo, skirtMat)
-  skirtMesh.position.set(0, -1.27, 0)
+  skirtMesh.position.set(0, -1.09, 0)
   baseGroup.add(skirtMesh)
 
-  // Left half (x = -3.9m .. +0.25m): Homestead earthen & grassy courtyard deck (y = -0.34m .. +0.12m)
-  const yardSlabGeo = new THREE.BoxGeometry(4.15, 0.46, 6.0)
+  // Left half (`x = -3.90m .. +0.25m`): Homestead earthen & grassy courtyard deck (`top y = +0.34m`)
+  const yardSlabGeo = trackFaunaGeo(
+    stageTracker,
+    createRoundedDioramaSlabGeometry(4.15, 0.30, 6.0, 0.12, 0.018),
+  )
   const yardSlab = new THREE.Mesh(yardSlabGeo, earthMat)
-  yardSlab.position.set(-1.825, -0.11, 0)
+  yardSlab.position.set(-1.825, 0.17, 0)
   baseGroup.add(yardSlab)
 
-  const turfBorderGeo = new THREE.BoxGeometry(4.05, 0.04, 5.88)
+  const turfBorderGeo = trackFaunaGeo(
+    stageTracker,
+    createRoundedDioramaSlabGeometry(4.05, 0.04, 5.88, 0.10, 0.010),
+  )
   const turfBorder = new THREE.Mesh(turfBorderGeo, meadowMat)
-  turfBorder.position.set(-1.85, 0.12, 0)
+  turfBorder.position.set(-1.85, 0.33, 0)
   baseGroup.add(turfBorder)
 
-  // Earthen pecking clearing patch in center of courtyard (matching ref_01.jpg!)
-  const dirtPatchGeo = new THREE.CylinderGeometry(1.48, 1.56, 0.03, 24)
+  // Smooth C2 earthen pecking clearing patch in center of courtyard (`top y = +0.36m`, ref_01.jpg)
+  const dirtPatchGeo = trackFaunaGeo(
+    stageTracker,
+    createOutwardVerticalLathe(
+      [
+        [-0.013, 1.56],
+        [0.0, 1.52],
+        [0.0125, 1.46],
+      ],
+      40,
+      8,
+      false,
+      true,
+    ),
+  )
   const dirtPatch = new THREE.Mesh(dirtPatchGeo, earthMat)
-  dirtPatch.position.set(-1.85, 0.135, 0.15)
+  dirtPatch.position.set(-1.85, 0.348, 0.15)
   baseGroup.add(dirtPatch)
 
-  // Right half (x = +0.25m .. +3.9m): Crystal-jade Sông Gâm shallow stream channel
-  const bedGeo = new THREE.BoxGeometry(3.65, 0.08, 6.0)
+  // Right half (`x = +0.25m .. +3.90m`): Crystal-jade Sông Gâm shallow stream (`bed y = +0.05m`, `waterY = +0.24m`)
+  const bedGeo = trackFaunaGeo(
+    stageTracker,
+    createRoundedDioramaSlabGeometry(3.65, 0.06, 6.0, 0.10, 0.012),
+  )
   const bedMesh = new THREE.Mesh(bedGeo, sandBedMat)
-  bedMesh.position.set(2.075, -0.30, 0)
+  bedMesh.position.set(2.075, 0.02, 0)
   baseGroup.add(bedMesh)
 
+  const sillGeo = trackFaunaGeo(
+    stageTracker,
+    createRoundedDioramaSlabGeometry(3.65, 0.26, 0.16, 0.05, 0.016),
+  )
   for (const sideZ of [-2.92, 2.92]) {
-    const sill = new THREE.Mesh(new THREE.BoxGeometry(3.65, 0.34, 0.16), skirtMat)
-    sill.position.set(2.075, -0.17, sideZ)
+    const sill = new THREE.Mesh(sillGeo, skirtMat)
+    sill.position.set(2.075, 0.14, sideZ)
     baseGroup.add(sill)
   }
-  const outerBank = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.42, 6.0), meadowMat)
-  outerBank.position.set(3.74, -0.13, 0)
+  const outerBank = new THREE.Mesh(
+    trackFaunaGeo(
+      stageTracker,
+      createRoundedDioramaSlabGeometry(0.32, 0.32, 6.0, 0.08, 0.018),
+    ),
+    meadowMat,
+  )
+  outerBank.position.set(3.74, 0.17, 0)
   baseGroup.add(outerBank)
 
-  const waterGeo = new THREE.PlaneGeometry(3.38, 5.68, 12, 16)
+  const streamWaterY = 0.24
+  const waterGeo = trackFaunaGeo(stageTracker, new THREE.PlaneGeometry(3.38, 5.68, 12, 16))
   waterGeo.rotateX(-Math.PI * 0.5)
+  weldPositionSmoothNormals(waterGeo, 1.5e-4, true)
   const waterMesh = new THREE.Mesh(waterGeo, jadeStreamMat)
-  waterMesh.position.set(1.94, -0.02, 0)
+  waterMesh.position.set(1.94, streamWaterY, 0)
   baseGroup.add(waterMesh)
 
-  // Braided bamboo winnowing tray (mẹt thóc) + scattered corn grains + mossy bank cobbles + wildflowers
-  const trayRim = new THREE.Mesh(new THREE.TorusGeometry(0.34, 0.026, 8, 22), bambooMat)
+  // Braided bamboo winnowing tray (`mẹt thóc`) + scattered corn grains
+  const trayRim = new THREE.Mesh(
+    trackFaunaGeo(
+      stageTracker,
+      weldPositionSmoothNormals(new THREE.TorusGeometry(0.34, 0.026, 18, 40), 1.5e-4, true),
+    ),
+    bambooMat,
+  )
   trayRim.rotation.x = Math.PI * 0.5
-  trayRim.position.set(-2.65, 0.165, -1.15)
+  trayRim.position.set(-2.65, 0.375, -1.15)
   baseGroup.add(trayRim)
-  const trayDisc = new THREE.Mesh(new THREE.CylinderGeometry(0.33, 0.33, 0.015, 20), bambooMat)
-  trayDisc.position.set(-2.65, 0.155, -1.15)
+  const trayDisc = new THREE.Mesh(
+    trackFaunaGeo(
+      stageTracker,
+      createOutwardVerticalLathe(
+        [
+          [-0.008, 0.33],
+          [0.0, 0.33],
+          [0.008, 0.325],
+        ],
+        36,
+        6,
+        true,
+        true,
+      ),
+    ),
+    bambooMat,
+  )
+  trayDisc.position.set(-2.65, 0.365, -1.15)
   baseGroup.add(trayDisc)
 
-  const rng = createDeterministicRng(2026)
-  const grainInst = new THREE.InstancedMesh(new THREE.SphereGeometry(0.012, 5, 4), grainMat, 42)
+  const rng = createDeterministicAvianRng(2026)
+  const grainGeo = trackFaunaGeo(
+    stageTracker,
+    applyOutwardSphericalGouacheNormals(new THREE.SphereGeometry(0.012, 14, 12), 0, 0, 0, 0.6),
+  )
+  const grainInst = new THREE.InstancedMesh(grainGeo, grainMat, 46)
   const dummy = new THREE.Object3D()
-  for (let i = 0; i < 42; i++) {
+  for (let i = 0; i < 46; i++) {
     const a = rng() * Math.PI * 2
-    const r = rng() * 1.15
-    dummy.position.set(-1.85 + Math.cos(a) * r, 0.152, 0.15 + Math.sin(a) * r)
+    const rad = rng() * 1.18
+    dummy.position.set(-1.85 + Math.cos(a) * rad, 0.364, 0.15 + Math.sin(a) * rad)
     dummy.scale.set(1.2, 0.6, 0.9)
     dummy.updateMatrix()
     grainInst.setMatrixAt(i, dummy.matrix)
   }
   baseGroup.add(grainInst)
 
-  // Mossy shoreline boulders & blooming wildflower clusters along x ≈ +0.15m bank
-  const mossRockMat = createGhibliGouacheMaterial({
-    color: '#7d8572',
-    roughness: 0.88,
-    sharedUniforms,
-  })
-  const leafMat = createGhibliGouacheMaterial({
-    color: KAZUO_OGA_PALETTE.richMoss,
-    roughness: 0.86,
-    sharedUniforms,
-  })
-  const blossomPinkMat = createGhibliGouacheMaterial({
-    color: KAZUO_OGA_PALETTE.hoaBanBlush,
-    roughness: 0.82,
-    sharedUniforms,
-  })
-  const blossomGoldMat = createGhibliGouacheMaterial({
-    color: KAZUO_OGA_PALETTE.lanternAmber,
-    roughness: 0.82,
-    sharedUniforms,
-  })
-
+  // Smooth river-worn mossy shoreline cobbles (subdivided Icosahedron + gouache normal blend)
   for (let b = 0; b < 11; b++) {
     const bz = -2.5 + b * 0.5
-    const cobbleGeo = applySoftSphericalNormals(
-      new THREE.DodecahedronGeometry(0.16 + (b % 3) * 0.05, 1),
-      0,
-      0,
-      0,
-      0.7
+    const cobbleGeo = trackFaunaGeo(
+      stageTracker,
+      applyOutwardSphericalGouacheNormals(
+        new THREE.IcosahedronGeometry(0.16 + (b % 3) * 0.05, 2),
+        0,
+        0,
+        0,
+        0.74,
+      ),
     )
     cobbleGeo.scale(1.25, 0.62, 1.05)
+    weldPositionSmoothNormals(cobbleGeo, 1.5e-4, false)
     const cobble = new THREE.Mesh(cobbleGeo, mossRockMat)
-    cobble.position.set(0.22 + (b % 2) * 0.14, 0.02, bz)
+    cobble.position.set(0.22 + (b % 2) * 0.14, 0.24, bz)
     baseGroup.add(cobble)
   }
+
+  // Normal-transferred multi-tuft Kazuo Oga wildflower shrubs (never single-sphere lollipops!)
+  const puffSmallGeo = trackFaunaGeo(
+    stageTracker,
+    applyOutwardSphericalGouacheNormals(new THREE.SphereGeometry(0.14, 22, 18), 0, -0.04, 0, 0.86),
+  )
+  const petalBloomGeo = trackFaunaGeo(
+    stageTracker,
+    createOutwardVerticalLathe(
+      [
+        [-0.008, 0.010],
+        [0.0, 0.024],
+        [0.008, 0.033],
+      ],
+      24,
+      8,
+      true,
+      true,
+    ),
+  )
 
   const flowerAnchors: Array<[number, number]> = [
     [-0.22, -1.65],
@@ -3122,29 +1798,38 @@ export function createPoultryEgretFaunaShowcaseGroup(
   ]
   for (let f = 0; f < flowerAnchors.length; f++) {
     const [fx, fz] = flowerAnchors[f]
-    const fy = fx < 1.0 ? 0.14 : 0.08
-    const bushGeo = applySoftSphericalNormals(new THREE.SphereGeometry(0.24, 10, 8), 0, 0, 0, 0.82)
-    bushGeo.scale(1.15, 0.72, 1.1)
-    const bush = new THREE.Mesh(bushGeo, leafMat)
-    bush.position.set(fx, fy + 0.1, fz)
-    baseGroup.add(bush)
+    const fy = fx < 1.0 ? 0.35 : 0.31
+    for (let t = 0; t < 4; t++) {
+      const ta = (t / 4) * Math.PI * 2 + f * 0.8
+      const tr = t === 0 ? 0.0 : 0.11
+      const tuft = new THREE.Mesh(puffSmallGeo, t % 2 === 0 ? leafLightMat : leafDeepMat)
+      tuft.scale.set(1.18, t === 0 ? 0.92 : 0.74, 1.12)
+      tuft.position.set(fx + Math.cos(ta) * tr, fy + (t === 0 ? 0.11 : 0.07), fz + Math.sin(ta) * tr)
+      baseGroup.add(tuft)
+    }
     for (let k = 0; k < 5; k++) {
       const ka = (k / 5) * Math.PI * 2 + f
       const bloom = new THREE.Mesh(
-        new THREE.SphereGeometry(0.036, 7, 6),
-        (f + k) % 2 === 0 ? blossomPinkMat : blossomGoldMat
+        petalBloomGeo,
+        (f + k) % 2 === 0 ? blossomPinkMat : blossomGoldMat,
       )
-      bloom.position.set(fx + Math.cos(ka) * 0.14, fy + 0.22 + (k % 2) * 0.04, fz + Math.sin(ka) * 0.14)
+      bloom.position.set(
+        fx + Math.cos(ka) * 0.14,
+        fy + 0.19 + (k % 2) * 0.03,
+        fz + Math.sin(ka) * 0.14,
+      )
+      bloom.rotation.set((k % 2 === 0 ? 0.2 : -0.2), ka, 0.15)
       baseGroup.add(bloom)
     }
   }
 
   const getCourtyardY = (x: number, z: number): number => {
     const d = Math.hypot(x + 1.85, z - 0.15)
-    return d < 1.52 ? 0.15 : 0.14
+    return d < 1.52 ? 0.36 : 0.35
   }
 
-  // 1. Proud Highland Rooster (ref_03.jpg) — split cleanly into the 2 spec-mapped nodes
+  // 1. Proud Highland Rooster (ref_03.jpg) — legs remain direct children of `heroRooster.group`
+  // so `FaunaMotionEngine` grounding works 100% natively; `tailPivot` carries `roosterSickleTailAndScaledLegs`!
   const heroRooster = createSingleChickenRig({
     variant: 'rooster',
     scale: 1.36,
@@ -3152,16 +1837,12 @@ export function createPoultryEgretFaunaShowcaseGroup(
     sharedUniforms,
   })
   heroRooster.group.name = 'roosterHackleAndCombRig'
-  heroRooster.group.position.set(-1.12, getCourtyardY(-1.12, -0.82) + 0.003, -0.82)
+  heroRooster.tailPivot.name = 'roosterSickleTailAndScaledLegs'
+  heroRooster.group.position.set(-1.12, getCourtyardY(-1.12, -0.82), -0.82)
   heroRooster.group.rotation.y = 0.62
-
-  const roosterLegsAndTailNode = new THREE.Group()
-  roosterLegsAndTailNode.name = 'roosterSickleTailAndScaledLegs'
-  roosterLegsAndTailNode.add(heroRooster.legL.thigh, heroRooster.legR.thigh)
-  heroRooster.group.add(roosterLegsAndTailNode)
   group.add(heroRooster.group)
 
-  // 2. Russet Mother Hen + 4 Golden Chicks (ref_01.jpg)
+  // 2. Russet Mother Hen + 4 Trailing Golden Chicks (ref_01.jpg)
   const henBrood = createHighlandChickenFlockGroup({
     centerXZ: [-1.95, 0.35],
     radiusM: 1.15,
@@ -3176,7 +1857,7 @@ export function createPoultryEgretFaunaShowcaseGroup(
   henBrood.group.name = 'motherHenAndGoldenChicksFlock'
   group.add(henBrood.group)
 
-  // 3. Pair of Paddling Vịt Bầu Suối Stream Ducks
+  // 3. Pair of Paddling Vịt Bầu Suối Stream Ducks on Jade Stream (`waterY = +0.24m`)
   const duckPair = createStreamDuckFlockGroup({
     loopPointsXZ: [
       [1.35, -1.65],
@@ -3184,7 +1865,7 @@ export function createPoultryEgretFaunaShowcaseGroup(
       [2.65, 1.35],
       [1.45, 1.55],
     ],
-    waterY: -0.02,
+    waterY: streamWaterY,
     count: 2,
     dioramaScale: 1.24,
     seed: 512,
@@ -3193,25 +1874,25 @@ export function createPoultryEgretFaunaShowcaseGroup(
   duckPair.group.name = 'northernStreamDucksAndRipples'
   group.add(duckPair.group)
 
-  // 4. Two Stalking S-Neck Cò Trắng Egrets in Shallow Jade Stream (ref_04.jpg)
+  // 4. Two Stalking & Fish-Spearing S-Neck Cò Trắng Egrets in Shallow Jade Stream (ref_04.jpg)
   const wadingEgretsGroup = new THREE.Group()
   wadingEgretsGroup.name = 'wadingWhiteEgretsSNeck'
   const egretA = createSculptedWhiteEgretRig({ scale: 1.25, seed: 601, sharedUniforms })
-  egretA.group.position.set(0.72, -0.16, -0.95)
+  egretA.group.position.set(0.76, 0.09, -0.95)
   egretA.group.rotation.y = 1.18
   const egretB = createSculptedWhiteEgretRig({ scale: 1.20, seed: 647, sharedUniforms })
-  egretB.group.position.set(0.82, -0.18, 1.18)
+  egretB.group.position.set(0.84, 0.08, 1.18)
   egretB.group.rotation.y = 0.72
   wadingEgretsGroup.add(egretA.group, egretB.group)
   group.add(wadingEgretsGroup)
 
-  // 5. Soaring 2-Joint Cambered-Wing Egret Overhead
+  // 5. Soaring 3-Joint Cambered-Wing Egret Overhead
   const soaringEgret = createSoaringEgretBirdRig({ scale: 1.18, seed: 733, sharedUniforms })
   soaringEgret.group.name = 'soaringCamberedWingEgret'
-  soaringEgret.group.position.set(1.65, 2.08, 0.15)
+  soaringEgret.group.position.set(1.65, 2.18, 0.15)
   group.add(soaringEgret.group)
 
-  // 6. Sinuous Cá Lăng Sông Gâm Catfish + Pair of Sinuous Golden Carp in Stream Channel
+  // 6. 5-Segment Carangiform Cá Lăng Catfish + Pair of Golden Carp in Clear Stream (`swimY = +0.13m`)
   const caLangSchool = createSinuousRiverFishSchoolGroup({
     loopPointsXZ: [
       [1.65, -2.05],
@@ -3219,7 +1900,8 @@ export function createPoultryEgretFaunaShowcaseGroup(
       [2.78, 1.75],
       [1.58, 0.95],
     ],
-    swimY: -0.18,
+    swimY: 0.12,
+    waterCeilingY: streamWaterY,
     variants: ['ca_lang_catfish'],
     dioramaScale: 1.26,
     seed: 811,
@@ -3235,7 +1917,8 @@ export function createPoultryEgretFaunaShowcaseGroup(
       [2.92, 0.65],
       [1.52, 1.95],
     ],
-    swimY: -0.16,
+    swimY: 0.14,
+    waterCeilingY: streamWaterY,
     variants: ['golden_carp', 'golden_carp'],
     dioramaScale: 1.22,
     seed: 929,
@@ -3244,13 +1927,13 @@ export function createPoultryEgretFaunaShowcaseGroup(
   goldenCarpSchool.group.name = 'sinuousGoldenCarpSchool'
   group.add(goldenCarpSchool.group)
 
-  // 7. Swarm of 6 Bướm Phượng Xanh (Papilio paris) Swallowtail Butterflies Over Wildflowers (ref_02.jpg)
+  // 7. Swarm of 6 Bướm Phượng Xanh (`Papilio paris`) Swallowtails Over Wildflowers (ref_02.jpg)
   const butterflySwarm = createSwallowtailButterflySwarmGroup({
     count: 6,
     centerXZ: [-0.25, 0.15],
     radiusM: 1.55,
-    heightRangeM: [0.48, 1.45],
-    getGroundY: (x, z) => (x < 0.25 ? getCourtyardY(x, z) : 0.0),
+    heightRangeM: [0.46, 1.42],
+    getGroundY: (x, z) => (x < 0.25 ? getCourtyardY(x, z) : streamWaterY),
     dioramaScale: 1.35,
     seed: 1207,
     sharedUniforms,
@@ -3258,7 +1941,7 @@ export function createPoultryEgretFaunaShowcaseGroup(
   butterflySwarm.group.name = 'papilioParisButterflySwarm'
   group.add(butterflySwarm.group)
 
-  enforceGroupGouacheMaterials(group, sharedUniforms)
+  enforceFaunaGouache(group, sharedUniforms)
   waterMesh.castShadow = false
 
   const update = (dt: number, elapsed: number): void => {
@@ -3268,11 +1951,11 @@ export function createPoultryEgretFaunaShowcaseGroup(
     egretA.update(dt, elapsed)
     egretB.update(dt, elapsed + 3.4)
 
-    // Smooth overhead circle & banking roll for the soaring cambered-wing egret
+    // Smooth overhead thermal circle & banking roll for the 3-joint soaring egret
     const skyAng = elapsed * 0.55
     const sx = 1.45 + Math.cos(skyAng) * 1.35
     const sz = Math.sin(skyAng) * 1.55
-    soaringEgret.group.position.set(sx, 2.05 + Math.sin(elapsed * 1.4) * 0.12, sz)
+    soaringEgret.group.position.set(sx, 2.15 + Math.sin(elapsed * 1.4) * 0.12, sz)
     soaringEgret.group.rotation.set(0.04, Math.atan2(-Math.sin(skyAng), Math.cos(skyAng)), -0.22)
     soaringEgret.update(dt, elapsed)
 
@@ -3284,13 +1967,27 @@ export function createPoultryEgretFaunaShowcaseGroup(
   // Prime poses at t = 1.85s so single-frame turntable captures exhibit lively organic silhouettes
   update(1 / 30, 1.85)
 
+  const dispose = (): void => {
+    heroRooster.dispose()
+    henBrood.dispose()
+    duckPair.dispose()
+    egretA.dispose()
+    egretB.dispose()
+    soaringEgret.dispose()
+    caLangSchool.dispose()
+    goldenCarpSchool.dispose()
+    butterflySwarm.dispose()
+    disposeFaunaTracker(stageTracker)
+    group.clear()
+  }
+
   return {
     spec: NAHANG_FAUNA_SHOWCASE_SPEC,
     group,
     namedNodes: {
       courtyardRiverbankDioramaBase: baseGroup,
       roosterHackleAndCombRig: heroRooster.group,
-      roosterSickleTailAndScaledLegs: roosterLegsAndTailNode,
+      roosterSickleTailAndScaledLegs: heroRooster.tailPivot,
       motherHenAndGoldenChicksFlock: henBrood.group,
       northernStreamDucksAndRipples: duckPair.group,
       wadingWhiteEgretsSNeck: wadingEgretsGroup,
@@ -3301,5 +1998,9 @@ export function createPoultryEgretFaunaShowcaseGroup(
     },
     nocturnalMaterials: [],
     update,
+    dispose,
   }
 }
+
+/** Canonical alias matching `createNaHangBirdsAndFaunaShowcaseGroup` across Fauna Studio consumers */
+export const createNaHangBirdsAndFaunaShowcaseGroup = createPoultryEgretFaunaShowcaseGroup
