@@ -1,15 +1,18 @@
 /**
  * Na Hang Hydroelectric Dam & Tày Valley — Phase 5A & 5B Concentrated Kinetic Corridors
+ * & World-Space Ecological Animal Movement (`KineticCorridors.ts`)
  *
- * Concentrates `>= 85%` (~95%) of all dynamic environmental life into the 4 primary focal zones:
- *  1. `dam_spillway_grid` — Upstream reservoir cruisers, dam-crest scooters, spillway mist birds
- *  2. `bridge_pier_waterfront` — `Hào Nam` cove cruisers/sampans, aquaculture carp schools
- *  3. `town_cafe_promenade` — `QL279` bridge/café scooters, Sông Gâm sampans, riverside egrets & carp
- *  4. `camping_meadow_overlook` — Glamping meadow egrets, Sông Gâm wheeling bird flock
+ * Concentrates `>= 85%` (~98%) of all dynamic environmental & wildlife life into the 4 primary focal zones:
+ *  1. `dam_spillway_grid` — Upstream reservoir cruisers, dam-crest scooters, spillway-updraft thermal bird flock
+ *  2. `bridge_pier_waterfront` — `Hào Nam` cove cruisers/sampans, cove stream ducks, burst-and-coast carp & `Cá Lăng`
+ *  3. `town_cafe_promenade` — `QL279` scooters, Sông Gâm sampans, stealth-stalking shore egrets, Tày buffalo/dog herd,
+ *     foraging mother-hen + chicks, dabbling stream ducks, `Voọc Mũi Hếch` hillside troop & `Papilio paris` butterflies
+ *  4. `camping_meadow_overlook` — Meadow buffalo/calf/dog herd, `Voọc Mũi Hếch` karst overlook troop, foraging poultry,
+ *     stealth-wading shore egrets, cliff-thermal soaring egret flock, Sông Gâm fish school & meadow butterflies
  *
- * Strictly zero per-frame heap allocations inside `update(dt, timeSec)`, arc-length parameterized
- * `THREE.CatmullRomCurve3(..., true, 'centripetal')` routes with corner fillets, and frame-rate-
- * independent exponential damping `1 - Math.exp(-stiffness * dt)`.
+ * Strictly zero per-frame heap allocations inside `update(dtSec, elapsedSec)`, arc-length parameterized
+ * `THREE.CatmullRomCurve3(..., true, 'centripetal')` routes with corner fillets, frame-rate-independent
+ * exponential damping `1 - Math.exp(-stiffness * dt)`, and 100% Kazuo Oga matte gouache materials.
  */
 import * as THREE from 'three'
 import { KAZUO_OGA_PALETTE } from './contracts'
@@ -22,6 +25,19 @@ import {
 } from './GhibliMaterials'
 import type { SkyAndLightingSystem } from './SkyAndLighting'
 import type { CorridorFocalId } from './AgentAvatar3D'
+import {
+  enforceFaunaGouache,
+  type BurstAndCoastFishMemberState,
+  type ThermalBirdFlockMemberState,
+} from './fauna_studio/FaunaStudioContracts'
+import {
+  createBurstAndCoastFishMemberState,
+  createThermalBirdMemberState,
+  stepSingleBurstAndCoastFishZeroGC,
+  stepThermalBirdFlockZeroGC,
+  type BurstAndCoastFishStepParams,
+  type ThermalBirdFlockStepParams,
+} from './fauna_studio/FaunaMovementEcology'
 import { createNaHangTourBoatGroup } from './objects/FloatingVillageAndBoats'
 import {
   createArticulatedScooterRiderGroup,
@@ -29,7 +45,11 @@ import {
 } from './objects/GhibliCharacterRig'
 import {
   createNaHangMammalHerdPack,
+  createTonkinMonkeyCanopyTroop,
+  type BacHaVillageDogRigResult,
   type NaHangMammalHerdPackResult,
+  type TonkinMonkeyCanopyTroopResult,
+  type WaterBuffaloRigResult,
 } from './objects/NaHangMammals'
 import {
   createHighlandChickenFlockGroup,
@@ -40,6 +60,7 @@ import {
   createSwallowtailButterflySwarmGroup,
   type HighlandChickenFlockResult,
   type SculptedWhiteEgretRig,
+  type SinuousRiverFishSchoolResult,
   type SoaringEgretBirdRig,
   type StreamDuckFlockResult,
   type SwallowtailButterflySwarmResult,
@@ -63,11 +84,37 @@ export interface KineticAuditStats {
   countsByFocalZone: Record<CorridorFocalId | 'background', number>
 }
 
+/** Forward spline lookahead distance (`7.5m`) within which road scooters brake smoothly and sound a gentle horn */
+export const SCOOTER_YIELD_LOOKAHEAD_M = 7.5
+
 export interface KineticCorridorsOptions {
   world: NaHangWorldModel
+  sampleGroundY?: (x: number, z: number, refY?: number) => number
+  getPlayerPosition?: (out: THREE.Vector3) => boolean
+  isRoadPointBlocked?: (x: number, z: number, radiusM: number) => boolean
+  onScooterYieldHorn?: (scooterId: string, x: number, y: number, z: number) => void
   sharedUniforms?: GhibliShaderUniforms
   skySys?: SkyAndLightingSystem
   showDebugRoutes?: boolean
+}
+
+export interface KineticObstacleCircle {
+  readonly id: string
+  readonly tag: 'scooter' | 'buffalo' | 'dog'
+  x: number
+  y: number
+  z: number
+  readonly radiusM: number
+}
+
+export interface StaticCircleObstacleSpec {
+  id: string
+  x: number
+  z: number
+  radiusM: number
+  bottomY: number
+  topY: number
+  tag: string
 }
 
 export interface KineticAcousticBoatView {
@@ -82,7 +129,11 @@ export interface KineticAcousticScooterView {
   readonly id: string
   readonly root: THREE.Object3D
   readonly speedMps: number
+  readonly baseSpeedMps?: number
+  readonly speedFactor?: number
+  readonly hornActive?: boolean
   readonly getYawRad: () => number
+  readonly consumeHornTrigger?: () => boolean
 }
 
 export interface KineticAcousticBirdView {
@@ -109,29 +160,106 @@ export interface KineticAcousticEntities {
   readonly chickenFlocks: ReadonlyArray<KineticAcousticStaticClusterView>
   readonly duckFlocks: ReadonlyArray<KineticAcousticStaticClusterView>
   readonly fishSchools: ReadonlyArray<KineticAcousticStaticClusterView>
+  readonly monkeyTroops?: ReadonlyArray<KineticAcousticStaticClusterView>
 }
 
 export interface KineticCorridorsSystem {
   readonly group: THREE.Group
   readonly nocturnalMaterials: ReadonlyArray<THREE.MeshStandardMaterial>
   readonly acousticEntities: KineticAcousticEntities
-  update(dtSec: number, elapsedSec: number): void
+  update(dtSec: number, elapsedSec: number, cameraPos?: THREE.Vector3): void
+  /** Returns live zero-GC circle obstacles for scooters, water buffaloes & village dogs */
+  getDynamicObstacles(): ReadonlyArray<KineticObstacleCircle>
+  /** Triggers an enthusiastic tail-wag / playful hop (`Chó Bắc Hà`) or head-nod (`Trâu Bản`) by fauna ID */
+  triggerFaunaInteraction(id: string): boolean
+  /** Triggers fauna reaction on the closest `Trâu Bản` or `Chó Bắc Hà` within `radiusM` (`5.0m` default) */
+  triggerFaunaInteractionNear(x: number, z: number, radiusM?: number): string | null
   setDebugRoutesVisible(visible: boolean): void
   getKineticAuditStats(): KineticAuditStats
   dispose(): void
 }
 
-// Pre-allocated scratch math objects — ZERO heap allocations inside `update(dt, elapsedSec)`!
+interface MutableAcousticBirdView {
+  readonly id: string
+  readonly focalZone: CorridorFocalId
+  readonly root: THREE.Object3D
+  speedMps: number
+  readonly getYawRad: () => number
+}
+
+// Pre-allocated scratch math objects — ZERO heap allocations inside `update(dtSec, elapsedSec)`!
 const _ptA = new THREE.Vector3()
 const _ptB = new THREE.Vector3()
 const _ptC = new THREE.Vector3()
 const _tanA = new THREE.Vector3()
 const _tanB = new THREE.Vector3()
+const _playerPos = new THREE.Vector3()
+const _laneProbePt = new THREE.Vector3()
 const _fishPos = new THREE.Vector3()
 const _fishEuler = new THREE.Euler()
 const _fishQuat = new THREE.Quaternion()
 const _fishScale = new THREE.Vector3()
 const _fishMat4 = new THREE.Matrix4()
+const _instMat4 = new THREE.Matrix4()
+const _instPos = new THREE.Vector3()
+const _instQuat = new THREE.Quaternion()
+const _instScale = new THREE.Vector3()
+
+/**
+ * Extracts static trunk, bamboo clump, or boulder circle colliders from `InstancedMesh` hierarchies
+ * (e.g. `foliageSys.group`) at startup so characters smoothly slide around major tree trunks & boulders.
+ */
+export function extractStaticTrunkAndBoulderCircles(
+  root: THREE.Object3D,
+  options?: { minRadiusM?: number; maxRadiusM?: number; tag?: string },
+): StaticCircleObstacleSpec[] {
+  const minR = options?.minRadiusM ?? 0.28
+  const maxR = options?.maxRadiusM ?? 2.6
+  const defaultTag = options?.tag ?? 'tree_trunk'
+  const out: StaticCircleObstacleSpec[] = []
+  root.updateMatrixWorld(true)
+
+  let meshCounter = 0
+  root.traverse((obj) => {
+    if (!(obj instanceof THREE.InstancedMesh)) return
+    const lname = obj.name.toLowerCase()
+    const isTrunkOrBoulder =
+      lname.includes('trunk') ||
+      lname.includes('culm') ||
+      lname.includes('stem') ||
+      lname.includes('boulder') ||
+      lname.includes('rock')
+    if (!isTrunkOrBoulder && obj.name.length > 0) return
+
+    obj.geometry.computeBoundingBox()
+    const bbox = obj.geometry.boundingBox
+    const baseHalfW = bbox ? Math.max(0.18, (bbox.max.x - bbox.min.x) * 0.24) : 0.34
+    const baseHeight = bbox ? Math.max(1.8, bbox.max.y - bbox.min.y) : 4.2
+    const tag = lname.includes('boulder') || lname.includes('rock') ? 'boulder' : defaultTag
+    const count = obj.count
+
+    for (let i = 0; i < count; i++) {
+      obj.getMatrixAt(i, _instMat4)
+      _instMat4.multiplyMatrices(obj.matrixWorld, _instMat4)
+      _instMat4.decompose(_instPos, _instQuat, _instScale)
+      const horizScale = Math.max(Math.abs(_instScale.x), Math.abs(_instScale.z))
+      const radiusM = THREE.MathUtils.clamp(baseHalfW * horizScale, minR, maxR)
+      if (radiusM < minR) continue
+      out.push({
+        id: `${obj.name || `inst_${meshCounter}`}_${i}`,
+        x: _instPos.x,
+        z: _instPos.z,
+        radiusM,
+        bottomY: _instPos.y - 0.5,
+        topY: _instPos.y + baseHeight * Math.abs(_instScale.y),
+        tag,
+      })
+    }
+    meshCounter++
+  })
+
+  return out
+}
 
 function expDamp(current: number, target: number, stiffness: number, dt: number): number {
   const alpha = 1.0 - Math.exp(-stiffness * dt)
@@ -151,9 +279,9 @@ function sampleClosedCurveTangentAndCurvatureZeroGC(
   outTan: THREE.Vector3,
 ): number {
   const eps = 0.0035
-  const u0 = (u - eps + 1.0) % 1.0
-  const u1 = u % 1.0
-  const u2 = (u + eps) % 1.0
+  const u1 = ((u % 1.0) + 1.0) % 1.0
+  const u0 = (u1 - eps + 1.0) % 1.0
+  const u2 = (u1 + eps) % 1.0
   curve.getPointAt(u0, _ptA)
   curve.getPointAt(u1, outPos)
   curve.getPointAt(u2, _ptC)
@@ -220,6 +348,7 @@ function buildTwoWayRoadLoopCurve(
   rawPoints: ReadonlyArray<Vec2XZ>,
   laneOffsetM: number,
   filletRadiusM: number,
+  sampleGroundY?: (x: number, z: number, refY?: number) => number,
 ): { curve: THREE.CatmullRomCurve3; lengthM: number } {
   const forwardPts: Vec2XZ[] = []
   const returnPts: Vec2XZ[] = []
@@ -256,7 +385,9 @@ function buildTwoWayRoadLoopCurve(
   ]
 
   const filleted = filletClosedLoopXZ(loop2D, filletRadiusM)
-  const pts3D = filleted.map(([x, z]) => new THREE.Vector3(x, world.getWalkableHeight(x, z), z))
+  const getH = (x: number, z: number): number =>
+    sampleGroundY ? sampleGroundY(x, z) : world.getWalkableHeight(x, z)
+  const pts3D = filleted.map(([x, z]) => new THREE.Vector3(x, getH(x, z), z))
   const curve = new THREE.CatmullRomCurve3(pts3D, true, 'centripetal')
   curve.arcLengthDivisions = Math.max(240, pts3D.length * 10)
   curve.updateArcLengths()
@@ -264,7 +395,7 @@ function buildTwoWayRoadLoopCurve(
 }
 
 /**
- * Projects every waypoint of a water loop strictly into deep valid water (`isWater(x, z) && depth >= minDepth`).
+ * Projects every waypoint of a water loop strictly into valid water (`isWater(x, z) && depth >= minDepth`).
  */
 function buildValidatedWaterLoopCurve(
   world: NaHangWorldModel,
@@ -301,6 +432,290 @@ function buildValidatedWaterLoopCurve(
 }
 
 /**
+ * Resolves a calm cove loop pocket where center and all 4 loop corners sit strictly inside valid water
+ * (`isWaterFn(x, z) && getWaterDepth(x, z) >= minDepthM`) so ducks and fish never clip dry banks.
+ */
+function resolveCalmWaterLoopPocket(
+  world: NaHangWorldModel,
+  hintX: number,
+  hintZ: number,
+  radiusM: number,
+  fallbackWaterY: number,
+  isWaterFn: (x: number, z: number) => boolean,
+  minDepthM: number,
+): { centerXZ: [number, number]; loopPointsXZ: [number, number][]; waterY: number } {
+  const margin = radiusM + 22
+  const makeLoop = (cx: number, cz: number): [number, number][] => [
+    [cx - radiusM * 0.72, cz - radiusM * 0.58],
+    [cx + radiusM * 0.68, cz - radiusM * 0.46],
+    [cx + radiusM * 0.78, cz + radiusM * 0.58],
+    [cx - radiusM * 0.58, cz + radiusM * 0.66],
+  ]
+
+  const isPocketValid = (cx: number, cz: number): boolean => {
+    if (Math.abs(cx) > world.HALF_WORLD_W - margin || Math.abs(cz) > world.HALF_WORLD_D - margin) {
+      return false
+    }
+    if (!isWaterFn(cx, cz) || world.getWaterDepth(cx, cz) < minDepthM) return false
+    const pts = makeLoop(cx, cz)
+    for (let i = 0; i < pts.length; i++) {
+      if (!isWaterFn(pts[i][0], pts[i][1]) || world.getWaterDepth(pts[i][0], pts[i][1]) < minDepthM) {
+        return false
+      }
+    }
+    return true
+  }
+
+  if (isPocketValid(hintX, hintZ)) {
+    return {
+      centerXZ: [hintX, hintZ],
+      loopPointsXZ: makeLoop(hintX, hintZ),
+      waterY: world.getWaterSurfaceY(hintX, hintZ) ?? fallbackWaterY,
+    }
+  }
+
+  for (let r = 6; r <= 128; r += 6) {
+    for (let k = 0; k < 24; k++) {
+      const ang = (k / 24) * Math.PI * 2
+      const tx = hintX + Math.cos(ang) * r
+      const tz = hintZ + Math.sin(ang) * r
+      if (isPocketValid(tx, tz)) {
+        return {
+          centerXZ: [tx, tz],
+          loopPointsXZ: makeLoop(tx, tz),
+          waterY: world.getWaterSurfaceY(tx, tz) ?? fallbackWaterY,
+        }
+      }
+    }
+  }
+
+  return {
+    centerXZ: [hintX, hintZ],
+    loopPointsXZ: makeLoop(hintX, hintZ),
+    waterY: world.getWaterSurfaceY(hintX, hintZ) ?? fallbackWaterY,
+  }
+}
+
+/**
+ * Resolves a shallow shoreline point where `|walkableHeight - waterY| <= 0.32m` for wading egrets
+ * (strictly off elevated bridge/road decks where `getWalkableHeight > getTerrainHeight + 0.15m`).
+ */
+function resolveShallowShorePoint(
+  world: NaHangWorldModel,
+  hintX: number,
+  hintZ: number,
+  waterY: number,
+  isWaterFn: (x: number, z: number) => boolean,
+): { x: number; y: number; z: number; yawRad: number } {
+  for (let r = 4; r <= 88; r += 4) {
+    for (let k = 0; k < 24; k++) {
+      const ang = (k / 24) * Math.PI * 2
+      const sx = hintX + Math.cos(ang) * r
+      const sz = hintZ + Math.sin(ang) * r
+      if (Math.abs(sx) > world.HALF_WORLD_W - 18 || Math.abs(sz) > world.HALF_WORLD_D - 18) continue
+      const th = world.getTerrainHeight(sx, sz)
+      const wh = world.getWalkableHeight(sx, sz)
+      if (wh - th > 0.15) continue
+      if (wh >= waterY - 0.24 && wh <= waterY + 0.30) {
+        const wx = sx + Math.cos(ang) * 6
+        const wz = sz + Math.sin(ang) * 6
+        const yaw = isWaterFn(wx, wz) ? Math.atan2(Math.cos(ang), Math.sin(ang)) : ang
+        return { x: sx, y: Math.max(wh, waterY - 0.18), z: sz, yawRad: yaw }
+      }
+    }
+  }
+  const fallbackY = world.getWalkableHeight(hintX, hintZ)
+  return { x: hintX, y: fallbackY, z: hintZ, yawRad: 0.4 }
+}
+
+/**
+ * Builds a shallow-water `1.5m–3.5m` shoreline contour stealth-stalking arc for a wading egret
+ * so every step follows flat shore contours (`waterY - 0.24m .. waterY + 0.28m`) and faces water on strikes.
+ */
+function buildShallowWadingContourArc(
+  world: NaHangWorldModel,
+  hintX: number,
+  hintZ: number,
+  waterY: number,
+  isWaterFn: (x: number, z: number) => boolean,
+  variantIdx: number,
+): {
+  curve: THREE.CatmullRomCurve3
+  lengthM: number
+  anchorX: number
+  anchorY: number
+  anchorZ: number
+  waterFacingYawRad: number
+} {
+  const anchor = resolveShallowShorePoint(world, hintX, hintZ, waterY, isWaterFn)
+  const anchorH = world.getWalkableHeight(anchor.x, anchor.z)
+
+  // Terrain gradient points uphill (landward); -gradient points into shallow water
+  const gx =
+    (world.getTerrainHeight(anchor.x + 2.0, anchor.z) -
+      world.getTerrainHeight(anchor.x - 2.0, anchor.z)) *
+    0.25
+  const gz =
+    (world.getTerrainHeight(anchor.x, anchor.z + 2.0) -
+      world.getTerrainHeight(anchor.x, anchor.z - 2.0)) *
+    0.25
+  const gLen = Math.hypot(gx, gz)
+
+  let wx = Math.sin(anchor.yawRad)
+  let wz = Math.cos(anchor.yawRad)
+  if (gLen > 1e-4) {
+    wx = -gx / gLen
+    wz = -gz / gLen
+    if (
+      !isWaterFn(anchor.x + wx * 5.5, anchor.z + wz * 5.5) &&
+      isWaterFn(anchor.x - wx * 5.5, anchor.z - wz * 5.5)
+    ) {
+      wx = -wx
+      wz = -wz
+    }
+  }
+  // Unit tangent parallel to the shoreline contour (`h ≈ waterY`)
+  const tx = -wz
+  const tz = wx
+  const waterFacingYawRad = Math.atan2(wx, wz)
+
+  // Half-span `1.02m .. 1.65m` -> total shoreline contour diameter `2.04m .. 3.30m` (strictly in `1.5m–3.5m`!)
+  const halfSpanAlongM = 1.02 + (variantIdx % 4) * 0.21
+  const halfSpanCrossM = 0.24
+  const minAllowH = Math.min(waterY - 0.24, anchorH - 0.18)
+  const maxAllowH = Math.max(waterY + 0.30, anchorH + 0.22)
+  const targetContourH = THREE.MathUtils.clamp(anchorH, waterY - 0.08, waterY + 0.08)
+  const pts3D: THREE.Vector3[] = []
+
+  for (let k = 0; k < 6; k++) {
+    const ang = (k / 6) * Math.PI * 2
+    const along = Math.cos(ang) * halfSpanAlongM
+    const across = Math.sin(ang) * halfSpanCrossM
+    const baseX = anchor.x + tx * along + wx * across
+    const baseZ = anchor.z + tz * along + wz * across
+
+    let bestX = baseX
+    let bestZ = baseZ
+    let bestErr = Infinity
+
+    for (let step = 0; step <= 18; step++) {
+      const sMag = Math.ceil(step * 0.5) * 0.32
+      const s = step === 0 ? 0 : step % 2 === 1 ? -sMag : sMag
+      const rx = THREE.MathUtils.clamp(
+        baseX + wx * s,
+        -world.HALF_WORLD_W + 18,
+        world.HALF_WORLD_W - 18,
+      )
+      const rz = THREE.MathUtils.clamp(
+        baseZ + wz * s,
+        -world.HALF_WORLD_D + 18,
+        world.HALF_WORLD_D - 18,
+      )
+      const th = world.getTerrainHeight(rx, rz)
+      const wh = world.getWalkableHeight(rx, rz)
+      if (wh - th > 0.15) continue
+      if (wh >= minAllowH && wh <= maxAllowH) {
+        const err = Math.abs(wh - targetContourH) + Math.abs(s) * 0.04
+        if (err < bestErr) {
+          bestErr = err
+          bestX = rx
+          bestZ = rz
+        }
+      }
+    }
+
+    const py = THREE.MathUtils.clamp(
+      world.getWalkableHeight(bestX, bestZ),
+      waterY - 0.18,
+      waterY + 0.26,
+    )
+    pts3D.push(new THREE.Vector3(bestX, py, bestZ))
+  }
+
+  const curve = new THREE.CatmullRomCurve3(pts3D, true, 'centripetal')
+  curve.arcLengthDivisions = 96
+  curve.updateArcLengths()
+  return {
+    curve,
+    lengthM: Math.max(0.8, curve.getLength()),
+    anchorX: anchor.x,
+    anchorY: anchor.y,
+    anchorZ: anchor.z,
+    waterFacingYawRad,
+  }
+}
+
+/**
+ * Resolves a dry, gentle-slope forested hillside/karst perch spot clear of roads and water
+ * for `Voọc Mũi Hếch` (Tonkin Snub-Nosed Monkey) canopy troops overlooking focal meadows/promenades.
+ */
+function resolveForestedHillsidePerchSpot(
+  world: NaHangWorldModel,
+  hintX: number,
+  hintZ: number,
+  lookTargetX: number,
+  lookTargetZ: number,
+): { x: number; y: number; z: number; yawRad: number } {
+  const isSpotSafe = (x: number, z: number): boolean => {
+    if (Math.abs(x) > world.HALF_WORLD_W - 24 || Math.abs(z) > world.HALF_WORLD_D - 24) {
+      return false
+    }
+    const probes: ReadonlyArray<Vec2XZ> = [
+      [0, 0],
+      [-2.5, -2.5],
+      [2.5, -2.5],
+      [-2.5, 2.5],
+      [2.5, 2.5],
+    ]
+    for (let i = 0; i < probes.length; i++) {
+      const px = x + probes[i][0]
+      const pz = z + probes[i][1]
+      if (world.getWaterSurfaceY(px, pz) !== null) return false
+    }
+    const rd = world.queryRoadNearest(x, z)
+    if (rd.distanceM < 13.5) return false
+    if (world.getTerrainSlope(x, z) > 0.34) return false
+    const biome = world.biomeSampler.sampleBiome(x, z)
+    return biome.forest >= 0.32 && world.getWalkableHeight(x, z) > world.TAILRACE_WATER_Y + 2.0
+  }
+
+  if (isSpotSafe(hintX, hintZ)) {
+    const y = world.getWalkableHeight(hintX, hintZ)
+    return {
+      x: hintX,
+      y,
+      z: hintZ,
+      yawRad: Math.atan2(lookTargetX - hintX, lookTargetZ - hintZ),
+    }
+  }
+
+  for (let r = 4; r <= 44; r += 4) {
+    for (let k = 0; k < 24; k++) {
+      const ang = (k / 24) * Math.PI * 2
+      const sx = hintX + Math.cos(ang) * r
+      const sz = hintZ + Math.sin(ang) * r
+      if (isSpotSafe(sx, sz)) {
+        const y = world.getWalkableHeight(sx, sz)
+        return {
+          x: sx,
+          y,
+          z: sz,
+          yawRad: Math.atan2(lookTargetX - sx, lookTargetZ - sz),
+        }
+      }
+    }
+  }
+
+  const fallbackY = world.getWalkableHeight(hintX, hintZ)
+  return {
+    x: hintX,
+    y: fallbackY,
+    z: hintZ,
+    yawRad: Math.atan2(lookTargetX - hintX, lookTargetZ - hintZ),
+  }
+}
+
+/**
  * Builds a painterly Studio Ghibli V-wake foam chevron ribbon trailing aft (-Z) behind a cruising vessel.
  */
 function createBoatWakeChevronMesh(
@@ -309,7 +724,7 @@ function createBoatWakeChevronMesh(
   wakeMat: THREE.MeshStandardMaterial,
 ): THREE.Mesh {
   const geo = new THREE.BufferGeometry()
-  // Twin feathered V-arms starting near bow (`z = +lengthM * 0.28`) flaring aft to `z = -lengthM * 0.95`
+  // Twin feathered V-arms starting near bow (`z = +lengthM * 0.26`) flaring aft to `z = -lengthM * 0.95`
   const zBow = lengthM * 0.26
   const zStern = -lengthM * 0.95
   const positions = new Float32Array([
@@ -430,35 +845,6 @@ function buildGhibliScooterWithRider(
   return { root, bankGroup, wheelFront, wheelRear, rider }
 }
 
-/**
- * Resolves a shallow shoreline point where `|terrainHeight - waterY| <= 0.45m` for wading egrets.
- */
-function resolveShallowShorePoint(
-  world: NaHangWorldModel,
-  hintX: number,
-  hintZ: number,
-  waterY: number,
-  isWaterFn: (x: number, z: number) => boolean,
-): { x: number; y: number; z: number; yawRad: number } {
-  for (let r = 4; r <= 78; r += 4) {
-    for (let k = 0; k < 24; k++) {
-      const ang = (k / 24) * Math.PI * 2
-      const sx = hintX + Math.cos(ang) * r
-      const sz = hintZ + Math.sin(ang) * r
-      if (Math.abs(sx) > world.HALF_WORLD_W - 18 || Math.abs(sz) > world.HALF_WORLD_D - 18) continue
-      const h = world.getTerrainHeight(sx, sz)
-      if (h >= waterY - 0.26 && h <= waterY + 0.34) {
-        const wx = sx + Math.cos(ang) * 6
-        const wz = sz + Math.sin(ang) * 6
-        const yaw = isWaterFn(wx, wz) ? Math.atan2(Math.cos(ang), Math.sin(ang)) : ang
-        return { x: sx, y: Math.max(h, waterY - 0.18), z: sz, yawRad: yaw }
-      }
-    }
-  }
-  const fallbackY = world.getTerrainHeight(hintX, hintZ)
-  return { x: hintX, y: fallbackY, z: hintZ, yawRad: 0.4 }
-}
-
 interface CruisingBoatState {
   variant: 'hao_nam_cruiser' | 'wooden_sampan'
   focalZone: CorridorFocalId
@@ -478,6 +864,7 @@ interface CruisingBoatState {
 }
 
 interface CruisingScooterState {
+  id: string
   focalZone: CorridorFocalId
   root: THREE.Group
   bankGroup: THREE.Group
@@ -487,19 +874,33 @@ interface CruisingScooterState {
   curve: THREE.CatmullRomCurve3
   lengthM: number
   speedMps: number
+  liveSpeedMps: number
+  speedFactor: number
+  hornActive: boolean
+  hornPendingTrigger: boolean
+  hornCooldownSec: number
   u: number
   yawRad: number
   bankRad: number
   pitchRad: number
 }
 
+interface FaunaReactionRecord {
+  readonly id: string
+  readonly kind: 'buffalo' | 'dog'
+  readonly packIndex: number
+  readonly group: THREE.Group
+  readonly buffaloRig?: WaterBuffaloRigResult
+  readonly dogRig?: BacHaVillageDogRigResult
+  interactRemSec: number
+  interactAgeSec: number
+}
+
 interface CarpAgentState {
   focalZone: CorridorFocalId
-  curve: THREE.CatmullRomCurve3
-  lengthM: number
   waterY: number
-  speedMps: number
-  u: number
+  burstState: BurstAndCoastFishMemberState
+  stepParams: BurstAndCoastFishStepParams
   lateralPhase: number
   scale: number
 }
@@ -507,29 +908,49 @@ interface CarpAgentState {
 interface WadingEgretState {
   focalZone: CorridorFocalId | 'background'
   rig: SculptedWhiteEgretRig
+  curve: THREE.CatmullRomCurve3
+  lengthM: number
+  waterY: number
+  waterFacingYawRad: number
+  u: number
+  x: number
+  z: number
+  yawRad: number
+  speedMps: number
+  stalkCruiseSpeedMps: number
   phaseOffset: number
+  rigPhaseSeed: number
+  accumRigDt: number
 }
 
 interface BirdAgentState {
   focalZone: CorridorFocalId
+  flockIdx: 0 | 1
   root: THREE.Group
   bankNode: THREE.Group
   egretRig: SoaringEgretBirdRig
-  curve: THREE.CatmullRomCurve3
-  lengthM: number
+  thermalState: ThermalBirdFlockMemberState
   speedMps: number
-  u: number
-  offsetRightM: number
-  offsetUpM: number
   yawRad: number
   rollRad: number
-  flapPhase: number
+  accumRigDt: number
+  acousticView: MutableAcousticBirdView
+}
+
+interface MonkeyTroopEntry {
+  focalZone: CorridorFocalId
+  worldX: number
+  worldZ: number
+  accumRigDt: number
+  troop: TonkinMonkeyCanopyTroopResult
 }
 
 export function createNaHangKineticCorridors(
   options: KineticCorridorsOptions,
 ): KineticCorridorsSystem {
-  const { world, sharedUniforms, skySys } = options
+  const { world, sharedUniforms, skySys, getPlayerPosition, isRoadPointBlocked, onScooterYieldHorn } = options
+  const sampleWalkableY = (x: number, z: number, refY?: number): number =>
+    options.sampleGroundY ? options.sampleGroundY(x, z, refY) : world.getWalkableHeight(x, z)
   const root = new THREE.Group()
   root.name = 'NaHangKineticCorridors'
 
@@ -546,8 +967,8 @@ export function createNaHangKineticCorridors(
 
   const nocturnalMaterials: THREE.MeshStandardMaterial[] = []
 
-  const addDebugCurve = (curve: THREE.CatmullRomCurve3): void => {
-    const pts = curve.getSpacedPoints(84)
+  const addDebugCurve = (curve: THREE.CatmullRomCurve3, divisions = 84): void => {
+    const pts = curve.getSpacedPoints(divisions)
     const geo = new THREE.BufferGeometry().setFromPoints(pts)
     debugRouteGroup.add(new THREE.LineLoop(geo, debugLineMat))
   }
@@ -570,6 +991,9 @@ export function createNaHangKineticCorridors(
   const lcLm = world.landmarks.lang_chai_floating_village
   const bcLm = world.landmarks.be_ca_fish_cages
   const damLm = world.landmarks.cfrd_dam
+  const cafeLm = world.landmarks.la_ca_quan_cafe
+  const bridgeLm = world.landmarks.gam_river_bridge
+  const campLm = world.landmarks.na_hang_camping
 
   // Loop A: Northern Reservoir Cove (`Hào Nam Pier` <-> `Làng Chài` <-> `Bè cá`)
   const resCoveLoop = buildValidatedWaterLoopCurve(
@@ -604,9 +1028,6 @@ export function createNaHangKineticCorridors(
   addDebugCurve(resDamLoop.curve)
 
   // Loop C: Placid Downstream Sông Gâm (`La Cà Quán` <-> `Cầu Sông Gâm` <-> `Na hang Camping`)
-  const cafeLm = world.landmarks.la_ca_quan_cafe
-  const bridgeLm = world.landmarks.gam_river_bridge
-  const campLm = world.landmarks.na_hang_camping
   const gamRiverLoop = buildValidatedWaterLoopCurve(
     world,
     [
@@ -680,7 +1101,7 @@ export function createNaHangKineticCorridors(
   for (let i = Math.floor(qlSamples.length * 0.22); i < qlSamples.length - 3; i += qlStride) {
     qlSlicePts.push([qlSamples[i].x, qlSamples[i].z])
   }
-  const qlScooterLoop = buildTwoWayRoadLoopCurve(world, qlSlicePts, 1.85, 4.5)
+  const qlScooterLoop = buildTwoWayRoadLoopCurve(world, qlSlicePts, 1.85, 4.5, sampleWalkableY)
   addDebugCurve(qlScooterLoop.curve)
 
   const crestSamples = world.roads.dam_crest_road.samples
@@ -689,7 +1110,7 @@ export function createNaHangKineticCorridors(
   for (let i = 4; i < crestSamples.length - 4; i += crestStride) {
     crestSlicePts.push([crestSamples[i].x, crestSamples[i].z])
   }
-  const crestScooterLoop = buildTwoWayRoadLoopCurve(world, crestSlicePts, 1.65, 4.2)
+  const crestScooterLoop = buildTwoWayRoadLoopCurve(world, crestSlicePts, 1.65, 4.2, sampleWalkableY)
   addDebugCurve(crestScooterLoop.curve)
 
   const scooterPalette: ReadonlyArray<{
@@ -720,12 +1141,13 @@ export function createNaHangKineticCorridors(
     )
     cfg.loop.curve.getPointAt(cfg.u0, _ptB)
     sampleClosedCurveTangentAndCurvatureZeroGC(cfg.loop.curve, cfg.u0, _ptB, _tanA)
-    const y0 = world.getWalkableHeight(_ptB.x, _ptB.z) + 0.005
+    const y0 = sampleWalkableY(_ptB.x, _ptB.z, _ptB.y) + 0.005
     const initYaw = Math.atan2(_tanA.x, _tanA.z)
     built.root.position.set(_ptB.x, y0, _ptB.z)
     built.root.rotation.y = initYaw
     root.add(built.root)
     return {
+      id: `scooter_${idx}`,
       focalZone: cfg.focal,
       root: built.root,
       bankGroup: built.bankGroup,
@@ -735,6 +1157,11 @@ export function createNaHangKineticCorridors(
       curve: cfg.loop.curve,
       lengthM: cfg.loop.lengthM,
       speedMps: cfg.speed,
+      liveSpeedMps: cfg.speed,
+      speedFactor: 1.0,
+      hornActive: false,
+      hornPendingTrigger: false,
+      hornCooldownSec: 0,
       u: cfg.u0,
       yawRad: initYaw,
       bankRad: 0,
@@ -743,7 +1170,7 @@ export function createNaHangKineticCorridors(
   })
 
   // ==========================================================================
-  // 3. Golden Carp & Cá Lăng Schools (`InstancedMesh`, 24 Fish in 3 Focal Coves)
+  // 3. Burst-and-Coast Golden Carp & Cá Lăng Schools (`InstancedMesh`, 24 Fish in 3 Focal Coves)
   // ==========================================================================
   const carpGeo = new THREE.ConeGeometry(0.14, 0.68, 7)
   carpGeo.rotateX(Math.PI * 0.5)
@@ -763,11 +1190,10 @@ export function createNaHangKineticCorridors(
     focal: CorridorFocalId
     loop: { curve: THREE.CatmullRomCurve3; lengthM: number }
     waterY: number
+    stepParams: BurstAndCoastFishStepParams
   }> = [
-    {
-      focal: 'bridge_pier_waterfront',
-      waterY: world.RESERVOIR_WATER_Y,
-      loop: buildValidatedWaterLoopCurve(
+    (() => {
+      const loop = buildValidatedWaterLoopCurve(
         world,
         [
           [bcLm.x - 16, bcLm.z + 18],
@@ -778,12 +1204,25 @@ export function createNaHangKineticCorridors(
         world.RESERVOIR_WATER_Y - 0.36,
         (x, z) => world.isReservoirWater(x, z),
         1.6,
-      ),
-    },
-    {
-      focal: 'bridge_pier_waterfront',
-      waterY: world.RESERVOIR_WATER_Y,
-      loop: buildValidatedWaterLoopCurve(
+      )
+      return {
+        focal: 'bridge_pier_waterfront' as CorridorFocalId,
+        waterY: world.RESERVOIR_WATER_Y,
+        loop,
+        // Pre-allocated zero-GC step params object reused every frame
+        stepParams: {
+          dt: 0.016,
+          elapsed: 0,
+          curve: loop.curve,
+          curveLengthM: loop.lengthM,
+          baseSwimSpeedMps: 1.05,
+          waterCeilingY: world.RESERVOIR_WATER_Y - 0.12,
+          laneAmplitudeM: 0.46,
+        },
+      }
+    })(),
+    (() => {
+      const loop = buildValidatedWaterLoopCurve(
         world,
         [
           [pierLm.x + 14, pierLm.z + 6],
@@ -794,12 +1233,24 @@ export function createNaHangKineticCorridors(
         world.RESERVOIR_WATER_Y - 0.34,
         (x, z) => world.isReservoirWater(x, z),
         1.4,
-      ),
-    },
-    {
-      focal: 'town_cafe_promenade',
-      waterY: world.TAILRACE_WATER_Y,
-      loop: buildValidatedWaterLoopCurve(
+      )
+      return {
+        focal: 'bridge_pier_waterfront' as CorridorFocalId,
+        waterY: world.RESERVOIR_WATER_Y,
+        loop,
+        stepParams: {
+          dt: 0.016,
+          elapsed: 0,
+          curve: loop.curve,
+          curveLengthM: loop.lengthM,
+          baseSwimSpeedMps: 1.0,
+          waterCeilingY: world.RESERVOIR_WATER_Y - 0.12,
+          laneAmplitudeM: 0.42,
+        },
+      }
+    })(),
+    (() => {
+      const loop = buildValidatedWaterLoopCurve(
         world,
         [
           [cafeLm.x - 18, cafeLm.z - 14],
@@ -810,8 +1261,22 @@ export function createNaHangKineticCorridors(
         world.TAILRACE_WATER_Y - 0.32,
         (x, z) => world.isTailraceWater(x, z),
         1.1,
-      ),
-    },
+      )
+      return {
+        focal: 'town_cafe_promenade' as CorridorFocalId,
+        waterY: world.TAILRACE_WATER_Y,
+        loop,
+        stepParams: {
+          dt: 0.016,
+          elapsed: 0,
+          curve: loop.curve,
+          curveLengthM: loop.lengthM,
+          baseSwimSpeedMps: 0.96,
+          waterCeilingY: world.TAILRACE_WATER_Y - 0.12,
+          laneAmplitudeM: 0.38,
+        },
+      }
+    })(),
   ]
 
   const carpColor = new THREE.Color()
@@ -821,13 +1286,21 @@ export function createNaHangKineticCorridors(
     const groupSpec = carpLoops[i % carpLoops.length]
     carpColor.set(carpPalette[i % carpPalette.length])
     carpInstanced.setColorAt(i, carpColor)
+    const schoolRank = Math.floor(i / carpLoops.length)
+    const laneOffsetM = ((schoolRank % 5) - 2) * 0.28
+    const depthOffsetM = -(i % 3) * 0.06
+    const burstState = createBurstAndCoastFishMemberState(groupSpec.loop.curve, {
+      initialU: (i / carpCount) % 1.0,
+      baseSwimSpeedMps: 0.92 + (i % 5) * 0.12,
+      laneOffsetM,
+      depthOffsetM,
+      seed: 4401 + i * 37,
+    })
     carpStates.push({
       focalZone: groupSpec.focal,
-      curve: groupSpec.loop.curve,
-      lengthM: groupSpec.loop.lengthM,
       waterY: groupSpec.waterY,
-      speedMps: 0.85 + (i % 5) * 0.14,
-      u: (i / carpCount) % 1.0,
+      burstState,
+      stepParams: groupSpec.stepParams,
       lateralPhase: i * 1.37,
       scale: 0.82 + (i % 4) * 0.14,
     })
@@ -835,7 +1308,7 @@ export function createNaHangKineticCorridors(
   if (carpInstanced.instanceColor) carpInstanced.instanceColor.needsUpdate = true
 
   // ==========================================================================
-  // 4. Wading White Egrets Along Shallows (8 Egrets)
+  // 4. Stealth-Stalking & Foraging Shoreline Wading Egrets (8 Egrets, `1.5m–3.5m` Shore Arcs)
   // ==========================================================================
   const fishSpotLm = world.landmarks.diem_cau_ca_fishing_spot
   const egretHints: ReadonlyArray<{
@@ -856,24 +1329,50 @@ export function createNaHangKineticCorridors(
   ]
 
   const egretStates: WadingEgretState[] = egretHints.map((eh, idx) => {
+    const egSeed = 601 + idx * 37
     const rig = createSculptedWhiteEgretRig({
       scale: 1.48,
-      seed: 601 + idx * 37,
+      seed: egSeed,
       sharedUniforms,
     })
-    const placed = resolveShallowShorePoint(world, eh.x, eh.z, eh.waterY, eh.isWater)
-    rig.group.position.set(placed.x, placed.y + 0.003, placed.z)
-    rig.group.rotation.y = placed.yawRad
+    const contourArc = buildShallowWadingContourArc(world, eh.x, eh.z, eh.waterY, eh.isWater, idx)
+    addDebugCurve(contourArc.curve, 36)
+
+    const u0 = (idx * 0.17) % 1.0
+    sampleClosedCurveTangentAndCurvatureZeroGC(contourArc.curve, u0, _ptB, _tanA)
+    const initYaw = Math.atan2(_tanA.x, _tanA.z)
+    const wadeY =
+      THREE.MathUtils.clamp(
+        world.getWalkableHeight(_ptB.x, _ptB.z),
+        eh.waterY - 0.18,
+        eh.waterY + 0.24,
+      ) + 0.003
+
+    rig.group.position.set(_ptB.x, wadeY, _ptB.z)
+    rig.group.rotation.y = initYaw
     root.add(rig.group)
+
     return {
       focalZone: eh.focal,
       rig,
+      curve: contourArc.curve,
+      lengthM: contourArc.lengthM,
+      waterY: eh.waterY,
+      waterFacingYawRad: contourArc.waterFacingYawRad,
+      u: u0,
+      x: _ptB.x,
+      z: _ptB.z,
+      yawRad: initYaw,
+      speedMps: 0.36,
+      stalkCruiseSpeedMps: 0.38 + (idx % 3) * 0.05,
       phaseOffset: idx * 2.15,
+      rigPhaseSeed: (egSeed % 89) * 0.23,
+      accumRigDt: 0,
     }
   })
 
   // ==========================================================================
-  // 5. Two Cohesive Wheeling Egret Flocks (18 2-Joint Cambered-Wing Birds)
+  // 5. Two Thermal-Gliding & Flap-Climbing Soaring Bird Flocks (18 3-Joint Cambered-Wing Birds)
   // ==========================================================================
   const spillWeir = world.spillwayProfile.weirCenter
   const spillPool = world.spillwayProfile.plungePoolCenter
@@ -888,6 +1387,7 @@ export function createNaHangKineticCorridors(
     true,
     'centripetal',
   )
+  flockCurveDam.arcLengthDivisions = 240
   flockCurveDam.updateArcLengths()
   const flockLenDam = flockCurveDam.getLength()
   addDebugCurve(flockCurveDam)
@@ -896,29 +1396,64 @@ export function createNaHangKineticCorridors(
     [
       new THREE.Vector3(bridgeLm.x + 25, world.TAILRACE_WATER_Y + 34, bridgeLm.z - 25),
       new THREE.Vector3(cafeLm.x - 18, world.TAILRACE_WATER_Y + 38, cafeLm.z - 12),
-      new THREE.Vector3(campLm.x + 12, world.TAILRACE_WATER_Y + 42, campLm.z - 8),
+      new THREE.Vector3(campLm.x + 12, world.TAILRACE_WATER_Y + 44, campLm.z - 8),
       new THREE.Vector3(bridgeLm.x - 35, world.TAILRACE_WATER_Y + 36, bridgeLm.z + 28),
     ],
     true,
     'centripetal',
   )
+  flockCurveBridge.arcLengthDivisions = 240
   flockCurveBridge.updateArcLengths()
   const flockLenBridge = flockCurveBridge.getLength()
   addDebugCurve(flockCurveBridge)
 
   const birdStates: BirdAgentState[] = []
-  const spawnFlock = (
+  const damFlockThermalStates: ThermalBirdFlockMemberState[] = []
+  const bridgeFlockThermalStates: ThermalBirdFlockMemberState[] = []
+
+  // Pre-allocated zero-GC thermal step parameter structs reused every frame in `update()`
+  const damFlockStepParams: ThermalBirdFlockStepParams = {
+    dt: 0.016,
+    elapsed: 0,
+    curve: flockCurveDam,
+    curveLengthM: flockLenDam,
+    cruiseSpeedMps: 9.0,
+    cyclePeriodSec: 8.6,
+    climbAltitudeAmpM: 2.35,
+    bankScale: 1.0,
+  }
+  const bridgeFlockStepParams: ThermalBirdFlockStepParams = {
+    dt: 0.016,
+    elapsed: 0,
+    curve: flockCurveBridge,
+    curveLengthM: flockLenBridge,
+    cruiseSpeedMps: 8.6,
+    cyclePeriodSec: 9.2,
+    climbAltitudeAmpM: 2.15,
+    bankScale: 1.0,
+  }
+
+  const spawnThermalFlock = (
+    flockIdx: 0 | 1,
     curve: THREE.CatmullRomCurve3,
     lengthM: number,
     focalZone: CorridorFocalId,
     count: number,
     baseU: number,
     seedBase: number,
+    baseCruiseSpeedMps: number,
+    flockArrayOut: ThermalBirdFlockMemberState[],
   ): void => {
     for (let i = 0; i < count; i++) {
       const birdRoot = new THREE.Group()
       const bankNode = new THREE.Group()
       birdRoot.add(bankNode)
+
+      const rank = Math.floor((i + 1) / 2)
+      const side = i === 0 ? 0 : i % 2 === 1 ? -1 : 1
+      // Cohesive V/echelon seed ripple so flap-climb -> thermal-glide cascades gracefully down the V-formation
+      const formationSeed = seedBase + rank * 2 + (side > 0 ? 1 : 0)
+
       const egretRig = createSoaringEgretBirdRig({
         scale: 1.55,
         seed: seedBase + i * 19,
@@ -926,44 +1461,69 @@ export function createNaHangKineticCorridors(
       })
       bankNode.add(egretRig.group)
       root.add(birdRoot)
-      const rank = Math.floor((i + 1) / 2)
-      const side = i === 0 ? 0 : i % 2 === 1 ? -1 : 1
-      const u = (baseU - rank * (4.2 / lengthM) + 1.0) % 1.0
-      curve.getPointAt(u, _ptB)
-      sampleClosedCurveTangentAndCurvatureZeroGC(curve, u, _ptB, _tanA)
-      const initYaw = Math.atan2(_tanA.x, _tanA.z)
-      birdRoot.position.copy(_ptB)
-      birdRoot.rotation.y = initYaw
+
+      const u = (baseU - rank * (4.35 / lengthM) + 1.0) % 1.0
+      const slotRightM = side * rank * 2.15
+      // Wingtip vortex upwash spacing: trailing wingmen ride slightly higher along the V arms
+      const slotUpM = rank * 0.34 + (i % 2) * 0.28
+
+      const thermalState = createThermalBirdMemberState(curve, {
+        initialU: u,
+        cruiseSpeedMps: baseCruiseSpeedMps,
+        slotRightM,
+        slotUpM,
+        seed: formationSeed,
+      })
+      flockArrayOut.push(thermalState)
+
+      birdRoot.position.set(thermalState.x, thermalState.y, thermalState.z)
+      birdRoot.rotation.y = thermalState.yawRad
+
+      const birdIdx = birdStates.length
+      const acousticView: MutableAcousticBirdView = {
+        id: `soaring_bird_${birdIdx}`,
+        focalZone,
+        root: birdRoot,
+        speedMps: thermalState.speedMps,
+        getYawRad: () => thermalState.yawRad,
+      }
+
       birdStates.push({
         focalZone,
+        flockIdx,
         root: birdRoot,
         bankNode,
         egretRig,
-        curve,
-        lengthM,
-        speedMps: 9.2,
-        u,
-        offsetRightM: side * rank * 2.1,
-        offsetUpM: (i % 3) * 0.85,
-        yawRad: initYaw,
-        rollRad: 0,
-        flapPhase: i * 0.72,
+        thermalState,
+        speedMps: thermalState.speedMps,
+        yawRad: thermalState.yawRad,
+        rollRad: thermalState.rollRad,
+        accumRigDt: 0,
+        acousticView,
       })
     }
   }
 
-  spawnFlock(flockCurveDam, flockLenDam, 'dam_spillway_grid', 9, 0.14, 1400)
-  spawnFlock(flockCurveBridge, flockLenBridge, 'camping_meadow_overlook', 9, 0.52, 1600)
+  spawnThermalFlock(0, flockCurveDam, flockLenDam, 'dam_spillway_grid', 9, 0.14, 1404, 9.0, damFlockThermalStates)
+  spawnThermalFlock(1, flockCurveBridge, flockLenBridge, 'camping_meadow_overlook', 9, 0.52, 1612, 8.6, bridgeFlockThermalStates)
 
   // ==========================================================================
-  // 6. `img2threejs` Highland Mammals, Poultry, Stream Ducks, Sinuous Fish & Butterflies
   // ==========================================================================
-  // 6A. Two Grazing/Walking `Trâu Bản` + `Nghé Con` + Perched Cattle Egret + `Chó Bắc Hà` Packs
-  const mammalPacks: Array<{ focalZone: CorridorFocalId; pack: NaHangMammalHerdPackResult; count: number }> = []
+  // 6. Highland Mammals, Endemic `Voọc Mũi Hếch` Troops, Poultry, Ducks, Sinuous Fish & Butterflies
+  // ==========================================================================
+  const walkableHeightFn = (x: number, z: number): number => sampleWalkableY(x, z)
+
+  // 6A. Two Grazing/Herding `Trâu Bản` + Trailing `Nghé Con` + Perched Cattle Egret + `Chó Bắc Hà` Packs
+  const mammalPacks: Array<{
+    focalZone: CorridorFocalId
+    pack: NaHangMammalHerdPackResult
+    count: number
+    accumRigDt: number
+  }> = []
   const craftMeadowPack = createNaHangMammalHerdPack({
     sharedUniforms,
     seed: 2101,
-    getWalkableHeight: (x, z) => world.getWalkableHeight(x, z),
+    getWalkableHeight: walkableHeightFn,
     buffaloRouteXZ: [
       [-618.0, 282.0],
       [-600.0, 279.0],
@@ -982,12 +1542,13 @@ export function createNaHangKineticCorridors(
     focalZone: 'town_cafe_promenade',
     pack: craftMeadowPack,
     count: craftMeadowPack.buffaloes.length + craftMeadowPack.dogs.length,
+    accumRigDt: 0,
   })
 
   const campingMeadowPack = createNaHangMammalHerdPack({
     sharedUniforms,
     seed: 2309,
-    getWalkableHeight: (x, z) => world.getWalkableHeight(x, z),
+    getWalkableHeight: walkableHeightFn,
     buffaloRouteXZ: [
       [campLm.x + 14.0, campLm.z - 12.0],
       [campLm.x + 28.0, campLm.z - 8.0],
@@ -1006,16 +1567,147 @@ export function createNaHangKineticCorridors(
     focalZone: 'camping_meadow_overlook',
     pack: campingMeadowPack,
     count: campingMeadowPack.buffaloes.length + campingMeadowPack.dogs.length,
+    accumRigDt: 0,
   })
 
-  // 6B. Two `Đàn Gà Bản` Homestead Chicken Flocks (Rooster + Hens + Golden Chicks, 7 Hz Pecking)
-  const chickenFlocks: Array<{ focalZone: CorridorFocalId; flock: HighlandChickenFlockResult }> = [
+  // Pre-register fauna reaction records & zero-GC dynamic collision circles (`scooters`, `buffaloes`, `dogs`)
+  const faunaRecords: FaunaReactionRecord[] = []
+  const faunaMap = new Map<string, FaunaReactionRecord>()
+  const dynamicObstacles: KineticObstacleCircle[] = []
+
+  for (let i = 0; i < scooterStates.length; i++) {
+    const sc = scooterStates[i]
+    dynamicObstacles.push({
+      id: sc.id,
+      tag: 'scooter',
+      x: sc.root.position.x,
+      y: sc.root.position.y,
+      z: sc.root.position.z,
+      radiusM: 0.72,
+    })
+  }
+
+  mammalPacks.forEach((mp, pIdx) => {
+    mp.pack.buffaloes.forEach((bf, bIdx) => {
+      const id = `buffalo_${pIdx}_${bIdx}`
+      const rec: FaunaReactionRecord = {
+        id,
+        kind: 'buffalo',
+        packIndex: pIdx,
+        group: bf.group,
+        buffaloRig: bf,
+        interactRemSec: 0,
+        interactAgeSec: 0,
+      }
+      faunaRecords.push(rec)
+      faunaMap.set(id, rec)
+      dynamicObstacles.push({
+        id,
+        tag: 'buffalo',
+        x: bf.group.position.x,
+        y: bf.group.position.y,
+        z: bf.group.position.z,
+        radiusM: bIdx === 0 ? 1.05 : 0.78,
+      })
+    })
+    mp.pack.dogs.forEach((dg, dIdx) => {
+      const id = `dog_${pIdx}_${dIdx}`
+      const rec: FaunaReactionRecord = {
+        id,
+        kind: 'dog',
+        packIndex: pIdx,
+        group: dg.group,
+        dogRig: dg,
+        interactRemSec: 0,
+        interactAgeSec: 0,
+      }
+      faunaRecords.push(rec)
+      faunaMap.set(id, rec)
+      dynamicObstacles.push({
+        id,
+        tag: 'dog',
+        x: dg.group.position.x,
+        y: dg.group.position.y,
+        z: dg.group.position.z,
+        radiusM: 0.48,
+      })
+    })
+  })
+
+  // 6B. Two Endemic `Voọc Mũi Hếch` (Tonkin Snub-Nosed Monkey) Karst/Canopy Focal Troops
+  const campMonkeySpot = resolveForestedHillsidePerchSpot(
+    world,
+    campLm.x - 4.1,
+    campLm.z - 15.5,
+    campLm.x + 6.0,
+    campLm.z + 4.0,
+  )
+  const cafeMonkeySpot = resolveForestedHillsidePerchSpot(
+    world,
+    cafeLm.x - 13.4,
+    cafeLm.z + 13.5,
+    cafeLm.x,
+    cafeLm.z,
+  )
+
+  const monkeyTroops: MonkeyTroopEntry[] = [
+    (() => {
+      const troop = createTonkinMonkeyCanopyTroop({
+        count: 4,
+        centerXZ: [campMonkeySpot.x, campMonkeySpot.z],
+        getWalkableHeight: walkableHeightFn,
+        includeCanopyPerch: true,
+        dioramaScale: 1.28,
+        seed: 2609,
+        sharedUniforms,
+      })
+      troop.group.rotation.y = campMonkeySpot.yawRad
+      root.add(troop.group)
+      return {
+        focalZone: 'camping_meadow_overlook' as CorridorFocalId,
+        worldX: campMonkeySpot.x,
+        worldZ: campMonkeySpot.z,
+        accumRigDt: 0,
+        troop,
+      }
+    })(),
+    (() => {
+      const troop = createTonkinMonkeyCanopyTroop({
+        count: 3,
+        centerXZ: [cafeMonkeySpot.x, cafeMonkeySpot.z],
+        getWalkableHeight: walkableHeightFn,
+        includeCanopyPerch: true,
+        dioramaScale: 1.24,
+        seed: 2741,
+        sharedUniforms,
+      })
+      troop.group.rotation.y = cafeMonkeySpot.yawRad
+      root.add(troop.group)
+      return {
+        focalZone: 'town_cafe_promenade' as CorridorFocalId,
+        worldX: cafeMonkeySpot.x,
+        worldZ: cafeMonkeySpot.z,
+        accumRigDt: 0,
+        troop,
+      }
+    })(),
+  ]
+
+  // 6C. Two `Đàn Gà Bản` Homestead Chicken Flocks (Crowing Rooster + Foraging Hens + Boid-Lite Chicks)
+  const chickenFlocks: Array<{
+    focalZone: CorridorFocalId
+    centerX: number
+    centerZ: number
+    flock: HighlandChickenFlockResult
+  }> = [
     {
       focalZone: 'town_cafe_promenade',
+      centerX: -584.5,
+      centerZ: 253.5,
       flock: createHighlandChickenFlockGroup({
         centerXZ: [-584.5, 253.5],
         radiusM: 2.6,
-        getGroundY: (x, z) => world.getTerrainHeight(x, z),
+        getGroundY: walkableHeightFn,
         roosterCount: 1,
         henCount: 2,
         chickCount: 5,
@@ -1026,10 +1718,12 @@ export function createNaHangKineticCorridors(
     },
     {
       focalZone: 'camping_meadow_overlook',
+      centerX: campLm.x - 9.0,
+      centerZ: campLm.z + 11.0,
       flock: createHighlandChickenFlockGroup({
         centerXZ: [campLm.x - 9.0, campLm.z + 11.0],
         radiusM: 2.4,
-        getGroundY: (x, z) => world.getTerrainHeight(x, z),
+        getGroundY: walkableHeightFn,
         roosterCount: 1,
         henCount: 2,
         chickCount: 4,
@@ -1041,28 +1735,44 @@ export function createNaHangKineticCorridors(
   ]
   for (const cf of chickenFlocks) root.add(cf.flock.group)
 
-  // 6C. Two `Vịt Bầu Suối` Paddling Stream Duck Flocks (Submerged Webbed Paddles + V-Ripples)
-  const cafeDuckAnchor = resolveShallowShorePoint(
+  // 6D. Two `Vịt Bầu Suối` Paddling & Dabbling Stream Duck Flocks (Validated Calm Water Pockets)
+  const cafeDuckPocket = resolveCalmWaterLoopPocket(
     world,
-    cafeLm.x - 16,
-    cafeLm.z - 6,
+    cafeLm.x - 19.5,
+    cafeLm.z - 8.0,
+    3.1,
     world.TAILRACE_WATER_Y,
     (x, z) => world.isTailraceWater(x, z),
+    0.45,
   )
-  const bridgeDuckAnchor = resolveShallowShorePoint(
+  const pierDuckPocket = resolveCalmWaterLoopPocket(
     world,
-    -594.0,
-    376.0,
-    world.TAILRACE_WATER_Y,
-    (x, z) => world.isTailraceWater(x, z),
+    pierLm.x + 22.0,
+    pierLm.z - 8.0,
+    3.0,
+    world.RESERVOIR_WATER_Y,
+    (x, z) => world.isReservoirWater(x, z),
+    0.55,
   )
-  const duckFlocks: Array<{ focalZone: CorridorFocalId; flock: StreamDuckFlockResult }> = [
+  const duckFlocks: Array<{
+    focalZone: CorridorFocalId
+    waterY: number
+    centerX: number
+    centerZ: number
+    accumRigDt: number
+    flock: StreamDuckFlockResult
+  }> = [
     {
       focalZone: 'town_cafe_promenade',
+      waterY: cafeDuckPocket.waterY,
+      centerX: cafeDuckPocket.centerXZ[0],
+      centerZ: cafeDuckPocket.centerXZ[1],
+      accumRigDt: 0,
       flock: createStreamDuckFlockGroup({
-        centerXZ: [cafeDuckAnchor.x - 3.5, cafeDuckAnchor.z - 2.0],
-        radiusM: 3.2,
-        waterY: world.TAILRACE_WATER_Y,
+        centerXZ: cafeDuckPocket.centerXZ,
+        loopPointsXZ: cafeDuckPocket.loopPointsXZ,
+        radiusM: 3.1,
+        waterY: cafeDuckPocket.waterY,
         count: 4,
         dioramaScale: 1.35,
         seed: 4111,
@@ -1071,11 +1781,16 @@ export function createNaHangKineticCorridors(
     },
     {
       focalZone: 'bridge_pier_waterfront',
+      waterY: pierDuckPocket.waterY,
+      centerX: pierDuckPocket.centerXZ[0],
+      centerZ: pierDuckPocket.centerXZ[1],
+      accumRigDt: 0,
       flock: createStreamDuckFlockGroup({
-        centerXZ: [bridgeDuckAnchor.x + 3.0, bridgeDuckAnchor.z + 2.5],
+        centerXZ: pierDuckPocket.centerXZ,
+        loopPointsXZ: pierDuckPocket.loopPointsXZ,
         radiusM: 3.0,
-        waterY: world.TAILRACE_WATER_Y,
-        count: 3,
+        waterY: pierDuckPocket.waterY,
+        count: 4,
         dioramaScale: 1.35,
         seed: 4219,
         sharedUniforms,
@@ -1084,14 +1799,53 @@ export function createNaHangKineticCorridors(
   ]
   for (const df of duckFlocks) root.add(df.flock.group)
 
-  // 6D. Three Sinuous 3-Segment `Cá Lăng` & `Cá Chép` River Fish Schools in Crystal Shallows
-  const sinuousFishSchools = [
+  // 6E. Three 5-Segment Carangiform Burst-and-Coast `Cá Lăng` & `Cá Chép Vàng` Schools in Crystal Shallows
+  const cafeFishPocket = resolveCalmWaterLoopPocket(
+    world,
+    cafeLm.x - 21.0,
+    cafeLm.z - 9.0,
+    3.6,
+    world.TAILRACE_WATER_Y,
+    (x, z) => world.isTailraceWater(x, z),
+    0.9,
+  )
+  const cageFishPocket = resolveCalmWaterLoopPocket(
+    world,
+    bcLm.x - 10.0,
+    bcLm.z + 18.0,
+    4.0,
+    world.RESERVOIR_WATER_Y,
+    (x, z) => world.isReservoirWater(x, z),
+    1.2,
+  )
+  const campFishPocket = resolveCalmWaterLoopPocket(
+    world,
+    campLm.x - 32.0,
+    campLm.z - 22.0,
+    3.5,
+    world.TAILRACE_WATER_Y,
+    (x, z) => world.isTailraceWater(x, z),
+    0.85,
+  )
+
+  const sinuousFishSchools: Array<{
+    focalZone: CorridorFocalId
+    waterY: number
+    centerX: number
+    centerZ: number
+    school: SinuousRiverFishSchoolResult
+  }> = [
     {
-      focalZone: 'town_cafe_promenade' as CorridorFocalId,
+      focalZone: 'town_cafe_promenade',
+      waterY: cafeFishPocket.waterY,
+      centerX: cafeFishPocket.centerXZ[0],
+      centerZ: cafeFishPocket.centerXZ[1],
       school: createSinuousRiverFishSchoolGroup({
-        centerXZ: [cafeLm.x - 20, cafeLm.z - 8],
+        centerXZ: cafeFishPocket.centerXZ,
+        loopPointsXZ: cafeFishPocket.loopPointsXZ,
         radiusM: 3.6,
-        swimY: world.TAILRACE_WATER_Y - 0.28,
+        swimY: cafeFishPocket.waterY - 0.28,
+        waterCeilingY: cafeFishPocket.waterY,
         variants: ['ca_lang_catfish', 'golden_carp', 'golden_carp'],
         dioramaScale: 1.42,
         seed: 5101,
@@ -1099,30 +1853,59 @@ export function createNaHangKineticCorridors(
       }),
     },
     {
-      focalZone: 'bridge_pier_waterfront' as CorridorFocalId,
+      focalZone: 'bridge_pier_waterfront',
+      waterY: cageFishPocket.waterY,
+      centerX: cageFishPocket.centerXZ[0],
+      centerZ: cageFishPocket.centerXZ[1],
       school: createSinuousRiverFishSchoolGroup({
-        centerXZ: [bcLm.x - 10, bcLm.z + 18],
+        centerXZ: cageFishPocket.centerXZ,
+        loopPointsXZ: cageFishPocket.loopPointsXZ,
         radiusM: 4.0,
-        swimY: world.RESERVOIR_WATER_Y - 0.3,
+        swimY: cageFishPocket.waterY - 0.30,
+        waterCeilingY: cageFishPocket.waterY,
         variants: ['ca_lang_catfish', 'ca_lang_catfish', 'golden_carp'],
         dioramaScale: 1.45,
         seed: 5203,
         sharedUniforms,
       }),
     },
+    {
+      focalZone: 'camping_meadow_overlook',
+      waterY: campFishPocket.waterY,
+      centerX: campFishPocket.centerXZ[0],
+      centerZ: campFishPocket.centerXZ[1],
+      school: createSinuousRiverFishSchoolGroup({
+        centerXZ: campFishPocket.centerXZ,
+        loopPointsXZ: campFishPocket.loopPointsXZ,
+        radiusM: 3.5,
+        swimY: campFishPocket.waterY - 0.28,
+        waterCeilingY: campFishPocket.waterY,
+        variants: ['ca_lang_catfish', 'golden_carp', 'golden_carp'],
+        dioramaScale: 1.4,
+        seed: 5309,
+        sharedUniforms,
+      }),
+    },
   ]
   for (const sf of sinuousFishSchools) root.add(sf.school.group)
 
-  // 6E. Three `Bướm Phượng Xanh` (`Papilio paris`) Swallowtail Butterfly Swarms (3D Lissajous Flight)
-  const butterflySwarms: Array<{ focalZone: CorridorFocalId; swarm: SwallowtailButterflySwarmResult }> = [
+  // 6F. Three `Bướm Phượng Xanh` (`Papilio paris`) Swallowtail Butterfly Swarms (Flower-Hop & Lissajous Flight)
+  const butterflySwarms: Array<{
+    focalZone: CorridorFocalId
+    centerX: number
+    centerZ: number
+    swarm: SwallowtailButterflySwarmResult
+  }> = [
     {
       focalZone: 'town_cafe_promenade',
+      centerX: -576.0,
+      centerZ: 241.0,
       swarm: createSwallowtailButterflySwarmGroup({
         count: 7,
         centerXZ: [-576.0, 241.0],
         radiusM: 3.4,
         heightRangeM: [0.65, 2.1],
-        getGroundY: (x, z) => world.getTerrainHeight(x, z),
+        getGroundY: walkableHeightFn,
         dioramaScale: 1.45,
         seed: 6101,
         sharedUniforms,
@@ -1130,12 +1913,14 @@ export function createNaHangKineticCorridors(
     },
     {
       focalZone: 'town_cafe_promenade',
+      centerX: cafeLm.x + 5.5,
+      centerZ: cafeLm.z - 5.5,
       swarm: createSwallowtailButterflySwarmGroup({
         count: 6,
         centerXZ: [cafeLm.x + 5.5, cafeLm.z - 5.5],
         radiusM: 2.8,
         heightRangeM: [0.6, 1.9],
-        getGroundY: (x, z) => world.getTerrainHeight(x, z),
+        getGroundY: walkableHeightFn,
         dioramaScale: 1.42,
         seed: 6203,
         sharedUniforms,
@@ -1143,12 +1928,14 @@ export function createNaHangKineticCorridors(
     },
     {
       focalZone: 'camping_meadow_overlook',
+      centerX: campLm.x + 6.0,
+      centerZ: campLm.z + 5.0,
       swarm: createSwallowtailButterflySwarmGroup({
         count: 6,
         centerXZ: [campLm.x + 6.0, campLm.z + 5.0],
         radiusM: 3.2,
         heightRangeM: [0.55, 1.85],
-        getGroundY: (x, z) => world.getTerrainHeight(x, z),
+        getGroundY: walkableHeightFn,
         dioramaScale: 1.42,
         seed: 6307,
         sharedUniforms,
@@ -1158,12 +1945,13 @@ export function createNaHangKineticCorridors(
   for (const bs of butterflySwarms) root.add(bs.swarm.group)
 
   // Enforce 100% Matte Gouache material rules across all kinetic meshes
+  enforceFaunaGouache(root, sharedUniforms)
   root.traverse((obj) => {
     if (!(obj instanceof THREE.Mesh)) return
     const mList = Array.isArray(obj.material) ? obj.material : [obj.material]
     for (const m of mList) {
       if (m instanceof THREE.MeshStandardMaterial) {
-        enforceGhibliGouacheMaterial(m)
+        enforceGhibliGouacheMaterial(m, sharedUniforms)
       }
     }
   })
@@ -1175,11 +1963,20 @@ export function createNaHangKineticCorridors(
   // ==========================================================================
   // Zero-GC Per-Frame Update (`dtSec`, `elapsedSec`)
   // ==========================================================================
-  const update = (rawDtSec: number, elapsedSec: number): void => {
+  const SMALL_FAUNA_CULL_DIST_SQ_M = 175 * 175
+  const SKELETAL_THROTTLE_DIST_SQ_M = 190 * 190
+  const SKELETAL_CULL_DIST_SQ_M = 420 * 420
+  let kineticFrameCounter = 0
+
+  const update = (rawDtSec: number, elapsedSec: number, cameraPos?: THREE.Vector3): void => {
     const dt = Math.max(0.001, Math.min(0.1, rawDtSec))
+    const camX = cameraPos ? cameraPos.x : 0
+    const camZ = cameraPos ? cameraPos.z : 0
+    const hasCamPos = Boolean(cameraPos)
     const windStrength = sharedUniforms?.uWindStrength.value ?? 0.42
     const windDirX = sharedUniforms?.uWindDir.value.x ?? 0.82
     const windDirZ = sharedUniforms?.uWindDir.value.y ?? 0.57
+    const hasPlayer = Boolean(getPlayerPosition && getPlayerPosition(_playerPos))
 
     // 1. Boats: arc-length cruise + damped yaw + wave heave/pitch/roll + flag flutter + wake pulse
     for (let i = 0; i < boatStates.length; i++) {
@@ -1200,7 +1997,8 @@ export function createNaHangKineticCorridors(
       b.pitchRad = expDamp(b.pitchRad, targetPitch, 4.2, dt)
       b.rollRad = expDamp(b.rollRad, targetRoll, 4.0, dt)
 
-      b.root.position.set(_ptB.x, b.waterY + waveHeave, _ptB.z)
+      const liveWaterY = world.getWaterSurfaceY(_ptB.x, _ptB.z) ?? b.waterY
+      b.root.position.set(_ptB.x, liveWaterY + waveHeave, _ptB.z)
       b.root.rotation.y = b.yawRad
       b.hullNode.rotation.x = b.pitchRad
       b.hullNode.rotation.z = b.rollRad
@@ -1211,17 +2009,124 @@ export function createNaHangKineticCorridors(
       b.wakeMesh.scale.x = 0.94 + Math.sin(elapsedSec * 2.6 + b.phaseOffset) * 0.06
     }
 
-    // 2. Scooters: flush walkable seating (+0.005m) + slope pitch + damped turn banking + wheel spin
+    // 2. Scooters: `7.5m` player/obstacle yield braking + gentle horn flag + exact road seating (+0.005m)
     for (let i = 0; i < scooterStates.length; i++) {
       const sc = scooterStates[i]
-      sc.u = (sc.u + (sc.speedMps * dt) / sc.lengthM) % 1.0
+      sc.hornCooldownSec = Math.max(0, sc.hornCooldownSec - dt)
+
+      // Evaluate forward tangent at current `sc.u` to check `<= 7.5m` ahead along spline lane
+      sampleClosedCurveTangentAndCurvatureZeroGC(sc.curve, sc.u, _ptB, _tanA)
+      let targetSpeedFactor = 1.0
+      let urgentBrake = false
+
+      if (hasPlayer) {
+        const dy = Math.abs(_playerPos.y - sc.root.position.y)
+        if (dy <= 2.8) {
+          const dx = _playerPos.x - _ptB.x
+          const dz = _playerPos.z - _ptB.z
+          const aheadLinear = dx * _tanA.x + dz * _tanA.z
+          const latLinear = Math.abs(-dx * _tanA.z + dz * _tanA.x)
+          const directDist = Math.hypot(dx, dz)
+
+          if (directDist <= 2.55 && aheadLinear >= -0.9) {
+            targetSpeedFactor = 0.0
+            urgentBrake = true
+          } else if (aheadLinear >= -0.6 && aheadLinear <= SCOOTER_YIELD_LOOKAHEAD_M && latLinear <= 2.15) {
+            if (aheadLinear <= 3.35) {
+              targetSpeedFactor = 0.0
+              urgentBrake = true
+            } else {
+              const t = (aheadLinear - 3.35) / (SCOOTER_YIELD_LOOKAHEAD_M - 3.35)
+              targetSpeedFactor = Math.min(targetSpeedFactor, t * 0.45)
+            }
+          }
+
+          // Also probe curved spline points (+2.4m, +4.8m, +7.3m) so road turns/bridges never miss a player ahead
+          if (targetSpeedFactor > 0.0 && directDist <= SCOOTER_YIELD_LOOKAHEAD_M + 2.2) {
+            for (let pStep = 1; pStep <= 3; pStep++) {
+              const lookM = pStep * 2.45
+              const uAhead = (sc.u + lookM / sc.lengthM) % 1.0
+              sc.curve.getPointAt(uAhead, _laneProbePt)
+              const dProbe = Math.hypot(_playerPos.x - _laneProbePt.x, _playerPos.z - _laneProbePt.z)
+              if (dProbe <= 2.05) {
+                if (lookM <= 3.4 || dProbe <= 1.55) {
+                  targetSpeedFactor = 0.0
+                  urgentBrake = true
+                  break
+                } else {
+                  const t = (lookM - 3.0) / (SCOOTER_YIELD_LOOKAHEAD_M - 3.0)
+                  targetSpeedFactor = Math.min(targetSpeedFactor, Math.max(0, t * 0.4))
+                }
+              }
+            }
+          }
+        }
+      }
+
+      if (isRoadPointBlocked && targetSpeedFactor > 0.0) {
+        for (let pStep = 1; pStep <= 2; pStep++) {
+          const lookM = pStep * 3.5
+          const uAhead = (sc.u + lookM / sc.lengthM) % 1.0
+          sc.curve.getPointAt(uAhead, _laneProbePt)
+          if (isRoadPointBlocked(_laneProbePt.x, _laneProbePt.z, 0.72)) {
+            targetSpeedFactor = lookM <= 3.6 ? 0.0 : Math.min(targetSpeedFactor, 0.25)
+            if (lookM <= 3.6) urgentBrake = true
+            break
+          }
+        }
+      }
+
+      // Queue cleanly behind another stopped scooter on the same road loop
+      for (let j = 0; j < scooterStates.length; j++) {
+        if (j === i) continue
+        const other = scooterStates[j]
+        if (other.curve !== sc.curve) continue
+        const du = ((other.u - sc.u) % 1.0 + 1.0) % 1.0
+        const arcGapM = du * sc.lengthM
+        if (arcGapM > 0.2 && arcGapM <= 6.8) {
+          if (arcGapM <= 3.8) {
+            targetSpeedFactor = 0.0
+            urgentBrake = true
+          } else {
+            targetSpeedFactor = Math.min(targetSpeedFactor, ((arcGapM - 3.8) / 3.0) * other.speedFactor)
+          }
+        }
+      }
+
+      const brakeStiffness =
+        targetSpeedFactor < sc.speedFactor ? (urgentBrake ? 20.0 : 11.5) : 4.2
+      sc.speedFactor = expDamp(sc.speedFactor, targetSpeedFactor, brakeStiffness, dt)
+      if (targetSpeedFactor === 0.0 && sc.speedFactor < 0.035) {
+        sc.speedFactor = 0.0
+      }
+
+      if (targetSpeedFactor < 0.65) {
+        if (!sc.hornActive && sc.hornCooldownSec <= 0) {
+          sc.hornActive = true
+          sc.hornPendingTrigger = true
+          sc.hornCooldownSec = 4.5
+          onScooterYieldHorn?.(
+            sc.id,
+            sc.root.position.x,
+            sc.root.position.y + 0.85,
+            sc.root.position.z,
+          )
+        }
+      } else if (targetSpeedFactor >= 0.92) {
+        sc.hornActive = false
+      }
+
+      sc.liveSpeedMps = sc.speedMps * sc.speedFactor
+      sc.u = (sc.u + (sc.liveSpeedMps * dt) / sc.lengthM) % 1.0
       const curv = sampleClosedCurveTangentAndCurvatureZeroGC(sc.curve, sc.u, _ptB, _tanA)
 
-      const roadY = world.getWalkableHeight(_ptB.x, _ptB.z) + 0.005
-      const aheadY = world.getWalkableHeight(_ptB.x + _tanA.x * 1.6, _ptB.z + _tanA.z * 1.6) + 0.005
+      const prevRoadRefY = sc.root.position.y - 0.005
+      const roadY = sampleWalkableY(_ptB.x, _ptB.z, prevRoadRefY) + 0.005
+      const aheadY =
+        sampleWalkableY(_ptB.x + _tanA.x * 1.6, _ptB.z + _tanA.z * 1.6, roadY) + 0.005
       const targetSlopePitch = THREE.MathUtils.clamp(-Math.atan2(aheadY - roadY, 1.6), -0.26, 0.26)
       const targetYaw = Math.atan2(_tanA.x, _tanA.z)
-      const targetBank = THREE.MathUtils.clamp(-curv * sc.speedMps * 2.6, -0.28, 0.28)
+      const targetBank = THREE.MathUtils.clamp(-curv * sc.liveSpeedMps * 2.6, -0.28, 0.28)
 
       sc.yawRad = expDampAngle(sc.yawRad, targetYaw, 8.5, dt)
       sc.pitchRad = expDamp(sc.pitchRad, targetSlopePitch, 7.0, dt)
@@ -1232,30 +2137,36 @@ export function createNaHangKineticCorridors(
       sc.bankGroup.rotation.x = sc.pitchRad
       sc.bankGroup.rotation.z = sc.bankRad
 
-      const wheelStep = (sc.speedMps * dt) / 0.24
+      const wheelStep = (sc.liveSpeedMps * dt) / 0.24
       sc.wheelFront.rotation.x += wheelStep
       sc.wheelRear.rotation.x += wheelStep
       const scGust = sampleTravelingWindGust(_ptB.x, _ptB.z, elapsedSec, windDirX, windDirZ, windStrength)
-      sc.rider.update(dt, elapsedSec, sc.bankRad, sc.speedMps, scGust)
+      sc.rider.update(dt, elapsedSec, sc.bankRad, sc.liveSpeedMps, scGust)
+
+      dynamicObstacles[i].x = _ptB.x
+      dynamicObstacles[i].y = roadY - 0.005
+      dynamicObstacles[i].z = _ptB.z
     }
 
-    // 3. Golden Carp Schools: instanced matrix updates (`0` allocations)
+    // 3. Burst-and-Coast Cove Carp Schools: hydrodynamic `dart -> coast -> swirl` (`0` allocations)
+    for (let c = 0; c < carpLoops.length; c++) {
+      carpLoops[c].stepParams.dt = dt
+      carpLoops[c].stepParams.elapsed = elapsedSec
+    }
     for (let i = 0; i < carpStates.length; i++) {
       const cf = carpStates[i]
-      cf.u = (cf.u + (cf.speedMps * dt) / cf.lengthM) % 1.0
-      sampleClosedCurveTangentAndCurvatureZeroGC(cf.curve, cf.u, _ptB, _tanA)
+      stepSingleBurstAndCoastFishZeroGC(cf.burstState, cf.stepParams)
 
-      const swimWiggle = Math.sin(elapsedSec * 5.2 + cf.lateralPhase) * 0.16
-      const perpX = -_tanA.z
-      const perpZ = _tanA.x
-      const lateralWeave = Math.sin(elapsedSec * 1.4 + cf.lateralPhase) * 0.55
+      const st = cf.burstState
+      const liveSurfaceY = world.getWaterSurfaceY(st.x, st.z) ?? cf.waterY
+      const swimY = Math.min(liveSurfaceY - 0.16, st.y)
+      // Tail-kick wiggle surges during `dart` bursts and relaxes during viscous `coast`
+      const wiggleOmega = 4.2 + st.speedScale * 4.4
+      const wiggleAmp = 0.08 + st.speedScale * 0.11
+      const swimWiggle = Math.sin(elapsedSec * wiggleOmega + cf.lateralPhase) * wiggleAmp
 
-      _fishPos.set(
-        _ptB.x + perpX * lateralWeave,
-        cf.waterY - 0.35 + Math.sin(elapsedSec * 1.8 + cf.lateralPhase) * 0.05,
-        _ptB.z + perpZ * lateralWeave,
-      )
-      _fishEuler.set(0, Math.atan2(_tanA.x, _tanA.z) + swimWiggle, 0)
+      _fishPos.set(st.x, swimY, st.z)
+      _fishEuler.set(st.pitchRad, st.yawRad + swimWiggle, st.rollRad)
       _fishQuat.setFromEuler(_fishEuler)
       _fishScale.setScalar(cf.scale)
       _fishMat4.compose(_fishPos, _fishQuat, _fishScale)
@@ -1263,46 +2174,403 @@ export function createNaHangKineticCorridors(
     }
     carpInstanced.instanceMatrix.needsUpdate = true
 
-    // 4. Wading Egrets: 3-joint S-curve neck foraging strike & 2-joint wading posture
+    // 4. Stealth-Stalking & Foraging Shoreline Wading Egrets (`1.5m–3.5m` shallow contour arcs + S-neck spear strike)
     for (let i = 0; i < egretStates.length; i++) {
       const eg = egretStates[i]
-      eg.rig.update(dt, elapsedSec + eg.phaseOffset)
+      const egElapsed = elapsedSec + eg.phaseOffset
+      const cyc = (((egElapsed + eg.rigPhaseSeed) % 9.2) + 9.2) % 9.2
+
+      if (cyc < 4.45) {
+        // Stealthy shallow-water stalking window along shoreline contour (tapers smoothly to 0 before S-neck coil)
+        const windowEnv = cyc < 3.95 ? 1.0 : (4.45 - cyc) / 0.5
+        const stridePulse = 0.68 + 0.32 * Math.sin((egElapsed + eg.rigPhaseSeed) * 4.8)
+        const targetSpd = eg.stalkCruiseSpeedMps * stridePulse * windowEnv
+        eg.speedMps = expDamp(eg.speedMps, targetSpd, 7.5, dt)
+
+        eg.u = (eg.u + (eg.speedMps * dt) / eg.lengthM) % 1.0
+        sampleClosedCurveTangentAndCurvatureZeroGC(eg.curve, eg.u, _ptB, _tanA)
+        eg.x = expDamp(eg.x, _ptB.x, 8.5, dt)
+        eg.z = expDamp(eg.z, _ptB.z, 8.5, dt)
+        const contourYaw = Math.atan2(_tanA.x, _tanA.z)
+        eg.yawRad = expDampAngle(eg.yawRad, contourYaw, 6.2, dt)
+      } else {
+        // Planted feet during S-neck coil -> lightning fish-spear strike -> swallow -> lookout, angled toward shallow water
+        eg.speedMps = expDamp(eg.speedMps, 0.0, 11.0, dt)
+        if (cyc < 6.8) {
+          eg.yawRad = expDampAngle(eg.yawRad, eg.waterFacingYawRad, 3.4, dt)
+        }
+      }
+
+      const walkH = world.getWalkableHeight(eg.x, eg.z)
+      const wadeY = THREE.MathUtils.clamp(walkH, eg.waterY - 0.18, eg.waterY + 0.24) + 0.003
+      eg.rig.group.position.set(eg.x, wadeY, eg.z)
+      eg.rig.group.rotation.y = eg.yawRad
+
+      if (!hasCamPos) {
+        const stepDt = eg.accumRigDt > 0 ? Math.min(0.1, dt + eg.accumRigDt) : dt
+        eg.accumRigDt = 0
+        eg.rig.update(stepDt, egElapsed)
+      } else {
+        const dxEg = camX - eg.x
+        const dzEg = camZ - eg.z
+        const distSqEg = dxEg * dxEg + dzEg * dzEg
+        if (distSqEg > SKELETAL_CULL_DIST_SQ_M) {
+          eg.accumRigDt = 0
+        } else if (distSqEg > SKELETAL_THROTTLE_DIST_SQ_M) {
+          eg.accumRigDt = Math.min(0.1, eg.accumRigDt + dt)
+          if ((kineticFrameCounter + i) % 3 === 0) {
+            eg.rig.update(eg.accumRigDt, egElapsed)
+            eg.accumRigDt = 0
+          }
+        } else {
+          const stepDt = eg.accumRigDt > 0 ? Math.min(0.1, dt + eg.accumRigDt) : dt
+          eg.accumRigDt = 0
+          eg.rig.update(stepDt, egElapsed)
+        }
+      }
     }
 
-    // 5. Cohesive Egret Flocks: V-echelon offsets + curvature-driven banking roll + 2-joint cambered wingbeats
+    // 5. Thermal-Gliding & Flap-Climbing Soaring Bird Flocks (`stepThermalBirdFlockZeroGC` + live `speedMps`)
+    damFlockStepParams.dt = dt
+    damFlockStepParams.elapsed = elapsedSec
+    damFlockStepParams.climbAltitudeAmpM = 2.05 + 0.65 * windStrength
+    stepThermalBirdFlockZeroGC(damFlockThermalStates, damFlockStepParams)
+
+    bridgeFlockStepParams.dt = dt
+    bridgeFlockStepParams.elapsed = elapsedSec
+    bridgeFlockStepParams.climbAltitudeAmpM = 1.9 + 0.6 * windStrength
+    stepThermalBirdFlockZeroGC(bridgeFlockThermalStates, bridgeFlockStepParams)
+
     for (let i = 0; i < birdStates.length; i++) {
       const bd = birdStates[i]
-      bd.u = (bd.u + (bd.speedMps * dt) / bd.lengthM) % 1.0
-      const curv = sampleClosedCurveTangentAndCurvatureZeroGC(bd.curve, bd.u, _ptB, _tanA)
+      const ts = bd.thermalState
 
-      const rightX = -_tanA.z
-      const rightZ = _tanA.x
-      const targetYaw = Math.atan2(_tanA.x, _tanA.z)
-      const targetRoll = THREE.MathUtils.clamp(-curv * bd.speedMps * 14.0, -0.44, 0.44)
-
-      bd.yawRad = expDampAngle(bd.yawRad, targetYaw, 5.8, dt)
-      bd.rollRad = expDamp(bd.rollRad, targetRoll, 5.2, dt)
-
-      const glideLift = Math.sin(elapsedSec * 1.3 + bd.flapPhase) * 0.45
-      bd.root.position.set(
-        _ptB.x + rightX * bd.offsetRightM,
-        _ptB.y + bd.offsetUpM + glideLift,
-        _ptB.z + rightZ * bd.offsetRightM,
+      // Curvature-coupled bank roll strictly clamped to `[-0.38, 0.38]` rad
+      const curv = sampleClosedCurveTangentAndCurvatureZeroGC(
+        bd.flockIdx === 0 ? flockCurveDam : flockCurveBridge,
+        ts.u,
+        _ptB,
+        _tanA,
       )
+      // Combine direct `-curv * speed` banking with mountain-gorge updraft turn response inside `[-0.38, 0.38]`
+      const targetBankRoll = THREE.MathUtils.clamp(-curv * ts.speedMps * 1.45, -0.38, 0.38)
+      bd.rollRad = expDamp(bd.rollRad, targetBankRoll, 5.6, dt)
+      bd.yawRad = ts.yawRad
+      bd.speedMps = ts.speedMps
+      // Live `speedMps` update on `KineticAcousticBirdView` for real-time 3D HRTF Doppler & foley!
+      bd.acousticView.speedMps = ts.speedMps
+
+      const birdGust = sampleTravelingWindGust(ts.x, ts.z, elapsedSec, windDirX, windDirZ, windStrength)
+      bd.root.position.set(ts.x, ts.y + birdGust * 0.18, ts.z)
       bd.root.rotation.y = bd.yawRad
       bd.bankNode.rotation.z = bd.rollRad
-      bd.bankNode.rotation.x = THREE.MathUtils.clamp(-_tanA.y * 0.85, -0.25, 0.25)
+      bd.bankNode.rotation.x = THREE.MathUtils.clamp(ts.pitchRad - _tanA.y * 0.45, -0.25, 0.25)
 
-      const glideGate = 0.55 + 0.45 * Math.sin(elapsedSec * 0.75 + bd.flapPhase * 0.4)
-      bd.egretRig.applyWingbeatPhase(elapsedSec * 7.2 + bd.flapPhase, glideGate)
+      // Drive 3-joint cambered wings: `glideBlend = 0` during active flap-climb, `1` during outstretched thermal glide
+      const glideBlend = THREE.MathUtils.clamp(1.0 - ts.flapEnvelope, 0.0, 1.0)
+      if (!hasCamPos) {
+        const stepDt = bd.accumRigDt > 0 ? Math.min(0.1, dt + bd.accumRigDt) : dt
+        bd.accumRigDt = 0
+        bd.egretRig.update(stepDt, elapsedSec, glideBlend)
+      } else {
+        const dxBd = camX - ts.x
+        const dzBd = camZ - ts.z
+        const distSqBd = dxBd * dxBd + dzBd * dzBd
+        if (distSqBd > SKELETAL_CULL_DIST_SQ_M) {
+          bd.accumRigDt = 0
+        } else if (distSqBd > SKELETAL_THROTTLE_DIST_SQ_M) {
+          bd.accumRigDt = Math.min(0.1, bd.accumRigDt + dt)
+          if ((kineticFrameCounter + i) % 3 === 0) {
+            bd.egretRig.update(bd.accumRigDt, elapsedSec, glideBlend)
+            bd.accumRigDt = 0
+          }
+        } else {
+          const stepDt = bd.accumRigDt > 0 ? Math.min(0.1, dt + bd.accumRigDt) : dt
+          bd.accumRigDt = 0
+          bd.egretRig.update(stepDt, elapsedSec, glideBlend)
+        }
+      }
     }
 
-    // 6. Highland Mammals (`Trâu Bản`, `Nghé Con`, Perched Egret, `Chó Bắc Hà`), Poultry, Ducks, Fish & Butterflies
-    for (let i = 0; i < mammalPacks.length; i++) mammalPacks[i].pack.update(dt, elapsedSec)
-    for (let i = 0; i < chickenFlocks.length; i++) chickenFlocks[i].flock.update(dt, elapsedSec)
-    for (let i = 0; i < duckFlocks.length; i++) duckFlocks[i].flock.update(dt, elapsedSec)
-    for (let i = 0; i < sinuousFishSchools.length; i++) sinuousFishSchools[i].school.update(dt, elapsedSec)
-    for (let i = 0; i < butterflySwarms.length; i++) butterflySwarms[i].swarm.update(dt, elapsedSec)
+    // 6. Highland Mammals (`Trâu Bản`, `Nghé Con`, Perched Egret, `Chó Bắc Hà`), `[E]` Pet/Greet Reactions, `Voọc Mũi Hếch`, Poultry, Ducks, Fish & Butterflies
+    for (let pIdx = 0; pIdx < mammalPacks.length; pIdx++) {
+      const mp = mammalPacks[pIdx]
+      let packYieldOrReact = false
+      for (let f = 0; f < faunaRecords.length; f++) {
+        const rec = faunaRecords[f]
+        if (rec.packIndex !== pIdx) continue
+        if (rec.interactRemSec > 0) {
+          packYieldOrReact = true
+          break
+        }
+        if (
+          hasPlayer &&
+          Math.abs(_playerPos.y - rec.group.position.y) <= 2.2 &&
+          Math.hypot(_playerPos.x - rec.group.position.x, _playerPos.z - rec.group.position.z) <= 2.25
+        ) {
+          packYieldOrReact = true
+          break
+        }
+      }
+      if (!hasCamPos) {
+        const stepDt = mp.accumRigDt > 0 ? Math.min(0.1, dt + mp.accumRigDt) : dt
+        mp.accumRigDt = 0
+        mp.pack.update(packYieldOrReact ? 0 : stepDt, elapsedSec)
+      } else {
+        let minPackDistSq = Infinity
+        const buffalos = mp.pack.buffaloes
+        for (let b = 0; b < buffalos.length; b++) {
+          const pos = buffalos[b].group.position
+          const dxM = camX - pos.x
+          const dzM = camZ - pos.z
+          const dSq = dxM * dxM + dzM * dzM
+          if (dSq < minPackDistSq) minPackDistSq = dSq
+        }
+        const dogs = mp.pack.dogs
+        for (let d = 0; d < dogs.length; d++) {
+          const pos = dogs[d].group.position
+          const dxM = camX - pos.x
+          const dzM = camZ - pos.z
+          const dSq = dxM * dxM + dzM * dzM
+          if (dSq < minPackDistSq) minPackDistSq = dSq
+        }
+
+        if (minPackDistSq > SKELETAL_CULL_DIST_SQ_M && !packYieldOrReact) {
+          mp.accumRigDt = 0
+        } else if (minPackDistSq > SKELETAL_THROTTLE_DIST_SQ_M && !packYieldOrReact) {
+          mp.accumRigDt = Math.min(0.1, mp.accumRigDt + dt)
+          if ((kineticFrameCounter + pIdx) % 3 === 0) {
+            mp.pack.update(mp.accumRigDt, elapsedSec)
+            mp.accumRigDt = 0
+          }
+        } else {
+          const stepDt = mp.accumRigDt > 0 ? Math.min(0.1, dt + mp.accumRigDt) : dt
+          mp.accumRigDt = 0
+          // Pause route advancement (`dt = 0`) when yielding/reacting so animals never trample through the player!
+          mp.pack.update(packYieldOrReact ? 0 : stepDt, elapsedSec)
+        }
+      }
+    }
+
+    const obsBase = scooterStates.length
+    for (let f = 0; f < faunaRecords.length; f++) {
+      const rec = faunaRecords[f]
+      if (rec.interactRemSec > 0) {
+        rec.interactRemSec = Math.max(0, rec.interactRemSec - dt)
+        rec.interactAgeSec += dt
+        const env = Math.min(1, rec.interactRemSec / 0.45)
+
+        if (hasPlayer) {
+          const dxP = _playerPos.x - rec.group.position.x
+          const dzP = _playerPos.z - rec.group.position.z
+          if (Math.hypot(dxP, dzP) > 0.25) {
+            const targetYaw = Math.atan2(dxP, dzP)
+            rec.group.rotation.y = expDampAngle(
+              rec.group.rotation.y,
+              targetYaw,
+              rec.kind === 'dog' ? 9.5 : 4.2,
+              dt,
+            )
+          }
+        }
+
+        if (rec.kind === 'dog' && rec.dogRig) {
+          rec.dogRig.update(dt, elapsedSec * 1.65, 0, 'play_bow')
+          // Joyful playful hop + rapid plumed spitz tail wag + perked ears!
+          const hop = Math.abs(Math.sin(rec.interactAgeSec * 7.6)) * 0.16 * env
+          rec.dogRig.bodyGroup.position.y += hop
+          rec.dogRig.tailPivot.rotation.z = Math.sin(rec.interactAgeSec * 20.0) * 0.56 * env
+          rec.dogRig.headPivot.rotation.z = Math.sin(rec.interactAgeSec * 6.2) * 0.14 * env
+        } else if (rec.kind === 'buffalo' && rec.buffaloRig) {
+          rec.buffaloRig.update(dt, elapsedSec, 0, false)
+          // Warm gentle bovine head-nod, ear flicks & happy tail swish!
+          const nod = Math.sin(rec.interactAgeSec * 4.8) * 0.22 * env
+          rec.buffaloRig.neckPivot.rotation.x = -0.06 + nod
+          rec.buffaloRig.headPivot.rotation.x = Math.sin(rec.interactAgeSec * 4.8 - 0.45) * 0.18 * env
+          rec.buffaloRig.earL.rotation.z = 0.28 + Math.sin(rec.interactAgeSec * 11.0) * 0.18 * env
+          rec.buffaloRig.earR.rotation.z = -0.28 - Math.sin(rec.interactAgeSec * 11.0 + 0.6) * 0.18 * env
+          rec.buffaloRig.tailBase.rotation.z = Math.sin(rec.interactAgeSec * 10.5) * 0.34 * env
+        }
+      } else if (
+        hasPlayer &&
+        Math.abs(_playerPos.y - rec.group.position.y) <= 2.2 &&
+        Math.hypot(_playerPos.x - rec.group.position.x, _playerPos.z - rec.group.position.z) <= 2.25
+      ) {
+        // Idle calmly when standing right beside the player without trampling forward
+        if (rec.kind === 'dog' && rec.dogRig) {
+          rec.dogRig.update(dt, elapsedSec, 0, 'happy_sniff_wag')
+        } else if (rec.kind === 'buffalo' && rec.buffaloRig) {
+          rec.buffaloRig.update(dt, elapsedSec, 0, false)
+        }
+      }
+
+      const obs = dynamicObstacles[obsBase + f]
+      obs.x = rec.group.position.x
+      obs.y = rec.group.position.y - 0.005
+      obs.z = rec.group.position.z
+    }
+
+    for (let i = 0; i < monkeyTroops.length; i++) {
+      const mt = monkeyTroops[i]
+      if (hasCamPos) {
+        const dxMk = camX - mt.worldX
+        const dzMk = camZ - mt.worldZ
+        const distSqMk = dxMk * dxMk + dzMk * dzMk
+        if (distSqMk > SKELETAL_CULL_DIST_SQ_M) {
+          mt.accumRigDt = 0
+          continue
+        }
+        if (distSqMk > SKELETAL_THROTTLE_DIST_SQ_M) {
+          mt.accumRigDt = Math.min(0.1, mt.accumRigDt + dt)
+          if ((kineticFrameCounter + i) % 3 !== 0) {
+            continue
+          }
+          const troopGust = sampleTravelingWindGust(
+            mt.worldX,
+            mt.worldZ,
+            elapsedSec,
+            windDirX,
+            windDirZ,
+            windStrength,
+          )
+          mt.troop.group.position.y = sampleWalkableY(mt.worldX, mt.worldZ)
+          mt.troop.update(mt.accumRigDt, elapsedSec, troopGust)
+          mt.accumRigDt = 0
+          continue
+        }
+      }
+      const stepDt = mt.accumRigDt > 0 ? Math.min(0.1, dt + mt.accumRigDt) : dt
+      mt.accumRigDt = 0
+      const troopGust = sampleTravelingWindGust(
+        mt.worldX,
+        mt.worldZ,
+        elapsedSec,
+        windDirX,
+        windDirZ,
+        windStrength,
+      )
+      mt.troop.group.position.y = sampleWalkableY(mt.worldX, mt.worldZ)
+      mt.troop.update(stepDt, elapsedSec, troopGust)
+    }
+
+    for (let i = 0; i < chickenFlocks.length; i++) {
+      const cf = chickenFlocks[i]
+      if (hasCamPos) {
+        const dxCk = camX - cf.centerX
+        const dzCk = camZ - cf.centerZ
+        if (dxCk * dxCk + dzCk * dzCk > SMALL_FAUNA_CULL_DIST_SQ_M) {
+          cf.flock.group.visible = false
+          continue
+        }
+      }
+      cf.flock.group.visible = true
+      cf.flock.update(dt, elapsedSec)
+    }
+
+    for (let i = 0; i < duckFlocks.length; i++) {
+      const df = duckFlocks[i]
+      let runDuckStep = true
+      let duckDt = df.accumRigDt > 0 ? Math.min(0.1, dt + df.accumRigDt) : dt
+      if (hasCamPos) {
+        const dxDk = camX - df.centerX
+        const dzDk = camZ - df.centerZ
+        const distSqDk = dxDk * dxDk + dzDk * dzDk
+        if (distSqDk > SKELETAL_CULL_DIST_SQ_M) {
+          df.accumRigDt = 0
+          runDuckStep = false
+        } else if (distSqDk > SKELETAL_THROTTLE_DIST_SQ_M) {
+          df.accumRigDt = Math.min(0.1, df.accumRigDt + dt)
+          if ((kineticFrameCounter + i) % 3 !== 0) {
+            runDuckStep = false
+          } else {
+            duckDt = df.accumRigDt
+            df.accumRigDt = 0
+          }
+        } else {
+          df.accumRigDt = 0
+        }
+      } else {
+        df.accumRigDt = 0
+      }
+
+      if (!runDuckStep) continue
+      df.flock.update(duckDt, elapsedSec)
+      // Keep every paddling & dabbling duck buoyant at live reservoir/tailrace surface + gentle wind ripple heave
+      const ducks = df.flock.ducks
+      for (let d = 0; d < ducks.length; d++) {
+        const dk = ducks[d]
+        const dx = dk.group.position.x
+        const dz = dk.group.position.z
+        const liveSurfY = world.getWaterSurfaceY(dx, dz) ?? df.waterY
+        const windRippleY = Math.sin(elapsedSec * 2.15 + d * 1.4) * 0.01 * windStrength
+        dk.group.position.y = liveSurfY + windRippleY
+      }
+    }
+
+    for (let i = 0; i < sinuousFishSchools.length; i++) {
+      const sf = sinuousFishSchools[i]
+      if (hasCamPos) {
+        const dxSf = camX - sf.centerX
+        const dzSf = camZ - sf.centerZ
+        if (dxSf * dxSf + dzSf * dzSf > SMALL_FAUNA_CULL_DIST_SQ_M) {
+          sf.school.group.visible = false
+          continue
+        }
+      }
+      sf.school.group.visible = true
+      sf.school.update(dt, elapsedSec)
+    }
+
+    for (let i = 0; i < butterflySwarms.length; i++) {
+      const bs = butterflySwarms[i]
+      if (hasCamPos) {
+        const dxBs = camX - bs.centerX
+        const dzBs = camZ - bs.centerZ
+        if (dxBs * dxBs + dzBs * dzBs > SMALL_FAUNA_CULL_DIST_SQ_M) {
+          bs.swarm.group.visible = false
+          continue
+        }
+      }
+      bs.swarm.group.visible = true
+      bs.swarm.update(dt, elapsedSec)
+    }
+    kineticFrameCounter = (kineticFrameCounter + 1) | 0
+  }
+
+  const triggerFaunaInteraction = (id: string): boolean => {
+    let target = faunaMap.get(id)
+    if (!target) {
+      for (let i = 0; i < faunaRecords.length; i++) {
+        const rec = faunaRecords[i]
+        if (id.includes(rec.id) || rec.id.includes(id)) {
+          target = rec
+          break
+        }
+      }
+    }
+    if (!target) return false
+    target.interactRemSec = 3.2
+    target.interactAgeSec = 0
+    return true
+  }
+
+  const triggerFaunaInteractionNear = (x: number, z: number, radiusM = 5.0): string | null => {
+    let best: FaunaReactionRecord | null = null
+    let bestD2 = radiusM * radiusM
+    for (let i = 0; i < faunaRecords.length; i++) {
+      const rec = faunaRecords[i]
+      const dx = rec.group.position.x - x
+      const dz = rec.group.position.z - z
+      const d2 = dx * dx + dz * dz
+      if (d2 <= bestD2) {
+        bestD2 = d2
+        best = rec
+      }
+    }
+    if (!best) return null
+    best.interactRemSec = 3.2
+    best.interactAgeSec = 0
+    return best.id
   }
 
   // Run one initial zero-step pose sync
@@ -1327,6 +2595,12 @@ export function createNaHangKineticCorridors(
       countsByFocalZone[mp.focalZone] += mp.count
       mammalTotal += mp.count
     }
+    for (const mt of monkeyTroops) {
+      const mCount = mt.troop.monkeys.length
+      countsByFocalZone[mt.focalZone] += mCount
+      mammalTotal += mCount
+    }
+
     let poultryTotal = 0
     for (const cf of chickenFlocks) {
       countsByFocalZone[cf.focalZone] += cf.flock.birds.length
@@ -1391,6 +2665,15 @@ export function createNaHangKineticCorridors(
         }
       }
     })
+    for (let i = 0; i < mammalPacks.length; i++) mammalPacks[i].pack.dispose()
+    for (let i = 0; i < monkeyTroops.length; i++) monkeyTroops[i].troop.dispose()
+    for (let i = 0; i < chickenFlocks.length; i++) chickenFlocks[i].flock.dispose()
+    for (let i = 0; i < duckFlocks.length; i++) duckFlocks[i].flock.dispose()
+    for (let i = 0; i < sinuousFishSchools.length; i++) sinuousFishSchools[i].school.dispose()
+    for (let i = 0; i < butterflySwarms.length; i++) butterflySwarms[i].swarm.dispose()
+    for (let i = 0; i < egretStates.length; i++) egretStates[i].rig.dispose()
+    for (let i = 0; i < birdStates.length; i++) birdStates[i].egretRig.dispose()
+
     for (const g of geos) g.dispose()
     for (const m of mats) m.dispose()
     root.clear()
@@ -1424,19 +2707,27 @@ export function createNaHangKineticCorridors(
       speedMps: b.speedMps,
       getYawRad: () => b.yawRad,
     })),
-    scooters: scooterStates.map((sc, idx) => ({
-      id: `scooter_${idx}`,
+    scooters: scooterStates.map((sc) => ({
+      id: sc.id,
       root: sc.root,
-      speedMps: sc.speedMps,
+      get speedMps(): number {
+        return sc.liveSpeedMps
+      },
+      baseSpeedMps: sc.speedMps,
+      get speedFactor(): number {
+        return sc.speedFactor
+      },
+      get hornActive(): boolean {
+        return sc.hornActive
+      },
       getYawRad: () => sc.yawRad,
+      consumeHornTrigger: () => {
+        if (!sc.hornPendingTrigger) return false
+        sc.hornPendingTrigger = false
+        return true
+      },
     })),
-    soaringBirds: birdStates.map((bd, idx) => ({
-      id: `soaring_bird_${idx}`,
-      focalZone: bd.focalZone,
-      root: bd.root,
-      speedMps: bd.speedMps,
-      getYawRad: () => bd.yawRad,
-    })),
+    soaringBirds: birdStates.map((bd) => bd.acousticView),
     wadingEgrets: egretStates.map((eg, idx) => ({
       id: `wading_egret_${idx}`,
       focalZone: eg.focalZone,
@@ -1459,6 +2750,11 @@ export function createNaHangKineticCorridors(
       focalZone: sf.focalZone,
       root: sf.school.group,
     })),
+    monkeyTroops: monkeyTroops.map((mt, idx) => ({
+      id: `monkey_troop_${idx}`,
+      focalZone: mt.focalZone,
+      root: mt.troop.group,
+    })),
   }
 
   return {
@@ -1466,6 +2762,9 @@ export function createNaHangKineticCorridors(
     nocturnalMaterials,
     acousticEntities,
     update,
+    getDynamicObstacles: () => dynamicObstacles,
+    triggerFaunaInteraction,
+    triggerFaunaInteractionNear,
     setDebugRoutesVisible: (visible: boolean) => {
       debugRouteGroup.visible = visible
     },
