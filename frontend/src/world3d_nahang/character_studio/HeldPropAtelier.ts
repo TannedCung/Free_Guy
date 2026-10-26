@@ -34,7 +34,7 @@ import {
 } from './VernacularAtelier'
 
 // ============================================================================
-// Internal Geometry & Socket Helpers
+// Internal Smooth-Normal, Beveled Extrusion & C2 Turned-Lathe Prop Helpers
 // ============================================================================
 
 function clearNamedChildren(parent: THREE.Group, prefix: string): void {
@@ -51,6 +51,339 @@ function clearPropSocket(socket: THREE.Group): void {
   }
 }
 
+function quinticSmooth01(x: number): number {
+  const t = x < 0 ? 0 : x > 1 ? 1 : x
+  return t * t * t * (t * (t * 6.0 - 15.0) + 10.0)
+}
+
+let _pHead = new Int32Array(1024)
+let _pCap = 512
+let _pNext = new Int32Array(_pCap)
+let _pCX = new Float32Array(_pCap)
+let _pCY = new Float32Array(_pCap)
+let _pCZ = new Float32Array(_pCap)
+let _pSumNX = new Float32Array(_pCap)
+let _pSumNY = new Float32Array(_pCap)
+let _pSumNZ = new Float32Array(_pCap)
+let _pVertCid = new Int32Array(_pCap)
+
+/**
+ * Welds duplicate UV-seam (`phi = 0 / 2π`), pole-cap, and non-indexed `ExtrudeGeometry` bevel
+ * normals within `1e-4m` via a zero-string flat `Int32Array` `2x2x2` spatial hash.
+ */
+function computeSeamlessSmoothNormals<T extends THREE.BufferGeometry>(geo: T, eps = 2e-5): T {
+  geo.computeVertexNormals()
+  const pos = geo.attributes.position as THREE.BufferAttribute | undefined
+  const norm = geo.attributes.normal as THREE.BufferAttribute | undefined
+  if (!pos || !norm || pos.count === 0) return geo
+
+  const n = pos.count
+  if (n > _pCap) {
+    while (_pCap < n) _pCap <<= 1
+    _pNext = new Int32Array(_pCap)
+    _pCX = new Float32Array(_pCap)
+    _pCY = new Float32Array(_pCap)
+    _pCZ = new Float32Array(_pCap)
+    _pSumNX = new Float32Array(_pCap)
+    _pSumNY = new Float32Array(_pCap)
+    _pSumNZ = new Float32Array(_pCap)
+    _pVertCid = new Int32Array(_pCap)
+  }
+
+  let tableSize = 64
+  while (tableSize < n * 2) tableSize <<= 1
+  if (tableSize > _pHead.length) {
+    _pHead = new Int32Array(tableSize)
+  }
+  _pHead.fill(-1, 0, tableSize)
+  const mask = tableSize - 1
+
+  const cellSize = eps * 2.2
+  const invCell = 1.0 / cellSize
+  const epsSq = eps * eps
+  let clusterCount = 0
+
+  for (let i = 0; i < n; i++) {
+    const rawX = pos.getX(i)
+    const rawY = pos.getY(i)
+    const rawZ = pos.getZ(i)
+    const x = Math.abs(rawX) < 1e-7 ? 0 : rawX
+    const y = Math.abs(rawY) < 1e-7 ? 0 : rawY
+    const z = Math.abs(rawZ) < 1e-7 ? 0 : rawZ
+    if (x !== rawX || y !== rawY || z !== rawZ) {
+      pos.setXYZ(i, x, y, z)
+    }
+
+    const sx = x * invCell
+    const sy = y * invCell
+    const sz = z * invCell
+    const cx = Math.floor(sx)
+    const cy = Math.floor(sy)
+    const cz = Math.floor(sz)
+    const stepX = sx - cx < 0.5 ? -1 : 1
+    const stepY = sy - cy < 0.5 ? -1 : 1
+    const stepZ = sz - cz < 0.5 ? -1 : 1
+
+    let matched = -1
+    let matchedDistSq = Infinity
+    outer: for (let ox = 0; ox <= 1; ox++) {
+      const gx = cx + ox * stepX
+      const hx = Math.imul(gx, 73856093)
+      for (let oy = 0; oy <= 1; oy++) {
+        const gy = cy + oy * stepY
+        const hxy = hx ^ Math.imul(gy, 19349663)
+        for (let oz = 0; oz <= 1; oz++) {
+          const gz = cz + oz * stepZ
+          const slot = (hxy ^ Math.imul(gz, 83492791)) & mask
+          for (let cid = _pHead[slot]; cid !== -1; cid = _pNext[cid]) {
+            const ddx = x - _pCX[cid]
+            const ddy = y - _pCY[cid]
+            const ddz = z - _pCZ[cid]
+            const dSq = ddx * ddx + ddy * ddy + ddz * ddz
+            if (dSq <= epsSq) {
+              matched = cid
+              matchedDistSq = dSq
+              break outer
+            }
+          }
+        }
+      }
+    }
+
+    if (matched < 0) {
+      matched = clusterCount++
+      _pCX[matched] = x
+      _pCY[matched] = y
+      _pCZ[matched] = z
+      _pSumNX[matched] = 0
+      _pSumNY[matched] = 0
+      _pSumNZ[matched] = 0
+      const slot =
+        (Math.imul(cx, 73856093) ^ Math.imul(cy, 19349663) ^ Math.imul(cz, 83492791)) & mask
+      _pNext[matched] = _pHead[slot]
+      _pHead[slot] = matched
+    } else if (matchedDistSq <= 1e-10) {
+      pos.setXYZ(i, _pCX[matched], _pCY[matched], _pCZ[matched])
+    }
+
+    _pVertCid[i] = matched
+    _pSumNX[matched] += norm.getX(i)
+    _pSumNY[matched] += norm.getY(i)
+    _pSumNZ[matched] += norm.getZ(i)
+  }
+
+  for (let c = 0; c < clusterCount; c++) {
+    const len = Math.hypot(_pSumNX[c], _pSumNY[c], _pSumNZ[c])
+    if (len > 1e-8) {
+      const inv = 1.0 / len
+      _pSumNX[c] *= inv
+      _pSumNY[c] *= inv
+      _pSumNZ[c] *= inv
+    } else {
+      _pSumNX[c] = 0
+      _pSumNY[c] = 1
+      _pSumNZ[c] = 0
+    }
+  }
+
+  for (let i = 0; i < n; i++) {
+    const cid = _pVertCid[i]
+    norm.setXYZ(i, _pSumNX[cid], _pSumNY[cid], _pSumNZ[cid])
+  }
+
+  norm.needsUpdate = true
+  return geo
+}
+
+function makeRoundedRectShape(halfW: number, halfH: number, radius: number): THREE.Shape {
+  const r = Math.max(1e-5, Math.min(radius, halfW * 0.92, halfH * 0.92))
+  const s = new THREE.Shape()
+  s.moveTo(-halfW + r, -halfH)
+  s.lineTo(halfW - r, -halfH)
+  s.absarc(halfW - r, -halfH + r, r, -Math.PI * 0.5, 0, false)
+  s.lineTo(halfW, halfH - r)
+  s.absarc(halfW - r, halfH - r, r, 0, Math.PI * 0.5, false)
+  s.lineTo(-halfW + r, halfH)
+  s.absarc(-halfW + r, halfH - r, r, Math.PI * 0.5, Math.PI, false)
+  s.lineTo(-halfW, -halfH + r)
+  s.absarc(-halfW + r, -halfH + r, r, Math.PI, Math.PI * 1.5, false)
+  return s
+}
+
+/**
+ * Replaces sharp-edged `THREE.BoxGeometry` with a centered, rounded-corner, 3D-beveled
+ * `THREE.ExtrudeGeometry` of exact outer dimensions `(wx, wy, wz)` and welded smooth normals.
+ */
+function createRoundedBevelBlockGeo(
+  tracker: StudioResourceTracker,
+  wx: number,
+  wy: number,
+  wz: number,
+  cornerFrac = 0.22,
+  bevelFrac = 0.24,
+  curveSegs = 5,
+  bevelSegs = 2,
+): THREE.BufferGeometry {
+  // Extrude along the thinnest axis so broad faces receive generous rounded silhouette corners
+  let dimA: number
+  let dimB: number
+  let extDim: number
+  let axisMode: 'x' | 'y' | 'z'
+
+  if (wy <= wx && wy <= wz) {
+    dimA = wx
+    dimB = wz
+    extDim = wy
+    axisMode = 'y'
+  } else if (wz <= wx && wz <= wy) {
+    dimA = wx
+    dimB = wy
+    extDim = wz
+    axisMode = 'z'
+  } else {
+    dimA = wz
+    dimB = wy
+    extDim = wx
+    axisMode = 'x'
+  }
+
+  const minPlanarHalf = Math.min(dimA, dimB) * 0.5
+  const bevel = Math.max(1e-5, Math.min(extDim * bevelFrac, minPlanarHalf * 0.42))
+  const coreDepth = Math.max(1e-5, extDim - 2.0 * bevel)
+  const innerHalfA = Math.max(1e-4, dimA * 0.5 - bevel)
+  const innerHalfB = Math.max(1e-4, dimB * 0.5 - bevel)
+  const cornerR = Math.min(minPlanarHalf * cornerFrac * 2.0, innerHalfA * 0.88, innerHalfB * 0.88)
+
+  const shape = makeRoundedRectShape(innerHalfA, innerHalfB, cornerR)
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: coreDepth,
+    bevelEnabled: true,
+    bevelThickness: bevel,
+    bevelSize: bevel,
+    bevelSegments: bevelSegs,
+    curveSegments: curveSegs,
+    steps: 1,
+  })
+
+  geo.translate(0, 0, -coreDepth * 0.5)
+  if (axisMode === 'y') {
+    geo.rotateX(-Math.PI * 0.5)
+  } else if (axisMode === 'x') {
+    geo.rotateY(Math.PI * 0.5)
+  }
+
+  // Normalize planar UVs across `[0..1]` for woven cloth/linen textures
+  const pos = geo.attributes.position as THREE.BufferAttribute
+  const uv = geo.attributes.uv as THREE.BufferAttribute | undefined
+  if (uv) {
+    const invWx = 1.0 / Math.max(1e-4, wx)
+    const invWy = 1.0 / Math.max(1e-4, wy)
+    const invWz = 1.0 / Math.max(1e-4, wz)
+    for (let i = 0; i < pos.count; i++) {
+      const u = axisMode === 'x' ? pos.getZ(i) * invWz + 0.5 : pos.getX(i) * invWx + 0.5
+      const v = axisMode === 'y' ? pos.getZ(i) * invWz + 0.5 : pos.getY(i) * invWy + 0.5
+      uv.setXY(i, u, v)
+    }
+    uv.needsUpdate = true
+  }
+
+  computeSeamlessSmoothNormals(geo)
+  return trackStudioGeo(tracker, geo)
+}
+
+/**
+ * Resamples `[radius, y]` anchors (ascending `y`) into a C2-smooth `THREE.LatheGeometry`
+ * with `26–32` radial segments and welded seam normals.
+ */
+function createSmoothTurnedLatheGeo(
+  tracker: StudioResourceTracker,
+  anchors: readonly [number, number][],
+  radialSegs = 28,
+  axialSamples = 20,
+  botCapH = 0,
+  topCapH = 0,
+): THREE.BufferGeometry {
+  const n = anchors.length
+  const slopes = new Float64Array(n)
+  const secants = new Float64Array(Math.max(1, n - 1))
+  for (let i = 0; i < n - 1; i++) {
+    const dy = Math.max(1e-6, anchors[i + 1][1] - anchors[i][1])
+    secants[i] = (anchors[i + 1][0] - anchors[i][0]) / dy
+  }
+  slopes[0] = secants[0]
+  slopes[n - 1] = secants[n - 2]
+  for (let i = 1; i < n - 1; i++) {
+    slopes[i] = secants[i - 1] * secants[i] <= 0 ? 0 : (secants[i - 1] + secants[i]) * 0.5
+  }
+
+  const pts: THREE.Vector2[] = []
+  const r0 = anchors[0][0]
+  const y0 = anchors[0][1]
+  const rLast = anchors[n - 1][0]
+  const yLast = anchors[n - 1][1]
+
+  if (botCapH > 1e-6 && r0 > 1e-5) {
+    for (let c = 0; c < 3; c++) {
+      const ang = (c / 3) * Math.PI * 0.5
+      pts.push(new THREE.Vector2(r0 * Math.sin(ang), y0 - botCapH * Math.cos(ang)))
+    }
+  }
+
+  let segIdx = 0
+  for (let s = 0; s <= axialSamples; s++) {
+    const y = y0 + (yLast - y0) * (s / axialSamples)
+    while (segIdx < n - 2 && y > anchors[segIdx + 1][1]) segIdx++
+    const ya = anchors[segIdx][1]
+    const yb = anchors[segIdx + 1][1]
+    const h = Math.max(1e-6, yb - ya)
+    const t = Math.max(0, Math.min(1, (y - ya) / h))
+    const t2 = t * t
+    const t3 = t2 * t
+    const rH =
+      (2 * t3 - 3 * t2 + 1) * anchors[segIdx][0] +
+      (t3 - 2 * t2 + t) * h * slopes[segIdx] +
+      (-2 * t3 + 3 * t2) * anchors[segIdx + 1][0] +
+      (t3 - t2) * h * slopes[segIdx + 1]
+    const rQ = anchors[segIdx][0] + (anchors[segIdx + 1][0] - anchors[segIdx][0]) * quinticSmooth01(t)
+    pts.push(new THREE.Vector2(Math.max(1e-5, rH * 0.68 + rQ * 0.32), y))
+  }
+
+  if (topCapH > 1e-6 && rLast > 1e-5) {
+    for (let c = 1; c <= 3; c++) {
+      const ang = (c / 3) * Math.PI * 0.5
+      pts.push(new THREE.Vector2(rLast * Math.cos(ang), yLast + topCapH * Math.sin(ang)))
+    }
+  }
+
+  const geo = new THREE.LatheGeometry(pts, radialSegs)
+  computeSeamlessSmoothNormals(geo)
+  return trackStudioGeo(tracker, geo)
+}
+
+function createSmoothShaftGeo(
+  tracker: StudioResourceTracker,
+  rTop: number,
+  rBot: number,
+  len: number,
+  radialSegs = 22,
+): THREE.BufferGeometry {
+  const half = len * 0.5
+  const cap = Math.min(len * 0.22, Math.min(rTop, rBot) * 0.45)
+  const axialSegs = Math.max(2, Math.min(10, Math.round(len / Math.max(1e-4, Math.max(rTop, rBot)))))
+  return createSmoothTurnedLatheGeo(
+    tracker,
+    [
+      [rBot, -half + cap],
+      [(rBot + rTop) * 0.5, 0],
+      [rTop, half - cap],
+    ],
+    radialSegs,
+    axialSegs,
+    cap,
+    cap,
+  )
+}
+
 function createSoftTeaPuffGeo(
   tracker: StudioResourceTracker,
   radius: number,
@@ -58,8 +391,9 @@ function createSoftTeaPuffGeo(
   sy: number,
   sz: number,
 ): THREE.BufferGeometry {
-  const geo = new THREE.SphereGeometry(radius, 10, 8)
+  const geo = new THREE.SphereGeometry(radius, 20, 16)
   geo.scale(sx, sy, sz)
+  computeSeamlessSmoothNormals(geo)
   const pos = geo.attributes.position as THREE.BufferAttribute
   const norm = geo.attributes.normal as THREE.BufferAttribute
   for (let i = 0; i < pos.count; i++) {
@@ -105,15 +439,20 @@ function attachShanTeaGuiOnBackSocket(
   const silverBudMat = makeStudioGouacheMat(tracker, '#e2ebd0', 0.81)
   const jadeLeafMat = makeStudioGouacheMat(tracker, '#68914e', 0.84)
 
-  // Flared woven bamboo Gùi body (`LatheGeometry` centered behind upper/mid back)
-  const guiPts = [
-    new THREE.Vector2(0.001, -0.14 * H),
-    new THREE.Vector2(0.072 * H, -0.13 * H),
-    new THREE.Vector2(0.098 * H, 0.02 * H),
-    new THREE.Vector2(0.136 * H, 0.2 * H),
-  ]
+  // Flared woven bamboo Gùi body (`28`-seg C2 `LatheGeometry` centered behind upper/mid back)
   const basketMesh = new THREE.Mesh(
-    trackStudioGeo(tracker, new THREE.LatheGeometry(guiPts, 16)),
+    createSmoothTurnedLatheGeo(
+      tracker,
+      [
+        [0.072 * H, -0.13 * H],
+        [0.098 * H, 0.02 * H],
+        [0.136 * H, 0.2 * H],
+      ],
+      28,
+      20,
+      0.012 * H,
+      0,
+    ),
     guiMat,
   )
   basketMesh.position.set(0, 0, -0.078 * H)
@@ -123,7 +462,10 @@ function attachShanTeaGuiOnBackSocket(
 
   // Foot ring + top smoked-rattan rim + 4 vertical bamboo stay ribs
   const footRing = new THREE.Mesh(
-    trackStudioGeo(tracker, new THREE.TorusGeometry(0.072 * H, 0.009 * H, 6, 14)),
+    trackStudioGeo(
+      tracker,
+      computeSeamlessSmoothNormals(new THREE.TorusGeometry(0.072 * H, 0.009 * H, 12, 28)),
+    ),
     rattanMat,
   )
   footRing.rotation.x = Math.PI * 0.5 - 0.08
@@ -131,7 +473,10 @@ function attachShanTeaGuiOnBackSocket(
   guiGroup.add(footRing)
 
   const topRim = new THREE.Mesh(
-    trackStudioGeo(tracker, new THREE.TorusGeometry(0.136 * H, 0.012 * H, 7, 18)),
+    trackStudioGeo(
+      tracker,
+      computeSeamlessSmoothNormals(new THREE.TorusGeometry(0.136 * H, 0.012 * H, 14, 30)),
+    ),
     rattanMat,
   )
   topRim.rotation.x = Math.PI * 0.5 - 0.08
@@ -146,7 +491,10 @@ function attachShanTeaGuiOnBackSocket(
       new THREE.Vector3(Math.cos(a) * 0.135 * H, 0.195 * H, -0.094 * H + Math.sin(a) * 0.135 * H),
     ])
     const rib = new THREE.Mesh(
-      trackStudioGeo(tracker, new THREE.TubeGeometry(ribCurve, 8, 0.0055 * H, 5, false)),
+      trackStudioGeo(
+        tracker,
+        computeSeamlessSmoothNormals(new THREE.TubeGeometry(ribCurve, 16, 0.0055 * H, 12, false)),
+      ),
       rattanMat,
     )
     guiGroup.add(rib)
@@ -181,7 +529,10 @@ function attachShanTeaGuiOnBackSocket(
       new THREE.Vector3(sx * 0.86, -0.1 * H, 0.01 * H),
     ])
     const strap = new THREE.Mesh(
-      trackStudioGeo(tracker, new THREE.TubeGeometry(strapCurve, 16, 0.011 * H, 6, false)),
+      trackStudioGeo(
+        tracker,
+        computeSeamlessSmoothNormals(new THREE.TubeGeometry(strapCurve, 22, 0.011 * H, 14, false)),
+      ),
       rattanMat,
     )
     guiGroup.add(strap)
@@ -267,7 +618,7 @@ export function attachHeldPropFromAtelier(
     rig.propPivotL.add(clipGroup)
 
     const board = new THREE.Mesh(
-      trackStudioGeo(tracker, new THREE.BoxGeometry(0.115 * H, 0.01 * H, 0.155 * H)),
+      createRoundedBevelBlockGeo(tracker, 0.115 * H, 0.01 * H, 0.155 * H, 0.22, 0.3),
       woodMat,
     )
     board.position.set(0.048 * H, 0, -0.02 * H)
@@ -275,7 +626,7 @@ export function attachHeldPropFromAtelier(
     clipGroup.add(board)
 
     const paper = new THREE.Mesh(
-      trackStudioGeo(tracker, new THREE.BoxGeometry(0.098 * H, 0.005 * H, 0.132 * H)),
+      createRoundedBevelBlockGeo(tracker, 0.098 * H, 0.005 * H, 0.132 * H, 0.12, 0.22),
       creamPaperMat,
     )
     paper.position.set(0.048 * H, 0.007 * H, -0.016 * H)
@@ -283,17 +634,15 @@ export function attachHeldPropFromAtelier(
 
     // Ruled hydrological inspection lines on log sheet
     const inkMat = makeStudioGouacheMat(tracker, '#4a5c70', 0.86)
+    const ruleGeo = createRoundedBevelBlockGeo(tracker, 0.076 * H, 0.002 * H, 0.004 * H, 0.35, 0.25)
     for (let ln = 0; ln < 4; ln++) {
-      const rule = new THREE.Mesh(
-        trackStudioGeo(tracker, new THREE.BoxGeometry(0.076 * H, 0.002 * H, 0.004 * H)),
-        inkMat,
-      )
+      const rule = new THREE.Mesh(ruleGeo, inkMat)
       rule.position.set(0.048 * H, 0.01 * H, 0.02 * H - ln * 0.022 * H)
       clipGroup.add(rule)
     }
 
     const metalClip = new THREE.Mesh(
-      trackStudioGeo(tracker, new THREE.BoxGeometry(0.048 * H, 0.012 * H, 0.02 * H)),
+      createRoundedBevelBlockGeo(tracker, 0.048 * H, 0.012 * H, 0.02 * H, 0.28, 0.3),
       silverMat,
     )
     metalClip.position.set(0.048 * H, 0.011 * H, -0.084 * H)
@@ -301,27 +650,27 @@ export function attachHeldPropFromAtelier(
 
     // Mounted brass-bezel analog piezometer pressure gauge at top-right of clipboard
     const gaugeCase = new THREE.Mesh(
-      trackStudioGeo(tracker, new THREE.CylinderGeometry(0.026 * H, 0.026 * H, 0.014 * H, 14)),
+      createSmoothShaftGeo(tracker, 0.026 * H, 0.026 * H, 0.014 * H, 28),
       brassMat,
     )
     gaugeCase.position.set(0.088 * H, 0.014 * H, -0.072 * H)
     const dialFace = new THREE.Mesh(
-      trackStudioGeo(tracker, new THREE.CircleGeometry(0.021 * H, 14)),
+      trackStudioGeo(tracker, new THREE.CircleGeometry(0.021 * H, 28)),
       creamPaperMat,
     )
     dialFace.rotation.x = -Math.PI * 0.5
     dialFace.position.set(0.088 * H, 0.0215 * H, -0.072 * H)
     const needle = new THREE.Mesh(
-      trackStudioGeo(tracker, new THREE.BoxGeometry(0.003 * H, 0.002 * H, 0.017 * H)),
+      createRoundedBevelBlockGeo(tracker, 0.003 * H, 0.002 * H, 0.017 * H, 0.38, 0.3),
       crimsonSilkMat,
     )
     needle.rotation.y = 0.52
     needle.position.set(0.091 * H, 0.0225 * H, -0.075 * H)
     clipGroup.add(gaugeCase, dialFace, needle)
 
-    // Right hand holds inspection stylus pen passing directly through `(0, 0, 0)`
+    // Right hand holds turned inspection stylus pen passing directly through `(0, 0, 0)`
     const penShaft = new THREE.Mesh(
-      trackStudioGeo(tracker, new THREE.CylinderGeometry(0.0042 * H, 0.0042 * H, 0.095 * H, 8)),
+      createSmoothShaftGeo(tracker, 0.0042 * H, 0.0038 * H, 0.095 * H, 20),
       silverMat,
     )
     penShaft.rotation.z = 0.42
@@ -339,35 +688,47 @@ export function attachHeldPropFromAtelier(
     res.gripModeL = 'relaxed_open'
     res.gripModeR = 'cylindrical_grip'
 
-    // Top of arched rattan handle sits at `(0, 0, 0)` inside closed palm; compensate arm pitch & roll
-    // (`0.14 + 0.34 = +0.48`, `-0.15`) so basket body hangs plumb downward cleanly below the hand!
     const basketRoot = new THREE.Group()
     basketRoot.name = 'prop_wovenBrocadeBasket'
     basketRoot.rotation.set(0.48, 0, -0.15)
     rig.propPivotR.add(basketRoot)
 
     const handle = new THREE.Mesh(
-      trackStudioGeo(tracker, new THREE.TorusGeometry(0.076 * H, 0.0082 * H, 7, 16, Math.PI)),
+      trackStudioGeo(
+        tracker,
+        computeSeamlessSmoothNormals(
+          new THREE.TorusGeometry(0.076 * H, 0.0082 * H, 14, 30, Math.PI),
+        ),
+      ),
       rattanMat,
     )
     handle.scale.set(0.92, 1.28, 1.0)
     handle.position.set(0, -0.097 * H, 0)
     basketRoot.add(handle)
 
-    const bPts = [
-      new THREE.Vector2(0.001, -0.2 * H),
-      new THREE.Vector2(0.068 * H, -0.192 * H),
-      new THREE.Vector2(0.096 * H, -0.097 * H),
-    ]
     const basketBody = new THREE.Mesh(
-      trackStudioGeo(tracker, new THREE.LatheGeometry(bPts, 16)),
+      createSmoothTurnedLatheGeo(
+        tracker,
+        [
+          [0.068 * H, -0.192 * H],
+          [0.084 * H, -0.145 * H],
+          [0.096 * H, -0.097 * H],
+        ],
+        28,
+        18,
+        0.01 * H,
+        0,
+      ),
       bambooWovenMat,
     )
     basketBody.castShadow = true
     basketRoot.add(basketBody)
 
     const rim = new THREE.Mesh(
-      trackStudioGeo(tracker, new THREE.TorusGeometry(0.096 * H, 0.0085 * H, 6, 16)),
+      trackStudioGeo(
+        tracker,
+        computeSeamlessSmoothNormals(new THREE.TorusGeometry(0.096 * H, 0.0085 * H, 12, 28)),
+      ),
       rattanMat,
     )
     rim.rotation.x = Math.PI * 0.5
@@ -375,6 +736,7 @@ export function attachHeldPropFromAtelier(
     basketRoot.add(rim)
 
     // 3 rolled textile bolts (Red Dao brocade, Tày indigo, hand-loomed linen) nestled inside rim
+    const boltGeo = createSmoothShaftGeo(tracker, 0.023 * H, 0.023 * H, 0.132 * H, 24)
     const boltSpecs: [string, THREE.Texture, number, number, number][] = [
       ['#f2ead8', getRedDaoBrocadeTexture(), -0.022, -0.088, 0.34],
       ['#36517a', getTayIndigoWeaveTexture(), 0.024, -0.092, -0.26],
@@ -383,7 +745,7 @@ export function attachHeldPropFromAtelier(
     for (let i = 0; i < boltSpecs.length; i++) {
       const [col, tex, bx, by, rotZ] = boltSpecs[i]
       const bolt = new THREE.Mesh(
-        trackStudioGeo(tracker, new THREE.CylinderGeometry(0.023 * H, 0.023 * H, 0.132 * H, 12)),
+        boltGeo,
         makeStudioGouacheMat(tracker, col, 0.82, { map: tex }),
       )
       bolt.rotation.z = Math.PI * 0.5 + rotZ
@@ -418,9 +780,9 @@ export function attachHeldPropFromAtelier(
       emissiveIntensity: 0.15,
     })
 
-    // Meter body contoured so left side grip sits right at `(0, 0, 0)`
+    // Ergonomic rounded & beveled handheld multimeter housing (zero raw rectangular cube!)
     const body = new THREE.Mesh(
-      trackStudioGeo(tracker, new THREE.BoxGeometry(0.068 * H, 0.032 * H, 0.122 * H)),
+      createRoundedBevelBlockGeo(tracker, 0.068 * H, 0.032 * H, 0.122 * H, 0.34, 0.32),
       housingMat,
     )
     body.position.set(0.018 * H, 0.008 * H, -0.012 * H)
@@ -428,42 +790,59 @@ export function attachHeldPropFromAtelier(
     meterGroup.add(body)
 
     const lcd = new THREE.Mesh(
-      trackStudioGeo(tracker, new THREE.BoxGeometry(0.046 * H, 0.004 * H, 0.036 * H)),
+      createRoundedBevelBlockGeo(tracker, 0.046 * H, 0.004 * H, 0.036 * H, 0.22, 0.25),
       lcdMat,
     )
     lcd.position.set(0.018 * H, 0.025 * H, -0.034 * H)
     const dial = new THREE.Mesh(
-      trackStudioGeo(tracker, new THREE.CylinderGeometry(0.016 * H, 0.016 * H, 0.008 * H, 12)),
+      createSmoothShaftGeo(tracker, 0.016 * H, 0.016 * H, 0.008 * H, 24),
       rubberMat,
     )
     dial.position.set(0.018 * H, 0.026 * H, 0.012 * H)
     const clampJaw = new THREE.Mesh(
-      trackStudioGeo(tracker, new THREE.TorusGeometry(0.022 * H, 0.006 * H, 6, 12, Math.PI * 1.4)),
+      trackStudioGeo(
+        tracker,
+        computeSeamlessSmoothNormals(
+          new THREE.TorusGeometry(0.022 * H, 0.006 * H, 12, 26, Math.PI * 1.4),
+        ),
+      ),
       crimsonSilkMat,
     )
     clampJaw.rotation.x = Math.PI * 0.5
     clampJaw.position.set(0.018 * H, 0.008 * H, -0.088 * H)
     meterGroup.add(lcd, dial, clampJaw)
 
-    // Right hand holds insulated red 220kV probe wand centered at `(0, 0, 0)`
+    // Right hand holds ergonomic insulated red 220kV probe wand centered at `(0, 0, 0)`
     const probeGroup = new THREE.Group()
     probeGroup.name = 'prop_hvTestProbe'
     probeGroup.rotation.set(1.02, 0.14, 0)
     rig.propPivotR.add(probeGroup)
 
     const wand = new THREE.Mesh(
-      trackStudioGeo(tracker, new THREE.CylinderGeometry(0.0075 * H, 0.0085 * H, 0.11 * H, 8)),
+      createSmoothShaftGeo(tracker, 0.0075 * H, 0.0085 * H, 0.11 * H, 22),
       crimsonSilkMat,
     )
     wand.rotation.x = Math.PI * 0.5
     wand.position.z = -0.01 * H
     const guard = new THREE.Mesh(
-      trackStudioGeo(tracker, new THREE.TorusGeometry(0.013 * H, 0.0035 * H, 6, 10)),
+      trackStudioGeo(
+        tracker,
+        computeSeamlessSmoothNormals(new THREE.TorusGeometry(0.013 * H, 0.0035 * H, 12, 24)),
+      ),
       rubberMat,
     )
     guard.position.z = -0.032 * H
     const metalTip = new THREE.Mesh(
-      trackStudioGeo(tracker, new THREE.ConeGeometry(0.0035 * H, 0.034 * H, 7)),
+      createSmoothTurnedLatheGeo(
+        tracker,
+        [
+          [0.0035 * H, -0.017 * H],
+          [0.0018 * H, 0.004 * H],
+          [0.0002 * H, 0.017 * H],
+        ],
+        20,
+        10,
+      ),
       silverMat,
     )
     metalTip.rotation.x = -Math.PI * 0.5
@@ -481,7 +860,6 @@ export function attachHeldPropFromAtelier(
     res.gripModeL = 'relaxed_open'
     res.gripModeR = 'tray_palm_up'
 
-    // Compensate `-( -0.42 - 0.96 ) = +1.38 rad` so tray sits 100% level on upturned palm!
     const trayGroup = new THREE.Group()
     trayGroup.name = 'prop_phinCoffeeTray'
     trayGroup.position.set(0, -0.022 * H, 0.01 * H)
@@ -489,13 +867,26 @@ export function attachHeldPropFromAtelier(
     rig.propPivotR.add(trayGroup)
 
     const trayDisc = new THREE.Mesh(
-      trackStudioGeo(tracker, new THREE.CylinderGeometry(0.118 * H, 0.106 * H, 0.014 * H, 20)),
+      createSmoothTurnedLatheGeo(
+        tracker,
+        [
+          [0.104 * H, 0.001 * H],
+          [0.112 * H, 0.006 * H],
+          [0.118 * H, 0.013 * H],
+        ],
+        32,
+        14,
+        0.001 * H,
+        0.001 * H,
+      ),
       woodMat,
     )
-    trayDisc.position.y = 0.007 * H
     trayDisc.castShadow = true
     const trayRim = new THREE.Mesh(
-      trackStudioGeo(tracker, new THREE.TorusGeometry(0.116 * H, 0.007 * H, 6, 20)),
+      trackStudioGeo(
+        tracker,
+        computeSeamlessSmoothNormals(new THREE.TorusGeometry(0.116 * H, 0.007 * H, 14, 32)),
+      ),
       darkIronwoodMat,
     )
     trayRim.rotation.x = Math.PI * 0.5
@@ -504,17 +895,20 @@ export function attachHeldPropFromAtelier(
 
     // 1) Condensed milk glass (`ly cà phê sữa`: ivory condensed milk base + dark espresso + glass wall)
     const milkLayer = new THREE.Mesh(
-      trackStudioGeo(tracker, new THREE.CylinderGeometry(0.021 * H, 0.019 * H, 0.018 * H, 12)),
+      createSmoothShaftGeo(tracker, 0.021 * H, 0.019 * H, 0.018 * H, 26),
       makeStudioGouacheMat(tracker, '#f3ead3', 0.78),
     )
     milkLayer.position.set(-0.032 * H, 0.023 * H, 0.018 * H)
     const coffeeLayer = new THREE.Mesh(
-      trackStudioGeo(tracker, new THREE.CylinderGeometry(0.023 * H, 0.021 * H, 0.034 * H, 12)),
+      createSmoothShaftGeo(tracker, 0.023 * H, 0.021 * H, 0.034 * H, 26),
       makeStudioGouacheMat(tracker, '#3a2218', 0.78),
     )
     coffeeLayer.position.set(-0.032 * H, 0.049 * H, 0.018 * H)
     const glassRim = new THREE.Mesh(
-      trackStudioGeo(tracker, new THREE.TorusGeometry(0.024 * H, 0.003 * H, 6, 12)),
+      trackStudioGeo(
+        tracker,
+        computeSeamlessSmoothNormals(new THREE.TorusGeometry(0.024 * H, 0.003 * H, 12, 26)),
+      ),
       makeStudioGouacheMat(tracker, '#d8e8ec', 0.76),
     )
     glassRim.rotation.x = Math.PI * 0.5
@@ -523,46 +917,75 @@ export function attachHeldPropFromAtelier(
 
     // 2) Authentic aluminum `Phin` drip filter perched on the glass
     const phinSaucer = new THREE.Mesh(
-      trackStudioGeo(tracker, new THREE.CylinderGeometry(0.034 * H, 0.034 * H, 0.004 * H, 14)),
+      createSmoothShaftGeo(tracker, 0.034 * H, 0.034 * H, 0.004 * H, 28),
       silverMat,
     )
     phinSaucer.position.set(-0.032 * H, 0.071 * H, 0.018 * H)
     const phinChamber = new THREE.Mesh(
-      trackStudioGeo(tracker, new THREE.CylinderGeometry(0.026 * H, 0.024 * H, 0.038 * H, 14)),
+      createSmoothShaftGeo(tracker, 0.026 * H, 0.024 * H, 0.038 * H, 28),
       silverMat,
     )
     phinChamber.position.set(-0.032 * H, 0.092 * H, 0.018 * H)
     const phinLid = new THREE.Mesh(
-      trackStudioGeo(tracker, new THREE.CylinderGeometry(0.028 * H, 0.028 * H, 0.006 * H, 14)),
+      createSmoothShaftGeo(tracker, 0.028 * H, 0.028 * H, 0.006 * H, 28),
       silverMat,
     )
     phinLid.position.set(-0.032 * H, 0.113 * H, 0.018 * H)
     const phinKnob = new THREE.Mesh(
-      trackStudioGeo(tracker, new THREE.SphereGeometry(0.0055 * H, 7, 6)),
+      trackStudioGeo(
+        tracker,
+        computeSeamlessSmoothNormals(new THREE.SphereGeometry(0.0055 * H, 18, 14)),
+      ),
       silverMat,
     )
     phinKnob.position.set(-0.032 * H, 0.119 * H, 0.018 * H)
     trayGroup.add(phinSaucer, phinChamber, phinLid, phinKnob)
 
-    // 3) Glazed ceramic cup & saucer of hot Shan Tuyết tea + small spoon
+    // 3) Glazed ceramic cup & saucer of hot Shan Tuyết tea + contoured brass spoon
     const saucer = new THREE.Mesh(
-      trackStudioGeo(tracker, new THREE.CylinderGeometry(0.036 * H, 0.026 * H, 0.006 * H, 14)),
+      createSmoothTurnedLatheGeo(
+        tracker,
+        [
+          [0.024 * H, -0.003 * H],
+          [0.036 * H, 0.003 * H],
+        ],
+        28,
+        10,
+        0.001 * H,
+        0.001 * H,
+      ),
       creamPaperMat,
     )
     saucer.position.set(0.038 * H, 0.017 * H, -0.016 * H)
     const ceramicCup = new THREE.Mesh(
-      trackStudioGeo(tracker, new THREE.CylinderGeometry(0.026 * H, 0.02 * H, 0.042 * H, 12)),
+      createSmoothTurnedLatheGeo(
+        tracker,
+        [
+          [0.019 * H, -0.021 * H],
+          [0.024 * H, 0],
+          [0.0265 * H, 0.021 * H],
+        ],
+        28,
+        14,
+        0.002 * H,
+        0.001 * H,
+      ),
       makeStudioGouacheMat(tracker, '#cfe0d2', 0.78),
     )
     ceramicCup.position.set(0.038 * H, 0.04 * H, -0.016 * H)
     const cupHandle = new THREE.Mesh(
-      trackStudioGeo(tracker, new THREE.TorusGeometry(0.012 * H, 0.003 * H, 6, 10, Math.PI)),
+      trackStudioGeo(
+        tracker,
+        computeSeamlessSmoothNormals(
+          new THREE.TorusGeometry(0.012 * H, 0.003 * H, 12, 22, Math.PI),
+        ),
+      ),
       makeStudioGouacheMat(tracker, '#cfe0d2', 0.78),
     )
     cupHandle.rotation.z = -Math.PI * 0.5
     cupHandle.position.set(0.062 * H, 0.042 * H, -0.016 * H)
     const spoon = new THREE.Mesh(
-      trackStudioGeo(tracker, new THREE.BoxGeometry(0.006 * H, 0.003 * H, 0.068 * H)),
+      createRoundedBevelBlockGeo(tracker, 0.007 * H, 0.003 * H, 0.068 * H, 0.42, 0.34),
       brassMat,
     )
     spoon.position.set(0.012 * H, 0.016 * H, 0.042 * H)
@@ -587,28 +1010,53 @@ export function attachHeldPropFromAtelier(
 
     // Braided rattan carrying loop passing directly through `(0, 0, 0)` palm grip
     const carryLoop = new THREE.Mesh(
-      trackStudioGeo(tracker, new THREE.TorusGeometry(0.028 * H, 0.0055 * H, 6, 12)),
+      trackStudioGeo(
+        tracker,
+        computeSeamlessSmoothNormals(new THREE.TorusGeometry(0.028 * H, 0.0055 * H, 12, 26)),
+      ),
       rattanMat,
     )
     carryLoop.position.set(0, -0.024 * H, 0)
     trapGroup.add(carryLoop)
 
-    // Tapered `đó tre` torpedo funnel body suspended below carry loop
-    const trapPts = [
-      new THREE.Vector2(0.012 * H, -0.18 * H),
-      new THREE.Vector2(0.036 * H, -0.1 * H),
-      new THREE.Vector2(0.068 * H, 0.04 * H),
-      new THREE.Vector2(0.076 * H, 0.15 * H),
-      new THREE.Vector2(0.042 * H, 0.11 * H), // Inverted funnel throat (`hom đó`)
-    ]
+    // Smooth C2 tapered `đó tre` torpedo funnel body suspended below carry loop
     const trapBody = new THREE.Mesh(
-      trackStudioGeo(tracker, new THREE.LatheGeometry(trapPts, 14)),
+      createSmoothTurnedLatheGeo(
+        tracker,
+        [
+          [0.011 * H, -0.18 * H],
+          [0.036 * H, -0.1 * H],
+          [0.068 * H, 0.04 * H],
+          [0.076 * H, 0.145 * H],
+        ],
+        28,
+        22,
+        0.008 * H,
+        0,
+      ),
       bambooWovenMat,
     )
     trapBody.rotation.x = Math.PI * 0.48
     trapBody.position.set(0.015 * H, -0.088 * H, 0)
     trapBody.castShadow = true
     trapGroup.add(trapBody)
+
+    // Inverted inner bamboo funnel throat (`hom đó`)
+    const trapThroat = new THREE.Mesh(
+      createSmoothTurnedLatheGeo(
+        tracker,
+        [
+          [0.038 * H, 0.1 * H],
+          [0.074 * H, 0.144 * H],
+        ],
+        28,
+        10,
+      ),
+      bambooWovenMat,
+    )
+    trapThroat.rotation.x = Math.PI * 0.48
+    trapThroat.position.set(0.015 * H, -0.088 * H, 0)
+    trapGroup.add(trapThroat)
 
     // 3 dark rattan reinforcement hoops around trap belly & mouth
     const hoopOffsets: [number, number][] = [
@@ -618,7 +1066,10 @@ export function attachHeldPropFromAtelier(
     ]
     for (let h = 0; h < hoopOffsets.length; h++) {
       const hoop = new THREE.Mesh(
-        trackStudioGeo(tracker, new THREE.TorusGeometry(hoopOffsets[h][1], 0.005 * H, 6, 14)),
+        trackStudioGeo(
+          tracker,
+          computeSeamlessSmoothNormals(new THREE.TorusGeometry(hoopOffsets[h][1], 0.005 * H, 12, 28)),
+        ),
         rattanMat,
       )
       hoop.position.set(0.015 * H, -0.088 * H, hoopOffsets[h][0])
@@ -647,7 +1098,10 @@ export function attachHeldPropFromAtelier(
     for (let c = 0; c < 3; c++) {
       const r = (0.072 + c * 0.006) * H
       const loop = new THREE.Mesh(
-        trackStudioGeo(tracker, new THREE.TorusGeometry(r, 0.0135 * H, 8, 18)),
+        trackStudioGeo(
+          tracker,
+          computeSeamlessSmoothNormals(new THREE.TorusGeometry(r, 0.0135 * H, 14, 30)),
+        ),
         c % 2 === 0 ? ropeMat : ropeShadeMat,
       )
       loop.rotation.y = Math.PI * 0.5 + (c - 1) * 0.16
@@ -657,24 +1111,27 @@ export function attachHeldPropFromAtelier(
     }
 
     const leatherGrip = new THREE.Mesh(
-      trackStudioGeo(tracker, new THREE.CylinderGeometry(0.022 * H, 0.022 * H, 0.044 * H, 10)),
+      createSmoothShaftGeo(tracker, 0.022 * H, 0.022 * H, 0.044 * H, 24),
       rattanMat,
     )
     leatherGrip.rotation.z = Math.PI * 0.5
     ropeGroup.add(leatherGrip)
 
-    // Hanging whipped rope tail & wooden mooring toggle
+    // Hanging whipped rope tail & turned wooden mooring toggle
     const tailCurve = new THREE.CatmullRomCurve3([
       new THREE.Vector3(0.01 * H, -0.02 * H, 0.02 * H),
       new THREE.Vector3(0.022 * H, -0.14 * H, 0.055 * H),
       new THREE.Vector3(0.015 * H, -0.21 * H, 0.042 * H),
     ])
     const ropeTail = new THREE.Mesh(
-      trackStudioGeo(tracker, new THREE.TubeGeometry(tailCurve, 8, 0.011 * H, 6, false)),
+      trackStudioGeo(
+        tracker,
+        computeSeamlessSmoothNormals(new THREE.TubeGeometry(tailCurve, 18, 0.011 * H, 14, false)),
+      ),
       ropeMat,
     )
     const toggle = new THREE.Mesh(
-      trackStudioGeo(tracker, new THREE.CylinderGeometry(0.008 * H, 0.008 * H, 0.052 * H, 8)),
+      createSmoothShaftGeo(tracker, 0.008 * H, 0.008 * H, 0.052 * H, 20),
       woodMat,
     )
     toggle.rotation.z = 0.65
@@ -706,18 +1163,14 @@ export function attachHeldPropFromAtelier(
     const lakeWashMat = makeStudioGouacheMat(tracker, KAZUO_OGA_PALETTE.waterShallowJade, 0.82)
     const karstWashMat = makeStudioGouacheMat(tracker, '#587c68', 0.84)
 
+    const coverGeo = createRoundedBevelBlockGeo(tracker, 0.082 * H, 0.006 * H, 0.125 * H, 0.18, 0.28)
+    const pageGeo = createRoundedBevelBlockGeo(tracker, 0.076 * H, 0.006 * H, 0.116 * H, 0.12, 0.24)
     for (const s of [-1, 1] as const) {
       const leaf = new THREE.Group()
       leaf.rotation.z = -s * 0.16
-      const cover = new THREE.Mesh(
-        trackStudioGeo(tracker, new THREE.BoxGeometry(0.082 * H, 0.006 * H, 0.125 * H)),
-        coverMat,
-      )
+      const cover = new THREE.Mesh(coverGeo, coverMat)
       cover.position.set(s * 0.042 * H, 0, 0)
-      const page = new THREE.Mesh(
-        trackStudioGeo(tracker, new THREE.BoxGeometry(0.076 * H, 0.006 * H, 0.116 * H)),
-        creamPaperMat,
-      )
+      const page = new THREE.Mesh(pageGeo, creamPaperMat)
       page.position.set(s * 0.041 * H, 0.005 * H, 0)
       leaf.add(cover, page)
 
@@ -741,15 +1194,15 @@ export function attachHeldPropFromAtelier(
     }
 
     const spine = new THREE.Mesh(
-      trackStudioGeo(tracker, new THREE.CylinderGeometry(0.007 * H, 0.007 * H, 0.126 * H, 8)),
+      createSmoothShaftGeo(tracker, 0.007 * H, 0.007 * H, 0.126 * H, 20),
       rattanMat,
     )
     spine.rotation.x = Math.PI * 0.5
     padGroup.add(spine)
 
-    // Clipped corner mini gouache palette with 3 pigment wells
+    // Clipped corner mini gouache palette with smooth beveled rim
     const palette = new THREE.Mesh(
-      trackStudioGeo(tracker, new THREE.CylinderGeometry(0.032 * H, 0.032 * H, 0.005 * H, 12)),
+      createSmoothShaftGeo(tracker, 0.032 * H, 0.032 * H, 0.005 * H, 28),
       woodMat,
     )
     palette.position.set(-0.056 * H, 0.012 * H, 0.042 * H)
@@ -762,19 +1215,28 @@ export function attachHeldPropFromAtelier(
     rig.propPivotR.add(brushGroup)
 
     const handle = new THREE.Mesh(
-      trackStudioGeo(tracker, new THREE.CylinderGeometry(0.0038 * H, 0.0058 * H, 0.135 * H, 8)),
+      createSmoothShaftGeo(tracker, 0.0038 * H, 0.0058 * H, 0.135 * H, 20),
       darkIronwoodMat,
     )
     handle.rotation.x = Math.PI * 0.5
     handle.position.z = 0.01 * H
     const ferrule = new THREE.Mesh(
-      trackStudioGeo(tracker, new THREE.CylinderGeometry(0.0042 * H, 0.0048 * H, 0.02 * H, 8)),
+      createSmoothShaftGeo(tracker, 0.0042 * H, 0.0048 * H, 0.02 * H, 20),
       brassMat,
     )
     ferrule.rotation.x = Math.PI * 0.5
     ferrule.position.z = -0.065 * H
     const bristleTip = new THREE.Mesh(
-      trackStudioGeo(tracker, new THREE.ConeGeometry(0.0046 * H, 0.024 * H, 7)),
+      createSmoothTurnedLatheGeo(
+        tracker,
+        [
+          [0.0046 * H, -0.012 * H],
+          [0.003 * H, 0.001 * H],
+          [0.0003 * H, 0.012 * H],
+        ],
+        20,
+        12,
+      ),
       makeStudioGouacheMat(tracker, '#2c7696', 0.78),
     )
     bristleTip.rotation.x = -Math.PI * 0.5
@@ -801,20 +1263,20 @@ export function attachHeldPropFromAtelier(
       map: getLinenApronAndPlaidTexture(),
     })
     const bagBody = new THREE.Mesh(
-      trackStudioGeo(tracker, new THREE.BoxGeometry(0.155 * H, 0.145 * H, 0.072 * H)),
+      createRoundedBevelBlockGeo(tracker, 0.155 * H, 0.145 * H, 0.072 * H, 0.28, 0.34),
       satchelMat,
     )
     bagBody.position.set(-rig.halfTorsoW * 0.52, -0.14 * H, 0.02 * H)
     bagBody.rotation.y = -0.28
     bagBody.castShadow = true
     const bagFlap = new THREE.Mesh(
-      trackStudioGeo(tracker, new THREE.BoxGeometry(0.16 * H, 0.068 * H, 0.078 * H)),
+      createRoundedBevelBlockGeo(tracker, 0.16 * H, 0.068 * H, 0.078 * H, 0.34, 0.34),
       rattanMat,
     )
     bagFlap.position.set(-rig.halfTorsoW * 0.52, -0.095 * H, 0.022 * H)
     bagFlap.rotation.y = -0.28
     const clasp = new THREE.Mesh(
-      trackStudioGeo(tracker, new THREE.BoxGeometry(0.02 * H, 0.024 * H, 0.012 * H)),
+      createRoundedBevelBlockGeo(tracker, 0.02 * H, 0.024 * H, 0.012 * H, 0.36, 0.3),
       brassMat,
     )
     clasp.position.set(-rig.halfTorsoW * 0.58, -0.12 * H, -0.018 * H)
@@ -828,7 +1290,10 @@ export function attachHeldPropFromAtelier(
       new THREE.Vector3(-rig.halfTorsoW * 0.62, -0.1 * H, strapZ * 0.5),
     ])
     const crossStrap = new THREE.Mesh(
-      trackStudioGeo(tracker, new THREE.TubeGeometry(strapCurve, 14, 0.0095 * H, 6, false)),
+      trackStudioGeo(
+        tracker,
+        computeSeamlessSmoothNormals(new THREE.TubeGeometry(strapCurve, 22, 0.0095 * H, 14, false)),
+      ),
       rattanMat,
     )
     satchelGroup.add(crossStrap)
@@ -840,7 +1305,7 @@ export function attachHeldPropFromAtelier(
     rig.propPivotR.add(pinwheelGroup)
 
     const stick = new THREE.Mesh(
-      trackStudioGeo(tracker, new THREE.CylinderGeometry(0.0055 * H, 0.0065 * H, 0.25 * H, 7)),
+      createSmoothShaftGeo(tracker, 0.0055 * H, 0.0065 * H, 0.25 * H, 20),
       curedBambooMat,
     )
     stick.position.set(0, 0.085 * H, 0)
@@ -857,19 +1322,34 @@ export function attachHeldPropFromAtelier(
       '#e89bb0',
       '#efe5cc',
     ]
+    const vaneGeo = createSmoothTurnedLatheGeo(
+      tracker,
+      [
+        [0.024 * H, -0.032 * H],
+        [0.018 * H, -0.004 * H],
+        [0.002 * H, 0.034 * H],
+      ],
+      20,
+      12,
+      0.004 * H,
+      0.002 * H,
+    )
     for (let v = 0; v < 6; v++) {
       const ang = (v / 6) * TWO_PI
       const vane = new THREE.Mesh(
-        trackStudioGeo(tracker, new THREE.ConeGeometry(0.024 * H, 0.068 * H, 4)),
+        vaneGeo,
         makeStudioGouacheMat(tracker, vanePalette[v], 0.8, { side: THREE.DoubleSide }),
       )
-      vane.scale.set(1.0, 1.0, 0.36)
+      vane.scale.set(1.0, 1.0, 0.32)
       vane.position.set(Math.cos(ang) * 0.033 * H, Math.sin(ang) * 0.033 * H, 0)
       vane.rotation.set(0.28, 0, ang - Math.PI * 0.55)
       rotor.add(vane)
     }
     const hubBead = new THREE.Mesh(
-      trackStudioGeo(tracker, new THREE.SphereGeometry(0.011 * H, 8, 7)),
+      trackStudioGeo(
+        tracker,
+        computeSeamlessSmoothNormals(new THREE.SphereGeometry(0.011 * H, 20, 16)),
+      ),
       woodMat,
     )
     hubBead.position.z = 0.006 * H
@@ -897,18 +1377,19 @@ export function attachHeldPropFromAtelier(
 
     // Bamboo shaft passing directly through `(0, 0, 0)` palm grip
     const shaft = new THREE.Mesh(
-      trackStudioGeo(tracker, new THREE.CylinderGeometry(0.008 * H, 0.0095 * H, 0.44 * H, 8)),
+      createSmoothShaftGeo(tracker, 0.008 * H, 0.0095 * H, 0.44 * H, 20),
       curedBambooMat,
     )
     shaft.rotation.x = Math.PI * 0.42
     shaft.position.set(0, -0.03 * H, 0.14 * H)
     ladleGroup.add(shaft)
 
+    const nodeRingGeo = trackStudioGeo(
+      tracker,
+      computeSeamlessSmoothNormals(new THREE.TorusGeometry(0.01 * H, 0.0025 * H, 10, 22)),
+    )
     for (const d of [0.04, 0.18]) {
-      const nodeRing = new THREE.Mesh(
-        trackStudioGeo(tracker, new THREE.TorusGeometry(0.01 * H, 0.0025 * H, 5, 10)),
-        rattanMat,
-      )
+      const nodeRing = new THREE.Mesh(nodeRingGeo, rattanMat)
       nodeRing.rotation.x = -0.08
       nodeRing.position.set(0, -0.03 * H - (d - 0.14) * 0.25 * H, d * H)
       ladleGroup.add(nodeRing)
@@ -916,12 +1397,23 @@ export function attachHeldPropFromAtelier(
 
     // Hollowed bamboo-node ladle cup brimming with golden-amber corn wine
     const cup = new THREE.Mesh(
-      trackStudioGeo(tracker, new THREE.CylinderGeometry(0.035 * H, 0.029 * H, 0.072 * H, 12)),
+      createSmoothTurnedLatheGeo(
+        tracker,
+        [
+          [0.028 * H, -0.035 * H],
+          [0.033 * H, 0],
+          [0.0355 * H, 0.035 * H],
+        ],
+        28,
+        14,
+        0.003 * H,
+        0.002 * H,
+      ),
       bambooWovenMat,
     )
     cup.position.set(0, -0.085 * H, 0.345 * H)
     const wineSurface = new THREE.Mesh(
-      trackStudioGeo(tracker, new THREE.CircleGeometry(0.031 * H, 12)),
+      trackStudioGeo(tracker, new THREE.CircleGeometry(0.031 * H, 28)),
       makeStudioGouacheMat(tracker, '#e6b85c', 0.76),
     )
     wineSurface.rotation.x = -Math.PI * 0.5
@@ -949,33 +1441,45 @@ export function attachHeldPropFromAtelier(
     rig.propPivotL.add(bellGroup)
 
     const gripStem = new THREE.Mesh(
-      trackStudioGeo(tracker, new THREE.CylinderGeometry(0.009 * H, 0.011 * H, 0.095 * H, 10)),
+      createSmoothShaftGeo(tracker, 0.009 * H, 0.011 * H, 0.095 * H, 24),
       brassMat,
     )
     const prongFinial = new THREE.Mesh(
-      trackStudioGeo(tracker, new THREE.TorusGeometry(0.016 * H, 0.004 * H, 6, 10)),
+      trackStudioGeo(
+        tracker,
+        computeSeamlessSmoothNormals(new THREE.TorusGeometry(0.016 * H, 0.004 * H, 12, 24)),
+      ),
       brassMat,
     )
     prongFinial.position.y = 0.052 * H
 
-    const bellPts = [
-      new THREE.Vector2(0.052 * H, -0.118 * H),
-      new THREE.Vector2(0.038 * H, -0.068 * H),
-      new THREE.Vector2(0.016 * H, -0.038 * H),
-      new THREE.Vector2(0.001, -0.036 * H),
-    ]
     const bellSkirt = new THREE.Mesh(
-      trackStudioGeo(tracker, new THREE.LatheGeometry(bellPts, 16)),
+      createSmoothTurnedLatheGeo(
+        tracker,
+        [
+          [0.052 * H, -0.118 * H],
+          [0.037 * H, -0.072 * H],
+          [0.024 * H, -0.048 * H],
+          [0.015 * H, -0.037 * H],
+        ],
+        28,
+        20,
+        0,
+        0.004 * H,
+      ),
       brassMat,
     )
     bellSkirt.castShadow = true
     const clapper = new THREE.Mesh(
-      trackStudioGeo(tracker, new THREE.SphereGeometry(0.011 * H, 8, 6)),
+      trackStudioGeo(
+        tracker,
+        computeSeamlessSmoothNormals(new THREE.SphereGeometry(0.011 * H, 20, 16)),
+      ),
       forgedIronMat,
     )
     clapper.position.y = -0.108 * H
     const silkTie = new THREE.Mesh(
-      trackStudioGeo(tracker, new THREE.PlaneGeometry(0.018 * H, 0.095 * H, 1, 3)),
+      trackStudioGeo(tracker, new THREE.PlaneGeometry(0.018 * H, 0.095 * H, 2, 6)),
       crimsonSilkMat,
     )
     silkTie.position.set(0.014 * H, 0.012 * H, -0.01 * H)
@@ -988,13 +1492,13 @@ export function attachHeldPropFromAtelier(
     rig.propPivotR.add(stickGroup)
 
     const stick = new THREE.Mesh(
-      trackStudioGeo(tracker, new THREE.CylinderGeometry(0.0085 * H, 0.011 * H, 0.28 * H, 8)),
+      createSmoothShaftGeo(tracker, 0.0085 * H, 0.011 * H, 0.28 * H, 22),
       darkIronwoodMat,
     )
     stick.rotation.x = Math.PI * 0.5
     stick.position.z = 0.095 * H
     const cordGrip = new THREE.Mesh(
-      trackStudioGeo(tracker, new THREE.CylinderGeometry(0.012 * H, 0.012 * H, 0.065 * H, 8)),
+      createSmoothShaftGeo(tracker, 0.012 * H, 0.012 * H, 0.065 * H, 22),
       crimsonSilkMat,
     )
     cordGrip.rotation.x = Math.PI * 0.5
@@ -1029,25 +1533,45 @@ export function attachHeldPropFromAtelier(
     const silverTipMat = makeStudioGouacheMat(tracker, '#e8f0d8', 0.78)
 
     const stem = new THREE.Mesh(
-      trackStudioGeo(tracker, new THREE.CylinderGeometry(0.0028 * H, 0.0036 * H, 0.088 * H, 6)),
+      createSmoothShaftGeo(tracker, 0.0028 * H, 0.0036 * H, 0.088 * H, 16),
       stemMat,
     )
     stem.position.y = 0.032 * H
     sprigGroup.add(stem)
 
+    const leafGeo = createSmoothTurnedLatheGeo(
+      tracker,
+      [
+        [0.005 * H, -0.025 * H],
+        [0.018 * H, -0.004 * H],
+        [0.002 * H, 0.026 * H],
+      ],
+      20,
+      14,
+      0.002 * H,
+      0.002 * H,
+    )
     for (const s of [-1, 1] as const) {
-      const leaf = new THREE.Mesh(
-        trackStudioGeo(tracker, new THREE.ConeGeometry(0.018 * H, 0.052 * H, 6)),
-        leafMat,
-      )
-      leaf.scale.set(1.0, 1.0, 0.26)
+      const leaf = new THREE.Mesh(leafGeo, leafMat)
+      leaf.scale.set(1.0, 1.0, 0.24)
       leaf.position.set(s * 0.022 * H, 0.042 * H + (s > 0 ? 0.01 * H : 0), 0)
       leaf.rotation.z = -s * 0.68
       sprigGroup.add(leaf)
     }
 
     const silverBud = new THREE.Mesh(
-      trackStudioGeo(tracker, new THREE.ConeGeometry(0.0095 * H, 0.044 * H, 7)),
+      createSmoothTurnedLatheGeo(
+        tracker,
+        [
+          [0.0055 * H, -0.022 * H],
+          [0.0095 * H, -0.005 * H],
+          [0.0012 * H, 0.022 * H],
+        ],
+        20,
+        14,
+        0.002 * H,
+        0.002 * H,
+      ),
       silverTipMat,
     )
     silverBud.position.set(0, 0.086 * H, 0)
@@ -1073,7 +1597,7 @@ export function attachHeldPropFromAtelier(
 
     // Transverse flute tube passing right across `(0, 0, 0)` finger pads toward left hand & lips
     const tube = new THREE.Mesh(
-      trackStudioGeo(tracker, new THREE.CylinderGeometry(0.0105 * H, 0.0105 * H, 0.38 * H, 12)),
+      createSmoothShaftGeo(tracker, 0.0105 * H, 0.0105 * H, 0.38 * H, 26),
       curedBambooMat,
     )
     tube.rotation.z = Math.PI * 0.5
@@ -1083,34 +1607,47 @@ export function attachHeldPropFromAtelier(
 
     // Rattan end-bindings + 6 dark sculpted finger holes + embouchure blowhole
     const holeMat = makeStudioGouacheMat(tracker, '#221b16', 0.88)
+    const bandGeo = trackStudioGeo(
+      tracker,
+      computeSeamlessSmoothNormals(new THREE.TorusGeometry(0.011 * H, 0.0026 * H, 10, 24)),
+    )
     for (const rx of [-0.265, 0.095]) {
-      const band = new THREE.Mesh(
-        trackStudioGeo(tracker, new THREE.TorusGeometry(0.011 * H, 0.0026 * H, 6, 12)),
-        crimsonSilkMat,
-      )
+      const band = new THREE.Mesh(bandGeo, crimsonSilkMat)
       band.rotation.y = Math.PI * 0.5
       band.position.set(rx * H, 0, 0)
       fluteGroup.add(band)
     }
 
+    const holeGeo = createSmoothShaftGeo(tracker, 0.0034 * H, 0.0034 * H, 0.004 * H, 18)
     const holeOffsets = [-0.21, -0.13, -0.1, -0.07, -0.03, 0.0, 0.03]
     for (let h = 0; h < holeOffsets.length; h++) {
-      const hole = new THREE.Mesh(
-        trackStudioGeo(tracker, new THREE.CylinderGeometry(0.0034 * H, 0.0034 * H, 0.004 * H, 8)),
-        holeMat,
-      )
+      const hole = new THREE.Mesh(holeGeo, holeMat)
       hole.position.set(holeOffsets[h] * H, 0.0095 * H, 0)
       fluteGroup.add(hole)
     }
 
     // Swaying crimson silk knot & tassel at far end of flute
     const knot = new THREE.Mesh(
-      trackStudioGeo(tracker, new THREE.SphereGeometry(0.0095 * H, 7, 6)),
+      trackStudioGeo(
+        tracker,
+        computeSeamlessSmoothNormals(new THREE.SphereGeometry(0.0095 * H, 18, 14)),
+      ),
       brassMat,
     )
     knot.position.set(-0.268 * H, -0.016 * H, 0)
     const tassel = new THREE.Mesh(
-      trackStudioGeo(tracker, new THREE.ConeGeometry(0.016 * H, 0.082 * H, 8)),
+      createSmoothTurnedLatheGeo(
+        tracker,
+        [
+          [0.016 * H, -0.041 * H],
+          [0.011 * H, -0.004 * H],
+          [0.003 * H, 0.041 * H],
+        ],
+        24,
+        14,
+        0.003 * H,
+        0.002 * H,
+      ),
       crimsonSilkMat,
     )
     tassel.position.set(-0.268 * H, -0.058 * H, 0)
@@ -1144,32 +1681,41 @@ export function attachHeldPropFromAtelier(
 
     // 1) Hollow dried bottle-gourd resonator (`bầu đàn`) + paulownia soundboard + rosette & bridge
     const gourdR = 0.064 * H
-    const gourdPts = [
-      new THREE.Vector2(0.001, -0.092 * H),
-      new THREE.Vector2(gourdR * 0.58, -0.084 * H),
-      new THREE.Vector2(gourdR * 0.92, -0.052 * H),
-      new THREE.Vector2(gourdR, -0.014 * H),
-      new THREE.Vector2(gourdR * 0.94, 0.028 * H),
-    ]
-    const gourdGeo = trackStudioGeo(tracker, new THREE.LatheGeometry(gourdPts, 18))
+    const gourdGeo = createSmoothTurnedLatheGeo(
+      tracker,
+      [
+        [gourdR * 0.54, -0.084 * H],
+        [gourdR * 0.92, -0.052 * H],
+        [gourdR, -0.014 * H],
+        [gourdR * 0.94, 0.028 * H],
+      ],
+      30,
+      22,
+      0.01 * H,
+      0,
+    )
     gourdGeo.rotateX(Math.PI * 0.5)
+    computeSeamlessSmoothNormals(gourdGeo)
     const gourdMesh = new THREE.Mesh(gourdGeo, gourdMat)
     gourdMesh.castShadow = true
     luteGroup.add(gourdMesh)
 
     const faceZ = 0.0285 * H
     const faceBoard = new THREE.Mesh(
-      trackStudioGeo(tracker, new THREE.CircleGeometry(gourdR * 0.94, 18)),
+      trackStudioGeo(tracker, new THREE.CircleGeometry(gourdR * 0.94, 30)),
       soundboardMat,
     )
     faceBoard.position.z = faceZ
     const rosette = new THREE.Mesh(
-      trackStudioGeo(tracker, new THREE.TorusGeometry(gourdR * 0.24, 0.0025 * H, 6, 14)),
+      trackStudioGeo(
+        tracker,
+        computeSeamlessSmoothNormals(new THREE.TorusGeometry(gourdR * 0.24, 0.0025 * H, 10, 26)),
+      ),
       darkIronwoodMat,
     )
     rosette.position.set(0, 0.012 * H, faceZ + 0.002 * H)
     const bridge = new THREE.Mesh(
-      trackStudioGeo(tracker, new THREE.BoxGeometry(0.032 * H, 0.006 * H, 0.009 * H)),
+      createRoundedBevelBlockGeo(tracker, 0.032 * H, 0.006 * H, 0.009 * H, 0.3, 0.3),
       darkIronwoodMat,
     )
     bridge.position.set(0, -0.022 * H, faceZ + 0.0045 * H)
@@ -1178,7 +1724,7 @@ export function attachHeldPropFromAtelier(
     // 2) Long slender ironwood neck (`cần đàn`) + curved dragon-scroll pegbox + 3 tuning pegs + 3 strings
     const neckLen = 0.49 * H
     const neckMesh = new THREE.Mesh(
-      trackStudioGeo(tracker, new THREE.CylinderGeometry(0.0085 * H, 0.0115 * H, neckLen, 10)),
+      createSmoothShaftGeo(tracker, 0.0085 * H, 0.0115 * H, neckLen, 22),
       darkIronwoodMat,
     )
     neckMesh.position.set(0, neckLen * 0.5 - 0.035 * H, 0.012 * H)
@@ -1193,29 +1739,31 @@ export function attachHeldPropFromAtelier(
       new THREE.Vector3(0, neckTopY + 0.044 * H, 0.06 * H),
     ])
     const peghead = new THREE.Mesh(
-      trackStudioGeo(tracker, new THREE.TubeGeometry(scrollCurve, 10, 0.0078 * H, 7, false)),
+      trackStudioGeo(
+        tracker,
+        computeSeamlessSmoothNormals(new THREE.TubeGeometry(scrollCurve, 18, 0.0078 * H, 14, false)),
+      ),
       darkIronwoodMat,
     )
     luteGroup.add(peghead)
 
+    const pegGeo = createSmoothShaftGeo(tracker, 0.0026 * H, 0.0038 * H, 0.046 * H, 18)
     for (let p = 0; p < 3; p++) {
       const side = p === 1 ? -1 : 1
       const py = neckTopY - (0.048 - p * 0.022) * H
-      const peg = new THREE.Mesh(
-        trackStudioGeo(tracker, new THREE.CylinderGeometry(0.0026 * H, 0.0038 * H, 0.046 * H, 7)),
-        woodMat,
-      )
+      const peg = new THREE.Mesh(pegGeo, woodMat)
       peg.rotation.z = Math.PI * 0.5
       peg.position.set(side * 0.021 * H, py, 0.013 * H)
       luteGroup.add(peg)
     }
 
     const strLen = neckTopY + 0.004 * H
+    const strGeo = trackStudioGeo(
+      tracker,
+      computeSeamlessSmoothNormals(new THREE.CylinderGeometry(0.0011 * H, 0.0011 * H, strLen, 12)),
+    )
     for (let s = -1; s <= 1; s++) {
-      const str = new THREE.Mesh(
-        trackStudioGeo(tracker, new THREE.CylinderGeometry(0.0011 * H, 0.0011 * H, strLen, 5)),
-        stringMat,
-      )
+      const str = new THREE.Mesh(strGeo, stringMat)
       str.position.set(s * 0.0065 * H, (neckTopY - 0.04 * H) * 0.5, faceZ + 0.008 * H)
       str.rotation.x = -0.032
       luteGroup.add(str)
@@ -1226,12 +1774,26 @@ export function attachHeldPropFromAtelier(
     tasselMount.position.set(0, neckTopY + 0.042 * H, 0.056 * H)
     tasselMount.rotation.z = -neckTiltZ
     const goldKnot = new THREE.Mesh(
-      trackStudioGeo(tracker, new THREE.SphereGeometry(0.009 * H, 8, 6)),
+      trackStudioGeo(
+        tracker,
+        computeSeamlessSmoothNormals(new THREE.SphereGeometry(0.009 * H, 18, 14)),
+      ),
       brassMat,
     )
     goldKnot.position.y = -0.024 * H
     const fringe = new THREE.Mesh(
-      trackStudioGeo(tracker, new THREE.ConeGeometry(0.021 * H, 0.096 * H, 9)),
+      createSmoothTurnedLatheGeo(
+        tracker,
+        [
+          [0.021 * H, -0.048 * H],
+          [0.014 * H, -0.006 * H],
+          [0.003 * H, 0.048 * H],
+        ],
+        24,
+        14,
+        0.003 * H,
+        0.002 * H,
+      ),
       crimsonSilkMat,
     )
     fringe.position.y = -0.074 * H
@@ -1240,27 +1802,30 @@ export function attachHeldPropFromAtelier(
 
     // 4) Plucked bamboo/horn plectrum in right hand `(0, 0, 0)` + brass `Chùm Xóc Nhạc` ankle ring
     const pick = new THREE.Mesh(
-      trackStudioGeo(tracker, new THREE.ConeGeometry(0.008 * H, 0.026 * H, 4)),
+      createRoundedBevelBlockGeo(tracker, 0.015 * H, 0.026 * H, 0.004 * H, 0.42, 0.34),
       curedBambooMat,
     )
-    pick.scale.set(1.0, 1.0, 0.3)
     rig.propPivotR.add(pick)
 
     const xocGroup = new THREE.Group()
     xocGroup.name = 'prop_chumXocNhacAnkle'
     xocGroup.position.set(0, 0.014 * H, 0.008 * H)
     const xocRing = new THREE.Mesh(
-      trackStudioGeo(tracker, new THREE.TorusGeometry(0.046 * H, 0.006 * H, 7, 16)),
+      trackStudioGeo(
+        tracker,
+        computeSeamlessSmoothNormals(new THREE.TorusGeometry(0.046 * H, 0.006 * H, 12, 26)),
+      ),
       brassMat,
     )
     xocRing.rotation.x = Math.PI * 0.5
     xocGroup.add(xocRing)
+    const jingleGeo = trackStudioGeo(
+      tracker,
+      computeSeamlessSmoothNormals(new THREE.SphereGeometry(0.012 * H, 20, 16)),
+    )
     for (let b = -1; b <= 1; b++) {
       const ang = b * 0.46
-      const jingle = new THREE.Mesh(
-        trackStudioGeo(tracker, new THREE.SphereGeometry(0.012 * H, 8, 7)),
-        brassMat,
-      )
+      const jingle = new THREE.Mesh(jingleGeo, brassMat)
       jingle.position.set(Math.sin(ang) * 0.051 * H, 0, Math.cos(ang) * 0.051 * H)
       xocGroup.add(jingle)
     }
@@ -1285,46 +1850,58 @@ export function attachHeldPropFromAtelier(
     shuttleGroup.name = 'prop_loomBoatShuttle'
     rig.propPivotR.add(shuttleGroup)
 
-    const shuttlePts = [
-      new THREE.Vector2(0.001, -0.105 * H),
-      new THREE.Vector2(0.016 * H, -0.068 * H),
-      new THREE.Vector2(0.022 * H, 0),
-      new THREE.Vector2(0.016 * H, 0.068 * H),
-      new THREE.Vector2(0.001, 0.105 * H),
-    ]
-    const boatGeo = trackStudioGeo(tracker, new THREE.LatheGeometry(shuttlePts, 12))
+    const boatGeo = createSmoothTurnedLatheGeo(
+      tracker,
+      [
+        [0.004 * H, -0.102 * H],
+        [0.0165 * H, -0.064 * H],
+        [0.022 * H, 0],
+        [0.0165 * H, 0.064 * H],
+        [0.004 * H, 0.102 * H],
+      ],
+      28,
+      22,
+      0.004 * H,
+      0.004 * H,
+    )
     boatGeo.rotateZ(Math.PI * 0.5)
     boatGeo.scale(1.0, 0.62, 0.88)
+    computeSeamlessSmoothNormals(boatGeo)
     const boatBody = new THREE.Mesh(boatGeo, woodMat)
     boatBody.castShadow = true
 
     const bobbin = new THREE.Mesh(
-      trackStudioGeo(tracker, new THREE.CylinderGeometry(0.01 * H, 0.01 * H, 0.078 * H, 10)),
+      createSmoothShaftGeo(tracker, 0.01 * H, 0.01 * H, 0.078 * H, 22),
       crimsonSilkMat,
     )
     bobbin.rotation.z = Math.PI * 0.5
     bobbin.position.y = 0.006 * H
     const weftThread = new THREE.Mesh(
-      trackStudioGeo(tracker, new THREE.CylinderGeometry(0.0014 * H, 0.0014 * H, 0.095 * H, 5)),
+      trackStudioGeo(
+        tracker,
+        computeSeamlessSmoothNormals(
+          new THREE.CylinderGeometry(0.0014 * H, 0.0014 * H, 0.095 * H, 12),
+        ),
+      ),
       crimsonSilkMat,
     )
     weftThread.rotation.z = 0.85
     weftThread.position.set(-0.045 * H, -0.022 * H, 0.02 * H)
     shuttleGroup.add(boatBody, bobbin, weftThread)
 
-    // Left hand: Carved ironwood weaver's beater batten (`dao dệt`) gripped by handle at `(0, 0, 0)`
+    // Left hand: Carved beveled ironwood weaver's beater batten (`dao dệt`) gripped at `(0, 0, 0)`
     const beaterGroup = new THREE.Group()
     beaterGroup.name = 'prop_loomBeaterSword'
     beaterGroup.rotation.z = -0.12
     rig.propPivotL.add(beaterGroup)
 
     const beaterGrip = new THREE.Mesh(
-      trackStudioGeo(tracker, new THREE.CylinderGeometry(0.0085 * H, 0.0095 * H, 0.085 * H, 8)),
+      createSmoothShaftGeo(tracker, 0.0085 * H, 0.0095 * H, 0.085 * H, 20),
       darkIronwoodMat,
     )
     beaterGrip.rotation.z = Math.PI * 0.5
     const beaterBlade = new THREE.Mesh(
-      trackStudioGeo(tracker, new THREE.BoxGeometry(0.28 * H, 0.008 * H, 0.036 * H)),
+      createRoundedBevelBlockGeo(tracker, 0.28 * H, 0.008 * H, 0.036 * H, 0.34, 0.36),
       darkIronwoodMat,
     )
     beaterBlade.position.set(0.165 * H, 0, 0)
@@ -1363,31 +1940,29 @@ export function attachHeldPropFromAtelier(
     tongsGroup.rotation.x = 1.15
     rig.propPivotL.add(tongsGroup)
 
+    const reinGeo = createSmoothShaftGeo(tracker, 0.0055 * H, 0.0068 * H, 0.34 * H, 18)
     for (const sx of [-1, 1] as const) {
-      const rein = new THREE.Mesh(
-        trackStudioGeo(tracker, new THREE.CylinderGeometry(0.0055 * H, 0.0068 * H, 0.34 * H, 7)),
-        forgedIronMat,
-      )
+      const rein = new THREE.Mesh(reinGeo, forgedIronMat)
       rein.rotation.x = Math.PI * 0.5
       rein.rotation.y = -sx * 0.065
       rein.position.set(sx * 0.009 * H, 0, 0.11 * H)
       tongsGroup.add(rein)
     }
     const pivotBoss = new THREE.Mesh(
-      trackStudioGeo(tracker, new THREE.CylinderGeometry(0.013 * H, 0.013 * H, 0.016 * H, 8)),
+      createSmoothShaftGeo(tracker, 0.013 * H, 0.013 * H, 0.016 * H, 22),
       forgedIronMat,
     )
     pivotBoss.position.set(0, 0, 0.235 * H)
     tongsGroup.add(pivotBoss)
 
-    // Clamped glowing `dao quắm` ember iron billet + hot marigold core highlight
+    // Clamped chamfered glowing `dao quắm` ember iron billet + hot marigold core highlight
     const hotBillet = new THREE.Mesh(
-      trackStudioGeo(tracker, new THREE.BoxGeometry(0.03 * H, 0.013 * H, 0.145 * H)),
+      createRoundedBevelBlockGeo(tracker, 0.03 * H, 0.013 * H, 0.145 * H, 0.26, 0.3),
       billetOuterMat,
     )
     hotBillet.position.set(0, 0, 0.34 * H)
     const hotCore = new THREE.Mesh(
-      trackStudioGeo(tracker, new THREE.BoxGeometry(0.02 * H, 0.015 * H, 0.088 * H)),
+      createRoundedBevelBlockGeo(tracker, 0.02 * H, 0.015 * H, 0.088 * H, 0.3, 0.3),
       billetCoreMat,
     )
     hotCore.position.set(0, 0, 0.352 * H)
@@ -1400,34 +1975,32 @@ export function attachHeldPropFromAtelier(
     rig.propPivotR.add(hammerGroup)
 
     const haft = new THREE.Mesh(
-      trackStudioGeo(tracker, new THREE.CylinderGeometry(0.0085 * H, 0.0108 * H, 0.27 * H, 8)),
+      createSmoothShaftGeo(tracker, 0.0085 * H, 0.0108 * H, 0.27 * H, 22),
       woodMat,
     )
     haft.rotation.x = Math.PI * 0.5
     haft.position.z = 0.09 * H
     haft.castShadow = true
 
-    // Square flat striking poll + tapered cross-peen wedge
+    // Chamfered forged striking poll + rounded cross-peen wedge (zero raw BoxGeometry!)
     const hammerHead = new THREE.Mesh(
-      trackStudioGeo(tracker, new THREE.BoxGeometry(0.038 * H, 0.056 * H, 0.038 * H)),
+      createRoundedBevelBlockGeo(tracker, 0.038 * H, 0.056 * H, 0.038 * H, 0.28, 0.28),
       forgedIronMat,
     )
     hammerHead.position.set(0, -0.01 * H, 0.205 * H)
     hammerHead.castShadow = true
 
     const strikeFace = new THREE.Mesh(
-      trackStudioGeo(tracker, new THREE.BoxGeometry(0.036 * H, 0.008 * H, 0.036 * H)),
+      createRoundedBevelBlockGeo(tracker, 0.036 * H, 0.008 * H, 0.036 * H, 0.28, 0.3),
       wornStrikeEdgeMat,
     )
     strikeFace.position.set(0, -0.04 * H, 0.205 * H)
 
     const crossPeen = new THREE.Mesh(
-      trackStudioGeo(tracker, new THREE.ConeGeometry(0.025 * H, 0.036 * H, 4)),
+      createRoundedBevelBlockGeo(tracker, 0.036 * H, 0.03 * H, 0.02 * H, 0.38, 0.36),
       forgedIronMat,
     )
-    crossPeen.rotation.y = Math.PI * 0.25
-    crossPeen.scale.set(1.0, 1.0, 0.52)
-    crossPeen.position.set(0, 0.034 * H, 0.205 * H)
+    crossPeen.position.set(0, 0.031 * H, 0.205 * H)
 
     hammerGroup.add(haft, hammerHead, strikeFace, crossPeen)
   }
@@ -1455,14 +2028,14 @@ export function attachHeldPropFromAtelier(
     rig.propPivotR.add(paddleGroup)
 
     const shaft = new THREE.Mesh(
-      trackStudioGeo(tracker, new THREE.CylinderGeometry(0.0085 * H, 0.01 * H, 0.28 * H, 8)),
+      createSmoothShaftGeo(tracker, 0.0085 * H, 0.01 * H, 0.28 * H, 20),
       curedBambooMat,
     )
     shaft.rotation.x = Math.PI * 0.46
     shaft.position.set(0, -0.01 * H, 0.1 * H)
 
     const blade = new THREE.Mesh(
-      trackStudioGeo(tracker, new THREE.BoxGeometry(0.072 * H, 0.009 * H, 0.125 * H)),
+      createRoundedBevelBlockGeo(tracker, 0.072 * H, 0.009 * H, 0.125 * H, 0.38, 0.34),
       woodMat,
     )
     blade.rotation.x = -0.14
@@ -1492,7 +2065,18 @@ export function attachHeldPropFromAtelier(
     const scoopDish = new THREE.Mesh(
       trackStudioGeo(
         tracker,
-        new THREE.CylinderGeometry(0.036 * H, 0.028 * H, 0.068 * H, 10, 1, false, 0, Math.PI * 1.25),
+        computeSeamlessSmoothNormals(
+          new THREE.CylinderGeometry(
+            0.036 * H,
+            0.028 * H,
+            0.068 * H,
+            26,
+            4,
+            false,
+            0,
+            Math.PI * 1.25,
+          ),
+        ),
       ),
       bambooWovenMat,
     )

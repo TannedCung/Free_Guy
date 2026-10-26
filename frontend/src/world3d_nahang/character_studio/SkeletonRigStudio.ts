@@ -212,8 +212,314 @@ function shiftColorHsl(hex: string, dH: number, dS: number, dL: number): THREE.C
 }
 
 // ============================================================================
-// 2. Organic `LatheGeometry` & Vertex-Sculpted Anatomical Primitives
+// 2. Seam-Welded Smooth Normals & C2 Organic Anatomical Primitives
 // ============================================================================
+
+function quinticSmooth01(x: number): number {
+  const t = x < 0 ? 0 : x > 1 ? 1 : x
+  return t * t * t * (t * (t * 6.0 - 15.0) + 10.0)
+}
+
+let _wHead = new Int32Array(1024)
+let _wCap = 512
+let _wNext = new Int32Array(_wCap)
+let _wCX = new Float32Array(_wCap)
+let _wCY = new Float32Array(_wCap)
+let _wCZ = new Float32Array(_wCap)
+let _wSumNX = new Float32Array(_wCap)
+let _wSumNY = new Float32Array(_wCap)
+let _wSumNZ = new Float32Array(_wCap)
+let _wVertCid = new Int32Array(_wCap)
+
+/**
+ * Welds duplicate UV-seam (`phi = 0 / 2π`), pole-cap, and bevel-strip normals using a zero-string
+ * flat `Int32Array` open-addressed spatial hash (`cellSize = eps * 2.2`, `2x2x2` = 8 integer probes).
+ * Eliminates vertical lighting creases on `LatheGeometry`, `SphereGeometry`, `CylinderGeometry`,
+ * `TorusGeometry`, and `TubeGeometry` while optionally guaranteeing outward radial normal alignment.
+ */
+export function computeSeamlessSmoothNormals<T extends THREE.BufferGeometry>(
+  geo: T,
+  eps = 2e-5,
+  enforceOutwardRadial = false,
+): T {
+  geo.computeVertexNormals()
+  const pos = geo.attributes.position as THREE.BufferAttribute | undefined
+  const norm = geo.attributes.normal as THREE.BufferAttribute | undefined
+  if (!pos || !norm || pos.count === 0) return geo
+
+  const n = pos.count
+  if (n > _wCap) {
+    while (_wCap < n) _wCap <<= 1
+    _wNext = new Int32Array(_wCap)
+    _wCX = new Float32Array(_wCap)
+    _wCY = new Float32Array(_wCap)
+    _wCZ = new Float32Array(_wCap)
+    _wSumNX = new Float32Array(_wCap)
+    _wSumNY = new Float32Array(_wCap)
+    _wSumNZ = new Float32Array(_wCap)
+    _wVertCid = new Int32Array(_wCap)
+  }
+
+  let tableSize = 64
+  while (tableSize < n * 2) tableSize <<= 1
+  if (tableSize > _wHead.length) {
+    _wHead = new Int32Array(tableSize)
+  }
+  _wHead.fill(-1, 0, tableSize)
+  const mask = tableSize - 1
+
+  const cellSize = eps * 2.2
+  const invCell = 1.0 / cellSize
+  const epsSq = eps * eps
+  let clusterCount = 0
+
+  for (let i = 0; i < n; i++) {
+    const rawX = pos.getX(i)
+    const rawY = pos.getY(i)
+    const rawZ = pos.getZ(i)
+    const x = Math.abs(rawX) < 1e-7 ? 0 : rawX
+    const y = Math.abs(rawY) < 1e-7 ? 0 : rawY
+    const z = Math.abs(rawZ) < 1e-7 ? 0 : rawZ
+    if (x !== rawX || y !== rawY || z !== rawZ) {
+      pos.setXYZ(i, x, y, z)
+    }
+
+    const sx = x * invCell
+    const sy = y * invCell
+    const sz = z * invCell
+    const cx = Math.floor(sx)
+    const cy = Math.floor(sy)
+    const cz = Math.floor(sz)
+    const stepX = sx - cx < 0.5 ? -1 : 1
+    const stepY = sy - cy < 0.5 ? -1 : 1
+    const stepZ = sz - cz < 0.5 ? -1 : 1
+
+    let matched = -1
+    let matchedDistSq = Infinity
+    outer: for (let ox = 0; ox <= 1; ox++) {
+      const gx = cx + ox * stepX
+      const hx = Math.imul(gx, 73856093)
+      for (let oy = 0; oy <= 1; oy++) {
+        const gy = cy + oy * stepY
+        const hxy = hx ^ Math.imul(gy, 19349663)
+        for (let oz = 0; oz <= 1; oz++) {
+          const gz = cz + oz * stepZ
+          const slot = (hxy ^ Math.imul(gz, 83492791)) & mask
+          for (let cid = _wHead[slot]; cid !== -1; cid = _wNext[cid]) {
+            const ddx = x - _wCX[cid]
+            const ddy = y - _wCY[cid]
+            const ddz = z - _wCZ[cid]
+            const dSq = ddx * ddx + ddy * ddy + ddz * ddz
+            if (dSq <= epsSq) {
+              matched = cid
+              matchedDistSq = dSq
+              break outer
+            }
+          }
+        }
+      }
+    }
+
+    if (matched < 0) {
+      matched = clusterCount++
+      _wCX[matched] = x
+      _wCY[matched] = y
+      _wCZ[matched] = z
+      _wSumNX[matched] = 0
+      _wSumNY[matched] = 0
+      _wSumNZ[matched] = 0
+      const slot =
+        (Math.imul(cx, 73856093) ^ Math.imul(cy, 19349663) ^ Math.imul(cz, 83492791)) & mask
+      _wNext[matched] = _wHead[slot]
+      _wHead[slot] = matched
+    } else if (matchedDistSq <= 1e-10) {
+      pos.setXYZ(i, _wCX[matched], _wCY[matched], _wCZ[matched])
+    }
+
+    _wVertCid[i] = matched
+    _wSumNX[matched] += norm.getX(i)
+    _wSumNY[matched] += norm.getY(i)
+    _wSumNZ[matched] += norm.getZ(i)
+  }
+
+  for (let c = 0; c < clusterCount; c++) {
+    const len = Math.hypot(_wSumNX[c], _wSumNY[c], _wSumNZ[c])
+    if (len > 1e-8) {
+      const inv = 1.0 / len
+      _wSumNX[c] *= inv
+      _wSumNY[c] *= inv
+      _wSumNZ[c] *= inv
+    } else {
+      _wSumNX[c] = 0
+      _wSumNY[c] = 1
+      _wSumNZ[c] = 0
+    }
+  }
+
+  for (let i = 0; i < n; i++) {
+    const cid = _wVertCid[i]
+    let nx = _wSumNX[cid]
+    const ny = _wSumNY[cid]
+    let nz = _wSumNZ[cid]
+
+    if (enforceOutwardRadial) {
+      const px = pos.getX(i)
+      const pz = pos.getZ(i)
+      const r = Math.hypot(px, pz)
+      if (r > 1e-3) {
+        const rDot = (nx * px + nz * pz) / r
+        if (rDot < 0) {
+          nx -= 2.0 * rDot * (px / r)
+          nz -= 2.0 * rDot * (pz / r)
+          const nLen = Math.hypot(nx, ny, nz) || 1
+          norm.setXYZ(i, nx / nLen, ny / nLen, nz / nLen)
+          continue
+        }
+      }
+    }
+    norm.setXYZ(i, nx, ny, nz)
+  }
+
+  norm.needsUpdate = true
+  return geo
+}
+
+/**
+ * Resamples sparse `[radius, y]` profile anchors (strictly ascending `y`) into a dense, kink-free
+ * C2-interpolated `THREE.Vector2[]` lathe profile with smooth cosine dome end-caps.
+ */
+function sampleC2AxialLatheProfile(
+  anchors: readonly [number, number][],
+  axialSamples = 22,
+  botCapHeight = 0,
+  topCapHeight = 0,
+): THREE.Vector2[] {
+  const n = anchors.length
+  const slopes = new Float64Array(n)
+  const secants = new Float64Array(Math.max(1, n - 1))
+
+  for (let i = 0; i < n - 1; i++) {
+    const dy = Math.max(1e-6, anchors[i + 1][1] - anchors[i][1])
+    secants[i] = (anchors[i + 1][0] - anchors[i][0]) / dy
+  }
+  slopes[0] = secants[0]
+  slopes[n - 1] = secants[n - 2]
+  for (let i = 1; i < n - 1; i++) {
+    if (secants[i - 1] * secants[i] <= 0) {
+      slopes[i] = 0
+    } else {
+      slopes[i] = (secants[i - 1] + secants[i]) * 0.5
+    }
+  }
+  // Fritsch-Carlson monotonicity clamp so smooth interpolation never rings or dips negative
+  for (let i = 0; i < n - 1; i++) {
+    const d = secants[i]
+    if (Math.abs(d) < 1e-8) {
+      slopes[i] = 0
+      slopes[i + 1] = 0
+    } else {
+      const a = slopes[i] / d
+      const b = slopes[i + 1] / d
+      const h = Math.hypot(a, b)
+      if (h > 3.0) {
+        const tau = 3.0 / h
+        slopes[i] = tau * a * d
+        slopes[i + 1] = tau * b * d
+      }
+    }
+  }
+
+  const pts: THREE.Vector2[] = []
+  const r0 = anchors[0][0]
+  const y0 = anchors[0][1]
+  const rLast = anchors[n - 1][0]
+  const yLast = anchors[n - 1][1]
+
+  if (botCapHeight > 1e-6 && r0 > 1e-5) {
+    const capSteps = 4
+    for (let c = 0; c < capSteps; c++) {
+      const u = c / capSteps
+      const ang = u * Math.PI * 0.5
+      pts.push(new THREE.Vector2(r0 * Math.sin(ang), y0 - botCapHeight * Math.cos(ang)))
+    }
+  }
+
+  let segIdx = 0
+  for (let s = 0; s <= axialSamples; s++) {
+    const u = s / axialSamples
+    const y = y0 + (yLast - y0) * u
+    while (segIdx < n - 2 && y > anchors[segIdx + 1][1]) {
+      segIdx++
+    }
+    const ya = anchors[segIdx][1]
+    const yb = anchors[segIdx + 1][1]
+    const h = Math.max(1e-6, yb - ya)
+    const tLin = Math.max(0, Math.min(1, (y - ya) / h))
+    // Blend cubic Hermite with quintic smoothstep for C2 curvature continuity
+    const t2 = tLin * tLin
+    const t3 = t2 * tLin
+    const h00 = 2 * t3 - 3 * t2 + 1
+    const h10 = t3 - 2 * t2 + tLin
+    const h01 = -2 * t3 + 3 * t2
+    const h11 = t3 - t2
+    const rHermite =
+      h00 * anchors[segIdx][0] +
+      h10 * h * slopes[segIdx] +
+      h01 * anchors[segIdx + 1][0] +
+      h11 * h * slopes[segIdx + 1]
+    const rQuintic =
+      anchors[segIdx][0] + (anchors[segIdx + 1][0] - anchors[segIdx][0]) * quinticSmooth01(tLin)
+    const r = Math.max(1e-5, rHermite * 0.72 + rQuintic * 0.28)
+    pts.push(new THREE.Vector2(r, y))
+  }
+
+  if (topCapHeight > 1e-6 && rLast > 1e-5) {
+    const capSteps = 4
+    for (let c = 1; c <= capSteps; c++) {
+      const u = c / capSteps
+      const ang = u * Math.PI * 0.5
+      pts.push(new THREE.Vector2(rLast * Math.cos(ang), yLast + topCapHeight * Math.sin(ang)))
+    }
+  }
+
+  return pts
+}
+
+/**
+ * Builds a closed, end-tapered, seam-welded `TubeGeometry` for organic eyebrows, gouache lips,
+ * wisdom smile lines, and soft clavicle bridges (zero open hexagonal pipe ends!).
+ */
+function createTaperedSmoothTubeGeo(
+  tracker: StudioResourceTracker,
+  curve: THREE.Curve<THREE.Vector3>,
+  tubularSegs: number,
+  maxRadius: number,
+  radialSegs: number,
+  tipPower = 0.58,
+): THREE.BufferGeometry {
+  const geo = new THREE.TubeGeometry(curve, tubularSegs, maxRadius, radialSegs, false)
+  const pos = geo.attributes.position as THREE.BufferAttribute
+  const ringStride = radialSegs + 1
+  const cPt = new THREE.Vector3()
+
+  for (let ti = 0; ti <= tubularSegs; ti++) {
+    const u = ti / tubularSegs
+    curve.getPointAt(u, cPt)
+    const taper =
+      ti === 0 || ti === tubularSegs ? 0.0 : Math.pow(Math.max(0, Math.sin(u * Math.PI)), tipPower)
+    const base = ti * ringStride
+    for (let ri = 0; ri <= radialSegs; ri++) {
+      const idx = base + ri
+      const vx = cPt.x + (pos.getX(idx) - cPt.x) * taper
+      const vy = cPt.y + (pos.getY(idx) - cPt.y) * taper
+      const vz = cPt.z + (pos.getZ(idx) - cPt.z) * taper
+      pos.setXYZ(idx, vx, vy, vz)
+    }
+  }
+
+  computeSeamlessSmoothNormals(geo)
+  return trackStudioGeo(tracker, geo)
+}
 
 function createOrganicLimbLatheGeo(
   tracker: StudioResourceTracker,
@@ -223,23 +529,68 @@ function createOrganicLimbLatheGeo(
   bellyT: number,
   distalR: number,
   scaleZ = 0.94,
-  radialSegs = 14,
+  radialSegs = 30,
 ): THREE.BufferGeometry {
-  // Strictly ascending `y` from distal tip (`-segLen`) up to proximal cap (`+proximalR * 0.55`)
-  // so `THREE.LatheGeometry` winds all triangles with outward-pointing normals!
-  const pts = [
-    new THREE.Vector2(0.0001, -segLen - distalR * 0.32),
-    new THREE.Vector2(distalR * 0.72, -segLen - distalR * 0.24),
-    new THREE.Vector2(distalR, -segLen),
-    new THREE.Vector2((bellyR + distalR) * 0.51, -segLen * (bellyT + (1.0 - bellyT) * 0.56)),
-    new THREE.Vector2(bellyR, -segLen * bellyT),
-    new THREE.Vector2(proximalR, 0.0),
-    new THREE.Vector2(proximalR * 0.78, proximalR * 0.34),
-    new THREE.Vector2(0.0001, proximalR * 0.55),
+  // Proximal & distal joint domes sit at `0.98x` of the limb cross-section radius, tucked cleanly
+  // inside the C2 limb taper so knee/elbow/hip/shoulder joints bend with zero robot ball bulges!
+  const proxDomeR = proximalR * 0.985
+  const distDomeR = distalR * 0.985
+  const lowMidT = bellyT + (1.0 - bellyT) * 0.55
+  const lowMidR =
+    bellyR + (distalR - bellyR) * quinticSmooth01((lowMidT - bellyT) / Math.max(0.05, 1.0 - bellyT))
+  const highMidT = bellyT * 0.45
+  const highMidR =
+    proximalR + (bellyR - proximalR) * quinticSmooth01(highMidT / Math.max(0.05, bellyT))
+
+  const anchors: [number, number][] = [
+    [distDomeR, -segLen],
+    [lowMidR, -segLen * lowMidT],
+    [bellyR, -segLen * bellyT],
+    [highMidR, -segLen * highMidT],
+    [proxDomeR, 0.0],
   ]
+  const pts = sampleC2AxialLatheProfile(anchors, 22, distDomeR * 0.72, proxDomeR * 0.78)
+  const geo = new THREE.LatheGeometry(pts, Math.max(28, radialSegs))
+  geo.scale(1.0, 1.0, scaleZ)
+  computeSeamlessSmoothNormals(geo, 2e-5, true)
+  return trackStudioGeo(tracker, geo)
+}
+
+/**
+ * Curved, C2-tapered Studio Ghibli finger or 3-finger mitten arc extending along `-Y` with a
+ * subtle natural palmar flexion toward `+Z` and rounded fingertip pad.
+ */
+function createCurvedDigitGeo(
+  tracker: StudioResourceTracker,
+  segLen: number,
+  proximalR: number,
+  bellyR: number,
+  distalR: number,
+  palmarCurveZ: number,
+  scaleZ = 0.9,
+  radialSegs = 28,
+): THREE.BufferGeometry {
+  const proxDomeR = proximalR * 0.98
+  const anchors: [number, number][] = [
+    [distalR * 0.96, -segLen],
+    [(bellyR + distalR) * 0.52, -segLen * 0.74],
+    [bellyR, -segLen * 0.44],
+    [proxDomeR, 0.0],
+  ]
+  const pts = sampleC2AxialLatheProfile(anchors, 18, distalR * 0.78, proxDomeR * 0.72)
   const geo = new THREE.LatheGeometry(pts, radialSegs)
   geo.scale(1.0, 1.0, scaleZ)
-  geo.computeVertexNormals()
+
+  const pos = geo.attributes.position as THREE.BufferAttribute
+  for (let i = 0; i < pos.count; i++) {
+    const py = pos.getY(i)
+    const t = Math.max(0, Math.min(1, -py / Math.max(1e-4, segLen)))
+    // Smooth quadratic palmar arc so digits curve gracefully around tool/instrument shafts
+    const dz = palmarCurveZ * t * t
+    pos.setZ(i, pos.getZ(i) + dz)
+  }
+
+  computeSeamlessSmoothNormals(geo)
   return trackStudioGeo(tracker, geo)
 }
 
@@ -261,18 +612,17 @@ function createLumbarTorsoLatheGeo(
   const depthScale =
     bodyBuild === 'plump' ? 0.86 : bodyBuild === 'stocky' ? 0.78 : bodyBuild === 'athletic' ? 0.71 : 0.66
 
-  const pts = [
-    new THREE.Vector2(0.0001, -lumbarLen * 0.16),
-    new THREE.Vector2(halfTorsoW * 0.72 * hipBridgeMul, -lumbarLen * 0.08),
-    new THREE.Vector2(halfTorsoW * 0.82 * hipBridgeMul, 0.0),
-    new THREE.Vector2(halfTorsoW * 0.78 * waistMul, lumbarLen * 0.46),
-    new THREE.Vector2(halfTorsoW * 0.83 * waistMul, lumbarLen * 0.96),
-    new THREE.Vector2(halfTorsoW * 0.66 * waistMul, lumbarLen * 1.12),
-    new THREE.Vector2(0.0001, lumbarLen * 1.18),
+  const anchors: [number, number][] = [
+    [halfTorsoW * 0.76 * hipBridgeMul, -lumbarLen * 0.06],
+    [halfTorsoW * 0.82 * hipBridgeMul, 0.0],
+    [halfTorsoW * 0.78 * waistMul, lumbarLen * 0.46],
+    [halfTorsoW * 0.83 * waistMul, lumbarLen * 0.96],
+    [halfTorsoW * 0.72 * waistMul, lumbarLen * 1.08],
   ]
-  const geo = new THREE.LatheGeometry(pts, 18)
+  const pts = sampleC2AxialLatheProfile(anchors, 22, lumbarLen * 0.1, lumbarLen * 0.1)
+  const geo = new THREE.LatheGeometry(pts, 32)
   geo.scale(1.0, 1.0, depthScale)
-  geo.computeVertexNormals()
+  computeSeamlessSmoothNormals(geo, 2e-5, true)
   return trackStudioGeo(tracker, geo)
 }
 
@@ -301,19 +651,18 @@ function createThoracicRibcageLatheGeo(
   const depthScale =
     bodyBuild === 'plump' ? 0.85 : bodyBuild === 'stocky' ? 0.79 : bodyBuild === 'athletic' ? 0.74 : 0.68
 
-  const pts = [
-    new THREE.Vector2(0.0001, -thoracicLen * 0.12),
-    new THREE.Vector2(halfTorsoW * 0.74 * lowerRibMul, -thoracicLen * 0.04),
-    new THREE.Vector2(halfTorsoW * 0.84 * lowerRibMul, thoracicLen * 0.06),
-    new THREE.Vector2(halfTorsoW * 0.95 * chestMul, thoracicLen * 0.48),
-    new THREE.Vector2(halfTorsoW * 0.98 * chestMul, thoracicLen * 0.76),
-    new THREE.Vector2(halfTorsoW * 0.64, thoracicLen * 0.95),
-    new THREE.Vector2(halfTorsoW * 0.36, thoracicLen * 1.02),
-    new THREE.Vector2(0.0001, thoracicLen * 1.04),
+  const anchors: [number, number][] = [
+    [halfTorsoW * 0.76 * lowerRibMul, -thoracicLen * 0.04],
+    [halfTorsoW * 0.85 * lowerRibMul, thoracicLen * 0.08],
+    [halfTorsoW * 0.95 * chestMul, thoracicLen * 0.48],
+    [halfTorsoW * 0.97 * chestMul, thoracicLen * 0.74],
+    [halfTorsoW * 0.66, thoracicLen * 0.93],
+    [halfTorsoW * 0.38, thoracicLen * 1.0],
   ]
-  const geo = new THREE.LatheGeometry(pts, 18)
+  const pts = sampleC2AxialLatheProfile(anchors, 24, thoracicLen * 0.08, thoracicLen * 0.045)
+  const geo = new THREE.LatheGeometry(pts, 34)
   geo.scale(1.0, 1.0, depthScale)
-  geo.computeVertexNormals()
+  computeSeamlessSmoothNormals(geo, 2e-5, true)
   return trackStudioGeo(tracker, geo)
 }
 
@@ -324,22 +673,21 @@ function createTaperedNeckLatheGeo(
   limbScale: number,
 ): THREE.BufferGeometry {
   const baseR = headR * 0.43 * Math.max(0.92, Math.min(1.1, limbScale))
-  const midR = headR * 0.33 * Math.max(0.92, Math.min(1.08, limbScale))
+  const midR = headR * 0.335 * Math.max(0.92, Math.min(1.08, limbScale))
   const topR = headR * 0.36 * Math.max(0.92, Math.min(1.08, limbScale))
   const totalH = neckLen + headR * 0.56
 
-  const pts = [
-    new THREE.Vector2(0.0001, -neckLen * 0.22),
-    new THREE.Vector2(baseR * 1.12, -neckLen * 0.08),
-    new THREE.Vector2(baseR, 0.0),
-    new THREE.Vector2(midR, totalH * 0.46),
-    new THREE.Vector2(topR, totalH * 0.88),
-    new THREE.Vector2(topR * 0.72, totalH),
-    new THREE.Vector2(0.0001, totalH),
+  const anchors: [number, number][] = [
+    [baseR * 1.14, -neckLen * 0.1],
+    [baseR, 0.0],
+    [midR, totalH * 0.46],
+    [topR, totalH * 0.86],
+    [topR * 0.78, totalH * 0.95],
   ]
-  const geo = new THREE.LatheGeometry(pts, 14)
+  const pts = sampleC2AxialLatheProfile(anchors, 20, neckLen * 0.12, totalH * 0.055)
+  const geo = new THREE.LatheGeometry(pts, 32)
   geo.scale(1.0, 1.0, 0.92)
-  geo.computeVertexNormals()
+  computeSeamlessSmoothNormals(geo, 2e-5, true)
   return trackStudioGeo(tracker, geo)
 }
 
@@ -347,8 +695,7 @@ function createTaperedNeckLatheGeo(
  * Split Studio Ghibli rearfoot/arch shoe geometry mounted inside `heelPivotL/R` (whose origin
  * sits at `(0, -ankleHeight, heelOffsetZ)` on the `y = 0.000m` ground plane).
  *  - Every plantar sole vertex in `[0, ballSpanZ]` sits at exact `localY = 0.000m`.
- *  - The short heel rocker behind `heelOffsetZ` (`localZ < 0`) curves gently upward (`localY >= 0`)
- *    so heel-strike dorsiflexion never pokes below `y = 0`.
+ *  - Smooth C2 sole-to-upper bevel eliminates boxy heel bricks while preserving `y = 0.000m` contact.
  */
 function createSplitRearShoeGeo(
   tracker: StudioResourceTracker,
@@ -357,7 +704,7 @@ function createSplitRearShoeGeo(
   rearSpanZ: number, // negative: `shoeHeelZ - heelOffsetZ`
   ballSpanZ: number, // positive: `ballOffsetZ - heelOffsetZ`
 ): THREE.BufferGeometry {
-  const geo = new THREE.SphereGeometry(1.0, 14, 10)
+  const geo = new THREE.SphereGeometry(1.0, 32, 22)
   const pos = geo.attributes.position as THREE.BufferAttribute
   const zMin = rearSpanZ
   const zMax = ballSpanZ * 1.06
@@ -371,7 +718,9 @@ function createSplitRearShoeGeo(
 
     const tZ = (uz + 1.0) * 0.5 // 0 at back of heel, 1 at ball crease
     const widthMul = 0.84 + 0.18 * Math.sin(tZ * Math.PI * 0.78)
-    const px = ux * footHalfW * widthMul
+    // Gentle C2 plantar sole-edge rounding so lower hemisphere wraps smoothly without a hard brick corner
+    const soleEdgeRound = uy < 0.0 ? 1.0 - 0.12 * quinticSmooth01(Math.min(1, -uy)) : 1.0
+    const px = ux * footHalfW * widthMul * soleEdgeRound
     const pz = midZ + uz * halfLen
 
     // Subtle upward heel rocker bevel only behind `heelOffsetZ` (`pz < 0`)
@@ -380,14 +729,19 @@ function createSplitRearShoeGeo(
 
     let py: number
     if (uy <= 0.0) {
-      py = heelBevel
+      // Center of sole (`rPlanar < 0.78`) stays strictly at `heelBevel` (`0.000m` forward of heel);
+      // outer 22% perimeter curves smoothly upward by a soft 1.5mm welt fillet
+      const rPlanar = Math.hypot(ux, uz * 0.65)
+      const perimeterLift =
+        rPlanar > 0.78 ? quinticSmooth01((rPlanar - 0.78) / 0.22) * ankleHeight * 0.035 : 0
+      py = heelBevel + perimeterLift * (1.0 - Math.min(1, -uy * 0.85))
     } else {
-      const collarProfile = 1.04 - 0.34 * tZ
-      py = heelBevel + uy * ankleHeight * collarProfile
+      const collarProfile = 1.04 - 0.34 * quinticSmooth01(tZ)
+      py = heelBevel + Math.pow(uy, 0.92) * ankleHeight * collarProfile
     }
     pos.setXYZ(i, px, Math.max(0.0, py), pz)
   }
-  geo.computeVertexNormals()
+  computeSeamlessSmoothNormals(geo)
   return trackStudioGeo(tracker, geo)
 }
 
@@ -404,7 +758,7 @@ function createSplitForeToeShoeGeo(
   toeSpanZ: number, // positive: `shoeToeZ - ballOffsetZ`
   upturnedSlipper: boolean,
 ): THREE.BufferGeometry {
-  const geo = new THREE.SphereGeometry(1.0, 14, 10)
+  const geo = new THREE.SphereGeometry(1.0, 32, 22)
   const pos = geo.attributes.position as THREE.BufferAttribute
   const zMin = -toeSpanZ * 0.22 // smooth internal hinge overlap into arch
   const zMax = toeSpanZ
@@ -420,35 +774,39 @@ function createSplitForeToeShoeGeo(
     const taper = upturnedSlipper
       ? 1.02 - 0.42 * Math.pow(tZ, 1.65)
       : 1.02 - 0.22 * Math.pow(tZ, 1.8)
-    const px = ux * footHalfW * Math.max(0.32, taper)
+    const soleEdgeRound = uy < 0.0 ? 1.0 - 0.12 * quinticSmooth01(Math.min(1, -uy)) : 1.0
+    const px = ux * footHalfW * Math.max(0.32, taper) * soleEdgeRound
     const pz = midZ + uz * halfLen
 
-    // Slight toe-spring bevel at the very front 22% so toe-off rolls smoothly
+    // Slight C2 toe-spring bevel at the very front 22% so toe-off rolls smoothly
     const toeSpring =
       tZ > 0.78
-        ? Math.pow((tZ - 0.78) / 0.22, 2) * ankleHeight * (upturnedSlipper ? 0.38 : 0.08)
+        ? Math.pow(quinticSmooth01((tZ - 0.78) / 0.22), 1.5) *
+          ankleHeight *
+          (upturnedSlipper ? 0.38 : 0.08)
         : 0
 
     let py: number
     if (uy <= 0.0) {
       py = toeSpring
     } else {
-      const vampHeight = ankleHeight * (0.68 - 0.28 * tZ)
-      py = toeSpring + uy * vampHeight
-      if (upturnedSlipper && tZ > 0.74) {
-        const curl = (tZ - 0.74) / 0.26
+      const vampHeight = ankleHeight * (0.68 - 0.28 * quinticSmooth01(tZ))
+      py = toeSpring + Math.pow(uy, 0.92) * vampHeight
+      if (upturnedSlipper && tZ > 0.72) {
+        const curl = quinticSmooth01((tZ - 0.72) / 0.28)
         py += curl * curl * ankleHeight * 0.26
       }
     }
     pos.setXYZ(i, px, Math.max(0.0, py), pz)
   }
-  geo.computeVertexNormals()
+  computeSeamlessSmoothNormals(geo)
   return trackStudioGeo(tracker, geo)
 }
 
 /**
- * Vertex-sculpted Studio Ghibli cranium & face with orbital socket concavity, soft zygomatic
- * cheek fullness, gentle jawline taper, and normal-transfer softening for Kazuo Oga gouache light.
+ * Vertex-sculpted Studio Ghibli cranium & face (`36 x 28` segments) with C2-continuous orbital
+ * socket concavity, soft zygomatic cheek fullness, gentle heart-shaped jawline/chin contour,
+ * seam-welded normals, and Kazuo Oga gouache spherical normal softening.
  */
 function createStudioGhibliHeadGeo(
   tracker: StudioResourceTracker,
@@ -456,7 +814,7 @@ function createStudioGhibliHeadGeo(
   ageCharacter: GhibliAgeCharacter,
   bodyBuild: GhibliBodyBuild,
 ): THREE.BufferGeometry {
-  const geo = new THREE.SphereGeometry(headR, 28, 20)
+  const geo = new THREE.SphereGeometry(headR, 36, 28)
   const pos = geo.attributes.position as THREE.BufferAttribute
   const isChild = ageCharacter === 'child'
   const isPlump = bodyBuild === 'plump'
@@ -471,43 +829,51 @@ function createStudioGhibliHeadGeo(
     const ny = y / headR
     const nz = z / headR
 
-    // Warm Miyazaki zygomatic cheek apples (`ny` around `-0.08..-0.36`)
-    if (ny < 0.08 && ny > -0.56) {
-      const cheekEnv = Math.cos(((ny + 0.24) / 0.32) * Math.PI * 0.5)
-      x *= 1.0 + cheekStrength * Math.max(0, cheekEnv)
+    // Smooth C2 Miyazaki zygomatic cheek apples (`ny` around `-0.08..-0.36`)
+    if (ny < 0.12 && ny > -0.6) {
+      const uCheek = 1.0 - Math.min(1, Math.abs(ny + 0.24) / 0.36)
+      const cheekEnv = quinticSmooth01(uCheek)
+      const frontWeight = nz > -0.2 ? quinticSmooth01(Math.min(1, (nz + 0.2) / 0.85)) : 0
+      x *= 1.0 + cheekStrength * cheekEnv * (0.45 + 0.55 * frontWeight)
+      z += headR * cheekStrength * 0.22 * cheekEnv * frontWeight * Math.min(1, Math.abs(nx) * 1.4)
     }
 
-    // Graceful tapered Studio Ghibli heart/inverted-egg lower jaw & chin curve
-    if (ny < -0.15) {
-      const tJaw = Math.min(1, (-0.15 - ny) / 0.85)
-      const jawTaperX = 1.0 - (isChild ? 0.23 : isPlump ? 0.21 : 0.33) * Math.pow(tJaw, 1.32)
+    // Smooth C2 Studio Ghibli heart/inverted-egg lower jaw & chin curve (zero slope kinks)
+    if (ny < -0.12) {
+      const tJaw = quinticSmooth01(Math.min(1, (-0.12 - ny) / 0.88))
+      const jawTaperX = 1.0 - (isChild ? 0.23 : isPlump ? 0.21 : 0.32) * Math.pow(tJaw, 1.15)
       x *= jawTaperX
-      if (nz > 0) {
-        z *= 1.0 - 0.12 * Math.pow(tJaw, 1.8)
-        // Subtle defined Miyazaki chin contour at lower anterior mandible
-        if (nz > 0.25 && ny < -0.52) {
-          const chinArc = Math.sin(Math.min(1, (-0.52 - ny) / 0.44) * Math.PI)
-          z += headR * 0.024 * chinArc
-        }
-      } else {
-        z *= 1.0 - 0.16 * Math.pow(tJaw, 1.4)
+      const antBlend = quinticSmooth01((nz + 1.0) * 0.5)
+      const zScaleAnt = 1.0 - 0.115 * Math.pow(tJaw, 1.55)
+      const zScalePost = 1.0 - 0.155 * Math.pow(tJaw, 1.25)
+      z *= zScalePost + (zScaleAnt - zScalePost) * antBlend
+
+      // Softly blended Miyazaki chin cushion at lower anterior mandible
+      if (nz > 0.15 && ny < -0.48) {
+        const chinY = Math.sin(quinticSmooth01(Math.min(1, (-0.48 - ny) / 0.48)) * Math.PI)
+        const chinX = quinticSmooth01(Math.max(0, 1.0 - Math.abs(nx) / 0.48))
+        const chinZ = quinticSmooth01(Math.min(1, (nz - 0.15) / 0.55))
+        z += headR * 0.024 * chinY * chinX * chinZ
       }
     }
 
-    // Subtle orbital eye-socket nestling aligned with wide-set Miyazaki eyes
-    if (nz > 0.55 && Math.abs(ny - 0.065) < 0.19) {
+    // Subtle C2 orbital eye-socket nestling aligned with wide-set Miyazaki eyes
+    if (nz > 0.45 && Math.abs(ny - 0.065) < 0.22) {
       const eyeDistL = Math.hypot(nx + eyeCenterAbsX, (ny - 0.065) * 1.15)
       const eyeDistR = Math.hypot(nx - eyeCenterAbsX, (ny - 0.065) * 1.15)
       const minEyeDist = Math.min(eyeDistL, eyeDistR)
-      if (minEyeDist < 0.2) {
-        const socketCup = Math.cos((minEyeDist / 0.2) * Math.PI * 0.5)
-        z -= headR * 0.01 * socketCup
+      if (minEyeDist < 0.22) {
+        const socketCup = quinticSmooth01(1.0 - minEyeDist / 0.22)
+        const zGate = quinticSmooth01(Math.min(1, (nz - 0.45) / 0.3))
+        z -= headR * 0.01 * socketCup * zGate
       }
     }
 
-    // Slight forward brow fullness
-    if (nz > 0.3 && ny > 0.2 && ny < 0.44) {
-      z += headR * 0.016 * Math.cos(((ny - 0.32) / 0.12) * Math.PI * 0.5)
+    // Smooth C2 forward brow fullness
+    if (nz > 0.2 && ny > 0.16 && ny < 0.48) {
+      const browEnv = quinticSmooth01(1.0 - Math.min(1, Math.abs(ny - 0.32) / 0.16))
+      const browZ = quinticSmooth01(Math.min(1, (nz - 0.2) / 0.45))
+      z += headR * 0.015 * browEnv * browZ
     }
 
     y *= isChild ? 1.0 : 1.03
@@ -515,16 +881,17 @@ function createStudioGhibliHeadGeo(
     pos.setXYZ(i, x, y, z)
   }
 
-  geo.computeVertexNormals()
+  // First weld UV seam & pole normals, then blend with smooth cranial gouache normal field
+  computeSeamlessSmoothNormals(geo)
   const norm = geo.attributes.normal as THREE.BufferAttribute
   for (let i = 0; i < pos.count; i++) {
     const rx = pos.getX(i)
     const ry = pos.getY(i) - headR * 0.04
     const rz = pos.getZ(i) + headR * 0.05
     const rLen = Math.hypot(rx, ry, rz) || 1
-    const nx = norm.getX(i) * 0.46 + (rx / rLen) * 0.54
-    const ny = norm.getY(i) * 0.46 + (ry / rLen) * 0.54
-    const nz = norm.getZ(i) * 0.46 + (rz / rLen) * 0.54
+    const nx = norm.getX(i) * 0.42 + (rx / rLen) * 0.58
+    const ny = norm.getY(i) * 0.42 + (ry / rLen) * 0.58
+    const nz = norm.getZ(i) * 0.42 + (rz / rLen) * 0.58
     const nLen = Math.hypot(nx, ny, nz) || 1
     norm.setXYZ(i, nx / nLen, ny / nLen, nz / nLen)
   }
@@ -537,23 +904,37 @@ function createSculptedEarGeo(
   headR: number,
   sideSign: -1 | 1,
 ): THREE.BufferGeometry {
-  const geo = new THREE.SphereGeometry(headR * 0.21, 10, 9)
+  const earR = headR * 0.21
+  const geo = new THREE.SphereGeometry(earR, 26, 20)
   const pos = geo.attributes.position as THREE.BufferAttribute
   for (let i = 0; i < pos.count; i++) {
     let x = pos.getX(i)
     const y = pos.getY(i)
     let z = pos.getZ(i)
-    const ny = y / (headR * 0.21)
-    // Taper lower earlobe gently and cup forward helix rim
-    const lobeTaper = ny < -0.2 ? 1.0 - 0.18 * ((-0.2 - ny) / 0.8) : 1.0 + 0.08 * ny
+    const nx = x / earR
+    const ny = y / earR
+    const nz = z / earR
+
+    // Smooth C2 lower earlobe taper + curved outer helix rim & gentle concha hollow
+    const lobeTaper =
+      ny < -0.15
+        ? 1.0 - 0.2 * quinticSmooth01(Math.min(1, (-0.15 - ny) / 0.85))
+        : 1.0 + 0.07 * quinticSmooth01(Math.min(1, (ny + 0.15) / 1.15))
     x *= 0.52 * lobeTaper
-    z *= 0.72 * lobeTaper
-    if (sideSign * x > 0 && z > 0) {
-      z -= headR * 0.022 * Math.max(0, 1.0 - Math.abs(ny))
+    z *= 0.74 * lobeTaper
+
+    if (nz > 0) {
+      const radialRim = Math.min(1, Math.hypot(nx, ny * 0.85))
+      const conchaCup = quinticSmooth01(Math.max(0, 1.0 - radialRim / 0.78))
+      const helixRoll = radialRim > 0.68 ? quinticSmooth01((radialRim - 0.68) / 0.32) : 0
+      if (sideSign * nx > -0.2) {
+        z -= headR * 0.024 * conchaCup
+      }
+      z += headR * 0.008 * helixRoll
     }
     pos.setXYZ(i, x, y * 1.04, z)
   }
-  geo.computeVertexNormals()
+  computeSeamlessSmoothNormals(geo)
   return trackStudioGeo(tracker, geo)
 }
 
@@ -562,13 +943,14 @@ function createSculptedNoseBridgeGeo(
   headR: number,
   profile: GhibliNoseProfile,
 ): THREE.BufferGeometry {
-  // Subtle, slender Miyazaki button/bridge wedge (never a bulbous sphere!)
+  // Smoothly feathered Miyazaki nose bridge & tip (`28 x 22` segments) with cranial normal transfer
+  // so the nasal root and alar base melt seamlessly into the surrounding face without polygon edges!
   const baseR = headR * 0.068
-  const geo = new THREE.SphereGeometry(baseR, 12, 10)
+  const geo = new THREE.SphereGeometry(baseR, 28, 22)
   const pos = geo.attributes.position as THREE.BufferAttribute
   const widthMul = profile === 'broad_warm' ? 1.08 : profile === 'button' ? 0.92 : 0.86
   const lenMul = profile === 'straight_bridge' ? 1.32 : profile === 'broad_warm' ? 1.18 : 0.98
-  const projMul = profile === 'button' ? 0.98 : 1.16
+  const projMul = profile === 'button' ? 0.96 : 1.12
 
   for (let i = 0; i < pos.count; i++) {
     let x = pos.getX(i)
@@ -576,26 +958,42 @@ function createSculptedNoseBridgeGeo(
     let z = pos.getZ(i)
     const ny = y / baseR // +1 bridge root -> -1 tip/base
 
-    // Crisp narrow upper bridge tapering gently to a delicate wedge tip
-    const bridgeTaper = ny > 0 ? 0.36 + 0.36 * (1.0 - ny) : 0.72 + 0.14 * (1.0 + ny)
+    const uBridge = quinticSmooth01((1.0 - ny) * 0.5) // 0 at root, 1 at base
+    const bridgeTaper = 0.38 + 0.48 * Math.sin(Math.min(1, uBridge * 1.12) * Math.PI * 0.65)
     x *= widthMul * bridgeTaper
     y *= lenMul
     if (z > 0) {
-      // Peak forward projection near the lower-middle nasal tip (`ny ~ -0.25`)
-      const tipEnv = Math.max(0.25, Math.cos(((ny + 0.25) / 1.25) * Math.PI * 0.5))
-      z *= projMul * (0.45 + 0.88 * tipEnv)
-      // Gentle triangular Miyazaki highlight ridge along midline
-      const ridgeBoost = Math.max(0, 1.0 - Math.abs(x / (baseR * 0.6))) * baseR * 0.16 * tipEnv
-      z += ridgeBoost
-      if (profile === 'button' && ny < -0.1) {
-        y += headR * 0.016 * (-0.1 - ny)
+      const tipDist = Math.min(1, Math.abs(ny + 0.24) / 1.24)
+      const tipEnv = 0.22 + 0.78 * quinticSmooth01(1.0 - tipDist)
+      z *= projMul * (0.42 + 0.86 * tipEnv)
+      // Smooth bell-curve midline highlight (no sharp |x| V-ridge!)
+      const xNorm = x / (baseR * 0.62)
+      const ridgeBell = Math.exp(-xNorm * xNorm * 2.2)
+      z += baseR * 0.14 * ridgeBell * tipEnv
+      if (profile === 'button' && ny < -0.08) {
+        y += headR * 0.015 * quinticSmooth01(Math.min(1, (-0.08 - ny) / 0.92))
       }
     } else {
-      z *= 0.32
+      z *= 0.34
     }
     pos.setXYZ(i, x, y, z)
   }
-  geo.computeVertexNormals()
+
+  computeSeamlessSmoothNormals(geo)
+  // Softly blend nasal normals toward the underlying anterior face normal (`+Z` cranial arc)
+  const norm = geo.attributes.normal as THREE.BufferAttribute
+  for (let i = 0; i < pos.count; i++) {
+    const px = pos.getX(i)
+    const py = pos.getY(i) - headR * 0.042
+    const pz = pos.getZ(i) + headR * 0.946
+    const cLen = Math.hypot(px, py, pz) || 1
+    const nx = norm.getX(i) * 0.56 + (px / cLen) * 0.44
+    const ny = norm.getY(i) * 0.56 + (py / cLen) * 0.44
+    const nz = norm.getZ(i) * 0.56 + (pz / cLen) * 0.44
+    const nLen = Math.hypot(nx, ny, nz) || 1
+    norm.setXYZ(i, nx / nLen, ny / nLen, nz / nLen)
+  }
+  norm.needsUpdate = true
   return trackStudioGeo(tracker, geo)
 }
 
@@ -605,7 +1003,7 @@ function createConcaveScleraGeo(
   scaleX: number,
   scaleY: number,
 ): THREE.BufferGeometry {
-  const geo = new THREE.SphereGeometry(radius, 12, 10)
+  const geo = new THREE.SphereGeometry(radius, 24, 18)
   const pos = geo.attributes.position as THREE.BufferAttribute
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i) * scaleX
@@ -618,7 +1016,7 @@ function createConcaveScleraGeo(
     }
     pos.setXYZ(i, x, y, z)
   }
-  geo.computeVertexNormals()
+  computeSeamlessSmoothNormals(geo)
   return trackStudioGeo(tracker, geo)
 }
 
@@ -627,20 +1025,29 @@ function createSculptedPalmGeo(
   H: number,
   limbScale: number,
 ): THREE.BufferGeometry {
-  const r = 0.024 * H * limbScale
-  const geo = new THREE.SphereGeometry(r, 10, 9)
+  const r = 0.0235 * H * limbScale
+  const geo = new THREE.SphereGeometry(r, 30, 22)
   const pos = geo.attributes.position as THREE.BufferAttribute
   for (let i = 0; i < pos.count; i++) {
-    let x = pos.getX(i) * 0.92
-    const y = pos.getY(i) * 1.14 - 0.015 * H * limbScale
-    let z = pos.getZ(i) * 0.56
-    const ny = pos.getY(i) / r
-    // Slightly broader across MCP knuckles than wrist crease + subtle palmar hollow
-    if (ny < 0) x *= 1.08
-    if (z > 0 && Math.abs(ny) < 0.6) z -= 0.0025 * H * limbScale
+    const rawX = pos.getX(i)
+    const rawY = pos.getY(i)
+    const rawZ = pos.getZ(i)
+    const ny = rawY / r // +1 at wrist dome, -1 at MCP knuckle arch
+
+    // Smooth C2 taper from wrist cross-section (`0.97x` forearm match) to broader MCP knuckle arch
+    const mcpSpread = 0.88 + 0.2 * quinticSmooth01(Math.min(1, (1.0 - ny) * 0.55))
+    const x = rawX * mcpSpread
+    const y = rawY * 1.12 - 0.0145 * H * limbScale
+    let z = rawZ * (0.56 + 0.12 * quinticSmooth01(Math.max(0, ny)))
+
+    // Soft palmar hollow on anterior face + gentle dorsal hand arch
+    if (z > 0) {
+      const hollow = quinticSmooth01(Math.max(0, 1.0 - Math.abs(ny) / 0.72))
+      z -= 0.0022 * H * limbScale * hollow
+    }
     pos.setXYZ(i, x, y, z)
   }
-  geo.computeVertexNormals()
+  computeSeamlessSmoothNormals(geo)
   return trackStudioGeo(tracker, geo)
 }
 
@@ -683,7 +1090,10 @@ function buildExpressiveGhibliHeadAndFace(
   headPivot.add(headMesh)
 
   // 2. Sculpted Ghibli ears + warm inner concha shadow hollow
-  const conchaGeo = trackStudioGeo(tracker, new THREE.SphereGeometry(headR * 0.105, 8, 7))
+  const conchaGeo = trackStudioGeo(
+    tracker,
+    computeSeamlessSmoothNormals(new THREE.SphereGeometry(headR * 0.105, 18, 14)),
+  )
   for (const s of [-1, 1] as const) {
     const earGroup = new THREE.Group()
     earGroup.name = s < 0 ? 'earGroupL' : 'earGroupR'
@@ -716,7 +1126,10 @@ function buildExpressiveGhibliHeadAndFace(
   noseGroup.add(noseBridge)
 
   const noseUnderShadow = new THREE.Mesh(
-    trackStudioGeo(tracker, new THREE.SphereGeometry(headR * 0.036, 8, 6)),
+    trackStudioGeo(
+      tracker,
+      computeSeamlessSmoothNormals(new THREE.SphereGeometry(headR * 0.036, 18, 14)),
+    ),
     shadedSkinMat,
   )
   noseUnderShadow.scale.set(
@@ -762,17 +1175,37 @@ function buildExpressiveGhibliHeadAndFace(
 
   const scleraR = headR * 0.126
   const scleraGeo = createConcaveScleraGeo(tracker, scleraR, eyeScaleX, eyeScaleY)
-  const irisGeo = trackStudioGeo(tracker, new THREE.SphereGeometry(headR * 0.088, 14, 10))
-  const pupilGeo = trackStudioGeo(tracker, new THREE.SphereGeometry(headR * 0.045, 10, 8))
-  const catchPrimaryGeo = trackStudioGeo(tracker, new THREE.SphereGeometry(headR * 0.03, 8, 6))
-  const catchSecondaryGeo = trackStudioGeo(tracker, new THREE.SphereGeometry(headR * 0.016, 6, 5))
+  const irisGeo = trackStudioGeo(
+    tracker,
+    computeSeamlessSmoothNormals(new THREE.SphereGeometry(headR * 0.088, 24, 16)),
+  )
+  const pupilGeo = trackStudioGeo(
+    tracker,
+    computeSeamlessSmoothNormals(new THREE.SphereGeometry(headR * 0.045, 20, 14)),
+  )
+  const catchPrimaryGeo = trackStudioGeo(
+    tracker,
+    computeSeamlessSmoothNormals(new THREE.SphereGeometry(headR * 0.03, 16, 12)),
+  )
+  const catchSecondaryGeo = trackStudioGeo(
+    tracker,
+    computeSeamlessSmoothNormals(new THREE.SphereGeometry(headR * 0.016, 14, 10)),
+  )
   const eyelidCapGeo = trackStudioGeo(
     tracker,
-    new THREE.SphereGeometry(headR * 0.144, 12, 8, 0, Math.PI, 0, Math.PI * 0.62),
+    computeSeamlessSmoothNormals(
+      new THREE.SphereGeometry(headR * 0.144, 24, 16, 0, Math.PI, 0, Math.PI * 0.62),
+    ),
   )
   const lashArcGeo = trackStudioGeo(
     tracker,
-    new THREE.TorusGeometry(scleraR * 0.98, headR * 0.017, 5, 12, Math.PI * 0.88),
+    computeSeamlessSmoothNormals(
+      new THREE.TorusGeometry(scleraR * 0.98, headR * 0.017, 12, 26, Math.PI * 0.88),
+    ),
+  )
+  const cheekBlushGeo = trackStudioGeo(
+    tracker,
+    computeSeamlessSmoothNormals(new THREE.SphereGeometry(headR * 0.115, 24, 18)),
   )
 
   const browArch: GhibliBrowArch =
@@ -868,7 +1301,7 @@ function buildExpressiveGhibliHeadAndFace(
       new THREE.Vector3(s * headR * 0.125, outerY, -headR * 0.014),
     ])
     const browMesh = new THREE.Mesh(
-      trackStudioGeo(tracker, new THREE.TubeGeometry(browCurve, 8, headR * 0.02, 6, false)),
+      createTaperedSmoothTubeGeo(tracker, browCurve, 18, headR * 0.02, 14, 0.55),
       hairMat,
     )
     browMesh.scale.set(1.0, 0.78, 0.68)
@@ -876,10 +1309,7 @@ function buildExpressiveGhibliHeadAndFace(
     headPivot.add(browPivot)
 
     // Warm rosy gouache oval on the outer zygomatic cheek apples below outer eye corner
-    const cheek = new THREE.Mesh(
-      trackStudioGeo(tracker, new THREE.SphereGeometry(headR * 0.115, 10, 7)),
-      blushMat,
-    )
+    const cheek = new THREE.Mesh(cheekBlushGeo, blushMat)
     cheek.scale.set(1.18, 0.58, 0.22)
     cheek.rotation.y = s * 0.46
     cheek.rotation.z = -s * 0.07
@@ -894,7 +1324,7 @@ function buildExpressiveGhibliHeadAndFace(
         new THREE.Vector3(s * headR * 0.2, -headR * 0.32, headR * 0.892),
       ])
       const smileCrease = new THREE.Mesh(
-        trackStudioGeo(tracker, new THREE.TubeGeometry(smileLineCurve, 6, headR * 0.008, 5, false)),
+        createTaperedSmoothTubeGeo(tracker, smileLineCurve, 14, headR * 0.008, 12, 0.6),
         shadedSkinMat,
       )
       headPivot.add(smileCrease)
@@ -938,14 +1368,17 @@ function buildExpressiveGhibliHeadAndFace(
     new THREE.Vector3(mouthHalfW, mouthY + smileLift * headR, mouthZ - headR * 0.014),
   ])
   const upperLip = new THREE.Mesh(
-    trackStudioGeo(tracker, new THREE.TubeGeometry(upperLipCurve, 10, headR * 0.012, 6, false)),
+    createTaperedSmoothTubeGeo(tracker, upperLipCurve, 20, headR * 0.012, 14, 0.55),
     upperLipMat,
   )
   headPivot.add(upperLip)
 
   // Recessed oral cavity shadow tucked deeply behind the closed lip seam (only revealed when `jawGroup` opens)
   const oralCavity = new THREE.Mesh(
-    trackStudioGeo(tracker, new THREE.SphereGeometry(mouthHalfW * 0.62, 8, 6)),
+    trackStudioGeo(
+      tracker,
+      computeSeamlessSmoothNormals(new THREE.SphereGeometry(mouthHalfW * 0.62, 18, 12)),
+    ),
     oralShadowMat,
   )
   oralCavity.scale.set(0.92, 0.42, 0.16)
@@ -968,7 +1401,7 @@ function buildExpressiveGhibliHeadAndFace(
     new THREE.Vector3(mouthHalfW * 0.86, dyLip + smileLift * headR * 0.85, dzLip - headR * 0.014),
   ])
   const lowerLip = new THREE.Mesh(
-    trackStudioGeo(tracker, new THREE.TubeGeometry(lowerLipCurve, 8, headR * 0.013, 6, false)),
+    createTaperedSmoothTubeGeo(tracker, lowerLipCurve, 16, headR * 0.013, 14, 0.55),
     lowerLipMat,
   )
   jawGroup.add(lowerLip)
@@ -1129,7 +1562,10 @@ export function assembleCharacterInStudio(
   bodyGroup.add(pelvisGroup)
 
   const pelvisCradle = new THREE.Mesh(
-    trackStudioGeo(tracker, new THREE.SphereGeometry(halfTorsoW * 0.78, 14, 10)),
+    trackStudioGeo(
+      tracker,
+      computeSeamlessSmoothNormals(new THREE.SphereGeometry(halfTorsoW * 0.78, 32, 22)),
+    ),
     baseTrouserMat,
   )
   pelvisCradle.name = 'basePelvisMesh'
@@ -1166,7 +1602,10 @@ export function assembleCharacterInStudio(
 
   // Warm collarbone notch skin triangle at top of sternum
   const sternalNotch = new THREE.Mesh(
-    trackStudioGeo(tracker, new THREE.SphereGeometry(headR * 0.44, 10, 8)),
+    trackStudioGeo(
+      tracker,
+      computeSeamlessSmoothNormals(new THREE.SphereGeometry(headR * 0.44, 24, 18)),
+    ),
     skinMat,
   )
   sternalNotch.scale.set(1.05, 0.42, 0.78)
@@ -1230,6 +1669,7 @@ export function assembleCharacterInStudio(
     0.45,
     0.043 * H * limbScale,
     0.95,
+    30,
   )
   const shinGeo = createOrganicLimbLatheGeo(
     tracker,
@@ -1239,16 +1679,36 @@ export function assembleCharacterInStudio(
     0.42,
     0.048 * H * limbScale * calfFlare,
     0.95,
+    30,
   )
-  const ankleBridgeGeo = trackStudioGeo(
+  // Continuous sculpted skin calf/shin column tucked inside trousers so rolled-cuff wading pants
+  // (`river_fisher_shirt`) flow organically from calf belly down into the ankle without a stick step!
+  const bareShinGeo = createOrganicLimbLatheGeo(
     tracker,
-    new THREE.CylinderGeometry(
-      0.026 * H * limbScale,
-      0.024 * H * limbScale,
-      ankleHeight * 1.15,
-      10,
-    ),
+    shinLen,
+    0.034 * H * limbScale,
+    0.035 * H * limbScale,
+    0.36,
+    0.0255 * H * limbScale,
+    0.92,
+    30,
   )
+  // Smooth C2 ankle bridge spanning `[-0.86 * ankleHeight .. +0.16 * ankleHeight]` (strictly above y = 0!)
+  const ankleBridgePts = sampleC2AxialLatheProfile(
+    [
+      [0.024 * H * limbScale, -ankleHeight * 0.78],
+      [0.0246 * H * limbScale, -ankleHeight * 0.36],
+      [0.0255 * H * limbScale, ankleHeight * 0.08],
+    ],
+    18,
+    ankleHeight * 0.08,
+    ankleHeight * 0.08,
+  )
+  const ankleBridgeGeo = new THREE.LatheGeometry(ankleBridgePts, 30)
+  ankleBridgeGeo.scale(1.0, 1.0, 0.92)
+  computeSeamlessSmoothNormals(ankleBridgeGeo, 2e-5, true)
+  trackStudioGeo(tracker, ankleBridgeGeo)
+
   const rearShoeGeo = createSplitRearShoeGeo(
     tracker,
     ankleHeight,
@@ -1277,6 +1737,10 @@ export function assembleCharacterInStudio(
     const knee = new THREE.Group()
     knee.name = `knee${suffix}`
     knee.position.set(0, -thighLen, 0)
+    const bareShinMesh = new THREE.Mesh(bareShinGeo, skinMat)
+    bareShinMesh.name = `sculptedBareShin${suffix}`
+    knee.add(bareShinMesh)
+
     const shinMesh = new THREE.Mesh(shinGeo, baseTrouserMat)
     shinMesh.name = `baseShin${suffix}`
     shinMesh.castShadow = true
@@ -1287,7 +1751,6 @@ export function assembleCharacterInStudio(
     ankle.name = `ankle${suffix}`
     ankle.position.set(0, -shinLen, 0)
     const ankleSkin = new THREE.Mesh(ankleBridgeGeo, skinMat)
-    ankleSkin.position.y = -ankleHeight * 0.35
     ankle.add(ankleSkin)
     knee.add(ankle)
 
@@ -1342,6 +1805,19 @@ export function assembleCharacterInStudio(
     0.44,
     0.034 * H * limbScale,
     0.94,
+    30,
+  )
+  // Continuous anatomical bare upper-arm skin column (`0.033 -> 0.0305 * H * limbScale`) tucked cleanly
+  // inside sleeves so short/rolled sleeves transition smoothly across the elbow with zero gap!
+  const bareUpperArmGeo = createOrganicLimbLatheGeo(
+    tracker,
+    upperArmLen,
+    0.033 * H * limbScale,
+    0.032 * H * limbScale,
+    0.44,
+    0.0305 * H * limbScale,
+    0.9,
+    30,
   )
   const forearmSleeveGeo = createOrganicLimbLatheGeo(
     tracker,
@@ -1351,51 +1827,59 @@ export function assembleCharacterInStudio(
     0.42,
     0.038 * H * limbScale * sleeveCuffFlare,
     0.94,
+    30,
   )
   const bareForearmGeo = createOrganicLimbLatheGeo(
     tracker,
     forearmLen,
-    0.031 * H * limbScale,
+    0.0305 * H * limbScale,
     0.029 * H * limbScale,
     0.38,
-    0.021 * H * limbScale,
+    0.0215 * H * limbScale,
     0.9,
-    12,
+    30,
+  )
+  // Tucked `0.98x` wrist joint dome (`0.021 * H * limbScale`) bridging distal forearm into sculpted palm
+  const wristDomeGeo = trackStudioGeo(
+    tracker,
+    computeSeamlessSmoothNormals(new THREE.SphereGeometry(0.021 * H * limbScale, 28, 20)),
   )
   const palmGeo = createSculptedPalmGeo(tracker, H, limbScale)
-  const thumbSegGeo = createOrganicLimbLatheGeo(
+  const thumbSegGeo = createCurvedDigitGeo(
     tracker,
     0.026 * H * limbScale,
     0.0095 * H * limbScale,
     0.009 * H * limbScale,
-    0.45,
     0.0072 * H * limbScale,
+    0.0032 * H * limbScale,
     0.92,
-    8,
+    28,
   )
-  const indexFingerGeo = createOrganicLimbLatheGeo(
+  const indexFingerGeo = createCurvedDigitGeo(
     tracker,
     0.032 * H * limbScale,
     0.0078 * H * limbScale,
     0.0072 * H * limbScale,
-    0.48,
     0.0056 * H * limbScale,
+    0.0046 * H * limbScale,
     0.92,
-    8,
+    28,
   )
-  const mittenClusterGeo = createOrganicLimbLatheGeo(
+  const mittenClusterGeo = createCurvedDigitGeo(
     tracker,
     0.033 * H * limbScale,
     0.017 * H * limbScale,
     0.016 * H * limbScale,
-    0.48,
     0.0125 * H * limbScale,
-    0.52,
-    10,
+    0.005 * H * limbScale,
+    0.54,
+    30,
   )
+  // Shoulder joint dome sits at `0.98x` of upper-arm proximal radius (`0.041 * H * limbScale`),
+  // tucked inside the shoulder/sleeve taper so shoulders slope organically with zero robot ball bump!
   const shoulderCapGeo = trackStudioGeo(
     tracker,
-    new THREE.SphereGeometry(0.044 * H * limbScale, 12, 9),
+    computeSeamlessSmoothNormals(new THREE.SphereGeometry(0.041 * H * limbScale, 32, 22)),
   )
 
   const buildArmAndHandChain = (sideSign: -1 | 1) => {
@@ -1406,17 +1890,17 @@ export function assembleCharacterInStudio(
     clavicle.name = `clavicle${suffix}`
     clavicle.position.set(sideSign * clavicleHalfX, thoracicLen * 0.8, 0)
 
-    // Sculpted collarbone & acromion bridge across upper shoulder
+    // Smoothly tapered collarbone & acromion bridge tucked inside upper trapezius slope
     const clavCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(0, 0.008 * H, halfTorsoW * 0.24),
-      new THREE.Vector3(sideSign * shoulderOffsetFromClavicle * 0.55, 0.012 * H, halfTorsoW * 0.14),
-      new THREE.Vector3(sideSign * shoulderOffsetFromClavicle, 0.002 * H, 0),
+      new THREE.Vector3(0, 0.002 * H, halfTorsoW * 0.2),
+      new THREE.Vector3(sideSign * shoulderOffsetFromClavicle * 0.55, 0.003 * H, halfTorsoW * 0.11),
+      new THREE.Vector3(sideSign * shoulderOffsetFromClavicle, -0.004 * H, 0),
     ])
     const clavMesh = new THREE.Mesh(
-      trackStudioGeo(tracker, new THREE.TubeGeometry(clavCurve, 6, 0.024 * H * limbScale, 7, false)),
+      createTaperedSmoothTubeGeo(tracker, clavCurve, 18, 0.019 * H * limbScale, 16, 0.55),
       baseTopMat,
     )
-    clavMesh.scale.set(1.0, 0.78, 1.05)
+    clavMesh.scale.set(1.0, 0.74, 1.02)
     clavicle.add(clavMesh)
     thoracicGroup.add(clavicle)
 
@@ -1424,8 +1908,13 @@ export function assembleCharacterInStudio(
     shoulder.name = `shoulder${suffix}`
     shoulder.position.set(sideSign * shoulderOffsetFromClavicle, 0, 0)
     const deltoidCap = new THREE.Mesh(shoulderCapGeo, baseTopMat)
-    deltoidCap.scale.set(1.02, 0.95, 0.92)
+    deltoidCap.scale.set(0.98, 0.88, 0.92)
+    deltoidCap.position.y = -0.006 * H * limbScale
     shoulder.add(deltoidCap)
+
+    const skinUpperArm = new THREE.Mesh(bareUpperArmGeo, skinMat)
+    skinUpperArm.name = `sculptedBareUpperArm${suffix}`
+    shoulder.add(skinUpperArm)
 
     const upperArmMesh = new THREE.Mesh(upperArmGeo, baseTopMat)
     upperArmMesh.name = `baseUpperArm${suffix}`
@@ -1453,6 +1942,11 @@ export function assembleCharacterInStudio(
     wrist.name = `wrist${suffix}`
     wrist.position.set(0, -forearmLen, 0)
     elbow.add(wrist)
+
+    const wristDome = new THREE.Mesh(wristDomeGeo, skinMat)
+    wristDome.name = `wristDome${suffix}`
+    wristDome.scale.set(0.98, 0.84, 0.64)
+    wrist.add(wristDome)
 
     const palmMesh = new THREE.Mesh(palmGeo, skinMat)
     palmMesh.name = `palmMesh${suffix}`

@@ -33,7 +33,7 @@ import {
   type StudioResourceTracker,
 } from './CharacterStudioContracts'
 import { applyHandGripPoseZeroGC, solveCharacterMotionZeroGC } from './MotionEngine'
-import { assembleCharacterInStudio } from './SkeletonRigStudio'
+import { assembleCharacterInStudio, computeSeamlessSmoothNormals } from './SkeletonRigStudio'
 import {
   getRedDaoBrocadeTexture,
   getTayIndigoWeaveTexture,
@@ -433,6 +433,226 @@ function applyBlackbodyMatGlowZeroGC(
   }
 }
 
+function quinticSmooth01(x: number): number {
+  const t = clamp01(x)
+  return t * t * t * (t * (t * 6.0 - 15.0) + 10.0)
+}
+
+function makeRoundedPlanarRect(halfW: number, halfH: number, r: number): THREE.Shape {
+  const cr = Math.max(1e-5, Math.min(r, halfW * 0.9, halfH * 0.9))
+  const s = new THREE.Shape()
+  s.moveTo(-halfW + cr, -halfH)
+  s.lineTo(halfW - cr, -halfH)
+  s.absarc(halfW - cr, -halfH + cr, cr, -Math.PI * 0.5, 0, false)
+  s.lineTo(halfW, halfH - cr)
+  s.absarc(halfW - cr, halfH - cr, cr, 0, Math.PI * 0.5, false)
+  s.lineTo(-halfW + cr, halfH)
+  s.absarc(-halfW + cr, halfH - cr, cr, Math.PI * 0.5, Math.PI, false)
+  s.lineTo(-halfW, -halfH + cr)
+  s.absarc(-halfW + cr, -halfH + cr, cr, Math.PI, Math.PI * 1.5, false)
+  return s
+}
+
+/**
+ * Hand-planed chamfered/beveled timber, stone & forged-iron block geometry (`ExtrudeGeometry`
+ * with rounded corners, smooth 3D bevels, normalized UVs, and welded smooth normals — zero `BoxGeometry`!).
+ */
+function createRoundedCraftTimberGeo(
+  tracker: StudioResourceTracker,
+  wx: number,
+  wy: number,
+  wz: number,
+  cornerFrac = 0.2,
+  bevelFrac = 0.22,
+  curveSegs = 5,
+  bevelSegs = 2,
+): THREE.BufferGeometry {
+  let dimA: number
+  let dimB: number
+  let extDim: number
+  let axisMode: 'x' | 'y' | 'z'
+
+  if (wy <= wx && wy <= wz) {
+    dimA = wx
+    dimB = wz
+    extDim = wy
+    axisMode = 'y'
+  } else if (wz <= wx && wz <= wy) {
+    dimA = wx
+    dimB = wy
+    extDim = wz
+    axisMode = 'z'
+  } else {
+    dimA = wz
+    dimB = wy
+    extDim = wx
+    axisMode = 'x'
+  }
+
+  const minPlanarHalf = Math.min(dimA, dimB) * 0.5
+  const bevel = Math.max(1e-5, Math.min(extDim * bevelFrac, minPlanarHalf * 0.4))
+  const coreDepth = Math.max(1e-5, extDim - 2.0 * bevel)
+  const innerHalfA = Math.max(1e-4, dimA * 0.5 - bevel)
+  const innerHalfB = Math.max(1e-4, dimB * 0.5 - bevel)
+  const cornerR = Math.min(minPlanarHalf * cornerFrac * 2.0, innerHalfA * 0.86, innerHalfB * 0.86)
+
+  const shape = makeRoundedPlanarRect(innerHalfA, innerHalfB, cornerR)
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: coreDepth,
+    bevelEnabled: true,
+    bevelThickness: bevel,
+    bevelSize: bevel,
+    bevelSegments: bevelSegs,
+    curveSegments: curveSegs,
+    steps: 1,
+  })
+  geo.translate(0, 0, -coreDepth * 0.5)
+  if (axisMode === 'y') {
+    geo.rotateX(-Math.PI * 0.5)
+  } else if (axisMode === 'x') {
+    geo.rotateY(Math.PI * 0.5)
+  }
+
+  const pos = geo.attributes.position as THREE.BufferAttribute
+  const uv = geo.attributes.uv as THREE.BufferAttribute | undefined
+  if (uv) {
+    const invWx = 1.0 / Math.max(1e-4, wx)
+    const invWy = 1.0 / Math.max(1e-4, wy)
+    const invWz = 1.0 / Math.max(1e-4, wz)
+    for (let i = 0; i < pos.count; i++) {
+      const u = axisMode === 'x' ? pos.getZ(i) * invWz + 0.5 : pos.getX(i) * invWx + 0.5
+      const v = axisMode === 'y' ? pos.getZ(i) * invWz + 0.5 : pos.getY(i) * invWy + 0.5
+      uv.setXY(i, u, v)
+    }
+    uv.needsUpdate = true
+  }
+
+  computeSeamlessSmoothNormals(geo)
+  return trackStudioGeo(tracker, geo)
+}
+
+/**
+ * High-segment C2-interpolated `LatheGeometry` (`28–36` radial segments) with welded seam normals
+ * for clay hearths, copper stills, `chõ gỗ` steamers, cast-iron tea woks, drums, and barrels.
+ */
+function createSmoothWorkstationLatheGeo(
+  tracker: StudioResourceTracker,
+  anchors: readonly [number, number][],
+  radialSegs = 32,
+  axialSamples = 20,
+  botCapH = 0,
+  topCapH = 0,
+): THREE.BufferGeometry {
+  const n = anchors.length
+  const slopes = new Float64Array(n)
+  const secants = new Float64Array(Math.max(1, n - 1))
+  for (let i = 0; i < n - 1; i++) {
+    const dy = Math.max(1e-6, anchors[i + 1][1] - anchors[i][1])
+    secants[i] = (anchors[i + 1][0] - anchors[i][0]) / dy
+  }
+  slopes[0] = secants[0]
+  slopes[n - 1] = secants[n - 2]
+  for (let i = 1; i < n - 1; i++) {
+    slopes[i] = secants[i - 1] * secants[i] <= 0 ? 0 : (secants[i - 1] + secants[i]) * 0.5
+  }
+
+  const pts: THREE.Vector2[] = []
+  const r0 = anchors[0][0]
+  const y0 = anchors[0][1]
+  const rLast = anchors[n - 1][0]
+  const yLast = anchors[n - 1][1]
+
+  if (botCapH > 1e-6 && r0 > 1e-5) {
+    for (let c = 0; c < 3; c++) {
+      const ang = (c / 3) * Math.PI * 0.5
+      pts.push(new THREE.Vector2(r0 * Math.sin(ang), y0 - botCapH * Math.cos(ang)))
+    }
+  }
+
+  let segIdx = 0
+  for (let s = 0; s <= axialSamples; s++) {
+    const y = y0 + (yLast - y0) * (s / axialSamples)
+    while (segIdx < n - 2 && y > anchors[segIdx + 1][1]) segIdx++
+    const ya = anchors[segIdx][1]
+    const yb = anchors[segIdx + 1][1]
+    const h = Math.max(1e-6, yb - ya)
+    const t = clamp01((y - ya) / h)
+    const t2 = t * t
+    const t3 = t2 * t
+    const rH =
+      (2 * t3 - 3 * t2 + 1) * anchors[segIdx][0] +
+      (t3 - 2 * t2 + t) * h * slopes[segIdx] +
+      (-2 * t3 + 3 * t2) * anchors[segIdx + 1][0] +
+      (t3 - t2) * h * slopes[segIdx + 1]
+    const rQ = anchors[segIdx][0] + (anchors[segIdx + 1][0] - anchors[segIdx][0]) * quinticSmooth01(t)
+    pts.push(new THREE.Vector2(Math.max(1e-5, rH * 0.68 + rQ * 0.32), y))
+  }
+
+  if (topCapH > 1e-6 && rLast > 1e-5) {
+    for (let c = 1; c <= 3; c++) {
+      const ang = (c / 3) * Math.PI * 0.5
+      pts.push(new THREE.Vector2(rLast * Math.cos(ang), yLast + topCapH * Math.sin(ang)))
+    }
+  }
+
+  const geo = new THREE.LatheGeometry(pts, radialSegs)
+  computeSeamlessSmoothNormals(geo)
+  return trackStudioGeo(tracker, geo)
+}
+
+function createSmoothRodGeo(
+  tracker: StudioResourceTracker,
+  rTop: number,
+  rBot: number,
+  len: number,
+  radialSegs = 24,
+): THREE.BufferGeometry {
+  const half = len * 0.5
+  const cap = Math.min(len * 0.22, Math.min(rTop, rBot) * 0.25)
+  const axialSegs = Math.max(2, Math.min(10, Math.round(len / Math.max(1e-4, Math.max(rTop, rBot)))))
+  return createSmoothWorkstationLatheGeo(
+    tracker,
+    [
+      [rBot, -half + cap],
+      [(rBot + rTop) * 0.5, 0],
+      [rTop, half - cap],
+    ],
+    radialSegs,
+    axialSegs,
+    cap,
+    cap,
+  )
+}
+
+function createSmoothKarstBoulderGeo(
+  tracker: StudioResourceTracker,
+  radius: number,
+): THREE.BufferGeometry {
+  const geo = new THREE.SphereGeometry(radius, 30, 22)
+  const pos = geo.attributes.position as THREE.BufferAttribute
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i)
+    let y = pos.getY(i)
+    const z = pos.getZ(i)
+    const nx = x / radius
+    const ny = y / radius
+    const nz = z / radius
+    // Smooth low-frequency water-worn river limestone swell (zero faceted polyhedron edges!)
+    const swell =
+      1.0 +
+      0.08 * Math.sin(nx * 2.4 + nz * 1.7) +
+      0.06 * Math.cos(ny * 2.1 - nx * 1.5) +
+      0.04 * Math.sin(nz * 2.8 + ny * 1.4)
+    if (ny < -0.35) {
+      const flat = quinticSmooth01(Math.min(1, (-0.35 - ny) / 0.65))
+      y *= 1.0 - 0.34 * flat
+    }
+    pos.setXYZ(i, x * swell, y * swell, z * swell)
+  }
+  computeSeamlessSmoothNormals(geo)
+  return trackStudioGeo(tracker, geo)
+}
+
 function createSoftGouachePuffGeo(
   tracker: StudioResourceTracker,
   radius: number,
@@ -440,8 +660,9 @@ function createSoftGouachePuffGeo(
   sy: number,
   sz: number,
 ): THREE.BufferGeometry {
-  const geo = new THREE.SphereGeometry(radius, 9, 7)
+  const geo = new THREE.SphereGeometry(radius, 22, 16)
   geo.scale(sx, sy, sz)
+  computeSeamlessSmoothNormals(geo)
   const pos = geo.attributes.position as THREE.BufferAttribute
   const norm = geo.attributes.normal as THREE.BufferAttribute
   for (let i = 0; i < pos.count; i++) {
@@ -583,7 +804,10 @@ function attachRoleMicroRigAndWorkstation(
     rig.wristR.add(xocHandMount)
 
     const fingerRing = new THREE.Mesh(
-      trackStudioGeo(tracker, new THREE.TorusGeometry(0.016 * H, 0.003 * H, 6, 12)),
+      trackStudioGeo(
+        tracker,
+        computeSeamlessSmoothNormals(new THREE.TorusGeometry(0.016 * H, 0.003 * H, 10, 24)),
+      ),
       brassMat,
     )
     xocHandMount.add(fingerRing)
@@ -593,22 +817,35 @@ function attachRoleMicroRigAndWorkstation(
     xocHandMount.add(xocHandPivot)
     refs.xocHandPivot = xocHandPivot
 
+    const linkGeo = trackStudioGeo(
+      tracker,
+      computeSeamlessSmoothNormals(new THREE.TorusGeometry(0.014 * H, 0.0028 * H, 10, 22)),
+    )
+    const bellBeadGeo = trackStudioGeo(
+      tracker,
+      computeSeamlessSmoothNormals(new THREE.SphereGeometry(0.0085 * H, 18, 14)),
+    )
     for (let k = 0; k < 3; k++) {
-      const link = new THREE.Mesh(
-        trackStudioGeo(tracker, new THREE.TorusGeometry(0.014 * H, 0.0028 * H, 6, 12)),
-        brassMat,
-      )
+      const link = new THREE.Mesh(linkGeo, brassMat)
       link.position.set((k - 1) * 0.006 * H, -(0.022 + k * 0.019) * H, 0)
       link.rotation.y = k * 0.9
-      const bellBead = new THREE.Mesh(
-        trackStudioGeo(tracker, new THREE.SphereGeometry(0.0085 * H, 7, 6)),
-        brassMat,
-      )
+      const bellBead = new THREE.Mesh(bellBeadGeo, brassMat)
       bellBead.position.set((k - 1) * 0.012 * H, -(0.032 + k * 0.019) * H, 0.006 * H)
       xocHandPivot.add(link, bellBead)
     }
     const silkRibbon = new THREE.Mesh(
-      trackStudioGeo(tracker, new THREE.ConeGeometry(0.013 * H, 0.068 * H, 7)),
+      createSmoothWorkstationLatheGeo(
+        tracker,
+        [
+          [0.013 * H, -0.034 * H],
+          [0.009 * H, 0],
+          [0.002 * H, 0.034 * H],
+        ],
+        22,
+        12,
+        0.002 * H,
+        0.002 * H,
+      ),
       crimsonSilkMat,
     )
     silkRibbon.position.set(0, -0.098 * H, 0)
@@ -633,63 +870,99 @@ function attachRoleMicroRigAndWorkstation(
 
     if (workstationGroup) {
       const seatTopY = (rig.shinLen + rig.ankleHeight * 0.64) * S
-      // Handwoven sedge performance mat (`chiếu cói viền điều`)
+      // Handwoven round sedge performance mat (`chiếu cói viền điều`, 36 radial segs — zero polygon edges!)
       const sedgeMat = new THREE.Mesh(
-        trackStudioGeo(tracker, new THREE.CylinderGeometry(0.46 * SH, 0.47 * SH, 0.012, 24)),
+        createSmoothRodGeo(tracker, 0.46 * SH, 0.47 * SH, 0.012, 36),
         bambooWovenMat,
       )
       sedgeMat.position.set(0.04 * SH, 0.006, 0.12 * SH)
       sedgeMat.receiveShadow = true
       const matTrim = new THREE.Mesh(
-        trackStudioGeo(tracker, new THREE.TorusGeometry(0.462 * SH, 0.01, 6, 28)),
+        trackStudioGeo(
+          tracker,
+          computeSeamlessSmoothNormals(new THREE.TorusGeometry(0.462 * SH, 0.01, 12, 36)),
+        ),
         crimsonSilkMat,
       )
       matTrim.rotation.x = Math.PI * 0.5
       matTrim.position.set(0.04 * SH, 0.011, 0.12 * SH)
       workstationGroup.add(sedgeMat, matTrim)
 
-      // Mortised ironwood `ghế đẩu` low bench flush at `y = 0.000m .. seatTopY`
+      // Hand-planed chamfered ironwood `ghế đẩu` low bench flush at `y = 0.000m .. seatTopY`
       const benchSeat = new THREE.Mesh(
-        trackStudioGeo(tracker, new THREE.BoxGeometry(0.32 * SH, 0.032 * SH, 0.19 * SH)),
+        createRoundedCraftTimberGeo(tracker, 0.32 * SH, 0.032 * SH, 0.19 * SH, 0.24, 0.3),
         darkIronwoodMat,
       )
       benchSeat.position.set(0, seatTopY - 0.016 * SH, -0.05 * SH)
       benchSeat.castShadow = true
       workstationGroup.add(benchSeat)
       const legH = Math.max(0.04, seatTopY - 0.032 * SH)
+      const benchLegGeo = createSmoothRodGeo(tracker, 0.016 * SH, 0.014 * SH, legH, 22)
       for (const lx of [-0.13, 0.13]) {
         for (const lz of [-0.11, 0.01]) {
-          const leg = new THREE.Mesh(
-            trackStudioGeo(tracker, new THREE.BoxGeometry(0.028 * SH, legH, 0.028 * SH)),
-            darkIronwoodMat,
-          )
+          const leg = new THREE.Mesh(benchLegGeo, darkIronwoodMat)
           leg.position.set(lx * SH, legH * 0.5, lz * SH)
           leg.castShadow = true
           workstationGroup.add(leg)
         }
       }
 
-      // Carved vermilion-and-gold lacquer `mâm lễ Then` offering tray + celadon incense burner
+      // Turned vermilion-and-gold lacquer `mâm lễ Then` offering tray + celadon incense burner
       const trayX = 0.25 * SH
       const trayZ = 0.28 * SH
       const trayPedestal = new THREE.Mesh(
-        trackStudioGeo(tracker, new THREE.CylinderGeometry(0.075 * SH, 0.098 * SH, 0.095 * SH, 14)),
+        createSmoothWorkstationLatheGeo(
+          tracker,
+          [
+            [0.098 * SH, -0.047 * SH],
+            [0.068 * SH, 0],
+            [0.078 * SH, 0.047 * SH],
+          ],
+          30,
+          16,
+          0.002 * SH,
+          0.002 * SH,
+        ),
         crimsonSilkMat,
       )
       trayPedestal.position.set(trayX, 0.048 * SH, trayZ)
       const trayTop = new THREE.Mesh(
-        trackStudioGeo(tracker, new THREE.CylinderGeometry(0.135 * SH, 0.12 * SH, 0.022 * SH, 16)),
+        createSmoothWorkstationLatheGeo(
+          tracker,
+          [
+            [0.118 * SH, -0.01 * SH],
+            [0.135 * SH, 0.01 * SH],
+          ],
+          32,
+          12,
+          0.002 * SH,
+          0.002 * SH,
+        ),
         crimsonSilkMat,
       )
       trayTop.position.set(trayX, 0.102 * SH, trayZ)
       const goldRim = new THREE.Mesh(
-        trackStudioGeo(tracker, new THREE.TorusGeometry(0.132 * SH, 0.006 * SH, 6, 16)),
+        trackStudioGeo(
+          tracker,
+          computeSeamlessSmoothNormals(new THREE.TorusGeometry(0.132 * SH, 0.006 * SH, 12, 32)),
+        ),
         brassMat,
       )
       goldRim.rotation.x = Math.PI * 0.5
       goldRim.position.set(trayX, 0.112 * SH, trayZ)
       const censer = new THREE.Mesh(
-        trackStudioGeo(tracker, new THREE.CylinderGeometry(0.036 * SH, 0.028 * SH, 0.048 * SH, 12)),
+        createSmoothWorkstationLatheGeo(
+          tracker,
+          [
+            [0.026 * SH, -0.024 * SH],
+            [0.038 * SH, 0],
+            [0.035 * SH, 0.024 * SH],
+          ],
+          28,
+          14,
+          0.002 * SH,
+          0.002 * SH,
+        ),
         makeStudioGouacheMat(tracker, '#bdd1c2', 0.78),
       )
       censer.position.set(trayX, 0.136 * SH, trayZ)
@@ -699,17 +972,16 @@ function attachRoleMicroRigAndWorkstation(
         emissiveIntensity: 0.75,
         nocturnal: true,
       })
+      const stickGeo = createSmoothRodGeo(tracker, 0.002 * SH, 0.002 * SH, 0.09 * SH, 12)
+      const emberGeo = trackStudioGeo(
+        tracker,
+        computeSeamlessSmoothNormals(new THREE.SphereGeometry(0.0045 * SH, 14, 10)),
+      )
       for (let st = -1; st <= 1; st++) {
-        const stick = new THREE.Mesh(
-          trackStudioGeo(tracker, new THREE.CylinderGeometry(0.002 * SH, 0.002 * SH, 0.09 * SH, 5)),
-          crimsonSilkMat,
-        )
+        const stick = new THREE.Mesh(stickGeo, crimsonSilkMat)
         stick.position.set(trayX + st * 0.009 * SH, 0.195 * SH, trayZ)
         stick.rotation.z = -st * 0.09
-        const ember = new THREE.Mesh(
-          trackStudioGeo(tracker, new THREE.SphereGeometry(0.0045 * SH, 6, 5)),
-          emberTipMat,
-        )
+        const ember = new THREE.Mesh(emberGeo, emberTipMat)
         ember.position.set(trayX + st * 0.013 * SH, 0.24 * SH, trayZ)
         workstationGroup.add(stick, ember)
       }
@@ -736,19 +1008,26 @@ function attachRoleMicroRigAndWorkstation(
     // Companion yarn-catch shuttle node in L palm so shuttle hand-off reads crisply at mid-shed
     const auxCatch = new THREE.Group()
     auxCatch.name = 'artisan_loomCatchShuttleL'
-    const shuttlePts = [
-      new THREE.Vector2(0.001, -0.098 * H),
-      new THREE.Vector2(0.015 * H, -0.062 * H),
-      new THREE.Vector2(0.02 * H, 0),
-      new THREE.Vector2(0.015 * H, 0.062 * H),
-      new THREE.Vector2(0.001, 0.098 * H),
-    ]
-    const catchGeo = trackStudioGeo(tracker, new THREE.LatheGeometry(shuttlePts, 10))
+    const catchGeo = createSmoothWorkstationLatheGeo(
+      tracker,
+      [
+        [0.004 * H, -0.094 * H],
+        [0.015 * H, -0.06 * H],
+        [0.02 * H, 0],
+        [0.015 * H, 0.06 * H],
+        [0.004 * H, 0.094 * H],
+      ],
+      26,
+      20,
+      0.004 * H,
+      0.004 * H,
+    )
     catchGeo.rotateZ(Math.PI * 0.5)
     catchGeo.scale(1.0, 0.6, 0.86)
+    computeSeamlessSmoothNormals(catchGeo)
     const catchBody = new THREE.Mesh(catchGeo, warmTimberMat)
     const catchBobbin = new THREE.Mesh(
-      trackStudioGeo(tracker, new THREE.CylinderGeometry(0.009 * H, 0.009 * H, 0.07 * H, 8)),
+      createSmoothRodGeo(tracker, 0.009 * H, 0.009 * H, 0.07 * H, 20),
       crimsonSilkMat,
     )
     catchBobbin.rotation.z = Math.PI * 0.5
@@ -766,51 +1045,69 @@ function attachRoleMicroRigAndWorkstation(
       const frontPostH = 0.72 * SH
       const rearPostH = 0.64 * SH
 
-      // Weaver bench under seated pelvis
+      // Hand-planed chamfered weaver bench under seated pelvis
       const benchTop = new THREE.Mesh(
-        trackStudioGeo(tracker, new THREE.BoxGeometry(0.42 * SH, 0.032 * SH, 0.19 * SH)),
+        createRoundedCraftTimberGeo(tracker, 0.42 * SH, 0.032 * SH, 0.19 * SH, 0.22, 0.3),
         warmTimberMat,
       )
       benchTop.position.set(0, seatTopY - 0.016 * SH, -0.05 * SH)
       benchTop.castShadow = true
       workstationGroup.add(benchTop)
       const bLegH = Math.max(0.04, seatTopY - 0.032 * SH)
+      const bLegGeo = createRoundedCraftTimberGeo(tracker, 0.034 * SH, bLegH, 0.16 * SH, 0.26, 0.3)
       for (const sx of [-0.18, 0.18]) {
-        const bLeg = new THREE.Mesh(
-          trackStudioGeo(tracker, new THREE.BoxGeometry(0.034 * SH, bLegH, 0.16 * SH)),
-          darkIronwoodMat,
-        )
+        const bLeg = new THREE.Mesh(bLegGeo, darkIronwoodMat)
         bLeg.position.set(sx * SH, bLegH * 0.5, -0.05 * SH)
         bLeg.castShadow = true
         workstationGroup.add(bLeg)
       }
 
-      // 4-Post mortised ironwood frame loom (`khung cửi gỗ nghiến`)
+      // 4-Post mortised chamfered ironwood frame loom (`khung cửi gỗ nghiến`)
+      const fPostGeo = createRoundedCraftTimberGeo(
+        tracker,
+        0.036 * SH,
+        frontPostH,
+        0.036 * SH,
+        0.34,
+        0.32,
+      )
+      const rPostGeo = createRoundedCraftTimberGeo(
+        tracker,
+        0.036 * SH,
+        rearPostH,
+        0.036 * SH,
+        0.34,
+        0.32,
+      )
+      const lowRailGeo = createRoundedCraftTimberGeo(
+        tracker,
+        0.028 * SH,
+        0.032 * SH,
+        rearPostZ - frontPostZ + 0.04 * SH,
+        0.32,
+        0.3,
+      )
+      const topCapRailGeo = createSmoothRodGeo(
+        tracker,
+        0.016 * SH,
+        0.016 * SH,
+        rearPostZ - frontPostZ + 0.08 * SH,
+        24,
+      )
+
       for (const sx of [-1, 1] as const) {
         const px = sx * halfLoomW
-        const fPost = new THREE.Mesh(
-          trackStudioGeo(tracker, new THREE.BoxGeometry(0.036 * SH, frontPostH, 0.036 * SH)),
-          darkIronwoodMat,
-        )
+        const fPost = new THREE.Mesh(fPostGeo, darkIronwoodMat)
         fPost.position.set(px, frontPostH * 0.5, frontPostZ)
         fPost.castShadow = true
-        const rPost = new THREE.Mesh(
-          trackStudioGeo(tracker, new THREE.BoxGeometry(0.036 * SH, rearPostH, 0.036 * SH)),
-          darkIronwoodMat,
-        )
+        const rPost = new THREE.Mesh(rPostGeo, darkIronwoodMat)
         rPost.position.set(px, rearPostH * 0.5, rearPostZ)
         rPost.castShadow = true
 
-        const lowRail = new THREE.Mesh(
-          trackStudioGeo(tracker, new THREE.BoxGeometry(0.028 * SH, 0.032 * SH, rearPostZ - frontPostZ + 0.04 * SH)),
-          warmTimberMat,
-        )
+        const lowRail = new THREE.Mesh(lowRailGeo, warmTimberMat)
         lowRail.position.set(px, 0.11 * SH, (frontPostZ + rearPostZ) * 0.5)
 
-        const topCapRail = new THREE.Mesh(
-          trackStudioGeo(tracker, new THREE.CylinderGeometry(0.016 * SH, 0.016 * SH, rearPostZ - frontPostZ + 0.08 * SH, 8)),
-          bambooCulmMat,
-        )
+        const topCapRail = new THREE.Mesh(topCapRailGeo, bambooCulmMat)
         topCapRail.rotation.x = Math.PI * 0.5 - 0.21
         topCapRail.position.set(px, (frontPostH + rearPostH) * 0.5, (frontPostZ + rearPostZ) * 0.5)
         workstationGroup.add(fPost, rPost, lowRail, topCapRail)
@@ -820,7 +1117,7 @@ function attachRoleMicroRigAndWorkstation(
       const clothY = seatTopY + 0.145 * SH
       const warpY = seatTopY + 0.215 * SH
       const clothBeam = new THREE.Mesh(
-        trackStudioGeo(tracker, new THREE.CylinderGeometry(0.032 * SH, 0.032 * SH, halfLoomW * 2.08, 14)),
+        createSmoothRodGeo(tracker, 0.032 * SH, 0.032 * SH, halfLoomW * 2.08, 28),
         makeStudioGouacheMat(tracker, '#f0e8d6', 0.82, { map: getRedDaoBrocadeTexture() }),
       )
       clothBeam.rotation.z = Math.PI * 0.5
@@ -828,7 +1125,7 @@ function attachRoleMicroRigAndWorkstation(
       clothBeam.castShadow = true
 
       const warpBeam = new THREE.Mesh(
-        trackStudioGeo(tracker, new THREE.CylinderGeometry(0.036 * SH, 0.036 * SH, halfLoomW * 2.08, 14)),
+        createSmoothRodGeo(tracker, 0.036 * SH, 0.036 * SH, halfLoomW * 2.08, 28),
         makeStudioGouacheMat(tracker, '#ede5d2', 0.85),
       )
       warpBeam.rotation.z = Math.PI * 0.5
@@ -839,7 +1136,7 @@ function attachRoleMicroRigAndWorkstation(
       const spanZ = rearPostZ - frontPostZ
       const warpTiltX = -Math.atan2(warpY - clothY, spanZ)
       const wovenSheet = new THREE.Mesh(
-        trackStudioGeo(tracker, new THREE.BoxGeometry(halfLoomW * 1.72, 0.005 * SH, spanZ * 0.34)),
+        createRoundedCraftTimberGeo(tracker, halfLoomW * 1.72, 0.005 * SH, spanZ * 0.34, 0.1, 0.26),
         makeStudioGouacheMat(tracker, '#2d4468', 0.84, { map: getTayIndigoWeaveTexture() }),
       )
       wovenSheet.position.set(0, clothY + (warpY - clothY) * 0.17, frontPostZ + spanZ * 0.17)
@@ -851,9 +1148,12 @@ function attachRoleMicroRigAndWorkstation(
       const warpLen = Math.hypot(spanZ * 0.68, (warpY - clothY) * 0.68)
       const strandGeo = trackStudioGeo(
         tracker,
-        new THREE.CylinderGeometry(0.0018 * SH, 0.0018 * SH, warpLen, 5),
+        computeSeamlessSmoothNormals(
+          new THREE.CylinderGeometry(0.0018 * SH, 0.0018 * SH, warpLen, 10),
+        ),
       )
       strandGeo.rotateX(Math.PI * 0.5)
+      computeSeamlessSmoothNormals(strandGeo)
       for (let w = 0; w < 15; w++) {
         const wx = ((w / 14) * 2.0 - 1.0) * halfLoomW * 0.82
         const strand = new THREE.Mesh(strandGeo, w % 3 === 0 ? indigoStrandMat : warpStrandMat)
@@ -864,35 +1164,33 @@ function attachRoleMicroRigAndWorkstation(
 
       // Overhead harness crossbeam + Twin Animated Heddle Frames (`khuôn go` A & B)
       const harnessBar = new THREE.Mesh(
-        trackStudioGeo(tracker, new THREE.CylinderGeometry(0.016 * SH, 0.016 * SH, halfLoomW * 2.1, 8)),
+        createSmoothRodGeo(tracker, 0.016 * SH, 0.016 * SH, halfLoomW * 2.1, 24),
         bambooCulmMat,
       )
       harnessBar.rotation.z = Math.PI * 0.5
       harnessBar.position.set(0, frontPostH - 0.03 * SH, frontPostZ + spanZ * 0.52)
       workstationGroup.add(harnessBar)
 
+      const heddleStickGeo = createSmoothRodGeo(tracker, 0.008 * SH, 0.008 * SH, halfLoomW * 1.82, 20)
+      const heddleCordGeo = trackStudioGeo(
+        tracker,
+        computeSeamlessSmoothNormals(
+          new THREE.CylinderGeometry(0.0022 * SH, 0.0022 * SH, 0.24 * SH, 10),
+        ),
+      )
       const makeHeddleFrame = (zOff: number, name: string): THREE.Group => {
         const hGrp = new THREE.Group()
         hGrp.name = name
         hGrp.position.set(0, (clothY + warpY) * 0.52, frontPostZ + spanZ * zOff)
-        const topStick = new THREE.Mesh(
-          trackStudioGeo(tracker, new THREE.CylinderGeometry(0.008 * SH, 0.008 * SH, halfLoomW * 1.82, 7)),
-          bambooCulmMat,
-        )
+        const topStick = new THREE.Mesh(heddleStickGeo, bambooCulmMat)
         topStick.rotation.z = Math.PI * 0.5
         topStick.position.y = 0.075 * SH
-        const botStick = new THREE.Mesh(
-          trackStudioGeo(tracker, new THREE.CylinderGeometry(0.008 * SH, 0.008 * SH, halfLoomW * 1.82, 7)),
-          bambooCulmMat,
-        )
+        const botStick = new THREE.Mesh(heddleStickGeo, bambooCulmMat)
         botStick.rotation.z = Math.PI * 0.5
         botStick.position.y = -0.075 * SH
         hGrp.add(topStick, botStick)
         for (const cx of [-0.72, 0.72]) {
-          const cord = new THREE.Mesh(
-            trackStudioGeo(tracker, new THREE.CylinderGeometry(0.0022 * SH, 0.0022 * SH, 0.24 * SH, 5)),
-            warpStrandMat,
-          )
+          const cord = new THREE.Mesh(heddleCordGeo, warpStrandMat)
           cord.position.set(cx * halfLoomW, 0.14 * SH, 0)
           hGrp.add(cord)
         }
@@ -907,16 +1205,14 @@ function attachRoleMicroRigAndWorkstation(
       beaterPivot.name = 'loomReedBeaterPivot'
       beaterPivot.position.set(0, frontPostH - 0.02 * SH, frontPostZ + spanZ * 0.3)
       const armLen = frontPostH - 0.02 * SH - clothY
+      const sArmGeo = createRoundedCraftTimberGeo(tracker, 0.018 * SH, armLen, 0.022 * SH, 0.35, 0.32)
       for (const sx of [-1, 1] as const) {
-        const sArm = new THREE.Mesh(
-          trackStudioGeo(tracker, new THREE.BoxGeometry(0.018 * SH, armLen, 0.022 * SH)),
-          warmTimberMat,
-        )
+        const sArm = new THREE.Mesh(sArmGeo, warmTimberMat)
         sArm.position.set(sx * halfLoomW * 0.9, -armLen * 0.5, 0)
         beaterPivot.add(sArm)
       }
       const reedCap = new THREE.Mesh(
-        trackStudioGeo(tracker, new THREE.BoxGeometry(halfLoomW * 1.9, 0.048 * SH, 0.026 * SH)),
+        createRoundedCraftTimberGeo(tracker, halfLoomW * 1.9, 0.048 * SH, 0.026 * SH, 0.28, 0.32),
         darkIronwoodMat,
       )
       reedCap.position.set(0, -armLen + 0.015 * SH, 0)
@@ -925,14 +1221,12 @@ function attachRoleMicroRigAndWorkstation(
       refs.reedBeaterPivot = beaterPivot
 
       // Twin Articulated Bamboo Foot Treadle Levers (`bàn đạp go`) under embroidered slippers
+      const leverGeo = createRoundedCraftTimberGeo(tracker, 0.048 * SH, 0.018 * SH, 0.34 * SH, 0.36, 0.34)
       for (const side of [-1, 1] as const) {
         const tPivot = new THREE.Group()
         tPivot.name = side < 0 ? 'loomTreadlePivotL' : 'loomTreadlePivotR'
         tPivot.position.set(side * 0.075 * SH, 0.036 * SH, rearPostZ - 0.04 * SH)
-        const lever = new THREE.Mesh(
-          trackStudioGeo(tracker, new THREE.BoxGeometry(0.048 * SH, 0.018 * SH, 0.34 * SH)),
-          bambooCulmMat,
-        )
+        const lever = new THREE.Mesh(leverGeo, bambooCulmMat)
         lever.position.set(0, 0.015 * SH, -0.17 * SH)
         tPivot.add(lever)
         workstationGroup.add(tPivot)
@@ -950,17 +1244,23 @@ function attachRoleMicroRigAndWorkstation(
     const cupGroup = new THREE.Group()
     cupGroup.name = 'artisan_wineTastingCup'
     cupGroup.rotation.x = 1.16
-    const bowlPts = [
-      new THREE.Vector2(0.001, -0.018 * H),
-      new THREE.Vector2(0.022 * H, -0.016 * H),
-      new THREE.Vector2(0.036 * H, 0.016 * H),
-    ]
     const bowlMesh = new THREE.Mesh(
-      trackStudioGeo(tracker, new THREE.LatheGeometry(bowlPts, 12)),
+      createSmoothWorkstationLatheGeo(
+        tracker,
+        [
+          [0.022 * H, -0.016 * H],
+          [0.031 * H, 0],
+          [0.036 * H, 0.016 * H],
+        ],
+        28,
+        14,
+        0.002 * H,
+        0.001 * H,
+      ),
       makeStudioGouacheMat(tracker, '#c8d8cb', 0.78),
     )
     const liquorDisc = new THREE.Mesh(
-      trackStudioGeo(tracker, new THREE.CircleGeometry(0.031 * H, 12)),
+      trackStudioGeo(tracker, new THREE.CircleGeometry(0.031 * H, 28)),
       makeStudioGouacheMat(tracker, '#ebd28a', 0.76),
     )
     liquorDisc.rotation.x = -Math.PI * 0.5
@@ -974,23 +1274,34 @@ function attachRoleMicroRigAndWorkstation(
     hipGourd.name = 'artisan_hipWineGourd'
     hipGourd.position.set(-rig.halfTorsoW * 0.92, 0.02 * H, 0.03 * H)
     hipGourd.rotation.z = -0.18
-    const gLower = new THREE.Mesh(
-      trackStudioGeo(tracker, new THREE.SphereGeometry(0.038 * H, 10, 8)),
-      makeStudioGouacheMat(tracker, '#cf8f3a', 0.8),
+    const gourdFlaskMat = makeStudioGouacheMat(tracker, '#cf8f3a', 0.8)
+    const gBody = new THREE.Mesh(
+      createSmoothWorkstationLatheGeo(
+        tracker,
+        [
+          [0.028 * H, -0.085 * H],
+          [0.039 * H, -0.056 * H],
+          [0.017 * H, -0.03 * H],
+          [0.025 * H, -0.012 * H],
+          [0.01 * H, 0.008 * H],
+        ],
+        28,
+        20,
+        0.008 * H,
+        0.003 * H,
+      ),
+      gourdFlaskMat,
     )
-    gLower.position.y = -0.055 * H
-    const gUpper = new THREE.Mesh(
-      trackStudioGeo(tracker, new THREE.SphereGeometry(0.024 * H, 9, 7)),
-      makeStudioGouacheMat(tracker, '#cf8f3a', 0.8),
-    )
-    gUpper.position.y = -0.012 * H
     const gTie = new THREE.Mesh(
-      trackStudioGeo(tracker, new THREE.TorusGeometry(0.018 * H, 0.004 * H, 6, 10)),
+      trackStudioGeo(
+        tracker,
+        computeSeamlessSmoothNormals(new THREE.TorusGeometry(0.018 * H, 0.004 * H, 12, 24)),
+      ),
       crimsonSilkMat,
     )
     gTie.rotation.x = Math.PI * 0.5
     gTie.position.y = -0.03 * H
-    hipGourd.add(gLower, gUpper, gTie)
+    hipGourd.add(gBody, gTie)
     rig.lumbarGroup.add(hipGourd)
 
     // Rising gouache steam puffs on the hot bamboo wine ladle cup
@@ -1018,40 +1329,91 @@ function attachRoleMicroRigAndWorkstation(
         nocturnal: true,
       })
 
-      // Clay & stone hearth + glowing ember bed
+      // Smooth C2 hand-molded clay hearth (`32` radial segs) + glowing ember bed
       const hearthBase = new THREE.Mesh(
-        trackStudioGeo(tracker, new THREE.CylinderGeometry(0.2 * SH, 0.24 * SH, 0.22 * SH, 16)),
+        createSmoothWorkstationLatheGeo(
+          tracker,
+          [
+            [0.242 * SH, 0.0],
+            [0.228 * SH, 0.1 * SH],
+            [0.205 * SH, 0.2 * SH],
+            [0.196 * SH, 0.22 * SH],
+          ],
+          32,
+          18,
+          0,
+          0.006 * SH,
+        ),
         clayMat,
       )
-      hearthBase.position.set(0, 0.11 * SH, stZ)
+      hearthBase.position.set(0, 0, stZ)
       hearthBase.castShadow = true
       const fireboxGlow = new THREE.Mesh(
-        trackStudioGeo(tracker, new THREE.SphereGeometry(0.085 * SH, 10, 8)),
+        trackStudioGeo(
+          tracker,
+          computeSeamlessSmoothNormals(new THREE.SphereGeometry(0.085 * SH, 22, 16)),
+        ),
         hearthGlowMat,
       )
       fireboxGlow.scale.set(1.1, 0.65, 0.7)
       fireboxGlow.position.set(0, 0.085 * SH, stZ - 0.17 * SH)
 
-      // Copper mash cauldron + 2-tier wooden `chõ gỗ` steamer still + straw collar
+      // Smooth 32-seg copper mash cauldron + barrel-staved `chõ gỗ` wooden steamer + straw collar
       const cauldron = new THREE.Mesh(
-        trackStudioGeo(tracker, new THREE.CylinderGeometry(0.19 * SH, 0.15 * SH, 0.13 * SH, 16)),
+        createSmoothWorkstationLatheGeo(
+          tracker,
+          [
+            [0.148 * SH, -0.062 * SH],
+            [0.175 * SH, 0],
+            [0.192 * SH, 0.062 * SH],
+          ],
+          32,
+          16,
+          0.006 * SH,
+          0.006 * SH,
+        ),
         copperMat,
       )
       cauldron.position.set(0, 0.275 * SH, stZ)
       const choGo = new THREE.Mesh(
-        trackStudioGeo(tracker, new THREE.CylinderGeometry(0.155 * SH, 0.17 * SH, 0.26 * SH, 16)),
+        createSmoothWorkstationLatheGeo(
+          tracker,
+          [
+            [0.17 * SH, -0.126 * SH],
+            [0.166 * SH, 0],
+            [0.156 * SH, 0.126 * SH],
+          ],
+          32,
+          18,
+          0.006 * SH,
+          0.006 * SH,
+        ),
         warmTimberMat,
       )
       choGo.position.set(0, 0.465 * SH, stZ)
       choGo.castShadow = true
       const strawSeal = new THREE.Mesh(
-        trackStudioGeo(tracker, new THREE.TorusGeometry(0.172 * SH, 0.022 * SH, 7, 16)),
+        trackStudioGeo(
+          tracker,
+          computeSeamlessSmoothNormals(new THREE.TorusGeometry(0.172 * SH, 0.022 * SH, 16, 32)),
+        ),
         makeStudioGouacheMat(tracker, KAZUO_OGA_PALETTE.strawOchre, 0.88),
       )
       strawSeal.rotation.x = Math.PI * 0.5
       strawSeal.position.set(0, 0.34 * SH, stZ)
       const topPan = new THREE.Mesh(
-        trackStudioGeo(tracker, new THREE.CylinderGeometry(0.175 * SH, 0.145 * SH, 0.065 * SH, 16)),
+        createSmoothWorkstationLatheGeo(
+          tracker,
+          [
+            [0.145 * SH, -0.03 * SH],
+            [0.162 * SH, 0],
+            [0.176 * SH, 0.03 * SH],
+          ],
+          32,
+          14,
+          0.005 * SH,
+          0.005 * SH,
+        ),
         copperMat,
       )
       topPan.position.set(0, 0.615 * SH, stZ)
@@ -1064,25 +1426,38 @@ function attachRoleMicroRigAndWorkstation(
         new THREE.Vector3(0.28 * SH, 0.25 * SH, stZ - 0.04 * SH),
       ])
       const condenserPipe = new THREE.Mesh(
-        trackStudioGeo(tracker, new THREE.TubeGeometry(pipeCurve, 10, 0.014 * SH, 7, false)),
+        trackStudioGeo(
+          tracker,
+          computeSeamlessSmoothNormals(
+            new THREE.TubeGeometry(pipeCurve, 20, 0.014 * SH, 16, false),
+          ),
+        ),
         bambooCulmMat,
       )
-      const chumPts = [
-        new THREE.Vector2(0.001, 0),
-        new THREE.Vector2(0.068 * SH, 0.01 * SH),
-        new THREE.Vector2(0.098 * SH, 0.11 * SH),
-        new THREE.Vector2(0.062 * SH, 0.21 * SH),
-        new THREE.Vector2(0.072 * SH, 0.23 * SH),
-      ]
       const chumJar = new THREE.Mesh(
-        trackStudioGeo(tracker, new THREE.LatheGeometry(chumPts, 14)),
+        createSmoothWorkstationLatheGeo(
+          tracker,
+          [
+            [0.068 * SH, 0.006 * SH],
+            [0.098 * SH, 0.11 * SH],
+            [0.062 * SH, 0.206 * SH],
+            [0.072 * SH, 0.23 * SH],
+          ],
+          30,
+          22,
+          0.006 * SH,
+          0.003 * SH,
+        ),
         jarGlazeMat,
       )
       chumJar.position.set(0.285 * SH, 0, stZ - 0.04 * SH)
       chumJar.castShadow = true
 
       const dropMesh = new THREE.Mesh(
-        trackStudioGeo(tracker, new THREE.SphereGeometry(0.009 * SH, 7, 6)),
+        trackStudioGeo(
+          tracker,
+          computeSeamlessSmoothNormals(new THREE.SphereGeometry(0.009 * SH, 18, 14)),
+        ),
         makeStudioGouacheMat(tracker, '#f5edd4', 0.76),
       )
       dropMesh.position.set(0.285 * SH, 0.24 * SH, stZ - 0.04 * SH)
@@ -1090,20 +1465,18 @@ function attachRoleMicroRigAndWorkstation(
 
       // Bamboo tray of round white `bánh men lá` forest-yeast cakes
       const yeastTray = new THREE.Mesh(
-        trackStudioGeo(tracker, new THREE.CylinderGeometry(0.125 * SH, 0.115 * SH, 0.018 * SH, 14)),
+        createSmoothRodGeo(tracker, 0.125 * SH, 0.115 * SH, 0.018 * SH, 30),
         bambooWovenMat,
       )
       yeastTray.position.set(-0.26 * SH, 0.01, stZ - 0.08 * SH)
       workstationGroup.add(condenserPipe, chumJar, dropMesh, yeastTray)
 
       const yeastMat = makeStudioGouacheMat(tracker, '#f2ecde', 0.86)
+      const yeastCakeGeo = createSoftGouachePuffGeo(tracker, 0.026 * SH, 1.1, 0.58, 1.1)
       for (let yk = 0; yk < 5; yk++) {
         const ang = (yk / 5) * TWO_PI
         const r = yk === 0 ? 0 : 0.056 * SH
-        const cake = new THREE.Mesh(
-          createSoftGouachePuffGeo(tracker, 0.026 * SH, 1.1, 0.58, 1.1),
-          yeastMat,
-        )
+        const cake = new THREE.Mesh(yeastCakeGeo, yeastMat)
         cake.position.set(
           -0.26 * SH + Math.cos(ang) * r,
           0.028 * SH,
@@ -1134,7 +1507,18 @@ function attachRoleMicroRigAndWorkstation(
       streamerPivot.name = 'artisan_bellSilkStreamerPivot'
       streamerPivot.position.set(0, 0.048 * H, 0)
       const ribbon = new THREE.Mesh(
-        trackStudioGeo(tracker, new THREE.ConeGeometry(0.018 * H, 0.135 * H, 7)),
+        createSmoothWorkstationLatheGeo(
+          tracker,
+          [
+            [0.018 * H, -0.067 * H],
+            [0.012 * H, -0.008 * H],
+            [0.002 * H, 0.067 * H],
+          ],
+          22,
+          14,
+          0.003 * H,
+          0.002 * H,
+        ),
         crimsonSilkMat,
       )
       ribbon.position.set(0.012 * H, -0.068 * H, -0.012 * H)
@@ -1151,16 +1535,27 @@ function attachRoleMicroRigAndWorkstation(
       }
     }
 
-    // Carved wooden `ấn tín Thầy Tào` sacred ritual seal block at waist
+    // Carved beveled wooden `ấn tín Thầy Tào` sacred ritual seal at waist
     const sealGroup = new THREE.Group()
     sealGroup.name = 'artisan_thayTaoSacredSeal'
     sealGroup.position.set(-rig.halfTorsoW * 0.94, 0.015 * H, 0.04 * H)
     const sealBlock = new THREE.Mesh(
-      trackStudioGeo(tracker, new THREE.BoxGeometry(0.042 * H, 0.048 * H, 0.042 * H)),
+      createRoundedCraftTimberGeo(tracker, 0.042 * H, 0.048 * H, 0.042 * H, 0.28, 0.28),
       makeStudioGouacheMat(tracker, '#cfa349', 0.8),
     )
     const sealTassel = new THREE.Mesh(
-      trackStudioGeo(tracker, new THREE.ConeGeometry(0.014 * H, 0.065 * H, 6)),
+      createSmoothWorkstationLatheGeo(
+        tracker,
+        [
+          [0.014 * H, -0.032 * H],
+          [0.009 * H, 0],
+          [0.002 * H, 0.032 * H],
+        ],
+        20,
+        12,
+        0.002 * H,
+        0.002 * H,
+      ),
       crimsonSilkMat,
     )
     sealTassel.position.y = -0.052 * H
@@ -1172,14 +1567,19 @@ function attachRoleMicroRigAndWorkstation(
       const drumY = 0.48 * SH
       const drumZ = 0.39 * SH
 
-      // Crossed mortised ironwood timber stand planted flush on `y = 0.000m`
+      // Crossed mortised chamfered ironwood timber stand planted flush on `y = 0.000m`
+      const legLen = drumY / Math.cos(0.34)
+      const standLegGeo = createRoundedCraftTimberGeo(
+        tracker,
+        0.028 * SH,
+        legLen,
+        0.032 * SH,
+        0.34,
+        0.32,
+      )
       for (const sx of [-0.145, 0.145]) {
         for (const tilt of [-0.34, 0.34]) {
-          const legLen = drumY / Math.cos(0.34)
-          const standLeg = new THREE.Mesh(
-            trackStudioGeo(tracker, new THREE.BoxGeometry(0.028 * SH, legLen, 0.032 * SH)),
-            darkIronwoodMat,
-          )
+          const standLeg = new THREE.Mesh(standLegGeo, darkIronwoodMat)
           standLeg.position.set(drumX + sx * SH, drumY * 0.5, drumZ)
           standLeg.rotation.x = tilt
           standLeg.castShadow = true
@@ -1187,38 +1587,45 @@ function attachRoleMicroRigAndWorkstation(
         }
       }
       const crossTie = new THREE.Mesh(
-        trackStudioGeo(tracker, new THREE.CylinderGeometry(0.016 * SH, 0.016 * SH, 0.34 * SH, 8)),
+        createSmoothRodGeo(tracker, 0.016 * SH, 0.016 * SH, 0.34 * SH, 24),
         warmTimberMat,
       )
       crossTie.rotation.z = Math.PI * 0.5
       crossTie.position.set(drumX, drumY * 0.52, drumZ)
       workstationGroup.add(crossTie)
 
-      // Carved crimson-and-ochre ceremonial barrel drum (`trống lễ Dao`)
+      // Smooth 32-seg C2 ceremonial barrel drum (`trống lễ Dao`)
       const drumHolder = new THREE.Group()
       drumHolder.name = 'daoCeremonialBarrelDrum'
       drumHolder.position.set(drumX, drumY, drumZ)
       drumHolder.rotation.x = -0.52
       workstationGroup.add(drumHolder)
 
-      const barrelPts = [
-        new THREE.Vector2(0.135 * SH, -0.145 * SH),
-        new THREE.Vector2(0.168 * SH, -0.055 * SH),
-        new THREE.Vector2(0.172 * SH, 0),
-        new THREE.Vector2(0.168 * SH, 0.055 * SH),
-        new THREE.Vector2(0.135 * SH, 0.145 * SH),
-      ]
       const barrelShell = new THREE.Mesh(
-        trackStudioGeo(tracker, new THREE.LatheGeometry(barrelPts, 20)),
+        createSmoothWorkstationLatheGeo(
+          tracker,
+          [
+            [0.135 * SH, -0.145 * SH],
+            [0.165 * SH, -0.068 * SH],
+            [0.173 * SH, 0],
+            [0.165 * SH, 0.068 * SH],
+            [0.135 * SH, 0.145 * SH],
+          ],
+          32,
+          24,
+        ),
         makeStudioGouacheMat(tracker, '#a82824', 0.8, { side: THREE.DoubleSide }),
       )
       barrelShell.castShadow = true
       drumHolder.add(barrelShell)
 
       for (const ry of [-0.135, 0, 0.135]) {
-        const r = ry === 0 ? 0.173 * SH : 0.138 * SH
+        const r = ry === 0 ? 0.174 * SH : 0.138 * SH
         const goldBand = new THREE.Mesh(
-          trackStudioGeo(tracker, new THREE.TorusGeometry(r, 0.007 * SH, 6, 20)),
+          trackStudioGeo(
+            tracker,
+            computeSeamlessSmoothNormals(new THREE.TorusGeometry(r, 0.007 * SH, 12, 32)),
+          ),
           brassMat,
         )
         goldBand.rotation.x = Math.PI * 0.5
@@ -1228,7 +1635,7 @@ function attachRoleMicroRigAndWorkstation(
 
       const hideMat = makeStudioGouacheMat(tracker, '#efe3c6', 0.82)
       const bottomHead = new THREE.Mesh(
-        trackStudioGeo(tracker, new THREE.CylinderGeometry(0.134 * SH, 0.134 * SH, 0.008 * SH, 18)),
+        createSmoothRodGeo(tracker, 0.134 * SH, 0.134 * SH, 0.008 * SH, 32),
         hideMat,
       )
       bottomHead.position.y = -0.146 * SH
@@ -1239,11 +1646,11 @@ function attachRoleMicroRigAndWorkstation(
       drumheadPivot.name = 'daoVibratingDrumheadPivot'
       drumheadPivot.position.y = 0.146 * SH
       const topHead = new THREE.Mesh(
-        trackStudioGeo(tracker, new THREE.CylinderGeometry(0.134 * SH, 0.134 * SH, 0.01 * SH, 20)),
+        createSmoothRodGeo(tracker, 0.134 * SH, 0.134 * SH, 0.01 * SH, 32),
         hideMat,
       )
       const sunEmblem = new THREE.Mesh(
-        trackStudioGeo(tracker, new THREE.RingGeometry(0.028 * SH, 0.068 * SH, 8)),
+        trackStudioGeo(tracker, new THREE.RingGeometry(0.028 * SH, 0.068 * SH, 32)),
         crimsonSilkMat,
       )
       sunEmblem.rotation.x = -Math.PI * 0.5
@@ -1267,19 +1674,18 @@ function attachRoleMicroRigAndWorkstation(
     handFxGroup.position.set(0, 0.56 * SH, 0.34 * SH)
     rig.root.add(handFxGroup)
 
+    const tossedLeafGeo = createSoftGouachePuffGeo(tracker, 0.015 * SH, 1.35, 0.55, 0.9)
     for (let i = 0; i < 6; i++) {
       const leaf = new THREE.Mesh(
-        createSoftGouachePuffGeo(tracker, 0.015 * SH, 1.35, 0.55, 0.9),
+        tossedLeafGeo,
         i % 2 === 0 ? silverBudMat : emeraldLeafMat,
       )
       handFxGroup.add(leaf)
       refs.tossedTeaLeaves.push(leaf)
     }
+    const handWispGeo = createSoftGouachePuffGeo(tracker, 0.032 * SH, 1.05, 0.88, 1.05)
     for (let w = 0; w < 3; w++) {
-      const wisp = new THREE.Mesh(
-        createSoftGouachePuffGeo(tracker, 0.032 * SH, 1.05, 0.88, 1.05),
-        steamGouacheMat,
-      )
+      const wisp = new THREE.Mesh(handWispGeo, steamGouacheMat)
       handFxGroup.add(wisp)
       refs.handSteamWisps.push(wisp)
     }
@@ -1294,42 +1700,66 @@ function attachRoleMicroRigAndWorkstation(
         nocturnal: true,
       })
 
-      // Glowing brick tea-roasting hearth (`lò gạch sao chè`)
+      // Smooth 32-seg C2 clay/brick tea-roasting hearth (`lò gạch sao chè`)
       const stoveBody = new THREE.Mesh(
-        trackStudioGeo(tracker, new THREE.CylinderGeometry(0.22 * SH, 0.25 * SH, 0.33 * SH, 16)),
+        createSmoothWorkstationLatheGeo(
+          tracker,
+          [
+            [0.252 * SH, 0.0],
+            [0.238 * SH, 0.16 * SH],
+            [0.224 * SH, 0.315 * SH],
+            [0.214 * SH, 0.33 * SH],
+          ],
+          32,
+          18,
+          0,
+          0.008 * SH,
+        ),
         brickMat,
       )
-      stoveBody.position.set(0, 0.165 * SH, wokZ)
+      stoveBody.position.set(0, 0, wokZ)
       stoveBody.castShadow = true
       const emberCore = new THREE.Mesh(
-        trackStudioGeo(tracker, new THREE.SphereGeometry(0.092 * SH, 10, 8)),
+        trackStudioGeo(
+          tracker,
+          computeSeamlessSmoothNormals(new THREE.SphereGeometry(0.092 * SH, 22, 16)),
+        ),
         hearthEmberMat,
       )
       emberCore.scale.set(1.15, 0.65, 0.75)
       emberCore.position.set(0, 0.095 * SH, wokZ - 0.18 * SH)
       workstationGroup.add(stoveBody, emberCore)
 
-      // Tilted seasoned cast-iron roasting wok (`chảo gang sao chè`)
+      // Silky 36-radial x 24-axial parabolic cast-iron roasting wok (`chảo gang sao chè`)
       const wokHolder = new THREE.Group()
       wokHolder.name = 'shanTeaCastIronWok'
       wokHolder.position.set(0, 0.35 * SH, wokZ)
       wokHolder.rotation.x = -0.26
       workstationGroup.add(wokHolder)
 
-      const wokPts = [
-        new THREE.Vector2(0.001, -0.075 * SH),
-        new THREE.Vector2(0.11 * SH, -0.062 * SH),
-        new THREE.Vector2(0.205 * SH, -0.01 * SH),
-        new THREE.Vector2(0.245 * SH, 0.048 * SH),
-      ]
       const wokBowl = new THREE.Mesh(
-        trackStudioGeo(tracker, new THREE.LatheGeometry(wokPts, 20)),
+        createSmoothWorkstationLatheGeo(
+          tracker,
+          [
+            [0.068 * SH, -0.071 * SH],
+            [0.145 * SH, -0.048 * SH],
+            [0.206 * SH, -0.008 * SH],
+            [0.245 * SH, 0.048 * SH],
+          ],
+          36,
+          24,
+          0.005 * SH,
+          0,
+        ),
         castIronWokMat,
       )
       wokBowl.material.side = THREE.DoubleSide
       wokBowl.castShadow = true
       const wokRim = new THREE.Mesh(
-        trackStudioGeo(tracker, new THREE.TorusGeometry(0.245 * SH, 0.01 * SH, 6, 20)),
+        trackStudioGeo(
+          tracker,
+          computeSeamlessSmoothNormals(new THREE.TorusGeometry(0.245 * SH, 0.01 * SH, 14, 36)),
+        ),
         castIronWokMat,
       )
       wokRim.rotation.x = Math.PI * 0.5
@@ -1354,7 +1784,7 @@ function attachRoleMicroRigAndWorkstation(
 
       // Bamboo withering/cooling sieve (`nia tre`) beside the stove
       const sieve = new THREE.Mesh(
-        trackStudioGeo(tracker, new THREE.CylinderGeometry(0.145 * SH, 0.135 * SH, 0.018 * SH, 16)),
+        createSmoothRodGeo(tracker, 0.145 * SH, 0.135 * SH, 0.018 * SH, 30),
         bambooWovenMat,
       )
       sieve.position.set(-0.29 * SH, 0.012, wokZ - 0.1 * SH)
@@ -1390,11 +1820,25 @@ function attachRoleMicroRigAndWorkstation(
     slungHat.position.set(0, 0.02 * H, -0.045 * H)
     slungHat.rotation.x = -Math.PI * 0.44
     const hatCone = new THREE.Mesh(
-      trackStudioGeo(tracker, new THREE.ConeGeometry(0.155 * H, 0.095 * H, 16, 1, true)),
+      createSmoothWorkstationLatheGeo(
+        tracker,
+        [
+          [0.155 * H, -0.0475 * H],
+          [0.08 * H, 0.002 * H],
+          [0.004 * H, 0.0475 * H],
+        ],
+        32,
+        16,
+        0,
+        0.002 * H,
+      ),
       bambooWovenMat,
     )
     const hatRim = new THREE.Mesh(
-      trackStudioGeo(tracker, new THREE.TorusGeometry(0.155 * H, 0.005 * H, 6, 16)),
+      trackStudioGeo(
+        tracker,
+        computeSeamlessSmoothNormals(new THREE.TorusGeometry(0.155 * H, 0.005 * H, 12, 32)),
+      ),
       bambooCulmMat,
     )
     hatRim.rotation.x = Math.PI * 0.5
@@ -1407,8 +1851,9 @@ function attachRoleMicroRigAndWorkstation(
       const mossMat = makeStudioGouacheMat(tracker, KAZUO_OGA_PALETTE.richMoss, 0.88)
       const blossomMat = makeStudioGouacheMat(tracker, KAZUO_OGA_PALETTE.hoaBanBlush, 0.82)
 
+      // Smooth water-worn river limestone boulder (30x22 segs — zero faceted polyhedron edges!)
       const boulder = new THREE.Mesh(
-        trackStudioGeo(tracker, new THREE.DodecahedronGeometry(0.14 * SH, 1)),
+        createSmoothKarstBoulderGeo(tracker, 0.14 * SH),
         rockMat,
       )
       boulder.scale.set(1.25, 0.68, 0.95)
@@ -1421,14 +1866,26 @@ function attachRoleMicroRigAndWorkstation(
       mossCap.position.set(-0.22 * SH, 0.125 * SH, 0.14 * SH)
 
       const reedBasket = new THREE.Mesh(
-        trackStudioGeo(tracker, new THREE.CylinderGeometry(0.085 * SH, 0.068 * SH, 0.075 * SH, 12)),
+        createSmoothWorkstationLatheGeo(
+          tracker,
+          [
+            [0.068 * SH, -0.037 * SH],
+            [0.078 * SH, 0],
+            [0.085 * SH, 0.037 * SH],
+          ],
+          28,
+          14,
+          0.003 * SH,
+          0.002 * SH,
+        ),
         bambooWovenMat,
       )
       reedBasket.position.set(0.21 * SH, 0.038 * SH, 0.16 * SH)
+      const bloomGeo = createSoftGouachePuffGeo(tracker, 0.024 * SH, 1.1, 0.7, 1.1)
       for (let fl = 0; fl < 4; fl++) {
         const ang = (fl / 4) * TWO_PI
         const bloom = new THREE.Mesh(
-          createSoftGouachePuffGeo(tracker, 0.024 * SH, 1.1, 0.7, 1.1),
+          bloomGeo,
           fl % 2 === 0 ? blossomMat : brassMat,
         )
         bloom.position.set(
@@ -1447,10 +1904,18 @@ function attachRoleMicroRigAndWorkstation(
   // --------------------------------------------------------------------------
   else if (role === 'tay_dao_blacksmith') {
     const leatherMat = makeStudioGouacheMat(tracker, '#4a2e1b', 0.85)
-    // Heavy leather wrist bracers (`băng cổ tay da thợ rèn`) protecting bare forearms
-    const bracerGeo = trackStudioGeo(
+    // Contoured leather wrist bracers (`băng cổ tay da thợ rèn`) protecting bare forearms
+    const bracerGeo = createSmoothWorkstationLatheGeo(
       tracker,
-      new THREE.CylinderGeometry(0.029 * H, 0.026 * H, 0.068 * H, 10),
+      [
+        [0.0255 * H, -0.034 * H],
+        [0.0275 * H, 0],
+        [0.029 * H, 0.034 * H],
+      ],
+      26,
+      14,
+      0.002 * H,
+      0.002 * H,
     )
     for (const elbowGrp of [rig.elbowL, rig.elbowR]) {
       const bracer = new THREE.Mesh(bracerGeo, leatherMat)
@@ -1459,16 +1924,20 @@ function attachRoleMicroRigAndWorkstation(
     }
 
     // Forged brass bib rivets & waist tool loop on leather smithy apron
+    const rivetGeo = trackStudioGeo(
+      tracker,
+      computeSeamlessSmoothNormals(new THREE.SphereGeometry(0.0065 * H, 16, 12)),
+    )
     for (const sx of [-0.055, 0.055]) {
-      const rivet = new THREE.Mesh(
-        trackStudioGeo(tracker, new THREE.SphereGeometry(0.0065 * H, 7, 6)),
-        brassMat,
-      )
+      const rivet = new THREE.Mesh(rivetGeo, brassMat)
       rivet.position.set(sx * H, rig.thoracicLen * 0.58, rig.halfTorsoW * 0.79)
       rig.thoracicGroup.add(rivet)
     }
     const toolLoop = new THREE.Mesh(
-      trackStudioGeo(tracker, new THREE.TorusGeometry(0.024 * H, 0.0045 * H, 6, 10)),
+      trackStudioGeo(
+        tracker,
+        computeSeamlessSmoothNormals(new THREE.TorusGeometry(0.024 * H, 0.0045 * H, 10, 24)),
+      ),
       forgedIronMat,
     )
     toolLoop.rotation.y = Math.PI * 0.5
@@ -1495,37 +1964,59 @@ function attachRoleMicroRigAndWorkstation(
     if (workstationGroup) {
       const anvX = 0.02 * SH
       const anvZ = 0.37 * SH
-      // Iron-hooped ironwood stump + horned forged-iron anvil (`đe sắt`)
+      // Smooth 32-seg iron-hooped ironwood stump + chamfered horned forged-iron anvil (`đe sắt`)
       const stump = new THREE.Mesh(
-        trackStudioGeo(tracker, new THREE.CylinderGeometry(0.125 * SH, 0.145 * SH, 0.24 * SH, 14)),
+        createSmoothWorkstationLatheGeo(
+          tracker,
+          [
+            [0.146 * SH, -0.118 * SH],
+            [0.134 * SH, 0],
+            [0.125 * SH, 0.118 * SH],
+          ],
+          32,
+          16,
+          0.004 * SH,
+          0.004 * SH,
+        ),
         darkIronwoodMat,
       )
       stump.position.set(anvX, 0.12 * SH, anvZ)
       stump.castShadow = true
       const stumpBand = new THREE.Mesh(
-        trackStudioGeo(tracker, new THREE.CylinderGeometry(0.132 * SH, 0.132 * SH, 0.022 * SH, 14)),
+        createSmoothRodGeo(tracker, 0.133 * SH, 0.133 * SH, 0.022 * SH, 32),
         forgedIronMat,
       )
       stumpBand.position.set(anvX, 0.2 * SH, anvZ)
 
       const anvilBase = new THREE.Mesh(
-        trackStudioGeo(tracker, new THREE.BoxGeometry(0.19 * SH, 0.045 * SH, 0.12 * SH)),
+        createRoundedCraftTimberGeo(tracker, 0.19 * SH, 0.045 * SH, 0.12 * SH, 0.24, 0.3),
         forgedIronMat,
       )
       anvilBase.position.set(anvX, 0.262 * SH, anvZ)
       const anvilWaist = new THREE.Mesh(
-        trackStudioGeo(tracker, new THREE.BoxGeometry(0.135 * SH, 0.055 * SH, 0.088 * SH)),
+        createRoundedCraftTimberGeo(tracker, 0.135 * SH, 0.055 * SH, 0.088 * SH, 0.28, 0.3),
         forgedIronMat,
       )
       anvilWaist.position.set(anvX, 0.31 * SH, anvZ)
       const anvilFace = new THREE.Mesh(
-        trackStudioGeo(tracker, new THREE.BoxGeometry(0.215 * SH, 0.042 * SH, 0.1 * SH)),
+        createRoundedCraftTimberGeo(tracker, 0.215 * SH, 0.042 * SH, 0.1 * SH, 0.2, 0.28),
         forgedIronMat,
       )
       anvilFace.position.set(anvX + 0.015 * SH, 0.358 * SH, anvZ)
       anvilFace.castShadow = true
       const anvilHorn = new THREE.Mesh(
-        trackStudioGeo(tracker, new THREE.ConeGeometry(0.04 * SH, 0.125 * SH, 10)),
+        createSmoothWorkstationLatheGeo(
+          tracker,
+          [
+            [0.04 * SH, -0.062 * SH],
+            [0.024 * SH, 0],
+            [0.005 * SH, 0.062 * SH],
+          ],
+          28,
+          16,
+          0.004 * SH,
+          0.004 * SH,
+        ),
         forgedIronMat,
       )
       anvilHorn.rotation.z = Math.PI * 0.5
@@ -1538,7 +2029,7 @@ function attachRoleMicroRigAndWorkstation(
         nocturnal: true,
       })
       const wsBillet = new THREE.Mesh(
-        trackStudioGeo(tracker, new THREE.BoxGeometry(0.12 * SH, 0.018 * SH, 0.036 * SH)),
+        createRoundedCraftTimberGeo(tracker, 0.12 * SH, 0.018 * SH, 0.036 * SH, 0.26, 0.3),
         wsBilletMat,
       )
       wsBillet.position.set(anvX, 0.388 * SH, anvZ)
@@ -1546,14 +2037,18 @@ function attachRoleMicroRigAndWorkstation(
       refs.workstationBilletMesh = wsBillet
       refs.workstationBilletMat = wsBilletMat
 
-      // 8 pre-allocated gouache streak sparks around anvil face
+      // 8 pre-allocated smooth teardrop gouache streak sparks around anvil face
       const sparkMat = makeStudioGouacheMat(tracker, '#ffd872', 0.76, {
         emissive: '#ff9628',
         emissiveIntensity: 0.92,
         nocturnal: true,
       })
-      const sparkGeo = trackStudioGeo(tracker, new THREE.OctahedronGeometry(0.008 * SH, 0))
+      const sparkGeo = trackStudioGeo(
+        tracker,
+        computeSeamlessSmoothNormals(new THREE.SphereGeometry(0.008 * SH, 14, 10)),
+      )
       sparkGeo.scale(0.8, 3.0, 0.8)
+      computeSeamlessSmoothNormals(sparkGeo)
       for (let sp = 0; sp < FORGE_WORKSTATION_SPARKS; sp++) {
         const spark = new THREE.Mesh(sparkGeo, sparkMat)
         spark.visible = false
@@ -1561,17 +2056,28 @@ function attachRoleMicroRigAndWorkstation(
         refs.workstationSparks.push(spark)
       }
 
-      // Hooped wooden water quench barrel (`thùng tôi thép`)
+      // Smooth 32-seg barrel-staved wooden water quench barrel (`thùng tôi thép`)
       const qx = 0.27 * SH
       const qz = 0.28 * SH
       const barrel = new THREE.Mesh(
-        trackStudioGeo(tracker, new THREE.CylinderGeometry(0.115 * SH, 0.098 * SH, 0.25 * SH, 14)),
+        createSmoothWorkstationLatheGeo(
+          tracker,
+          [
+            [0.098 * SH, -0.122 * SH],
+            [0.112 * SH, 0],
+            [0.115 * SH, 0.122 * SH],
+          ],
+          32,
+          18,
+          0.004 * SH,
+          0.004 * SH,
+        ),
         warmTimberMat,
       )
       barrel.position.set(qx, 0.125 * SH, qz)
       barrel.castShadow = true
       const qWater = new THREE.Mesh(
-        trackStudioGeo(tracker, new THREE.CircleGeometry(0.104 * SH, 14)),
+        trackStudioGeo(tracker, new THREE.CircleGeometry(0.104 * SH, 32)),
         makeStudioGouacheMat(tracker, KAZUO_OGA_PALETTE.waterShallowJade, 0.76),
       )
       qWater.rotation.x = -Math.PI * 0.5
