@@ -243,6 +243,127 @@ function computeOutwardRadialNormalDot(mesh: THREE.Mesh): number {
   return samples > 0 ? dotSum / samples : 1
 }
 
+function assertZeroBoxGeometry(root: THREE.Object3D, contextLabel: string): number {
+  let meshCount = 0
+  const offending: string[] = []
+  root.traverse((obj) => {
+    if (obj instanceof THREE.Mesh && obj.geometry) {
+      meshCount++
+      if (obj.geometry instanceof THREE.BoxGeometry || obj.geometry.type === 'BoxGeometry') {
+        offending.push(obj.name || obj.parent?.name || obj.uuid)
+      }
+    }
+  })
+  expect(
+    offending,
+    `${contextLabel}: unexpected raw THREE.BoxGeometry on [${offending.join(', ')}]`,
+  ).toHaveLength(0)
+  return meshCount
+}
+
+function assertSeamWeldedSmoothNormals(
+  root: THREE.Object3D,
+  contextLabel: string,
+): { checkedGeos: number; weldedSeamPairs: number } {
+  const seen = new Set<THREE.BufferGeometry>()
+  let checkedGeos = 0
+  let weldedSeamPairs = 0
+  const seamSplits: string[] = []
+  const eps = 1e-5
+  const epsSq = eps * eps
+  const invCell = 1 / (eps * 2.2)
+
+  root.traverse((obj) => {
+    if (!(obj instanceof THREE.Mesh) || !obj.geometry || seen.has(obj.geometry)) return
+    const geo = obj.geometry
+    seen.add(geo)
+
+    const isLatheOrSphere =
+      geo instanceof THREE.LatheGeometry ||
+      geo instanceof THREE.SphereGeometry ||
+      geo.type === 'LatheGeometry' ||
+      geo.type === 'SphereGeometry'
+    const isCustomRevolved = geo.type === 'BufferGeometry'
+    if (!isLatheOrSphere && !isCustomRevolved) return
+
+    const pos = geo.attributes.position as THREE.BufferAttribute | undefined
+    const norm = geo.attributes.normal as THREE.BufferAttribute | undefined
+    if (!pos || !norm || pos.count < 4) return
+    checkedGeos++
+
+    const n = pos.count
+    let tableSize = 64
+    while (tableSize < n * 2) tableSize <<= 1
+    const mask = tableSize - 1
+    const head = new Int32Array(tableSize).fill(-1)
+    const next = new Int32Array(n).fill(-1)
+    const cellX = new Int32Array(n)
+    const cellY = new Int32Array(n)
+    const cellZ = new Int32Array(n)
+
+    for (let i = 0; i < n; i++) {
+      const px = pos.getX(i)
+      const py = pos.getY(i)
+      const pz = pos.getZ(i)
+      const sx = px * invCell
+      const sy = py * invCell
+      const sz = pz * invCell
+      const cx = Math.floor(sx)
+      const cy = Math.floor(sy)
+      const cz = Math.floor(sz)
+      cellX[i] = cx
+      cellY[i] = cy
+      cellZ[i] = cz
+      const stepX = sx - cx < 0.5 ? -1 : 1
+      const stepY = sy - cy < 0.5 ? -1 : 1
+      const stepZ = sz - cz < 0.5 ? -1 : 1
+
+      for (let ox = 0; ox <= 1; ox++) {
+        const gx = cx + ox * stepX
+        const hx = Math.imul(gx, 73856093)
+        for (let oy = 0; oy <= 1; oy++) {
+          const gy = cy + oy * stepY
+          const hxy = hx ^ Math.imul(gy, 19349663)
+          for (let oz = 0; oz <= 1; oz++) {
+            const gz = cz + oz * stepZ
+            const slot = (hxy ^ Math.imul(gz, 83492791)) & mask
+            for (let j = head[slot]; j !== -1; j = next[j]) {
+              if (cellX[j] !== gx || cellY[j] !== gy || cellZ[j] !== gz) continue
+              const dx = px - pos.getX(j)
+              const dy = py - pos.getY(j)
+              const dz = pz - pos.getZ(j)
+              if (dx * dx + dy * dy + dz * dz <= epsSq) {
+                const dot =
+                  norm.getX(i) * norm.getX(j) +
+                  norm.getY(i) * norm.getY(j) +
+                  norm.getZ(i) * norm.getZ(j)
+                if (!isLatheOrSphere && dot < -0.2) continue
+                weldedSeamPairs++
+                if (dot < 0.998 && seamSplits.length < 8) {
+                  seamSplits.push(
+                    `${obj.name || obj.parent?.name || geo.type}(v${j}/v${i} dot=${dot.toFixed(4)})`,
+                  )
+                }
+              }
+            }
+          }
+        }
+      }
+
+      const ownSlot =
+        (Math.imul(cx, 73856093) ^ Math.imul(cy, 19349663) ^ Math.imul(cz, 83492791)) & mask
+      next[i] = head[ownSlot]
+      head[ownSlot] = i
+    }
+  })
+
+  expect(
+    seamSplits,
+    `${contextLabel}: sharp unwelded seam normal splits found: ${seamSplits.join(', ')}`,
+  ).toHaveLength(0)
+  return { checkedGeos, weldedSeamPairs }
+}
+
 function assertFaceUnoccludedByHairAndHeadgear(rig: StudioCharacterRig, contextLabel: string): void {
   rig.headPivot.updateMatrixWorld(true)
   const headInv = rig.headPivot.matrixWorld.clone().invert()
@@ -1026,5 +1147,72 @@ describe('CharacterStudio — 32-Joint Anatomy, Biomechanical IK, Atelier & Kazu
     expect(emoteSnap?.activeEmote).not.toBeNull()
     assertAllTransformsFinite(controller.group)
     controller.dispose()
+  })
+
+  it('Smoothness & Anti-Block Gate: enforces zero raw BoxGeometry and seam-welded smooth normal continuity across all bodies, garments, headgear, props & workstations', () => {
+    let totalWeldedPairs = 0
+
+    // 1. All 11 attire styles + 9 hairstyles + 8 headgears on pure body/garment rigs (`heldProp: 'none'`)
+    const garmentCases = Math.max(
+      ALL_ATTIRE_STYLES.length,
+      ALL_HAIR_STYLES.length,
+      ALL_HEADGEAR.length,
+    )
+    for (let i = 0; i < garmentCases; i++) {
+      const attireStyle = ALL_ATTIRE_STYLES[i % ALL_ATTIRE_STYLES.length]
+      const hairStyle = ALL_HAIR_STYLES[i % ALL_HAIR_STYLES.length]
+      const headgear = ALL_HEADGEAR[i % ALL_HEADGEAR.length]
+
+      const rig = assembleCharacterInStudio(
+        makeSpec({
+          hairStyle,
+          headgear,
+          heldProp: 'none',
+          attire: {
+            style: attireStyle,
+            primaryColor: '#233452',
+            secondaryColor: '#c42e28',
+            accentColor: '#e2b64d',
+            trouserColor: '#1d293e',
+            shoeColor: '#342622',
+          },
+        }),
+        { seed: 700 + i },
+      )
+
+      const label = `GarmentSmooth(${attireStyle}/${hairStyle}/${headgear})`
+      expect(assertZeroBoxGeometry(rig.root, label)).toBeGreaterThan(20)
+      const seamStats = assertSeamWeldedSmoothNormals(rig.root, label)
+      expect(seamStats.checkedGeos).toBeGreaterThan(15)
+      expect(seamStats.weldedSeamPairs).toBeGreaterThan(50)
+      totalWeldedPairs += seamStats.weldedSeamPairs
+      rig.dispose()
+    }
+
+    // 2. All held props (`HeldPropAtelier`) & all 7 craft artisans + workstations (`CraftArtisansCatalog`)
+    for (let i = 0; i < ALL_HELD_PROPS.length; i++) {
+      const heldProp = ALL_HELD_PROPS[i]
+      if (heldProp === 'none') continue
+      const rig = assembleCharacterInStudio(makeSpec({ heldProp }), { seed: 800 + i })
+      expect(assertZeroBoxGeometry(rig.root, `HeldPropSmooth(${heldProp})`)).toBeGreaterThan(20)
+      const seamStats = assertSeamWeldedSmoothNormals(rig.root, `HeldPropSmooth(${heldProp})`)
+      totalWeldedPairs += seamStats.weldedSeamPairs
+      rig.dispose()
+    }
+
+    for (let i = 0; i < CRAFT_ARTISAN_ROLES.length; i++) {
+      const role = CRAFT_ARTISAN_ROLES[i]
+      const artisan = createNaHangCraftArtisanGroup({
+        role,
+        seed: 900 + i,
+        includeWorkstation: true,
+      })
+      expect(assertZeroBoxGeometry(artisan.group, `CraftSmooth(${role})`)).toBeGreaterThan(25)
+      const seamStats = assertSeamWeldedSmoothNormals(artisan.group, `CraftSmooth(${role})`)
+      totalWeldedPairs += seamStats.weldedSeamPairs
+      artisan.dispose()
+    }
+
+    expect(totalWeldedPairs).toBeGreaterThan(2000)
   })
 })
