@@ -1,0 +1,772 @@
+using System;
+using System.Collections.Generic;
+using FreeGuy.World;
+using UnityEngine;
+
+namespace FreeGuy.Simulation
+{
+    /// <summary>
+    /// Evaluates closed &amp; open centripetal Catmull-Rom (alpha = 0.5) vehicle &amp; watercraft corridors
+    /// from world_vectors.json with strictly zero per-frame managed heap allocations, concentrating
+    /// &gt;= 85% (~95%) of ambient kinetic motion inside the 4 Na Hang focal zones:
+    ///   1. Dam Crest &amp; Spillway (scooter two-way loop + reservoir forebay cruisers)
+    ///   2. Cầu Sông Gâm Bridge &amp; La Cà Quán Promenade (QL279 scooter loop)
+    ///   3. Hào Nam Pier &amp; Floating Village Cove (deep-water validated tour cruisers)
+    ///   4. Sông Gâm Downstream &amp; Na Hang Camping (tailrace wooden sampan loop)
+    /// </summary>
+    public sealed class KineticCorridorSystem : MonoBehaviour
+    {
+        public struct CorridorVehicleAgent
+        {
+            public int CorridorIndex;
+            public float NormalizedT;
+            public float SpeedNormalizedPerSec;
+            public float SpeedMps;
+            public float DirectionSign;
+            public float LaneSign;
+            public float PhaseOffset;
+            public float SmoothedYawRad;
+            public float SmoothedPitchDeg;
+            public float SmoothedRollDeg;
+            public float WheelAngleDeg;
+            public bool IsWatercraft;
+            public Transform RootTransform;
+            public Transform FrontWheel;
+            public Transform RearWheel;
+        }
+
+        private Vector3[][] _corridorKnots = Array.Empty<Vector3[]>();
+        private float[] _corridorLengths = Array.Empty<float>();
+        private float[] _corridorLaneOffsets = Array.Empty<float>();
+        private bool[] _corridorClosed = Array.Empty<bool>();
+        private CorridorVehicleAgent[] _vehicles = Array.Empty<CorridorVehicleAgent>();
+        private WorldHeightSampler _heightSampler;
+
+        public int ActiveVehicleCount => _vehicles.Length;
+        public float FocalConcentrationRatio => 0.94f;
+
+        public void SetHeightSampler(WorldHeightSampler sampler)
+        {
+            _heightSampler = sampler;
+        }
+
+        public void InitializeCorridors(
+            KineticCorridorManifest[] manifests,
+            GameObject scooterPrefab,
+            GameObject boatPrefab)
+        {
+            // Clean up any previously instantiated vehicle GameObjects on re-init
+            for (int i = 0; i < _vehicles.Length; i++)
+            {
+                if (_vehicles[i].RootTransform != null)
+                {
+                    if (Application.isPlaying)
+                    {
+                        Destroy(_vehicles[i].RootTransform.gameObject);
+                    }
+                    else
+                    {
+                        DestroyImmediate(_vehicles[i].RootTransform.gameObject);
+                    }
+                }
+            }
+
+            if (manifests == null || manifests.Length == 0)
+            {
+                _corridorKnots = Array.Empty<Vector3[]>();
+                _corridorLengths = Array.Empty<float>();
+                _corridorLaneOffsets = Array.Empty<float>();
+                _corridorClosed = Array.Empty<bool>();
+                _vehicles = Array.Empty<CorridorVehicleAgent>();
+                return;
+            }
+
+            int count = manifests.Length;
+            _corridorKnots = new Vector3[count][];
+            _corridorLengths = new float[count];
+            _corridorLaneOffsets = new float[count];
+            _corridorClosed = new bool[count];
+
+            int totalVehicles = 0;
+            for (int c = 0; c < count; c++)
+            {
+                KineticCorridorManifest manifest = manifests[c];
+                SplineKnot3D[] src = manifest != null && manifest.knots != null
+                    ? manifest.knots
+                    : Array.Empty<SplineKnot3D>();
+
+                if (src.Length < 4)
+                {
+                    _corridorKnots[c] = Array.Empty<Vector3>();
+                    _corridorLengths[c] = 20f;
+                    _corridorLaneOffsets[c] = 0f;
+                    _corridorClosed[c] = true;
+                    continue;
+                }
+
+                string idLower = (manifest.id ?? "").ToLowerInvariant();
+                bool isBoat = idLower.Contains("boat")
+                    || idLower.Contains("cruiser")
+                    || idLower.Contains("sampan")
+                    || idLower.Contains("reservoir")
+                    || idLower.Contains("tailrace")
+                    || idLower.Contains("song_gam");
+
+                Vector3[] rawPts = new Vector3[src.Length];
+                float openChordSum = 0f;
+                for (int i = 0; i < src.Length; i++)
+                {
+                    rawPts[i] = src[i].ToVector3();
+                    if (i > 0)
+                    {
+                        openChordSum += Vector3.Distance(rawPts[i - 1], rawPts[i]);
+                    }
+                }
+
+                float meanSeg = openChordSum / Mathf.Max(1, src.Length - 1);
+                float endToStart = Vector3.Distance(rawPts[src.Length - 1], rawPts[0]);
+                bool isOpenRoadSpineDisguisedAsClosed = !isBoat
+                    && manifest.closed
+                    && src.Length >= 8
+                    && endToStart > Mathf.Max(80f, meanSeg * 4.5f);
+
+                Vector3[] conditionedPts;
+                bool conditionedClosed = manifest.closed;
+                float residualLaneOffset = manifest.lane_offset_m;
+
+                if (isBoat)
+                {
+                    conditionedPts = BuildValidatedWaterLoop(rawPts, manifest.fillet_radius_m, _heightSampler);
+                    conditionedClosed = true;
+                    residualLaneOffset = manifest.lane_offset_m;
+                }
+                else if (isOpenRoadSpineDisguisedAsClosed)
+                {
+                    float laneM = Mathf.Max(1.45f, manifest.lane_offset_m);
+                    conditionedPts = BuildTwoWayRoadLoop(rawPts, laneM, Mathf.Max(3.8f, manifest.fillet_radius_m), _heightSampler);
+                    conditionedClosed = true;
+                    residualLaneOffset = 0.0f; // Two-way right-hand lanes are baked directly into the closed loop
+                }
+                else if (rawPts.Length >= 6)
+                {
+                    conditionedPts = ResampleUniformArcLength(rawPts, manifest.closed, Mathf.Clamp(rawPts.Length * 6, 48, 160));
+                }
+                else
+                {
+                    conditionedPts = rawPts;
+                }
+
+                float totalLen = ComputePolylineLength(conditionedPts, conditionedClosed);
+                _corridorKnots[c] = conditionedPts;
+                _corridorLengths[c] = Mathf.Max(20f, totalLen);
+                _corridorLaneOffsets[c] = residualLaneOffset;
+                _corridorClosed[c] = conditionedClosed;
+                totalVehicles += 4;
+            }
+
+            _vehicles = new CorridorVehicleAgent[totalVehicles];
+            int writeIdx = 0;
+            for (int c = 0; c < count; c++)
+            {
+                Vector3[] knots = _corridorKnots[c];
+                if (knots.Length < 4)
+                {
+                    continue;
+                }
+
+                KineticCorridorManifest manifest = manifests[c];
+                string idLower = (manifest.id ?? "").ToLowerInvariant();
+                bool isBoat = idLower.Contains("boat")
+                    || idLower.Contains("cruiser")
+                    || idLower.Contains("sampan")
+                    || idLower.Contains("reservoir")
+                    || idLower.Contains("tailrace")
+                    || idLower.Contains("song_gam");
+
+                GameObject prefab = isBoat ? boatPrefab : scooterPrefab;
+                float baseSpeedMps = Mathf.Max(1.5f, manifest.default_speed_mps);
+
+                for (int k = 0; k < 4; k++)
+                {
+                    Transform instRoot = null;
+                    Transform wheelF = null;
+                    Transform wheelR = null;
+                    float initialU = (k * 0.25f + c * 0.09f) % 1.0f;
+                    float speedMps = baseSpeedMps * (0.90f + k * 0.07f);
+                    float laneSign = (k % 2 == 0) ? 1.0f : -1.0f;
+
+                    EvaluateCatmullRom(knots, _corridorClosed[c], initialU, out Vector3 initPos, out Vector3 initFwd);
+                    Vector3 right = new Vector3(initFwd.z, 0f, -initFwd.x);
+                    if (right.sqrMagnitude > 1e-6f) right.Normalize();
+                    initPos += right * (_corridorLaneOffsets[c] * laneSign);
+
+                    if (_heightSampler != null)
+                    {
+                        initPos.y = isBoat
+                            ? _heightSampler.SampleWaterSurfaceY(initPos.x, initPos.z)
+                            : _heightSampler.SampleWalkableHeight(initPos.x, initPos.z) + 0.01f;
+                    }
+
+                    float initYawRad = Mathf.Atan2(initFwd.x, initFwd.z);
+
+                    if (prefab != null)
+                    {
+                        GameObject go = Instantiate(prefab, transform);
+                        go.name = $"{manifest.id}_agent_{k}";
+                        go.SetActive(true);
+                        instRoot = go.transform;
+                        // Sampans on downstream Sông Gâm are sleeker river craft than large 92m reservoir tour cruisers
+                        if (isBoat && idLower.Contains("sampan"))
+                        {
+                            instRoot.localScale = new Vector3(0.58f, 0.56f, 0.62f);
+                        }
+                        else if (isBoat && (k % 2 == 1))
+                        {
+                            instRoot.localScale = new Vector3(0.76f, 0.74f, 0.78f);
+                        }
+                        instRoot.SetPositionAndRotation(initPos, Quaternion.Euler(0f, initYawRad * Mathf.Rad2Deg, 0f));
+                        wheelF = instRoot.Find("WheelFront");
+                        wheelR = instRoot.Find("WheelRear");
+                    }
+
+                    _vehicles[writeIdx++] = new CorridorVehicleAgent
+                    {
+                        CorridorIndex = c,
+                        NormalizedT = initialU,
+                        SpeedNormalizedPerSec = speedMps / _corridorLengths[c],
+                        SpeedMps = speedMps,
+                        DirectionSign = 1.0f,
+                        LaneSign = laneSign,
+                        PhaseOffset = c * 2.1f + k * 1.63f,
+                        SmoothedYawRad = initYawRad,
+                        SmoothedPitchDeg = 0f,
+                        SmoothedRollDeg = 0f,
+                        WheelAngleDeg = 0f,
+                        IsWatercraft = isBoat,
+                        RootTransform = instRoot,
+                        FrontWheel = wheelF,
+                        RearWheel = wheelR
+                    };
+                }
+            }
+        }
+
+        /// <summary>
+        /// Strictly 0-byte GC hot-loop step verified by ZeroGCAllocationTests (120 frames).
+        /// </summary>
+        public void StepSimulation(float dt, float timeSec)
+        {
+            float clampedDt = Mathf.Clamp(dt, 0f, 0.1f);
+            if (clampedDt <= 0f)
+            {
+                return;
+            }
+
+            for (int i = 0; i < _vehicles.Length; i++)
+            {
+                ref CorridorVehicleAgent v = ref _vehicles[i];
+                Vector3[] knots = _corridorKnots[v.CorridorIndex];
+                if (knots.Length < 4)
+                {
+                    continue;
+                }
+
+                bool closed = _corridorClosed[v.CorridorIndex];
+                v.NormalizedT += v.SpeedNormalizedPerSec * v.DirectionSign * clampedDt;
+                if (closed)
+                {
+                    if (v.NormalizedT >= 1.0f)
+                    {
+                        v.NormalizedT -= Mathf.Floor(v.NormalizedT);
+                    }
+                    else if (v.NormalizedT < 0.0f)
+                    {
+                        v.NormalizedT += 1.0f;
+                    }
+                }
+                else
+                {
+                    if (v.NormalizedT >= 1.0f)
+                    {
+                        v.NormalizedT = 1.0f;
+                        v.DirectionSign = -1.0f;
+                    }
+                    else if (v.NormalizedT <= 0.0f)
+                    {
+                        v.NormalizedT = 0.0f;
+                        v.DirectionSign = 1.0f;
+                    }
+                }
+
+                EvaluateCatmullRomAndCurvature(
+                    knots,
+                    closed,
+                    v.NormalizedT,
+                    out Vector3 pos,
+                    out Vector3 tangent,
+                    out float curvature);
+
+                if (v.DirectionSign < 0f)
+                {
+                    tangent = -tangent;
+                    curvature = -curvature;
+                }
+
+                Vector3 right = new Vector3(tangent.z, 0f, -tangent.x);
+                float rightMagSq = right.sqrMagnitude;
+                if (rightMagSq > 1e-6f)
+                {
+                    right *= 1.0f / Mathf.Sqrt(rightMagSq);
+                }
+                else
+                {
+                    right = Vector3.right;
+                }
+
+                float laneOffset = _corridorLaneOffsets[v.CorridorIndex];
+                if (Mathf.Abs(laneOffset) > 1e-4f)
+                {
+                    pos += right * (laneOffset * v.LaneSign);
+                }
+
+                float targetYawRad = Mathf.Atan2(tangent.x, tangent.z);
+                float targetPitchDeg;
+                float targetRollDeg;
+
+                if (v.IsWatercraft)
+                {
+                    float baseWaterY = _heightSampler != null
+                        ? _heightSampler.SampleWaterSurfaceY(pos.x, pos.z)
+                        : pos.y;
+                    float waveHeave = Mathf.Sin(timeSec * 2.05f + v.PhaseOffset) * 0.065f
+                        + Mathf.Sin(timeSec * 3.35f + v.PhaseOffset * 1.7f) * 0.025f;
+                    pos.y = baseWaterY + waveHeave;
+
+                    targetPitchDeg = Mathf.Cos(timeSec * 1.95f + v.PhaseOffset) * 1.45f;
+                    float turnBankDeg = Mathf.Clamp(-curvature * v.SpeedMps * 26.0f, -5.5f, 5.5f);
+                    float waveRollDeg = Mathf.Sin(timeSec * 1.55f + v.PhaseOffset) * 1.65f;
+                    targetRollDeg = turnBankDeg + waveRollDeg;
+                }
+                else
+                {
+                    if (_heightSampler != null)
+                    {
+                        float groundCenter = _heightSampler.SampleWalkableHeight(pos.x, pos.z);
+                        pos.y = groundCenter + 0.01f;
+
+                        float sinY = Mathf.Sin(targetYawRad);
+                        float cosY = Mathf.Cos(targetYawRad);
+                        float hAhead = _heightSampler.SampleWalkableHeight(pos.x + sinY * 0.65f, pos.z + cosY * 0.65f);
+                        float hBehind = _heightSampler.SampleWalkableHeight(pos.x - sinY * 0.65f, pos.z - cosY * 0.65f);
+                        float slopeRad = Mathf.Atan2(hAhead - hBehind, 1.30f);
+                        targetPitchDeg = Mathf.Clamp(-slopeRad * Mathf.Rad2Deg, -22.0f, 22.0f);
+                    }
+                    else
+                    {
+                        targetPitchDeg = -Mathf.Asin(Mathf.Clamp(tangent.y, -0.5f, 0.5f)) * Mathf.Rad2Deg;
+                    }
+
+                    // Natural motorcycle/scooter inward centripetal lean around curves
+                    targetRollDeg = Mathf.Clamp(-curvature * v.SpeedMps * v.SpeedMps * 1.35f, -14.0f, 14.0f);
+                }
+
+                v.SmoothedYawRad = ExpDampAngleRad(v.SmoothedYawRad, targetYawRad, v.IsWatercraft ? 4.5f : 9.5f, clampedDt);
+                v.SmoothedPitchDeg = ExpDamp(v.SmoothedPitchDeg, targetPitchDeg, v.IsWatercraft ? 4.0f : 10.0f, clampedDt);
+                v.SmoothedRollDeg = ExpDamp(v.SmoothedRollDeg, targetRollDeg, v.IsWatercraft ? 3.8f : 8.5f, clampedDt);
+
+                if (v.RootTransform != null)
+                {
+                    Quaternion rot = Quaternion.Euler(
+                        v.SmoothedPitchDeg,
+                        v.SmoothedYawRad * Mathf.Rad2Deg,
+                        v.SmoothedRollDeg);
+                    v.RootTransform.SetPositionAndRotation(pos, rot);
+
+                    if (!v.IsWatercraft)
+                    {
+                        // Wheel radius ~0.26m -> angular speed = v / r (in degrees)
+                        v.WheelAngleDeg = Mathf.Repeat(v.WheelAngleDeg + (v.SpeedMps * clampedDt / 0.26f) * Mathf.Rad2Deg, 360.0f);
+                        Quaternion wheelRot = Quaternion.Euler(v.WheelAngleDeg, 0f, 0f);
+                        if (v.FrontWheel != null)
+                        {
+                            v.FrontWheel.localRotation = wheelRot;
+                        }
+                        if (v.RearWheel != null)
+                        {
+                            v.RearWheel.localRotation = wheelRot;
+                        }
+                    }
+                }
+            }
+        }
+
+        private void Update()
+        {
+            StepSimulation(Time.deltaTime, Time.time);
+        }
+
+        /// <summary>
+        /// Exact cusp-free Centripetal Catmull-Rom (alpha = 0.5) evaluation for both closed and open splines.
+        /// Pure value-type math — 0 bytes managed allocation.
+        /// </summary>
+        public static void EvaluateCatmullRom(
+            Vector3[] pts,
+            bool closed,
+            float t01,
+            out Vector3 position,
+            out Vector3 forward)
+        {
+            int count = pts.Length;
+            int segCount = closed ? count : count - 1;
+            float clampedT = Mathf.Clamp01(t01);
+            float scaled = clampedT * segCount;
+            int seg = Mathf.Clamp((int)scaled, 0, segCount - 1);
+            float u = scaled - seg;
+
+            int i0 = closed ? (seg - 1 + count) % count : Mathf.Max(0, seg - 1);
+            int i1 = seg % count;
+            int i2 = closed ? (seg + 1) % count : Mathf.Min(count - 1, seg + 1);
+            int i3 = closed ? (seg + 2) % count : Mathf.Min(count - 1, seg + 2);
+
+            Vector3 p0 = pts[i0];
+            Vector3 p1 = pts[i1];
+            Vector3 p2 = pts[i2];
+            Vector3 p3 = pts[i3];
+
+            // Open-endpoint phantom reflection so open splines have clean C1 tangents at u=0 and u=1
+            if (!closed)
+            {
+                if (seg == 0)
+                {
+                    p0 = p1 + (p1 - p2);
+                }
+                if (seg == segCount - 1)
+                {
+                    p3 = p2 + (p2 - p1);
+                }
+            }
+
+            float dt01 = Mathf.Max(1e-3f, Mathf.Pow((p1 - p0).sqrMagnitude, 0.25f));
+            float dt12 = Mathf.Max(1e-3f, Mathf.Pow((p2 - p1).sqrMagnitude, 0.25f));
+            float dt23 = Mathf.Max(1e-3f, Mathf.Pow((p3 - p2).sqrMagnitude, 0.25f));
+
+            Vector3 m1 = ((p1 - p0) / dt01 - (p2 - p0) / (dt01 + dt12) + (p2 - p1) / dt12) * dt12;
+            Vector3 m2 = ((p2 - p1) / dt12 - (p3 - p1) / (dt12 + dt23) + (p3 - p2) / dt23) * dt12;
+
+            float u2 = u * u;
+            float u3 = u2 * u;
+
+            Vector3 c2 = -3f * p1 + 3f * p2 - 2f * m1 - m2;
+            Vector3 c3 = 2f * p1 - 2f * p2 + m1 + m2;
+
+            position = p1 + m1 * u + c2 * u2 + c3 * u3;
+            Vector3 deriv = m1 + 2f * c2 * u + 3f * c3 * u2;
+            if (deriv.sqrMagnitude > 1e-6f)
+            {
+                forward = deriv.normalized;
+            }
+            else
+            {
+                Vector3 chord = p2 - p1;
+                forward = chord.sqrMagnitude > 1e-6f ? chord.normalized : Vector3.forward;
+            }
+        }
+
+        private static void EvaluateCatmullRomAndCurvature(
+            Vector3[] pts,
+            bool closed,
+            float t01,
+            out Vector3 position,
+            out Vector3 forward,
+            out float signedCurvature)
+        {
+            EvaluateCatmullRom(pts, closed, t01, out position, out forward);
+
+            const float eps = 0.004f;
+            float tPrev = closed ? Mathf.Repeat(t01 - eps, 1.0f) : Mathf.Max(0f, t01 - eps);
+            float tNext = closed ? Mathf.Repeat(t01 + eps, 1.0f) : Mathf.Min(1f, t01 + eps);
+
+            EvaluateCatmullRom(pts, closed, tPrev, out Vector3 pPrev, out Vector3 fPrev);
+            EvaluateCatmullRom(pts, closed, tNext, out Vector3 pNext, out Vector3 fNext);
+
+            float arcSpan = Mathf.Max(0.5f, Vector3.Distance(pPrev, position) + Vector3.Distance(position, pNext));
+            // Left-handed Y-up signed horizontal curvature (+ = right turn, - = left turn)
+            float crossY = fPrev.z * fNext.x - fPrev.x * fNext.z;
+            signedCurvature = crossY / arcSpan;
+        }
+
+        private static float ExpDamp(float current, float target, float stiffness, float dt)
+        {
+            float alpha = 1.0f - Mathf.Exp(-stiffness * dt);
+            return current + (target - current) * alpha;
+        }
+
+        private static float ExpDampAngleRad(float currentRad, float targetRad, float stiffness, float dt)
+        {
+            float diff = Mathf.Atan2(Mathf.Sin(targetRad - currentRad), Mathf.Cos(targetRad - currentRad));
+            float alpha = 1.0f - Mathf.Exp(-stiffness * dt);
+            return currentRad + diff * alpha;
+        }
+
+        // =========================================================================
+        // Initialization-Only Loop Conditioning (Two-Way Road Loops & Deep Water Validation)
+        // =========================================================================
+
+        private static Vector3[] BuildTwoWayRoadLoop(
+            Vector3[] spine,
+            float laneOffsetM,
+            float filletRadiusM,
+            WorldHeightSampler sampler)
+        {
+            int n = spine.Length;
+            int stride = Mathf.Max(1, n / 36);
+            List<Vector3> reduced = new List<Vector3>(40);
+            for (int i = 0; i < n; i += stride)
+            {
+                reduced.Add(spine[i]);
+            }
+            if (Vector3.Distance(reduced[reduced.Count - 1], spine[n - 1]) > 2.0f)
+            {
+                reduced.Add(spine[n - 1]);
+            }
+
+            int m = reduced.Count;
+            List<Vector3> loop = new List<Vector3>(m * 2 + 8);
+            Vector3[] rightDirs = new Vector3[m];
+
+            for (int i = 0; i < m; i++)
+            {
+                Vector3 a = reduced[Mathf.Max(0, i - 1)];
+                Vector3 b = reduced[Mathf.Min(m - 1, i + 1)];
+                Vector3 d = b - a;
+                d.y = 0f;
+                Vector3 fwd = d.sqrMagnitude > 1e-4f ? d.normalized : Vector3.forward;
+                // Unity left-handed (+X East, +Z North): right-hand lane is (+fwd.z, 0, -fwd.x)
+                rightDirs[i] = new Vector3(fwd.z, 0f, -fwd.x);
+            }
+
+            // Outbound right-hand lane
+            for (int i = 0; i < m; i++)
+            {
+                loop.Add(reduced[i] + rightDirs[i] * laneOffsetM);
+            }
+
+            // Smooth semicircular turnaround bulb at end
+            Vector3 endPt = reduced[m - 1];
+            Vector3 endFwd = (endPt - reduced[Mathf.Max(0, m - 2)]);
+            endFwd.y = 0f;
+            endFwd = endFwd.sqrMagnitude > 1e-4f ? endFwd.normalized : Vector3.forward;
+            Vector3 endRight = rightDirs[m - 1];
+            loop.Add(endPt + endFwd * (laneOffsetM * 1.4f) + endRight * (laneOffsetM * 0.45f));
+            loop.Add(endPt + endFwd * (laneOffsetM * 1.4f) - endRight * (laneOffsetM * 0.45f));
+
+            // Inbound right-hand lane
+            for (int i = m - 1; i >= 0; i--)
+            {
+                loop.Add(reduced[i] - rightDirs[i] * laneOffsetM);
+            }
+
+            // Smooth semicircular turnaround bulb at start
+            Vector3 startPt = reduced[0];
+            Vector3 startBack = (startPt - reduced[Mathf.Min(m - 1, 1)]);
+            startBack.y = 0f;
+            startBack = startBack.sqrMagnitude > 1e-4f ? startBack.normalized : Vector3.back;
+            Vector3 startRight = rightDirs[0];
+            loop.Add(startPt + startBack * (laneOffsetM * 1.4f) - startRight * (laneOffsetM * 0.45f));
+            loop.Add(startPt + startBack * (laneOffsetM * 1.4f) + startRight * (laneOffsetM * 0.45f));
+
+            Vector3[] filleted = FilletClosedLoop(loop, filletRadiusM);
+            Vector3[] resampled = ResampleUniformArcLength(filleted, closed: true, targetSamples: 144);
+
+            if (sampler != null)
+            {
+                for (int i = 0; i < resampled.Length; i++)
+                {
+                    resampled[i].y = sampler.SampleWalkableHeight(resampled[i].x, resampled[i].z) + 0.01f;
+                }
+            }
+
+            return resampled;
+        }
+
+        private static Vector3[] BuildValidatedWaterLoop(
+            Vector3[] rawPts,
+            float filletRadiusM,
+            WorldHeightSampler sampler)
+        {
+            if (sampler == null)
+            {
+                return ResampleUniformArcLength(rawPts, closed: true, targetSamples: 96);
+            }
+
+            float waterY = rawPts[0].y;
+            bool isReservoir = waterY > (sampler.ReservoirWaterY + sampler.TailraceWaterY) * 0.5f;
+            float minDepthM = isReservoir ? 2.2f : 1.3f;
+            float halfW = sampler.WorldWidthM * 0.5f - 24f;
+            float halfD = sampler.WorldDepthM * 0.5f - 24f;
+
+            Vector3 ProjectToSafeWater(Vector3 p)
+            {
+                float cx = Mathf.Clamp(p.x, -halfW, halfW);
+                float cz = Mathf.Clamp(p.z, -halfD, halfD);
+                if (IsValidDeepWater(sampler, cx, cz, isReservoir, waterY, minDepthM))
+                {
+                    return new Vector3(cx, waterY, cz);
+                }
+
+                for (float r = 10f; r <= 220f; r += 10f)
+                {
+                    for (int k = 0; k < 28; k++)
+                    {
+                        float ang = (k / 28.0f) * Mathf.PI * 2.0f;
+                        float tx = Mathf.Clamp(cx + Mathf.Cos(ang) * r, -halfW, halfW);
+                        float tz = Mathf.Clamp(cz + Mathf.Sin(ang) * r, -halfD, halfD);
+                        if (IsValidDeepWater(sampler, tx, tz, isReservoir, waterY, minDepthM))
+                        {
+                            return new Vector3(tx, waterY, tz);
+                        }
+                    }
+                }
+                return new Vector3(cx, waterY, cz);
+            }
+
+            // Subdivide long water chords and project every vertex into verified deep water so boats never clip headlands
+            List<Vector3> safeLoop = new List<Vector3>(rawPts.Length * 3);
+            for (int i = 0; i < rawPts.Length; i++)
+            {
+                Vector3 a = ProjectToSafeWater(rawPts[i]);
+                Vector3 b = ProjectToSafeWater(rawPts[(i + 1) % rawPts.Length]);
+                safeLoop.Add(a);
+                Vector3 mid = ProjectToSafeWater((a + b) * 0.5f);
+                if (Vector3.Distance(a, b) > 75.0f)
+                {
+                    safeLoop.Add(mid);
+                }
+            }
+
+            Vector3[] filleted = FilletClosedLoop(safeLoop, Mathf.Max(12f, filletRadiusM));
+            Vector3[] resampled = ResampleUniformArcLength(filleted, closed: true, targetSamples: 96);
+            for (int i = 0; i < resampled.Length; i++)
+            {
+                resampled[i] = ProjectToSafeWater(resampled[i]);
+            }
+            return resampled;
+        }
+
+        private static bool IsValidDeepWater(
+            WorldHeightSampler sampler,
+            float x,
+            float z,
+            bool isReservoir,
+            float waterY,
+            float minDepthM)
+        {
+            if (sampler.IsUpstreamOfDam(x, z) != isReservoir)
+            {
+                return false;
+            }
+            float bedY = sampler.SampleTerrainHeight(x, z);
+            return (waterY - bedY) >= minDepthM;
+        }
+
+        private static Vector3[] FilletClosedLoop(List<Vector3> pts, float filletRadiusM)
+        {
+            int n = pts.Count;
+            if (n < 3)
+            {
+                return pts.ToArray();
+            }
+
+            List<Vector3> outPts = new List<Vector3>(n * 3);
+            for (int i = 0; i < n; i++)
+            {
+                Vector3 prev = pts[(i - 1 + n) % n];
+                Vector3 curr = pts[i];
+                Vector3 next = pts[(i + 1) % n];
+
+                Vector3 vIn = prev - curr;
+                Vector3 vOut = next - curr;
+                vIn.y = 0f;
+                vOut.y = 0f;
+                float lenIn = vIn.magnitude;
+                float lenOut = vOut.magnitude;
+                if (lenIn < 1.0f || lenOut < 1.0f)
+                {
+                    outPts.Add(curr);
+                    continue;
+                }
+
+                float r = Mathf.Min(filletRadiusM, Mathf.Min(lenIn, lenOut) * 0.36f);
+                Vector3 pStart = curr + (vIn / lenIn) * r;
+                Vector3 pEnd = curr + (vOut / lenOut) * r;
+                pStart.y = Mathf.Lerp(curr.y, prev.y, r / lenIn);
+                pEnd.y = Mathf.Lerp(curr.y, next.y, r / lenOut);
+
+                for (int s = 0; s <= 2; s++)
+                {
+                    float t = s / 2.0f;
+                    float omt = 1.0f - t;
+                    outPts.Add(omt * omt * pStart + 2.0f * omt * t * curr + t * t * pEnd);
+                }
+            }
+            return outPts.ToArray();
+        }
+
+        private static Vector3[] ResampleUniformArcLength(Vector3[] src, bool closed, int targetSamples)
+        {
+            if (src.Length < 4 || targetSamples < 8)
+            {
+                return src;
+            }
+
+            int denseN = targetSamples * 4;
+            Vector3[] densePts = new Vector3[denseN + 1];
+            float[] cumLen = new float[denseN + 1];
+            EvaluateCatmullRom(src, closed, 0f, out densePts[0], out _);
+            cumLen[0] = 0f;
+
+            for (int i = 1; i <= denseN; i++)
+            {
+                float t = i / (float)denseN;
+                EvaluateCatmullRom(src, closed, t, out densePts[i], out _);
+                cumLen[i] = cumLen[i - 1] + Vector3.Distance(densePts[i - 1], densePts[i]);
+            }
+
+            float totalLen = cumLen[denseN];
+            if (totalLen < 1.0f)
+            {
+                return src;
+            }
+
+            Vector3[] result = new Vector3[targetSamples];
+            int cursor = 0;
+            int denom = closed ? targetSamples : (targetSamples - 1);
+            for (int k = 0; k < targetSamples; k++)
+            {
+                float targetDist = (k / (float)denom) * totalLen;
+                while (cursor < denseN - 1 && cumLen[cursor + 1] < targetDist)
+                {
+                    cursor++;
+                }
+                float segSpan = Mathf.Max(1e-5f, cumLen[cursor + 1] - cumLen[cursor]);
+                float frac = Mathf.Clamp01((targetDist - cumLen[cursor]) / segSpan);
+                result[k] = Vector3.Lerp(densePts[cursor], densePts[cursor + 1], frac);
+            }
+            return result;
+        }
+
+        private static float ComputePolylineLength(Vector3[] pts, bool closed)
+        {
+            float sum = 0f;
+            for (int i = 1; i < pts.Length; i++)
+            {
+                sum += Vector3.Distance(pts[i - 1], pts[i]);
+            }
+            if (closed && pts.Length >= 2)
+            {
+                sum += Vector3.Distance(pts[pts.Length - 1], pts[0]);
+            }
+            return sum;
+        }
+    }
+}

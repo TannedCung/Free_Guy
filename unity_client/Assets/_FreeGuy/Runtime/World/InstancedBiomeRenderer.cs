@@ -1,0 +1,3147 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+using UnityEngine.Rendering;
+
+namespace FreeGuy.World
+{
+    /// <summary>
+    /// GPU-instanced Studio Ghibli / Kazuo Oga botanical, karst &amp; nocturnal firefly scatter system:
+    /// - Broadleaf multi-puff canopy trees (~3,200 instances, distance-tiered ShadowCastingMode)
+    /// - Blush-pink Hoa Ban flowering accent trees (~95–110 delicate highland accents, ~3% of canopy)
+    /// - Clustered bamboo &amp; ancient Shan Tuyết tea groves (~1,550 instances, riverbanks &amp; hillsides)
+    /// - Mossy shoreline &amp; gorge karst boulders (~780 instances, steep cliffs &amp; rocky ledges)
+    /// - Wind-rippling Kazuo Oga meadow grass tufts (~15,000 instances, ShadowCastingMode.Off)
+    /// - Ghibli wildflower clusters (~2,400 instances: warm-ivory daisies, golden buttercups &amp; soft lavender blossoms)
+    /// - Tropical broad-leaf banana palms &amp; lush riverbank ferns (~450 instances framing Tày courtyards, watermill flume &amp; La Cà Quán)
+    /// - Nocturnal spirit fireflies (~320 drifting warm chartreuse-gold motes over meadows &amp; streams when _FreeGuyDayFactor &lt; 0.65)
+    /// Partitioned into 320m x 320m frustum-culled baked static LOD0/LOD1/Detail chunks plus instanced
+    /// nocturnal fireflies, Komorebi canopy sunbeams &amp; sunlit pollen motes with zero per-frame managed heap allocations.
+    /// </summary>
+    public sealed class InstancedBiomeRenderer : MonoBehaviour
+    {
+        private const int MaxMatricesPerBatch = 1023;
+        private const float ChunkSizeM = 320.0f;
+        private const float DiagInvSqrt2 = 0.70710678f;
+
+        private static readonly int IdBaseColor = Shader.PropertyToID("_BaseColor");
+        private static readonly int IdUseBakedChunkPivot = Shader.PropertyToID("_UseBakedChunkPivot");
+        private static readonly int IdDayFactor = Shader.PropertyToID("_FreeGuyDayFactor");
+        private static readonly int IdWetness = Shader.PropertyToID("_FreeGuyWetness");
+        private static readonly int IdSunDir = Shader.PropertyToID("_FreeGuySunDir");
+        private static readonly int IdAtmosphereExtra = Shader.PropertyToID("_FreeGuyAtmosphereExtra");
+
+        private struct InstancedSubBatch
+        {
+            public Matrix4x4[] Matrices;
+            public MaterialPropertyBlock PropertyBlock;
+        }
+
+        private sealed class BiomeChunk
+        {
+            public Bounds BoundsWS;
+            public GameObject ChunkRoot;
+
+            public MeshRenderer BroadleafLod0;
+            public MeshRenderer HoaBanLod0;
+            public MeshRenderer BambooLod0;
+            public MeshRenderer KarstLod0;
+
+            public MeshRenderer BroadleafLod1;
+            public MeshRenderer HoaBanLod1;
+            public MeshRenderer BambooLod1;
+            public MeshRenderer KarstLod1;
+
+            public MeshRenderer GrassDetail;
+            public MeshRenderer WildflowerDetail;
+            public MeshRenderer BananaPalmDetail;
+            public MeshRenderer RiverbankFernDetail;
+
+            public bool Lod0Visible;
+            public bool Lod0ShadowOn;
+            public bool Lod1Visible;
+            public bool GrassVisible;
+            public bool WildflowerVisible;
+            public bool BananaFernVisible;
+
+            public InstancedSubBatch[] FireflyBatches = Array.Empty<InstancedSubBatch>();
+            public InstancedSubBatch[] KomorebiShaftBatches = Array.Empty<InstancedSubBatch>();
+            public InstancedSubBatch[] SunlitPollenBatches = Array.Empty<InstancedSubBatch>();
+        }
+
+        private sealed class ChunkAccumulator
+        {
+            public float MinX;
+            public float MaxX;
+            public float MinZ;
+            public float MaxZ;
+            public float MinY = 9999f;
+            public float MaxY = -9999f;
+
+            public readonly List<Matrix4x4> BroadleafMatrices = new List<Matrix4x4>(128);
+            public readonly List<Vector4> BroadleafColors = new List<Vector4>(128);
+
+            public readonly List<Matrix4x4> HoaBanMatrices = new List<Matrix4x4>(16);
+            public readonly List<Vector4> HoaBanColors = new List<Vector4>(16);
+
+            public readonly List<Matrix4x4> BambooMatrices = new List<Matrix4x4>(64);
+            public readonly List<Vector4> BambooColors = new List<Vector4>(64);
+
+            public readonly List<Matrix4x4> KarstMatrices = new List<Matrix4x4>(32);
+            public readonly List<Vector4> KarstColors = new List<Vector4>(32);
+
+            public readonly List<Matrix4x4> GrassMatrices = new List<Matrix4x4>(512);
+            public readonly List<Vector4> GrassColors = new List<Vector4>(512);
+
+            public readonly List<Matrix4x4> WildflowerMatrices = new List<Matrix4x4>(64);
+            public readonly List<Vector4> WildflowerColors = new List<Vector4>(64);
+
+            public readonly List<Matrix4x4> BananaPalmMatrices = new List<Matrix4x4>(16);
+            public readonly List<Vector4> BananaPalmColors = new List<Vector4>(16);
+
+            public readonly List<Matrix4x4> RiverbankFernMatrices = new List<Matrix4x4>(24);
+            public readonly List<Vector4> RiverbankFernColors = new List<Vector4>(24);
+
+            public readonly List<Matrix4x4> FireflyMatrices = new List<Matrix4x4>(16);
+            public readonly List<Vector4> FireflyColors = new List<Vector4>(16);
+
+            public readonly List<Matrix4x4> KomorebiShaftMatrices = new List<Matrix4x4>(8);
+            public readonly List<Vector4> KomorebiShaftColors = new List<Vector4>(8);
+
+            public readonly List<Matrix4x4> SunlitPollenMatrices = new List<Matrix4x4>(16);
+            public readonly List<Vector4> SunlitPollenColors = new List<Vector4>(16);
+
+            public int TotalCount =>
+                BroadleafMatrices.Count +
+                HoaBanMatrices.Count +
+                BambooMatrices.Count +
+                KarstMatrices.Count +
+                GrassMatrices.Count +
+                WildflowerMatrices.Count +
+                BananaPalmMatrices.Count +
+                RiverbankFernMatrices.Count +
+                FireflyMatrices.Count +
+                KomorebiShaftMatrices.Count +
+                SunlitPollenMatrices.Count;
+
+            public void ExpandY(float yMin, float yMax)
+            {
+                if (yMin < MinY) MinY = yMin;
+                if (yMax > MaxY) MaxY = yMax;
+            }
+        }
+
+        private struct CanopyCrownCandidate
+        {
+            public float X;
+            public float GroundY;
+            public float CrownY;
+            public float Z;
+            public float CrownRadiusM;
+            public byte Kind; // 0 = broadleaf, 1 = hoa_ban, 2 = bamboo
+            public float PriorityScore;
+            public float Seed;
+        }
+
+        private struct MeadowClearingZone
+        {
+            public Vector2 CenterXZ;
+            public float InnerRadiusM;
+            public float OuterRadiusM;
+            public float GrassBoost;
+        }
+
+        private struct TropicalFrameAnchor
+        {
+            public Vector2 CenterXZ;
+            public float InnerRadiusM;
+            public float OuterRadiusM;
+            public bool PreferFerns;
+        }
+
+        private struct RoadSegment2D
+        {
+            public Vector2 A;
+            public Vector2 B;
+            public Vector2 AB;
+            public float LenSq;
+            public float HalfClearTreeM;
+            public float HalfClearGrassM;
+            public float MinX;
+            public float MaxX;
+            public float MinZ;
+            public float MaxZ;
+        }
+
+        private struct ExclusionCircle2D
+        {
+            public Vector2 Center;
+            public float RadiusTreeSq;
+            public float RadiusGrassSq;
+        }
+
+        private struct ExclusionBox2D
+        {
+            public float MinX;
+            public float MaxX;
+            public float MinZ;
+            public float MaxZ;
+            public bool BlockGrass;
+        }
+
+        [SerializeField] private Mesh broadleafMesh;
+        [SerializeField] private Material broadleafMaterial;
+        [SerializeField] private Mesh hoaBanMesh;
+        [SerializeField] private Material hoaBanMaterial;
+        [SerializeField] private Mesh bambooMesh;
+        [SerializeField] private Material bambooMaterial;
+        [SerializeField] private Mesh karstMesh;
+        [SerializeField] private Material karstMaterial;
+        [SerializeField] private Mesh grassTuftMesh;
+        [SerializeField] private Material grassTuftMaterial;
+        [SerializeField] private Mesh wildflowerMesh;
+        [SerializeField] private Material wildflowerMaterial;
+        [SerializeField] private Mesh bananaPalmMesh;
+        [SerializeField] private Material bananaPalmMaterial;
+        [SerializeField] private Mesh riverbankFernMesh;
+        [SerializeField] private Material riverbankFernMaterial;
+        [SerializeField] private Mesh fireflyMesh;
+        [SerializeField] private Material fireflyMaterial;
+        [SerializeField] private Mesh komorebiShaftMesh;
+        [SerializeField] private Material komorebiShaftMaterial;
+        [SerializeField] private Mesh sunlitPollenMesh;
+        [SerializeField] private Material sunlitPollenMaterial;
+
+        [SerializeField] private float maxTreeCullDistanceM = 1650.0f;
+        [SerializeField] private float maxGrassCullDistanceM = 580.0f;
+        [SerializeField] private float maxWildflowerCullDistanceM = 340.0f;
+        [SerializeField] private float maxBananaFernCullDistanceM = 620.0f;
+        [SerializeField] private float maxFireflyCullDistanceM = 250.0f;
+        [SerializeField] private float maxKomorebiCullDistanceM = 460.0f;
+        [SerializeField] private float maxPollenCullDistanceM = 175.0f;
+
+        private int _targetMaxGrassTufts = 24000;
+        private int _targetKomorebiShafts = 140;
+        private int _targetSunlitPollen = 260;
+        private float _grassSwayAmplitude = 0.42f;
+        private Vector2[] _customHeroGrovesXZ;
+        private float _shadowTreeDistM = 210.0f;
+        private float _lodSplitDistM = 190.0f;
+        private readonly List<BiomeChunk> _chunks = new List<BiomeChunk>(64);
+        private readonly List<Mesh> _bakedChunkMeshes = new List<Mesh>(256);
+        private readonly List<Material> _bakedChunkMaterials = new List<Material>(8);
+        private readonly Plane[] _frustumPlanes = new Plane[6];
+
+        private Mesh _broadleafLod1Mesh;
+        private Mesh _hoaBanLod1Mesh;
+        private Mesh _bambooLod1Mesh;
+        private Mesh _karstLod1Mesh;
+
+        private Material _broadleafBakedMat;
+        private Material _hoaBanBakedMat;
+        private Material _bambooBakedMat;
+        private Material _karstBakedMat;
+        private Material _grassBakedMat;
+        private Material _wildflowerBakedMat;
+        private Material _bananaBakedMat;
+        private Material _fernBakedMat;
+
+        public int TotalInstanceCount { get; private set; }
+        public int GrassInstanceCount { get; private set; }
+        public int WildflowerInstanceCount { get; private set; }
+        public int BananaFernInstanceCount { get; private set; }
+        public int FireflyInstanceCount { get; private set; }
+        public int KomorebiShaftInstanceCount { get; private set; }
+        public int SunlitPollenInstanceCount { get; private set; }
+
+        public void ConfigureSharedBreezeAndKomorebi(
+            int maxGrassHigh = 24000,
+            int maxShaftsHigh = 140,
+            int pollenCount = 260,
+            float grassBendAmplitude = 0.42f,
+            Vector2[] heroKomorebiGrovesXZ = null)
+        {
+            if (maxGrassHigh > 0) _targetMaxGrassTufts = Mathf.Clamp(maxGrassHigh, 4000, 32000);
+            if (maxShaftsHigh > 0) _targetKomorebiShafts = Mathf.Clamp(maxShaftsHigh, 24, 240);
+            if (pollenCount >= 0) _targetSunlitPollen = Mathf.Clamp(pollenCount, 0, 512);
+            if (heroKomorebiGrovesXZ != null && heroKomorebiGrovesXZ.Length > 0)
+            {
+                _customHeroGrovesXZ = heroKomorebiGrovesXZ;
+            }
+            if (grassBendAmplitude > 0.01f)
+            {
+                _grassSwayAmplitude = grassBendAmplitude;
+                if (grassTuftMaterial != null)
+                {
+                    grassTuftMaterial.SetFloat("_SwayAmplitude", _grassSwayAmplitude);
+                }
+                if (_grassBakedMat != null)
+                {
+                    _grassBakedMat.SetFloat("_SwayAmplitude", _grassSwayAmplitude);
+                }
+            }
+        }
+
+        public void ConfigureFromSharedManifest(BreezeAndKomorebiManifest sharedSpec)
+        {
+            if (sharedSpec == null)
+            {
+                return;
+            }
+
+            int maxGrass = sharedSpec.meadowScatter != null ? sharedSpec.meadowScatter.highMaxGrassTufts : 28000;
+            int maxShafts = sharedSpec.komorebi != null ? sharedSpec.komorebi.maxShaftsHigh : 136;
+            int pollenCount = sharedSpec.komorebi != null ? sharedSpec.komorebi.pollenMoteCount : 260;
+            float grassBend = sharedSpec.windField != null ? sharedSpec.windField.grassQuadraticBendM : 0.42f;
+
+            Vector2[] heroGroves = null;
+            if (sharedSpec.komorebi != null &&
+                sharedSpec.komorebi.komorebiGroves != null &&
+                sharedSpec.komorebi.komorebiGroves.Length > 0)
+            {
+                SharedKomorebiGroveZone[] srcGroves = sharedSpec.komorebi.komorebiGroves;
+                heroGroves = new Vector2[srcGroves.Length];
+                for (int i = 0; i < srcGroves.Length; i++)
+                {
+                    heroGroves[i] = srcGroves[i] != null ? srcGroves[i].CenterXZ : Vector2.zero;
+                }
+            }
+
+            ConfigureSharedBreezeAndKomorebi(maxGrass, maxShafts, pollenCount, grassBend, heroGroves);
+        }
+
+        public void SetQualityLevel(int level)
+        {
+            if (level <= 0)
+            {
+                maxTreeCullDistanceM = 920.0f;
+                maxGrassCullDistanceM = 0.0f;
+                maxWildflowerCullDistanceM = 0.0f;
+                maxBananaFernCullDistanceM = 180.0f;
+                maxFireflyCullDistanceM = 120.0f;
+                maxKomorebiCullDistanceM = 190.0f;
+                maxPollenCullDistanceM = 0.0f;
+                _shadowTreeDistM = 0.0f;
+                _lodSplitDistM = 115.0f;
+            }
+            else if (level == 1)
+            {
+                maxTreeCullDistanceM = 1350.0f;
+                maxGrassCullDistanceM = 320.0f;
+                maxWildflowerCullDistanceM = 180.0f;
+                maxBananaFernCullDistanceM = 360.0f;
+                maxFireflyCullDistanceM = 200.0f;
+                maxKomorebiCullDistanceM = 340.0f;
+                maxPollenCullDistanceM = 125.0f;
+                _shadowTreeDistM = 210.0f;
+                _lodSplitDistM = 190.0f;
+            }
+            else
+            {
+                maxTreeCullDistanceM = 1650.0f;
+                maxGrassCullDistanceM = 580.0f;
+                maxWildflowerCullDistanceM = 340.0f;
+                maxBananaFernCullDistanceM = 620.0f;
+                maxFireflyCullDistanceM = 250.0f;
+                maxKomorebiCullDistanceM = 460.0f;
+                maxPollenCullDistanceM = 175.0f;
+                _shadowTreeDistM = 520.0f;
+                _lodSplitDistM = 260.0f;
+            }
+        }
+
+        public static void ConfigureMeadowGrassMaterial(Material m)
+        {
+            if (m == null) return;
+            m.enableInstancing = true;
+            m.SetFloat("_SwayAmplitude", 0.42f);
+            m.SetFloat("_IsWildflower", 0.0f);
+            m.SetFloat("_IsFirefly", 0.0f);
+            m.SetFloat("_IsGroundFoliage", 1.0f);
+            m.SetFloat("_SrcBlend", (float)BlendMode.One);
+            m.SetFloat("_DstBlend", (float)BlendMode.Zero);
+            m.SetFloat("_ZWrite", 1.0f);
+            m.SetFloat("_CullMode", 0.0f);
+        }
+
+        public static void ConfigureWildflowerMaterial(Material m)
+        {
+            if (m == null) return;
+            m.enableInstancing = true;
+            m.SetFloat("_SwayAmplitude", 0.34f);
+            m.SetFloat("_IsWildflower", 1.0f);
+            m.SetFloat("_IsFirefly", 0.0f);
+            m.SetFloat("_IsGroundFoliage", 1.0f);
+            m.SetFloat("_SrcBlend", (float)BlendMode.One);
+            m.SetFloat("_DstBlend", (float)BlendMode.Zero);
+            m.SetFloat("_ZWrite", 1.0f);
+            m.SetFloat("_CullMode", 0.0f);
+        }
+
+        public static void ConfigureBananaPalmMaterial(Material m)
+        {
+            if (m == null) return;
+            m.enableInstancing = true;
+            m.SetColor("_BacklitColor", new Color(0.74f, 0.94f, 0.36f, 1f));
+            m.SetFloat("_SwayAmplitude", 0.36f);
+            m.SetFloat("_IsWildflower", 0.0f);
+            m.SetFloat("_IsFirefly", 0.0f);
+            m.SetFloat("_IsGroundFoliage", 0.0f);
+            m.SetFloat("_SrcBlend", (float)BlendMode.One);
+            m.SetFloat("_DstBlend", (float)BlendMode.Zero);
+            m.SetFloat("_ZWrite", 1.0f);
+            m.SetFloat("_CullMode", 0.0f);
+        }
+
+        public static void ConfigureRiverbankFernMaterial(Material m)
+        {
+            if (m == null) return;
+            m.enableInstancing = true;
+            m.SetColor("_BacklitColor", new Color(0.72f, 0.92f, 0.38f, 1f));
+            m.SetFloat("_SwayAmplitude", 0.32f);
+            m.SetFloat("_IsWildflower", 0.0f);
+            m.SetFloat("_IsFirefly", 0.0f);
+            m.SetFloat("_IsGroundFoliage", 1.0f);
+            m.SetFloat("_SrcBlend", (float)BlendMode.One);
+            m.SetFloat("_DstBlend", (float)BlendMode.Zero);
+            m.SetFloat("_ZWrite", 1.0f);
+            m.SetFloat("_CullMode", 0.0f);
+        }
+
+        public static void ConfigureFireflyMaterial(Material m)
+        {
+            if (m == null) return;
+            m.enableInstancing = true;
+            m.SetFloat("_SwayAmplitude", 0.0f);
+            m.SetFloat("_IsWildflower", 0.0f);
+            m.SetFloat("_IsFirefly", 1.0f);
+            m.SetFloat("_IsGroundFoliage", 0.0f);
+            m.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
+            m.SetFloat("_DstBlend", (float)BlendMode.One);
+            m.SetFloat("_ZWrite", 0.0f);
+            m.SetFloat("_CullMode", 0.0f);
+            m.renderQueue = (int)RenderQueue.Transparent + 20;
+        }
+
+        public static void ConfigureKomorebiShaftMaterial(Material m)
+        {
+            if (m == null) return;
+            m.enableInstancing = true;
+            m.SetFloat("_ShaftOpacity", 0.145f);
+            m.SetFloat("_FresnelPower", 1.65f);
+            m.SetFloat("_LeafShutterSpeed", 0.48f);
+            m.SetFloat("_TyndallMistBoost", 0.42f);
+            m.SetFloat("_RainSuppressionScale", 1.25f);
+            m.SetFloat("_NearFadeStart", 1.5f);
+            m.SetFloat("_NearFadeEnd", 6.0f);
+            m.SetFloat("_IsPollenMote", 0.0f);
+            m.renderQueue = (int)RenderQueue.Transparent + 8;
+        }
+
+        public static void ConfigureSunlitPollenMaterial(Material m)
+        {
+            if (m == null) return;
+            m.enableInstancing = true;
+            m.SetFloat("_IsPollenMote", 1.0f);
+            m.SetFloat("_TyndallMistBoost", 0.35f);
+            m.SetFloat("_RainSuppressionScale", 1.25f);
+            m.renderQueue = (int)RenderQueue.Transparent + 14;
+        }
+
+        private void EnsureMeshesAndMaterials()
+        {
+            Shader foliageShader = Shader.Find("FreeGuy/GhibliFoliageInstanced");
+            if (foliageShader == null)
+            {
+                foliageShader = Shader.Find("Universal Render Pipeline/Lit");
+            }
+            Shader komorebiShader = Shader.Find("FreeGuy/GhibliKomorebiShaft");
+
+            if (broadleafMesh == null)     broadleafMesh     = NaHangLandmarkSynthesizer.BuildBroadleafTreeMesh(0, floweringHoaBan: false);
+            if (hoaBanMesh == null)        hoaBanMesh        = NaHangLandmarkSynthesizer.BuildBroadleafTreeMesh(3, floweringHoaBan: true);
+            if (bambooMesh == null)        bambooMesh        = NaHangLandmarkSynthesizer.BuildBambooAndTeaClumpMesh();
+            if (karstMesh == null)         karstMesh         = NaHangLandmarkSynthesizer.BuildMossyKarstBoulderMesh();
+            if (grassTuftMesh == null || grassTuftMesh.name != "FeatheryGhibliGrass_Mesh")
+            {
+                grassTuftMesh = BuildGrassBladeClusterMesh();
+            }
+            if (wildflowerMesh == null)    wildflowerMesh    = BuildWildflowerClusterMesh();
+            if (bananaPalmMesh == null)    bananaPalmMesh    = BuildBananaPalmClusterMesh();
+            if (riverbankFernMesh == null) riverbankFernMesh = BuildRiverbankFernClusterMesh();
+            if (fireflyMesh == null)       fireflyMesh       = BuildSpiritFireflyClusterMesh();
+            if (komorebiShaftMesh == null) komorebiShaftMesh = BuildKomorebiShaftClusterMesh();
+            if (sunlitPollenMesh == null)  sunlitPollenMesh  = BuildSunlitPollenMoteMesh();
+
+            if (broadleafMaterial == null && foliageShader != null)
+            {
+                broadleafMaterial = new Material(foliageShader) { name = "Runtime_BroadleafMat", enableInstancing = true };
+                broadleafMaterial.SetFloat("_SwayAmplitude", 0.34f);
+            }
+            if (broadleafMaterial != null) broadleafMaterial.SetFloat("_CullMode", 2.0f);
+
+            if (hoaBanMaterial == null && foliageShader != null)
+            {
+                hoaBanMaterial = new Material(foliageShader) { name = "Runtime_HoaBanMat", enableInstancing = true };
+                hoaBanMaterial.SetColor("_BacklitColor", new Color(1.0f, 0.85f, 0.90f, 1f));
+                hoaBanMaterial.SetFloat("_SwayAmplitude", 0.30f);
+            }
+            if (hoaBanMaterial != null) hoaBanMaterial.SetFloat("_CullMode", 2.0f);
+
+            if (bambooMaterial == null && foliageShader != null)
+            {
+                bambooMaterial = new Material(foliageShader) { name = "Runtime_BambooMat", enableInstancing = true };
+                bambooMaterial.SetFloat("_SwayAmplitude", 0.45f);
+            }
+            if (bambooMaterial != null) bambooMaterial.SetFloat("_CullMode", 2.0f);
+
+            if (karstMaterial == null && foliageShader != null)
+            {
+                karstMaterial = new Material(foliageShader) { name = "Runtime_KarstMat", enableInstancing = true };
+                karstMaterial.SetFloat("_SwayAmplitude", 0.0f);
+            }
+            if (karstMaterial != null) karstMaterial.SetFloat("_CullMode", 2.0f);
+
+            if (grassTuftMaterial == null && foliageShader != null)
+            {
+                grassTuftMaterial = new Material(foliageShader) { name = "Runtime_MeadowGrassMat" };
+                ConfigureMeadowGrassMaterial(grassTuftMaterial);
+            }
+            if (grassTuftMaterial != null)
+            {
+                grassTuftMaterial.enableInstancing = true;
+                grassTuftMaterial.SetFloat("_CullMode", 0.0f);
+                grassTuftMaterial.SetFloat("_IsGroundFoliage", 1.0f);
+                grassTuftMaterial.SetFloat("_SwayAmplitude", _grassSwayAmplitude);
+            }
+
+            if (wildflowerMaterial == null && foliageShader != null)
+            {
+                wildflowerMaterial = new Material(foliageShader) { name = "Runtime_WildflowerMat" };
+                ConfigureWildflowerMaterial(wildflowerMaterial);
+            }
+            else if (wildflowerMaterial != null)
+            {
+                wildflowerMaterial.SetFloat("_CullMode", 0.0f);
+                wildflowerMaterial.SetFloat("_IsGroundFoliage", 1.0f);
+            }
+
+            if (bananaPalmMaterial == null && foliageShader != null)
+            {
+                bananaPalmMaterial = new Material(foliageShader) { name = "Runtime_BananaPalmMat" };
+                ConfigureBananaPalmMaterial(bananaPalmMaterial);
+            }
+            else if (bananaPalmMaterial != null)
+            {
+                bananaPalmMaterial.SetFloat("_CullMode", 0.0f);
+                bananaPalmMaterial.SetFloat("_IsGroundFoliage", 0.0f);
+            }
+
+            if (riverbankFernMaterial == null && foliageShader != null)
+            {
+                riverbankFernMaterial = new Material(foliageShader) { name = "Runtime_RiverbankFernMat" };
+                ConfigureRiverbankFernMaterial(riverbankFernMaterial);
+            }
+            else if (riverbankFernMaterial != null)
+            {
+                riverbankFernMaterial.SetFloat("_CullMode", 0.0f);
+                riverbankFernMaterial.SetFloat("_IsGroundFoliage", 1.0f);
+            }
+
+            if (fireflyMaterial == null && foliageShader != null)
+            {
+                fireflyMaterial = new Material(foliageShader) { name = "Runtime_SpiritFireflyMat" };
+                ConfigureFireflyMaterial(fireflyMaterial);
+            }
+            else if (fireflyMaterial != null)
+            {
+                fireflyMaterial.SetFloat("_CullMode", 0.0f);
+                fireflyMaterial.SetFloat("_IsGroundFoliage", 0.0f);
+            }
+
+            if (komorebiShaftMaterial == null && komorebiShader != null)
+            {
+                komorebiShaftMaterial = new Material(komorebiShader) { name = "Runtime_KomorebiShaftMat" };
+                ConfigureKomorebiShaftMaterial(komorebiShaftMaterial);
+            }
+            else if (komorebiShaftMaterial != null)
+            {
+                ConfigureKomorebiShaftMaterial(komorebiShaftMaterial);
+            }
+
+            if (sunlitPollenMaterial == null && komorebiShader != null)
+            {
+                sunlitPollenMaterial = new Material(komorebiShader) { name = "Runtime_SunlitPollenMat" };
+                ConfigureSunlitPollenMaterial(sunlitPollenMaterial);
+            }
+            else if (sunlitPollenMaterial != null)
+            {
+                ConfigureSunlitPollenMaterial(sunlitPollenMaterial);
+            }
+
+            if (_broadleafLod1Mesh == null) _broadleafLod1Mesh = NaHangLandmarkSynthesizer.BuildBroadleafTreeLod1Mesh(floweringHoaBan: false);
+            if (_hoaBanLod1Mesh == null)    _hoaBanLod1Mesh    = NaHangLandmarkSynthesizer.BuildBroadleafTreeLod1Mesh(floweringHoaBan: true);
+            if (_bambooLod1Mesh == null)    _bambooLod1Mesh    = NaHangLandmarkSynthesizer.BuildBambooClumpLod1Mesh();
+            if (_karstLod1Mesh == null)     _karstLod1Mesh     = NaHangLandmarkSynthesizer.BuildMossyKarstBoulderLod1Mesh();
+
+            DestroyBakedChunkMaterials();
+            _broadleafBakedMat  = CloneBakedChunkMaterial(broadleafMaterial);
+            _hoaBanBakedMat     = CloneBakedChunkMaterial(hoaBanMaterial);
+            _bambooBakedMat     = CloneBakedChunkMaterial(bambooMaterial);
+            _karstBakedMat      = CloneBakedChunkMaterial(karstMaterial);
+            _grassBakedMat      = CloneBakedChunkMaterial(grassTuftMaterial);
+            _wildflowerBakedMat = CloneBakedChunkMaterial(wildflowerMaterial);
+            _bananaBakedMat     = CloneBakedChunkMaterial(bananaPalmMaterial);
+            _fernBakedMat       = CloneBakedChunkMaterial(riverbankFernMaterial);
+        }
+
+        private Material CloneBakedChunkMaterial(Material src)
+        {
+            if (src == null) return null;
+            Material cloned = new Material(src)
+            {
+                name = src.name + "_BakedChunk",
+                enableInstancing = false
+            };
+            cloned.SetFloat(IdUseBakedChunkPivot, 1.0f);
+            _bakedChunkMaterials.Add(cloned);
+            return cloned;
+        }
+
+        private void DestroyBakedChunkMaterials()
+        {
+            for (int i = 0; i < _bakedChunkMaterials.Count; i++)
+            {
+                DestroyUnityObject(_bakedChunkMaterials[i]);
+            }
+            _bakedChunkMaterials.Clear();
+            _broadleafBakedMat = null;
+            _hoaBanBakedMat = null;
+            _bambooBakedMat = null;
+            _karstBakedMat = null;
+            _grassBakedMat = null;
+            _wildflowerBakedMat = null;
+            _bananaBakedMat = null;
+            _fernBakedMat = null;
+        }
+
+        private void DestroyChunkHierarchy()
+        {
+            for (int i = 0; i < _chunks.Count; i++)
+            {
+                if (_chunks[i].ChunkRoot != null)
+                {
+                    DestroyUnityObject(_chunks[i].ChunkRoot);
+                }
+            }
+            _chunks.Clear();
+
+            for (int i = 0; i < _bakedChunkMeshes.Count; i++)
+            {
+                DestroyUnityObject(_bakedChunkMeshes[i]);
+            }
+            _bakedChunkMeshes.Clear();
+        }
+
+        private void OnDestroy()
+        {
+            DestroyChunkHierarchy();
+            DestroyBakedChunkMaterials();
+            DestroyUnityObject(_broadleafLod1Mesh);
+            DestroyUnityObject(_hoaBanLod1Mesh);
+            DestroyUnityObject(_bambooLod1Mesh);
+            DestroyUnityObject(_karstLod1Mesh);
+            _broadleafLod1Mesh = null;
+            _hoaBanLod1Mesh = null;
+            _bambooLod1Mesh = null;
+            _karstLod1Mesh = null;
+        }
+
+        private static void DestroyUnityObject(UnityEngine.Object obj)
+        {
+            if (obj == null) return;
+            if (Application.isPlaying)
+            {
+                Destroy(obj);
+            }
+            else
+            {
+                DestroyImmediate(obj);
+            }
+        }
+
+        public void BuildChunksFromScatterMap(Texture2D scatterMap, WorldHeightSampler heightSampler)
+        {
+            BuildChunksFromScatterMap(scatterMap, heightSampler, null);
+        }
+
+        public void BuildChunksFromScatterMap(
+            Texture2D scatterMap,
+            WorldHeightSampler heightSampler,
+            WorldVectorsManifest manifest)
+        {
+            DestroyChunkHierarchy();
+            TotalInstanceCount = 0;
+            GrassInstanceCount = 0;
+            WildflowerInstanceCount = 0;
+            BananaFernInstanceCount = 0;
+            FireflyInstanceCount = 0;
+            KomorebiShaftInstanceCount = 0;
+            SunlitPollenInstanceCount = 0;
+
+            if (scatterMap == null || heightSampler == null)
+            {
+                return;
+            }
+
+            if (manifest != null && manifest.breeze_and_komorebi != null)
+            {
+                ConfigureFromSharedManifest(manifest.breeze_and_komorebi);
+            }
+
+            EnsureMeshesAndMaterials();
+
+            float worldW = heightSampler.WorldWidthM;
+            float worldD = heightSampler.WorldDepthM;
+            float halfW = worldW * 0.5f;
+            float halfD = worldD * 0.5f;
+            int cols = Mathf.Max(1, Mathf.CeilToInt(worldW / ChunkSizeM));
+            int rows = Mathf.Max(1, Mathf.CeilToInt(worldD / ChunkSizeM));
+
+            ChunkAccumulator[] grid = new ChunkAccumulator[rows * cols];
+            for (int r = 0; r < rows; r++)
+            {
+                float zMin = -halfD + r * ChunkSizeM;
+                float zMax = Mathf.Min(halfD, zMin + ChunkSizeM);
+                for (int c = 0; c < cols; c++)
+                {
+                    float xMin = -halfW + c * ChunkSizeM;
+                    float xMax = Mathf.Min(halfW, xMin + ChunkSizeM);
+                    grid[r * cols + c] = new ChunkAccumulator
+                    {
+                        MinX = xMin,
+                        MaxX = xMax,
+                        MinZ = zMin,
+                        MaxZ = zMax
+                    };
+                }
+            }
+
+            ChunkAccumulator GetChunkAt(float wx, float wz)
+            {
+                int cx = Mathf.Clamp(Mathf.FloorToInt((wx + halfW) / ChunkSizeM), 0, cols - 1);
+                int rz = Mathf.Clamp(Mathf.FloorToInt((wz + halfD) / ChunkSizeM), 0, rows - 1);
+                return grid[rz * cols + cx];
+            }
+
+            RoadSegment2D[] roadSegments = BuildRoadSpillwayAndSightlineSegments(manifest);
+            ExclusionCircle2D[] landmarkCircles = BuildLandmarkAndCameraClearanceCircles(manifest);
+            ExclusionBox2D[] exclusionBoxes = BuildStructuralExclusionBoxes();
+            MeadowClearingZone[] clearings = BuildFocalMeadowClearings(worldW, worldD, manifest);
+
+            float marginX = halfW - 8.0f;
+            float marginZ = halfD - 8.0f;
+            float spanX = marginX * 2.0f;
+            float spanZ = marginZ * 2.0f;
+
+            // =========================================================================
+            // Pass 1: Quasi-Random Halton(2, 3) Multi-Species Forest, Hoa Ban & Bamboo
+            // =========================================================================
+            const int treeCandidates = 18500;
+            const int maxBroadleafCount = 3350;
+            const int maxHoaBanCount = 110;
+            const int maxBambooCount = 1650;
+
+            int placedBroadleaf = 0;
+            int placedHoaBan = 0;
+            int placedBamboo = 0;
+            List<CanopyCrownCandidate> canopyCrowns = new List<CanopyCrownCandidate>(2048);
+            Vector2[] activeHeroGroves = (_customHeroGrovesXZ != null && _customHeroGrovesXZ.Length > 0)
+                ? _customHeroGrovesXZ
+                : HeroKomorebiGrovesXZ;
+
+            for (int idx = 1; idx <= treeCandidates; idx++)
+            {
+                if (placedBroadleaf >= maxBroadleafCount &&
+                    placedHoaBan >= maxHoaBanCount &&
+                    placedBamboo >= maxBambooCount)
+                {
+                    break;
+                }
+
+                float px = -marginX + Halton(idx, 2) * spanX;
+                float pz = -marginZ + Halton(idx, 3) * spanZ;
+
+                float y = heightSampler.SampleTerrainHeight(px, pz);
+                float waterY = heightSampler.SampleWaterSurfaceY(px, pz);
+                if (y < waterY + 1.05f)
+                {
+                    continue;
+                }
+
+                // 8-directional water & scatterMap road/pad perimeter check so tree crowns never overhang roads or water
+                if (!IsDryAround(heightSampler, px, pz, 4.6f, 0.75f))
+                {
+                    continue;
+                }
+                if (!SampleScatterClearance(scatterMap, worldW, worldD, halfW, halfD, px, pz, 4.8f, out Color density))
+                {
+                    continue;
+                }
+                if (IsBlockedByExclusions(px, pz, isTree: true, y >= heightSampler.ReservoirWaterY + 2.0f, roadSegments, landmarkCircles, exclusionBoxes))
+                {
+                    continue;
+                }
+
+                Vector3 n = heightSampler.SampleTerrainNormal(px, pz);
+                if (n.y < 0.50f)
+                {
+                    continue;
+                }
+
+                EvaluateClearingFactor(px, pz, clearings, out float clearingOpenness, out float marginBand, out _);
+                if (clearingOpenness > 0.64f)
+                {
+                    continue;
+                }
+
+                float h1 = Hash11(idx * 17 + 131);
+                float h2 = Hash11(idx * 31 + 477);
+                float h3 = Hash11(idx * 53 + 919);
+
+                float groveMacro = SampleCpuFbm(px * 0.012f + 2.5f, pz * 0.012f - 6.2f);
+                float yawDeg = h1 * 360.0f;
+                float tiltXDeg = (h2 - 0.5f) * 5.0f + n.z * 4.5f;
+                float tiltZDeg = (h3 - 0.5f) * 5.0f - n.x * 4.5f;
+                Quaternion rot = Quaternion.Euler(tiltXDeg, yawDeg, tiltZDeg);
+
+                bool nearTailraceBank = !heightSampler.IsUpstreamOfDam(px, pz) && (y < waterY + 14.5f);
+                bool nearReservoirCove = heightSampler.IsUpstreamOfDam(px, pz) && (y < waterY + 12.0f);
+
+                // (a) Clustered Bamboo & Shan Tuyết Tea Groves along riverbanks, cove shores, and foothill terraces
+                float bambooAffinity = density.g * 1.18f
+                    + (nearTailraceBank || nearReservoirCove ? 0.24f : 0f)
+                    + marginBand * 0.22f;
+                if (placedBamboo < maxBambooCount &&
+                    n.y >= 0.58f &&
+                    bambooAffinity > 0.30f &&
+                    h3 > 0.56f &&
+                    h1 < bambooAffinity * 1.05f)
+                {
+                    float sc = 0.94f + h2 * 0.56f;
+                    Vector3 scaleVec = new Vector3(sc, sc * (0.92f + h1 * 0.18f), sc);
+                    ChunkAccumulator chunk = GetChunkAt(px, pz);
+                    chunk.BambooMatrices.Add(Matrix4x4.TRS(new Vector3(px, y, pz), rot, scaleVec));
+                    chunk.BambooColors.Add(ComputeBambooTintLinear(h1, h2));
+                    chunk.ExpandY(y - 0.8f, y + 8.5f * scaleVec.y);
+                    placedBamboo++;
+                    canopyCrowns.Add(new CanopyCrownCandidate
+                    {
+                        X = px,
+                        GroundY = y,
+                        CrownY = y + 5.4f * scaleVec.y,
+                        Z = pz,
+                        CrownRadiusM = 2.35f * sc,
+                        Kind = 2,
+                        PriorityScore = ComputeKomorebiCrownPriority(px, pz, marginBand, 2, h2, activeHeroGroves),
+                        Seed = h1
+                    });
+                    continue;
+                }
+
+                // (b) Restrained blush-pink Hoa Ban highland accents (~3% of canopy on hillside margins & overlooks)
+                float forestSignal = density.r * (0.76f + groveMacro * 0.52f) - clearingOpenness * 0.65f;
+                bool uplandSlope = (y - waterY) > 10.5f;
+                bool marginBlossom = uplandSlope && (
+                    (marginBand > 0.38f && density.r > 0.22f && h2 > 0.91f && h3 < 0.42f) ||
+                    (forestSignal > 0.42f && h2 > 0.968f && h3 < 0.48f));
+                if (placedHoaBan < maxHoaBanCount && n.y >= 0.58f && marginBlossom)
+                {
+                    float sc = 0.96f + h1 * 0.44f;
+                    Vector3 scaleVec = new Vector3(sc, sc * (0.94f + h3 * 0.14f), sc);
+                    ChunkAccumulator chunk = GetChunkAt(px, pz);
+                    chunk.HoaBanMatrices.Add(Matrix4x4.TRS(new Vector3(px, y, pz), rot, scaleVec));
+                    chunk.HoaBanColors.Add(ComputeHoaBanTintLinear(h1, h3));
+                    chunk.ExpandY(y - 0.8f, y + 10.5f * scaleVec.y);
+                    placedHoaBan++;
+                    canopyCrowns.Add(new CanopyCrownCandidate
+                    {
+                        X = px,
+                        GroundY = y,
+                        CrownY = y + 6.7f * scaleVec.y,
+                        Z = pz,
+                        CrownRadiusM = 3.05f * sc,
+                        Kind = 1,
+                        PriorityScore = ComputeKomorebiCrownPriority(px, pz, marginBand, 1, h3, activeHeroGroves),
+                        Seed = h1
+                    });
+                    continue;
+                }
+
+                // (c) Lush Interlocking Tropical Broadleaf Canopy Groves (Chò chỉ / Nghiến / Sau sau)
+                if (placedBroadleaf < maxBroadleafCount &&
+                    density.r > 0.20f &&
+                    forestSignal > 0.24f &&
+                    h1 < Mathf.Min(0.96f, forestSignal * 1.38f))
+                {
+                    float scXZ = 1.02f + Mathf.Min(0.82f, (forestSignal - 0.20f) * 0.55f + h2 * 0.48f);
+                    float scY = scXZ * (0.90f + h3 * 0.22f);
+                    ChunkAccumulator chunk = GetChunkAt(px, pz);
+                    chunk.BroadleafMatrices.Add(Matrix4x4.TRS(new Vector3(px, y, pz), rot, new Vector3(scXZ, scY, scXZ)));
+                    chunk.BroadleafColors.Add(ComputeBroadleafTintLinear(h1, h2, h3, marginBand, y - waterY));
+                    chunk.ExpandY(y - 1.0f, y + 11.2f * scY);
+                    placedBroadleaf++;
+                    canopyCrowns.Add(new CanopyCrownCandidate
+                    {
+                        X = px,
+                        GroundY = y,
+                        CrownY = y + 7.1f * scY,
+                        Z = pz,
+                        CrownRadiusM = 3.25f * scXZ,
+                        Kind = 0,
+                        PriorityScore = ComputeKomorebiCrownPriority(px, pz, marginBand, 0, h2, activeHeroGroves),
+                        Seed = h3
+                    });
+                }
+            }
+
+            // =========================================================================
+            // Pass 2: Steep-Cliff & Shoreline Mossy Karst Boulders via Halton(5, 7)
+            // =========================================================================
+            const int karstCandidates = 9500;
+            const int maxKarstCount = 820;
+            int placedKarst = 0;
+
+            for (int idx = 1; idx <= karstCandidates && placedKarst < maxKarstCount; idx++)
+            {
+                float px = -marginX + Halton(idx, 5) * spanX;
+                float pz = -marginZ + Halton(idx, 7) * spanZ;
+
+                float y = heightSampler.SampleTerrainHeight(px, pz);
+                float waterY = heightSampler.SampleWaterSurfaceY(px, pz);
+                float aboveWater = y - waterY;
+                if (aboveWater < -0.15f)
+                {
+                    continue;
+                }
+
+                float u = Mathf.Clamp01((px + halfW) / worldW);
+                float v = Mathf.Clamp01((pz + halfD) / worldD);
+                Color centerScatter = scatterMap.GetPixelBilinear(u, v);
+                bool isRockyShore = aboveWater >= -0.10f && aboveWater <= 2.35f;
+
+                // Keep roads, dam embankment, spillway, sightlines & landmark courtyards 100% clear of boulders
+                if (IsBlockedByExclusions(px, pz, isTree: true, y >= heightSampler.ReservoirWaterY + 2.0f, roadSegments, landmarkCircles, exclusionBoxes))
+                {
+                    continue;
+                }
+                if (!isRockyShore && (centerScatter.r + centerScatter.g + centerScatter.b + centerScatter.a) < 0.04f)
+                {
+                    continue;
+                }
+
+                Vector3 n = heightSampler.SampleTerrainNormal(px, pz);
+                bool steepKarstCliff = n.y >= 0.20f && n.y < 0.56f && aboveWater > 0.5f;
+                bool karstOutcrop = centerScatter.a > 0.28f && n.y < 0.82f;
+                bool rockyBankLedge = isRockyShore && n.y >= 0.35f && n.y < 0.86f;
+
+                if (!steepKarstCliff && !karstOutcrop && !rockyBankLedge)
+                {
+                    continue;
+                }
+
+                float h1 = Hash11(idx * 29 + 701);
+                float h2 = Hash11(idx * 43 + 211);
+                float keepProb = steepKarstCliff ? 0.42f : (karstOutcrop ? centerScatter.a * 0.68f : 0.24f);
+                if (h1 > keepProb)
+                {
+                    continue;
+                }
+
+                float scXZ = 0.85f + h2 * 1.25f;
+                float scY = scXZ * (0.72f + h1 * 0.48f);
+                Quaternion rot = Quaternion.Euler((h2 - 0.5f) * 14f, h1 * 360f, (h1 - 0.5f) * 14f);
+                float sinkY = steepKarstCliff ? -0.45f : -0.20f;
+
+                ChunkAccumulator chunk = GetChunkAt(px, pz);
+                chunk.KarstMatrices.Add(Matrix4x4.TRS(new Vector3(px, y + sinkY, pz), rot, new Vector3(scXZ, scY, scXZ)));
+                float shade = 0.88f + h2 * 0.22f;
+                chunk.KarstColors.Add(new Vector4(shade, shade * 1.01f, shade * 0.98f, 1.0f));
+                chunk.ExpandY(y - 2.2f, y + 4.5f * scY);
+                placedKarst++;
+            }
+
+            // =========================================================================
+            // Pass 3: Dense Sunlit Kazuo Oga Meadow Grass Tufts (Zero Grid Rows!)
+            // =========================================================================
+            int maxGrassTufts = _targetMaxGrassTufts;
+            int placedGrass = 0;
+            int grassHaltonIdx = 1;
+
+            for (int cIdx = 0; cIdx < clearings.Length && placedGrass < maxGrassTufts; cIdx++)
+            {
+                MeadowClearingZone zone = clearings[cIdx];
+                float rMax = zone.OuterRadiusM * 1.08f;
+                int samples = Mathf.RoundToInt(rMax * rMax * 0.54f * zone.GrassBoost);
+
+                for (int s = 0; s < samples && placedGrass < maxGrassTufts; s++, grassHaltonIdx++)
+                {
+                    float dx = (Halton(grassHaltonIdx, 2) * 2.0f - 1.0f) * rMax;
+                    float dz = (Halton(grassHaltonIdx, 3) * 2.0f - 1.0f) * rMax;
+                    float dist = Mathf.Sqrt(dx * dx + dz * dz);
+                    if (dist > rMax) continue;
+
+                    float px = zone.CenterXZ.x + dx;
+                    float pz = zone.CenterXZ.y + dz;
+                    if (Mathf.Abs(px) > marginX || Mathf.Abs(pz) > marginZ) continue;
+
+                    float r1 = Hash11(grassHaltonIdx * 23 + 53);
+                    float r2 = Hash11(grassHaltonIdx * 47 + 197);
+                    float patchFbm = SampleCpuFbm(px * 0.045f + 3.1f, pz * 0.045f - 2.7f);
+                    float edgeT = Mathf.Clamp01((dist - zone.InnerRadiusM * 0.80f) / Mathf.Max(1.0f, rMax - zone.InnerRadiusM * 0.80f));
+                    float keepProb = (1.0f - edgeT * edgeT) * (0.58f + 0.56f * patchFbm);
+                    if (r1 > keepProb) continue;
+
+                    TryPlaceGrassTuft(
+                        px, pz, r1, r2, 1.0f - edgeT * 0.28f,
+                        scatterMap, heightSampler, worldW, worldD, halfW, halfD,
+                        roadSegments, landmarkCircles, exclusionBoxes, GetChunkAt, ref placedGrass);
+                }
+            }
+
+            const int driftCandidates = 44000;
+            for (int k = 1; k <= driftCandidates && placedGrass < maxGrassTufts; k++, grassHaltonIdx++)
+            {
+                float px = -marginX + Halton(grassHaltonIdx, 2) * spanX;
+                float pz = -marginZ + Halton(grassHaltonIdx, 3) * spanZ;
+
+                float patchVal = SampleCpuFbm(px * 0.028f + 11.4f, pz * 0.028f - 7.9f);
+                if (patchVal < 0.36f) continue;
+
+                float r1 = Hash11(grassHaltonIdx * 19 + 91);
+                if (r1 > (patchVal - 0.30f) * 2.05f) continue;
+
+                float r2 = Hash11(grassHaltonIdx * 37 + 283);
+                TryPlaceGrassTuft(
+                    px, pz, r1, r2, 0.94f,
+                    scatterMap, heightSampler, worldW, worldD, halfW, halfD,
+                    roadSegments, landmarkCircles, exclusionBoxes, GetChunkAt, ref placedGrass);
+            }
+            GrassInstanceCount = placedGrass;
+
+            // =========================================================================
+            // Pass 4: Ghibli Wildflower Clusters (~2,400 instances)
+            //   Warm-ivory daisies, golden buttercups & soft lavender blossoms swaying
+            //   in sunlit meadows and courtyard margins!
+            // =========================================================================
+            const int maxWildflowers = 2440;
+            int placedWildflowers = 0;
+            int wfSeedIdx = 1;
+
+            // 4A: Concentrated wildflower drifts across focal sunlit clearings & courtyard margins
+            for (int cIdx = 0; cIdx < clearings.Length && placedWildflowers < 1660; cIdx++)
+            {
+                MeadowClearingZone zone = clearings[cIdx];
+                float rMax = zone.OuterRadiusM * 0.94f;
+                int wfSamples = Mathf.RoundToInt(rMax * rMax * 0.36f * zone.GrassBoost);
+
+                for (int s = 0; s < wfSamples && placedWildflowers < 1660; s++, wfSeedIdx++)
+                {
+                    float dx = (Halton(wfSeedIdx, 3) * 2.0f - 1.0f) * rMax;
+                    float dz = (Halton(wfSeedIdx, 5) * 2.0f - 1.0f) * rMax;
+                    float dist = Mathf.Sqrt(dx * dx + dz * dz);
+                    if (dist > rMax) continue;
+
+                    float px = zone.CenterXZ.x + dx;
+                    float pz = zone.CenterXZ.y + dz;
+                    if (Mathf.Abs(px) > marginX || Mathf.Abs(pz) > marginZ) continue;
+
+                    float clusterNoise = SampleCpuFbm(px * 0.068f - 8.3f, pz * 0.068f + 5.1f);
+                    if (clusterNoise < 0.36f) continue;
+
+                    float r1 = Hash11(wfSeedIdx * 31 + 409);
+                    float r2 = Hash11(wfSeedIdx * 59 + 811);
+                    float r3 = Hash11(wfSeedIdx * 73 + 127);
+                    if (r1 > (clusterNoise - 0.28f) * 1.95f) continue;
+
+                    TryPlaceWildflowerCluster(
+                        px, pz, r1, r2, r3,
+                        scatterMap, heightSampler, worldW, worldD, halfW, halfD,
+                        roadSegments, landmarkCircles, exclusionBoxes, GetChunkAt, ref placedWildflowers);
+                }
+            }
+
+            // 4B: Valley-wide sunlit wildflower meadow patches
+            const int wfDriftCandidates = 28000;
+            for (int k = 1; k <= wfDriftCandidates && placedWildflowers < maxWildflowers; k++, wfSeedIdx++)
+            {
+                float px = -marginX + Halton(wfSeedIdx, 3) * spanX;
+                float pz = -marginZ + Halton(wfSeedIdx, 5) * spanZ;
+
+                float wfPatch = SampleCpuFbm(px * 0.036f - 14.2f, pz * 0.036f + 9.4f);
+                if (wfPatch < 0.44f) continue;
+
+                float r1 = Hash11(wfSeedIdx * 29 + 613);
+                if (r1 > (wfPatch - 0.38f) * 2.15f) continue;
+
+                float r2 = Hash11(wfSeedIdx * 53 + 271);
+                float r3 = Hash11(wfSeedIdx * 79 + 953);
+                TryPlaceWildflowerCluster(
+                    px, pz, r1, r2, r3,
+                    scatterMap, heightSampler, worldW, worldD, halfW, halfD,
+                    roadSegments, landmarkCircles, exclusionBoxes, GetChunkAt, ref placedWildflowers);
+            }
+            WildflowerInstanceCount = placedWildflowers;
+
+            // =========================================================================
+            // Pass 5: Broad-Leaf Banana Palms & Lush Riverbank Ferns (~450 instances)
+            //   Framing Tày homestead courtyards, the watermill flume & La Cà Quán bank
+            //   while strictly respecting all camera sightline & spillway clearances!
+            // =========================================================================
+            const int targetBananaCount = 190;
+            const int targetFernCount = 265;
+            int placedBananas = 0;
+            int placedFerns = 0;
+            int tropIdx = 1;
+
+            TropicalFrameAnchor[] tropicalAnchors = BuildTropicalFramingAnchors(manifest);
+            for (int aIdx = 0; aIdx < tropicalAnchors.Length; aIdx++)
+            {
+                TropicalFrameAnchor anchor = tropicalAnchors[aIdx];
+                int ringSamples = anchor.PreferFerns ? 68 : 54;
+                for (int s = 0; s < ringSamples; s++, tropIdx++)
+                {
+                    if (placedBananas >= targetBananaCount && placedFerns >= targetFernCount) break;
+
+                    float ang = Halton(tropIdx, 2) * Mathf.PI * 2.0f;
+                    float rad = Mathf.Lerp(anchor.InnerRadiusM, anchor.OuterRadiusM, Halton(tropIdx, 5));
+                    float px = anchor.CenterXZ.x + Mathf.Cos(ang) * rad;
+                    float pz = anchor.CenterXZ.y + Mathf.Sin(ang) * rad;
+                    if (Mathf.Abs(px) > marginX || Mathf.Abs(pz) > marginZ) continue;
+
+                    float h1 = Hash11(tropIdx * 41 + 307);
+                    float h2 = Hash11(tropIdx * 67 + 523);
+                    bool wantFern = anchor.PreferFerns ? (h1 < 0.68f) : (h1 < 0.46f);
+                    if (wantFern && placedFerns >= targetFernCount) wantFern = false;
+                    if (!wantFern && placedBananas >= targetBananaCount) wantFern = true;
+
+                    if (wantFern && placedFerns < targetFernCount)
+                    {
+                        TryPlaceRiverbankFern(
+                            px, pz, h1, h2,
+                            heightSampler, roadSegments, landmarkCircles, exclusionBoxes,
+                            GetChunkAt, ref placedFerns);
+                    }
+                    else if (!wantFern && placedBananas < targetBananaCount)
+                    {
+                        TryPlaceBananaPalm(
+                            px, pz, h1, h2,
+                            scatterMap, heightSampler, worldW, worldD, halfW, halfD,
+                            roadSegments, landmarkCircles, exclusionBoxes,
+                            GetChunkAt, ref placedBananas);
+                    }
+                }
+            }
+
+            // Fill remaining riverbank fern & hillside creek banana quota along moist Sông Gâm & cove margins
+            const int bankCandidates = 6800;
+            for (int k = 1; k <= bankCandidates && (placedBananas < targetBananaCount || placedFerns < targetFernCount); k++, tropIdx++)
+            {
+                float px = -marginX + Halton(tropIdx, 5) * spanX;
+                float pz = -marginZ + Halton(tropIdx, 3) * spanZ;
+
+                float y = heightSampler.SampleTerrainHeight(px, pz);
+                float waterY = heightSampler.SampleWaterSurfaceY(px, pz);
+                float aboveWater = y - waterY;
+                if (aboveWater < 0.45f || aboveWater > 11.5f) continue;
+
+                float bankNoise = SampleCpuFbm(px * 0.032f + 6.1f, pz * 0.032f - 4.8f);
+                if (bankNoise < 0.48f) continue;
+
+                float h1 = Hash11(tropIdx * 37 + 829);
+                float h2 = Hash11(tropIdx * 61 + 193);
+                if (placedFerns < targetFernCount && aboveWater < 5.5f && h1 < 0.62f)
+                {
+                    TryPlaceRiverbankFern(
+                        px, pz, h1, h2,
+                        heightSampler, roadSegments, landmarkCircles, exclusionBoxes,
+                        GetChunkAt, ref placedFerns);
+                }
+                else if (placedBananas < targetBananaCount && aboveWater >= 1.15f)
+                {
+                    TryPlaceBananaPalm(
+                        px, pz, h1, h2,
+                        scatterMap, heightSampler, worldW, worldD, halfW, halfD,
+                        roadSegments, landmarkCircles, exclusionBoxes,
+                        GetChunkAt, ref placedBananas);
+                }
+            }
+            BananaFernInstanceCount = placedBananas + placedFerns;
+
+            // =========================================================================
+            // Pass 6: Nocturnal Spirit Fireflies (~336 drifting chartreuse-gold motes)
+            //   Hovering over sunlit/moonlit wildflower meadows, courtyard lawns & streams!
+            // =========================================================================
+            const int maxFireflies = 338;
+            int placedFireflies = 0;
+            int ffIdx = 1;
+
+            // 6A: ~230 motes hovering gently over the 6 focal meadows & foreground Tày Foothill Courtyard lawn
+            for (int cIdx = 0; cIdx < clearings.Length && placedFireflies < 230; cIdx++)
+            {
+                MeadowClearingZone zone = clearings[cIdx];
+                int quota = (cIdx == 2) ? 66 : ((cIdx == 0) ? 52 : 28); // Extra magic over Tày Foothill Terraces & La Cà Quán!
+                int placedInZone = 0;
+                for (int s = 0; s < quota * 4 && placedInZone < quota && placedFireflies < 230; s++, ffIdx++)
+                {
+                    float ang = Halton(ffIdx, 2) * Mathf.PI * 2.0f;
+                    float radFrac = (cIdx == 2 && placedInZone < 22) ? (0.12f + 0.42f * Halton(ffIdx, 3)) : Mathf.Sqrt(Halton(ffIdx, 3));
+                    float rad = radFrac * (zone.OuterRadiusM * 0.86f);
+                    float px = zone.CenterXZ.x + Mathf.Cos(ang) * rad;
+                    float pz = zone.CenterXZ.y + Mathf.Sin(ang) * rad;
+                    if (Mathf.Abs(px) > marginX || Mathf.Abs(pz) > marginZ) continue;
+
+                    float groundY = heightSampler.SampleTerrainHeight(px, pz);
+                    float waterY = heightSampler.SampleWaterSurfaceY(px, pz);
+                    if (groundY < waterY + 0.25f) continue;
+
+                    float h1 = Hash11(ffIdx * 43 + 733);
+                    float h2 = Hash11(ffIdx * 71 + 251);
+                    float hoverY = groundY + 0.44f + h1 * 1.18f;
+
+                    ChunkAccumulator chunk = GetChunkAt(px, pz);
+                    chunk.FireflyMatrices.Add(Matrix4x4.TRS(new Vector3(px, hoverY, pz), Quaternion.identity, Vector3.one));
+                    chunk.FireflyColors.Add(ComputeFireflyTintLinear(h1, h2));
+                    chunk.ExpandY(hoverY - 0.5f, hoverY + 2.5f);
+                    placedFireflies++;
+                    placedInZone++;
+                }
+            }
+
+            // 6B: ~108 motes drifting over shallow riverside streams (La Cà Quán -> Waterwheels -> Watermill) & calm coves
+            Vector2[] streamCorridorAnchors =
+            {
+                new Vector2(-596.0f, -421.0f),
+                new Vector2(-575.5f, -412.5f),
+                new Vector2(-548.0f, -400.0f),
+                new Vector2(-492.0f, -380.0f),
+                new Vector2(-460.0f, -358.5f),
+                new Vector2(  35.0f,  462.0f),
+                new Vector2(  68.0f,  486.0f)
+            };
+            for (int sIdx = 0; sIdx < streamCorridorAnchors.Length && placedFireflies < maxFireflies; sIdx++)
+            {
+                Vector2 center = streamCorridorAnchors[sIdx];
+                int streamQuota = (sIdx < 5) ? 16 : 14;
+                int added = 0;
+                for (int s = 0; s < streamQuota * 5 && added < streamQuota && placedFireflies < maxFireflies; s++, ffIdx++)
+                {
+                    float ang = Halton(ffIdx, 5) * Mathf.PI * 2.0f;
+                    float rad = 4.0f + Halton(ffIdx, 7) * 32.0f;
+                    float px = center.x + Mathf.Cos(ang) * rad;
+                    float pz = center.y + Mathf.Sin(ang) * rad;
+                    if (Mathf.Abs(px) > marginX || Mathf.Abs(pz) > marginZ) continue;
+
+                    float groundY = heightSampler.SampleTerrainHeight(px, pz);
+                    float waterY = heightSampler.SampleWaterSurfaceY(px, pz);
+                    // Hover over shallow stream margins & mossy banks (never over deep gorge rapids)
+                    if (groundY < waterY - 4.2f || groundY > waterY + 6.5f) continue;
+
+                    float surfaceY = Mathf.Max(groundY, waterY);
+                    float h1 = Hash11(ffIdx * 53 + 911);
+                    float h2 = Hash11(ffIdx * 83 + 149);
+                    float hoverY = surfaceY + 0.50f + h2 * 1.20f;
+
+                    ChunkAccumulator chunk = GetChunkAt(px, pz);
+                    chunk.FireflyMatrices.Add(Matrix4x4.TRS(new Vector3(px, hoverY, pz), Quaternion.identity, Vector3.one));
+                    chunk.FireflyColors.Add(ComputeFireflyTintLinear(h1, h2));
+                    chunk.ExpandY(hoverY - 0.5f, hoverY + 2.5f);
+                    placedFireflies++;
+                    added++;
+                }
+            }
+            FireflyInstanceCount = placedFireflies;
+
+            // =========================================================================
+            // Pass 7: Volumetric Painterly Komorebi Canopy Sunbeams (~140 instances)
+            //   & Daytime Sunlit Forest Pollen Motes (~260 instances)
+            //   Anchored directly inside placed Broadleaf, Hoa Ban & Bamboo crowns!
+            // =========================================================================
+            int targetShafts = _targetKomorebiShafts;
+            int placedShafts = 0;
+            int placedPollen = 0;
+
+            if (canopyCrowns.Count > 0 && targetShafts > 0)
+            {
+                canopyCrowns.Sort((a, b) => b.PriorityScore.CompareTo(a.PriorityScore));
+                List<CanopyCrownCandidate> selectedCrowns = new List<CanopyCrownCandidate>(targetShafts);
+                float[] spacingPasses = { 14.5f, 8.8f };
+
+                for (int pass = 0; pass < spacingPasses.Length && selectedCrowns.Count < targetShafts; pass++)
+                {
+                    float minDistSq = spacingPasses[pass] * spacingPasses[pass];
+                    for (int cIdx = 0; cIdx < canopyCrowns.Count && selectedCrowns.Count < targetShafts; cIdx++)
+                    {
+                        CanopyCrownCandidate cand = canopyCrowns[cIdx];
+                        bool tooClose = false;
+                        for (int sIdx = 0; sIdx < selectedCrowns.Count; sIdx++)
+                        {
+                            float dx = cand.X - selectedCrowns[sIdx].X;
+                            float dz = cand.Z - selectedCrowns[sIdx].Z;
+                            if (dx * dx + dz * dz < minDistSq)
+                            {
+                                tooClose = true;
+                                break;
+                            }
+                        }
+                        if (tooClose)
+                        {
+                            continue;
+                        }
+
+                        selectedCrowns.Add(cand);
+                        float dropHeightM = Mathf.Max(4.8f, (cand.CrownY - cand.GroundY) * 1.16f);
+                        float shaftWidthM = Mathf.Clamp(cand.CrownRadiusM * (0.68f + 0.28f * cand.Seed), 1.85f, 3.45f);
+                        Quaternion shaftRot = Quaternion.Euler(0f, cand.Seed * 360.0f, 0f);
+
+                        ChunkAccumulator chunk = GetChunkAt(cand.X, cand.Z);
+                        chunk.KomorebiShaftMatrices.Add(Matrix4x4.TRS(
+                            new Vector3(cand.X, cand.CrownY, cand.Z),
+                            shaftRot,
+                            new Vector3(shaftWidthM, dropHeightM, shaftWidthM)));
+                        chunk.KomorebiShaftColors.Add(ComputeKomorebiShaftTintLinear(cand.Kind, cand.Seed));
+                        chunk.ExpandY(cand.GroundY - 2.5f, cand.CrownY + 3.5f);
+                        placedShafts++;
+                    }
+                }
+
+                // Scatter daytime sunlit forest pollen motes floating lazily beneath selected Komorebi crowns
+                int targetPollen = _targetSunlitPollen;
+                int pIdx = 1;
+                for (int round = 0; round < 3 && placedPollen < targetPollen && selectedCrowns.Count > 0; round++)
+                {
+                    for (int sIdx = 0; sIdx < selectedCrowns.Count && placedPollen < targetPollen; sIdx++, pIdx++)
+                    {
+                        CanopyCrownCandidate crown = selectedCrowns[sIdx];
+                        float ang = Halton(pIdx, 2) * Mathf.PI * 2.0f;
+                        float rad = (0.45f + Halton(pIdx, 3) * 0.85f) * crown.CrownRadiusM;
+                        float mx = crown.X + Mathf.Cos(ang) * rad;
+                        float mz = crown.Z + Mathf.Sin(ang) * rad;
+                        if (Mathf.Abs(mx) > marginX || Mathf.Abs(mz) > marginZ)
+                        {
+                            continue;
+                        }
+
+                        float mGroundY = heightSampler.SampleTerrainHeight(mx, mz);
+                        float mWaterY = heightSampler.SampleWaterSurfaceY(mx, mz);
+                        if (mGroundY < mWaterY + 0.35f)
+                        {
+                            continue;
+                        }
+
+                        float h1 = Hash11(pIdx * 37 + 601);
+                        float h2 = Hash11(pIdx * 79 + 293);
+                        float hoverY = mGroundY + 1.15f + h1 * Mathf.Clamp((crown.CrownY - mGroundY) * 0.52f, 1.4f, 3.6f);
+
+                        ChunkAccumulator chunk = GetChunkAt(mx, mz);
+                        chunk.SunlitPollenMatrices.Add(Matrix4x4.TRS(new Vector3(mx, hoverY, mz), Quaternion.identity, Vector3.one));
+                        chunk.SunlitPollenColors.Add(ComputeSunlitPollenTintLinear(h1, h2));
+                        chunk.ExpandY(hoverY - 1.0f, hoverY + 2.2f);
+                        placedPollen++;
+                    }
+                }
+            }
+            KomorebiShaftInstanceCount = placedShafts;
+            SunlitPollenInstanceCount = placedPollen;
+
+            // =========================================================================
+            // Finalize 320m x 320m Pre-Baked Static LOD0/LOD1/Detail Chunks + Instanced Effects
+            // =========================================================================
+            int chunkIdx = 0;
+            for (int i = 0; i < grid.Length; i++)
+            {
+                ChunkAccumulator acc = grid[i];
+                int chunkTotal = acc.TotalCount;
+                if (chunkTotal == 0)
+                {
+                    continue;
+                }
+
+                float minY = acc.MinY < 5000f ? acc.MinY : 30f;
+                float maxY = acc.MaxY > -5000f ? acc.MaxY : 120f;
+                Vector3 center = new Vector3((acc.MinX + acc.MaxX) * 0.5f, (minY + maxY) * 0.5f, (acc.MinZ + acc.MaxZ) * 0.5f);
+                // Generous horizontal AABB padding (+56m) so low-angle golden-sunset slanted Komorebi shafts never pop at chunk edges
+                Vector3 size = new Vector3(acc.MaxX - acc.MinX + 56f, Mathf.Max(30f, maxY - minY + 28f), acc.MaxZ - acc.MinZ + 56f);
+
+                GameObject chunkRoot = new GameObject($"BiomeChunk_{chunkIdx}");
+                chunkRoot.transform.SetParent(transform, worldPositionStays: false);
+                chunkRoot.transform.SetPositionAndRotation(Vector3.zero, Quaternion.identity);
+                chunkRoot.transform.localScale = Vector3.one;
+
+                BiomeChunk biomeChunk = new BiomeChunk
+                {
+                    BoundsWS = new Bounds(center, size),
+                    ChunkRoot = chunkRoot,
+                    Lod0Visible = false,
+                    Lod0ShadowOn = true,
+                    Lod1Visible = false,
+                    GrassVisible = false,
+                    WildflowerVisible = false,
+                    BananaFernVisible = false,
+
+                    BroadleafLod0 = BakeChunkLayerRenderer(chunkRoot.transform, $"Chunk{chunkIdx}_Broadleaf_LOD0", broadleafMesh, _broadleafBakedMat, acc.BroadleafMatrices, acc.BroadleafColors, castShadows: true),
+                    HoaBanLod0 = BakeChunkLayerRenderer(chunkRoot.transform, $"Chunk{chunkIdx}_HoaBan_LOD0", hoaBanMesh, _hoaBanBakedMat, acc.HoaBanMatrices, acc.HoaBanColors, castShadows: true),
+                    BambooLod0 = BakeChunkLayerRenderer(chunkRoot.transform, $"Chunk{chunkIdx}_Bamboo_LOD0", bambooMesh, _bambooBakedMat, acc.BambooMatrices, acc.BambooColors, castShadows: true),
+                    KarstLod0 = BakeChunkLayerRenderer(chunkRoot.transform, $"Chunk{chunkIdx}_Karst_LOD0", karstMesh, _karstBakedMat, acc.KarstMatrices, acc.KarstColors, castShadows: true),
+
+                    BroadleafLod1 = BakeChunkLayerRenderer(chunkRoot.transform, $"Chunk{chunkIdx}_Broadleaf_LOD1", _broadleafLod1Mesh, _broadleafBakedMat, acc.BroadleafMatrices, acc.BroadleafColors, castShadows: false),
+                    HoaBanLod1 = BakeChunkLayerRenderer(chunkRoot.transform, $"Chunk{chunkIdx}_HoaBan_LOD1", _hoaBanLod1Mesh, _hoaBanBakedMat, acc.HoaBanMatrices, acc.HoaBanColors, castShadows: false),
+                    BambooLod1 = BakeChunkLayerRenderer(chunkRoot.transform, $"Chunk{chunkIdx}_Bamboo_LOD1", _bambooLod1Mesh, _bambooBakedMat, acc.BambooMatrices, acc.BambooColors, castShadows: false),
+                    KarstLod1 = BakeChunkLayerRenderer(chunkRoot.transform, $"Chunk{chunkIdx}_Karst_LOD1", _karstLod1Mesh, _karstBakedMat, acc.KarstMatrices, acc.KarstColors, castShadows: false),
+
+                    GrassDetail = BakeChunkLayerRenderer(chunkRoot.transform, $"Chunk{chunkIdx}_Grass", grassTuftMesh, _grassBakedMat, acc.GrassMatrices, acc.GrassColors, castShadows: false),
+                    WildflowerDetail = BakeChunkLayerRenderer(chunkRoot.transform, $"Chunk{chunkIdx}_Wildflower", wildflowerMesh, _wildflowerBakedMat, acc.WildflowerMatrices, acc.WildflowerColors, castShadows: false),
+                    BananaPalmDetail = BakeChunkLayerRenderer(chunkRoot.transform, $"Chunk{chunkIdx}_BananaPalm", bananaPalmMesh, _bananaBakedMat, acc.BananaPalmMatrices, acc.BananaPalmColors, castShadows: false),
+                    RiverbankFernDetail = BakeChunkLayerRenderer(chunkRoot.transform, $"Chunk{chunkIdx}_RiverbankFern", riverbankFernMesh, _fernBakedMat, acc.RiverbankFernMatrices, acc.RiverbankFernColors, castShadows: false),
+
+                    FireflyBatches = BuildSubBatches(acc.FireflyMatrices, acc.FireflyColors),
+                    KomorebiShaftBatches = BuildSubBatches(acc.KomorebiShaftMatrices, acc.KomorebiShaftColors),
+                    SunlitPollenBatches = BuildSubBatches(acc.SunlitPollenMatrices, acc.SunlitPollenColors)
+                };
+
+                if (chunkRoot.transform.childCount == 0)
+                {
+                    DestroyUnityObject(chunkRoot);
+                    biomeChunk.ChunkRoot = null;
+                }
+
+                _chunks.Add(biomeChunk);
+                TotalInstanceCount += chunkTotal;
+                chunkIdx++;
+            }
+        }
+
+        private MeshRenderer BakeChunkLayerRenderer(
+            Transform parent,
+            string layerName,
+            Mesh srcMesh,
+            Material bakedMat,
+            List<Matrix4x4> matrices,
+            List<Vector4> colors,
+            bool castShadows)
+        {
+            if (srcMesh == null || bakedMat == null || matrices == null || matrices.Count == 0 || !srcMesh.isReadable)
+            {
+                return null;
+            }
+
+            Vector3[] srcVerts = srcMesh.vertices;
+            Vector3[] srcNorms = srcMesh.normals;
+            Vector2[] srcUvs = srcMesh.uv;
+            Color32[] srcColors = srcMesh.colors32;
+            int[] srcTris = srcMesh.triangles;
+
+            int instCount = matrices.Count;
+            int vPerInst = srcVerts.Length;
+            int iPerInst = srcTris.Length;
+            if (vPerInst == 0 || iPerInst == 0)
+            {
+                return null;
+            }
+
+            int totalVerts = instCount * vPerInst;
+            int totalIndices = instCount * iPerInst;
+
+            Vector3[] outVerts = new Vector3[totalVerts];
+            Vector3[] outNorms = new Vector3[totalVerts];
+            Vector2[] outUv0 = new Vector2[totalVerts];
+            Vector4[] outUv1 = new Vector4[totalVerts];
+            Vector3[] outUv2 = new Vector3[totalVerts];
+            Color32[] outColors = new Color32[totalVerts];
+            int[] outTris = new int[totalIndices];
+
+            bool hasNorms = srcNorms != null && srcNorms.Length == vPerInst;
+            bool hasUvs = srcUvs != null && srcUvs.Length == vPerInst;
+            bool hasColors = srcColors != null && srcColors.Length == vPerInst;
+            Color32 whiteColor = new Color32(255, 255, 255, 255);
+
+            int vOut = 0;
+            int tOut = 0;
+            for (int k = 0; k < instCount; k++)
+            {
+                Matrix4x4 mat = matrices[k];
+                Matrix4x4 invTrans = mat.inverse.transpose;
+                Vector3 origin = new Vector3(mat.m03, mat.m13, mat.m23);
+                Vector4 c = (colors != null && k < colors.Count) ? colors[k] : Vector4.one;
+                Vector3 tintRgb = new Vector3(c.x, c.y, c.z);
+
+                int baseVert = vOut;
+                for (int v = 0; v < vPerInst; v++)
+                {
+                    Vector3 posWS = mat.MultiplyPoint3x4(srcVerts[v]);
+                    Vector3 normWS = hasNorms ? invTrans.MultiplyVector(srcNorms[v]) : Vector3.up;
+                    if (normWS.sqrMagnitude > 1e-8f)
+                    {
+                        normWS.Normalize();
+                    }
+                    else
+                    {
+                        normWS = Vector3.up;
+                    }
+
+                    outVerts[vOut] = posWS;
+                    outNorms[vOut] = normWS;
+                    outUv0[vOut] = hasUvs ? srcUvs[v] : Vector2.zero;
+                    outUv1[vOut] = new Vector4(origin.x, origin.z, posWS.y - origin.y, 0f);
+                    outUv2[vOut] = tintRgb;
+                    outColors[vOut] = hasColors ? srcColors[v] : whiteColor;
+                    vOut++;
+                }
+
+                for (int t = 0; t < iPerInst; t++)
+                {
+                    outTris[tOut++] = baseVert + srcTris[t];
+                }
+            }
+
+            Mesh bakedMesh = new Mesh { name = layerName + "_Mesh" };
+            if (totalVerts > 65000)
+            {
+                bakedMesh.indexFormat = IndexFormat.UInt32;
+            }
+            bakedMesh.SetVertices(outVerts);
+            bakedMesh.SetNormals(outNorms);
+            bakedMesh.SetUVs(0, outUv0);
+            bakedMesh.SetUVs(1, outUv1);
+            bakedMesh.SetUVs(2, outUv2);
+            bakedMesh.SetColors(outColors);
+            bakedMesh.SetTriangles(outTris, 0, calculateBounds: true);
+            bakedMesh.UploadMeshData(markNoLongerReadable: false);
+            _bakedChunkMeshes.Add(bakedMesh);
+
+            GameObject go = new GameObject(layerName);
+            go.transform.SetParent(parent, worldPositionStays: false);
+            go.AddComponent<MeshFilter>().sharedMesh = bakedMesh;
+            MeshRenderer mr = go.AddComponent<MeshRenderer>();
+            mr.sharedMaterial = bakedMat;
+            mr.shadowCastingMode = castShadows ? ShadowCastingMode.On : ShadowCastingMode.Off;
+            mr.receiveShadows = true;
+            mr.motionVectorGenerationMode = MotionVectorGenerationMode.ForceNoMotion;
+            mr.enabled = false;
+            return mr;
+        }
+
+        private static void TryPlaceGrassTuft(
+            float px,
+            float pz,
+            float r1,
+            float r2,
+            float scaleWeight,
+            Texture2D scatterMap,
+            WorldHeightSampler heightSampler,
+            float worldW,
+            float worldD,
+            float halfW,
+            float halfD,
+            RoadSegment2D[] roadSegments,
+            ExclusionCircle2D[] landmarkCircles,
+            ExclusionBox2D[] exclusionBoxes,
+            Func<float, float, ChunkAccumulator> getChunkAt,
+            ref int placedGrass)
+        {
+            float y = heightSampler.SampleTerrainHeight(px, pz);
+            float waterY = heightSampler.SampleWaterSurfaceY(px, pz);
+            if (y < waterY + 0.55f)
+            {
+                return;
+            }
+            if (!IsDryAround(heightSampler, px, pz, 2.0f, 0.40f))
+            {
+                return;
+            }
+
+            Vector3 n = heightSampler.SampleTerrainNormal(px, pz);
+            if (n.y < 0.60f)
+            {
+                return;
+            }
+
+            if (!SampleScatterClearance(scatterMap, worldW, worldD, halfW, halfD, px, pz, 2.1f, out Color density))
+            {
+                return;
+            }
+            if (density.b < 0.14f && density.r < 0.24f && density.g < 0.26f)
+            {
+                return;
+            }
+            if (IsBlockedByExclusions(px, pz, isTree: false, y >= heightSampler.ReservoirWaterY + 2.0f, roadSegments, landmarkCircles, exclusionBoxes))
+            {
+                return;
+            }
+
+            float sc = (0.84f + r2 * 0.58f) * scaleWeight;
+            Vector3 scaleVec = new Vector3(sc * 1.12f, sc * (0.92f + r1 * 0.32f), sc * 1.12f);
+            Quaternion rot = Quaternion.Euler(n.z * 13f, r1 * 360f, -n.x * 13f);
+
+            ChunkAccumulator chunk = getChunkAt(px, pz);
+            chunk.GrassMatrices.Add(Matrix4x4.TRS(new Vector3(px, y, pz), rot, scaleVec));
+            chunk.GrassColors.Add(ComputeMeadowGrassTintLinear(px, pz, r1, r2));
+            chunk.ExpandY(y - 0.2f, y + 1.0f);
+            placedGrass++;
+        }
+
+        private static void TryPlaceWildflowerCluster(
+            float px,
+            float pz,
+            float r1,
+            float r2,
+            float r3,
+            Texture2D scatterMap,
+            WorldHeightSampler heightSampler,
+            float worldW,
+            float worldD,
+            float halfW,
+            float halfD,
+            RoadSegment2D[] roadSegments,
+            ExclusionCircle2D[] landmarkCircles,
+            ExclusionBox2D[] exclusionBoxes,
+            Func<float, float, ChunkAccumulator> getChunkAt,
+            ref int placedWildflowers)
+        {
+            float y = heightSampler.SampleTerrainHeight(px, pz);
+            float waterY = heightSampler.SampleWaterSurfaceY(px, pz);
+            if (y < waterY + 0.65f || !IsDryAround(heightSampler, px, pz, 1.8f, 0.38f))
+            {
+                return;
+            }
+
+            Vector3 n = heightSampler.SampleTerrainNormal(px, pz);
+            if (n.y < 0.70f)
+            {
+                return;
+            }
+
+            if (!SampleScatterClearance(scatterMap, worldW, worldD, halfW, halfD, px, pz, 2.0f, out Color density))
+            {
+                return;
+            }
+            if (density.b < 0.16f && density.r < 0.28f)
+            {
+                return;
+            }
+            if (IsBlockedByExclusions(px, pz, isTree: false, y >= heightSampler.ReservoirWaterY + 2.0f, roadSegments, landmarkCircles, exclusionBoxes))
+            {
+                return;
+            }
+
+            float sc = 0.88f + r2 * 0.54f;
+            Vector3 scaleVec = new Vector3(sc, sc * (0.92f + r1 * 0.28f), sc);
+            Quaternion rot = Quaternion.Euler(n.z * 12f, r1 * 360f, -n.x * 12f);
+
+            ChunkAccumulator chunk = getChunkAt(px, pz);
+            chunk.WildflowerMatrices.Add(Matrix4x4.TRS(new Vector3(px, y, pz), rot, scaleVec));
+            chunk.WildflowerColors.Add(ComputeWildflowerPetalTintLinear(px, pz, r2, r3));
+            chunk.ExpandY(y - 0.15f, y + 0.85f);
+            placedWildflowers++;
+        }
+
+        private static void TryPlaceBananaPalm(
+            float px,
+            float pz,
+            float h1,
+            float h2,
+            Texture2D scatterMap,
+            WorldHeightSampler heightSampler,
+            float worldW,
+            float worldD,
+            float halfW,
+            float halfD,
+            RoadSegment2D[] roadSegments,
+            ExclusionCircle2D[] landmarkCircles,
+            ExclusionBox2D[] exclusionBoxes,
+            Func<float, float, ChunkAccumulator> getChunkAt,
+            ref int placedBananas)
+        {
+            float y = heightSampler.SampleTerrainHeight(px, pz);
+            float waterY = heightSampler.SampleWaterSurfaceY(px, pz);
+            if (y < waterY + 0.90f || !IsDryAround(heightSampler, px, pz, 3.0f, 0.45f))
+            {
+                return;
+            }
+
+            Vector3 n = heightSampler.SampleTerrainNormal(px, pz);
+            if (n.y < 0.56f)
+            {
+                return;
+            }
+
+            if (!SampleScatterClearance(scatterMap, worldW, worldD, halfW, halfD, px, pz, 3.0f, out _))
+            {
+                return;
+            }
+
+            // Use full tree-level sightline, road, courtyard & spillway clearance so 2.8m fronds never block cameras!
+            if (IsBlockedByExclusions(px, pz, isTree: true, y >= heightSampler.ReservoirWaterY + 2.0f, roadSegments, landmarkCircles, exclusionBoxes))
+            {
+                return;
+            }
+
+            float sc = 0.88f + h2 * 0.44f;
+            Vector3 scaleVec = new Vector3(sc, sc * (0.94f + h1 * 0.18f), sc);
+            Quaternion rot = Quaternion.Euler(n.z * 6f, h1 * 360f, -n.x * 6f);
+
+            ChunkAccumulator chunk = getChunkAt(px, pz);
+            chunk.BananaPalmMatrices.Add(Matrix4x4.TRS(new Vector3(px, y, pz), rot, scaleVec));
+            chunk.BananaPalmColors.Add(ComputeBananaFernTintLinear(h1, h2));
+            chunk.ExpandY(y - 0.6f, y + 4.2f * scaleVec.y);
+            placedBananas++;
+        }
+
+        private static void TryPlaceRiverbankFern(
+            float px,
+            float pz,
+            float h1,
+            float h2,
+            WorldHeightSampler heightSampler,
+            RoadSegment2D[] roadSegments,
+            ExclusionCircle2D[] landmarkCircles,
+            ExclusionBox2D[] exclusionBoxes,
+            Func<float, float, ChunkAccumulator> getChunkAt,
+            ref int placedFerns)
+        {
+            float y = heightSampler.SampleTerrainHeight(px, pz);
+            float waterY = heightSampler.SampleWaterSurfaceY(px, pz);
+            if (y < waterY + 0.35f || !IsDryAround(heightSampler, px, pz, 1.4f, 0.15f))
+            {
+                return;
+            }
+
+            Vector3 n = heightSampler.SampleTerrainNormal(px, pz);
+            if (n.y < 0.52f)
+            {
+                return;
+            }
+
+            if (IsBlockedByExclusions(px, pz, isTree: false, y >= heightSampler.ReservoirWaterY + 2.0f, roadSegments, landmarkCircles, exclusionBoxes))
+            {
+                return;
+            }
+
+            float sc = 0.90f + h2 * 0.55f;
+            Vector3 scaleVec = new Vector3(sc, sc * (0.92f + h1 * 0.24f), sc);
+            Quaternion rot = Quaternion.Euler(n.z * 12f, h1 * 360f, -n.x * 12f);
+
+            ChunkAccumulator chunk = getChunkAt(px, pz);
+            chunk.RiverbankFernMatrices.Add(Matrix4x4.TRS(new Vector3(px, y, pz), rot, scaleVec));
+            chunk.RiverbankFernColors.Add(ComputeBananaFernTintLinear(h1, h2));
+            chunk.ExpandY(y - 0.2f, y + 1.4f);
+            placedFerns++;
+        }
+
+        private static InstancedSubBatch[] BuildSubBatches(List<Matrix4x4> matrices, List<Vector4> colors)
+        {
+            int total = matrices.Count;
+            if (total == 0)
+            {
+                return Array.Empty<InstancedSubBatch>();
+            }
+
+            int batchCount = (total + MaxMatricesPerBatch - 1) / MaxMatricesPerBatch;
+            InstancedSubBatch[] batches = new InstancedSubBatch[batchCount];
+            for (int b = 0; b < batchCount; b++)
+            {
+                int start = b * MaxMatricesPerBatch;
+                int len = Mathf.Min(MaxMatricesPerBatch, total - start);
+                Matrix4x4[] matSlice = new Matrix4x4[len];
+                Vector4[] colSlice = new Vector4[len];
+                for (int k = 0; k < len; k++)
+                {
+                    matSlice[k] = matrices[start + k];
+                    colSlice[k] = colors[start + k];
+                }
+
+                MaterialPropertyBlock mpb = new MaterialPropertyBlock();
+                mpb.SetVectorArray(IdBaseColor, colSlice);
+                batches[b] = new InstancedSubBatch
+                {
+                    Matrices = matSlice,
+                    PropertyBlock = mpb
+                };
+            }
+            return batches;
+        }
+
+        private void LateUpdate()
+        {
+            Camera cam = Camera.main;
+            if (cam == null || _chunks.Count == 0)
+            {
+                return;
+            }
+
+            GeometryUtility.CalculateFrustumPlanes(cam, _frustumPlanes);
+            Vector3 camPos = cam.transform.position;
+            float maxTreeSq = maxTreeCullDistanceM * maxTreeCullDistanceM;
+            float lodSplitSq = _lodSplitDistM * _lodSplitDistM;
+            float shadowTreeDist = Mathf.Min(maxTreeCullDistanceM, _shadowTreeDistM);
+            float shadowTreeSq = shadowTreeDist * shadowTreeDist;
+            bool shadowsEnabled = _shadowTreeDistM > 0.01f;
+            bool drawGrass = maxGrassCullDistanceM > 0.0f;
+            bool drawWildflowers = maxWildflowerCullDistanceM > 0.0f;
+            bool drawBananaFern = maxBananaFernCullDistanceM > 0.0f;
+            bool drawFirefliesRange = maxFireflyCullDistanceM > 0.0f;
+            float maxGrassSq = maxGrassCullDistanceM * maxGrassCullDistanceM;
+            float maxWildflowerSq = maxWildflowerCullDistanceM * maxWildflowerCullDistanceM;
+            float maxBananaFernSq = maxBananaFernCullDistanceM * maxBananaFernCullDistanceM;
+            float maxFireflySq = maxFireflyCullDistanceM * maxFireflyCullDistanceM;
+
+            // Zero-GC diurnal & weather gates:
+            // - Skip fireflies in bright daytime (_FreeGuyDayFactor >= 0.65)
+            // - Skip Komorebi sunbeams & sunlit pollen at moonlit night (_FreeGuyDayFactor <= 0.12) or heavy rain (_FreeGuyWetness >= 0.80)
+            Vector4 atmosExtra = Shader.GetGlobalVector(IdAtmosphereExtra);
+            bool globalsReady = atmosExtra.w > 0.5f;
+            float dayFactor = globalsReady ? Shader.GetGlobalFloat(IdDayFactor) : 1.0f;
+            float wetness = globalsReady ? Shader.GetGlobalFloat(IdWetness) : 0.0f;
+            Vector4 sunDirVec = Shader.GetGlobalVector(IdSunDir);
+            float sunElevY = (sunDirVec.sqrMagnitude > 0.001f) ? sunDirVec.y : 0.72f;
+
+            bool drawFireflies = drawFirefliesRange && dayFactor < 0.65f;
+            bool komorebiActive = (dayFactor > 0.12f) && (sunElevY > 0.06f) && (wetness < 0.80f);
+            bool drawKomorebi = (maxKomorebiCullDistanceM > 0.0f) && komorebiActive;
+            bool drawPollen = (maxPollenCullDistanceM > 0.0f) && komorebiActive;
+            float maxKomorebiSq = maxKomorebiCullDistanceM * maxKomorebiCullDistanceM;
+            float maxPollenSq = maxPollenCullDistanceM * maxPollenCullDistanceM;
+
+            for (int i = 0; i < _chunks.Count; i++)
+            {
+                BiomeChunk chunk = _chunks[i];
+                Vector3 closest = chunk.BoundsWS.ClosestPoint(camPos);
+                float distSq = (closest - camPos).sqrMagnitude;
+                bool inRangeAndFrustum = (distSq <= maxTreeSq) && GeometryUtility.TestPlanesAABB(_frustumPlanes, chunk.BoundsWS);
+
+                bool wantLod0 = inRangeAndFrustum && (distSq <= lodSplitSq);
+                bool wantLod1 = inRangeAndFrustum && (distSq > lodSplitSq);
+                bool wantGrass = inRangeAndFrustum && drawGrass && (distSq <= maxGrassSq);
+                bool wantWildflower = inRangeAndFrustum && drawWildflowers && (distSq <= maxWildflowerSq);
+                bool wantBananaFern = inRangeAndFrustum && drawBananaFern && (distSq <= maxBananaFernSq);
+
+                if (wantLod0 != chunk.Lod0Visible)
+                {
+                    chunk.Lod0Visible = wantLod0;
+                    if (chunk.BroadleafLod0 != null) chunk.BroadleafLod0.enabled = wantLod0;
+                    if (chunk.HoaBanLod0 != null) chunk.HoaBanLod0.enabled = wantLod0;
+                    if (chunk.BambooLod0 != null) chunk.BambooLod0.enabled = wantLod0;
+                    if (chunk.KarstLod0 != null) chunk.KarstLod0.enabled = wantLod0;
+                }
+
+                bool wantShadow = wantLod0 && shadowsEnabled && (distSq <= shadowTreeSq);
+                if (wantLod0 && wantShadow != chunk.Lod0ShadowOn)
+                {
+                    chunk.Lod0ShadowOn = wantShadow;
+                    ShadowCastingMode treeShadow = wantShadow ? ShadowCastingMode.On : ShadowCastingMode.Off;
+                    if (chunk.BroadleafLod0 != null) chunk.BroadleafLod0.shadowCastingMode = treeShadow;
+                    if (chunk.HoaBanLod0 != null) chunk.HoaBanLod0.shadowCastingMode = treeShadow;
+                    if (chunk.BambooLod0 != null) chunk.BambooLod0.shadowCastingMode = treeShadow;
+                    if (chunk.KarstLod0 != null) chunk.KarstLod0.shadowCastingMode = treeShadow;
+                }
+
+                if (wantLod1 != chunk.Lod1Visible)
+                {
+                    chunk.Lod1Visible = wantLod1;
+                    if (chunk.BroadleafLod1 != null) chunk.BroadleafLod1.enabled = wantLod1;
+                    if (chunk.HoaBanLod1 != null) chunk.HoaBanLod1.enabled = wantLod1;
+                    if (chunk.BambooLod1 != null) chunk.BambooLod1.enabled = wantLod1;
+                    if (chunk.KarstLod1 != null) chunk.KarstLod1.enabled = wantLod1;
+                }
+
+                if (wantGrass != chunk.GrassVisible)
+                {
+                    chunk.GrassVisible = wantGrass;
+                    if (chunk.GrassDetail != null) chunk.GrassDetail.enabled = wantGrass;
+                }
+
+                if (wantWildflower != chunk.WildflowerVisible)
+                {
+                    chunk.WildflowerVisible = wantWildflower;
+                    if (chunk.WildflowerDetail != null) chunk.WildflowerDetail.enabled = wantWildflower;
+                }
+
+                if (wantBananaFern != chunk.BananaFernVisible)
+                {
+                    chunk.BananaFernVisible = wantBananaFern;
+                    if (chunk.BananaPalmDetail != null) chunk.BananaPalmDetail.enabled = wantBananaFern;
+                    if (chunk.RiverbankFernDetail != null) chunk.RiverbankFernDetail.enabled = wantBananaFern;
+                }
+
+                if (!inRangeAndFrustum)
+                {
+                    continue;
+                }
+
+                if (drawKomorebi && distSq <= maxKomorebiSq)
+                {
+                    DrawBatchArray(komorebiShaftMesh, komorebiShaftMaterial, chunk.KomorebiShaftBatches, ShadowCastingMode.Off);
+                }
+
+                if (drawPollen && distSq <= maxPollenSq)
+                {
+                    DrawBatchArray(sunlitPollenMesh, sunlitPollenMaterial, chunk.SunlitPollenBatches, ShadowCastingMode.Off);
+                }
+
+                if (drawFireflies && distSq <= maxFireflySq)
+                {
+                    DrawBatchArray(fireflyMesh, fireflyMaterial, chunk.FireflyBatches, ShadowCastingMode.Off);
+                }
+            }
+        }
+
+        private static void DrawBatchArray(
+            Mesh mesh,
+            Material material,
+            InstancedSubBatch[] batches,
+            ShadowCastingMode shadowMode)
+        {
+            if (mesh == null || material == null || batches.Length == 0)
+            {
+                return;
+            }
+
+            for (int b = 0; b < batches.Length; b++)
+            {
+                Matrix4x4[] mats = batches[b].Matrices;
+                if (mats.Length > 0)
+                {
+                    Graphics.DrawMeshInstanced(
+                        mesh,
+                        0,
+                        material,
+                        mats,
+                        mats.Length,
+                        batches[b].PropertyBlock,
+                        shadowMode,
+                        true);
+                }
+            }
+        }
+
+        // =========================================================================
+        // Procedural Studio Ghibli Botanical & Firefly Mesh Synthesizers
+        // =========================================================================
+
+        /// <summary>
+        /// Synthesizes a 5-blossom Ghibli wildflower cluster (5 slender arched stems + basal leaves +
+        /// 5 cupped 5-petal corollas with raised golden pollen centers).
+        /// Stems encode uv.x &lt; 0.74 (meadow green), centers uv.x = 0.80 (amber), petals uv.x = 0.94 (instance tint).
+        /// </summary>
+        public static Mesh BuildWildflowerClusterMesh()
+        {
+            GhibliMeshBuilder b = new GhibliMeshBuilder();
+            Color32 stemBot = GhibliMeshBuilder.Hex("#4d9939");
+            Color32 stemTop = GhibliMeshBuilder.Hex("#79c44b");
+            Color32 leafCol = GhibliMeshBuilder.Hex("#63b342");
+            Color32 stamenCol = GhibliMeshBuilder.Hex("#ffb524");
+            Color32 petalWhite = GhibliMeshBuilder.Hex("#fffdf8");
+
+            // 4 low arched basal rosette leaves
+            for (int lf = 0; lf < 4; lf++)
+            {
+                float az = lf * Mathf.PI * 0.5f + 0.35f;
+                Vector3 dir = new Vector3(Mathf.Cos(az), 0f, Mathf.Sin(az));
+                Vector3 side = new Vector3(-dir.z, 0f, dir.x) * 0.042f;
+                Vector3 p0 = dir * 0.03f + new Vector3(0f, -0.02f, 0f);
+                Vector3 pMid = dir * 0.16f + new Vector3(0f, 0.11f, 0f);
+                Vector3 pTip = dir * 0.28f + new Vector3(0f, 0.07f, 0f);
+                Vector2 uvBase = new Vector2(0.18f, lf * 0.21f);
+                Vector2 uvTip  = new Vector2(0.55f, lf * 0.21f);
+                b.AddShadedTri(p0 - side * 0.5f, pMid + side, pMid - side, stemBot, leafCol, leafCol, uvBase, uvTip, uvTip, Vector3.up);
+                b.AddShadedTri(pMid - side, pMid + side, pTip, leafCol, leafCol, stemTop, uvTip, uvTip, uvTip, Vector3.up);
+            }
+
+            // 5 swaying flower stems + cupped 5-petal blossom heads
+            Vector3[] headOffsets =
+            {
+                new Vector3( 0.02f, 0.44f,  0.01f),
+                new Vector3( 0.21f, 0.36f,  0.12f),
+                new Vector3(-0.19f, 0.39f,  0.14f),
+                new Vector3(-0.15f, 0.31f, -0.19f),
+                new Vector3( 0.18f, 0.34f, -0.16f)
+            };
+
+            for (int f = 0; f < headOffsets.Length; f++)
+            {
+                Vector3 head = headOffsets[f];
+                Vector3 root = new Vector3(head.x * 0.28f, -0.03f, head.z * 0.28f);
+                Vector3 mid = Vector3.Lerp(root, head, 0.54f) + new Vector3(head.z * 0.10f, 0.03f, -head.x * 0.10f);
+                float phase = f * 0.19f;
+
+                Vector3 tang = (head - root).normalized;
+                Vector3 perp = Vector3.Cross(tang, Vector3.up);
+                if (perp.sqrMagnitude < 1e-4f) perp = Vector3.right;
+                perp = perp.normalized * 0.016f;
+
+                Vector2 uvStem0 = new Vector2(0.12f, phase);
+                Vector2 uvStem1 = new Vector2(0.42f, phase);
+                Vector2 uvStem2 = new Vector2(0.68f, phase);
+
+                b.AddRibbonQuad(root - perp, root + perp, mid + perp * 0.85f, mid - perp * 0.85f,
+                    stemBot, stemBot, stemTop, stemTop, uvStem0, uvStem0, uvStem1, uvStem1, Vector3.up + tang * 0.2f);
+                b.AddRibbonQuad(mid - perp * 0.85f, mid + perp * 0.85f, head + perp * 0.65f, head - perp * 0.65f,
+                    stemTop, stemTop, stemTop, stemTop, uvStem1, uvStem1, uvStem2, uvStem2, Vector3.up + tang * 0.2f);
+
+                // Sun-tilted flower plane
+                Quaternion tiltQ = Quaternion.Euler((f % 2 == 0 ? 12f : -10f) + head.z * 28f, f * 73f, -head.x * 28f);
+                Vector3 upAxis = tiltQ * Vector3.up;
+                float petalRadius = 0.068f + (f % 3) * 0.012f;
+                float innerRadius = petalRadius * 0.28f;
+
+                Vector2 uvCenter = new Vector2(0.80f, phase);
+                Vector2 uvPetal  = new Vector2(0.95f, phase);
+                Vector3 diskApex = head + upAxis * 0.016f;
+
+                const int petals = 5;
+                for (int p = 0; p < petals; p++)
+                {
+                    float a0 = (Mathf.PI * 2.0f * p) / petals;
+                    float a1 = (Mathf.PI * 2.0f * (p + 1)) / petals;
+                    float aMid = (a0 + a1) * 0.5f;
+
+                    Vector3 r0 = head + tiltQ * new Vector3(Mathf.Cos(a0) * innerRadius, 0.004f, Mathf.Sin(a0) * innerRadius);
+                    Vector3 r1 = head + tiltQ * new Vector3(Mathf.Cos(a1) * innerRadius, 0.004f, Mathf.Sin(a1) * innerRadius);
+
+                    // Raised golden stamen center button
+                    b.AddShadedTri(diskApex, r0, r1, stamenCol, stamenCol, stamenCol, uvCenter, uvCenter, uvCenter, upAxis);
+
+                    // Diamond-rounded cupped corolla petal
+                    float shoulderA0 = aMid - 0.44f;
+                    float shoulderA1 = aMid + 0.44f;
+                    Vector3 pSh0 = head + tiltQ * new Vector3(Mathf.Cos(shoulderA0) * (petalRadius * 0.72f), 0.014f, Mathf.Sin(shoulderA0) * (petalRadius * 0.72f));
+                    Vector3 pSh1 = head + tiltQ * new Vector3(Mathf.Cos(shoulderA1) * (petalRadius * 0.72f), 0.014f, Mathf.Sin(shoulderA1) * (petalRadius * 0.72f));
+                    Vector3 pTip = head + tiltQ * new Vector3(Mathf.Cos(aMid) * petalRadius, 0.020f, Mathf.Sin(aMid) * petalRadius);
+                    Vector3 baseMid = (r0 + r1) * 0.5f;
+
+                    b.AddRibbonQuad(baseMid, pSh0, pTip, pSh1,
+                        petalWhite, petalWhite, petalWhite, petalWhite,
+                        uvPetal, uvPetal, uvPetal, uvPetal, upAxis);
+                }
+            }
+
+            return b.ToMesh("WildflowerCluster_Mesh");
+        }
+
+        /// <summary>
+        /// Synthesizes a Northern Vietnam Chuối rừng (broad-leaf banana palm) clump:
+        /// paired fleshy pseudostems sunk -0.45m into slopes, hanging crimson banana blossom bud,
+        /// and 9 broad arched V-creased emerald-chartreuse fronds!
+        /// </summary>
+        public static Mesh BuildBananaPalmClusterMesh()
+        {
+            GhibliMeshBuilder b = new GhibliMeshBuilder();
+            Color32 stemBase = GhibliMeshBuilder.Hex("#4d7536");
+            Color32 stemTop  = GhibliMeshBuilder.Hex("#73a646");
+            Color32 budCol   = GhibliMeshBuilder.Hex("#8e2f4d");
+            Color32 frondMid = GhibliMeshBuilder.Hex("#3d9642");
+            Color32 frondTip = GhibliMeshBuilder.Hex("#97db4e");
+
+            Vector2[] mainStemProfile =
+            {
+                new Vector2(0.19f, -0.45f),
+                new Vector2(0.16f,  0.25f),
+                new Vector2(0.13f,  1.25f),
+                new Vector2(0.10f,  2.22f),
+                new Vector2(0.02f,  2.30f)
+            };
+            b.AddLatheY(Vector3.zero, mainStemProfile, 7, stemBase, stemTop, null, new Vector2(0.04f, 0.1f));
+
+            Vector3 suckerOrigin = new Vector3(0.54f, 0f, 0.36f);
+            Vector2[] suckerProfile =
+            {
+                new Vector2(0.13f, -0.40f),
+                new Vector2(0.11f,  0.20f),
+                new Vector2(0.085f, 1.32f),
+                new Vector2(0.015f, 1.38f)
+            };
+            b.AddLatheY(suckerOrigin, suckerProfile, 6, stemBase, stemTop, Quaternion.Euler(4f, 0f, -6f), new Vector2(0.05f, 0.4f));
+
+            // Authentic hanging burgundy bắp chuối (wild banana flower heart)
+            Vector2[] budProfile =
+            {
+                new Vector2(0.005f, -0.24f),
+                new Vector2(0.065f, -0.10f),
+                new Vector2(0.055f,  0.02f),
+                new Vector2(0.018f,  0.10f)
+            };
+            b.AddLatheY(new Vector3(0.24f, 1.88f, -0.16f), budProfile, 6, budCol, stemTop, Quaternion.Euler(16f, 25f, 12f), new Vector2(0.22f, 0.3f));
+
+            void AppendBananaFrond(Vector3 crownOrigin, float azimuthRad, float lenM, float widthM, float archLiftM, float droopM, float phase)
+            {
+                const int segs = 5;
+                Vector3 dir = new Vector3(Mathf.Cos(azimuthRad), 0f, Mathf.Sin(azimuthRad));
+                Vector3 perp = new Vector3(-dir.z, 0f, dir.x);
+
+                for (int j = 0; j < segs; j++)
+                {
+                    float u0 = j / (float)segs;
+                    float u1 = (j + 1) / (float)segs;
+
+                    float y0 = crownOrigin.y + Mathf.Sin(u0 * Mathf.PI * 0.68f) * archLiftM - u0 * u0 * droopM;
+                    float y1 = crownOrigin.y + Mathf.Sin(u1 * Mathf.PI * 0.68f) * archLiftM - u1 * u1 * droopM;
+
+                    float notch0 = (j == 3) ? 0.82f : 1.0f;
+                    float notch1 = (j + 1 == 3) ? 0.82f : 1.0f;
+                    float hw0 = Mathf.Max(0.025f, widthM * 0.5f * Mathf.Sin(Mathf.Pow(Mathf.Max(0.02f, u0), 0.70f) * Mathf.PI) * notch0);
+                    float hw1 = Mathf.Max(0.015f, widthM * 0.5f * Mathf.Sin(Mathf.Pow(Mathf.Min(0.98f, u1), 0.70f) * Mathf.PI) * notch1);
+
+                    Vector3 c0 = new Vector3(crownOrigin.x, y0, crownOrigin.z) + dir * (u0 * lenM);
+                    Vector3 c1 = new Vector3(crownOrigin.x, y1, crownOrigin.z) + dir * (u1 * lenM);
+
+                    Vector3 l0 = c0 - perp * hw0 - Vector3.up * (hw0 * 0.24f);
+                    Vector3 l1 = c1 - perp * hw1 - Vector3.up * (hw1 * 0.24f);
+                    Vector3 r0 = c0 + perp * hw0 - Vector3.up * (hw0 * 0.24f);
+                    Vector3 r1 = c1 + perp * hw1 - Vector3.up * (hw1 * 0.24f);
+
+                    Color32 col0 = Color32.Lerp(frondMid, frondTip, u0 * 0.85f);
+                    Color32 col1 = Color32.Lerp(frondMid, frondTip, u1 * 0.92f);
+                    col0.a = (byte)Mathf.RoundToInt(Mathf.Lerp(175f, 255f, u0));
+                    col1.a = (byte)Mathf.RoundToInt(Mathf.Lerp(175f, 255f, u1));
+
+                    Vector2 uv0 = new Vector2(0.18f + u0 * 0.78f, phase);
+                    Vector2 uv1 = new Vector2(0.18f + u1 * 0.78f, phase);
+                    Vector3 outUp = (Vector3.up + dir * 0.30f).normalized;
+
+                    b.AddRibbonQuad(l0, c0, c1, l1, col0, col0, col1, col1, uv0, uv0, uv1, uv1, outUp);
+                    b.AddRibbonQuad(c0, r0, r1, c1, col0, col0, col1, col1, uv0, uv0, uv1, uv1, outUp);
+                }
+            }
+
+            for (int f = 0; f < 6; f++)
+            {
+                float az = (f / 6.0f) * Mathf.PI * 2.0f + (f % 2) * 0.22f;
+                bool upper = (f % 2) == 0;
+                AppendBananaFrond(
+                    new Vector3(0f, 2.16f, 0f),
+                    az,
+                    upper ? 2.18f : 2.48f,
+                    0.68f,
+                    upper ? 1.15f : 0.82f,
+                    upper ? 0.62f : 1.05f,
+                    f * 0.15f);
+            }
+            for (int f = 0; f < 3; f++)
+            {
+                float az = (f / 3.0f) * Mathf.PI * 2.0f + 0.58f;
+                AppendBananaFrond(
+                    suckerOrigin + new Vector3(0f, 1.30f, 0f),
+                    az,
+                    1.58f,
+                    0.50f,
+                    0.78f,
+                    0.48f,
+                    0.62f + f * 0.13f);
+            }
+
+            return b.ToMesh("BananaPalmCluster_Mesh");
+        }
+
+        /// <summary>
+        /// Synthesizes a lush 9-frond arching riverbank &amp; courtyard-edge Dương xỉ fern rosette.
+        /// </summary>
+        public static Mesh BuildRiverbankFernClusterMesh()
+        {
+            GhibliMeshBuilder b = new GhibliMeshBuilder();
+            Color32 fernBase = GhibliMeshBuilder.Hex("#2c7844");
+            Color32 fernTip  = GhibliMeshBuilder.Hex("#a4de50");
+
+            const int frondCount = 9;
+            const int segs = 4;
+            for (int f = 0; f < frondCount; f++)
+            {
+                float az = (f / (float)frondCount) * Mathf.PI * 2.0f + (f % 2) * 0.26f;
+                float lenM = 0.72f + ((f * 19) % 4) * 0.085f;
+                float riseM = 0.48f + (f % 3) * 0.09f;
+                float maxHalfW = 0.165f + (f % 2) * 0.032f;
+                float phase = f * 0.11f;
+
+                Vector3 dir = new Vector3(Mathf.Cos(az), 0f, Mathf.Sin(az));
+                Vector3 perp = new Vector3(-dir.z, 0f, dir.x);
+
+                for (int j = 0; j < segs; j++)
+                {
+                    float u0 = j / (float)segs;
+                    float u1 = (j + 1) / (float)segs;
+
+                    float r0 = 0.05f + u0 * lenM;
+                    float r1 = 0.05f + u1 * lenM;
+                    float y0 = -0.06f + Mathf.Sin(u0 * Mathf.PI * 0.74f) * riseM - u0 * u0 * 0.16f;
+                    float y1 = -0.06f + Mathf.Sin(u1 * Mathf.PI * 0.74f) * riseM - u1 * u1 * 0.16f;
+
+                    float hw0 = Mathf.Max(0.016f, maxHalfW * Mathf.Sin(Mathf.Pow(Mathf.Max(0.03f, u0), 0.66f) * Mathf.PI) * (1.0f - u0 * 0.14f));
+                    float hw1 = Mathf.Max(0.012f, maxHalfW * Mathf.Sin(Mathf.Pow(Mathf.Min(0.97f, u1), 0.66f) * Mathf.PI) * (1.0f - u1 * 0.14f));
+
+                    Vector3 c0 = dir * r0 + new Vector3(0f, y0, 0f);
+                    Vector3 c1 = dir * r1 + new Vector3(0f, y1, 0f);
+                    Vector3 l0 = c0 - perp * hw0 + Vector3.up * (hw0 * 0.14f);
+                    Vector3 l1 = c1 - perp * hw1 + Vector3.up * (hw1 * 0.14f);
+                    Vector3 rgt0 = c0 + perp * hw0 + Vector3.up * (hw0 * 0.14f);
+                    Vector3 rgt1 = c1 + perp * hw1 + Vector3.up * (hw1 * 0.14f);
+
+                    Color32 col0 = Color32.Lerp(fernBase, fernTip, u0);
+                    Color32 col1 = Color32.Lerp(fernBase, fernTip, u1);
+                    col0.a = (byte)Mathf.RoundToInt(Mathf.Lerp(160f, 255f, u0));
+                    col1.a = (byte)Mathf.RoundToInt(Mathf.Lerp(160f, 255f, u1));
+
+                    Vector2 uv0 = new Vector2(0.16f + u0 * 0.78f, phase);
+                    Vector2 uv1 = new Vector2(0.16f + u1 * 0.78f, phase);
+                    Vector3 outUp = (Vector3.up + dir * 0.34f).normalized;
+
+                    b.AddRibbonQuad(l0, c0, c1, l1, col0, col0, col1, col1, uv0, uv0, uv1, uv1, outUp);
+                    b.AddRibbonQuad(c0, rgt0, rgt1, c1, col0, col0, col1, col1, uv0, uv0, uv1, uv1, outUp);
+                }
+            }
+
+            return b.ToMesh("RiverbankFernCluster_Mesh");
+        }
+
+        /// <summary>
+        /// Synthesizes an 11-blade, 3-segment curved feathery tapered Studio Ghibli grass cluster
+        /// (#529e3f ground-melted root -> #b8dc58 warm sunlit tips, soft cantilever breeze sway).
+        /// </summary>
+        public static Mesh BuildGrassBladeClusterMesh()
+        {
+            List<Vector3> verts = new List<Vector3>(88);
+            List<Vector3> norms = new List<Vector3>(88);
+            List<Vector2> uvs   = new List<Vector2>(88);
+            List<Color32> cols  = new List<Color32>(88);
+            List<int> tris      = new List<int>(198);
+
+            Color32 colRoot = GhibliMeshBuilder.Hex("#529e3f");
+            Color32 colMid1 = GhibliMeshBuilder.Hex("#74ba46");
+            Color32 colMid2 = GhibliMeshBuilder.Hex("#99cf50");
+            Color32 colTip  = GhibliMeshBuilder.Hex("#b8dc58");
+
+            colRoot.a = 172;
+            colMid1.a = 208;
+            colMid2.a = 238;
+            colTip.a  = 255;
+
+            const int bladeCount = 11;
+            for (int bIdx = 0; bIdx < bladeCount; bIdx++)
+            {
+                float az = (bIdx / (float)bladeCount) * Mathf.PI * 2.0f + (bIdx % 2) * 0.37f + (bIdx % 3) * 0.14f;
+                float baseR = (bIdx == 0) ? 0.02f : (0.075f + (bIdx % 4) * 0.048f);
+                float bladeH = 0.34f + ((bIdx * 37) % 5) * 0.052f;
+                float baseHalfW = 0.019f + (bIdx % 3) * 0.0045f; // slender 3.8cm - 5.6cm base width!
+                float droop = 0.15f + (bIdx % 3) * 0.055f;
+                float phase = (bIdx + 1) * 0.089f;
+
+                Vector3 dir = new Vector3(Mathf.Cos(az), 0f, Mathf.Sin(az));
+                Vector3 perp = new Vector3(-dir.z, 0f, dir.x);
+                Vector3 bladeNorm = new Vector3(dir.x * 0.18f, 0.983f, dir.z * 0.18f).normalized;
+
+                int startV = verts.Count;
+
+                // 3 curved segments (stations j = 0, 1, 2 as pairs + j = 3 tapered feathery tip point = 7 verts, 5 tris)
+                for (int j = 0; j < 3; j++)
+                {
+                    float t = j / 3.0f;
+                    float reach = baseR + t * 0.085f + t * t * droop;
+                    float y = -0.035f + Mathf.Sin(t * Mathf.PI * 0.58f) * bladeH - t * t * 0.045f;
+                    float halfW = baseHalfW * (1.0f - Mathf.Pow(t, 1.28f) * 0.82f);
+
+                    Color32 c = (j == 0) ? colRoot : ((j == 1) ? colMid1 : colMid2);
+                    Vector2 uv = new Vector2(0.05f + t * 0.88f, phase);
+
+                    Vector3 center = dir * reach + new Vector3(0f, y, 0f);
+                    verts.Add(center - perp * halfW);
+                    verts.Add(center + perp * halfW);
+                    norms.Add(bladeNorm);
+                    norms.Add(bladeNorm);
+                    uvs.Add(uv);
+                    uvs.Add(uv);
+                    cols.Add(c);
+                    cols.Add(c);
+                }
+
+                // Station j = 3: feathery #b8dc58 tapered tip apex
+                float tipReach = baseR + 0.085f + droop;
+                float tipY = -0.035f + Mathf.Sin(Mathf.PI * 0.58f) * bladeH - 0.045f;
+                verts.Add(dir * tipReach + new Vector3(0f, tipY, 0f));
+                norms.Add(bladeNorm);
+                uvs.Add(new Vector2(0.96f, phase));
+                cols.Add(colTip);
+
+                // Segment 0 & 1 quads + Segment 2 tip triangle (Cull Off renders both sides cleanly!)
+                for (int s = 0; s < 2; s++)
+                {
+                    int v0 = startV + s * 2;
+                    int v1 = v0 + 1;
+                    int v2 = v0 + 2;
+                    int v3 = v0 + 3;
+                    tris.Add(v0); tris.Add(v2); tris.Add(v1);
+                    tris.Add(v1); tris.Add(v2); tris.Add(v3);
+                }
+                int lastPair = startV + 4;
+                int tipIdx = startV + 6;
+                tris.Add(lastPair);
+                tris.Add(tipIdx);
+                tris.Add(lastPair + 1);
+            }
+
+            Mesh m = new Mesh { name = "FeatheryGhibliGrass_Mesh" };
+            m.SetVertices(verts);
+            m.SetNormals(norms);
+            m.SetUVs(0, uvs);
+            m.SetColors(cols);
+            m.SetTriangles(tris, 0, calculateBounds: true);
+            return m;
+        }
+
+        /// <summary>
+        /// Minimal 4-vertex billboard quad expanded into a camera-facing radial spirit-mote glow
+        /// in GhibliFoliageInstanced.shader (_IsFirefly = 1.0).
+        /// </summary>
+        public static Mesh BuildSpiritFireflyClusterMesh()
+        {
+            Mesh m = new Mesh { name = "SpiritFireflyMote_Mesh" };
+            m.SetVertices(new[]
+            {
+                Vector3.zero,
+                Vector3.zero,
+                Vector3.zero,
+                Vector3.zero
+            });
+            m.SetNormals(new[]
+            {
+                Vector3.up,
+                Vector3.up,
+                Vector3.up,
+                Vector3.up
+            });
+            m.SetUVs(0, new[]
+            {
+                new Vector2(-1f, -1f),
+                new Vector2(-1f,  1f),
+                new Vector2( 1f,  1f),
+                new Vector2( 1f, -1f)
+            });
+            m.SetColors(new[]
+            {
+                new Color32(255, 255, 255, 255),
+                new Color32(255, 255, 255, 255),
+                new Color32(255, 255, 255, 255),
+                new Color32(255, 255, 255, 255)
+            });
+            m.SetTriangles(new[] { 0, 1, 2, 0, 2, 3 }, 0, calculateBounds: false);
+            m.bounds = new Bounds(Vector3.zero, new Vector3(4.5f, 4.5f, 4.5f));
+            return m;
+        }
+
+        /// <summary>
+        /// Synthesizes a 3-plane crossed tapered Komorebi canopy sunbeam cluster (30 vertices, 24 triangles).
+        /// Origin (0, 0, 0) sits inside the foliage crown; y = -1.0 reaches the forest floor.
+        /// GhibliKomorebiShaft.shader slants vertices dynamically along -normalize(_FreeGuySunDir.xyz).
+        /// </summary>
+        public static Mesh BuildKomorebiShaftClusterMesh()
+        {
+            const int planeCount = 3;
+            const int vRings = 5; // 4 vertical segments per ribbon plane
+            int totalVerts = planeCount * vRings * 2;
+            int totalIndices = planeCount * (vRings - 1) * 6;
+
+            Vector3[] verts = new Vector3[totalVerts];
+            Vector3[] norms = new Vector3[totalVerts];
+            Vector2[] uvs = new Vector2[totalVerts];
+            Color32[] cols = new Color32[totalVerts];
+            int[] tris = new int[totalIndices];
+
+            int vCursor = 0;
+            int tCursor = 0;
+            float[] widthScales = { 1.00f, 0.90f, 0.95f };
+            byte[] planePhaseBytes = { 0, 85, 170 };
+
+            for (int p = 0; p < planeCount; p++)
+            {
+                float angleRad = (Mathf.PI * p) / planeCount + (p == 1 ? 0.08f : -0.04f);
+                float cosA = Mathf.Cos(angleRad);
+                float sinA = Mathf.Sin(angleRad);
+                Vector3 tangentOS = new Vector3(cosA, 0f, sinA);
+                Vector3 normalOS = new Vector3(-sinA, 0f, cosA);
+
+                // Slight organic offset per ribbon so the 3 crossed planes read as a soft natural ray bundle
+                float offAng = angleRad + 1.15f;
+                Vector3 centerOffXZ = new Vector3(Mathf.Cos(offAng) * 0.11f, 0f, Mathf.Sin(offAng) * 0.11f);
+                float wScale = widthScales[p];
+                Color32 planeCol = new Color32(planePhaseBytes[p], 255, 255, 255);
+
+                int planeBase = vCursor;
+                for (int r = 0; r < vRings; r++)
+                {
+                    float fracDown = r / (float)(vRings - 1); // 0 at crown entry -> 1 at ground
+                    float vCoord = 1.0f - fracDown;           // uv.y = 1 at crown, 0 at ground
+                    float yOS = Mathf.Lerp(0.06f, -1.00f, fracDown);
+                    float halfWidth = Mathf.Lerp(0.54f, 0.98f, fracDown) * wScale;
+
+                    Vector3 ringCenter = centerOffXZ + new Vector3(0f, yOS, 0f);
+                    verts[vCursor] = ringCenter - tangentOS * halfWidth;
+                    norms[vCursor] = normalOS;
+                    uvs[vCursor] = new Vector2(0.0f, vCoord);
+                    cols[vCursor] = planeCol;
+                    vCursor++;
+
+                    verts[vCursor] = ringCenter + tangentOS * halfWidth;
+                    norms[vCursor] = normalOS;
+                    uvs[vCursor] = new Vector2(1.0f, vCoord);
+                    cols[vCursor] = planeCol;
+                    vCursor++;
+                }
+
+                for (int r = 0; r < vRings - 1; r++)
+                {
+                    int i0 = planeBase + r * 2;
+                    int i1 = i0 + 1;
+                    int i2 = i0 + 2;
+                    int i3 = i0 + 3;
+
+                    tris[tCursor++] = i0;
+                    tris[tCursor++] = i2;
+                    tris[tCursor++] = i1;
+
+                    tris[tCursor++] = i1;
+                    tris[tCursor++] = i2;
+                    tris[tCursor++] = i3;
+                }
+            }
+
+            Mesh m = new Mesh { name = "KomorebiShaftCluster_Mesh" };
+            m.SetVertices(verts);
+            m.SetNormals(norms);
+            m.SetUVs(0, uvs);
+            m.SetColors(cols);
+            m.SetTriangles(tris, 0, calculateBounds: false);
+            // Generous local bounds so low-angle dawn / golden_sunset slanted shafts never get frustum-culled
+            m.bounds = new Bounds(new Vector3(0f, -0.5f, 0f), new Vector3(9.5f, 3.6f, 9.5f));
+            return m;
+        }
+
+        /// <summary>
+        /// Minimal 4-vertex billboard quad expanded in GhibliKomorebiShaft.shader (_IsPollenMote = 1.0)
+        /// into lazily drifting sunlit forest pollen &amp; spore motes.
+        /// </summary>
+        public static Mesh BuildSunlitPollenMoteMesh()
+        {
+            Mesh m = new Mesh { name = "SunlitPollenMote_Mesh" };
+            m.SetVertices(new[]
+            {
+                Vector3.zero,
+                Vector3.zero,
+                Vector3.zero,
+                Vector3.zero
+            });
+            m.SetNormals(new[]
+            {
+                Vector3.up,
+                Vector3.up,
+                Vector3.up,
+                Vector3.up
+            });
+            m.SetUVs(0, new[]
+            {
+                new Vector2(-1f, -1f),
+                new Vector2(-1f,  1f),
+                new Vector2( 1f,  1f),
+                new Vector2( 1f, -1f)
+            });
+            m.SetColors(new[]
+            {
+                new Color32(255, 255, 255, 255),
+                new Color32(255, 255, 255, 255),
+                new Color32(255, 255, 255, 255),
+                new Color32(255, 255, 255, 255)
+            });
+            m.SetTriangles(new[] { 0, 1, 2, 0, 2, 3 }, 0, calculateBounds: false);
+            m.bounds = new Bounds(Vector3.zero, new Vector3(9.5f, 5.0f, 9.5f));
+            return m;
+        }
+
+        // =========================================================================
+        // Deterministic Kazuo Oga Color Variation, Clearings & Clearance Helpers
+        // =========================================================================
+
+        private static readonly Vector2[] HeroKomorebiGrovesXZ =
+        {
+            new Vector2(-596.0f, -254.0f), // Tày Foothill Terraces & Dao Sacred Grove
+            new Vector2(-491.6f, -380.4f), // Tày Watermill Gorge
+            new Vector2(-551.6f, -405.3f), // La Cà Quán & Riverside Banyan/Bamboo Grove
+            new Vector2(-615.0f, -486.0f), // Na Hang Camping & Nà Tông Stilt Village Margin
+            new Vector2(-408.0f, -428.0f), // Cây Nêu & Downstream Meadow Margin
+            new Vector2( -95.0f,  -65.0f), // Powerhouse Overlook Grove
+            new Vector2(-210.0f, -148.0f), // Spillway Gorge Overlook Slope
+            new Vector2(  45.5f,  482.4f), // Hào Nam Cove Forest Slope
+            new Vector2( 418.0f, -249.0f)  // SE Dam Viewpoint Slope
+        };
+
+        private static float ComputeKomorebiCrownPriority(
+            float px,
+            float pz,
+            float marginBand,
+            byte kind,
+            float jitter01,
+            Vector2[] heroGroves)
+        {
+            float bestHero = 0.0f;
+            for (int i = 0; i < heroGroves.Length; i++)
+            {
+                float dx = px - heroGroves[i].x;
+                float dz = pz - heroGroves[i].y;
+                float dist = Mathf.Sqrt(dx * dx + dz * dz);
+                if (dist < 155.0f)
+                {
+                    float score = (1.0f - dist / 155.0f) * 2.15f;
+                    if (score > bestHero) bestHero = score;
+                }
+            }
+            float speciesBonus = (kind == 1) ? 0.48f : ((kind == 0) ? 0.28f : 0.20f);
+            return bestHero + marginBand * 1.15f + speciesBonus + jitter01 * 0.35f;
+        }
+
+        private static Vector4 ComputeKomorebiShaftTintLinear(byte kind, float seed)
+        {
+            // Hoa Ban blossom crown: delicate warm blush-ivory sunlight
+            if (kind == 1)
+            {
+                return Vector4.Lerp(
+                    new Vector4(1.04f, 0.95f, 0.94f, 0.96f),
+                    new Vector4(1.06f, 0.98f, 0.90f, 1.02f),
+                    seed);
+            }
+            // Bamboo & Shan Tuyết tea crown: luminous chartreuse-filtered sunlight
+            if (kind == 2)
+            {
+                return Vector4.Lerp(
+                    new Vector4(0.94f, 1.04f, 0.85f, 0.92f),
+                    new Vector4(1.00f, 1.05f, 0.88f, 0.98f),
+                    seed);
+            }
+            // Broadleaf canopy crown: warm Kazuo Oga cream-gold sunlight
+            return Vector4.Lerp(
+                new Vector4(0.98f, 1.00f, 0.88f, 0.94f),
+                new Vector4(1.05f, 1.02f, 0.86f, 1.05f),
+                seed);
+        }
+
+        private static Vector4 ComputeSunlitPollenTintLinear(float h1, float h2)
+        {
+            Color srgb = Color.Lerp(
+                new Color(1.00f, 0.97f, 0.82f, 1f),
+                new Color(0.95f, 1.00f, 0.72f, 1f),
+                Mathf.Clamp01(h1 * 0.6f + h2 * 0.4f));
+            Color lin = srgb.linear;
+            return new Vector4(lin.r, lin.g, lin.b, 0.85f + h2 * 0.25f);
+        }
+
+        private static Vector4 ComputeBroadleafTintLinear(float h1, float h2, float h3, float marginBand, float heightAboveWater)
+        {
+            // Occasional warm golden-amber Northern Vietnam Sau sau (Liquidambar) autumn-gold crown accent
+            if (h3 > 0.92f && (marginBand > 0.16f || heightAboveWater > 18.0f))
+            {
+                return Vector4.Lerp(new Vector4(1.22f, 0.98f, 0.62f, 1f), new Vector4(1.16f, 0.84f, 0.54f, 1f), h2 * 0.55f);
+            }
+            // Sunlit lime-gold Kazuo Oga crown tops
+            if (h1 > 0.70f)
+            {
+                return Vector4.Lerp(new Vector4(1.02f, 1.06f, 0.88f, 1f), new Vector4(1.12f, 1.12f, 0.82f, 1f), h2);
+            }
+            // Lush mid-emerald canopy
+            if (h1 > 0.32f)
+            {
+                return Vector4.Lerp(new Vector4(0.92f, 1.00f, 0.92f, 1f), new Vector4(1.02f, 1.05f, 0.92f, 1f), h2);
+            }
+            // Cool viridian valley depth
+            return Vector4.Lerp(new Vector4(0.82f, 0.94f, 0.95f, 1f), new Vector4(0.90f, 0.98f, 0.92f, 1f), h2);
+        }
+
+        private static Vector4 ComputeHoaBanTintLinear(float h1, float h3)
+        {
+            return Vector4.Lerp(new Vector4(0.96f, 0.90f, 0.95f, 1f), new Vector4(1.08f, 1.02f, 1.05f, 1f), Mathf.Clamp01(h1 * 0.6f + h3 * 0.4f));
+        }
+
+        private static Vector4 ComputeBambooTintLinear(float h1, float h2)
+        {
+            return Vector4.Lerp(new Vector4(0.88f, 0.98f, 0.88f, 1f), new Vector4(1.08f, 1.10f, 0.84f, 1f), Mathf.Clamp01(h1 * 0.5f + h2 * 0.5f));
+        }
+
+        private static Vector4 ComputeMeadowGrassTintLinear(float px, float pz, float r1, float r2)
+        {
+            float macro = SampleCpuFbm(px * 0.022f - 4.1f, pz * 0.022f + 5.7f);
+            Vector4 coolSage = new Vector4(0.86f, 0.95f, 0.86f, 1f);
+            Vector4 warmMeadow = new Vector4(1.06f, 1.08f, 0.84f, 1f);
+            return Vector4.Lerp(coolSage, warmMeadow, Mathf.Clamp01(macro * 0.65f + r1 * 0.20f + r2 * 0.15f));
+        }
+
+        private static Vector4 ComputeWildflowerPetalTintLinear(float px, float pz, float r2, float r3)
+        {
+            float speciesDrift = SampleCpuFbm(px * 0.055f + 7.2f, pz * 0.055f - 3.6f);
+            float selector = Mathf.Clamp01(speciesDrift * 0.58f + r2 * 0.42f);
+
+            // 1. Warm-ivory daisies (#fffbe6 -> Linear)
+            if (selector < 0.44f)
+            {
+                Color c = Color.Lerp(new Color(1.00f, 0.985f, 0.90f, 1f), new Color(1.00f, 0.96f, 0.84f, 1f), r3).linear;
+                return new Vector4(c.r, c.g, c.b, 1f);
+            }
+            // 2. Golden buttercups (#ffdf3d -> Linear)
+            if (selector < 0.78f)
+            {
+                Color c = Color.Lerp(new Color(1.00f, 0.88f, 0.25f, 1f), new Color(1.00f, 0.79f, 0.18f, 1f), r3).linear;
+                return new Vector4(c.r, c.g, c.b, 1f);
+            }
+            // 3. Soft lavender & highland lilac blossoms (#dfc0ff -> Linear)
+            Color lav = Color.Lerp(new Color(0.87f, 0.75f, 1.00f, 1f), new Color(0.94f, 0.78f, 0.98f, 1f), r3).linear;
+            return new Vector4(lav.r, lav.g, lav.b, 1f);
+        }
+
+        private static Vector4 ComputeBananaFernTintLinear(float h1, float h2)
+        {
+            return Vector4.Lerp(new Vector4(0.90f, 1.00f, 0.86f, 1f), new Vector4(1.08f, 1.08f, 0.84f, 1f), Mathf.Clamp01(h1 * 0.55f + h2 * 0.45f));
+        }
+
+        private static Vector4 ComputeFireflyTintLinear(float h1, float h2)
+        {
+            // Warm chartreuse-gold (#c6ff42) to honey-gold (#ffd84d) spirit glow
+            Color srgb = Color.Lerp(new Color(0.76f, 1.00f, 0.28f, 1f), new Color(1.00f, 0.86f, 0.30f, 1f), Mathf.Clamp01(h1 * 0.65f + h2 * 0.35f));
+            Color lin = srgb.linear;
+            return new Vector4(lin.r, lin.g, lin.b, 1f);
+        }
+
+        private static TropicalFrameAnchor[] BuildTropicalFramingAnchors(WorldVectorsManifest manifest)
+        {
+            List<TropicalFrameAnchor> list = new List<TropicalFrameAnchor>(24)
+            {
+                // Tày Watermill Sawmill & Flume riverbank framing (outside 22m sawmill exclusion!)
+                new TropicalFrameAnchor { CenterXZ = new Vector2(-491.6f, -380.4f), InnerRadiusM = 22.5f, OuterRadiusM = 36.0f, PreferFerns = false },
+                new TropicalFrameAnchor { CenterXZ = new Vector2(-491.6f, -380.4f), InnerRadiusM = 12.8f, OuterRadiusM = 23.0f, PreferFerns = true },
+
+                // La Cà Quán Café & Na Hang Camping riverbank margins
+                new TropicalFrameAnchor { CenterXZ = new Vector2(-551.6f, -405.3f), InnerRadiusM = 19.5f, OuterRadiusM = 35.0f, PreferFerns = true },
+                new TropicalFrameAnchor { CenterXZ = new Vector2(-617.2f, -487.1f), InnerRadiusM = 23.5f, OuterRadiusM = 38.0f, PreferFerns = false },
+
+                // 3 Cọn Nước Bamboo Waterwheel riverbank margins (synced to GetSongGamWaterwheelPlacements)
+                new TropicalFrameAnchor { CenterXZ = new Vector2(-575.5f, -412.5f), InnerRadiusM = 8.0f, OuterRadiusM = 19.5f, PreferFerns = true },
+                new TropicalFrameAnchor { CenterXZ = new Vector2(-596.0f, -421.0f), InnerRadiusM = 8.0f, OuterRadiusM = 19.5f, PreferFerns = true },
+                new TropicalFrameAnchor { CenterXZ = new Vector2(-460.0f, -358.5f), InnerRadiusM = 8.0f, OuterRadiusM = 19.5f, PreferFerns = true },
+
+                // Tày Foothill Craft Courtyard outer grove border (respecting 42m lawn & camera sightlines)
+                new TropicalFrameAnchor { CenterXZ = new Vector2(-596.0f, -254.0f), InnerRadiusM = 42.5f, OuterRadiusM = 56.0f, PreferFerns = false },
+                new TropicalFrameAnchor { CenterXZ = new Vector2(-596.0f, -254.0f), InnerRadiusM = 26.0f, OuterRadiusM = 40.0f, PreferFerns = true }
+            };
+
+            if (manifest != null && manifest.landmarks != null)
+            {
+                for (int i = 0; i < manifest.landmarks.Length; i++)
+                {
+                    LandmarkAnchorManifest lm = manifest.landmarks[i];
+                    if (lm == null || lm.id == null) continue;
+                    if (lm.category == "vernacular_homestead" || lm.id.StartsWith("tay_homestead"))
+                    {
+                        list.Add(new TropicalFrameAnchor
+                        {
+                            CenterXZ = new Vector2(lm.x, lm.z),
+                            InnerRadiusM = 16.5f,
+                            OuterRadiusM = 31.0f,
+                            PreferFerns = false
+                        });
+                    }
+                }
+            }
+
+            return list.ToArray();
+        }
+
+        private static MeadowClearingZone[] BuildFocalMeadowClearings(
+            float worldW,
+            float worldD,
+            WorldVectorsManifest manifest = null)
+        {
+            float refW = (manifest != null && manifest.breeze_and_komorebi != null && manifest.breeze_and_komorebi.referenceWorldWidthM > 1.0f)
+                ? manifest.breeze_and_komorebi.referenceWorldWidthM
+                : 1440.0f;
+            float refD = (manifest != null && manifest.breeze_and_komorebi != null && manifest.breeze_and_komorebi.referenceWorldDepthM > 1.0f)
+                ? manifest.breeze_and_komorebi.referenceWorldDepthM
+                : 1120.0f;
+            float sx = worldW / refW;
+            float sz = worldD / refD;
+            float sr = 0.5f * (sx + sz);
+
+            if (manifest != null &&
+                manifest.breeze_and_komorebi != null &&
+                manifest.breeze_and_komorebi.meadowScatter != null &&
+                manifest.breeze_and_komorebi.meadowScatter.meadowClearings != null &&
+                manifest.breeze_and_komorebi.meadowScatter.meadowClearings.Length > 0)
+            {
+                SharedMeadowClearingZone[] sharedZones = manifest.breeze_and_komorebi.meadowScatter.meadowClearings;
+                MeadowClearingZone[] mapped = new MeadowClearingZone[sharedZones.Length];
+                for (int i = 0; i < sharedZones.Length; i++)
+                {
+                    SharedMeadowClearingZone szone = sharedZones[i];
+                    Vector2 c = szone.CenterXZ;
+                    mapped[i] = new MeadowClearingZone
+                    {
+                        CenterXZ = new Vector2(c.x * sx, c.y * sz),
+                        InnerRadiusM = szone.innerRadiusM * sr,
+                        OuterRadiusM = szone.outerRadiusM * sr,
+                        GrassBoost = szone.grassDensity > 0.1f ? szone.grassDensity : 1.25f
+                    };
+                }
+                return mapped;
+            }
+
+            return new[]
+            {
+                new MeadowClearingZone { CenterXZ = new Vector2(-546f * sx, -398f * sz), InnerRadiusM = 34f * sr, OuterRadiusM = 70f * sr, GrassBoost = 1.35f },
+                new MeadowClearingZone { CenterXZ = new Vector2(-615f * sx, -486f * sz), InnerRadiusM = 38f * sr, OuterRadiusM = 76f * sr, GrassBoost = 1.35f },
+                new MeadowClearingZone { CenterXZ = new Vector2(-596f * sx, -256f * sz), InnerRadiusM = 42f * sr, OuterRadiusM = 80f * sr, GrassBoost = 1.45f },
+                new MeadowClearingZone { CenterXZ = new Vector2(-408f * sx, -428f * sz), InnerRadiusM = 28f * sr, OuterRadiusM = 60f * sr, GrassBoost = 1.25f },
+                new MeadowClearingZone { CenterXZ = new Vector2( -95f * sx,  -65f * sz), InnerRadiusM = 32f * sr, OuterRadiusM = 68f * sr, GrassBoost = 1.25f },
+                new MeadowClearingZone { CenterXZ = new Vector2( 418f * sx, -249f * sz), InnerRadiusM = 28f * sr, OuterRadiusM = 62f * sr, GrassBoost = 1.20f }
+            };
+        }
+
+        private static void EvaluateClearingFactor(
+            float x,
+            float z,
+            MeadowClearingZone[] clearings,
+            out float clearingOpenness,
+            out float marginBand,
+            out float grassBoost)
+        {
+            clearingOpenness = 0f;
+            marginBand = 0f;
+            grassBoost = 0f;
+
+            for (int i = 0; i < clearings.Length; i++)
+            {
+                MeadowClearingZone c = clearings[i];
+                float dx = x - c.CenterXZ.x;
+                float dz = z - c.CenterXZ.y;
+                float dist = Mathf.Sqrt(dx * dx + dz * dz);
+                if (dist >= c.OuterRadiusM) continue;
+
+                float t = Mathf.Clamp01((dist - c.InnerRadiusM) / Mathf.Max(1.0f, c.OuterRadiusM - c.InnerRadiusM));
+                float smoothOpen = 1.0f - t * t * (3.0f - 2.0f * t);
+                if (smoothOpen > clearingOpenness) clearingOpenness = smoothOpen;
+
+                float margin = Mathf.Sin(t * Mathf.PI);
+                if (margin > marginBand) marginBand = margin;
+
+                float g = c.GrassBoost * (0.35f + 0.65f * smoothOpen);
+                if (g > grassBoost) grassBoost = g;
+            }
+        }
+
+        private static bool IsDryAround(WorldHeightSampler sampler, float px, float pz, float padM, float minClearanceM)
+        {
+            float d = padM * DiagInvSqrt2;
+            if (sampler.SampleTerrainHeight(px + padM, pz) < sampler.SampleWaterSurfaceY(px + padM, pz) + minClearanceM) return false;
+            if (sampler.SampleTerrainHeight(px - padM, pz) < sampler.SampleWaterSurfaceY(px - padM, pz) + minClearanceM) return false;
+            if (sampler.SampleTerrainHeight(px, pz + padM) < sampler.SampleWaterSurfaceY(px, pz + padM) + minClearanceM) return false;
+            if (sampler.SampleTerrainHeight(px, pz - padM) < sampler.SampleWaterSurfaceY(px, pz - padM) + minClearanceM) return false;
+            if (sampler.SampleTerrainHeight(px + d, pz + d) < sampler.SampleWaterSurfaceY(px + d, pz + d) + minClearanceM) return false;
+            if (sampler.SampleTerrainHeight(px - d, pz + d) < sampler.SampleWaterSurfaceY(px - d, pz + d) + minClearanceM) return false;
+            if (sampler.SampleTerrainHeight(px + d, pz - d) < sampler.SampleWaterSurfaceY(px + d, pz - d) + minClearanceM) return false;
+            if (sampler.SampleTerrainHeight(px - d, pz - d) < sampler.SampleWaterSurfaceY(px - d, pz - d) + minClearanceM) return false;
+            return true;
+        }
+
+        private static bool SampleScatterClearance(
+            Texture2D scatterMap,
+            float worldW,
+            float worldD,
+            float halfW,
+            float halfD,
+            float px,
+            float pz,
+            float probeRadiusM,
+            out Color centerDensity)
+        {
+            float u = Mathf.Clamp01((px + halfW) / worldW);
+            float v = Mathf.Clamp01((pz + halfD) / worldD);
+            centerDensity = scatterMap.GetPixelBilinear(u, v);
+            if ((centerDensity.r + centerDensity.g + centerDensity.b + centerDensity.a) < 0.05f)
+            {
+                return false;
+            }
+
+            float du = probeRadiusM / worldW;
+            float dv = probeRadiusM / worldD;
+            float duDiag = du * DiagInvSqrt2;
+            float dvDiag = dv * DiagInvSqrt2;
+
+            if (SumChannels(scatterMap.GetPixelBilinear(Mathf.Clamp01(u + du), v)) < 0.03f) return false;
+            if (SumChannels(scatterMap.GetPixelBilinear(Mathf.Clamp01(u - du), v)) < 0.03f) return false;
+            if (SumChannels(scatterMap.GetPixelBilinear(u, Mathf.Clamp01(v + dv))) < 0.03f) return false;
+            if (SumChannels(scatterMap.GetPixelBilinear(u, Mathf.Clamp01(v - dv))) < 0.03f) return false;
+            if (SumChannels(scatterMap.GetPixelBilinear(Mathf.Clamp01(u + duDiag), Mathf.Clamp01(v + dvDiag))) < 0.03f) return false;
+            if (SumChannels(scatterMap.GetPixelBilinear(Mathf.Clamp01(u - duDiag), Mathf.Clamp01(v + dvDiag))) < 0.03f) return false;
+            if (SumChannels(scatterMap.GetPixelBilinear(Mathf.Clamp01(u + duDiag), Mathf.Clamp01(v - dvDiag))) < 0.03f) return false;
+            if (SumChannels(scatterMap.GetPixelBilinear(Mathf.Clamp01(u - duDiag), Mathf.Clamp01(v - dvDiag))) < 0.03f) return false;
+            return true;
+        }
+
+        private static float SumChannels(Color c) => c.r + c.g + c.b + c.a;
+
+        private static void AppendSegment2D(List<RoadSegment2D> list, Vector2 a, Vector2 b, float clearTree, float clearGrass)
+        {
+            Vector2 ab = b - a;
+            float lenSq = ab.sqrMagnitude;
+            if (lenSq < 0.01f) return;
+            float maxR = Mathf.Max(clearTree, clearGrass);
+            list.Add(new RoadSegment2D
+            {
+                A = a,
+                B = b,
+                AB = ab,
+                LenSq = lenSq,
+                HalfClearTreeM = clearTree,
+                HalfClearGrassM = clearGrass,
+                MinX = Mathf.Min(a.x, b.x) - maxR - 4.5f,
+                MaxX = Mathf.Max(a.x, b.x) + maxR + 4.5f,
+                MinZ = Mathf.Min(a.y, b.y) - maxR - 4.5f,
+                MaxZ = Mathf.Max(a.y, b.y) + maxR + 4.5f
+            });
+        }
+
+        private static RoadSegment2D[] BuildRoadSpillwayAndSightlineSegments(WorldVectorsManifest manifest)
+        {
+            List<RoadSegment2D> list = new List<RoadSegment2D>(560);
+
+            // 1. All 5 road splines (with extra embankment width along CFRD dam_crest_road)
+            if (manifest != null && manifest.roads != null)
+            {
+                for (int r = 0; r < manifest.roads.Length; r++)
+                {
+                    RoadSplineManifest road = manifest.roads[r];
+                    if (road == null || road.knots == null || road.knots.Length < 2) continue;
+
+                    bool isDamCrest = road.id != null && road.id.Contains("dam_crest");
+                    float halfW = Mathf.Max(3.2f, road.width_m * 0.5f);
+                    float clearTree = isDamCrest ? 54.0f : (halfW + 6.4f);
+                    float clearGrass = isDamCrest ? 44.0f : (halfW + 2.2f);
+
+                    for (int i = 0; i < road.knots.Length - 1; i++)
+                    {
+                        Vector2 a = new Vector2(road.knots[i].x, road.knots[i].z);
+                        Vector2 b = new Vector2(road.knots[i + 1].x, road.knots[i + 1].z);
+                        bool onDamSpan = isDamCrest && (a.x > -165f || b.x > -165f);
+                        AppendSegment2D(
+                            list,
+                            a,
+                            b,
+                            onDamSpan ? clearTree : (halfW + 6.4f),
+                            onDamSpan ? clearGrass : (halfW + 2.2f));
+                    }
+                }
+            }
+
+            // 2. NW 4-Bay Spillway Headworks -> Inclined Chute -> Ski-Jump Plunge Pool -> Tailrace Channel
+            Vector2 weirXZ = new Vector2(-103.02f, 154.59f);
+            Vector2 chuteEndXZ = new Vector2(-176.94f, 36.22f);
+            Vector2 plungeXZ = new Vector2(-219.63f, -63.18f);
+            Vector2 mergeXZ = new Vector2(-201.37f, -256.07f);
+            if (manifest != null && manifest.spillway != null)
+            {
+                if (manifest.spillway.weir_center_xz != null && manifest.spillway.weir_center_xz.Length >= 2)
+                    weirXZ = new Vector2(manifest.spillway.weir_center_xz[0], manifest.spillway.weir_center_xz[1]);
+                if (manifest.spillway.chute_end_xz != null && manifest.spillway.chute_end_xz.Length >= 2)
+                    chuteEndXZ = new Vector2(manifest.spillway.chute_end_xz[0], manifest.spillway.chute_end_xz[1]);
+                if (manifest.spillway.plunge_pool_center_xz != null && manifest.spillway.plunge_pool_center_xz.Length >= 2)
+                    plungeXZ = new Vector2(manifest.spillway.plunge_pool_center_xz[0], manifest.spillway.plunge_pool_center_xz[1]);
+                if (manifest.spillway.tailrace_merge_xz != null && manifest.spillway.tailrace_merge_xz.Length >= 2)
+                    mergeXZ = new Vector2(manifest.spillway.tailrace_merge_xz[0], manifest.spillway.tailrace_merge_xz[1]);
+            }
+            AppendSegment2D(list, weirXZ, chuteEndXZ, 56.0f, 56.0f);
+            AppendSegment2D(list, chuteEndXZ, plungeXZ, 56.0f, 56.0f);
+            AppendSegment2D(list, plungeXZ, mergeXZ, 36.0f, 32.0f);
+
+            // 3. Camera Preset Foreground Sightline Corridors (18.5m tree/banana/boulder clearance; keeps meadow grass & wildflowers!)
+            CameraPresetManifest[] presets = (manifest != null && manifest.camera_presets != null && manifest.camera_presets.Length > 0)
+                ? manifest.camera_presets
+                : GetFallbackCameraPresets();
+            for (int i = 0; i < presets.Length; i++)
+            {
+                CameraPresetManifest cp = presets[i];
+                if (cp == null) continue;
+                Vector3 p3 = cp.Position;
+                Vector3 t3 = cp.Target;
+                Vector2 p2 = new Vector2(p3.x, p3.z);
+                Vector2 dir = new Vector2(t3.x - p3.x, t3.z - p3.z);
+                float dist = dir.magnitude;
+                if (dist > 1.0f)
+                {
+                    float sightLen = Mathf.Min(58.0f, dist);
+                    AppendSegment2D(list, p2, p2 + (dir / dist) * sightLen, 18.5f, 0.0f);
+                }
+            }
+
+            // 4. Wave-2 Close-Up Cutaway Sightlines (Watermill Sawmill & EVN Powerhouse Turbine Rotors)
+            AppendSegment2D(list, new Vector2(-494.89f, -373.84f), new Vector2(-491.63f, -380.42f), 16.0f, 6.5f);
+            AppendSegment2D(list, new Vector2(-29.93f, 16.92f), new Vector2(-32.09f, 55.27f), 16.5f, 0.0f);
+
+            return list.ToArray();
+        }
+
+        private static ExclusionCircle2D[] BuildLandmarkAndCameraClearanceCircles(WorldVectorsManifest manifest)
+        {
+            List<ExclusionCircle2D> list = new List<ExclusionCircle2D>(48);
+
+            if (manifest != null && manifest.landmarks != null)
+            {
+                for (int i = 0; i < manifest.landmarks.Length; i++)
+                {
+                    LandmarkAnchorManifest lm = manifest.landmarks[i];
+                    if (lm == null || lm.id == "cfrd_dam" || lm.id == "forested_eastern_island")
+                    {
+                        continue;
+                    }
+
+                    float fpX = (lm.footprint_m != null && lm.footprint_m.Length > 0) ? lm.footprint_m[0] : 16f;
+                    float fpZ = (lm.footprint_m != null && lm.footprint_m.Length > 1) ? lm.footprint_m[1] : 16f;
+                    float rTree = Mathf.Clamp(Mathf.Max(fpX, fpZ) * 0.52f + 4.5f, 12f, 44f);
+                    float rGrass = Mathf.Clamp(Mathf.Min(fpX, fpZ) * 0.46f + 1.5f, 8f, 28f);
+
+                    // Keep grass & wildflowers closer around Tày stilt houses so sunlit meadow lawn reaches up to the stilts
+                    if (lm.id != null && lm.id.StartsWith("tay_homestead"))
+                    {
+                        rGrass = 8.5f;
+                    }
+
+                    list.Add(new ExclusionCircle2D
+                    {
+                        Center = new Vector2(lm.x, lm.z),
+                        RadiusTreeSq = rTree * rTree,
+                        RadiusGrassSq = rGrass * rGrass
+                    });
+                }
+            }
+
+            // Open Sunlit Tày Foothill Craft Courtyard (42m tree/banana-free lawn covering all 5 craft stations!)
+            list.Add(new ExclusionCircle2D
+            {
+                Center = new Vector2(-596.0f, -254.0f),
+                RadiusTreeSq = 42.0f * 42.0f,
+                RadiusGrassSq = 0.0f
+            });
+
+            // 5 Foothill Craft Pavilions (Cây Nêu, Thổ Cẩm Loom, Dao Drum/Bells, Rượu Men Lá Distillery & NEW Shan Tuyết Tea Roaster!)
+            Vector2[] craftPavilions =
+            {
+                new Vector2(-601.5f, -253.5f),
+                new Vector2(-609.0f, -261.5f),
+                new Vector2(-608.5f, -244.0f),
+                new Vector2(-586.5f, -264.5f),
+                new Vector2(-581.0f, -243.5f)
+            };
+            for (int i = 0; i < craftPavilions.Length; i++)
+            {
+                float padGrassR = (i == 4) ? 8.2f : 7.5f; // extra pad clearance for Shan Tuyết log beehives
+                list.Add(new ExclusionCircle2D
+                {
+                    Center = craftPavilions[i],
+                    RadiusTreeSq = 18.0f * 18.0f,
+                    RadiusGrassSq = padGrassR * padGrassR
+                });
+            }
+
+            // Tày Watermill Sawmill & Trip-Hammer Forge compound + cutaway camera clearance
+            list.Add(new ExclusionCircle2D
+            {
+                Center = new Vector2(-491.63f, -380.42f),
+                RadiusTreeSq = 22.0f * 22.0f,
+                RadiusGrassSq = 11.8f * 11.8f
+            });
+            list.Add(new ExclusionCircle2D
+            {
+                Center = new Vector2(-494.89f, -373.84f),
+                RadiusTreeSq = 18.0f * 18.0f,
+                RadiusGrassSq = 0.0f
+            });
+            list.Add(new ExclusionCircle2D
+            {
+                Center = new Vector2(-29.93f, 16.92f),
+                RadiusTreeSq = 20.0f * 20.0f,
+                RadiusGrassSq = 0.0f
+            });
+
+            // 3 Cọn Nước Bamboo Waterwheel stations (synced to GetSongGamWaterwheelPlacements)
+            Vector2[] waterwheelSpots =
+            {
+                new Vector2(-575.5f, -412.5f),
+                new Vector2(-596.0f, -421.0f),
+                new Vector2(-460.0f, -358.5f)
+            };
+            for (int i = 0; i < waterwheelSpots.Length; i++)
+            {
+                list.Add(new ExclusionCircle2D
+                {
+                    Center = waterwheelSpots[i],
+                    RadiusTreeSq = 12.5f * 12.5f,
+                    RadiusGrassSq = 5.5f * 5.5f
+                });
+            }
+
+            // Camera Preset Position 26.5m Tree/Boulder/Banana-Free Bubbles (keeps grass & wildflowers!)
+            CameraPresetManifest[] presets = (manifest != null && manifest.camera_presets != null && manifest.camera_presets.Length > 0)
+                ? manifest.camera_presets
+                : GetFallbackCameraPresets();
+            for (int i = 0; i < presets.Length; i++)
+            {
+                CameraPresetManifest cp = presets[i];
+                if (cp == null) continue;
+                Vector3 p = cp.Position;
+                list.Add(new ExclusionCircle2D
+                {
+                    Center = new Vector2(p.x, p.z),
+                    RadiusTreeSq = 26.5f * 26.5f,
+                    RadiusGrassSq = 0.0f
+                });
+            }
+
+            return list.ToArray();
+        }
+
+        private static ExclusionBox2D[] BuildStructuralExclusionBoxes()
+        {
+            return new[]
+            {
+                // Powerhouse intake monolith & adjacent CFRD dam rockfill face
+                new ExclusionBox2D
+                {
+                    MinX = -95.0f,
+                    MaxX = 45.0f,
+                    MinZ = 20.0f,
+                    MaxZ = 140.0f,
+                    BlockGrass = true
+                }
+            };
+        }
+
+        private static CameraPresetManifest[] GetFallbackCameraPresets()
+        {
+            return new[]
+            {
+                new CameraPresetManifest { id = "overview", pos_xyz = new[] { -295f, 202f, -342f }, target_xyz = new[] { 44f, 68f, 32f } },
+                new CameraPresetManifest { id = "dam_spillway", pos_xyz = new[] { -305.63f, 108f, -155.18f }, target_xyz = new[] { -81.02f, 68f, 118.59f } },
+                new CameraPresetManifest { id = "powerhouse_grid", pos_xyz = new[] { -190.34f, 100f, -120.42f }, target_xyz = new[] { -12.34f, 60f, 9.58f } },
+                new CameraPresetManifest { id = "riverside_bridge_cafe", pos_xyz = new[] { -497.59f, 76f, -339.34f }, target_xyz = new[] { -603.41f, 50f, -417.46f } },
+                new CameraPresetManifest { id = "floating_village_cove", pos_xyz = new[] { 133.77f, 113f, 474.66f }, target_xyz = new[] { 45.53f, 94.5f, 482.42f } },
+                new CameraPresetManifest { id = "tay_foothill_terraces", pos_xyz = new[] { -552f, 88.2f, -304f }, target_xyz = new[] { -598f, 69.7f, -254f } }
+            };
+        }
+
+        private static bool IsBlockedByExclusions(
+            float px,
+            float pz,
+            bool isTree,
+            bool isHighCrestZone,
+            RoadSegment2D[] segments,
+            ExclusionCircle2D[] circles,
+            ExclusionBox2D[] boxes)
+        {
+            for (int i = 0; i < boxes.Length; i++)
+            {
+                ExclusionBox2D box = boxes[i];
+                if (!isTree && !box.BlockGrass) continue;
+                if (px >= box.MinX && px <= box.MaxX && pz >= box.MinZ && pz <= box.MaxZ)
+                {
+                    return true;
+                }
+            }
+
+            for (int i = 0; i < circles.Length; i++)
+            {
+                float radSq = isTree ? circles[i].RadiusTreeSq : circles[i].RadiusGrassSq;
+                if (radSq <= 0.01f) continue;
+                float dx = px - circles[i].Center.x;
+                float dz = pz - circles[i].Center.y;
+                if (dx * dx + dz * dz < radSq)
+                {
+                    return true;
+                }
+            }
+
+            for (int i = 0; i < segments.Length; i++)
+            {
+                RoadSegment2D seg = segments[i];
+                if (px < seg.MinX || px > seg.MaxX || pz < seg.MinZ || pz > seg.MaxZ)
+                {
+                    continue;
+                }
+
+                float clearR = isTree ? seg.HalfClearTreeM : seg.HalfClearGrassM;
+                if (clearR <= 0.01f) continue;
+                if (isTree && isHighCrestZone && seg.HalfClearGrassM > 0.1f)
+                {
+                    clearR = Mathf.Max(clearR, 14.5f);
+                }
+
+                float t = Mathf.Clamp01(((px - seg.A.x) * seg.AB.x + (pz - seg.A.y) * seg.AB.y) / seg.LenSq);
+                float cx = seg.A.x + seg.AB.x * t;
+                float cz = seg.A.y + seg.AB.y * t;
+                float dx = px - cx;
+                float dz = pz - cz;
+                if (dx * dx + dz * dz < clearR * clearR)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        public static float Halton(int index, int radix)
+        {
+            float result = 0f;
+            float f = 1f / radix;
+            int i = index;
+            while (i > 0)
+            {
+                result += f * (i % radix);
+                i /= radix;
+                f /= radix;
+            }
+            return result;
+        }
+
+        private static float Hash11(int n)
+        {
+            uint x = (uint)n;
+            x = ((x >> 16) ^ x) * 0x45d9f3bu;
+            x = ((x >> 16) ^ x) * 0x45d9f3bu;
+            x = (x >> 16) ^ x;
+            return (x & 0x00FFFFFFu) / 16777216.0f;
+        }
+
+        private static float ValueNoise2D(float x, float z)
+        {
+            int ix = Mathf.FloorToInt(x);
+            int iz = Mathf.FloorToInt(z);
+            float fx = x - ix;
+            float fz = z - iz;
+            float u = fx * fx * (3f - 2f * fx);
+            float v = fz * fz * (3f - 2f * fz);
+
+            float a = Hash11(ix * 73856093 ^ iz * 19349663);
+            float b = Hash11((ix + 1) * 73856093 ^ iz * 19349663);
+            float c = Hash11(ix * 73856093 ^ (iz + 1) * 19349663);
+            float d = Hash11((ix + 1) * 73856093 ^ (iz + 1) * 19349663);
+
+            return Mathf.Lerp(Mathf.Lerp(a, b, u), Mathf.Lerp(c, d, u), v);
+        }
+
+        private static float SampleCpuFbm(float x, float z)
+        {
+            float sum = 0f;
+            sum += 0.55f * ValueNoise2D(x, z);
+            sum += 0.30f * ValueNoise2D(x * 2.07f + 13.7f, z * 2.07f - 9.1f);
+            sum += 0.15f * ValueNoise2D(x * 4.19f - 5.3f, z * 4.19f + 17.4f);
+            return sum;
+        }
+    }
+}
