@@ -9,6 +9,7 @@
  *  - Full nocturnal emissive material & warm lantern light registration with `SkyAndLightingSystem`
  */
 import * as THREE from 'three'
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { KAZUO_OGA_PALETTE, type HeroObjectBuildResult } from './contracts'
 import type { LandmarkAnchor, LandmarkId, NaHangWorldModel, Vec2XZ } from './core/worldTypes'
 import {
@@ -113,6 +114,41 @@ export interface PlacedStructureRecord {
   skirtDepthM: number
 }
 
+export type WorldSolidColliderTag =
+  | 'building_wall'
+  | 'railing_parapet'
+  | 'craft_station'
+  | 'infrastructure'
+  | 'boulder'
+  | 'vessel'
+
+export interface WorldSolidColliderSpec {
+  id: string
+  parentStructureId: string
+  kind: 'obb' | 'circle'
+  x: number
+  z: number
+  yawRad: number
+  halfExtentsXZ: readonly [number, number]
+  radiusM: number
+  bottomY: number
+  topY: number
+  tag: WorldSolidColliderTag
+}
+
+export type WalkableDeckKind = 'bridge_arch' | 'flat_plinth' | 'pier_deck' | 'footbridge_arch'
+
+export interface WalkableDeckSurfaceSpec {
+  id: string
+  kind: WalkableDeckKind
+  x: number
+  z: number
+  yawRad: number
+  halfWidthX: number
+  halfDepthZ: number
+  sampleSurfaceY(worldX: number, worldZ: number): number | null
+}
+
 export interface WorldAssemblyOptions {
   world: NaHangWorldModel
   sharedUniforms?: GhibliShaderUniforms
@@ -123,6 +159,8 @@ export interface WorldAssemblyOptions {
 export interface WorldAssemblySystem {
   readonly group: THREE.Group
   readonly placedStructures: ReadonlyArray<PlacedStructureRecord>
+  readonly placedColliders: ReadonlyArray<WorldSolidColliderSpec>
+  readonly walkableDecks: ReadonlyArray<WalkableDeckSurfaceSpec>
   readonly craftArtisans: CraftArtisanInstance[]
   readonly mechanics: NaHangCoupledMechanicsController
   readonly watermillForgeBuild: TayWatermillForgeBuildResult
@@ -136,7 +174,7 @@ export interface WorldAssemblySystem {
   readonly meadowClearings: ReadonlyArray<MeadowClearingZone>
   readonly nocturnalMaterials: ReadonlyArray<THREE.MeshStandardMaterial>
   readonly nocturnalPointLights: ReadonlyArray<{ light: THREE.PointLight; maxIntensity: number }>
-  update(dt: number, elapsed: number): void
+  update(dt: number, elapsed: number, cameraPos?: THREE.Vector3): void
   isStructureFootprint(x: number, z: number): boolean
   getCraftArtisanById(id: string): CraftArtisanInstance | undefined
   pickCraftArtisanAtNDC(
@@ -158,6 +196,446 @@ const _pickProj = new THREE.Vector3()
 const _artisanWorldQuat = new THREE.Quaternion()
 const _artisanFwdProbe = new THREE.Vector3()
 const _artisanPickWorldPos = new THREE.Vector3()
+const _optWorldScale = new THREE.Vector3()
+const _optInvGroupMat = new THREE.Matrix4()
+
+interface StaticMergeCandidate {
+  mesh: THREE.Mesh
+  material: THREE.Material
+  relMatrix: THREE.Matrix4
+  castShadow: boolean
+  receiveShadow: boolean
+}
+
+function isBranchVisibleToAncestor(obj: THREE.Object3D, stopAt: THREE.Object3D): boolean {
+  let cur: THREE.Object3D | null = obj
+  while (cur) {
+    if (!cur.visible) return false
+    if (cur === stopAt) break
+    cur = cur.parent
+  }
+  return true
+}
+
+/**
+ * Collapses purely static, opaque, single-material descendant meshes inside `group`
+ * into merged static draw calls, preserving any `InstancedMesh` or named `Group` sockets.
+ * Also disables `castShadow` on tiny decorative child meshes (`worldRadius < 0.42m`).
+ */
+/**
+ * Merges static single-material opaque mesh descendants inside a compound group while
+ * keeping dynamic animated subtrees (and any nocturnal/protected materials + small lantern
+ * pivot groups) intact, and strips shadows from tiny decorative parts (`< 0.42m`).
+ */
+function optimizePartiallyAnimatedGroup(
+  group: THREE.Object3D,
+  dynamicSubtrees: ReadonlyArray<THREE.Object3D | null | undefined>,
+  protectedMaterials?: ReadonlySet<THREE.Material>
+): void {
+  group.updateMatrixWorld(true)
+  if (_optInvGroupMat.copy(group.matrixWorld).determinant() === 0) return
+  _optInvGroupMat.invert()
+
+  const excludedNodes = new Set<THREE.Object3D>()
+  const markExcludedSubtree = (node: THREE.Object3D): void => {
+    node.traverse((child) => {
+      excludedNodes.add(child)
+    })
+  }
+  for (let i = 0; i < dynamicSubtrees.length; i++) {
+    const subtree = dynamicSubtrees[i]
+    if (subtree) {
+      markExcludedSubtree(subtree)
+    }
+  }
+  if (protectedMaterials && protectedMaterials.size > 0) {
+    // Also preserve unnamed small swaying lantern pivot Groups (<= 5 direct children containing a protected bulb mesh)
+    group.traverse((obj) => {
+      if (obj === group || !(obj instanceof THREE.Group) || obj.children.length > 5) return
+      for (let i = 0; i < obj.children.length; i++) {
+        const c = obj.children[i]
+        if (
+          c instanceof THREE.Mesh &&
+          !Array.isArray(c.material) &&
+          protectedMaterials.has(c.material)
+        ) {
+          markExcludedSubtree(obj)
+          break
+        }
+      }
+    })
+  }
+
+  const buckets = new Map<string, StaticMergeCandidate[]>()
+  const descendants: THREE.Object3D[] = []
+  group.traverse((obj) => {
+    if (obj !== group) descendants.push(obj)
+  })
+
+  for (let i = 0; i < descendants.length; i++) {
+    const obj = descendants[i]
+    if (excludedNodes.has(obj)) continue
+    if (!(obj instanceof THREE.Mesh)) continue
+    if (obj instanceof THREE.InstancedMesh || obj instanceof THREE.SkinnedMesh) continue
+    if (!isBranchVisibleToAncestor(obj, group)) continue
+
+    const geom = obj.geometry
+    if (!geom || !geom.attributes.position) continue
+
+    if (!geom.boundingSphere) {
+      geom.computeBoundingSphere()
+    }
+    const baseRadius = geom.boundingSphere ? geom.boundingSphere.radius : 1.0
+    obj.getWorldScale(_optWorldScale)
+    const maxScale = Math.max(
+      Math.abs(_optWorldScale.x),
+      Math.abs(_optWorldScale.y),
+      Math.abs(_optWorldScale.z),
+    )
+    if (baseRadius * maxScale < 0.42) {
+      obj.castShadow = false
+    }
+
+    if (Array.isArray(obj.material) || !obj.material) continue
+    if (protectedMaterials?.has(obj.material)) continue
+    const mat = obj.material as THREE.Material & { transparent?: boolean; opacity?: number }
+    if (mat.transparent || (typeof mat.opacity === 'number' && mat.opacity < 0.999)) {
+      continue
+    }
+
+    const relMatrix = new THREE.Matrix4().multiplyMatrices(_optInvGroupMat, obj.matrixWorld)
+    if (relMatrix.determinant() <= 0) continue
+
+    const hasUv = Boolean(geom.attributes.uv)
+    const hasColor = Boolean(geom.attributes.color)
+    const key = `${mat.uuid}|uv:${hasUv ? 1 : 0}|col:${hasColor ? 1 : 0}|cs:${obj.castShadow ? 1 : 0}|rs:${obj.receiveShadow ? 1 : 0}`
+    let list = buckets.get(key)
+    if (!list) {
+      list = []
+      buckets.set(key, list)
+    }
+    list.push({
+      mesh: obj,
+      material: obj.material,
+      relMatrix,
+      castShadow: obj.castShadow,
+      receiveShadow: obj.receiveShadow,
+    })
+  }
+
+  let mergedIdx = 0
+  buckets.forEach((entries) => {
+    if (entries.length < 2) return
+
+    const prepared: THREE.BufferGeometry[] = []
+    for (let i = 0; i < entries.length; i++) {
+      const entry = entries[i]
+      const g = entry.mesh.geometry.index
+        ? entry.mesh.geometry.toNonIndexed()
+        : entry.mesh.geometry.clone()
+      g.applyMatrix4(entry.relMatrix)
+      if (!g.attributes.normal) {
+        g.computeVertexNormals()
+      }
+      prepared.push(g)
+    }
+
+    // Intersect attribute names with identical itemSize/normalized across the bucket
+    const baseAttrNames = Object.keys(prepared[0].attributes)
+    const sharedAttrs = baseAttrNames.filter((attrName) => {
+      const refAttr = prepared[0].attributes[attrName]
+      for (let j = 1; j < prepared.length; j++) {
+        const other = prepared[j].attributes[attrName]
+        if (!other || other.itemSize !== refAttr.itemSize || other.normalized !== refAttr.normalized) {
+          return false
+        }
+      }
+      return true
+    })
+
+    if (sharedAttrs.includes('position')) {
+      for (let i = 0; i < prepared.length; i++) {
+        const g = prepared[i]
+        for (const attrName of Object.keys(g.attributes)) {
+          if (!sharedAttrs.includes(attrName)) {
+            g.deleteAttribute(attrName)
+          }
+        }
+      }
+
+      const merged = mergeGeometries(prepared, false)
+      if (merged) {
+        merged.computeBoundingBox()
+        merged.computeBoundingSphere()
+        const sample = entries[0]
+        const mergedMesh = new THREE.Mesh(merged, sample.material)
+        mergedMesh.name = `${group.name || 'static'}_merged_${mergedIdx++}`
+        mergedMesh.castShadow = sample.castShadow
+        mergedMesh.receiveShadow = sample.receiveShadow
+        group.add(mergedMesh)
+
+        for (let i = 0; i < entries.length; i++) {
+          entries[i].mesh.removeFromParent()
+        }
+      }
+    }
+
+    for (let i = 0; i < prepared.length; i++) {
+      prepared[i].dispose()
+    }
+  })
+}
+
+function optimizeStaticStructureGroup(group: THREE.Group): void {
+  optimizePartiallyAnimatedGroup(group, [])
+}
+
+/**
+ * Appends a local-space OBB solid sub-collider transformed cleanly into world coordinates.
+ */
+function pushLocalObbCollider(
+  out: WorldSolidColliderSpec[],
+  parentStructureId: string,
+  idSuffix: string,
+  originX: number,
+  originY: number,
+  originZ: number,
+  originYaw: number,
+  lx: number,
+  lz: number,
+  localYaw: number,
+  hx: number,
+  hz: number,
+  localBottomY: number,
+  localTopY: number,
+  tag: WorldSolidColliderTag,
+): void {
+  const cosP = Math.cos(originYaw)
+  const sinP = Math.sin(originYaw)
+  const wx = originX + lx * cosP + lz * sinP
+  const wz = originZ - lx * sinP + lz * cosP
+  out.push({
+    id: `${parentStructureId}__${idSuffix}`,
+    parentStructureId,
+    kind: 'obb',
+    x: wx,
+    z: wz,
+    yawRad: originYaw + localYaw,
+    halfExtentsXZ: [hx, hz],
+    radiusM: Math.hypot(hx, hz),
+    bottomY: originY + localBottomY,
+    topY: originY + localTopY,
+    tag,
+  })
+}
+
+/**
+ * Appends a local-space circular solid sub-collider transformed cleanly into world coordinates.
+ */
+function pushLocalCircleCollider(
+  out: WorldSolidColliderSpec[],
+  parentStructureId: string,
+  idSuffix: string,
+  originX: number,
+  originY: number,
+  originZ: number,
+  originYaw: number,
+  lx: number,
+  lz: number,
+  radiusM: number,
+  localBottomY: number,
+  localTopY: number,
+  tag: WorldSolidColliderTag,
+): void {
+  const cosP = Math.cos(originYaw)
+  const sinP = Math.sin(originYaw)
+  const wx = originX + lx * cosP + lz * sinP
+  const wz = originZ - lx * sinP + lz * cosP
+  out.push({
+    id: `${parentStructureId}__${idSuffix}`,
+    parentStructureId,
+    kind: 'circle',
+    x: wx,
+    z: wz,
+    yawRad: originYaw,
+    halfExtentsXZ: [radiusM, radiusM],
+    radiusM,
+    bottomY: originY + localBottomY,
+    topY: originY + localTopY,
+    tag,
+  })
+}
+
+/**
+ * Builds a zero-per-frame-GC `WalkableDeckSurfaceSpec` anchored at `(lxCenter, lzCenter, localYaw)`
+ * inside a parent structure `(originX, originY, originZ, originYaw)`.
+ * `evalDeckRelY(lxRel, lzRel)` receives deck-local offsets `lxRel in [-halfWidthX..+halfWidthX]`
+ * and `lzRel in [-halfDepthZ..+halfDepthZ]` and returns elevation relative to `originY` (or `null`).
+ */
+function createLocalWalkableDeck(
+  id: string,
+  kind: WalkableDeckKind,
+  originX: number,
+  originY: number,
+  originZ: number,
+  originYaw: number,
+  lxCenter: number,
+  lzCenter: number,
+  localYaw: number,
+  halfWidthX: number,
+  halfDepthZ: number,
+  evalDeckRelY: (lxRel: number, lzRel: number) => number | null,
+): WalkableDeckSurfaceSpec {
+  const cosP = Math.cos(originYaw)
+  const sinP = Math.sin(originYaw)
+  const deckX = originX + lxCenter * cosP + lzCenter * sinP
+  const deckZ = originZ - lxCenter * sinP + lzCenter * cosP
+  const yawRad = originYaw + localYaw
+  const cosY = Math.cos(yawRad)
+  const sinY = Math.sin(yawRad)
+  const boundR = halfWidthX + halfDepthZ
+  return {
+    id,
+    kind,
+    x: deckX,
+    z: deckZ,
+    yawRad,
+    halfWidthX,
+    halfDepthZ,
+    sampleSurfaceY(worldX: number, worldZ: number): number | null {
+      const dx = worldX - deckX
+      const dz = worldZ - deckZ
+      if (dx > boundR || dx < -boundR || dz > boundR || dz < -boundR) return null
+      const lx = dx * cosY - dz * sinY
+      if (lx < -halfWidthX || lx > halfWidthX) return null
+      const lz = dx * sinY + dz * cosY
+      if (lz < -halfDepthZ || lz > halfDepthZ) return null
+      const relY = evalDeckRelY(lx, lz)
+      return relY === null ? null : originY + relY
+    },
+  }
+}
+
+/**
+ * Builds a zero-per-frame-GC `WalkableDeckSurfaceSpec` directly from a lofted 3D roadway/approach
+ * slice strip (`slices`), pre-packing segment geometry into flat typed arrays so per-frame
+ * `sampleSurfaceY(worldX, worldZ)` matches rendered 3D asphalt transition ramps to `0.000m` with zero GC.
+ */
+function createLoftedStripWalkableDeck(
+  id: string,
+  kind: WalkableDeckKind,
+  slices: ReadonlyArray<{
+    cx: number
+    cz: number
+    yTop: number
+    halfTopW: number
+  }>,
+  extraHalfWidthM = 0.0,
+): WalkableDeckSurfaceSpec | null {
+  const segCount = slices.length - 1
+  if (segCount < 1) return null
+
+  const first = slices[0]
+  const last = slices[slices.length - 1]
+  const chordDx = last.cx - first.cx
+  const chordDz = last.cz - first.cz
+  const chordLen = Math.hypot(chordDx, chordDz)
+  const yawRad = chordLen > 1e-4 ? Math.atan2(-chordDz, chordDx) : 0
+  const cosY = Math.cos(yawRad)
+  const sinY = Math.sin(yawRad)
+
+  let minLx = Infinity
+  let maxLx = -Infinity
+  let minLz = Infinity
+  let maxLz = -Infinity
+  for (let i = 0; i < slices.length; i++) {
+    const s = slices[i]
+    const pad = s.halfTopW + extraHalfWidthM + 0.45
+    const dx = s.cx - first.cx
+    const dz = s.cz - first.cz
+    const lx = dx * cosY - dz * sinY
+    const lz = dx * sinY + dz * cosY
+    if (lx - pad < minLx) minLx = lx - pad
+    if (lx + pad > maxLx) maxLx = lx + pad
+    if (lz - pad < minLz) minLz = lz - pad
+    if (lz + pad > maxLz) maxLz = lz + pad
+  }
+
+  const midLx = 0.5 * (minLx + maxLx)
+  const midLz = 0.5 * (minLz + maxLz)
+  const deckX = first.cx + midLx * cosY + midLz * sinY
+  const deckZ = first.cz - midLx * sinY + midLz * cosY
+  const halfWidthX = 0.5 * (maxLx - minLx)
+  const halfDepthZ = 0.5 * (maxLz - minLz)
+  const boundR = halfWidthX + halfDepthZ
+
+  const segAx = new Float64Array(segCount)
+  const segAz = new Float64Array(segCount)
+  const segVx = new Float64Array(segCount)
+  const segVz = new Float64Array(segCount)
+  const segInvLenSq = new Float64Array(segCount)
+  const segY0 = new Float64Array(segCount)
+  const segY1 = new Float64Array(segCount)
+  const segW0 = new Float64Array(segCount)
+  const segW1 = new Float64Array(segCount)
+
+  for (let i = 0; i < segCount; i++) {
+    const s0 = slices[i]
+    const s1 = slices[i + 1]
+    const vx = s1.cx - s0.cx
+    const vz = s1.cz - s0.cz
+    const lenSq = vx * vx + vz * vz
+    segAx[i] = s0.cx
+    segAz[i] = s0.cz
+    segVx[i] = vx
+    segVz[i] = vz
+    segInvLenSq[i] = lenSq > 1e-8 ? 1.0 / lenSq : 0.0
+    segY0[i] = s0.yTop
+    segY1[i] = s1.yTop
+    segW0[i] = s0.halfTopW + extraHalfWidthM
+    segW1[i] = s1.halfTopW + extraHalfWidthM
+  }
+
+  return {
+    id,
+    kind,
+    x: deckX,
+    z: deckZ,
+    yawRad,
+    halfWidthX,
+    halfDepthZ,
+    sampleSurfaceY(worldX: number, worldZ: number): number | null {
+      const dxB = worldX - deckX
+      const dzB = worldZ - deckZ
+      if (dxB > boundR || dxB < -boundR || dzB > boundR || dzB < -boundR) return null
+      const lxB = dxB * cosY - dzB * sinY
+      if (lxB < -halfWidthX || lxB > halfWidthX) return null
+      const lzB = dxB * sinY + dzB * cosY
+      if (lzB < -halfDepthZ || lzB > halfDepthZ) return null
+
+      let bestD2 = Infinity
+      let bestY: number | null = null
+      for (let i = 0; i < segCount; i++) {
+        const rx = worldX - segAx[i]
+        const rz = worldZ - segAz[i]
+        const vx = segVx[i]
+        const vz = segVz[i]
+        let t = (rx * vx + rz * vz) * segInvLenSq[i]
+        if (t < 0) t = 0
+        else if (t > 1) t = 1
+        const px = rx - vx * t
+        const pz = rz - vz * t
+        const d2 = px * px + pz * pz
+        const hw = segW0[i] + (segW1[i] - segW0[i]) * t
+        if (d2 <= hw * hw && d2 < bestD2) {
+          bestD2 = d2
+          bestY = segY0[i] + (segY1[i] - segY0[i]) * t
+        }
+      }
+      return bestY
+    },
+  }
+}
 
 /**
  * Computes Three.js `Object3D.rotation.y` so local `+X` aligns with unit vector `(ux, uz)`.
@@ -1634,6 +2112,8 @@ interface GroundingSystemInputs {
   craftPoses: ReadonlyArray<CraftCompoundPose>
   overlookPose: { x: number; y: number; z: number; yaw: number }
   fishingPose: { x: number; y: number; z: number; yaw: number }
+  collidersOut: WorldSolidColliderSpec[]
+  decksOut: WalkableDeckSurfaceSpec[]
   sharedUniforms?: GhibliShaderUniforms
 }
 
@@ -1956,6 +2436,7 @@ function buildGhibliTerrainGroundingSystem(inp: GroundingSystemInputs): THREE.Gr
     parent.add(cluster)
   }
 
+  let boulderColliderSeq = 0
   const addBoulder = (
     parent: THREE.Object3D,
     x: number,
@@ -1965,6 +2446,7 @@ function buildGhibliTerrainGroundingSystem(inp: GroundingSystemInputs): THREE.Gr
     ry: number,
     rz: number,
     seed: number,
+    parentStructureId = 'terrain_grounding',
   ): void => {
     const rock = new THREE.Mesh(boulderGeo, seed % 2 === 0 ? dressedStoneMat : warmGreyStoneMat)
     rock.position.set(x, y, z)
@@ -1973,6 +2455,43 @@ function buildGhibliTerrainGroundingSystem(inp: GroundingSystemInputs): THREE.Gr
     rock.castShadow = true
     rock.receiveShadow = true
     parent.add(rock)
+
+    // Register solid circular boulder sub-collider for grounding rocks tall/wide enough to block walking (>= 0.62m high, >= 0.95m wide)
+    // while keeping active road shoulders (`distanceM < 7.5m`) unobstructed for scooters, villagers, and road walking.
+    if (
+      ry >= 0.62 &&
+      Math.max(rx, rz) >= 0.95 &&
+      parentStructureId !== 'cay_neu_tay_village_plaza' &&
+      parentStructureId !== 'cay_neu_riverside_festival'
+    ) {
+      let wx = x
+      let wy = y
+      let wz = z
+      if (parent !== grp) {
+        const c = Math.cos(parent.rotation.y)
+        const s = Math.sin(parent.rotation.y)
+        wx = parent.position.x + x * c + z * s
+        wy = parent.position.y + y
+        wz = parent.position.z - x * s + z * c
+      }
+      if (world.queryRoadNearest(wx, wz).distanceM >= 7.5) {
+        const rad = Math.max(0.48, Math.sqrt(rx * rz) * 0.76)
+        const bankGroundY = world.getTerrainHeight(wx, wz)
+        inp.collidersOut.push({
+          id: `${parentStructureId}__grounding_boulder_${++boulderColliderSeq}`,
+          parentStructureId,
+          kind: 'circle',
+          x: wx,
+          z: wz,
+          yawRad: parent.rotation.y,
+          halfExtentsXZ: [rad, rad],
+          radiusM: rad,
+          bottomY: Math.min(wy - ry - 0.6, bankGroundY - 1.5),
+          topY: wy + ry + 0.35,
+          tag: 'boulder',
+        })
+      }
+    }
   }
 
   // Reusable world-space terrain-conforming natural stepping flagstone trail (`5-7` irregular warm sandstone/slate stones)
@@ -2078,7 +2597,7 @@ function buildGhibliTerrainGroundingSystem(inp: GroundingSystemInputs): THREE.Gr
       collar.receiveShadow = true
       grp.add(collar)
 
-      addBoulder(grp, wx + nxCh * side * 1.2, wy + 0.35, wz + nzCh * side * 1.2, 2.2, 1.45, 1.85, seed)
+      addBoulder(grp, wx + nxCh * side * 1.2, wy + 0.35, wz + nzCh * side * 1.2, 2.2, 1.45, 1.85, seed, 'cfrd_dam_nw_headworks')
       addGhibliShrubCluster(grp, wx + nxCh * side * 2.6, wy + 0.25, wz + nzCh * side * 2.6, 1.65, seed + 3, i % 4 === 0)
     }
   }
@@ -2098,7 +2617,7 @@ function buildGhibliTerrainGroundingSystem(inp: GroundingSystemInputs): THREE.Gr
     const wz = inp.kneePt[1] + uzSe * sSe + nDownSeZ * dToe
     if (Math.abs(wx) > world.HALF_WORLD_W - 24 || Math.abs(wz) > world.HALF_WORLD_D - 24) continue
     const wy = Math.min(world.getTerrainHeight(wx, wz), 69.2)
-    addBoulder(grp, wx, wy + 0.2, wz, 2.1, 1.25, 1.7, 420 + i)
+    addBoulder(grp, wx, wy + 0.2, wz, 2.1, 1.25, 1.7, 420 + i, 'cfrd_dam_spillway')
     if (i % 2 === 0) {
       addGhibliShrubCluster(grp, wx + nDownSeX * 2.4, wy + 0.1, wz + nDownSeZ * 2.4, 1.45, 460 + i, i % 6 === 0)
     }
@@ -2127,7 +2646,7 @@ function buildGhibliTerrainGroundingSystem(inp: GroundingSystemInputs): THREE.Gr
             world.damCrestPolyline[1][0] - inp.nwDamCrestEnd[0],
             world.damCrestPolyline[1][1] - inp.nwDamCrestEnd[1],
           ) || 1),
-        crestDeckY: world.DAM_CREST_Y + 0.055,
+        crestDeckY: world.DAM_CREST_Y + 0.13,
         tag: 'nw',
       },
       {
@@ -2172,10 +2691,12 @@ function buildGhibliTerrainGroundingSystem(inp: GroundingSystemInputs): THREE.Gr
       }> = []
       const asphaltSlices: typeof rampSlices = []
 
-      const sliceCount = 12
+      const startDistM = de.tag === 'nw' ? -72.0 : -6.0
+      const endDistM = 24.0
+      const sliceCount = de.tag === 'nw' ? 36 : 12
       for (let s = 0; s <= sliceCount; s++) {
         const u = s / sliceCount
-        const distM = -6.0 + u * 30.0 // Overlaps 6m onto dam crest and grades 24m onto hillside road
+        const distM = startDistM + u * (endDistM - startDistM)
         let cx = de.pt[0] + de.outUx * distM
         let cz = de.pt[1] + de.outUz * distM
         let tx = de.outUx
@@ -2193,10 +2714,11 @@ function buildGhibliTerrainGroundingSystem(inp: GroundingSystemInputs): THREE.Gr
         const hL = world.getTerrainHeight(cx - rx * 5.8, cz - rz * 5.8)
         const hR = world.getTerrainHeight(cx + rx * 5.8, cz + rz * 5.8)
         const maxTerrain = Math.max(hC, hL, hR)
-        const blend = THREE.MathUtils.smoothstep(u, 0.15, 1.0)
+        const outFrac = distM <= 0 ? 0 : Math.min(1, distM / endDistM)
+        const blend = THREE.MathUtils.smoothstep(outFrac, 0.12, 1.0)
         const targetY = THREE.MathUtils.lerp(de.crestDeckY, hC + 0.06, blend)
         // Always stay >= +0.07m proud of underlying hillside terrain so ZERO green grass pokes up!
-        const yTop = Math.max(targetY, maxTerrain + 0.07 * (1.0 - 0.35 * u))
+        const yTop = Math.max(targetY, maxTerrain + 0.07 * (1.0 - 0.35 * outFrac))
 
         rampSlices.push({
           cx,
@@ -2207,7 +2729,7 @@ function buildGhibliTerrainGroundingSystem(inp: GroundingSystemInputs): THREE.Gr
           yBot: yTop - 5.2,
           halfTopW: 6.4,
           halfBotW: 8.8,
-          arcM: distM + 6.0,
+          arcM: distM - startDistM,
         })
         asphaltSlices.push({
           cx,
@@ -2218,7 +2740,7 @@ function buildGhibliTerrainGroundingSystem(inp: GroundingSystemInputs): THREE.Gr
           yBot: yTop - 0.24,
           halfTopW: 5.5,
           halfBotW: 5.7,
-          arcM: distM + 6.0,
+          arcM: distM - startDistM,
         })
       }
 
@@ -2232,6 +2754,14 @@ function buildGhibliTerrainGroundingSystem(inp: GroundingSystemInputs): THREE.Gr
       roadCapMesh.name = `dam_crest_abutment_road_cap_${de.tag}`
       roadCapMesh.receiveShadow = true
       grp.add(roadCapMesh)
+
+      const damRampDeck = createLoftedStripWalkableDeck(
+        `cfrd_dam_abutment_ramp_${de.tag}`,
+        'flat_plinth',
+        asphaltSlices,
+        0.35,
+      )
+      if (damRampDeck) inp.decksOut.push(damRampDeck)
 
       // Flanking natural hillside boulders & shrubs strictly clear of the turning roadway (`dist > 9.2m`)
       const midSlice = rampSlices[4]
@@ -2248,7 +2778,17 @@ function buildGhibliTerrainGroundingSystem(inp: GroundingSystemInputs): THREE.Gr
           continue
         }
         const sideGround = world.getTerrainHeight(wx, wz)
-        addBoulder(grp, wx, sideGround + 0.12, wz, 1.55, 0.98, 1.3, 480 + (side > 0 ? 7 : 0))
+        addBoulder(
+          grp,
+          wx,
+          sideGround + 0.12,
+          wz,
+          1.55,
+          0.98,
+          1.3,
+          480 + (side > 0 ? 7 : 0),
+          de.tag === 'nw' ? 'cfrd_dam_nw_headworks' : 'cfrd_dam_spillway',
+        )
         addGhibliShrubCluster(grp, wx + rx * side * 1.4, sideGround + 0.14, wz + rz * side * 1.4, 1.35, 492 + (side > 0 ? 7 : 0), false)
       }
     }
@@ -2290,6 +2830,7 @@ function buildGhibliTerrainGroundingSystem(inp: GroundingSystemInputs): THREE.Gr
     breastWall.receiveShadow = true
     portalGrp.add(breastWall)
     grp.add(portalGrp)
+    optimizeStaticStructureGroup(portalGrp)
 
     // Smooth 22m Lofted Asphalt + Battered Stone Embankment Transition Ramp outward from `be.socket`
     // Connects `inp.bridgeDeckY + 0.048m` seamlessly into `world.getTerrainHeight(x, z)` along `QL279` with `0.0m` step!
@@ -2434,6 +2975,14 @@ function buildGhibliTerrainGroundingSystem(inp: GroundingSystemInputs): THREE.Gr
     rightCurb.receiveShadow = true
     grp.add(rightCurb)
 
+    const bridgeRampDeck = createLoftedStripWalkableDeck(
+      `gam_river_bridge_approach_${be.tag}`,
+      'bridge_arch',
+      carriageSlices,
+      1.45,
+    )
+    if (bridgeRampDeck) inp.decksOut.push(bridgeRampDeck)
+
     // Flared stone wing-collars & lush Ghibli shrubs flanking both approach embankments (strictly outside roadway!)
     for (const side of [-1, 1]) {
       for (let k = 0; k < 4; k++) {
@@ -2444,7 +2993,7 @@ function buildGhibliTerrainGroundingSystem(inp: GroundingSystemInputs): THREE.Gr
         const bz = refSlice.cz + rz * side * (7.8 + k * 0.9)
         if (world.isTailraceWater(bx, bz)) continue
         const by = Math.max(world.TAILRACE_WATER_Y + 0.3, world.getTerrainHeight(bx, bz))
-        addBoulder(grp, bx, by + 0.15, bz, 1.72, 1.12, 1.42, 510 + bi * 20 + k + (side > 0 ? 9 : 0))
+        addBoulder(grp, bx, by + 0.15, bz, 1.72, 1.12, 1.42, 510 + bi * 20 + k + (side > 0 ? 9 : 0), 'gam_river_bridge')
         addGhibliShrubCluster(
           grp,
           bx + refSlice.tx * 1.3,
@@ -2507,11 +3056,12 @@ function buildGhibliTerrainGroundingSystem(inp: GroundingSystemInputs): THREE.Gr
     hedgeOffsets.forEach(([hx, hy, hz, fl], idx) => {
       addGhibliShrubCluster(cafeCollar, hx, hy, hz, 1.28, 610 + idx, fl)
       if (idx % 2 === 0) {
-        addBoulder(cafeCollar, hx * 1.08, hy - 0.25, hz + 0.9, 1.15, 0.78, 0.95, 640 + idx)
+        addBoulder(cafeCollar, hx * 1.08, hy - 0.25, hz + 0.9, 1.15, 0.78, 0.95, 640 + idx, 'la_ca_quan_cafe')
       }
     })
 
     grp.add(cafeCollar)
+    optimizeStaticStructureGroup(cafeCollar)
 
     // Terrain-conforming natural sandstone/slate stepping flagstones leading from onshore `-Z` road side
     placeNaturalSteppingStoneTrail(cf.x, cf.z, cf.yaw, -9.8, -1, 6, 1.28, 601)
@@ -2521,6 +3071,7 @@ function buildGhibliTerrainGroundingSystem(inp: GroundingSystemInputs): THREE.Gr
   // D. Seven `Nhà Sàn Tày` Homesteads + `Rượu Men Lá` (`Bờ Đá` Collars & Natural Stepping Stones)
   // ==========================================================================
   for (const hs of inp.homesteadPoses) {
+    const hsParentId = hs.seed === 3101 ? 'ruou_men_la_distillery_hero' : hs.id
     const hsGrp = new THREE.Group()
     hsGrp.name = `tay_homestead_grounding_${hs.id}_${hs.seed}`
     hsGrp.position.set(hs.x, hs.y, hs.z)
@@ -2581,11 +3132,12 @@ function buildGhibliTerrainGroundingSystem(inp: GroundingSystemInputs): THREE.Gr
       const dy = localRenderedDelta(bx, bz)
       addGhibliShrubCluster(hsGrp, bx, dy + 0.1, bz, 1.12, hs.seed + bi * 13, blossom)
       if (bi < 3) {
-        addBoulder(hsGrp, bx * 1.12, dy + 0.06, bz * 1.08, 0.95, 0.65, 0.82, hs.seed + bi * 29)
+        addBoulder(hsGrp, bx * 1.12, dy + 0.06, bz * 1.08, 0.95, 0.65, 0.82, hs.seed + bi * 29, hsParentId)
       }
     })
 
     grp.add(hsGrp)
+    optimizeStaticStructureGroup(hsGrp)
   }
 
   // Soft mossy boulder + fern/shrub perimeter clusters & stepping stones around all Tày/Dao Craft Workshops & Beehives
@@ -2612,6 +3164,7 @@ function buildGhibliTerrainGroundingSystem(inp: GroundingSystemInputs): THREE.Gr
         0.46 + hashGrounding(cw.seed + 5, k) * 0.24,
         0.62 + hashGrounding(cw.seed + 11, k) * 0.34,
         cw.seed + k * 17,
+        cw.id,
       )
       if (k % 2 === 0) {
         const sx = cw.x + lx * 1.14 * cosY + lz * 1.14 * sinY
@@ -2638,7 +3191,7 @@ function buildGhibliTerrainGroundingSystem(inp: GroundingSystemInputs): THREE.Gr
       const wz = cp.z - lx * campSin + lz * campCos
       if (world.isTailraceWater(wx, wz)) continue
       const wy = sampleRenderedGroundY(wx, wz)
-      addBoulder(grp, wx, wy + 0.12, wz, 1.25, 0.72, 1.02, 720 + i)
+      addBoulder(grp, wx, wy + 0.12, wz, 1.25, 0.72, 1.02, 720 + i, 'na_hang_camping')
       if (i % 2 === 0) {
         addGhibliShrubCluster(grp, wx, wy + 0.14, wz, 1.22, 750 + i, i % 4 === 0)
       }
@@ -2647,13 +3200,14 @@ function buildGhibliTerrainGroundingSystem(inp: GroundingSystemInputs): THREE.Gr
 
   // Scenic SE Overlook & Cove Fishing Spot stone curb boulders & shrubs
   for (const [idx, sp] of [inp.overlookPose, inp.fishingPose].entries()) {
+    const spParentId = idx === 0 ? 'se_dam_viewpoint_pavilion' : 'diem_cau_ca_fishing_spot'
     for (let k = 0; k < 5; k++) {
       const ang = 1.1 + k * 0.95
       const wx = sp.x + Math.cos(ang) * 5.6
       const wz = sp.z + Math.sin(ang) * 5.6
       if (world.isReservoirWater(wx, wz) || world.isTailraceWater(wx, wz)) continue
       const wy = world.getTerrainHeight(wx, wz)
-      addBoulder(grp, wx, wy + 0.1, wz, 1.05, 0.68, 0.9, 810 + idx * 15 + k)
+      addBoulder(grp, wx, wy + 0.1, wz, 1.05, 0.68, 0.9, 810 + idx * 15 + k, spParentId)
       addGhibliShrubCluster(grp, wx, wy + 0.12, wz, 1.08, 830 + idx * 15 + k, k === 2)
     }
   }
@@ -2682,14 +3236,16 @@ function buildGhibliTerrainGroundingSystem(inp: GroundingSystemInputs): THREE.Gr
 
     for (const cx of [-44.5, 44.5]) {
       for (const cz of [-31.5, 31.5]) {
-        addBoulder(subCollar, cx, -0.35, cz, 2.1, 1.35, 1.8, Math.abs(cx * 3 + cz))
+        addBoulder(subCollar, cx, -0.35, cz, 2.1, 1.35, 1.8, Math.abs(cx * 3 + cz), 'substation_220kv')
         addGhibliShrubCluster(subCollar, cx * 1.03, -0.2, cz * 1.03, 1.65, Math.abs(cx + cz * 5), false)
       }
     }
     grp.add(subCollar)
+    optimizeStaticStructureGroup(subCollar)
   }
 
   inp.pylonPoses.forEach((py, idx) => {
+    const pyParentId = `hv_lattice_pylon_${idx + 1}`
     const pyCollar = new THREE.Group()
     pyCollar.name = `pylon_hillside_plinth_${idx + 1}`
     pyCollar.position.set(py.x, py.y, py.z)
@@ -2720,7 +3276,7 @@ function buildGhibliTerrainGroundingSystem(inp: GroundingSystemInputs): THREE.Gr
 
     for (let k = 0; k < 4; k++) {
       const ang = 0.78 + k * 1.57
-      addBoulder(pyCollar, Math.cos(ang) * 6.2, -0.25, Math.sin(ang) * 6.2, 1.35, 0.88, 1.15, 910 + idx * 11 + k)
+      addBoulder(pyCollar, Math.cos(ang) * 6.2, -0.25, Math.sin(ang) * 6.2, 1.35, 0.88, 1.15, 910 + idx * 11 + k, pyParentId)
       addGhibliShrubCluster(
         pyCollar,
         Math.cos(ang + 0.45) * 6.6,
@@ -2733,6 +3289,7 @@ function buildGhibliTerrainGroundingSystem(inp: GroundingSystemInputs): THREE.Gr
     }
 
     grp.add(pyCollar)
+    optimizeStaticStructureGroup(pyCollar)
   })
 
   return grp
@@ -2744,8 +3301,11 @@ export function assembleNaHangWorld(options: WorldAssemblyOptions): WorldAssembl
   root.name = 'NaHangWorldAssembly'
 
   const placedStructures: PlacedStructureRecord[] = []
+  const placedColliders: WorldSolidColliderSpec[] = []
+  const walkableDecks: WalkableDeckSurfaceSpec[] = []
   const nocturnalMaterials: THREE.MeshStandardMaterial[] = []
   const nocturnalPointLights: Array<{ light: THREE.PointLight; maxIntensity: number }> = []
+  const staticStructureGroups: THREE.Group[] = []
 
   const registerHero = (
     rec: PlacedStructureRecord,
@@ -3042,6 +3602,7 @@ export function assembleNaHangWorld(options: WorldAssemblyOptions): WorldAssembl
   kneeBastion.receiveShadow = true
   connectorGroup.add(kneeBastion)
   root.add(connectorGroup)
+  staticStructureGroups.push(connectorGroup)
 
   const spillwayProfileSpec = buildAlignedWorldSpillwayProfile(world, damHeadworksBuild.group, nwDamOptions)
   if (waterSys) {
@@ -3251,16 +3812,16 @@ export function assembleNaHangWorld(options: WorldAssemblyOptions): WorldAssembl
     },
     powerhouseBuild.nocturnalMaterials,
   )
-  root.add(
-    buildPowerhouseCivilGroundingGroup(
-      phWorldX,
-      world.TAILRACE_WATER_Y + 7.2,
-      phWorldZ,
-      phYaw,
-      connRiprapMat,
-      sharedUniforms,
-    ),
+  const powerhouseCivilGroundingGroup = buildPowerhouseCivilGroundingGroup(
+    phWorldX,
+    world.TAILRACE_WATER_Y + 7.2,
+    phWorldZ,
+    phYaw,
+    connRiprapMat,
+    sharedUniforms,
   )
+  root.add(powerhouseCivilGroundingGroup)
+  staticStructureGroups.push(powerhouseCivilGroundingGroup)
 
   const subLm = world.landmarks.substation_220kv
   const substationBuild = createSubstation220kVGroup({ includeOutgoingPylon: true, nightGlowIntensity: 0.32 })
@@ -3293,6 +3854,7 @@ export function assembleNaHangWorld(options: WorldAssemblyOptions): WorldAssembl
     },
     substationBuild.nocturnalMaterials,
   )
+  staticStructureGroups.push(substationBuild.group)
 
   // Place 3 hillside 220kV double-circuit lattice pylons safely inland on level SE ridge benches (>= 18m from water)
   const pylonFractions = [0.27, 0.56, 0.81]
@@ -3352,6 +3914,7 @@ export function assembleNaHangWorld(options: WorldAssemblyOptions): WorldAssembl
       skirtDepthM: 8.5,
     })
     pylonGroups.push(pylon)
+    staticStructureGroups.push(pylon)
     pylonPoses.push({ x: px, y: py, z: pz, yaw: pylonYaw })
   }
 
@@ -3422,6 +3985,7 @@ export function assembleNaHangWorld(options: WorldAssemblyOptions): WorldAssembl
     },
     bridgeBuild.nocturnalMaterials,
   )
+  staticStructureGroups.push(bridgeBuild.group)
 
   const westSockVec = new THREE.Vector3(westSample.x, bridgeDeckY, westSample.z)
   if (bridgeBuild.namedNodes?.approachWestSocket) {
@@ -3469,6 +4033,7 @@ export function assembleNaHangWorld(options: WorldAssemblyOptions): WorldAssembl
     },
     cafeBuild.nocturnalMaterials,
   )
+  staticStructureGroups.push(cafeBuild.group)
 
   const campLm = world.landmarks.na_hang_camping
   const [campRivDx, campRivDz] = findWaterDirection(
@@ -3507,6 +4072,7 @@ export function assembleNaHangWorld(options: WorldAssemblyOptions): WorldAssembl
     },
     campBuild.nocturnalMaterials,
   )
+  staticStructureGroups.push(campBuild.group)
 
   // ==========================================================================
   // 5. Reservoir Waterfront (`Bến thuyền Hào Nam`, `Làng Chài`, `Bè cá` & Moored Boats)
@@ -3713,11 +4279,12 @@ export function assembleNaHangWorld(options: WorldAssemblyOptions): WorldAssembl
       },
       houseBuild.nocturnalMaterials,
     )
+    staticStructureGroups.push(houseBuild.group)
     homesteadPoses.push({ id: hs.id, x: hx, y: houseY, z: hz, yaw: houseYaw, seed: hs.seed })
 
-    courtyardPropsGroup.add(
-      buildVernacularCourtyardProps(world, hx, hz, houseYaw, hs.seed, sharedUniforms),
-    )
+    const homesteadCourtyard = buildVernacularCourtyardProps(world, hx, hz, houseYaw, hs.seed, sharedUniforms)
+    staticStructureGroups.push(homesteadCourtyard)
+    courtyardPropsGroup.add(homesteadCourtyard)
   }
 
   // ==========================================================================
@@ -3750,6 +4317,7 @@ export function assembleNaHangWorld(options: WorldAssemblyOptions): WorldAssembl
     },
     overlookVig.nocturnalMaterials,
   )
+  staticStructureGroups.push(overlookVig.group)
 
   const fishLm = world.landmarks.diem_cau_ca_fishing_spot
   // Seat `Điểm Câu Cá` directly on the `92.0m` reservoir shoreline edge (`roadDist > 9.5m`) so its
@@ -3843,6 +4411,25 @@ export function assembleNaHangWorld(options: WorldAssemblyOptions): WorldAssembl
   // 7B. Signature Na Hang Cultural & Ecological Craft Compounds (Tày & Dao Heritage)
   // ==========================================================================
   const animatedUpdaters: Array<(dt: number, elapsed: number) => void> = []
+  const artisanUpdaters: Array<{
+    group: THREE.Object3D
+    update: (dt: number, elapsed: number) => void
+    accumDt: number
+    phase: number
+    worldPos: THREE.Vector3
+  }> = []
+  const registerArtisanUpdater = (
+    group: THREE.Object3D,
+    updateFn: (dt: number, elapsed: number) => void,
+  ): void => {
+    artisanUpdaters.push({
+      group,
+      update: updateFn,
+      accumDt: 0,
+      phase: artisanUpdaters.length & 3,
+      worldPos: new THREE.Vector3(),
+    })
+  }
   const craftPoses: CraftCompoundPose[] = []
 
   // (1) Two Spinning Tày Bamboo River Waterwheels (`Cọn nước người Tày`) + Riverbank Bamboo Flume Landings!
@@ -3875,7 +4462,9 @@ export function assembleNaHangWorld(options: WorldAssemblyOptions): WorldAssembl
     },
     waterwheelNw.nocturnalMaterials,
   )
-  root.add(buildWaterwheelBankFlumeLanding(world, wwNwPlace, 2101, sharedUniforms))
+  const flumeLandingNw = buildWaterwheelBankFlumeLanding(world, wwNwPlace, 2101, sharedUniforms)
+  root.add(flumeLandingNw)
+  staticStructureGroups.push(flumeLandingNw)
 
   const wwSePlace = resolveRiverbankWaterwheelPlacement(world, -562, 398, 'se', 22.0, bridgeMidX, bridgeMidZ)
   const waterwheelSe = createTayWaterwheelGroup({
@@ -3903,7 +4492,9 @@ export function assembleNaHangWorld(options: WorldAssemblyOptions): WorldAssembl
     },
     waterwheelSe.nocturnalMaterials,
   )
-  root.add(buildWaterwheelBankFlumeLanding(world, wwSePlace, 2207, sharedUniforms))
+  const flumeLandingSe = buildWaterwheelBankFlumeLanding(world, wwSePlace, 2207, sharedUniforms)
+  root.add(flumeLandingSe)
+  staticStructureGroups.push(flumeLandingSe)
 
   // (2) Hero `Rượu Ngô Men Lá Na Hang` Brewing & 3-Tier `Chõ Gỗ` Distillation Facility
   const distYaw = yawFromLocalPlusZ(0.28, 0.96) // Front signboard & open chõ gỗ stills face plaza & Preset 6 camera!
@@ -3965,9 +4556,11 @@ export function assembleNaHangWorld(options: WorldAssemblyOptions): WorldAssembl
       preferElevationNear: cafeY,
     },
   )
+  let jarCafeBuild: ReturnType<typeof createMenLaJarClusterPropGroup> | null = null
   if (!world.isTailraceWater(jarCafeX, jarCafeZ)) {
     const jarCafeY = world.getTerrainHeight(jarCafeX, jarCafeZ)
     const jarCafe = createMenLaJarClusterPropGroup({ seed: 3203, sharedUniforms, worldX: jarCafeX, worldZ: jarCafeZ })
+    jarCafeBuild = jarCafe
     animatedUpdaters.push(jarCafe.update)
     registerHero(
       {
@@ -4442,7 +5035,7 @@ export function assembleNaHangWorld(options: WorldAssemblyOptions): WorldAssembl
   hatThenArtisan.group.position.set(hatThenLx, hatThenLocalGroundY + 0.005, hatThenLz)
   hatThenArtisan.group.rotation.y = hatThenYaw
   cayNeuWest.group.add(hatThenArtisan.group)
-  animatedUpdaters.push(hatThenArtisan.update)
+  registerArtisanUpdater(hatThenArtisan.group, hatThenArtisan.update)
   nocturnalMaterials.push(...hatThenArtisan.nocturnalMaterials)
   artisanDisposers.push(hatThenArtisan.dispose)
 
@@ -4470,7 +5063,7 @@ export function assembleNaHangWorld(options: WorldAssemblyOptions): WorldAssembl
   distillerArtisan.group.position.set(-2.35, 0.245, 0.42)
   distillerArtisan.group.rotation.y = Math.PI
   distilleryBuild.group.add(distillerArtisan.group)
-  animatedUpdaters.push(distillerArtisan.update)
+  registerArtisanUpdater(distillerArtisan.group, distillerArtisan.update)
   nocturnalMaterials.push(...distillerArtisan.nocturnalMaterials)
   artisanDisposers.push(distillerArtisan.dispose)
 
@@ -4482,7 +5075,7 @@ export function assembleNaHangWorld(options: WorldAssemblyOptions): WorldAssembl
   weaverArtisan.group.position.set(-1.55, 0.215, 0.58)
   weaverArtisan.group.rotation.y = Math.PI
   thoCamBuild.group.add(weaverArtisan.group)
-  animatedUpdaters.push(weaverArtisan.update)
+  registerArtisanUpdater(weaverArtisan.group, weaverArtisan.update)
   nocturnalMaterials.push(...weaverArtisan.nocturnalMaterials)
   artisanDisposers.push(weaverArtisan.dispose)
 
@@ -4494,7 +5087,7 @@ export function assembleNaHangWorld(options: WorldAssemblyOptions): WorldAssembl
   drummerArtisan.group.position.set(-0.72, 0.228, 1.08)
   drummerArtisan.group.rotation.y = Math.PI - 0.55
   daoFestBuild.group.add(drummerArtisan.group)
-  animatedUpdaters.push(drummerArtisan.update)
+  registerArtisanUpdater(drummerArtisan.group, drummerArtisan.update)
   nocturnalMaterials.push(...drummerArtisan.nocturnalMaterials)
   artisanDisposers.push(drummerArtisan.dispose)
 
@@ -4506,7 +5099,7 @@ export function assembleNaHangWorld(options: WorldAssemblyOptions): WorldAssembl
   teaRoasterArtisan.group.position.set(3.25, 0.305, -0.58)
   teaRoasterArtisan.group.rotation.y = Math.PI
   shanTeaBuild.group.add(teaRoasterArtisan.group)
-  animatedUpdaters.push(teaRoasterArtisan.update)
+  registerArtisanUpdater(teaRoasterArtisan.group, teaRoasterArtisan.update)
   nocturnalMaterials.push(...teaRoasterArtisan.nocturnalMaterials)
   artisanDisposers.push(teaRoasterArtisan.dispose)
 
@@ -4518,7 +5111,7 @@ export function assembleNaHangWorld(options: WorldAssemblyOptions): WorldAssembl
   fluteChildArtisan.group.position.set(1.58, 0.005, 1.38)
   fluteChildArtisan.group.rotation.y = 0.35
   cayNeuWest.group.add(fluteChildArtisan.group)
-  animatedUpdaters.push(fluteChildArtisan.update)
+  registerArtisanUpdater(fluteChildArtisan.group, fluteChildArtisan.update)
   nocturnalMaterials.push(...fluteChildArtisan.nocturnalMaterials)
   artisanDisposers.push(fluteChildArtisan.dispose)
 
@@ -4530,7 +5123,7 @@ export function assembleNaHangWorld(options: WorldAssemblyOptions): WorldAssembl
   blacksmithArtisan.group.position.set(2.74, 0.245, 0.56)
   blacksmithArtisan.group.rotation.y = Math.atan2(3.55 - 2.74, 0.45 - 0.56)
   watermillForgeBuild.group.add(blacksmithArtisan.group)
-  animatedUpdaters.push(blacksmithArtisan.update)
+  registerArtisanUpdater(blacksmithArtisan.group, blacksmithArtisan.update)
   nocturnalMaterials.push(...blacksmithArtisan.nocturnalMaterials)
   artisanDisposers.push(blacksmithArtisan.dispose)
 
@@ -4739,9 +5332,2369 @@ export function assembleNaHangWorld(options: WorldAssemblyOptions): WorldAssembl
       craftPoses,
       overlookPose: { x: seViewX, y: seViewY, z: seViewZ, yaw: seViewLm.yawRad },
       fishingPose: { x: fishPlaceX, y: fishY, z: fishPlaceZ, yaw: fishYaw },
+      collidersOut: placedColliders,
+      decksOut: walkableDecks,
       sharedUniforms,
     }),
   )
+
+  // ==========================================================================
+  // 7C. Solid Sub-Colliders & Elevated Walkable Deck Surfaces (All 37 Structures)
+  // ==========================================================================
+  {
+    const structById = new Map<string, PlacedStructureRecord>()
+    for (let i = 0; i < placedStructures.length; i++) {
+      structById.set(placedStructures[i].id, placedStructures[i])
+    }
+
+    // 1. `gam_river_bridge`: Cambered box-girder deck + sidewalks + full-span side parapets + river piers & wingwalls
+    const bridgeSt = structById.get('gam_river_bridge')
+    if (bridgeSt) {
+      const halfSpanL = bridgeSpanM * 0.5
+      const pierX = bridgeSpanM * 0.24
+      const pierHeightM = Math.max(6.8, bridgeDeckY - world.TAILRACE_WATER_Y)
+      const camberCrownM = THREE.MathUtils.clamp(bridgeSpanM * 0.0052, 0.5, 1.15)
+      const approachLenM = 3.6
+      const halfDeckZ = 5.6
+      const halfCarriagewayZ = 4.05
+
+      walkableDecks.push(
+        createLocalWalkableDeck(
+          'gam_river_bridge_deck',
+          'bridge_arch',
+          bridgeSt.worldX,
+          bridgeSt.worldY,
+          bridgeSt.worldZ,
+          bridgeSt.yawRad,
+          0,
+          0,
+          0,
+          halfSpanL + approachLenM,
+          halfDeckZ - 0.12,
+          (lxRel, lzRel) => {
+            const absX = Math.abs(lxRel)
+            const absZ = Math.abs(lzRel)
+            const u = absX / halfSpanL
+            const baseY =
+              absX <= halfSpanL
+                ? pierHeightM + camberCrownM * (1.0 - u * u)
+                : pierHeightM
+            if (absZ <= halfCarriagewayZ) {
+              if (absX <= halfSpanL) return baseY
+              const rampTie = THREE.MathUtils.smoothstep(absX, halfSpanL, halfSpanL + 1.8)
+              return baseY + 0.055 * rampTie
+            }
+            return baseY + 0.215
+          },
+        ),
+      )
+
+      // Continuous left & right bridge New Jersey concrete parapets + tubular pedestrian guardrails
+      for (const [sideZ, suffix] of [
+        [-1, 'parapet_north'],
+        [1, 'parapet_south'],
+      ] as const) {
+        pushLocalObbCollider(
+          placedColliders,
+          bridgeSt.id,
+          suffix,
+          bridgeSt.worldX,
+          bridgeSt.worldY,
+          bridgeSt.worldZ,
+          bridgeSt.yawRad,
+          0,
+          sideZ * 5.36,
+          0,
+          halfSpanL + approachLenM + 1.2,
+          0.32,
+          pierHeightM - 1.2,
+          pierHeightM + camberCrownM + 1.85,
+          'railing_parapet',
+        )
+      }
+
+      // Twin sub-deck river piers (`topY` strictly below bridge soffit so bridge roadway is 100% unobstructed)
+      for (const [px, suffix] of [
+        [-pierX, 'river_pier_west'],
+        [pierX, 'river_pier_east'],
+      ] as const) {
+        pushLocalObbCollider(
+          placedColliders,
+          bridgeSt.id,
+          suffix,
+          bridgeSt.worldX,
+          bridgeSt.worldY,
+          bridgeSt.worldZ,
+          bridgeSt.yawRad,
+          px,
+          0,
+          0,
+          1.75,
+          3.95,
+          -3.0,
+          pierHeightM - 0.85,
+          'infrastructure',
+        )
+      }
+
+      // Four flared stone portal wing-walls outside the roadway shoulders
+      for (const sx of [-1, 1] as const) {
+        for (const sz of [-1, 1] as const) {
+          pushLocalObbCollider(
+            placedColliders,
+            bridgeSt.id,
+            `wingwall_${sx < 0 ? 'w' : 'e'}_${sz < 0 ? 'n' : 's'}`,
+            bridgeSt.worldX,
+            bridgeSt.worldY,
+            bridgeSt.worldZ,
+            bridgeSt.yawRad,
+            sx * (halfSpanL + 5.2),
+            sz * 7.45,
+            -sx * sz * 0.42,
+            4.6,
+            0.65,
+            -4.0,
+            pierHeightM + 1.35,
+            'infrastructure',
+          )
+        }
+      }
+    }
+
+    // 2. `cfrd_dam_nw_headworks`, Gravity Knee Connector & `cfrd_dam_spillway`
+    const nwDamSt = structById.get('cfrd_dam_nw_headworks')
+    if (nwDamSt) {
+      const crestX0 = nwOffsets.nwWingX0
+      const crestX1 = nwOffsets.intakeX1
+      const crestMidX = 0.5 * (crestX0 + crestX1)
+      const crestHalfX = 0.5 * (crestX1 - crestX0)
+
+      walkableDecks.push(
+        createLocalWalkableDeck(
+          'cfrd_dam_nw_crest_deck',
+          'flat_plinth',
+          nwDamSt.worldX,
+          nwDamSt.worldY,
+          nwDamSt.worldZ,
+          nwDamSt.yawRad,
+          crestMidX,
+          0.1,
+          0,
+          crestHalfX,
+          5.9,
+          (_lxRel, lzRel) => {
+            const lz = 0.1 + lzRel
+            return lz <= 4.6 ? crestHeightM + 0.15 : crestHeightM + 0.26
+          },
+        ),
+      )
+
+      // Upstream concrete wave-deflector parapet & downstream galvanized crest guardrail
+      pushLocalObbCollider(
+        placedColliders,
+        nwDamSt.id,
+        'upstream_wave_parapet',
+        nwDamSt.worldX,
+        nwDamSt.worldY,
+        nwDamSt.worldZ,
+        nwDamSt.yawRad,
+        crestMidX,
+        -6.05,
+        0,
+        crestHalfX,
+        0.52,
+        crestHeightM - 1.5,
+        crestHeightM + 1.65,
+        'railing_parapet',
+      )
+      pushLocalObbCollider(
+        placedColliders,
+        nwDamSt.id,
+        'downstream_crest_guardrail',
+        nwDamSt.worldX,
+        nwDamSt.worldY,
+        nwDamSt.worldZ,
+        nwDamSt.yawRad,
+        crestMidX,
+        7.65,
+        0,
+        crestHalfX,
+        0.35,
+        crestHeightM - 1.5,
+        crestHeightM + 1.45,
+        'railing_parapet',
+      )
+
+      // Sub-crest spillway weir piers & chute training walls (`topY` capped below crest roadway)
+      for (let k = -2; k <= 2; k++) {
+        pushLocalObbCollider(
+          placedColliders,
+          nwDamSt.id,
+          `spillway_pier_${k + 3}`,
+          nwDamSt.worldX,
+          nwDamSt.worldY,
+          nwDamSt.worldZ,
+          nwDamSt.yawRad,
+          nwOffsets.chuteCenterX + k * 18.6,
+          8.0,
+          0,
+          2.2,
+          18.0,
+          -4.0,
+          crestHeightM - 0.85,
+          'infrastructure',
+        )
+      }
+      for (const [sideX, suffix] of [
+        [-37.2, 'chute_wall_west'],
+        [37.2, 'chute_wall_east'],
+      ] as const) {
+        pushLocalObbCollider(
+          placedColliders,
+          nwDamSt.id,
+          suffix,
+          nwDamSt.worldX,
+          nwDamSt.worldY,
+          nwDamSt.worldZ,
+          nwDamSt.yawRad,
+          nwOffsets.chuteCenterX + sideX,
+          58.0,
+          0,
+          2.5,
+          38.0,
+          -4.0,
+          crestHeightM - 6.0,
+          'infrastructure',
+        )
+      }
+
+      // Gantry crane bogie sills tucked along the upstream parapet curb (clear of the 2-lane crest road)
+      const intakeMidX = nwOffsets.intakeX1 - 39.0
+      for (const [gx, hw, suffix] of [
+        [nwOffsets.chuteCenterX + 9.0 - 6.6, 1.25, 'main_gantry_bogie_w'],
+        [nwOffsets.chuteCenterX + 9.0 + 6.6, 1.25, 'main_gantry_bogie_e'],
+        [intakeMidX - 5.2, 1.15, 'intake_gantry_bogie_w'],
+        [intakeMidX + 5.2, 1.15, 'intake_gantry_bogie_e'],
+      ] as const) {
+        pushLocalObbCollider(
+          placedColliders,
+          nwDamSt.id,
+          suffix,
+          nwDamSt.worldX,
+          nwDamSt.worldY,
+          nwDamSt.worldZ,
+          nwDamSt.yawRad,
+          gx,
+          -4.85,
+          0,
+          hw,
+          0.58,
+          crestHeightM,
+          crestHeightM + 12.0,
+          'infrastructure',
+        )
+      }
+
+      // Gravity Intake-to-Knee Connector Monolith segments (`damCrestPolyline[5..7]`)
+      for (let c = 0; c < connectorPts.length - 1; c++) {
+        const [ax, az] = connectorPts[c]
+        const [bx, bz] = connectorPts[c + 1]
+        const segLen = Math.hypot(bx - ax, bz - az)
+        if (segLen < 1.0) continue
+        const segYaw = yawFromLocalPlusX((bx - ax) / segLen, (bz - az) / segLen)
+        const midX = 0.5 * (ax + bx)
+        const midZ = 0.5 * (az + bz)
+        const halfLen = segLen * 0.5 + 3.2
+
+        walkableDecks.push(
+          createLocalWalkableDeck(
+            `cfrd_dam_knee_connector_deck_${c}`,
+            'flat_plinth',
+            midX,
+            world.TAILRACE_WATER_Y,
+            midZ,
+            segYaw,
+            0,
+            0,
+            0,
+            halfLen,
+            5.65,
+            () => crestHeightM + 0.39,
+          ),
+        )
+        pushLocalObbCollider(
+          placedColliders,
+          nwDamSt.id,
+          `knee_up_parapet_${c}`,
+          midX,
+          world.TAILRACE_WATER_Y,
+          midZ,
+          segYaw,
+          0,
+          -5.85,
+          0,
+          halfLen,
+          0.42,
+          crestHeightM - 1.5,
+          crestHeightM + 1.65,
+          'railing_parapet',
+        )
+        if (c !== 1) {
+          pushLocalObbCollider(
+            placedColliders,
+            nwDamSt.id,
+            `knee_down_guardrail_${c}`,
+            midX,
+            world.TAILRACE_WATER_Y,
+            midZ,
+            segYaw,
+            0,
+            6.85,
+            0,
+            Math.max(2.0, halfLen - 3.2),
+            0.32,
+            crestHeightM - 1.5,
+            crestHeightM + 1.45,
+            'railing_parapet',
+          )
+        }
+      }
+    }
+
+    const seDamSt = structById.get('cfrd_dam_spillway')
+    if (seDamSt) {
+      const embX0 = seOffsets.embankmentX0
+      const belvX0 = seOffsets.embankmentX1
+      const belvX1 = seOffsets.belvedereX1
+      const crestMidX = 0.5 * (embX0 + belvX1)
+      const crestHalfX = 0.5 * (belvX1 - embX0)
+      const belvMidX = 0.5 * (belvX0 + belvX1)
+      const belvHalfX = 0.5 * (belvX1 - belvX0)
+
+      walkableDecks.push(
+        createLocalWalkableDeck(
+          'cfrd_dam_se_crest_deck',
+          'flat_plinth',
+          seDamSt.worldX,
+          seDamSt.worldY,
+          seDamSt.worldZ,
+          seDamSt.yawRad,
+          crestMidX,
+          0.1,
+          0,
+          crestHalfX,
+          5.9,
+          (_lxRel, lzRel) => {
+            const lz = 0.1 + lzRel
+            return lz <= 4.6 ? seCrestHeightM + 0.15 : seCrestHeightM + 0.26
+          },
+        ),
+        createLocalWalkableDeck(
+          'cfrd_dam_se_belvedere_plaza',
+          'flat_plinth',
+          seDamSt.worldX,
+          seDamSt.worldY,
+          seDamSt.worldZ,
+          seDamSt.yawRad,
+          belvMidX,
+          14.4,
+          0,
+          belvHalfX,
+          9.4,
+          () => seCrestHeightM + 0.35,
+        ),
+      )
+
+      // Upstream wave-deflector parapet & downstream crest guardrail (recessed 9m at SE abutment so QL279 turns onto crest cleanly!)
+      const seParapetEndX = belvX1 - 9.5
+      pushLocalObbCollider(
+        placedColliders,
+        seDamSt.id,
+        'upstream_wave_parapet',
+        seDamSt.worldX,
+        seDamSt.worldY,
+        seDamSt.worldZ,
+        seDamSt.yawRad,
+        0.5 * (embX0 + seParapetEndX),
+        -6.05,
+        0,
+        0.5 * (seParapetEndX - embX0),
+        0.52,
+        seCrestHeightM - 1.5,
+        seCrestHeightM + 1.65,
+        'railing_parapet',
+      )
+      pushLocalObbCollider(
+        placedColliders,
+        seDamSt.id,
+        'downstream_crest_guardrail',
+        seDamSt.worldX,
+        seDamSt.worldY,
+        seDamSt.worldZ,
+        seDamSt.yawRad,
+        0.5 * (embX0 + belvX0),
+        5.65,
+        0,
+        0.5 * (belvX0 - embX0),
+        0.32,
+        seCrestHeightM - 1.5,
+        seCrestHeightM + 1.45,
+        'railing_parapet',
+      )
+
+      // Sub-crest CFRD rockfill dam prism (`topY` strictly below crest road so valley walk-ins block cleanly)
+      pushLocalObbCollider(
+        placedColliders,
+        seDamSt.id,
+        'cfrd_rockfill_embankment_wall',
+        seDamSt.worldX,
+        seDamSt.worldY,
+        seDamSt.worldZ,
+        seDamSt.yawRad,
+        crestMidX,
+        24.0,
+        0,
+        crestHalfX - 6.0,
+        19.5,
+        -6.0,
+        seCrestHeightM - 1.4,
+        'infrastructure',
+      )
+
+      // Crest monitoring kiosk
+      pushLocalObbCollider(
+        placedColliders,
+        seDamSt.id,
+        'crest_monitoring_kiosk',
+        seDamSt.worldX,
+        seDamSt.worldY,
+        seDamSt.worldZ,
+        seDamSt.yawRad,
+        embX0 + 14.0,
+        5.1,
+        0,
+        2.15,
+        1.35,
+        seCrestHeightM,
+        seCrestHeightM + 3.85,
+        'building_wall',
+      )
+
+      // SE Belvedere carved stone balustrades & EVN landmark monument stele (east balustrade starts at z=+12.5 to keep QL279 portal clear)
+      pushLocalObbCollider(
+        placedColliders,
+        seDamSt.id,
+        'se_belvedere_balustrade_front',
+        seDamSt.worldX,
+        seDamSt.worldY,
+        seDamSt.worldZ,
+        seDamSt.yawRad,
+        belvMidX,
+        23.55,
+        0,
+        belvHalfX,
+        0.35,
+        seCrestHeightM - 1.0,
+        seCrestHeightM + 1.65,
+        'railing_parapet',
+      )
+      pushLocalObbCollider(
+        placedColliders,
+        seDamSt.id,
+        'se_belvedere_balustrade_west',
+        seDamSt.worldX,
+        seDamSt.worldY,
+        seDamSt.worldZ,
+        seDamSt.yawRad,
+        belvX0 + 0.25,
+        14.5,
+        0,
+        0.35,
+        9.1,
+        seCrestHeightM - 1.0,
+        seCrestHeightM + 1.65,
+        'railing_parapet',
+      )
+      pushLocalObbCollider(
+        placedColliders,
+        seDamSt.id,
+        'se_belvedere_balustrade_east',
+        seDamSt.worldX,
+        seDamSt.worldY,
+        seDamSt.worldZ,
+        seDamSt.yawRad,
+        belvX1 - 0.25,
+        18.2,
+        0,
+        0.35,
+        5.4,
+        seCrestHeightM - 1.0,
+        seCrestHeightM + 1.65,
+        'railing_parapet',
+      )
+      pushLocalCircleCollider(
+        placedColliders,
+        seDamSt.id,
+        'evn_landmark_stele',
+        seDamSt.worldX,
+        seDamSt.worldY,
+        seDamSt.worldZ,
+        seDamSt.yawRad,
+        belvMidX,
+        15.8,
+        3.65,
+        seCrestHeightM,
+        seCrestHeightM + 6.5,
+        'infrastructure',
+      )
+    }
+
+    // 3. `powerhouse_342mw`, `substation_220kv` & `hv_lattice_pylon_1..3`
+    const phSt = structById.get('powerhouse_342mw')
+    if (phSt) {
+      // Solid 3-unit turbine machine hall + erection bay + administration wing (`lx = -44.1..+44.65, lz = -8.6..+13.1`)
+      pushLocalObbCollider(
+        placedColliders,
+        phSt.id,
+        'machine_hall_main',
+        phSt.worldX,
+        phSt.worldY,
+        phSt.worldZ,
+        phSt.yawRad,
+        0.25,
+        2.25,
+        0,
+        44.4,
+        10.85,
+        -4.0,
+        23.5,
+        'building_wall',
+      )
+      pushLocalObbCollider(
+        placedColliders,
+        phSt.id,
+        'entry_guardhouse',
+        phSt.worldX,
+        phSt.worldY,
+        phSt.worldZ,
+        phSt.yawRad,
+        27.8,
+        14.8,
+        0,
+        2.3,
+        1.8,
+        -0.5,
+        4.2,
+        'building_wall',
+      )
+      // Upstream step-up transformer yard & 3-tier penstock retaining headwall (`topY` below 96.6m dam crest road; clear of SE access road!)
+      pushLocalObbCollider(
+        placedColliders,
+        phSt.id,
+        'transformer_yard_and_headwall',
+        phSt.worldX,
+        phSt.worldY,
+        phSt.worldZ,
+        phSt.yawRad,
+        -16.0,
+        -32.0,
+        0,
+        24.0,
+        13.5,
+        -4.0,
+        45.5,
+        'infrastructure',
+      )
+      // Walkable SE forecourt apron & downstream draft-tube tailrace inspection deck + river-edge safety railings
+      walkableDecks.push(
+        createLocalWalkableDeck(
+          'powerhouse_forecourt_plinth',
+          'flat_plinth',
+          phSt.worldX,
+          phSt.worldY,
+          phSt.worldZ,
+          phSt.yawRad,
+          36.5,
+          6.5,
+          0,
+          11.5,
+          12.5,
+          () => 0.18,
+        ),
+        createLocalWalkableDeck(
+          'powerhouse_tailrace_deck',
+          'flat_plinth',
+          phSt.worldX,
+          phSt.worldY,
+          phSt.worldZ,
+          phSt.yawRad,
+          -9.0,
+          17.9,
+          0,
+          36.0,
+          4.75,
+          () => 0.5,
+        ),
+      )
+      pushLocalObbCollider(
+        placedColliders,
+        phSt.id,
+        'tailrace_deck_front_railing',
+        phSt.worldX,
+        phSt.worldY,
+        phSt.worldZ,
+        phSt.yawRad,
+        -9.2,
+        22.65,
+        0,
+        36.0,
+        0.26,
+        -2.0,
+        1.85,
+        'railing_parapet',
+      )
+      pushLocalObbCollider(
+        placedColliders,
+        phSt.id,
+        'tailrace_deck_nw_railing',
+        phSt.worldX,
+        phSt.worldY,
+        phSt.worldZ,
+        phSt.yawRad,
+        -45.2,
+        17.9,
+        0,
+        0.26,
+        4.85,
+        -2.0,
+        1.85,
+        'railing_parapet',
+      )
+      for (const [gz, suffix] of [
+        [15.2, 'tailrace_gantry_sill_in'],
+        [21.3, 'tailrace_gantry_sill_out'],
+      ] as const) {
+        pushLocalObbCollider(
+          placedColliders,
+          phSt.id,
+          suffix,
+          phSt.worldX,
+          phSt.worldY,
+          phSt.worldZ,
+          phSt.yawRad,
+          -5.66,
+          gz,
+          0,
+          5.1,
+          0.42,
+          0.0,
+          12.5,
+          'infrastructure',
+        )
+      }
+      // Flank limestone revetment boulders from `buildPowerhouseCivilGroundingGroup`
+      for (let bi = 0; bi < 12; bi++) {
+        const isRight = bi < 7
+        const t = isRight ? bi / 6 : (bi - 7) / 4
+        const bx = isRight ? 44.5 + t * 19.5 : -45.5 - t * 11.5
+        const bz = isRight ? 13.8 - t * 6.5 : 15.2 - t * 5.0
+        const by = -6.8 + hashGrounding(83, bi) * 1.6
+        pushLocalCircleCollider(
+          placedColliders,
+          phSt.id,
+          `flank_boulder_${bi + 1}`,
+          phSt.worldX,
+          phSt.worldY,
+          phSt.worldZ,
+          phSt.yawRad,
+          bx,
+          bz,
+          1.75,
+          by - 1.8,
+          by + 2.2,
+          'boulder',
+        )
+      }
+    }
+
+    const subSt = structById.get('substation_220kv')
+    if (subSt) {
+      pushLocalObbCollider(
+        placedColliders,
+        subSt.id,
+        'fenced_switchgear_yard',
+        subSt.worldX,
+        subSt.worldY,
+        subSt.worldZ,
+        subSt.yawRad,
+        0,
+        0,
+        0,
+        42.0,
+        29.0,
+        -4.5,
+        18.5,
+        'infrastructure',
+      )
+    }
+
+    for (let i = 1; i <= 3; i++) {
+      const pySt = structById.get(`hv_lattice_pylon_${i}`)
+      if (pySt) {
+        pushLocalObbCollider(
+          placedColliders,
+          pySt.id,
+          'lattice_tower_base',
+          pySt.worldX,
+          pySt.worldY,
+          pySt.worldZ,
+          pySt.yawRad,
+          0,
+          0,
+          0,
+          4.15,
+          4.15,
+          -3.5,
+          28.5,
+          'infrastructure',
+        )
+      }
+    }
+
+    // 4. Seven `tay_homestead_*` Stilt Houses (solid house core + staircase, open front courtyard!)
+    for (const hs of homesteadSpecs) {
+      const hsSt = structById.get(hs.id)
+      if (!hsSt) continue
+      const isLodge = hs.variant === 'homestay_lodge'
+      const bodyW = isLodge ? 11.8 : 8.55
+      const bodyD = isLodge ? 6.6 : 5.8
+      const verandaFrontZ = bodyD * 0.5 + 1.85
+
+      pushLocalObbCollider(
+        placedColliders,
+        hsSt.id,
+        'stilt_house_core',
+        hsSt.worldX,
+        hsSt.worldY,
+        hsSt.worldZ,
+        hsSt.yawRad,
+        0,
+        0.925,
+        0,
+        bodyW * 0.5 + 0.2,
+        (bodyD + 1.85) * 0.5 + 0.12,
+        -2.5,
+        7.8,
+        'building_wall',
+      )
+      pushLocalObbCollider(
+        placedColliders,
+        hsSt.id,
+        'exterior_timber_stairs',
+        hsSt.worldX,
+        hsSt.worldY,
+        hsSt.worldZ,
+        hsSt.yawRad,
+        bodyW * 0.5 + 0.65,
+        verandaFrontZ + 0.85,
+        0,
+        0.62,
+        1.28,
+        -1.2,
+        3.6,
+        'building_wall',
+      )
+      // Side courtyard drying rack & rainwater chum jar (keeping central `+Z` courtyard open!)
+      pushLocalObbCollider(
+        placedColliders,
+        hsSt.id,
+        'courtyard_drying_rack',
+        hsSt.worldX,
+        hsSt.worldY,
+        hsSt.worldZ,
+        hsSt.yawRad,
+        6.8,
+        2.4,
+        0.25,
+        1.2,
+        0.22,
+        -0.8,
+        2.2,
+        'craft_station',
+      )
+      pushLocalCircleCollider(
+        placedColliders,
+        hsSt.id,
+        'courtyard_rainwater_jar',
+        hsSt.worldX,
+        hsSt.worldY,
+        hsSt.worldZ,
+        hsSt.yawRad,
+        4.4,
+        4.8,
+        0.46,
+        -0.5,
+        1.15,
+        'craft_station',
+      )
+    }
+
+    // 5. `la_ca_quan_cafe` & `na_hang_camping`
+    const cafeSt = structById.get('la_ca_quan_cafe')
+    if (cafeSt) {
+      // Walkable riverside patio + upper garden timber terrace + smooth onshore entry steps (`lz = -9.6..+5.55`)
+      walkableDecks.push(
+        createLocalWalkableDeck(
+          'la_ca_quan_patio_plinth',
+          'flat_plinth',
+          cafeSt.worldX,
+          cafeSt.worldY,
+          cafeSt.worldZ,
+          cafeSt.yawRad,
+          0,
+          -2.025,
+          0,
+          6.8,
+          7.575,
+          (_lxRel, lzRel) => {
+            const lz = -2.025 + lzRel
+            if (lz >= 2.3) return 0.96
+            if (lz >= 2.15) return THREE.MathUtils.lerp(1.1, 0.96, (lz - 2.15) / 0.15)
+            if (lz >= -7.35) return 1.1
+            const u = THREE.MathUtils.clamp((lz + 9.6) / 2.25, 0, 1)
+            return 0.04 + 1.06 * u * u * (3.0 - 2.0 * u)
+          },
+        ),
+      )
+
+      // Indoor espresso/tea counter & rear bamboo backdrop wall (`lx = -4.2..+2.8`, leaving `+3.6` entry stair lane open!)
+      pushLocalObbCollider(
+        placedColliders,
+        cafeSt.id,
+        'indoor_counter_and_backwall',
+        cafeSt.worldX,
+        cafeSt.worldY,
+        cafeSt.worldZ,
+        cafeSt.yawRad,
+        -0.7,
+        -4.15,
+        0,
+        3.55,
+        1.25,
+        -1.0,
+        4.9,
+        'building_wall',
+      )
+      // Cantilevered riverfront & side timber railings (`z = +5.5`, `x = ±6.72`)
+      pushLocalObbCollider(
+        placedColliders,
+        cafeSt.id,
+        'riverfront_railing',
+        cafeSt.worldX,
+        cafeSt.worldY,
+        cafeSt.worldZ,
+        cafeSt.yawRad,
+        0,
+        5.5,
+        0,
+        6.8,
+        0.15,
+        0.0,
+        2.1,
+        'railing_parapet',
+      )
+      for (const [sx, suffix] of [
+        [-6.72, 'patio_railing_west'],
+        [6.72, 'patio_railing_east'],
+      ] as const) {
+        pushLocalObbCollider(
+          placedColliders,
+          cafeSt.id,
+          suffix,
+          cafeSt.worldX,
+          cafeSt.worldY,
+          cafeSt.worldZ,
+          cafeSt.yawRad,
+          sx,
+          0.9,
+          0,
+          0.15,
+          4.65,
+          0.0,
+          2.1,
+          'railing_parapet',
+        )
+      }
+      // Four outdoor parasol café tables, rattan lounge nook & evening brazier
+      const cafeTables: ReadonlyArray<readonly [number, number]> = [
+        [-4.3, 3.1],
+        [-1.4, 3.5],
+        [1.6, 3.5],
+        [4.5, 3.0],
+      ]
+      cafeTables.forEach(([tx, tz], idx) => {
+        pushLocalCircleCollider(
+          placedColliders,
+          cafeSt.id,
+          `parasol_table_${idx + 1}`,
+          cafeSt.worldX,
+          cafeSt.worldY,
+          cafeSt.worldZ,
+          cafeSt.yawRad,
+          tx,
+          tz,
+          0.66,
+          0.4,
+          3.1,
+          'craft_station',
+        )
+      })
+      pushLocalCircleCollider(
+        placedColliders,
+        cafeSt.id,
+        'rattan_lounge_nook',
+        cafeSt.worldX,
+        cafeSt.worldY,
+        cafeSt.worldZ,
+        cafeSt.yawRad,
+        -5.1,
+        -2.4,
+        1.05,
+        0.4,
+        3.2,
+        'craft_station',
+      )
+      pushLocalCircleCollider(
+        placedColliders,
+        cafeSt.id,
+        'evening_brazier',
+        cafeSt.worldX,
+        cafeSt.worldY,
+        cafeSt.worldZ,
+        cafeSt.yawRad,
+        5.1,
+        1.3,
+        0.45,
+        0.4,
+        1.9,
+        'craft_station',
+      )
+    }
+
+    const campSt = structById.get('na_hang_camping')
+    if (campSt) {
+      // Three A-frame glamping canvas tents on raised timber platforms
+      const tentSpecs: ReadonlyArray<readonly [number, number, number]> = [
+        [-5.4, -2.6, 0.28],
+        [5.2, -2.2, -0.32],
+        [-0.4, -5.2, 0.05],
+      ]
+      tentSpecs.forEach(([tx, tz, tyaw], idx) => {
+        pushLocalObbCollider(
+          placedColliders,
+          campSt.id,
+          `glamping_tent_${idx + 1}`,
+          campSt.worldX,
+          campSt.worldY,
+          campSt.worldZ,
+          campSt.yawRad,
+          tx,
+          tz,
+          tyaw,
+          2.25,
+          2.35,
+          -1.8,
+          3.6,
+          'building_wall',
+        )
+      })
+      // Central river-stone campfire ring & 3 curved driftwood log benches
+      pushLocalCircleCollider(
+        placedColliders,
+        campSt.id,
+        'campfire_stone_ring',
+        campSt.worldX,
+        campSt.worldY,
+        campSt.worldZ,
+        campSt.yawRad,
+        0,
+        1.35,
+        1.02,
+        -0.8,
+        1.45,
+        'craft_station',
+      )
+      for (let b = 0; b < 3; b++) {
+        const ang = -0.15 * Math.PI + b * 0.65 * Math.PI
+        pushLocalObbCollider(
+          placedColliders,
+          campSt.id,
+          `driftwood_bench_${b + 1}`,
+          campSt.worldX,
+          campSt.worldY,
+          campSt.worldZ,
+          campSt.yawRad,
+          Math.cos(ang) * 2.35,
+          1.35 + Math.sin(ang) * 2.35,
+          -ang + Math.PI * 0.5,
+          0.95,
+          0.24,
+          -0.8,
+          0.95,
+          'craft_station',
+        )
+      }
+      for (const [gx, suffix] of [
+        [-1.85, 'pergola_gate_post_w'],
+        [1.85, 'pergola_gate_post_e'],
+      ] as const) {
+        pushLocalCircleCollider(
+          placedColliders,
+          campSt.id,
+          suffix,
+          campSt.worldX,
+          campSt.worldY,
+          campSt.worldZ,
+          campSt.yawRad,
+          gx,
+          -7.2,
+          0.24,
+          -1.0,
+          3.6,
+          'infrastructure',
+        )
+      }
+    }
+
+    // 6. Craft Compounds: `tay_watermill_forge`, `ruou_men_la_distillery_hero`, `tho_cam_brocade_workshop`,
+    //    `dao_festival_bell_drum`, `shan_tuyet_ancient_tea_grove`, `cay_neu_*`, `men_la_jars_*`, `forest_bees_*`, `tay_waterwheel_*`
+    const millSt = structById.get('tay_watermill_forge')
+    if (millSt) {
+      // Open forge & terrace plinth (`+0.268m` cobble floor / `+0.24m` plinth stepping smoothly to ground at `z = +3.65m`)
+      walkableDecks.push(
+        createLocalWalkableDeck(
+          'tay_watermill_forge_plinth',
+          'flat_plinth',
+          millSt.worldX,
+          millSt.worldY,
+          millSt.worldZ,
+          millSt.yawRad,
+          1.525,
+          0.2,
+          0,
+          4.125,
+          3.45,
+          (_lxRel, lzRel) => {
+            const lz = 0.2 + lzRel
+            if (lz <= 2.54) return 0.268
+            if (lz <= 2.85) return THREE.MathUtils.lerp(0.268, 0.24, (lz - 2.54) / 0.31)
+            return THREE.MathUtils.lerp(0.24, 0.04, THREE.MathUtils.clamp((lz - 2.85) / 0.8, 0, 1))
+          },
+        ),
+        // Arched stone-and-timber tailrace footbridge at local `(x = -3.55, z = +2.65)`
+        createLocalWalkableDeck(
+          'tay_watermill_tailrace_footbridge',
+          'footbridge_arch',
+          millSt.worldX,
+          millSt.worldY,
+          millSt.worldZ,
+          millSt.yawRad,
+          -3.55,
+          2.65,
+          0,
+          1.5,
+          0.72,
+          (lxRel) => {
+            const lx = -3.55 + lxRel
+            if (lx >= -4.55 && lx <= -2.55) {
+              const u = (lx + 4.55) * 0.5
+              return 0.657 + Math.sin(u * Math.PI) * 0.34
+            }
+            if (lx > -2.55) {
+              return THREE.MathUtils.lerp(0.657, 0.268, THREE.MathUtils.clamp((lx + 2.55) / 0.5, 0, 1))
+            }
+            return THREE.MathUtils.lerp(0.657, 0.32, THREE.MathUtils.clamp((-4.55 - lx) / 0.5, 0, 1))
+          },
+        ),
+      )
+
+      // Closed sawmill bay (`lx = -2.48..+1.52, lz = -3.16..+2.32`, recessed slightly at SW corner for >1.05m footbridge clearance!)
+      pushLocalObbCollider(
+        placedColliders,
+        millSt.id,
+        'sawmill_closed_bay',
+        millSt.worldX,
+        millSt.worldY,
+        millSt.worldZ,
+        millSt.yawRad,
+        -0.48,
+        -0.42,
+        0,
+        2.0,
+        2.74,
+        -1.2,
+        5.8,
+        'building_wall',
+      )
+      // Overshot waterwheel pit, gorge headbox & wooden flume trestles (`lx = -5.65..-2.63, lz = -4.45..+1.85`)
+      pushLocalObbCollider(
+        placedColliders,
+        millSt.id,
+        'waterwheel_pit_and_flume_trestles',
+        millSt.worldX,
+        millSt.worldY,
+        millSt.worldZ,
+        millSt.yawRad,
+        -4.14,
+        -1.3,
+        0,
+        1.51,
+        3.15,
+        -1.5,
+        5.5,
+        'infrastructure',
+      )
+      // South tailrace stream channel below footbridge (`lz = +3.42..+4.22`)
+      pushLocalObbCollider(
+        placedColliders,
+        millSt.id,
+        'tailrace_stream_south',
+        millSt.worldX,
+        millSt.worldY,
+        millSt.worldZ,
+        millSt.yawRad,
+        -3.55,
+        3.82,
+        0,
+        1.0,
+        0.4,
+        -1.0,
+        1.25,
+        'infrastructure',
+      )
+      // Arched footbridge bamboo handrails (`lz = +1.96` and `lz = +3.35`, clear interior width `1.27m`)
+      pushLocalObbCollider(
+        placedColliders,
+        millSt.id,
+        'footbridge_handrail_north',
+        millSt.worldX,
+        millSt.worldY,
+        millSt.worldZ,
+        millSt.yawRad,
+        -3.59,
+        1.96,
+        0,
+        0.91,
+        0.06,
+        0.3,
+        1.85,
+        'railing_parapet',
+      )
+      pushLocalObbCollider(
+        placedColliders,
+        millSt.id,
+        'footbridge_handrail_south',
+        millSt.worldX,
+        millSt.worldY,
+        millSt.worldZ,
+        millSt.yawRad,
+        -3.625,
+        3.35,
+        0,
+        0.875,
+        0.06,
+        0.3,
+        1.85,
+        'railing_parapet',
+      )
+      // Rear forge wall (`lz = -3.10`) + bellows/cam-shaft + stone coal hearth + anvil stump + workbench/quench barrel
+      pushLocalObbCollider(
+        placedColliders,
+        millSt.id,
+        'forge_rear_wall',
+        millSt.worldX,
+        millSt.worldY,
+        millSt.worldZ,
+        millSt.yawRad,
+        3.52,
+        -3.1,
+        0,
+        2.0,
+        0.15,
+        -0.5,
+        4.1,
+        'building_wall',
+      )
+      pushLocalObbCollider(
+        placedColliders,
+        millSt.id,
+        'double_leather_bellows',
+        millSt.worldX,
+        millSt.worldY,
+        millSt.worldZ,
+        millSt.yawRad,
+        2.55,
+        -1.15,
+        0,
+        0.98,
+        0.54,
+        0.0,
+        2.6,
+        'craft_station',
+      )
+      pushLocalObbCollider(
+        placedColliders,
+        millSt.id,
+        'stone_coal_hearth_chimney',
+        millSt.worldX,
+        millSt.worldY,
+        millSt.worldZ,
+        millSt.yawRad,
+        3.55,
+        -1.65,
+        0,
+        1.05,
+        0.68,
+        0.0,
+        6.35,
+        'craft_station',
+      )
+      pushLocalObbCollider(
+        placedColliders,
+        millSt.id,
+        'anvil_stump_and_helve_hammer',
+        millSt.worldX,
+        millSt.worldY,
+        millSt.worldZ,
+        millSt.yawRad,
+        3.55,
+        0.02,
+        0,
+        0.36,
+        0.62,
+        0.0,
+        2.05,
+        'craft_station',
+      )
+      pushLocalObbCollider(
+        placedColliders,
+        millSt.id,
+        'quench_barrel_and_workbench',
+        millSt.worldX,
+        millSt.worldY,
+        millSt.worldZ,
+        millSt.yawRad,
+        4.84,
+        0.48,
+        0,
+        0.5,
+        1.08,
+        0.0,
+        1.45,
+        'craft_station',
+      )
+      pushLocalCircleCollider(
+        placedColliders,
+        millSt.id,
+        'gorge_boulder_nw',
+        millSt.worldX,
+        millSt.worldY,
+        millSt.worldZ,
+        millSt.yawRad,
+        -5.18,
+        -2.55,
+        0.58,
+        -0.6,
+        1.35,
+        'boulder',
+      )
+      pushLocalCircleCollider(
+        placedColliders,
+        millSt.id,
+        'gorge_boulder_sw',
+        millSt.worldX,
+        millSt.worldY,
+        millSt.worldZ,
+        millSt.yawRad,
+        -5.25,
+        0.95,
+        0.52,
+        -0.6,
+        1.3,
+        'boulder',
+      )
+    }
+
+    const distSt = structById.get('ruou_men_la_distillery_hero')
+    if (distSt) {
+      walkableDecks.push(
+        createLocalWalkableDeck(
+          'ruou_men_la_distillery_plinth',
+          'flat_plinth',
+          distSt.worldX,
+          distSt.worldY,
+          distSt.worldZ,
+          distSt.yawRad,
+          0,
+          0.425,
+          0,
+          6.75,
+          5.725,
+          (_lxRel, lzRel) => {
+            const lz = 0.425 + lzRel
+            return lz <= 5.15
+              ? 0.26
+              : THREE.MathUtils.lerp(0.26, 0.03, THREE.MathUtils.clamp((lz - 5.15) / 1.0, 0, 1))
+          },
+        ),
+      )
+      pushLocalObbCollider(
+        placedColliders,
+        distSt.id,
+        'brick_furnace_and_cho_go_stills',
+        distSt.worldX,
+        distSt.worldY,
+        distSt.worldZ,
+        distSt.yawRad,
+        -2.45,
+        -1.35,
+        0,
+        2.45,
+        1.08,
+        -0.5,
+        2.85,
+        'craft_station',
+      )
+      pushLocalObbCollider(
+        placedColliders,
+        distSt.id,
+        'chum_sanh_jar_cellar',
+        distSt.worldX,
+        distSt.worldY,
+        distSt.worldZ,
+        distSt.yawRad,
+        2.6,
+        -2.42,
+        0,
+        2.22,
+        0.82,
+        -0.5,
+        1.55,
+        'craft_station',
+      )
+      pushLocalObbCollider(
+        placedColliders,
+        distSt.id,
+        'men_la_yeast_bamboo_rack',
+        distSt.worldX,
+        distSt.worldY,
+        distSt.worldZ,
+        distSt.yawRad,
+        3.45,
+        0.95,
+        0,
+        1.28,
+        0.52,
+        -0.5,
+        2.25,
+        'craft_station',
+      )
+      pushLocalObbCollider(
+        placedColliders,
+        distSt.id,
+        'herb_mortar_and_maize_baskets',
+        distSt.worldX,
+        distSt.worldY,
+        distSt.worldZ,
+        distSt.yawRad,
+        0.45,
+        2.4,
+        0,
+        1.05,
+        0.52,
+        -0.5,
+        1.15,
+        'craft_station',
+      )
+      pushLocalObbCollider(
+        placedColliders,
+        distSt.id,
+        'tasting_table',
+        distSt.worldX,
+        distSt.worldY,
+        distSt.worldZ,
+        distSt.yawRad,
+        3.25,
+        3.25,
+        0,
+        0.82,
+        0.78,
+        -0.5,
+        1.25,
+        'craft_station',
+      )
+      pushLocalObbCollider(
+        placedColliders,
+        distSt.id,
+        'rear_bamboo_screen_wall',
+        distSt.worldX,
+        distSt.worldY,
+        distSt.worldZ,
+        distSt.yawRad,
+        0,
+        -3.9,
+        0,
+        5.65,
+        0.16,
+        -0.8,
+        3.8,
+        'building_wall',
+      )
+      pushLocalObbCollider(
+        placedColliders,
+        distSt.id,
+        'west_bamboo_screen_wall',
+        distSt.worldX,
+        distSt.worldY,
+        distSt.worldZ,
+        distSt.yawRad,
+        -5.6,
+        0,
+        0,
+        0.16,
+        3.95,
+        -0.8,
+        3.8,
+        'building_wall',
+      )
+    }
+
+    const thoCamSt = structById.get('tho_cam_brocade_workshop')
+    if (thoCamSt) {
+      walkableDecks.push(
+        createLocalWalkableDeck(
+          'tho_cam_brocade_plinth',
+          'flat_plinth',
+          thoCamSt.worldX,
+          thoCamSt.worldY,
+          thoCamSt.worldZ,
+          thoCamSt.yawRad,
+          0,
+          0.15,
+          0,
+          3.4,
+          2.75,
+          (_lxRel, lzRel) => {
+            const lz = 0.15 + lzRel
+            return lz <= 2.45
+              ? 0.195
+              : THREE.MathUtils.lerp(0.195, 0.03, THREE.MathUtils.clamp((lz - 2.45) / 0.45, 0, 1))
+          },
+        ),
+      )
+      pushLocalObbCollider(
+        placedColliders,
+        thoCamSt.id,
+        'wooden_brocade_loom',
+        thoCamSt.worldX,
+        thoCamSt.worldY,
+        thoCamSt.worldZ,
+        thoCamSt.yawRad,
+        -1.55,
+        -0.68,
+        0,
+        0.66,
+        0.74,
+        -0.5,
+        2.15,
+        'craft_station',
+      )
+      pushLocalObbCollider(
+        placedColliders,
+        thoCamSt.id,
+        'indigo_dye_vats',
+        thoCamSt.worldX,
+        thoCamSt.worldY,
+        thoCamSt.worldZ,
+        thoCamSt.yawRad,
+        -2.32,
+        1.52,
+        0.33,
+        0.66,
+        0.34,
+        -0.5,
+        1.25,
+        'craft_station',
+      )
+      for (const [idx, [rx, rz, ryaw]] of [
+        [1.05, 0.95, -0.14],
+        [1.62, -0.15, -0.1],
+        [2.15, -1.25, -0.06],
+      ].entries()) {
+        pushLocalObbCollider(
+          placedColliders,
+          thoCamSt.id,
+          `brocade_drying_rack_${idx + 1}`,
+          thoCamSt.worldX,
+          thoCamSt.worldY,
+          thoCamSt.worldZ,
+          thoCamSt.yawRad,
+          rx,
+          rz,
+          ryaw,
+          1.02,
+          0.16,
+          -0.5,
+          3.2,
+          'craft_station',
+        )
+      }
+    }
+
+    const daoFestSt = structById.get('dao_festival_bell_drum')
+    if (daoFestSt) {
+      walkableDecks.push(
+        createLocalWalkableDeck(
+          'dao_festival_courtyard_plinth',
+          'flat_plinth',
+          daoFestSt.worldX,
+          daoFestSt.worldY,
+          daoFestSt.worldZ,
+          daoFestSt.yawRad,
+          0,
+          0.15,
+          0,
+          3.18,
+          2.95,
+          (_lxRel, lzRel) => {
+            const lz = 0.15 + lzRel
+            return lz <= 2.6
+              ? 0.22
+              : THREE.MathUtils.lerp(0.22, 0.03, THREE.MathUtils.clamp((lz - 2.6) / 0.5, 0, 1))
+          },
+        ),
+      )
+      pushLocalObbCollider(
+        placedColliders,
+        daoFestSt.id,
+        'ceremonial_dragon_drum_frame',
+        daoFestSt.worldX,
+        daoFestSt.worldY,
+        daoFestSt.worldZ,
+        daoFestSt.yawRad,
+        -1.52,
+        0.18,
+        0.24,
+        0.88,
+        0.52,
+        -0.5,
+        2.65,
+        'craft_station',
+      )
+      pushLocalObbCollider(
+        placedColliders,
+        daoFestSt.id,
+        'bronze_chuong_dao_bell_rack',
+        daoFestSt.worldX,
+        daoFestSt.worldY,
+        daoFestSt.worldZ,
+        daoFestSt.yawRad,
+        1.38,
+        0.32,
+        -0.24,
+        1.18,
+        0.48,
+        -0.5,
+        2.65,
+        'craft_station',
+      )
+      pushLocalObbCollider(
+        placedColliders,
+        daoFestSt.id,
+        'ritual_altar_table',
+        daoFestSt.worldX,
+        daoFestSt.worldY,
+        daoFestSt.worldZ,
+        daoFestSt.yawRad,
+        0,
+        -0.42,
+        0,
+        0.68,
+        0.42,
+        -0.5,
+        1.25,
+        'craft_station',
+      )
+      for (const [gx, suffix] of [
+        [-1.55, 'festival_arch_post_w'],
+        [1.55, 'festival_arch_post_e'],
+      ] as const) {
+        pushLocalCircleCollider(
+          placedColliders,
+          daoFestSt.id,
+          suffix,
+          daoFestSt.worldX,
+          daoFestSt.worldY,
+          daoFestSt.worldZ,
+          daoFestSt.yawRad,
+          gx,
+          -1.76,
+          0.22,
+          -0.6,
+          3.65,
+          'craft_station',
+        )
+      }
+    }
+
+    const shanTeaSt = structById.get('shan_tuyet_ancient_tea_grove')
+    if (shanTeaSt) {
+      walkableDecks.push(
+        createLocalWalkableDeck(
+          'shan_tuyet_tea_terrace_plinth',
+          'flat_plinth',
+          shanTeaSt.worldX,
+          shanTeaSt.worldY,
+          shanTeaSt.worldZ,
+          shanTeaSt.yawRad,
+          0,
+          0.45,
+          0,
+          6.15,
+          5.7,
+          (_lxRel, lzRel) => {
+            const lz = 0.45 + lzRel
+            return lz <= 4.95
+              ? 0.24
+              : THREE.MathUtils.lerp(0.24, 0.03, THREE.MathUtils.clamp((lz - 4.95) / 1.2, 0, 1))
+          },
+        ),
+      )
+      for (const [idx, [tx, tz, tr]] of [
+        [-2.85, -1.15, 0.65],
+        [-3.55, 2.35, 0.52],
+        [0.55, -2.65, 0.48],
+      ].entries()) {
+        pushLocalCircleCollider(
+          placedColliders,
+          shanTeaSt.id,
+          `ancient_tea_trunk_${idx + 1}`,
+          shanTeaSt.worldX,
+          shanTeaSt.worldY,
+          shanTeaSt.worldZ,
+          shanTeaSt.yawRad,
+          tx,
+          tz,
+          tr,
+          -1.0,
+          5.6,
+          'craft_station',
+        )
+      }
+      pushLocalObbCollider(
+        placedColliders,
+        shanTeaSt.id,
+        'cast_iron_wok_stove',
+        shanTeaSt.worldX,
+        shanTeaSt.worldY,
+        shanTeaSt.worldZ,
+        shanTeaSt.yawRad,
+        3.35,
+        -1.92,
+        0,
+        0.95,
+        0.58,
+        -0.5,
+        2.45,
+        'craft_station',
+      )
+      pushLocalObbCollider(
+        placedColliders,
+        shanTeaSt.id,
+        'bamboo_withering_trays',
+        shanTeaSt.worldX,
+        shanTeaSt.worldY,
+        shanTeaSt.worldZ,
+        shanTeaSt.yawRad,
+        0.85,
+        0.65,
+        0,
+        0.58,
+        0.54,
+        -0.5,
+        1.65,
+        'craft_station',
+      )
+      pushLocalObbCollider(
+        placedColliders,
+        shanTeaSt.id,
+        'tea_tasting_table',
+        shanTeaSt.worldX,
+        shanTeaSt.worldY,
+        shanTeaSt.worldZ,
+        shanTeaSt.yawRad,
+        3.15,
+        2.05,
+        0,
+        0.95,
+        0.78,
+        -0.5,
+        1.05,
+        'craft_station',
+      )
+    }
+
+    for (const cayId of ['cay_neu_tay_village_plaza', 'cay_neu_riverside_festival'] as const) {
+      const caySt = structById.get(cayId)
+      if (caySt) {
+        pushLocalCircleCollider(
+          placedColliders,
+          caySt.id,
+          'stone_pedestal_and_pole',
+          caySt.worldX,
+          caySt.worldY,
+          caySt.worldZ,
+          caySt.yawRad,
+          0,
+          0,
+          1.36,
+          -2.0,
+          9.8,
+          'craft_station',
+        )
+      }
+    }
+
+    for (const jarId of ['men_la_jars_cafe', 'men_la_jars_tay_south'] as const) {
+      const jarSt = structById.get(jarId)
+      if (jarSt) {
+        pushLocalObbCollider(
+          placedColliders,
+          jarSt.id,
+          'earthenware_jars_and_trestle',
+          jarSt.worldX,
+          jarSt.worldY,
+          jarSt.worldZ,
+          jarSt.yawRad,
+          0,
+          0,
+          0,
+          1.45,
+          1.15,
+          -1.2,
+          1.68,
+          'craft_station',
+        )
+      }
+    }
+
+    for (const beeId of ['forest_bees_tea_terrace', 'forest_bees_riverside_meadow'] as const) {
+      const beeSt = structById.get(beeId)
+      if (beeSt) {
+        pushLocalCircleCollider(
+          placedColliders,
+          beeSt.id,
+          'honeycomb_boulder_and_tree',
+          beeSt.worldX,
+          beeSt.worldY,
+          beeSt.worldZ,
+          beeSt.yawRad,
+          -1.85,
+          -0.35,
+          1.05,
+          -1.2,
+          3.9,
+          'craft_station',
+        )
+        pushLocalObbCollider(
+          placedColliders,
+          beeSt.id,
+          'hollowed_log_beehive_cradle',
+          beeSt.worldX,
+          beeSt.worldY,
+          beeSt.worldZ,
+          beeSt.yawRad,
+          1.15,
+          0,
+          0,
+          0.78,
+          1.02,
+          -1.2,
+          1.55,
+          'craft_station',
+        )
+      }
+    }
+
+    for (const [wwId, wwPlace] of [
+      ['tay_waterwheel_nw_bank', wwNwPlace],
+      ['tay_waterwheel_se_cafe', wwSePlace],
+    ] as const) {
+      const wwSt = structById.get(wwId)
+      if (!wwSt) continue
+      const flowDir = wwPlace.flowDirection
+      const basinZ = THREE.MathUtils.clamp(wwPlace.shoreDistM + 4.1, 6.2, 8.8)
+      pushLocalObbCollider(
+        placedColliders,
+        wwSt.id,
+        'bamboo_waterwheel_crib',
+        wwSt.worldX,
+        wwSt.worldY,
+        wwSt.worldZ,
+        wwSt.yawRad,
+        0,
+        0,
+        0,
+        3.45,
+        1.18,
+        -2.5,
+        6.8,
+        'craft_station',
+      )
+      pushLocalObbCollider(
+        placedColliders,
+        wwSt.id,
+        'aqueduct_flume_trestles',
+        wwSt.worldX,
+        wwSt.worldY,
+        wwSt.worldZ,
+        wwSt.yawRad,
+        1.85 * flowDir,
+        0.5 * (2.45 + basinZ - 0.55),
+        0,
+        0.88,
+        Math.max(1.2, 0.5 * (basinZ - 3.0)),
+        -2.5,
+        5.5,
+        'infrastructure',
+      )
+      pushLocalObbCollider(
+        placedColliders,
+        wwSt.id,
+        'riverbank_stone_basin',
+        wwSt.worldX,
+        wwSt.worldY,
+        wwSt.worldZ,
+        wwSt.yawRad,
+        1.85 * flowDir,
+        basinZ + 0.36,
+        0,
+        1.25,
+        1.08,
+        -2.0,
+        6.2,
+        'craft_station',
+      )
+    }
+
+    // 7. Waterfront, Scenic Pavilions & Moored / Floating Vessels
+    const pierSt = structById.get('hao_nam_pier')
+    if (pierSt) {
+      const pCos = Math.cos(pierSt.yawRad)
+      const pSin = Math.sin(pierSt.yawRad)
+      const onshoreRelY =
+        world.getTerrainHeight(pierSt.worldX - 7.8 * pSin, pierSt.worldZ - 7.8 * pCos) - pierSt.worldY
+
+      walkableDecks.push(
+        createLocalWalkableDeck(
+          'hao_nam_pier_shore_plaza',
+          'pier_deck',
+          pierSt.worldX,
+          pierSt.worldY,
+          pierSt.worldZ,
+          pierSt.yawRad,
+          0,
+          -4.0,
+          0,
+          4.3,
+          3.8,
+          (_lxRel, lzRel) => {
+            const lz = -4.0 + lzRel
+            if (lz < -6.8) {
+              const u = THREE.MathUtils.clamp((lz + 7.8) / 1.0, 0, 1)
+              return THREE.MathUtils.lerp(onshoreRelY + 0.04, 1.35, u)
+            }
+            if (lz <= -3.2) return 1.35
+            return THREE.MathUtils.lerp(1.35, 0.538, THREE.MathUtils.clamp((lz + 3.2) / 3.0, 0, 1))
+          },
+        ),
+        createLocalWalkableDeck(
+          'hao_nam_pier_gangway',
+          'pier_deck',
+          pierSt.worldX,
+          pierSt.worldY,
+          pierSt.worldZ,
+          pierSt.yawRad,
+          0,
+          1.3,
+          0,
+          1.02,
+          1.55,
+          (_lxRel, lzRel) => {
+            const lz = 1.3 + lzRel
+            const rawGangY = 0.46 - 0.05 * (lz - 1.35)
+            if (lz > 2.55) {
+              return THREE.MathUtils.lerp(rawGangY, 0.45, THREE.MathUtils.clamp((lz - 2.55) / 0.3, 0, 1))
+            }
+            return rawGangY
+          },
+        ),
+        createLocalWalkableDeck(
+          'hao_nam_pier_pontoon_deck',
+          'pier_deck',
+          pierSt.worldX,
+          pierSt.worldY,
+          pierSt.worldZ,
+          pierSt.yawRad,
+          0,
+          5.0,
+          0,
+          7.95,
+          2.2,
+          () => 0.45,
+        ),
+      )
+
+      // Shore slipway stone wing-walls + water-edge flank curbs + gangway handrails + pontoon perimeter guard edges
+      for (const [sx, suffix] of [
+        [-4.8, 'shore_wingwall_w'],
+        [4.8, 'shore_wingwall_e'],
+      ] as const) {
+        pushLocalObbCollider(
+          placedColliders,
+          pierSt.id,
+          suffix,
+          pierSt.worldX,
+          pierSt.worldY,
+          pierSt.worldZ,
+          pierSt.yawRad,
+          sx,
+          -3.3,
+          0,
+          0.55,
+          3.5,
+          -3.0,
+          5.4,
+          'railing_parapet',
+        )
+      }
+      for (const [sx, suffix] of [
+        [-2.68, 'slipway_water_edge_w'],
+        [2.68, 'slipway_water_edge_e'],
+      ] as const) {
+        pushLocalObbCollider(
+          placedColliders,
+          pierSt.id,
+          suffix,
+          pierSt.worldX,
+          pierSt.worldY,
+          pierSt.worldZ,
+          pierSt.yawRad,
+          sx,
+          -0.2,
+          0,
+          1.62,
+          0.18,
+          -1.5,
+          2.1,
+          'railing_parapet',
+        )
+      }
+      for (const [sx, suffix] of [
+        [-1.0, 'gangway_handrail_w'],
+        [1.0, 'gangway_handrail_e'],
+      ] as const) {
+        pushLocalObbCollider(
+          placedColliders,
+          pierSt.id,
+          suffix,
+          pierSt.worldX,
+          pierSt.worldY,
+          pierSt.worldZ,
+          pierSt.yawRad,
+          sx,
+          1.35,
+          0,
+          0.12,
+          1.6,
+          -0.5,
+          1.95,
+          'railing_parapet',
+        )
+      }
+      pushLocalObbCollider(
+        placedColliders,
+        pierSt.id,
+        'pontoon_outer_edge',
+        pierSt.worldX,
+        pierSt.worldY,
+        pierSt.worldZ,
+        pierSt.yawRad,
+        0,
+        7.15,
+        0,
+        8.0,
+        0.18,
+        -1.0,
+        1.85,
+        'railing_parapet',
+      )
+      for (const [sx, suffix] of [
+        [-7.92, 'pontoon_end_w'],
+        [7.92, 'pontoon_end_e'],
+      ] as const) {
+        pushLocalObbCollider(
+          placedColliders,
+          pierSt.id,
+          suffix,
+          pierSt.worldX,
+          pierSt.worldY,
+          pierSt.worldZ,
+          pierSt.yawRad,
+          sx,
+          5.0,
+          0,
+          0.18,
+          2.2,
+          -1.0,
+          1.85,
+          'railing_parapet',
+        )
+      }
+      for (const [sx, suffix] of [
+        [-4.52, 'pontoon_inner_edge_w'],
+        [4.52, 'pontoon_inner_edge_e'],
+      ] as const) {
+        pushLocalObbCollider(
+          placedColliders,
+          pierSt.id,
+          suffix,
+          pierSt.worldX,
+          pierSt.worldY,
+          pierSt.worldZ,
+          pierSt.yawRad,
+          sx,
+          2.85,
+          0,
+          3.46,
+          0.18,
+          -1.0,
+          1.85,
+          'railing_parapet',
+        )
+      }
+      pushLocalObbCollider(
+        placedColliders,
+        pierSt.id,
+        'life_jacket_safety_rack',
+        pierSt.worldX,
+        pierSt.worldY,
+        pierSt.worldZ,
+        pierSt.yawRad,
+        -4.8,
+        3.7,
+        0,
+        1.05,
+        0.32,
+        0.2,
+        2.15,
+        'craft_station',
+      )
+      for (const [bx, suffix] of [
+        [-1.4, 'waiting_bench_w'],
+        [1.4, 'waiting_bench_e'],
+      ] as const) {
+        pushLocalObbCollider(
+          placedColliders,
+          pierSt.id,
+          suffix,
+          pierSt.worldX,
+          pierSt.worldY,
+          pierSt.worldZ,
+          pierSt.yawRad,
+          bx,
+          -4.8,
+          0,
+          0.9,
+          0.26,
+          1.1,
+          2.1,
+          'craft_station',
+        )
+      }
+    }
+
+    const sePavSt = structById.get('se_dam_viewpoint_pavilion')
+    if (sePavSt) {
+      walkableDecks.push(
+        createLocalWalkableDeck(
+          'se_dam_viewpoint_pavilion_plinth',
+          'flat_plinth',
+          sePavSt.worldX,
+          sePavSt.worldY,
+          sePavSt.worldZ,
+          sePavSt.yawRad,
+          0,
+          0,
+          0,
+          3.3,
+          3.3,
+          (lxRel, lzRel) => {
+            const r = Math.hypot(lxRel, lzRel)
+            if (r > 3.45) return null
+            return r <= 2.95 ? 0.43 : THREE.MathUtils.lerp(0.43, 0.05, (r - 2.95) / 0.5)
+          },
+        ),
+      )
+      for (let i = 0; i < 6; i++) {
+        const ang = (i / 6) * Math.PI * 2
+        pushLocalCircleCollider(
+          placedColliders,
+          sePavSt.id,
+          `pavilion_column_${i + 1}`,
+          sePavSt.worldX,
+          sePavSt.worldY,
+          sePavSt.worldZ,
+          sePavSt.yawRad,
+          Math.cos(ang) * 2.55,
+          Math.sin(ang) * 2.55,
+          0.24,
+          -1.0,
+          3.6,
+          'building_wall',
+        )
+      }
+      // Cliff-facing timber parapet rails on the `+Z` & side bays (leaving `-Z` entry open)
+      for (const [rx, rz, ryaw, suffix] of [
+        [0, 2.55, 0, 'cliff_rail_front'],
+        [-2.2, 1.28, -Math.PI / 3, 'cliff_rail_west'],
+        [2.2, 1.28, Math.PI / 3, 'cliff_rail_east'],
+      ] as const) {
+        pushLocalObbCollider(
+          placedColliders,
+          sePavSt.id,
+          suffix,
+          sePavSt.worldX,
+          sePavSt.worldY,
+          sePavSt.worldZ,
+          sePavSt.yawRad,
+          rx,
+          rz,
+          ryaw,
+          1.28,
+          0.14,
+          -0.5,
+          1.45,
+          'railing_parapet',
+        )
+      }
+    }
+
+    const fishSt = structById.get('diem_cau_ca_fishing_spot')
+    if (fishSt) {
+      const yStart = 0.87
+      const yEnd = Math.min(yStart - 0.04, Math.max(0.08, fishShoreRiseM + 0.16))
+      walkableDecks.push(
+        createLocalWalkableDeck(
+          'diem_cau_ca_boardwalk',
+          'pier_deck',
+          fishSt.worldX,
+          fishSt.worldY,
+          fishSt.worldZ,
+          fishSt.yawRad,
+          0,
+          -7.45,
+          0,
+          0.96,
+          4.65,
+          (_lxRel, lzRel) => {
+            const lz = -7.45 + lzRel
+            const u = THREE.MathUtils.clamp((lz - -2.95) / (-11.6 - -2.95), 0, 1)
+            return THREE.MathUtils.lerp(yStart + 0.02, yEnd + 0.02, u)
+          },
+        ),
+        createLocalWalkableDeck(
+          'diem_cau_ca_pavilion_deck',
+          'pier_deck',
+          fishSt.worldX,
+          fishSt.worldY,
+          fishSt.worldZ,
+          fishSt.yawRad,
+          0,
+          0,
+          0,
+          3.1,
+          3.1,
+          () => 0.98,
+        ),
+        createLocalWalkableDeck(
+          'diem_cau_ca_angling_jetty',
+          'pier_deck',
+          fishSt.worldX,
+          fishSt.worldY,
+          fishSt.worldZ,
+          fishSt.yawRad,
+          0,
+          5.3,
+          0,
+          0.9,
+          2.55,
+          (_lxRel, lzRel) => {
+            const lz = 5.3 + lzRel
+            return lz <= 3.65 ? 0.73 : 0.5
+          },
+        ),
+      )
+
+      for (const [sx, suffix] of [
+        [-0.92, 'boardwalk_handrail_w'],
+        [0.92, 'boardwalk_handrail_e'],
+      ] as const) {
+        pushLocalObbCollider(
+          placedColliders,
+          fishSt.id,
+          suffix,
+          fishSt.worldX,
+          fishSt.worldY,
+          fishSt.worldZ,
+          fishSt.yawRad,
+          sx,
+          -7.28,
+          0,
+          0.12,
+          4.35,
+          -0.5,
+          2.1,
+          'railing_parapet',
+        )
+      }
+      for (const [sx, suffix] of [
+        [-2.85, 'pavilion_water_rail_w'],
+        [2.85, 'pavilion_water_rail_e'],
+      ] as const) {
+        pushLocalObbCollider(
+          placedColliders,
+          fishSt.id,
+          suffix,
+          fishSt.worldX,
+          fishSt.worldY,
+          fishSt.worldZ,
+          fishSt.yawRad,
+          sx,
+          0,
+          0,
+          0.15,
+          2.75,
+          -0.5,
+          2.2,
+          'railing_parapet',
+        )
+      }
+      for (const [sx, suffix] of [
+        [-0.94, 'jetty_edge_w'],
+        [0.94, 'jetty_edge_e'],
+      ] as const) {
+        pushLocalObbCollider(
+          placedColliders,
+          fishSt.id,
+          suffix,
+          fishSt.worldX,
+          fishSt.worldY,
+          fishSt.worldZ,
+          fishSt.yawRad,
+          sx,
+          5.4,
+          0,
+          0.12,
+          2.45,
+          -0.5,
+          1.95,
+          'railing_parapet',
+        )
+      }
+      pushLocalObbCollider(
+        placedColliders,
+        fishSt.id,
+        'jetty_tip_edge',
+        fishSt.worldX,
+        fishSt.worldY,
+        fishSt.worldZ,
+        fishSt.yawRad,
+        0,
+        7.78,
+        0,
+        0.95,
+        0.14,
+        -0.5,
+        1.95,
+        'railing_parapet',
+      )
+    }
+
+    // Moored boats (`length` runs along local `Z`, `beam` along local `X` in `FloatingVillageAndBoats.ts`)
+    const cruiserSt = structById.get('moored_hao_nam_cruiser')
+    if (cruiserSt) {
+      pushLocalObbCollider(
+        placedColliders,
+        cruiserSt.id,
+        'tour_cruiser_hull',
+        cruiserSt.worldX,
+        cruiserSt.worldY,
+        cruiserSt.worldZ,
+        cruiserSt.yawRad,
+        0,
+        0,
+        0,
+        1.95,
+        9.35,
+        -1.2,
+        5.5,
+        'vessel',
+      )
+    }
+    const sampanSt = structById.get('moored_cove_sampan')
+    if (sampanSt) {
+      pushLocalObbCollider(
+        placedColliders,
+        sampanSt.id,
+        'wooden_sampan_hull',
+        sampanSt.worldX,
+        sampanSt.worldY,
+        sampanSt.worldZ,
+        sampanSt.yawRad,
+        0,
+        0,
+        0,
+        0.98,
+        4.25,
+        -0.8,
+        2.1,
+        'vessel',
+      )
+    }
+    for (const raftId of ['lang_chai_floating_village', 'be_ca_fish_cages'] as const) {
+      const raftSt = structById.get(raftId)
+      if (raftSt) {
+        pushLocalObbCollider(
+          placedColliders,
+          raftSt.id,
+          'floating_raft_compound',
+          raftSt.worldX,
+          raftSt.worldY,
+          raftSt.worldZ,
+          raftSt.yawRad,
+          0,
+          0.8,
+          0,
+          7.6,
+          9.2,
+          -3.2,
+          5.8,
+          'vessel',
+        )
+      }
+    }
+  }
 
   // ==========================================================================
   // 8. Warm Nocturnal Accent PointLights (Zero Daytime Cost — Controlled by SkySys)
@@ -4841,6 +7794,213 @@ export function assembleNaHangWorld(options: WorldAssemblyOptions): WorldAssembl
   ]
 
   // ==========================================================================
+  // 9B. Optimize Static Architectural Groups & Partial-Static Hero Compounds
+  // ==========================================================================
+  for (let i = 0; i < staticStructureGroups.length; i++) {
+    optimizeStaticStructureGroup(staticStructureGroups[i])
+  }
+
+  const protectedMaterials = new Set<THREE.Material>(nocturnalMaterials)
+  const damHeadworksPivots =
+    (damHeadworksBuild.group.userData.__radialGatePivots as THREE.Object3D[] | undefined) ?? []
+  const damBuildPivots =
+    (damBuild.group.userData.__radialGatePivots as THREE.Object3D[] | undefined) ?? []
+  const phRig = powerhouseBuild.group.userData.__powerhouseMechanicsRig as
+    | {
+        unitRotors?: THREE.Object3D[]
+        downstreamRoofFlapPivot?: THREE.Object3D
+        clerestoryShutterPivot?: THREE.Object3D
+        lowerFrontCutawayGroup?: THREE.Object3D
+      }
+    | undefined
+
+  optimizePartiallyAnimatedGroup(
+    damHeadworksBuild.group,
+    [
+      damHeadworksBuild.namedNodes.radialTainterGates,
+      damHeadworksBuild.namedNodes.radialGateLeaf_0,
+      damHeadworksBuild.namedNodes.radialGateLeaf_1,
+      damHeadworksBuild.namedNodes.radialGateLeaf_2,
+      damHeadworksBuild.namedNodes.radialGateLeaf_3,
+      ...damHeadworksPivots,
+    ],
+    protectedMaterials,
+  )
+  optimizePartiallyAnimatedGroup(
+    damBuild.group,
+    [
+      damBuild.namedNodes.radialTainterGates,
+      damBuild.namedNodes.radialGateLeaf_0,
+      damBuild.namedNodes.radialGateLeaf_1,
+      damBuild.namedNodes.radialGateLeaf_2,
+      damBuild.namedNodes.radialGateLeaf_3,
+      ...damBuildPivots,
+    ],
+    protectedMaterials,
+  )
+  optimizePartiallyAnimatedGroup(
+    powerhouseBuild.group,
+    [
+      powerhouseBuild.namedNodes.unitRotor_0,
+      powerhouseBuild.namedNodes.unitRotor_1,
+      powerhouseBuild.namedNodes.unitRotor_2,
+      powerhouseBuild.namedNodes.downstreamRoofFlapPivot,
+      powerhouseBuild.namedNodes.clerestoryShutterPivot,
+      powerhouseBuild.namedNodes.lowerFrontCutawayGroup,
+      powerhouseBuild.namedNodes.indoorBridgeCraneGroup,
+      powerhouseBuild.namedNodes.tailraceGantryCraneGroup,
+      phRig?.downstreamRoofFlapPivot,
+      phRig?.clerestoryShutterPivot,
+      phRig?.lowerFrontCutawayGroup,
+      ...(phRig?.unitRotors ?? []),
+    ],
+    protectedMaterials,
+  )
+  optimizePartiallyAnimatedGroup(
+    watermillForgeBuild.group,
+    [
+      watermillForgeBuild.namedNodes.sluiceGateLeaf,
+      watermillForgeBuild.namedNodes.sluiceHandwheel,
+      watermillForgeBuild.namedNodes.elevatedWoodenFlumeAndJet,
+      watermillForgeBuild.namedNodes.overshotHardwoodBambooWheel,
+      watermillForgeBuild.namedNodes.wheelRotor,
+      watermillForgeBuild.namedNodes.meshedWoodenGearTrainAndShafts,
+      watermillForgeBuild.namedNodes.verticalFrameSawAndLogCarriage,
+      watermillForgeBuild.namedNodes.doubleChamberLeatherBellows,
+      watermillForgeBuild.namedNodes.stoneCoalHearthAndChimney,
+      watermillForgeBuild.namedNodes.camHelveTripHammerAndAnvil,
+      watermillForgeBuild.namedNodes.cutawayRoofFrontGroup,
+      watermillForgeBuild.namedNodes.shutterLeftGroup,
+      watermillForgeBuild.namedNodes.shutterRightGroup,
+      watermillForgeBuild.namedNodes.shutterWestGroup,
+      blacksmithArtisan.group,
+    ],
+    protectedMaterials,
+  )
+
+  // Floating pier, moored vessels & fish-cage villages
+  optimizePartiallyAnimatedGroup(pierBuild.group, [], protectedMaterials)
+  if (mooredCruiser.group.parent) {
+    optimizePartiallyAnimatedGroup(
+      mooredCruiser.group,
+      [mooredCruiser.namedNodes.flagNode],
+      protectedMaterials,
+    )
+  }
+  if (mooredSampan.group.parent) {
+    optimizePartiallyAnimatedGroup(
+      mooredSampan.group,
+      [mooredSampan.namedNodes.flagNode],
+      protectedMaterials,
+    )
+  }
+  optimizePartiallyAnimatedGroup(
+    langChaiBuild.group,
+    [langChaiBuild.namedNodes.lanternGlow],
+    protectedMaterials,
+  )
+  optimizePartiallyAnimatedGroup(
+    beCaBuild.group,
+    [beCaBuild.namedNodes.lanternGlow],
+    protectedMaterials,
+  )
+
+  // Riverside waterwheels & cultural artisan workshops
+  optimizePartiallyAnimatedGroup(
+    waterwheelNw.group,
+    [
+      waterwheelNw.namedNodes.wheelRotor,
+      waterwheelNw.namedNodes.pouringWaterArcDroplets,
+      waterwheelNw.namedNodes.lanternGlow,
+    ],
+    protectedMaterials,
+  )
+  optimizePartiallyAnimatedGroup(
+    waterwheelSe.group,
+    [
+      waterwheelSe.namedNodes.wheelRotor,
+      waterwheelSe.namedNodes.pouringWaterArcDroplets,
+      waterwheelSe.namedNodes.lanternGlow,
+    ],
+    protectedMaterials,
+  )
+  optimizePartiallyAnimatedGroup(
+    distilleryBuild.group,
+    [distilleryBuild.namedNodes.risingGhibliSteamPlumes, distillerArtisan.group],
+    protectedMaterials,
+  )
+  if (jarCafeBuild) {
+    optimizePartiallyAnimatedGroup(jarCafeBuild.group, [], protectedMaterials)
+  }
+  optimizePartiallyAnimatedGroup(jarSouth.group, [], protectedMaterials)
+  optimizePartiallyAnimatedGroup(
+    cayNeuWest.group,
+    [
+      cayNeuWest.namedNodes.whipPivot,
+      cayNeuWest.namedNodes.cosmicSunMoonHoop,
+      cayNeuWest.namedNodes.quaConAndFiveColorRibbons,
+      cayNeuWest.namedNodes.festivalBannerAndLantern,
+      cayNeuWest.namedNodes.lanternGlow,
+      hatThenArtisan.group,
+      fluteChildArtisan.group,
+    ],
+    protectedMaterials,
+  )
+  optimizePartiallyAnimatedGroup(
+    cayNeuCamp.group,
+    [
+      cayNeuCamp.namedNodes.whipPivot,
+      cayNeuCamp.namedNodes.cosmicSunMoonHoop,
+      cayNeuCamp.namedNodes.quaConAndFiveColorRibbons,
+      cayNeuCamp.namedNodes.festivalBannerAndLantern,
+      cayNeuCamp.namedNodes.lanternGlow,
+    ],
+    protectedMaterials,
+  )
+  optimizePartiallyAnimatedGroup(
+    thoCamBuild.group,
+    [
+      thoCamBuild.namedNodes.drapedBrocadeTextiles,
+      thoCamBuild.namedNodes.lanternGlow,
+      thoCamBuild.namedNodes.tayWoodenWeavingLoom,
+      weaverArtisan.group,
+    ],
+    protectedMaterials,
+  )
+  optimizePartiallyAnimatedGroup(
+    daoFestBuild.group,
+    [
+      daoFestBuild.namedNodes.ceremonialBarrelDrum,
+      daoFestBuild.namedNodes.graduatedBronzeBellRack,
+      daoFestBuild.namedNodes.hangingBrassCymbals,
+      daoFestBuild.namedNodes.redDaoCeremonialArchBanner,
+      daoFestBuild.namedNodes.nocturnalFestivalLanterns,
+      drummerArtisan.group,
+    ],
+    protectedMaterials,
+  )
+  optimizePartiallyAnimatedGroup(
+    shanTeaBuild.group,
+    [
+      shanTeaBuild.namedNodes.ancientShanTeaTrees,
+      shanTeaBuild.namedNodes.roastingSteamWisps,
+      shanTeaBuild.namedNodes.roastingPavilionLantern,
+      teaRoasterArtisan.group,
+    ],
+    protectedMaterials,
+  )
+  optimizePartiallyAnimatedGroup(
+    beeTeaBuild.group,
+    [beeTeaBuild.namedNodes.animatedGhibliHoneybeeSwarm],
+    protectedMaterials,
+  )
+  optimizePartiallyAnimatedGroup(
+    beeMeadowBuild.group,
+    [beeMeadowBuild.namedNodes.animatedGhibliHoneybeeSwarm],
+    protectedMaterials,
+  )
+
+  // ==========================================================================
   // 10. Enforce 100% Matte Studio Ghibli Gouache Gate & Register Nocturnal Glow
   // ==========================================================================
   root.traverse((obj) => {
@@ -4852,6 +8012,7 @@ export function assembleNaHangWorld(options: WorldAssemblyOptions): WorldAssembl
       }
     }
   })
+  root.updateMatrixWorld(true)
 
   if (skySys) {
     skySys.registerNocturnalMaterials(nocturnalMaterials, 1.15)
@@ -5069,9 +8230,32 @@ export function assembleNaHangWorld(options: WorldAssemblyOptions): WorldAssembl
     if (root.parent) root.parent.remove(root)
   }
 
-  const update = (dt: number, elapsed: number): void => {
+  const ARTISAN_THROTTLE_DIST_SQ_M = 180 * 180
+  const WATERMILL_THROTTLE_DIST_SQ_M = 220 * 220
+  const _tmpWatermillPos = new THREE.Vector3()
+  let artisanFrameCounter = 0
+  let watermillAccumDt = 0
+
+  const update = (dt: number, elapsed: number, cameraPos?: THREE.Vector3): void => {
     const snap = mechanics.step(dt)
-    watermillForgeBuild.updateMechanics(dt, elapsed, snap)
+    if (!cameraPos) {
+      watermillAccumDt = 0
+      watermillForgeBuild.updateMechanics(dt, elapsed, snap)
+    } else {
+      watermillForgeBuild.group.getWorldPosition(_tmpWatermillPos)
+      if (_tmpWatermillPos.distanceToSquared(cameraPos) <= WATERMILL_THROTTLE_DIST_SQ_M) {
+        const stepDt = watermillAccumDt > 0 ? Math.min(0.1, dt + watermillAccumDt) : dt
+        watermillAccumDt = 0
+        watermillForgeBuild.updateMechanics(stepDt, elapsed, snap)
+      } else {
+        watermillAccumDt += dt
+        if ((artisanFrameCounter & 3) === 0) {
+          const stepDt = Math.min(0.1, watermillAccumDt)
+          watermillAccumDt = 0
+          watermillForgeBuild.updateMechanics(stepDt, elapsed, snap)
+        }
+      }
+    }
     setDamRadialGateOpening(damBuild, snap.damGateLift01)
     updatePowerhouseMechanics(powerhouseBuild, snap.turbineAngleRad, snap.cutawayAmount01)
     waterwheelNw.setRiverFlowFactor?.(snap.riverWheelSpeedFactor)
@@ -5081,11 +8265,36 @@ export function assembleNaHangWorld(options: WorldAssemblyOptions): WorldAssembl
     for (let i = 0; i < animatedUpdaters.length; i++) {
       animatedUpdaters[i](dt, elapsed)
     }
+
+    for (let i = 0; i < artisanUpdaters.length; i++) {
+      const entry = artisanUpdaters[i]
+      if (!cameraPos) {
+        entry.update(dt, elapsed)
+        continue
+      }
+      entry.group.getWorldPosition(entry.worldPos)
+      const distSq = entry.worldPos.distanceToSquared(cameraPos)
+      if (distSq <= ARTISAN_THROTTLE_DIST_SQ_M) {
+        const stepDt = entry.accumDt > 0 ? Math.min(0.1, dt + entry.accumDt) : dt
+        entry.accumDt = 0
+        entry.update(stepDt, elapsed)
+      } else {
+        entry.accumDt += dt
+        if (((artisanFrameCounter + entry.phase) & 3) === 0) {
+          const stepDt = Math.min(0.1, entry.accumDt)
+          entry.accumDt = 0
+          entry.update(stepDt, elapsed)
+        }
+      }
+    }
+    artisanFrameCounter = (artisanFrameCounter + 1) | 0
   }
 
   return {
     group: root,
     placedStructures,
+    placedColliders,
+    walkableDecks,
     craftArtisans,
     mechanics,
     watermillForgeBuild,
