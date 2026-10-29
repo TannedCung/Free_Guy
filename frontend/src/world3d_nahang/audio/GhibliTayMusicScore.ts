@@ -28,21 +28,72 @@ const MODE_SWITCH_FADE_IN_SEC = 0.55
 const ASSET_HOTSWAP_CROSSFADE_SEC = 0.45
 const ASSET_TRACK_TRIM_GAIN = 1.0
 const ASSET_WAIT_GRACE_SEC = 2.0
+const MAX_DUAL_DECK_OVERLAP_SEC = 4.2
 
-const SUITE_BGM_ASSET_IDS: Record<NaHangMusicSuiteId, string> = {
-  dawn: 'bgm_dawn_mist',
-  day: 'bgm_day_terraces',
-  golden_sunset: 'bgm_sunset_hearth',
-  night: 'bgm_night_starlight',
-  hat_then_dan_tinh: 'bgm_hat_then_dan_tinh',
+interface BgmMovementSpec {
+  readonly assetId: string
+  readonly title: string
 }
 
-const SUITE_BGM_ASSET_REST_SEC: Record<NaHangMusicSuiteId, number> = {
-  dawn: 14.8,
-  day: 14.2,
-  golden_sunset: 15.0,
-  night: 15.8,
-  hat_then_dan_tinh: 14.5,
+const SUITE_BGM_PLAYLISTS: Record<NaHangMusicSuiteId, ReadonlyArray<BgmMovementSpec>> = {
+  dawn: [
+    {
+      assetId: 'bgm_dawn_mist',
+      title: 'Misty Gorge Awakening — I. F Lydian Dawn Suite (Sáo Trúc, Đàn Tính & Felt Piano)',
+    },
+    {
+      assetId: 'bgm_dawn_bamboo_dew',
+      title: 'Misty Gorge Awakening — II. Dew on Bamboo Groves (Celesta, Sáo Trúc & Đàn Tính)',
+    },
+  ],
+  day: [
+    {
+      assetId: 'bgm_day_terraces',
+      title: 'Sunlit Tày Terraces — I. Pastoral Stroll (G Lydian Piano & Đàn Tính)',
+    },
+    {
+      assetId: 'bgm_day_river_breeze',
+      title: 'Sunlit Tày Terraces — II. Sông Gâm Breeze (D6/9 Flute, Cello & Đàn Tính)',
+    },
+    {
+      assetId: 'bgm_day_shan_tuyet_clouds',
+      title: 'Sunlit Tày Terraces — III. Clouds Over Ancient Tea Trees (C Lydian & Đàn Tính)',
+    },
+  ],
+  golden_sunset: [
+    {
+      assetId: 'bgm_sunset_hearth',
+      title: 'Amber Dusk Over Sông Gâm — I. Hearthside Ballad (Solo Cello & Đàn Tính)',
+    },
+    {
+      assetId: 'bgm_sunset_golden_boats',
+      title: 'Amber Dusk Over Sông Gâm — II. Returning Sampans (Ab Lydian Cello & Gourd Lute)',
+    },
+  ],
+  night: [
+    {
+      assetId: 'bgm_night_starlight',
+      title: 'Starlit Valley Nocturne — I. Db Major 9 Lullaby (Felt Piano, Celesta & Đàn Tính)',
+    },
+    {
+      assetId: 'bgm_night_firefly_cove',
+      title: 'Starlit Valley Nocturne — II. Firefly Cove Lullaby (Celesta, Flute & Đàn Tính)',
+    },
+  ],
+  hat_then_dan_tinh: [
+    {
+      assetId: 'bgm_hat_then_dan_tinh',
+      title: 'Hát Then & Đàn Tính — I. Sacred Gourd Lute (Xóc Nhạc, Sáo Trúc & Strings)',
+    },
+    {
+      assetId: 'bgm_hat_then_moon_dance',
+      title: 'Hát Then & Đàn Tính — II. Highland Lantern Dance (F Major 9 & D Pentatonic)',
+    },
+    {
+      assetId: 'bgm_hat_then_brocade_loom',
+      title: 'Hát Then & Đàn Tính — III. Song of the Brocade Loom (D Pentatonic & G Add9)',
+    },
+  ],
 }
 
 // Pre-baked warm soft-saturation glottal transfer curve (evaluated once at module load — zero runtime GC)
@@ -1598,10 +1649,27 @@ export function createGhibliTayMusicScore(
   suiteCrossfadeGain.connect(masterScoreTrim)
   masterScoreTrim.connect(duckingGain)
 
-  // Dedicated submix gain for fallback procedural synthesis (allows seamless hot-swap to stereo .ogg)
+  // Dedicated submix gain for fallback procedural synthesis — KEPT DISCONNECTED from suiteCrossfadeGain
+  // until offline fallback synth actually plays, so chamberConvolver + 18 filters cost 0.0% WebAudio CPU!
   const synthMasterTrim = ctx.createGain()
   synthMasterTrim.gain.value = 0.58
-  synthMasterTrim.connect(suiteCrossfadeGain)
+  let synthStageConnected = false
+  const connectSynthStageIfNeeded = (): void => {
+    if (!synthStageConnected && !disposed) {
+      synthMasterTrim.connect(suiteCrossfadeGain)
+      synthStageConnected = true
+    }
+  }
+  const disconnectSynthStage = (): void => {
+    if (synthStageConnected) {
+      try {
+        synthMasterTrim.disconnect()
+      } catch {
+        // Ignore already disconnected
+      }
+      synthStageConnected = false
+    }
+  }
 
   const synthSubmixGain = ctx.createGain()
   synthSubmixGain.gain.value = 1.0
@@ -2692,6 +2760,7 @@ export function createGhibliTayMusicScore(
   }
 
   const triggerScoreEvent = (ev: ScoreEvent, startTime: number, now: number): void => {
+    connectSynthStageIfNeeded()
     switch (ev.instrument) {
       case 'piano':
         playFeltPiano(ev, startTime, now)
@@ -2719,8 +2788,14 @@ export function createGhibliTayMusicScore(
   }
 
   // --------------------------------------------------------------------------
-  // 4. Asset-First Stereo `.ogg` Playback + Fallback Lookahead Scheduler
+  // 4. Dual-Deck Seamless `.ogg` Overlap Crossfader + Offline Synth Fallback
   // --------------------------------------------------------------------------
+  interface AssetDeckHandle {
+    source: AudioBufferSourceNode
+    gainNode: GainNode
+    endTime: number
+  }
+
   let initialized = false
   let audioStarted = false
   let musicMode: NaHangMusicMode = 'auto_diurnal'
@@ -2739,6 +2814,14 @@ export function createGhibliTayMusicScore(
     hat_then_dan_tinh: 0,
   }
 
+  const movementCursors: Record<NaHangMusicSuiteId, number> = {
+    dawn: 0,
+    day: 0,
+    golden_sunset: 0,
+    night: 0,
+    hat_then_dan_tinh: 0,
+  }
+
   let isResting = false
   let cueStartTime = 0
   let eventCursor = 0
@@ -2746,43 +2829,229 @@ export function createGhibliTayMusicScore(
   let currentDuckingDb = 0
   let lastAppliedDuckingDb = 999
 
-  let activeAssetSource: AudioBufferSourceNode | null = null
-  let activeAssetGain: GainNode | null = null
-  let activeTrackUsingAsset = false
-  let activeAssetDurationSec = 0
-  const subscribedAssetSuites = new Set<NaHangMusicSuiteId>()
+  interface StreamDeckSlot {
+    el: HTMLAudioElement
+    mediaNode: MediaElementAudioSourceNode
+    gainNode: GainNode
+    pauseTimer: ReturnType<typeof setTimeout> | null
+  }
 
-  const stopActiveAssetTrack = (when: number): void => {
-    const src = activeAssetSource
-    const gn = activeAssetGain
-    activeAssetSource = null
-    activeAssetGain = null
-    activeTrackUsingAsset = false
-    activeAssetDurationSec = 0
-    if (!src) return
+  const canStreamMediaElementBgm =
+    Boolean(assetBank) &&
+    typeof window !== 'undefined' &&
+    typeof Audio === 'function' &&
+    typeof ctx.createMediaElementSource === 'function' &&
+    !/jsdom/i.test(typeof navigator !== 'undefined' ? navigator.userAgent || '' : '')
+
+  const streamDecks: [StreamDeckSlot | null, StreamDeckSlot | null] = [null, null]
+  let activeStreamSlot: 0 | 1 = 1
+  let activeStreamDeck: StreamDeckSlot | null = null
+  let activeTrackIsStreaming = false
+  let streamCrossfadeTriggered = false
+  let lastStreamPlayRetryTime = -10
+
+  let activeDeck: AssetDeckHandle | null = null
+  const fadingOutDecks: AssetDeckHandle[] = []
+  let activeTrackUsingAsset = false
+  let activeAssetBuffer: AudioBuffer | null = null
+  let activeAssetDurationSec = 0
+  let activeAssetId = SUITE_BGM_PLAYLISTS.day[0].assetId
+  let activeAssetTitle = SUITE_BGM_PLAYLISTS.day[0].title
+  const subscribedAssetIds = new Set<string>()
+
+  const getOrCreateStreamDeck = (slotIdx: 0 | 1): StreamDeckSlot => {
+    const existing = streamDecks[slotIdx]
+    if (existing) {
+      if (existing.pauseTimer !== null) {
+        clearTimeout(existing.pauseTimer)
+        existing.pauseTimer = null
+      }
+      return existing
+    }
+    const el = new Audio()
+    el.preload = 'auto'
+    el.loop = false
+    const mediaNode = ctx.createMediaElementSource(el)
+    const gainNode = ctx.createGain()
+    gainNode.gain.value = 0.0001
+    mediaNode.connect(gainNode)
+    gainNode.connect(suiteCrossfadeGain)
+    const created: StreamDeckSlot = {
+      el,
+      mediaNode,
+      gainNode,
+      pauseTimer: null,
+    }
+    streamDecks[slotIdx] = created
+    return created
+  }
+
+  const fadeOutStreamingDeck = (deck: StreamDeckSlot, now: number, fadeSec: number): void => {
+    if (deck.pauseTimer !== null) {
+      clearTimeout(deck.pauseTimer)
+      deck.pauseTimer = null
+    }
+    const p = deck.gainNode.gain
+    const held = clamp(p.value || ASSET_TRACK_TRIM_GAIN, 0.0001, ASSET_TRACK_TRIM_GAIN)
+    p.cancelScheduledValues(now)
+    p.setValueAtTime(held, now)
+    if (fadeSec > 0.02) {
+      p.linearRampToValueAtTime(0.0001, now + fadeSec)
+      deck.pauseTimer = setTimeout(() => {
+        deck.pauseTimer = null
+        try {
+          deck.el.pause()
+        } catch {
+          // Ignore pause errors
+        }
+      }, Math.ceil((fadeSec + 0.15) * 1000))
+    } else {
+      p.setValueAtTime(0.0001, now)
+      try {
+        deck.el.pause()
+      } catch {
+        // Ignore pause errors
+      }
+    }
+  }
+
+  const launchStreamingMovement = (
+    movement: BgmMovementSpec,
+    cursor: number,
+    startAt: number,
+    fadeInTrackSec: number,
+  ): void => {
+    disconnectSynthStage()
+    const nextSlot: 0 | 1 = activeStreamSlot === 0 ? 1 : 0
+    const deck = getOrCreateStreamDeck(nextSlot)
+    const targetUrl = `/assets/na_hang_audio/bgm/${movement.assetId}.ogg`
+    if (!deck.el.src.endsWith(targetUrl)) {
+      deck.el.src = targetUrl
+    }
     try {
-      src.stop(Math.max(0, when))
+      deck.el.currentTime = 0
+    } catch {
+      // Metadata still opening
+    }
+
+    const gp = deck.gainNode.gain
+    gp.cancelScheduledValues(startAt)
+    if (fadeInTrackSec > 0.02) {
+      gp.setValueAtTime(0.0001, startAt)
+      gp.linearRampToValueAtTime(ASSET_TRACK_TRIM_GAIN, startAt + fadeInTrackSec)
+    } else {
+      gp.setValueAtTime(ASSET_TRACK_TRIM_GAIN, startAt)
+    }
+
+    if (ctx.state === 'running') {
+      lastStreamPlayRetryTime = startAt
+      void deck.el.play().catch(() => {})
+    }
+
+    activeStreamSlot = nextSlot
+    activeStreamDeck = deck
+    activeTrackUsingAsset = true
+    activeTrackIsStreaming = true
+    streamCrossfadeTriggered = false
+    activeAssetId = movement.assetId
+    activeAssetTitle = movement.title
+    activeAssetDurationSec = 210
+    movementCursors[activeSuiteId] = cursor
+    cueStartTime = startAt
+    isResting = false
+  }
+
+  const stopSingleDeck = (deck: AssetDeckHandle, when: number): void => {
+    try {
+      deck.source.stop(Math.max(0, when))
     } catch {
       try {
-        src.disconnect()
-        gn?.disconnect()
+        deck.source.disconnect()
+        deck.gainNode.disconnect()
       } catch {
         // Ignore already disconnected
       }
     }
   }
 
-  const stopAllPlaybackAt = (when: number): void => {
-    stopAllVoicesAt(when)
-    stopActiveAssetTrack(when)
+  const pruneFadingOutDecks = (now: number): void => {
+    let writeIdx = 0
+    for (let i = 0; i < fadingOutDecks.length; i++) {
+      if (fadingOutDecks[i].endTime > now) {
+        fadingOutDecks[writeIdx++] = fadingOutDecks[i]
+      }
+    }
+    fadingOutDecks.length = writeIdx
   }
 
-  const startAssetBufferCue = (buf: AudioBuffer, startAt: number, fadeInTrackSec: number): void => {
-    stopActiveAssetTrack(startAt)
-    activeTrackUsingAsset = true
-    activeAssetDurationSec = Math.max(0.25, buf.duration)
-    cueStartTime = startAt
+  const stopAllAssetDecksAt = (when: number): void => {
+    if (activeStreamDeck) {
+      fadeOutStreamingDeck(activeStreamDeck, when, 0)
+      activeStreamDeck = null
+    }
+    for (let s = 0; s < 2; s++) {
+      const sd = streamDecks[s]
+      if (sd) {
+        if (sd.pauseTimer !== null) {
+          clearTimeout(sd.pauseTimer)
+          sd.pauseTimer = null
+        }
+        try {
+          sd.el.pause()
+        } catch {
+          // Ignore pause errors
+        }
+      }
+    }
+    activeTrackIsStreaming = false
+    streamCrossfadeTriggered = false
 
+    if (activeDeck) {
+      stopSingleDeck(activeDeck, when)
+      activeDeck = null
+    }
+    for (let i = 0; i < fadingOutDecks.length; i++) {
+      stopSingleDeck(fadingOutDecks[i], when)
+    }
+    fadingOutDecks.length = 0
+    activeTrackUsingAsset = false
+    activeAssetBuffer = null
+    activeAssetDurationSec = 0
+  }
+
+  const stopAllPlaybackAt = (when: number): void => {
+    stopAllVoicesAt(when)
+    stopAllAssetDecksAt(when)
+  }
+
+  const pickAvailableMovement = (
+    suiteId: NaHangMusicSuiteId,
+    preferredCursor: number,
+  ): { cursor: number; movement: BgmMovementSpec; buffer: AudioBuffer } | null => {
+    if (!assetBank) return null
+    const playlist = SUITE_BGM_PLAYLISTS[suiteId]
+    const n = playlist.length
+    const base = ((preferredCursor % n) + n) % n
+    for (let k = 0; k < n; k++) {
+      const idx = (base + k) % n
+      const mov = playlist[idx]
+      const buf = assetBank.getBuffer(mov.assetId)
+      if (buf && buf.duration > 0.25) {
+        return { cursor: idx, movement: mov, buffer: buf }
+      }
+    }
+    return null
+  }
+
+  const launchDeck = (
+    buf: AudioBuffer,
+    movement: BgmMovementSpec,
+    cursor: number,
+    startAt: number,
+    fadeInTrackSec: number,
+  ): void => {
+    pruneFadingOutDecks(startAt)
+    const dur = Math.max(0.35, buf.duration)
     const trackGain = ctx.createGain()
     if (fadeInTrackSec > 0) {
       trackGain.gain.setValueAtTime(0.0001, startAt)
@@ -2799,13 +3068,15 @@ export function createGhibliTayMusicScore(
     src.connect(trackGain)
     src.start(startAt)
 
-    activeAssetSource = src
-    activeAssetGain = trackGain
+    const deck: AssetDeckHandle = {
+      source: src,
+      gainNode: trackGain,
+      endTime: startAt + dur + 0.1,
+    }
 
     src.onended = () => {
-      if (activeAssetSource === src) {
-        activeAssetSource = null
-        activeAssetGain = null
+      if (activeDeck === deck) {
+        activeDeck = null
       }
       try {
         src.disconnect()
@@ -2814,36 +3085,105 @@ export function createGhibliTayMusicScore(
         // Safe cleanup
       }
     }
+
+    activeDeck = deck
+    disconnectSynthStage()
+    activeTrackUsingAsset = true
+    activeTrackIsStreaming = false
+    activeAssetBuffer = buf
+    activeAssetDurationSec = dur
+    activeAssetId = movement.assetId
+    activeAssetTitle = movement.title
+    movementCursors[activeSuiteId] = cursor
+    cueStartTime = startAt
+    isResting = false
+
+    // Warm-prefetch the next movement in this suite's playlist so Dual-Deck crossfade is instant
+    const playlist = SUITE_BGM_PLAYLISTS[activeSuiteId]
+    if (assetBank && playlist.length > 1) {
+      const nextMov = playlist[(cursor + 1) % playlist.length]
+      assetBank.getBuffer(nextMov.assetId)
+    }
   }
 
-  const ensureAssetReadySubscription = (suiteId: NaHangMusicSuiteId): void => {
-    if (!assetBank || subscribedAssetSuites.has(suiteId)) return
-    subscribedAssetSuites.add(suiteId)
-    const assetId = SUITE_BGM_ASSET_IDS[suiteId]
-    assetBank.onAssetReady(assetId, (decodedBuf) => {
-      if (
-        disposed ||
-        !audioStarted ||
-        isResting ||
-        pendingSuiteId !== null ||
-        activeSuiteId !== suiteId ||
-        activeTrackUsingAsset ||
-        decodedBuf.duration <= 0.25
-      ) {
-        return
+  const crossfadeToNextMovementDeck = (now: number, overlapSec: number): void => {
+    const outgoing = activeDeck
+    activeDeck = null
+    if (outgoing) {
+      if (now < cueStartTime + activeAssetDurationSec) {
+        const outParam = outgoing.gainNode.gain
+        const heldOut = clamp(outParam.value || ASSET_TRACK_TRIM_GAIN, 0.0001, ASSET_TRACK_TRIM_GAIN)
+        outParam.cancelScheduledValues(now)
+        outParam.setValueAtTime(heldOut, now)
+        outParam.linearRampToValueAtTime(0.0001, now + overlapSec)
+        const stopAt = now + overlapSec + 0.08
+        outgoing.endTime = stopAt
+        stopSingleDeck(outgoing, stopAt)
+        pruneFadingOutDecks(now)
+        fadingOutDecks.push(outgoing)
+      } else {
+        stopSingleDeck(outgoing, now)
       }
-      if (ctx.state === 'suspended' && (ctx.currentTime || 0) <= 0 && lastKnownAudioTime <= 0) {
-        return
-      }
-      const swapNow = Math.max(ctx.currentTime || 0, lastKnownAudioTime) + 0.02
-      const synthParam = synthSubmixGain.gain
-      const heldSynth = clamp(synthParam.value || 1.0, 0.0001, 1.0)
-      synthParam.cancelScheduledValues(swapNow)
-      synthParam.setValueAtTime(heldSynth, swapNow)
-      synthParam.linearRampToValueAtTime(0.0001, swapNow + ASSET_HOTSWAP_CROSSFADE_SEC)
-      stopAllVoicesAt(swapNow + ASSET_HOTSWAP_CROSSFADE_SEC + 0.05)
-      startAssetBufferCue(decodedBuf, swapNow, ASSET_HOTSWAP_CROSSFADE_SEC)
-    })
+    }
+
+    const playlist = SUITE_BGM_PLAYLISTS[activeSuiteId]
+    const nextPreferredCursor = (movementCursors[activeSuiteId] + 1) % playlist.length
+    const resolved = pickAvailableMovement(activeSuiteId, nextPreferredCursor)
+
+    const startAt = now + 0.005
+    if (resolved) {
+      launchDeck(resolved.buffer, resolved.movement, resolved.cursor, startAt, overlapSec)
+    } else if (activeAssetBuffer && activeAssetBuffer.duration > 0.25) {
+      const curIdx = movementCursors[activeSuiteId] % playlist.length
+      launchDeck(activeAssetBuffer, playlist[curIdx], curIdx, startAt, overlapSec)
+    }
+    // Subscribe to any secondary movement in the playlist that may still be decoding
+    ensureAssetReadySubscriptions(activeSuiteId)
+  }
+
+  const ensureAssetReadySubscriptions = (suiteId: NaHangMusicSuiteId): void => {
+    if (!assetBank) return
+    const playlist = SUITE_BGM_PLAYLISTS[suiteId]
+    for (let i = 0; i < playlist.length; i++) {
+      const movement = playlist[i]
+      const movCursor = i
+      const subKey = `${suiteId}:${movement.assetId}`
+      if (subscribedAssetIds.has(subKey)) continue
+      subscribedAssetIds.add(subKey)
+      assetBank.onAssetReady(movement.assetId, (decodedBuf) => {
+        if (
+          disposed ||
+          !audioStarted ||
+          pendingSuiteId !== null ||
+          activeSuiteId !== suiteId ||
+          activeTrackUsingAsset ||
+          decodedBuf.duration <= 0.25
+        ) {
+          return
+        }
+        if (ctx.state === 'suspended' && (ctx.currentTime || 0) <= 0 && lastKnownAudioTime <= 0) {
+          return
+        }
+        const swapNow = Math.max(ctx.currentTime || 0, lastKnownAudioTime) + 0.02
+        if (isResting) {
+          const suiteParam = suiteCrossfadeGain.gain
+          suiteParam.cancelScheduledValues(swapNow)
+          suiteParam.setValueAtTime(0.0001, swapNow)
+          suiteParam.linearRampToValueAtTime(1.0, swapNow + DIURNAL_FADE_IN_SEC)
+          synthSubmixGain.gain.cancelScheduledValues(swapNow)
+          synthSubmixGain.gain.setValueAtTime(0.0001, swapNow)
+          launchDeck(decodedBuf, movement, movCursor, swapNow, 0)
+          return
+        }
+        const synthParam = synthSubmixGain.gain
+        const heldSynth = clamp(synthParam.value || 1.0, 0.0001, 1.0)
+        synthParam.cancelScheduledValues(swapNow)
+        synthParam.setValueAtTime(heldSynth, swapNow)
+        synthParam.linearRampToValueAtTime(0.0001, swapNow + ASSET_HOTSWAP_CROSSFADE_SEC)
+        stopAllVoicesAt(swapNow + ASSET_HOTSWAP_CROSSFADE_SEC + 0.05)
+        launchDeck(decodedBuf, movement, movCursor, swapNow, ASSET_HOTSWAP_CROSSFADE_SEC)
+      })
+    }
   }
 
   const resolveTargetSuite = (diurnal: DiurnalPresetId): NaHangMusicSuiteId =>
@@ -2861,7 +3201,7 @@ export function createGhibliTayMusicScore(
     fadeFromZero: boolean,
     fadeInSec = DIURNAL_FADE_IN_SEC,
   ): void => {
-    stopActiveAssetTrack(startAt)
+    stopAllAssetDecksAt(startAt)
     activeSuiteId = suiteId
     pendingSuiteId = null
     isResting = false
@@ -2877,14 +3217,25 @@ export function createGhibliTayMusicScore(
       param.setTargetAtTime(1.0, startAt, 0.25)
     }
 
-    const assetId = SUITE_BGM_ASSET_IDS[suiteId]
-    const decodedBuf = assetBank?.getBuffer(assetId) ?? null
+    const preferredCursor = movementCursors[suiteId]
+    const resolved = pickAvailableMovement(suiteId, preferredCursor)
     const synthParam = synthSubmixGain.gain
     synthParam.cancelScheduledValues(startAt)
-    if (decodedBuf && decodedBuf.duration > 0.25) {
+    if (resolved) {
       synthParam.setValueAtTime(0.0001, startAt)
-      startAssetBufferCue(decodedBuf, startAt, 0)
+      launchDeck(resolved.buffer, resolved.movement, resolved.cursor, startAt, 0)
+      ensureAssetReadySubscriptions(suiteId)
+    } else if (canStreamMediaElementBgm) {
+      synthParam.setValueAtTime(0.0001, startAt)
+      const playlist = SUITE_BGM_PLAYLISTS[suiteId]
+      const idx = ((preferredCursor % playlist.length) + playlist.length) % playlist.length
+      launchStreamingMovement(playlist[idx], idx, startAt, 0)
     } else {
+      const playlist = SUITE_BGM_PLAYLISTS[suiteId]
+      const fallbackMov = playlist[preferredCursor % playlist.length]
+      activeAssetId = fallbackMov.assetId
+      activeAssetTitle = fallbackMov.title
+
       const bankStats = assetBank?.getStats()
       const expectingBrowserAsset =
         Boolean(assetBank) &&
@@ -2898,7 +3249,7 @@ export function createGhibliTayMusicScore(
         synthParam.setValueAtTime(0.0001, startAt + ASSET_WAIT_GRACE_SEC)
         synthParam.linearRampToValueAtTime(1.0, startAt + ASSET_WAIT_GRACE_SEC + 0.4)
       }
-      ensureAssetReadySubscription(suiteId)
+      ensureAssetReadySubscriptions(suiteId)
     }
   }
 
@@ -2915,6 +3266,7 @@ export function createGhibliTayMusicScore(
     musicMode = nextMode
     if (nextMode === 'hat_then_dan_tinh') {
       cueIndices.hat_then_dan_tinh = 0
+      movementCursors.hat_then_dan_tinh = 0
     }
     const targetSuite = resolveTargetSuite(lastObservedDiurnal)
 
@@ -3040,7 +3392,35 @@ export function createGhibliTayMusicScore(
       }
     }
 
-    // 3. Serene Valley Breathing Rest (`isResting = true`)
+    // 3a. Dual-Deck Seamless Overlap Crossfader (`Deck A <-> Deck B`) for 2ch Stereo `.ogg` Movements
+    if (activeTrackUsingAsset) {
+      if (activeTrackIsStreaming && activeStreamDeck) {
+        const el = activeStreamDeck.el
+        if (el.paused && !el.ended && ctx.state === 'running' && now - lastStreamPlayRetryTime > 1.0) {
+          lastStreamPlayRetryTime = now
+          void el.play().catch(() => {})
+        }
+        const elDur = Number.isFinite(el.duration) && el.duration > 5 ? el.duration : 210
+        const elCur = el.currentTime || 0
+        activeAssetDurationSec = elDur
+        if (!streamCrossfadeTriggered && (el.ended || (elDur > 12 && elCur >= elDur - MAX_DUAL_DECK_OVERLAP_SEC))) {
+          streamCrossfadeTriggered = true
+          const outgoingStream = activeStreamDeck
+          fadeOutStreamingDeck(outgoingStream, now, MAX_DUAL_DECK_OVERLAP_SEC)
+          const playlist = SUITE_BGM_PLAYLISTS[activeSuiteId]
+          const nextIdx = (movementCursors[activeSuiteId] + 1) % playlist.length
+          launchStreamingMovement(playlist[nextIdx], nextIdx, now + 0.01, MAX_DUAL_DECK_OVERLAP_SEC)
+        }
+        return
+      }
+      const overlapSec = clamp(Math.min(MAX_DUAL_DECK_OVERLAP_SEC, activeAssetDurationSec * 0.22), 0.08, MAX_DUAL_DECK_OVERLAP_SEC)
+      if (now >= cueStartTime + activeAssetDurationSec - overlapSec) {
+        crossfadeToNextMovementDeck(now, overlapSec)
+      }
+      return
+    }
+
+    // 3b. Serene Valley Breathing Rest (`isResting = true`, offline procedural synth fallback)
     if (isResting) {
       if (now >= restEndTime) {
         const suite = MUSIC_SUITES[activeSuiteId]
@@ -3050,16 +3430,7 @@ export function createGhibliTayMusicScore(
       return
     }
 
-    // 4a. Asset-First 2ch Stereo `.ogg` Cue Playback -> 14–16s Valley Breathing Rest
-    if (activeTrackUsingAsset) {
-      if (now >= cueStartTime + activeAssetDurationSec) {
-        stopActiveAssetTrack(now)
-        enterBreathingRest(now, SUITE_BGM_ASSET_REST_SEC[activeSuiteId])
-      }
-      return
-    }
-
-    // 4b. Offline / Pre-Decode Fallback: Sample-Accurate Lookahead Web Audio Scheduler (`0.22s`)
+    // 4. Offline / Pre-Decode Fallback: Sample-Accurate Lookahead Web Audio Scheduler (`0.22s`)
     const cue = getActiveCue()
     const events = cue.events
     const horizon = now + SCHEDULE_AHEAD_SEC
@@ -3077,7 +3448,7 @@ export function createGhibliTayMusicScore(
       eventCursor++
     }
 
-    // Transition into valley breathing silence once the complete chamber cue finishes
+    // Transition into valley breathing silence once the complete offline chamber cue finishes
     if (now >= cueStartTime + cue.durationSec) {
       enterBreathingRest(now, cue.restAfterSec)
     }
@@ -3085,6 +3456,20 @@ export function createGhibliTayMusicScore(
 
   const getMusicStatus = () => {
     const reportedSuite = pendingSuiteId ?? activeSuiteId
+    const playlist = SUITE_BGM_PLAYLISTS[reportedSuite]
+    const movIdx = movementCursors[reportedSuite] % playlist.length
+
+    if (activeTrackUsingAsset && pendingSuiteId === null) {
+      return {
+        suite: reportedSuite,
+        isResting: false,
+        activeCueName: activeAssetTitle,
+        duckingDb: Math.round(currentDuckingDb * 100) / 100,
+        usingAsset: true,
+        assetId: activeAssetId,
+      }
+    }
+
     const suiteSpec = MUSIC_SUITES[reportedSuite]
     const cueIdx = cueIndices[reportedSuite] % suiteSpec.cues.length
     const activeCueName = isResting ? suiteSpec.restTitle : suiteSpec.cues[cueIdx].title
@@ -3095,7 +3480,7 @@ export function createGhibliTayMusicScore(
       activeCueName,
       duckingDb: Math.round(currentDuckingDb * 100) / 100,
       usingAsset: activeTrackUsingAsset,
-      assetId: SUITE_BGM_ASSET_IDS[reportedSuite],
+      assetId: playlist[movIdx].assetId,
     }
   }
 
@@ -3103,6 +3488,25 @@ export function createGhibliTayMusicScore(
     if (disposed) return
     disposed = true
     stopAllPlaybackAt(ctx.currentTime)
+    for (let s = 0; s < 2; s++) {
+      const sd = streamDecks[s]
+      if (sd) {
+        if (sd.pauseTimer !== null) {
+          clearTimeout(sd.pauseTimer)
+          sd.pauseTimer = null
+        }
+        try {
+          sd.el.pause()
+          sd.el.removeAttribute('src')
+          sd.el.load()
+          sd.mediaNode.disconnect()
+          sd.gainNode.disconnect()
+        } catch {
+          // Ignore already closed
+        }
+        streamDecks[s] = null
+      }
+    }
     try {
       pianoInput.disconnect()
       pianoPan.disconnect()

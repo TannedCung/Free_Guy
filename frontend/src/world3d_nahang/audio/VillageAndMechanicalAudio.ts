@@ -230,6 +230,7 @@ export interface VillageAndMechanicalAudioTelemetry {
 
 export interface VillageAndMechanicalAudioController extends SpatialAudioSpecialistModule {
   getTelemetry(): VillageAndMechanicalAudioTelemetry
+  playInteractionCue(cueKind: string, x: number, y: number, z: number): boolean
 }
 
 const MILL_FORGE_FALLBACK_ANCHOR = { x: -634, y: 66.2, z: 224 } as const
@@ -2865,6 +2866,231 @@ export function createVillageAndMechanicalAudio(
   }
 
   // ==========================================================================
+  // Interactive `[E]` & Tactile Contact 3D HRTF Spatial Audio Cues
+  // ==========================================================================
+  const triggerBambooChimesInteraction = (x: number, y: number, z: number): void => {
+    const slot = pool.acquireOneShotSlot('village_craft', x, y, z, 1.35, {
+      refDistance: 8.5,
+      maxDistance: 85,
+      rolloffFactor: 1.15,
+      gainScale: 0.42,
+    })
+    if (!slot) return
+    const t0 = slot.startTime
+    const assetDur = assetBank?.playOneShot({
+      assetId: 'bamboo_chime_01',
+      destination: slot.input,
+      startTime: t0,
+      gain: 0.78,
+      playbackRate: 0.96 + rng() * 0.09,
+    })
+    if (assetDur !== null && assetDur !== undefined) return
+
+    const freqs = [587.33, 659.25, 783.99, 880.0]
+    for (let i = 0; i < 3; i++) {
+      const st = t0 + i * 0.085
+      const f = freqs[(i + Math.floor(rng() * 2)) % freqs.length]
+      const osc = ctx.createOscillator()
+      osc.type = 'triangle'
+      osc.frequency.setValueAtTime(f, st)
+      const bp = ctx.createBiquadFilter()
+      bp.type = 'bandpass'
+      bp.frequency.setValueAtTime(f * 1.35, st)
+      bp.Q.setValueAtTime(4.2, st)
+      const env = ctx.createGain()
+      env.gain.setValueAtTime(0.0001, st)
+      env.gain.linearRampToValueAtTime(0.16, st + 0.012)
+      env.gain.exponentialRampToValueAtTime(0.0008, st + 0.62)
+      osc.connect(bp)
+      bp.connect(env)
+      env.connect(slot.input)
+      osc.start(st)
+      osc.stop(st + 0.66)
+    }
+  }
+
+  const triggerWaterSplashInteraction = (x: number, y: number, z: number): void => {
+    const slot = pool.acquireOneShotSlot('hydraulics', x, y, z, 0.95, {
+      refDistance: 9.0,
+      maxDistance: 90,
+      rolloffFactor: 1.1,
+      gainScale: 0.46,
+    })
+    if (!slot) return
+    const t0 = slot.startTime
+    const src = ctx.createBufferSource()
+    src.buffer = shared.waterTextureNoise
+    src.playbackRate.setValueAtTime(0.92 + rng() * 0.22, t0)
+    const bp = ctx.createBiquadFilter()
+    bp.type = 'bandpass'
+    bp.frequency.setValueAtTime(920, t0)
+    bp.frequency.exponentialRampToValueAtTime(420, t0 + 0.58)
+    bp.Q.setValueAtTime(1.6, t0)
+    const env = ctx.createGain()
+    env.gain.setValueAtTime(0.0001, t0)
+    env.gain.linearRampToValueAtTime(0.32, t0 + 0.03)
+    env.gain.exponentialRampToValueAtTime(0.0008, t0 + 0.72)
+    src.connect(bp)
+    bp.connect(env)
+    env.connect(slot.input)
+    src.start(t0, rng() * 1.2)
+    src.stop(t0 + 0.76)
+  }
+
+  const triggerClothOrFoliageBrush = (x: number, y: number, z: number): void => {
+    const slot = pool.acquireOneShotSlot('village_craft', x, y, z, 0.45, {
+      refDistance: 5.5,
+      maxDistance: 42,
+      rolloffFactor: 1.35,
+      gainScale: 0.34,
+    })
+    if (!slot) return
+    const t0 = slot.startTime
+    const src = ctx.createBufferSource()
+    src.buffer = micro.grassBrushBuf
+    src.playbackRate.setValueAtTime(0.88 + rng() * 0.24, t0)
+    const lp = ctx.createBiquadFilter()
+    lp.type = 'lowpass'
+    lp.frequency.setValueAtTime(2200, t0)
+    const env = ctx.createGain()
+    env.gain.setValueAtTime(0.0001, t0)
+    env.gain.linearRampToValueAtTime(0.28, t0 + 0.025)
+    env.gain.exponentialRampToValueAtTime(0.0008, t0 + 0.32)
+    src.connect(lp)
+    lp.connect(env)
+    env.connect(slot.input)
+    src.start(t0)
+    src.stop(t0 + 0.36)
+  }
+
+  const triggerWarmGreetingOrPetCue = (
+    kind: 'greet' | 'buffalo' | 'dog',
+    x: number,
+    y: number,
+    z: number,
+  ): void => {
+    const cat = kind === 'greet' ? 'village_craft' : 'fauna'
+    const slot = pool.acquireOneShotSlot(cat, x, y, z, 1.05, {
+      refDistance: 7.5,
+      maxDistance: 68,
+      rolloffFactor: 1.2,
+      gainScale: 0.42,
+    })
+    if (!slot) return
+    const t0 = slot.startTime
+
+    if (kind === 'buffalo') {
+      const dur = assetBank?.playOneShot({
+        assetId: 'buffalo_bell_01',
+        destination: slot.input,
+        startTime: t0,
+        gain: 0.72,
+        playbackRate: 0.96 + rng() * 0.08,
+      })
+      if (dur !== null && dur !== undefined) return
+    } else if (kind === 'dog') {
+      const dur = assetBank?.playOneShot({
+        assetId: 'dog_bark_01',
+        destination: slot.input,
+        startTime: t0,
+        gain: 0.65,
+        playbackRate: 1.04 + rng() * 0.08,
+      })
+      if (dur !== null && dur !== undefined) return
+    }
+
+    const notes =
+      kind === 'buffalo'
+        ? [392.0, 587.33]
+        : kind === 'dog'
+          ? [523.25, 659.25]
+          : [440.0, 587.33]
+    for (let i = 0; i < 2; i++) {
+      const st = t0 + i * 0.11
+      const osc = ctx.createOscillator()
+      osc.type = 'triangle'
+      osc.frequency.setValueAtTime(notes[i], st)
+      const lp = ctx.createBiquadFilter()
+      lp.type = 'lowpass'
+      lp.frequency.setValueAtTime(1450, st)
+      const env = ctx.createGain()
+      env.gain.setValueAtTime(0.0001, st)
+      env.gain.linearRampToValueAtTime(0.15, st + 0.018)
+      env.gain.exponentialRampToValueAtTime(0.0008, st + 0.38)
+      osc.connect(lp)
+      lp.connect(env)
+      env.connect(slot.input)
+      osc.start(st)
+      osc.stop(st + 0.42)
+    }
+  }
+
+  const playInteractionCue = (cueKind: string, x: number, y: number, z: number): boolean => {
+    if (disposed || ctx.state !== 'running') return false
+    switch (cueKind) {
+      case 'dao_bell_drum_ring':
+        triggerDaoCeremonialBell(x, y, z)
+        return true
+      case 'forge_bellows_strike':
+        triggerForgeBellowsDraught(x, y, z, 0.95)
+        triggerTripHammerAnvilStrike(x, y, z, 2.85)
+        return true
+      case 'mill_sluice_toggle':
+        triggerWaterwheelAxleCreak(x, y, z)
+        triggerWaterSplashInteraction(x, y, z)
+        return true
+      case 'men_la_hearth_steam':
+      case 'campfire_stoke':
+        triggerFirewoodCrackle(x, y, z, true)
+        return true
+      case 'brocade_loom_weave':
+        triggerBrocadeLoomPair(x, y, z)
+        return true
+      case 'shan_tea_roast':
+        triggerTeaRoastPanToss(x, y, z, 0.56)
+        return true
+      case 'cay_neu_bamboo_chimes':
+      case 'ceremonial_pole':
+      case 'lantern_prop':
+        triggerBambooChimesInteraction(x, y, z)
+        return true
+      case 'cafe_brew_phin':
+      case 'earthenware_jar':
+        triggerPorcelainCupClink(x, y, z)
+        return true
+      case 'cove_cast_ripple':
+        triggerWaterSplashInteraction(x, y, z)
+        return true
+      case 'powerhouse_cutaway_toggle':
+      case 'moored_sampan':
+        triggerWaterwheelAxleCreak(x, y, z)
+        return true
+      case 'dam_spillway_gates':
+        triggerWaterwheelAxleCreak(x, y, z)
+        triggerWaterSplashInteraction(x, y, z)
+        return true
+      case 'greet_artisan':
+      case 'greet_villager':
+        triggerWarmGreetingOrPetCue('greet', x, y, z)
+        return true
+      case 'pet_buffalo':
+        triggerWarmGreetingOrPetCue('buffalo', x, y, z)
+        return true
+      case 'pet_dog':
+        triggerWarmGreetingOrPetCue('dog', x, y, z)
+        return true
+      case 'scooter_yield_horn':
+        triggerScooterHornBeep(x, y, z, 1.0, false)
+        return true
+      case 'hanging_textile':
+      case 'bee_swarm':
+      default:
+        triggerClothOrFoliageBrush(x, y, z)
+        return true
+    }
+  }
+
+  // ==========================================================================
   // Clean Teardown (`dispose()`)
   // ==========================================================================
   const dispose = (): void => {
@@ -2901,6 +3127,7 @@ export function createVillageAndMechanicalAudio(
   return {
     name: 'VillageAndMechanicalAudio',
     update,
+    playInteractionCue,
     getTelemetry: () => telemetry,
     dispose,
   }

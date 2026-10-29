@@ -1,5 +1,8 @@
 import * as THREE from 'three'
 import type { BiomeSample } from './contracts'
+import { GHIBLI_BREEZE_AND_KOMOREBI_SPEC } from './GhibliBreezeKomorebiSpec'
+
+const SHARED_WIND_SPEC = GHIBLI_BREEZE_AND_KOMOREBI_SPEC.windField
 
 /**
  * Lightweight structural interface for Na Hang terrain & hydrological queries.
@@ -22,6 +25,131 @@ export interface NaHangTerrainAccess {
   isStructureFootprint?(x: number, z: number): boolean
 }
 
+export const DEFAULT_FOLIAGE_INTERACTOR_RADIUS_M = 1.65
+
+const GHIBLI_NOISE_LUT_RES = 256
+const GHIBLI_NOISE_LUT_PERIOD = 32
+let cachedGhibliNoiseLutTexture: THREE.DataTexture | null = null
+
+function wrapPeriodicLattice(ix: number, iy: number, freqX: number, freqY: number, seed: number): number {
+  const wx = ((ix % freqX) + freqX) % freqX
+  const wy = ((iy % freqY) + freqY) % freqY
+  let n =
+    Math.imul(wx + 374761393, 668265263) ^
+    Math.imul(wy + 1274126177, 2246822519) ^
+    Math.imul(seed, 3266489917)
+  n = Math.imul(n ^ (n >>> 13), 1274126177)
+  n = (n ^ (n >>> 16)) >>> 0
+  return n / 4294967295
+}
+
+function samplePeriodicNoiseAniso(
+  u: number,
+  v: number,
+  freqX: number,
+  freqY: number,
+  seed: number
+): number {
+  const gx = u * freqX
+  const gy = v * freqY
+  const ix = Math.floor(gx)
+  const iy = Math.floor(gy)
+  const fx = gx - ix
+  const fy = gy - iy
+  const sx = fx * fx * (3.0 - 2.0 * fx)
+  const sy = fy * fy * (3.0 - 2.0 * fy)
+
+  const a = wrapPeriodicLattice(ix, iy, freqX, freqY, seed)
+  const b = wrapPeriodicLattice(ix + 1, iy, freqX, freqY, seed)
+  const c = wrapPeriodicLattice(ix, iy + 1, freqX, freqY, seed)
+  const d = wrapPeriodicLattice(ix + 1, iy + 1, freqX, freqY, seed)
+
+  const ab = a + (b - a) * sx
+  const cd = c + (d - c) * sx
+  return ab + (cd - ab) * sy
+}
+
+function samplePeriodicNoise(u: number, v: number, freq: number, seed: number): number {
+  return samplePeriodicNoiseAniso(u, v, freq, freq, seed)
+}
+
+function samplePeriodicVoronoi(u: number, v: number, freq: number, jitter: number): number {
+  const gx = u * freq
+  const gy = v * freq
+  const ix = Math.floor(gx)
+  const iy = Math.floor(gy)
+  const fx = gx - ix
+  const fy = gy - iy
+  let minDist = 1.0
+
+  for (let dj = -1; dj <= 1; dj++) {
+    for (let di = -1; di <= 1; di++) {
+      const jx = wrapPeriodicLattice(ix + di, iy + dj, freq, freq, 307)
+      const jy = wrapPeriodicLattice(ix + di, iy + dj, freq, freq, 419)
+      const px = di + 0.5 + (jx - 0.5) * jitter
+      const py = dj + 0.5 + (jy - 0.5) * jitter
+      const dx = px - fx
+      const dy = py - fy
+      const dist = Math.sqrt(dx * dx + dy * dy)
+      if (dist < minDist) {
+        minDist = dist
+      }
+    }
+  }
+
+  return minDist < 0 ? 0 : minDist > 1 ? 1 : minDist
+}
+
+/**
+ * Returns a module-cached `256×256` RGBA `DataTexture` packing 100%-periodic
+ * value noise (`R`), 3-octave FBM (`G`), dry-brush paper grain (`B`), and
+ * cellular Voronoi (`A`) over `[0, 1)²` UV = domain `[0, 32)²`.
+ */
+export function getSharedGhibliNoiseLutTexture(): THREE.DataTexture {
+  if (cachedGhibliNoiseLutTexture) {
+    return cachedGhibliNoiseLutTexture
+  }
+
+  const res = GHIBLI_NOISE_LUT_RES
+  const data = new Uint8Array(res * res * 4)
+
+  for (let y = 0; y < res; y++) {
+    const v = (y + 0.5) / res
+    for (let x = 0; x < res; x++) {
+      const u = (x + 0.5) / res
+
+      const rVal = samplePeriodicNoise(u, v, GHIBLI_NOISE_LUT_PERIOD, 11)
+      const gVal =
+        0.54 * samplePeriodicNoise(u, v, 32, 23) +
+        0.29 * samplePeriodicNoise(u, v, 64, 59) +
+        0.17 * samplePeriodicNoise(u, v, 128, 97)
+      const bVal =
+        0.62 *
+          (0.58 * samplePeriodicNoise(u, v, 32, 131) +
+            0.42 * samplePeriodicNoise(u, v, 64, 173)) +
+        0.38 * samplePeriodicNoiseAniso(u, v, 256, 128, 211)
+      const aVal = samplePeriodicVoronoi(u, v, GHIBLI_NOISE_LUT_PERIOD, 0.78)
+
+      const idx = (y * res + x) * 4
+      data[idx] = Math.round(Math.min(1, Math.max(0, rVal)) * 255)
+      data[idx + 1] = Math.round(Math.min(1, Math.max(0, gVal)) * 255)
+      data[idx + 2] = Math.round(Math.min(1, Math.max(0, bVal)) * 255)
+      data[idx + 3] = Math.round(Math.min(1, Math.max(0, aVal)) * 255)
+    }
+  }
+
+  const tex = new THREE.DataTexture(data, res, res, THREE.RGBAFormat, THREE.UnsignedByteType)
+  tex.wrapS = THREE.RepeatWrapping
+  tex.wrapT = THREE.RepeatWrapping
+  tex.minFilter = THREE.LinearFilter
+  tex.magFilter = THREE.LinearFilter
+  tex.generateMipmaps = false
+  tex.colorSpace = THREE.NoColorSpace
+  tex.needsUpdate = true
+  cachedGhibliNoiseLutTexture = tex
+  return tex
+}
+
 /**
  * Shared global Studio Ghibli / Kazuo Oga shader uniforms referenced by reference
  * across terrain, gouache architecture, normal-transferred foliage, ribbon meadows,
@@ -39,6 +167,10 @@ export interface GhibliShaderUniforms {
   uWindDir: THREE.IUniform<THREE.Vector2>
   uMistDensity: THREE.IUniform<number>
   uRiverBaseY: THREE.IUniform<number>
+  /** Reactive foliage/grass interactor (`xyz` = character world pos, `w` = bend radius ~1.65m, `0` when inactive) */
+  uInteractorPos: THREE.IUniform<THREE.Vector4>
+  uNoiseLut: THREE.IUniform<THREE.DataTexture>
+  uQualityLevel: THREE.IUniform<number>
 }
 
 export function createGhibliShaderUniforms(initialRiverBaseY = 42.0): GhibliShaderUniforms {
@@ -50,11 +182,33 @@ export function createGhibliShaderUniforms(initialRiverBaseY = 42.0): GhibliShad
     uSkyHorizonColor: { value: new THREE.Color('#d2f0f7') },
     uDayFactor: { value: 1.0 },
     uWetness: { value: 0.0 },
-    uWindStrength: { value: 0.42 },
-    uWindDir: { value: new THREE.Vector2(0.82, 0.57).normalize() },
+    uWindStrength: { value: SHARED_WIND_SPEC.clearWindStrength },
+    uWindDir: {
+      value: new THREE.Vector2(
+        SHARED_WIND_SPEC.defaultDirXZ[0],
+        SHARED_WIND_SPEC.defaultDirXZ[1]
+      ).normalize(),
+    },
     uMistDensity: { value: 0.03 },
     uRiverBaseY: { value: initialRiverBaseY },
+    uInteractorPos: { value: new THREE.Vector4(0.0, 0.0, 0.0, 0.0) },
+    uNoiseLut: { value: getSharedGhibliNoiseLutTexture() },
+    uQualityLevel: { value: 2.0 },
   }
+}
+
+/**
+ * Updates `uInteractorPos` in place with zero heap allocations.
+ */
+export function setGhibliFoliageInteractor(
+  shared: GhibliShaderUniforms,
+  x: number,
+  y: number,
+  z: number,
+  active: boolean,
+  radiusM = DEFAULT_FOLIAGE_INTERACTOR_RADIUS_M
+): void {
+  shared.uInteractorPos.value.set(x, y, z, active ? Math.max(0.0, radiusM) : 0.0)
 }
 
 export function bindSharedGhibliUniforms(
@@ -72,6 +226,9 @@ export function bindSharedGhibliUniforms(
   targetUniforms.uWindDir = shared.uWindDir
   targetUniforms.uMistDensity = shared.uMistDensity
   targetUniforms.uRiverBaseY = shared.uRiverBaseY
+  targetUniforms.uInteractorPos = shared.uInteractorPos
+  targetUniforms.uNoiseLut = shared.uNoiseLut
+  targetUniforms.uQualityLevel = shared.uQualityLevel
 }
 
 /**
@@ -84,9 +241,9 @@ export function sampleTravelingWindGust(
   x: number,
   z: number,
   timeSec: number,
-  windDirX = 0.82,
-  windDirZ = 0.57,
-  windStrength = 0.42
+  windDirX = SHARED_WIND_SPEC.defaultDirXZ[0],
+  windDirZ = SHARED_WIND_SPEC.defaultDirXZ[1],
+  windStrength = SHARED_WIND_SPEC.clearWindStrength
 ): number {
   const dirLen = Math.hypot(windDirX, windDirZ) || 1.0
   const dx = windDirX / dirLen
@@ -95,22 +252,98 @@ export function sampleTravelingWindGust(
   const along = x * dx + z * dz
   const across = -x * dz + z * dx
 
-  const warp = Math.sin(across * 0.026 + timeSec * 0.42) * 1.35
-  const primaryWave = Math.sin(along * 0.038 - timeSec * 1.65 + warp)
-  const secondaryWave = Math.sin(along * 0.089 - timeSec * 2.75 + across * 0.034)
-  const microFlutter = Math.sin(along * 0.22 - timeSec * 4.4 + across * 0.17)
+  const warp =
+    Math.sin(across * SHARED_WIND_SPEC.warpSpatialFreq + timeSec * SHARED_WIND_SPEC.warpTimeFreq) *
+    SHARED_WIND_SPEC.warpAmp
+  const primaryWave = Math.sin(
+    along * SHARED_WIND_SPEC.primarySpatialFreq - timeSec * SHARED_WIND_SPEC.primaryTimeFreq + warp
+  )
+  const secondaryWave = Math.sin(
+    along * SHARED_WIND_SPEC.secondarySpatialFreq -
+      timeSec * SHARED_WIND_SPEC.secondaryTimeFreq +
+      across * SHARED_WIND_SPEC.secondaryCrossFreq
+  )
+  const microFlutter = Math.sin(
+    along * SHARED_WIND_SPEC.microSpatialFreq -
+      timeSec * SHARED_WIND_SPEC.microTimeFreq +
+      across * SHARED_WIND_SPEC.microCrossFreq
+  )
 
-  const rawEnvelope = 0.5 + 0.5 * (primaryWave * 0.62 + secondaryWave * 0.38)
-  const clampedEnv = Math.max(0.0, Math.min(1.0, rawEnvelope))
-  // Smoothstep swell so gentle lulls alternate with visible rolling hillside gusts
-  const gustSwell = clampedEnv * clampedEnv * (3.0 - 2.0 * clampedEnv)
-  const strengthScale = Math.max(0.05, windStrength)
+  const rawEnvelope = Math.max(
+    0.0,
+    Math.min(
+      1.0,
+      0.5 +
+        0.5 *
+          (primaryWave * SHARED_WIND_SPEC.primaryWeight +
+            secondaryWave * SHARED_WIND_SPEC.secondaryWeight)
+    )
+  )
+  // Smoothstep swell + rolling hillside crest surge (*My Neighbor Totoro* / *The Wind Rises*)
+  const gustSwell = rawEnvelope * rawEnvelope * (3.0 - 2.0 * rawEnvelope)
+  const crestSurge = gustSwell * gustSwell * 0.26
+  const strengthScale = Math.max(SHARED_WIND_SPEC.minWindStrength, windStrength)
 
-  return (0.18 + 0.82 * gustSwell + 0.14 * microFlutter * gustSwell) * strengthScale
+  return (
+    (0.2 + 0.84 * gustSwell + crestSurge + 0.16 * microFlutter * (0.25 + 0.75 * gustSwell)) *
+    strengthScale
+  )
 }
 
 /**
- * Shared GLSL snippet implementing the exact coherent traveling wind wave `sampleTravelingWindGust`.
+ * CPU mirror of `sampleGhibliWindSheen` in `GHIBLI_WIND_GLSL`, returning `[0, 1]`
+ * Kazuo Oga sunlit wind-crest sheen intensity across meadows and hillsides.
+ * Pure scalar arithmetic — zero heap allocations.
+ */
+export function sampleGhibliWindSheen(
+  x: number,
+  z: number,
+  timeSec: number,
+  windDirX = SHARED_WIND_SPEC.defaultDirXZ[0],
+  windDirZ = SHARED_WIND_SPEC.defaultDirXZ[1],
+  windStrength = SHARED_WIND_SPEC.clearWindStrength
+): number {
+  const dirLen = Math.hypot(windDirX, windDirZ) || 1.0
+  const dx = windDirX / dirLen
+  const dz = windDirZ / dirLen
+
+  const along = x * dx + z * dz
+  const across = -x * dz + z * dx
+
+  const warp =
+    Math.sin(across * SHARED_WIND_SPEC.warpSpatialFreq + timeSec * SHARED_WIND_SPEC.warpTimeFreq) *
+    SHARED_WIND_SPEC.warpAmp
+  const primaryWave = Math.sin(
+    along * SHARED_WIND_SPEC.primarySpatialFreq - timeSec * SHARED_WIND_SPEC.primaryTimeFreq + warp
+  )
+  const secondaryWave = Math.sin(
+    along * SHARED_WIND_SPEC.secondarySpatialFreq -
+      timeSec * SHARED_WIND_SPEC.secondaryTimeFreq +
+      across * SHARED_WIND_SPEC.secondaryCrossFreq
+  )
+  const microFlutter = Math.sin(
+    along * SHARED_WIND_SPEC.microSpatialFreq -
+      timeSec * SHARED_WIND_SPEC.microTimeFreq +
+      across * SHARED_WIND_SPEC.microCrossFreq
+  )
+
+  const rawCrest = Math.max(
+    0.0,
+    Math.min(
+      1.0,
+      0.5 + 0.5 * (primaryWave * 0.5 + secondaryWave * 0.34 + microFlutter * 0.16)
+    )
+  )
+  const t = Math.max(0.0, Math.min(1.0, (rawCrest - 0.44) / (0.84 - 0.44)))
+  const crestBand = t * t * (3.0 - 2.0 * t)
+  const strengthGain = Math.max(0.0, Math.min(1.0, windStrength * 1.55))
+
+  return Math.max(0.0, Math.min(1.0, crestBand * strengthGain))
+}
+
+/**
+ * Shared GLSL snippet implementing the exact coherent traveling wind wave
+ * `sampleTravelingWindGust` and Kazuo Oga wind-crest sheen `sampleGhibliWindSheen`.
  */
 export const GHIBLI_WIND_GLSL = /* glsl */ `
 float sampleTravelingWindGust(vec2 worldXZ, float timeSec, vec2 windDir, float windStrength) {
@@ -126,9 +359,28 @@ float sampleTravelingWindGust(vec2 worldXZ, float timeSec, vec2 windDir, float w
 
   float rawEnvelope = clamp(0.5 + 0.5 * (primaryWave * 0.62 + secondaryWave * 0.38), 0.0, 1.0);
   float gustSwell = rawEnvelope * rawEnvelope * (3.0 - 2.0 * rawEnvelope);
+  float crestSurge = gustSwell * gustSwell * 0.26;
   float strengthScale = max(0.05, windStrength);
 
-  return (0.18 + 0.82 * gustSwell + 0.14 * microFlutter * gustSwell) * strengthScale;
+  return (0.20 + 0.84 * gustSwell + crestSurge + 0.16 * microFlutter * (0.25 + 0.75 * gustSwell)) * strengthScale;
+}
+
+float sampleGhibliWindSheen(vec2 worldXZ, float timeSec, vec2 windDir, float windStrength) {
+  float dirLen = max(length(windDir), 0.0001);
+  vec2 d = windDir / dirLen;
+  float along = dot(worldXZ, d);
+  float across = worldXZ.x * (-d.y) + worldXZ.y * d.x;
+
+  float warp = sin(across * 0.026 + timeSec * 0.42) * 1.35;
+  float primaryWave = sin(along * 0.038 - timeSec * 1.65 + warp);
+  float secondaryWave = sin(along * 0.089 - timeSec * 2.75 + across * 0.034);
+  float microFlutter = sin(along * 0.22 - timeSec * 4.4 + across * 0.17);
+
+  float rawCrest = clamp(0.5 + 0.5 * (primaryWave * 0.50 + secondaryWave * 0.34 + microFlutter * 0.16), 0.0, 1.0);
+  float crestBand = smoothstep(0.44, 0.84, rawCrest);
+  float strengthGain = clamp(windStrength * 1.55, 0.0, 1.0);
+
+  return clamp(crestBand * strengthGain, 0.0, 1.0);
 }
 `
 
@@ -148,6 +400,9 @@ uniform float uWindStrength;
 uniform vec2 uWindDir;
 uniform float uMistDensity;
 uniform float uRiverBaseY;
+uniform vec4 uInteractorPos;
+uniform sampler2D uNoiseLut;
+uniform float uQualityLevel;
 
 float ghibliHash21(vec2 p) {
   vec2 q = fract(p * vec2(127.1, 311.7));
@@ -156,38 +411,17 @@ float ghibliHash21(vec2 p) {
 }
 
 float ghibliNoise2D(vec2 p) {
-  vec2 i = floor(p);
-  vec2 f = fract(p);
-  vec2 u = f * f * (3.0 - 2.0 * f);
-
-  float a = ghibliHash21(i);
-  float b = ghibliHash21(i + vec2(1.0, 0.0));
-  float c = ghibliHash21(i + vec2(0.0, 1.0));
-  float d = ghibliHash21(i + vec2(1.0, 1.0));
-
-  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+  return texture2D(uNoiseLut, p * 0.03125).r;
 }
 
-// Domain-rotated 3-octave FBM for hand-painted gouache brush breakup (zero grid artifacts)
+// Precomputed periodic 3-octave FBM LUT lookup for hand-painted gouache brush breakup
 float ghibliFbm2D(vec2 p) {
-  const mat2 rot = mat2(0.80, -0.60, 0.60, 0.80);
-  float val = 0.0;
-  float amp = 0.52;
-  vec2 q = p;
-  for (int i = 0; i < 3; i++) {
-    val += amp * ghibliNoise2D(q);
-    q = rot * q * 2.07 + vec2(13.7, 29.3);
-    amp *= 0.5;
-  }
-  return val;
+  return texture2D(uNoiseLut, p * 0.03125).g;
 }
 
-// Directional Kazuo Oga dry-brush canvas paper grain
+// Precomputed Kazuo Oga dry-brush canvas paper grain LUT lookup
 float ghibliBrushGrain(vec2 p) {
-  vec2 stretched = vec2(p.x * 1.65 + p.y * 0.45, p.y * 0.85 - p.x * 0.35);
-  float coarse = ghibliFbm2D(stretched * 0.55);
-  float fine = ghibliNoise2D(stretched * 3.4);
-  return mix(coarse, fine, 0.35);
+  return texture2D(uNoiseLut, p * 0.03125).b;
 }
 
 vec3 computeGhibliTerminatorAndShadowLift(
@@ -401,8 +635,9 @@ function attachGhibliGouacheShader(
 
   const hasMap = material.map ? 1 : 0
   const hasEmissive = material.emissiveIntensity > 0 ? 1 : 0
+  const isMatteGouache = material.roughness >= 0.72 && material.metalness <= 0.09
   material.customProgramCacheKey = () =>
-    `ghibli_gouache_v3_${opts.vertexColors ? 1 : 0}_${opts.flatShading ? 1 : 0}_${opts.alphaTest ? 1 : 0}_${hasMap}_${hasEmissive}`
+    `ghibli_gouache_v5_${opts.vertexColors ? 1 : 0}_${opts.flatShading ? 1 : 0}_${opts.alphaTest ? 1 : 0}_${hasMap}_${hasEmissive}_${isMatteGouache ? 1 : 0}`
 
   material.onBeforeCompile = (shader: THREE.WebGLProgramParametersWithUniforms) => {
     const activeUniforms =
@@ -439,7 +674,7 @@ function attachGhibliGouacheShader(
         `
       )
 
-    shader.fragmentShader = shader.fragmentShader
+    let frag = shader.fragmentShader
       .replace(
         '#include <common>',
         /* glsl */ `
@@ -459,11 +694,14 @@ function attachGhibliGouacheShader(
         /* glsl */ `
         #include <color_fragment>
         {
-          vec2 canvasCoord = vGhibliWorldPos.xz * uBrushScale + vec2(vGhibliWorldPos.y * 0.37, -vGhibliWorldPos.y * 0.29);
-          float grain = ghibliBrushGrain(canvasCoord);
-          float warmCoolShift = ghibliNoise2D(canvasCoord * 0.35 + vec2(7.1, 3.9)) - 0.5;
-          vec3 strokeShift = vec3(1.0 + warmCoolShift * 0.05, 1.0 + warmCoolShift * 0.02, 1.0 - warmCoolShift * 0.04);
-          diffuseColor.rgb *= strokeShift * (1.0 + (grain - 0.5) * 2.0 * uBrushStrength);
+          vec3 ghibliToCam = vGhibliWorldPos - cameraPosition;
+          if (uQualityLevel > 0.5 && dot(ghibliToCam, ghibliToCam) < 34225.0) {
+            vec2 canvasCoord = vGhibliWorldPos.xz * uBrushScale + vec2(vGhibliWorldPos.y * 0.37, -vGhibliWorldPos.y * 0.29);
+            float grain = ghibliBrushGrain(canvasCoord);
+            float warmCoolShift = ghibliNoise2D(canvasCoord * 0.35 + vec2(7.1, 3.9)) - 0.5;
+            vec3 strokeShift = vec3(1.0 + warmCoolShift * 0.05, 1.0 + warmCoolShift * 0.02, 1.0 - warmCoolShift * 0.04);
+            diffuseColor.rgb *= strokeShift * (1.0 + (grain - 0.5) * 2.0 * uBrushStrength);
+          }
           // Rain wetness gently deepens matte gouache pigment value
           diffuseColor.rgb *= mix(1.0, 0.82, uWetness * 0.75);
         }
@@ -471,7 +709,21 @@ function attachGhibliGouacheShader(
       )
       .replace(
         '#include <roughnessmap_fragment>',
-        /* glsl */ `
+        isMatteGouache
+          ? /* glsl */ `
+        #include <roughnessmap_fragment>
+        {
+          if (uQualityLevel > 1.5 && uWetness > 0.02) {
+            float paperMicro = ghibliNoise2D(vGhibliWorldPos.xz * (uBrushScale * 2.4));
+            roughnessFactor = clamp(roughnessFactor + (paperMicro - 0.5) * 0.06, 0.74, 1.0);
+          }
+          if (uWetness > 0.005) {
+            float upwardFacing = clamp(normalize(vGhibliWorldNormal).y, 0.0, 1.0);
+            roughnessFactor = mix(roughnessFactor, max(0.34, roughnessFactor * 0.52), uWetness * (0.35 + 0.65 * upwardFacing));
+          }
+        }
+        `
+          : /* glsl */ `
         #include <roughnessmap_fragment>
         {
           float paperMicro = ghibliNoise2D(vGhibliWorldPos.xz * (uBrushScale * 2.4));
@@ -504,6 +756,78 @@ function attachGhibliGouacheShader(
         #include <opaque_fragment>
         `
       )
+
+    if (isMatteGouache) {
+      frag = frag
+        .replace(
+          '#include <lights_physical_pars_fragment>',
+          /* glsl */ `
+        #include <lights_physical_pars_fragment>
+        void RE_Direct_GhibliMatte(
+          const in IncidentLight directLight,
+          const in vec3 geometryPosition,
+          const in vec3 geometryNormal,
+          const in vec3 geometryViewDir,
+          const in vec3 geometryClearcoatNormal,
+          const in PhysicalMaterial material,
+          inout ReflectedLight reflectedLight
+        ) {
+          float dotNL = saturate( dot( geometryNormal, directLight.direction ) );
+          vec3 irradiance = dotNL * directLight.color;
+          reflectedLight.directDiffuse += irradiance * BRDF_Lambert( material.diffuseContribution );
+        }
+        void RE_IndirectDiffuse_GhibliMatte(
+          const in vec3 irradiance,
+          const in vec3 geometryPosition,
+          const in vec3 geometryNormal,
+          const in vec3 geometryViewDir,
+          const in vec3 geometryClearcoatNormal,
+          const in PhysicalMaterial material,
+          inout ReflectedLight reflectedLight
+        ) {
+          reflectedLight.indirectDiffuse += irradiance * BRDF_Lambert( material.diffuseContribution );
+        }
+        void RE_IndirectSpecular_GhibliMatte(
+          const in vec3 radiance,
+          const in vec3 irradiance,
+          const in vec3 clearcoatRadiance,
+          const in vec3 geometryPosition,
+          const in vec3 geometryNormal,
+          const in vec3 geometryViewDir,
+          const in vec3 geometryClearcoatNormal,
+          const in PhysicalMaterial material,
+          inout ReflectedLight reflectedLight
+        ) {
+          vec3 cosineWeightedIrradiance = irradiance * RECIPROCAL_PI;
+          reflectedLight.indirectDiffuse += material.diffuseContribution * ( cosineWeightedIrradiance * 0.94 + radiance * 0.04 );
+        }
+        #undef RE_Direct
+        #define RE_Direct RE_Direct_GhibliMatte
+        #undef RE_IndirectDiffuse
+        #define RE_IndirectDiffuse RE_IndirectDiffuse_GhibliMatte
+        #undef RE_IndirectSpecular
+        #define RE_IndirectSpecular RE_IndirectSpecular_GhibliMatte
+        `
+        )
+        .replace(
+          '#include <lights_physical_fragment>',
+          /* glsl */ `
+        PhysicalMaterial material;
+        material.diffuseColor = diffuseColor.rgb;
+        material.diffuseContribution = diffuseColor.rgb * ( 1.0 - metalnessFactor );
+        material.metalness = metalnessFactor;
+        material.roughness = clamp( roughnessFactor, 0.045, 1.0 );
+        material.specularColor = vec3( 0.04 );
+        material.specularColorBlended = mix( material.specularColor, diffuseColor.rgb, metalnessFactor );
+        material.specularF90 = 1.0;
+        material.dispersion = 0.0;
+        material.dfg = vec2( 0.04, 0.0 );
+        material.multiScatteringCompensation = vec3( 1.0 );
+        `
+        )
+    }
+
+    shader.fragmentShader = frag
   }
 }
 

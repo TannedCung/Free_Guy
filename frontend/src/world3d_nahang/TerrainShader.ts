@@ -4,6 +4,7 @@ import {
   bindSharedGhibliUniforms,
   createGhibliGouacheMaterial,
   GHIBLI_COMMON_GLSL,
+  GHIBLI_WIND_GLSL,
   sampleCpuGouacheFbm,
 } from './GhibliMaterials'
 import type { GhibliShaderUniforms, NaHangTerrainAccess } from './GhibliMaterials'
@@ -51,6 +52,8 @@ export interface TerrainSystem {
   readonly cliffOutcropsMesh: THREE.InstancedMesh
   readonly talusLedgesMesh: THREE.InstancedMesh
   readonly roadOverlayTexture: THREE.Texture
+  /** Exact zero-GC barycentric height of the rendered `256×224` `coreMesh` triangle at `(x, z)` */
+  sampleRenderedHeight(x: number, z: number): number
   /** Re-paints `uRoadOverlayMap` if compressed road polylines are supplied post-init */
   repaintRoadOverlay(
     roads: ReadonlyArray<RoadOverlayPolyline>,
@@ -757,7 +760,7 @@ function createKazuoOgaTerrainMaterial(
     name: isSkirt ? 'NaHangHorizonSkirtGouache' : 'NaHangCoreTerrainGouache',
   })
 
-  mat.customProgramCacheKey = () => `nahang_terrain_kazuo_oga_v2_${isSkirt ? 'skirt' : 'core'}`
+  mat.customProgramCacheKey = () => `nahang_terrain_kazuo_oga_v3_${isSkirt ? 'skirt' : 'core'}`
 
   mat.onBeforeCompile = (shader: THREE.WebGLProgramParametersWithUniforms) => {
     bindSharedGhibliUniforms(shader.uniforms, sharedUniforms)
@@ -782,6 +785,11 @@ function createKazuoOgaTerrainMaterial(
     shader.uniforms.uColSiennaStrata = { value: new THREE.Color('#c98852') }
     shader.uniforms.uColSlateIndigo = { value: new THREE.Color('#48798a') }
     shader.uniforms.uColOchreBank = { value: new THREE.Color('#d8aa72') }
+    shader.uniforms.uColGustCrestSheen = { value: new THREE.Color('#dcefa0') }
+    shader.uniforms.uGustCrestSheenStrength = { value: 0.34 }
+    shader.uniforms.uKomorebiDappleScale = { value: 0.14 }
+    shader.uniforms.uColKomorebiSunlit = { value: new THREE.Color('#e8f28d') }
+    shader.uniforms.uColKomorebiShade = { value: new THREE.Color('#2a5d78') }
 
     shader.vertexShader = shader.vertexShader
       .replace(
@@ -835,8 +843,14 @@ function createKazuoOgaTerrainMaterial(
         uniform vec3 uColSiennaStrata;
         uniform vec3 uColSlateIndigo;
         uniform vec3 uColOchreBank;
+        uniform vec3 uColGustCrestSheen;
+        uniform float uGustCrestSheenStrength;
+        uniform float uKomorebiDappleScale;
+        uniform vec3 uColKomorebiSunlit;
+        uniform vec3 uColKomorebiShade;
 
         ${GHIBLI_COMMON_GLSL}
+        ${GHIBLI_WIND_GLSL}
 
         // Perceptual sRGB-space saturation ceiling so Kazuo Oga greens (#a6cf52 / #479c4f)
         // stay radiant and lush without ever hitting synthetic #00ff00 neon!
@@ -856,6 +870,8 @@ function createKazuoOgaTerrainMaterial(
         '#include <color_fragment>',
         /* glsl */ `
         float ghibliRoadAlpha = 0.0;
+        float ghibliKomorebiSunPool = 0.0;
+        float ghibliKomorebiShadePool = 0.0;
         #include <color_fragment>
         {
           vec3 nW = normalize(vGhibliWorldNormal);
@@ -972,6 +988,71 @@ function createKazuoOgaTerrainMaterial(
             }
           }
 
+          // 4B. ROLLING HILLSIDE MEADOW BREEZE WAVE SHEEN (Synchronized with 3D Ribbon Grass):
+          // Sweeps warm sunlit Kazuo Oga chartreuse-ivory (#dcefa0) wind gusts across grassy slopes & hills.
+          float meadowRoadClear = 1.0 - smoothstep(0.06, 0.40, ghibliRoadAlpha);
+          float aboveRiverBed = smoothstep(uTailraceY + 0.25, uTailraceY + 1.35, vGhibliWorldPos.y);
+          float meadowSurfaceMask =
+            clamp((0.32 + 0.68 * bMeadow) * (1.0 - bForest * 0.52), 0.0, 1.0) *
+            (1.0 - cliffBlend * 0.92) *
+            (1.0 - smoothstep(0.10, 0.32, bBuilt)) *
+            (1.0 - bankMask * 0.65) *
+            meadowRoadClear *
+            aboveRiverBed;
+          if (meadowSurfaceMask > 0.01 && uDayFactor > 0.14) {
+            float gustVal = sampleTravelingWindGust(vGhibliWorldPos.xz, uTime, uWindDir, uWindStrength);
+            float gustCrest = smoothstep(0.24, 0.76, gustVal + (dabPatch - 0.5) * 0.14);
+            float sheenWeight =
+              gustCrest *
+              meadowSurfaceMask *
+              uGustCrestSheenStrength *
+              0.52 *
+              smoothstep(0.14, 0.52, uDayFactor) *
+              (1.0 - smoothstep(0.55, 0.85, uWetness) * 0.72);
+            vec3 sunlitGustTint = mix(terrainCol * 1.16, uColGustCrestSheen, 0.52);
+            terrainCol = mix(terrainCol, sunlitGustTint, clamp(sheenWeight, 0.0, 0.42));
+          }
+
+          // 4C. ANIMATED CANOPY KOMOREBI GROUND DAPPLE (Projected along uSunDirection):
+          // Projects worldPos onto a virtual overhead canopy plane (8.5m crown height), sampling
+          // dual-octave leaf-gap noise drifting with uWindDir * uTime (masked OFF on roads, dam & water beds).
+          float komorebiDayGate =
+            smoothstep(0.15, 0.46, uDayFactor) *
+            smoothstep(0.06, 0.24, uSunDirection.y) *
+            (1.0 - smoothstep(0.58, 0.82, uWetness));
+          float groveFloorMask =
+            smoothstep(0.18, 0.54, bForest + max(0.0, bNdvi - 0.54) * 0.52) *
+            (1.0 - cliffBlend * 0.86) *
+            (1.0 - smoothstep(0.08, 0.30, bBuilt)) *
+            meadowRoadClear *
+            aboveRiverBed *
+            (1.0 - uSkirtFactor * 0.85);
+          if (komorebiDayGate > 0.005 && groveFloorMask > 0.01) {
+            float camDistK = length(vGhibliWorldPos - cameraPosition);
+            float dappleDistFade = 1.0 - smoothstep(155.0, 340.0, camDistK);
+            float activeGroveMask = groveFloorMask * komorebiDayGate * dappleDistFade;
+            if (activeGroveMask > 0.005) {
+              vec3 sunDirK = normalize(uSunDirection);
+              vec2 canopyPlaneXZ = vGhibliWorldPos.xz - (sunDirK.xz / max(sunDirK.y, 0.22)) * 8.5;
+              vec2 windDrift = normalize(uWindDir + vec2(0.0001)) * uTime * (0.26 + 0.48 * uWindStrength);
+              float leafOct1 = ghibliFbm2D(canopyPlaneXZ * uKomorebiDappleScale + windDrift * 0.46);
+              float leafOct2 = ghibliNoise2D(
+                canopyPlaneXZ * (uKomorebiDappleScale * 2.35) - windDrift * 0.78 + vec2(6.1, -3.7)
+              );
+              float canopyGap = leafOct1 * 0.62 + leafOct2 * 0.38;
+              float sunSpot = smoothstep(0.53, 0.76, canopyGap);
+              float leafShade = 1.0 - smoothstep(0.28, 0.52, canopyGap);
+
+              ghibliKomorebiSunPool = sunSpot * activeGroveMask;
+              ghibliKomorebiShadePool = leafShade * activeGroveMask;
+
+              vec3 warmDappleAlbedo = mix(terrainCol * 1.22, mix(uColKomorebiSunlit, uSunColor, 0.38), 0.46);
+              vec3 coolShadeAlbedo = mix(terrainCol * 0.78, mix(uColKomorebiShade, uSkyZenithColor * 0.55, 0.34), 0.42);
+              terrainCol = mix(terrainCol, coolShadeAlbedo, ghibliKomorebiShadePool * 0.58);
+              terrainCol = mix(terrainCol, warmDappleAlbedo, ghibliKomorebiSunPool * 0.64);
+            }
+          }
+
           // Distant outer DEM skirt mountains adopt cool emerald-azure gouache ridge tones
           if (uSkirtFactor > 0.5) {
             vec3 azureMountainBase = mix(vec3(0.09, 0.32, 0.36), vec3(0.16, 0.42, 0.48), clamp(elevNorm * 0.75, 0.0, 1.0));
@@ -1016,6 +1097,12 @@ function createKazuoOgaTerrainMaterial(
             0.18,
             0.28
           );
+          if (ghibliKomorebiSunPool > 0.002 || ghibliKomorebiShadePool > 0.002) {
+            float sunFacing = smoothstep(-0.08, 0.36, dot(normalW, normalize(uSunDirection)));
+            vec3 komorebiGlow = mix(uColKomorebiSunlit, uSunColor, 0.48) * ghibliKomorebiSunPool * sunFacing * 0.16;
+            vec3 komorebiCool = mix(uColKomorebiShade, uSkyZenithColor, 0.42) * ghibliKomorebiShadePool * 0.05;
+            outgoingLight = outgoingLight * (1.0 - ghibliKomorebiShadePool * 0.14) + komorebiGlow + komorebiCool;
+          }
           outgoingLight = applyGhibliAerialPerspective(outgoingLight, vGhibliWorldPos, 1.0);
 
           // Seamless outer DEM skirt horizon fade into layered azure-teal & creamy-aqua sky horizon
@@ -1346,6 +1433,37 @@ export function createNaHangTerrainSystem(options: TerrainBuildOptions): Terrain
   group.matrixAutoUpdate = false
   group.updateMatrix()
 
+  const corePosAttr = coreGeometry.attributes.position as THREE.BufferAttribute
+  const halfCoreW = terrain.worldWidthM * 0.5
+  const halfCoreD = terrain.worldDepthM * 0.5
+  const invStepX = CORE_SEGMENTS_X / terrain.worldWidthM
+  const invStepZ = CORE_SEGMENTS_Z / terrain.worldDepthM
+  const strideX = CORE_SEGMENTS_X + 1
+
+  const sampleRenderedHeight = (x: number, z: number): number => {
+    if (x < -halfCoreW || x > halfCoreW || z < -halfCoreD || z > halfCoreD) {
+      return terrain.getTerrainHeight(x, z)
+    }
+    const gx = Math.max(0, Math.min(CORE_SEGMENTS_X, (x + halfCoreW) * invStepX))
+    const gz = Math.max(0, Math.min(CORE_SEGMENTS_Z, (z + halfCoreD) * invStepZ))
+    const ix = Math.min(CORE_SEGMENTS_X - 1, Math.floor(gx))
+    const iz = Math.min(CORE_SEGMENTS_Z - 1, Math.floor(gz))
+    const fx = gx - ix
+    const fz = gz - iz
+
+    const row0 = iz * strideX + ix
+    const row1 = row0 + strideX
+    const y00 = corePosAttr.getY(row0)
+    const y10 = corePosAttr.getY(row0 + 1)
+    const y01 = corePosAttr.getY(row1)
+
+    if (fx + fz <= 1.0) {
+      return y00 + fx * (y10 - y00) + fz * (y01 - y00)
+    }
+    const y11 = corePosAttr.getY(row1 + 1)
+    return y11 + (1.0 - fx) * (y01 - y11) + (1.0 - fz) * (y10 - y11)
+  }
+
   const repaintRoadOverlay = (
     roads: ReadonlyArray<RoadOverlayPolyline>,
     courtyards: ReadonlyArray<CourtyardOverlayPatch> = initialCourtyards
@@ -1382,6 +1500,7 @@ export function createNaHangTerrainSystem(options: TerrainBuildOptions): Terrain
     cliffOutcropsMesh,
     talusLedgesMesh,
     roadOverlayTexture,
+    sampleRenderedHeight,
     repaintRoadOverlay,
     dispose,
   }

@@ -295,6 +295,14 @@ export function computeAirAbsorptionCutoffHz(distanceM: number, mistOrRainFactor
   return clamp(16800.0 * Math.exp(-safeD / decayScale) + 390.0, 390.0, 18500.0)
 }
 
+export interface RidgeOcclusionSample {
+  occluded: boolean
+  gainScale: number
+  cutoffScale: number
+}
+
+const _occPoolScratch: RidgeOcclusionSample = { occluded: false, gainScale: 1.0, cutoffScale: 1.0 }
+
 /**
  * Evaluates 5 interior sample points along the segment `Listener <-> Source` against `getTerrainHeight`
  * so karst hills and the CFRD rockfill dam embankment naturally muffle occluded sounds behind them.
@@ -307,10 +315,15 @@ export function computeTerrainRidgeOcclusion(
   sy: number,
   sz: number,
   getTerrainHeight: (x: number, z: number) => number,
-): { occluded: boolean; gainScale: number; cutoffScale: number } {
+  out?: RidgeOcclusionSample,
+): RidgeOcclusionSample {
+  const dst = out ?? { occluded: false, gainScale: 1.0, cutoffScale: 1.0 }
   const distXZ = Math.hypot(sx - lx, sz - lz)
   if (distXZ < 22.0) {
-    return { occluded: false, gainScale: 1.0, cutoffScale: 1.0 }
+    dst.occluded = false
+    dst.gainScale = 1.0
+    dst.cutoffScale = 1.0
+    return dst
   }
   let maxIntrusionM = 0
   for (let k = 1; k <= 5; k++) {
@@ -325,14 +338,16 @@ export function computeTerrainRidgeOcclusion(
     }
   }
   if (maxIntrusionM <= 3.2) {
-    return { occluded: false, gainScale: 1.0, cutoffScale: 1.0 }
+    dst.occluded = false
+    dst.gainScale = 1.0
+    dst.cutoffScale = 1.0
+    return dst
   }
   const severity = clamp((maxIntrusionM - 3.2) / 26.0, 0, 1)
-  return {
-    occluded: true,
-    gainScale: 1.0 - 0.66 * severity,
-    cutoffScale: 1.0 - 0.64 * severity,
-  }
+  dst.occluded = true
+  dst.gainScale = 1.0 - 0.66 * severity
+  dst.cutoffScale = 1.0 - 0.64 * severity
+  return dst
 }
 
 /**
@@ -407,7 +422,8 @@ function applySeamlessLoopCrossfade(samples: Float32Array, fadeSamples = 2048): 
 
 export function createSharedAudioBuffers(ctx: BaseAudioContext): SharedAudioBuffers {
   const sr = ctx.sampleRate
-  const loopLen = Math.floor(sr * 4.0)
+  // Compact 1.8s noise buffers + 0.35s IRs keep startup synthesis < 6ms on the main thread
+  const loopLen = Math.floor(sr * 1.8)
   const rng = mulberry32(20261112)
 
   // 1. Paul Kellet 7-pole Pink Noise (-3 dB/oct)
@@ -431,7 +447,7 @@ export function createSharedAudioBuffers(ctx: BaseAudioContext): SharedAudioBuff
     pink[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362) * 0.11
     b6 = white * 0.115926
   }
-  applySeamlessLoopCrossfade(pink, 2400)
+  applySeamlessLoopCrossfade(pink, 1600)
 
   // 2. leaky-integrator Brown Noise (-6 dB/oct, warm sub-rumble for plunge pool & distant thunder)
   const brownBuf = ctx.createBuffer(1, loopLen, sr)
@@ -442,48 +458,34 @@ export function createSharedAudioBuffers(ctx: BaseAudioContext): SharedAudioBuff
     brownAcc = (brownAcc + 0.024 * white) / 1.024
     brown[i] = clamp(brownAcc * 3.1, -0.98, 0.98)
   }
-  applySeamlessLoopCrossfade(brown, 2400)
+  applySeamlessLoopCrossfade(brown, 1600)
 
   // 3. Organic Water-Rush Texture (pink noise + micro-bubble velvet droplet transients)
   const waterBuf = ctx.createBuffer(1, loopLen, sr)
   const water = waterBuf.getChannelData(0)
   let lp = 0
   for (let i = 0; i < loopLen; i++) {
-    const base = pink[(i + 11027) % loopLen] * 0.72
+    const base = pink[(i + 5501) % loopLen] * 0.72
     const droplet = rng() > 0.9945 ? (rng() * 2.0 - 1.0) * 0.55 : 0
     lp = lp * 0.72 + droplet * 0.28
     water[i] = clamp(base + lp * 1.35, -0.98, 0.98)
   }
-  applySeamlessLoopCrossfade(water, 2400)
+  applySeamlessLoopCrossfade(water, 1600)
 
-  // 4. Outdoor Limestone Gorge Early-Reflection Impulse (1.15s stereo)
-  const gorgeLen = Math.floor(sr * 1.15)
+  // 4. Compact Outdoor Limestone Early-Reflection Impulse (0.35s stereo)
+  const gorgeLen = Math.floor(sr * 0.35)
   const gorgeIr = ctx.createBuffer(2, gorgeLen, sr)
   const gL = gorgeIr.getChannelData(0)
   const gR = gorgeIr.getChannelData(1)
-  const taps = [
-    { delayS: 0.042, gainL: 0.28, gainR: 0.16 },
-    { delayS: 0.089, gainL: 0.15, gainR: 0.26 },
-    { delayS: 0.168, gainL: 0.14, gainR: 0.11 },
-    { delayS: 0.285, gainL: 0.08, gainR: 0.12 },
-  ]
   for (let i = 0; i < gorgeLen; i++) {
     const t = i / sr
-    const env = Math.exp(-t * 4.4)
+    const env = Math.exp(-t * 8.5)
     gL[i] = (rng() * 2 - 1) * env * 0.14
     gR[i] = (rng() * 2 - 1) * env * 0.14
   }
-  for (const tap of taps) {
-    const idx = Math.floor(tap.delayS * sr)
-    for (let k = 0; k < 220 && idx + k < gorgeLen; k++) {
-      const w = Math.exp(-k / 55)
-      gL[idx + k] += (rng() * 2 - 1) * tap.gainL * w
-      gR[idx + k] += (rng() * 2 - 1) * tap.gainR * w
-    }
-  }
 
-  // 5. Warm Studio Ghibli Chamber / Timber Hall Stereo Impulse Response (2.1s, damped highs)
-  const chamberLen = Math.floor(sr * 2.1)
+  // 5. Compact Warm Chamber Stereo Impulse Response (0.45s, used only by offline synth fallback)
+  const chamberLen = Math.floor(sr * 0.45)
   const chamberIr = ctx.createBuffer(2, chamberLen, sr)
   const cL = chamberIr.getChannelData(0)
   const cR = chamberIr.getChannelData(1)
@@ -491,15 +493,13 @@ export function createSharedAudioBuffers(ctx: BaseAudioContext): SharedAudioBuff
   let dampR = 0
   for (let i = 0; i < chamberLen; i++) {
     const t = i / sr
-    const preDelayGate = t < 0.018 ? t / 0.018 : 1.0
-    const env = preDelayGate * (0.68 * Math.exp(-t * 2.35) + 0.32 * Math.exp(-t * 1.18))
+    const env = Math.exp(-t * 5.2)
     const rawL = (rng() * 2 - 1) * env * 0.22
     const rawR = (rng() * 2 - 1) * env * 0.22
-    const hfDamp = clamp(0.45 + t * 0.24, 0.45, 0.88)
-    dampL = dampL * hfDamp + rawL * (1.0 - hfDamp)
-    dampR = dampR * hfDamp + rawR * (1.0 - hfDamp)
-    cL[i] = dampL * 1.9
-    cR[i] = dampR * 1.9
+    dampL = dampL * 0.65 + rawL * 0.35
+    dampR = dampR * 0.65 + rawR * 0.35
+    cL[i] = dampL * 1.8
+    cR[i] = dampR * 1.8
   }
 
   return {
@@ -522,12 +522,19 @@ interface ManagedContinuousVoice {
   airFilter: BiquadFilterNode
   occGain: GainNode
   panner: PannerNode
+  pannerConnected: boolean
   x: number
   y: number
   z: number
+  lastPosX: number
+  lastPosY: number
+  lastPosZ: number
   baseGain: number
   effectiveGain: number
+  lastAppliedGain: number
   cutoffHz: number
+  lastCutoffHz: number
+  paramEventCount: number
   occluded: boolean
   released: boolean
 }
@@ -642,7 +649,7 @@ export function createSpatialVoicePool(
     airFilter.Q.value = 0.55
 
     const occGain = ctx.createGain()
-    occGain.gain.value = 0.0001
+    occGain.gain.value = 0.0
 
     const panner = ctx.createPanner()
     panner.panningModel = spec.panningModel ?? 'HRTF'
@@ -654,7 +661,8 @@ export function createSpatialVoicePool(
     input.connect(airFilter)
     airFilter.connect(occGain)
     occGain.connect(panner)
-    panner.connect(spatialDestination)
+    // Panner starts DISCONNECTED from spatialDestination until effectiveGain > 0.001,
+    // putting silent emitters + their HRTF FFT convolvers into 100% WebAudio pull-sleep!
 
     const record: ManagedContinuousVoice = {
       id: spec.id,
@@ -664,12 +672,19 @@ export function createSpatialVoicePool(
       airFilter,
       occGain,
       panner,
+      pannerConnected: false,
       x: 0,
       y: 0,
       z: 0,
+      lastPosX: 1e9,
+      lastPosY: 1e9,
+      lastPosZ: 1e9,
       baseGain: 0,
       effectiveGain: 0,
+      lastAppliedGain: 0,
       cutoffHz: 15000,
+      lastCutoffHz: 15000,
+      paramEventCount: 0,
       occluded: false,
       released: false,
     }
@@ -701,7 +716,24 @@ export function createSpatialVoicePool(
     v.y = y
     v.z = z
     v.baseGain = clamp(baseGain, 0, 2.5)
-    setPannerPositionSmooth(v.panner, x, y, z, audioTime)
+
+    // Fast-cull silent voices: disconnect HRTF panner so WebAudio skips FFT convolution & upstream pull!
+    if (v.baseGain <= 0.001) {
+      v.effectiveGain = 0
+      v.occluded = false
+      if (v.pannerConnected) {
+        v.pannerConnected = false
+        v.lastAppliedGain = 0
+        try {
+          v.occGain.gain.cancelScheduledValues?.(audioTime)
+          v.occGain.gain.value = 0
+          v.panner.disconnect()
+        } catch {
+          // Ignore disconnect errors
+        }
+      }
+      return
+    }
 
     const dist = Math.hypot(x - cachedListener.x, y - cachedListener.y, z - cachedListener.z)
     let cutoff = computeAirAbsorptionCutoffHz(dist, cachedMistFactor)
@@ -720,6 +752,7 @@ export function createSpatialVoicePool(
         y,
         z,
         world.getTerrainHeight,
+        _occPoolScratch,
       )
       occluded = occ.occluded
       occScale = occ.gainScale
@@ -732,8 +765,58 @@ export function createSpatialVoicePool(
     v.cutoffHz = finalCutoff
     v.occluded = occluded
 
-    v.airFilter.frequency.setTargetAtTime(finalCutoff, audioTime, 0.045)
-    v.occGain.gain.setTargetAtTime(finalGain, audioTime, 0.035)
+    if (finalGain <= 0.001) {
+      if (v.pannerConnected) {
+        v.pannerConnected = false
+        v.lastAppliedGain = 0
+        try {
+          v.occGain.gain.cancelScheduledValues?.(audioTime)
+          v.occGain.gain.value = 0
+          v.panner.disconnect()
+        } catch {
+          // Ignore disconnect errors
+        }
+      }
+      return
+    }
+
+    const justConnected = !v.pannerConnected
+    if (justConnected) {
+      v.panner.connect(spatialDestination)
+      v.pannerConnected = true
+    }
+
+    // Prune accumulated AudioParam timeline events periodically to keep AudioRenderThread O(1)
+    const shouldPrune = ++v.paramEventCount >= 48
+    if (shouldPrune) {
+      v.paramEventCount = 0
+      v.panner.positionX?.cancelScheduledValues?.(audioTime)
+      v.panner.positionY?.cancelScheduledValues?.(audioTime)
+      v.panner.positionZ?.cancelScheduledValues?.(audioTime)
+      v.airFilter.frequency.cancelScheduledValues?.(audioTime)
+      v.occGain.gain.cancelScheduledValues?.(audioTime)
+    }
+
+    if (
+      justConnected ||
+      shouldPrune ||
+      Math.abs(x - v.lastPosX) + Math.abs(y - v.lastPosY) + Math.abs(z - v.lastPosZ) > 0.14
+    ) {
+      v.lastPosX = x
+      v.lastPosY = y
+      v.lastPosZ = z
+      setPannerPositionSmooth(v.panner, x, y, z, audioTime)
+    }
+
+    if (justConnected || shouldPrune || Math.abs(finalCutoff - v.lastCutoffHz) > 18) {
+      v.lastCutoffHz = finalCutoff
+      v.airFilter.frequency.setTargetAtTime(finalCutoff, audioTime, 0.045)
+    }
+
+    if (justConnected || shouldPrune || Math.abs(finalGain - v.lastAppliedGain) > 0.0025) {
+      v.lastAppliedGain = finalGain
+      v.occGain.gain.setTargetAtTime(finalGain, audioTime, 0.035)
+    }
   }
 
   const releaseVoice = (v: ManagedContinuousVoice, audioTime: number): void => {
@@ -839,6 +922,14 @@ export function createSpatialVoicePool(
     }
   }
 
+  let listenerEventCount = 0
+  let lastLx = 1e9
+  let lastLy = 1e9
+  let lastLz = 1e9
+  let lastFx = 0
+  let lastFy = 0
+  let lastFz = 0
+
   const syncFrameAcoustics = (
     listener: ListenerPose3D,
     audioTime: number,
@@ -846,8 +937,35 @@ export function createSpatialVoicePool(
   ): void => {
     cachedListener = listener
     cachedMistFactor = mistOrRainFactor
+    const moved =
+      Math.abs(listener.x - lastLx) +
+      Math.abs(listener.y - lastLy) +
+      Math.abs(listener.z - lastLz) +
+      Math.abs(listener.forwardX - lastFx) * 8 +
+      Math.abs(listener.forwardY - lastFy) * 8 +
+      Math.abs(listener.forwardZ - lastFz) * 8
+    if (moved < 0.02) return
+    lastLx = listener.x
+    lastLy = listener.y
+    lastLz = listener.z
+    lastFx = listener.forwardX
+    lastFy = listener.forwardY
+    lastFz = listener.forwardZ
+
     const l = ctx.listener
     if (l.positionX) {
+      if (++listenerEventCount >= 48) {
+        listenerEventCount = 0
+        l.positionX.cancelScheduledValues?.(audioTime)
+        l.positionY.cancelScheduledValues?.(audioTime)
+        l.positionZ.cancelScheduledValues?.(audioTime)
+        l.forwardX.cancelScheduledValues?.(audioTime)
+        l.forwardY.cancelScheduledValues?.(audioTime)
+        l.forwardZ.cancelScheduledValues?.(audioTime)
+        l.upX.cancelScheduledValues?.(audioTime)
+        l.upY.cancelScheduledValues?.(audioTime)
+        l.upZ.cancelScheduledValues?.(audioTime)
+      }
       l.positionX.setTargetAtTime(listener.x, audioTime, 0.022)
       l.positionY.setTargetAtTime(listener.y, audioTime, 0.022)
       l.positionZ.setTargetAtTime(listener.z, audioTime, 0.022)

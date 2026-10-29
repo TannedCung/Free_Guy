@@ -48,7 +48,7 @@ export interface WaterAndHydraulicsSystem {
   readonly sprayPlumeMesh: THREE.InstancedMesh
   setSpillwayFlowRate(flowRate: number): void
   rebuildSpillway(profile: SpillwayProfileSpec): void
-  update(dt: number, timeSec: number): void
+  update(dt: number, timeSec: number, cameraPos?: THREE.Vector3): void
   dispose(): void
 }
 
@@ -832,6 +832,8 @@ function createBeerLambertWaterMaterial(
     uConfluenceXZ: { value: hotspots.confluenceXZ.clone() },
     uPowerhouseDraftXZ: { value: hotspots.powerhouseDraftXZ.clone() },
     uBridgeXZ: { value: hotspots.bridgeXZ.clone() },
+    uNoiseLut: sharedUniforms.uNoiseLut,
+    uQualityLevel: sharedUniforms.uQualityLevel,
   }
   bindSharedGhibliUniforms(uniforms, sharedUniforms)
 
@@ -887,22 +889,12 @@ function createBeerLambertWaterMaterial(
 
       ${GHIBLI_COMMON_GLSL}
 
-      // Non-periodic cellular Voronoi ripple highlight for painterly Studio Ghibli water facets
+      // Periodic LUT-backed cellular Voronoi ripple highlight for painterly Studio Ghibli water facets
       float ghibliVoronoiRipple(vec2 p, float animRate) {
-        vec2 ip = floor(p);
-        vec2 fp = fract(p);
-        float minDist = 1.0;
-        for (int j = -1; j <= 1; j++) {
-          for (int i = -1; i <= 1; i++) {
-            vec2 neighbor = vec2(float(i), float(j));
-            float h1 = ghibliHash21(ip + neighbor);
-            float h2 = ghibliHash21(ip + neighbor + vec2(17.3, 9.1));
-            vec2 pt = neighbor + 0.5 + 0.38 * sin(uTime * animRate + 6.2831 * vec2(h1, h2));
-            float d = length(pt - fp);
-            minDist = min(minDist, d);
-          }
-        }
-        return minDist;
+        vec2 drift = vec2(uTime * animRate * 0.035, -uTime * animRate * 0.027);
+        float a = texture2D(uNoiseLut, p * 0.03125 + drift).a;
+        float b = texture2D(uNoiseLut, (p * 1.37 + vec2(7.1, 3.3)) * 0.03125 - drift * 0.85).a;
+        return min(a, b) * 1.15;
       }
 
       // Discrete 4-point diamond/star Studio Ghibli anime water sun-glint sparkles
@@ -955,14 +947,17 @@ function createBeerLambertWaterMaterial(
         vec4 lutSample = texture2D(uBathymetryMap, lutUv);
         float lutSignedDepth = (mix(lutSample.r, lutSample.g, uIsTailrace) * ${BATHY_DEPTH_SPAN_M.toFixed(1)}) + (${BATHY_DEPTH_MIN_M.toFixed(1)});
 
-        // Smooth 5-tap filter on LUT flow vector for silky-smooth shoreline-parallel advection
-        vec2 texelStep = 2.5 / vec2(${BATHYMETRY_LUT_RES}.0);
         vec2 fC = lutSample.ba * 2.0 - 1.0;
-        vec2 fL = texture2D(uBathymetryMap, clamp(lutUv - vec2(texelStep.x, 0.0), 0.0009, 0.9991)).ba * 2.0 - 1.0;
-        vec2 fR = texture2D(uBathymetryMap, clamp(lutUv + vec2(texelStep.x, 0.0), 0.0009, 0.9991)).ba * 2.0 - 1.0;
-        vec2 fD = texture2D(uBathymetryMap, clamp(lutUv - vec2(0.0, texelStep.y), 0.0009, 0.9991)).ba * 2.0 - 1.0;
-        vec2 fU = texture2D(uBathymetryMap, clamp(lutUv + vec2(0.0, texelStep.y), 0.0009, 0.9991)).ba * 2.0 - 1.0;
-        vec2 lutFlow = (fC * 2.0 + fL + fR + fD + fU) / 6.0;
+        vec2 lutFlow = fC;
+        if (uQualityLevel >= 0.5) {
+          // Smooth 5-tap filter on LUT flow vector for silky-smooth shoreline-parallel advection
+          vec2 texelStep = 2.5 / vec2(${BATHYMETRY_LUT_RES}.0);
+          vec2 fL = texture2D(uBathymetryMap, clamp(lutUv - vec2(texelStep.x, 0.0), 0.0009, 0.9991)).ba * 2.0 - 1.0;
+          vec2 fR = texture2D(uBathymetryMap, clamp(lutUv + vec2(texelStep.x, 0.0), 0.0009, 0.9991)).ba * 2.0 - 1.0;
+          vec2 fD = texture2D(uBathymetryMap, clamp(lutUv - vec2(0.0, texelStep.y), 0.0009, 0.9991)).ba * 2.0 - 1.0;
+          vec2 fU = texture2D(uBathymetryMap, clamp(lutUv + vec2(0.0, texelStep.y), 0.0009, 0.9991)).ba * 2.0 - 1.0;
+          lutFlow = (fC * 2.0 + fL + fR + fD + fU) / 6.0;
+        }
         float lutFlowLen = length(lutFlow);
         vec2 analyticDir = evalSmoothAnalyticalFlowDir(vWorldPos.xz, uIsTailrace);
         vec2 safeLutFlow = lutFlowLen > 0.05 ? (lutFlow / lutFlowLen) : analyticDir;
@@ -1080,19 +1075,24 @@ function createBeerLambertWaterMaterial(
                          (0.22 + 0.78 * clamp(rapidHotspot, 0.0, 1.0));
 
         // Analytical surface normal perturbation (matched w0 crossfade weight -> zero normal snap!)
-        float eps = 0.45;
-        float rAx = mix(
-          ghibliFbm2D((advXZ1 + vec2(eps, 0.0)) * 0.082 - uWindDir * (uTime * 0.11)),
-          ghibliFbm2D((advXZ0 + vec2(eps, 0.0)) * 0.082 - uWindDir * (uTime * 0.11)),
-          w0
-        );
-        float rAz = mix(
-          ghibliFbm2D((advXZ1 + vec2(0.0, eps)) * 0.082 - uWindDir * (uTime * 0.11)),
-          ghibliFbm2D((advXZ0 + vec2(0.0, eps)) * 0.082 - uWindDir * (uTime * 0.11)),
-          w0
-        );
-        float waveAmp = (0.046 + 0.054 * uWindStrength) * (0.72 + 0.48 * lowerRiverMask + 0.30 * rapidHotspot);
-        vec3 normalW = normalize(vec3((rA - rAx) * waveAmp * 9.0, 1.0, (rA - rAz) * waveAmp * 9.0));
+        vec3 normalW;
+        if (uQualityLevel < 0.5) {
+          normalW = normalize(vec3((rA - 0.5) * 0.12, 1.0, (rB - 0.5) * 0.12));
+        } else {
+          float eps = 0.45;
+          float rAx = mix(
+            ghibliFbm2D((advXZ1 + vec2(eps, 0.0)) * 0.082 - uWindDir * (uTime * 0.11)),
+            ghibliFbm2D((advXZ0 + vec2(eps, 0.0)) * 0.082 - uWindDir * (uTime * 0.11)),
+            w0
+          );
+          float rAz = mix(
+            ghibliFbm2D((advXZ1 + vec2(0.0, eps)) * 0.082 - uWindDir * (uTime * 0.11)),
+            ghibliFbm2D((advXZ0 + vec2(0.0, eps)) * 0.082 - uWindDir * (uTime * 0.11)),
+            w0
+          );
+          float waveAmp = (0.046 + 0.054 * uWindStrength) * (0.72 + 0.48 * lowerRiverMask + 0.30 * rapidHotspot);
+          normalW = normalize(vec3((rA - rAx) * waveAmp * 9.0, 1.0, (rA - rAz) * waveAmp * 9.0));
+        }
 
         // 4. Richer 3-Zone Studio Ghibli Crystal-Jade -> Turquoise-Emerald -> Deep Cobalt-Emerald Absorption
         float shallowMix = exp(-depth * 0.88);
@@ -1168,13 +1168,19 @@ function createBeerLambertWaterMaterial(
 
         // Selective discrete anime diamond/star sparkles focused cleanly along the sun/moon reflection path
         float camDist = length(cameraPosition - vWorldPos);
-        float sparkleDistFade = (1.0 - smoothstep(380.0, 1150.0, camDist)) * smoothstep(0.35, 1.2, depth);
-        float sunCorridor = pow(ndh, 20.0) * 1.15 + pow(ndh, 7.5) * vorFacet * 0.18;
-        float sparkles =
-          ghibliDiamondSparkleLayer(vWorldPos.xz + normalW.xz * 2.0, 5.2, uTime, 1.0) +
-          ghibliDiamondSparkleLayer(vWorldPos.xz - normalW.xz * 1.6, 8.8, uTime * 0.86, 2.7) * 0.9;
-        vec3 sparkleTint = mix(vec3(0.55, 0.94, 0.98), mix(vec3(1.0, 0.99, 0.93), uSunColor, 0.35), uDayFactor);
-        litWater += sparkleTint * sparkles * sunCorridor * sparkleDistFade * (0.42 + 0.92 * uDayFactor);
+        float sparkleRangeFade =
+          uQualityLevel < 1.5
+            ? (1.0 - smoothstep(95.0, 220.0, camDist))
+            : (1.0 - smoothstep(380.0, 1150.0, camDist));
+        float sparkleDistFade = sparkleRangeFade * smoothstep(0.35, 1.2, depth);
+        if (uQualityLevel >= 0.5 && sparkleDistFade > 0.005) {
+          float sunCorridor = pow(ndh, 20.0) * 1.15 + pow(ndh, 7.5) * vorFacet * 0.18;
+          float sparkles =
+            ghibliDiamondSparkleLayer(vWorldPos.xz + normalW.xz * 2.0, 5.2, uTime, 1.0) +
+            ghibliDiamondSparkleLayer(vWorldPos.xz - normalW.xz * 1.6, 8.8, uTime * 0.86, 2.7) * 0.9;
+          vec3 sparkleTint = mix(vec3(0.55, 0.94, 0.98), mix(vec3(1.0, 0.99, 0.93), uSunColor, 0.35), uDayFactor);
+          litWater += sparkleTint * sparkles * sunCorridor * sparkleDistFade * (0.42 + 0.92 * uDayFactor);
+        }
 
         // 7. Rhythmic Multi-Ring Shoreline Lap Foam (2-3 delicate cream-white lines) + Painterly Whitewater Ribbons
         float shoreZone = (1.0 - smoothstep(0.05, 1.42, depth)) * smoothstep(0.0, 0.04, depth);
@@ -2458,6 +2464,8 @@ export function createNaHangWaterAndHydraulics(
   const mistTexture = createSoftRadialMistTexture()
   const foamTexture = createStreakedFoamTexture()
   const initialHotspots = computeRiverHotspots(terrain, activeProfile)
+  let plungeCenterX = initialHotspots.plungeCenterXZ.x
+  let plungeCenterZ = initialHotspots.plungeCenterXZ.y
 
   // 2. Reservoir & Tailrace Contoured Meshes
   const reservoirGeom = buildContouredWaterGeometry(terrain, true, skirtHalfExtentM)
@@ -2736,6 +2744,8 @@ export function createNaHangWaterAndHydraulics(
     activeProfile = profile
 
     const nextHotspots = computeRiverHotspots(terrain, profile)
+    plungeCenterX = nextHotspots.plungeCenterXZ.x
+    plungeCenterZ = nextHotspots.plungeCenterXZ.y
     ;(tailraceMat.uniforms.uPlungeImpactXZ.value as THREE.Vector2).copy(nextHotspots.plungeImpactXZ)
     ;(tailraceMat.uniforms.uPlungeCenterXZ.value as THREE.Vector2).copy(nextHotspots.plungeCenterXZ)
     ;(tailraceMat.uniforms.uConfluenceXZ.value as THREE.Vector2).copy(nextHotspots.confluenceXZ)
@@ -2763,8 +2773,32 @@ export function createNaHangWaterAndHydraulics(
     updateMistPlume(sharedUniforms.uTime.value)
   }
 
-  const update = (_dt: number, timeSec: number): void => {
+  const MIST_HIDE_DIST_SQ_M = 560 * 560
+  const MIST_THROTTLE_DIST_SQ_M = 220 * 220
+  let mistFrame = 0
+
+  const update = (_dt: number, timeSec: number, cameraPos?: THREE.Vector3): void => {
     sharedUniforms.uTime.value = timeSec
+    if (!cameraPos) {
+      sprayPlumeMesh.visible = true
+      updateMistPlume(timeSec)
+      return
+    }
+    const dx = cameraPos.x - plungeCenterX
+    const dz = cameraPos.z - plungeCenterZ
+    const distSq = dx * dx + dz * dz
+    if (distSq > MIST_HIDE_DIST_SQ_M) {
+      sprayPlumeMesh.visible = false
+      return
+    }
+    sprayPlumeMesh.visible = true
+    if (distSq > MIST_THROTTLE_DIST_SQ_M) {
+      if (mistFrame++ % 3 === 0) {
+        updateMistPlume(timeSec)
+      }
+      return
+    }
+    mistFrame++
     updateMistPlume(timeSec)
   }
 

@@ -3,6 +3,7 @@ import { KAZUO_OGA_PALETTE } from './contracts'
 import type { DiurnalPresetId, NaHangWeatherId } from './contracts'
 import { bindSharedGhibliUniforms, sampleCpuGouacheFbm } from './GhibliMaterials'
 import type { GhibliShaderUniforms, NaHangTerrainAccess } from './GhibliMaterials'
+import { GHIBLI_BREEZE_AND_KOMOREBI_SPEC } from './GhibliBreezeKomorebiSpec'
 
 export interface SkyAndLightingOptions {
   sharedUniforms: GhibliShaderUniforms
@@ -32,6 +33,7 @@ export interface SkyAndLightingSystem {
     maxEmissiveIntensity?: number
   ): void
   registerNocturnalPointLight(light: THREE.PointLight, maxIntensity?: number): void
+  applyQualityTier(tier: 'fast' | 'balanced' | 'high'): void
   update(dt: number, timeSec: number, cameraFocus?: THREE.Vector3): void
   dispose(): void
 }
@@ -158,8 +160,8 @@ const DIURNAL_SPECS: Record<DiurnalPresetId, DiurnalSpec> = {
 
 const WEATHER_SPECS: Record<NaHangWeatherId, WeatherSpec> = {
   clear: {
-    windStrength: 0.32,
-    windDir: [0.82, 0.57],
+    windStrength: GHIBLI_BREEZE_AND_KOMOREBI_SPEC.windField.clearWindStrength,
+    windDir: GHIBLI_BREEZE_AND_KOMOREBI_SPEC.windField.defaultDirXZ,
     mistDensity: 0.04,
     wetness: 0.0,
     rainIntensity: 0.0,
@@ -170,7 +172,7 @@ const WEATHER_SPECS: Record<NaHangWeatherId, WeatherSpec> = {
     lightningChance: 0.0,
   },
   sunny_breeze: {
-    windStrength: 0.68,
+    windStrength: GHIBLI_BREEZE_AND_KOMOREBI_SPEC.windField.sunnyBreezeWindStrength,
     windDir: [0.85, 0.52],
     mistDensity: 0.03,
     wetness: 0.0,
@@ -278,8 +280,11 @@ function createEmptyAtmosphereState(): InterpolatedAtmosphereState {
     starIntensity: 0.0,
     nocturnalGlow: 0.0,
     fireflyFactor: 0.0,
-    windStrength: 0.32,
-    windDir: new THREE.Vector2(0.82, 0.57),
+    windStrength: GHIBLI_BREEZE_AND_KOMOREBI_SPEC.windField.clearWindStrength,
+    windDir: new THREE.Vector2(
+      GHIBLI_BREEZE_AND_KOMOREBI_SPEC.windField.defaultDirXZ[0],
+      GHIBLI_BREEZE_AND_KOMOREBI_SPEC.windField.defaultDirXZ[1]
+    ),
     mistDensity: 0.22,
     wetness: 0.0,
     rainIntensity: 0.0,
@@ -978,19 +983,18 @@ export function createNaHangSkyAndLighting(options: SkyAndLightingOptions): SkyA
   const sunLight = new THREE.DirectionalLight(currentState.sunColor, currentState.sunIntensity)
   sunLight.name = 'NaHangPrimarySunMoonLight'
   sunLight.castShadow = options.enableShadows ?? true
-  if (sunLight.castShadow) {
-    const mapRes = options.shadowMapSize ?? 2048
-    sunLight.shadow.mapSize.set(mapRes, mapRes)
-    const halfShadow = Math.max(460, (terrain?.worldWidthM ?? 1000) * 0.48)
-    sunLight.shadow.camera.near = 40
-    sunLight.shadow.camera.far = 1650
-    sunLight.shadow.camera.left = -halfShadow
-    sunLight.shadow.camera.right = halfShadow
-    sunLight.shadow.camera.top = halfShadow
-    sunLight.shadow.camera.bottom = -halfShadow
-    sunLight.shadow.bias = -0.00035
-    sunLight.shadow.normalBias = 0.045
-  }
+  const initialMapRes = options.shadowMapSize ?? 2048
+  sunLight.shadow.mapSize.set(initialMapRes, initialMapRes)
+  const initialHalfShadow = Math.max(460, (terrain?.worldWidthM ?? 1000) * 0.48)
+  sunLight.shadow.camera.near = 40
+  sunLight.shadow.camera.far = 1650
+  sunLight.shadow.camera.left = -initialHalfShadow
+  sunLight.shadow.camera.right = initialHalfShadow
+  sunLight.shadow.camera.top = initialHalfShadow
+  sunLight.shadow.camera.bottom = -initialHalfShadow
+  sunLight.shadow.camera.updateProjectionMatrix()
+  sunLight.shadow.bias = -0.00035
+  sunLight.shadow.normalBias = 0.045
 
   const hemiLight = new THREE.HemisphereLight(
     currentState.hemiSky,
@@ -1257,6 +1261,28 @@ export function createNaHangSkyAndLighting(options: SkyAndLightingOptions): SkyA
     applyAtmosphereToScene(timeSec, cameraFocus)
   }
 
+  const applyQualityTier = (tier: 'fast' | 'balanced' | 'high'): void => {
+    if (tier === 'fast') {
+      sunLight.castShadow = false
+      return
+    }
+
+    sunLight.castShadow = true
+    const targetRes = tier === 'balanced' ? 1024 : 2048
+    if (sunLight.shadow.mapSize.x !== targetRes || sunLight.shadow.mapSize.y !== targetRes) {
+      sunLight.shadow.map?.dispose()
+      sunLight.shadow.map = null
+      sunLight.shadow.mapSize.set(targetRes, targetRes)
+    }
+
+    const halfShadow = tier === 'balanced' ? 280 : 480
+    sunLight.shadow.camera.left = -halfShadow
+    sunLight.shadow.camera.right = halfShadow
+    sunLight.shadow.camera.top = halfShadow
+    sunLight.shadow.camera.bottom = -halfShadow
+    sunLight.shadow.camera.updateProjectionMatrix()
+  }
+
   const dispose = (): void => {
     skyDomeGeom.dispose()
     skyDomeMat.dispose()
@@ -1286,6 +1312,7 @@ export function createNaHangSkyAndLighting(options: SkyAndLightingOptions): SkyA
     setWeather,
     registerNocturnalMaterials,
     registerNocturnalPointLight,
+    applyQualityTier,
     update,
     dispose,
   }

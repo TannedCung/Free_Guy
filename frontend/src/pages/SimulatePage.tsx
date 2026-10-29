@@ -1,6 +1,6 @@
 import { useEffect, useState, useCallback, useRef } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import GameCanvas from '../world3d_nahang/World3DCanvas'
+import GameCanvas from '../components/WorldRendererSwitch'
 import type { NewSimCharacterForm } from '../world3d_nahang/DropCharacterOverlay'
 import type { PlayerCharacterSpec } from '../world3d_nahang/PlayerController'
 import {

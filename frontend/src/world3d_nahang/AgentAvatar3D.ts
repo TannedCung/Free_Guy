@@ -95,6 +95,9 @@ export interface PersonaCorridorDef {
 
 export interface PersonaWorldAccess {
   getWalkableHeight(x: number, z: number): number
+  sampleGroundY?(x: number, z: number, refY?: number): number
+  getPlayerPosition?(out: THREE.Vector3): boolean
+  isPointWalkable?(x: number, z: number, radiusM?: number, refY?: number): boolean
   corridors?: PersonaCorridorDef[]
 }
 
@@ -667,6 +670,12 @@ const _tmpTanB = new THREE.Vector3()
 const _tmpTan = new THREE.Vector3()
 const _tmpCamPos = new THREE.Vector3()
 const _tmpPickProj = new THREE.Vector3()
+const _tmpPlayerPos = new THREE.Vector3()
+
+/** Distance (`m`) within which walking villagers sidestep or politely yield & wave to the player */
+export const PLAYER_AVOIDANCE_RADIUS_M = 2.4
+/** Lateral avoidance offset (`±0.95m`) around the player capsule along walkable corridors */
+export const PLAYER_LATERAL_AVOID_OFFSET_M = 0.95
 
 const _motionParams: StudioMotionParams = {
   stridePhaseRad: 0,
@@ -829,6 +838,8 @@ function buildClosedCentripetalRouteCurve(
   }
 
   // Deduplicate near-coincident consecutive control points so centripetal parameterization stays well-conditioned
+  const sampleRouteY = (x: number, z: number): number =>
+    world.sampleGroundY ? world.sampleGroundY(x, z) : world.getWalkableHeight(x, z)
   const clean3D: THREE.Vector3[] = []
   for (let i = 0; i < loopXZ.length; i++) {
     const x = loopXZ[i][0]
@@ -837,7 +848,7 @@ function buildClosedCentripetalRouteCurve(
       const prev = clean3D[clean3D.length - 1]
       if (Math.hypot(x - prev.x, z - prev.z) < 0.35) continue
     }
-    clean3D.push(new THREE.Vector3(x, world.getWalkableHeight(x, z), z))
+    clean3D.push(new THREE.Vector3(x, sampleRouteY(x, z), z))
   }
   if (clean3D.length > 2) {
     const first = clean3D[0]
@@ -924,14 +935,20 @@ export interface AgentAvatarInstance {
   socialPauseCooldownSec: number
   isActionConversing: boolean
   isActionWaving: boolean
+  lateralAvoidOffsetM: number
+  playerYieldBlend: number
+  playerGreetingRemSec: number
   badgeTier: BadgeLodTier
   badgeDirty: boolean
+  accumIkDt: number
   pronunciatio: string
   currentActivity: string
 }
 
 export interface CreateNaHangAgentAvatarsOptions {
   world: PersonaWorldAccess
+  sampleGroundY?: (x: number, z: number, refY?: number) => number
+  getPlayerPosition?: (out: THREE.Vector3) => boolean
   externalAgents?: readonly Agent[] | null
   sharedUniforms?: GhibliShaderUniforms
   /** Strictly false by default (`0` debug route lines visible by default) */
@@ -964,6 +981,8 @@ export interface NaHangAgentAvatarsHandle {
     camera: THREE.Camera,
     maxNdcDist?: number,
   ): AgentAvatarInstance | null
+  /** Triggers a warm neighborhood turn, smile & `'waving'` greeting on the closest villager within `radiusM` (`4.5m` default) */
+  triggerGreetingNear(x: number, z: number, radiusM?: number): boolean
   setHiddenAvatarId(id: string | null): void
   setDebugRoutesVisible(visible: boolean): void
   dispose(): void
@@ -1045,6 +1064,29 @@ export function createNaHangAgentAvatars(
       : worldOrOptions
   const { world } = opts
 
+  const sampleGroundY = (x: number, z: number, refY?: number): number => {
+    if (opts.sampleGroundY) return opts.sampleGroundY(x, z, refY)
+    if (world.sampleGroundY) return world.sampleGroundY(x, z, refY)
+    return world.getWalkableHeight(x, z)
+  }
+
+  const queryPlayerPosition = (out: THREE.Vector3): boolean => {
+    if (opts.getPlayerPosition) return opts.getPlayerPosition(out)
+    if (world.getPlayerPosition) return world.getPlayerPosition(out)
+    return false
+  }
+
+  const worldWithSample: PersonaWorldAccess =
+    opts.sampleGroundY && !world.sampleGroundY
+      ? {
+          getWalkableHeight: (x, z) => world.getWalkableHeight(x, z),
+          sampleGroundY: opts.sampleGroundY,
+          getPlayerPosition: opts.getPlayerPosition ?? world.getPlayerPosition,
+          isPointWalkable: world.isPointWalkable,
+          corridors: world.corridors,
+        }
+      : world
+
   const reg: PersonaResourceRegistry = createPersonaResourceRegistry(opts.sharedUniforms)
 
   const group = new THREE.Group()
@@ -1083,7 +1125,7 @@ export function createNaHangAgentAvatars(
     const built = buildPersonaRig3D(persona, reg, idx * 37 + 19)
     const { curve, totalLengthM } = buildClosedCentripetalRouteCurve(
       persona.routePoints,
-      world,
+      worldWithSample,
       Boolean(persona.routeClosed),
       persona.laneOffsetM ?? 1.4,
       4.0,
@@ -1092,7 +1134,7 @@ export function createNaHangAgentAvatars(
     // Optional hidden debug loop (`visible = false` by default)
     const samplePts = curve.getSpacedPoints(96)
     for (let k = 0; k < samplePts.length; k++) {
-      samplePts[k].y = world.getWalkableHeight(samplePts[k].x, samplePts[k].z) + 0.06
+      samplePts[k].y = sampleGroundY(samplePts[k].x, samplePts[k].z) + 0.06
     }
     const lineGeo = trackGeo(reg, new THREE.BufferGeometry().setFromPoints(samplePts))
     debugRouteGroup.add(new THREE.LineLoop(lineGeo, debugLineMat))
@@ -1130,7 +1172,7 @@ export function createNaHangAgentAvatars(
     curve.getPointAt(u0, _tmpCurvePos)
     sampleCurveTangentZeroGC(curve, u0, _tmpTan)
     const initYaw = Math.atan2(_tmpTan.x, _tmpTan.z)
-    const groundY = world.getWalkableHeight(_tmpCurvePos.x, _tmpCurvePos.z)
+    const groundY = sampleGroundY(_tmpCurvePos.x, _tmpCurvePos.z, _tmpCurvePos.y)
     built.root.position.set(_tmpCurvePos.x, groundY + SHOE_SOLE_OFFSET_M, _tmpCurvePos.z)
     built.root.rotation.y = initYaw
     built.root.visible = hiddenAvatarId !== persona.id
@@ -1192,8 +1234,12 @@ export function createNaHangAgentAvatars(
       socialPauseCooldownSec: 4.5 + (idx % 3) * 1.8,
       isActionConversing: socialFlags.isConversing,
       isActionWaving: socialFlags.isWaving,
+      lateralAvoidOffsetM: 0,
+      playerYieldBlend: 0,
+      playerGreetingRemSec: 0,
       badgeTier: initialTier,
       badgeDirty: false,
+      accumIkDt: 0,
       pronunciatio: persona.pronunciatio,
       currentActivity: persona.currently,
     }
@@ -1207,6 +1253,9 @@ export function createNaHangAgentAvatars(
   }
 
   let internalElapsedSec = 0
+  let ikFrameCounter = 0
+  const AVATAR_CULL_DIST_SQ_M = 420 * 420
+  const AVATAR_THROTTLE_DIST_SQ_M = 150 * 150
 
   function updateImpl(
     rawDtSec: number,
@@ -1238,12 +1287,13 @@ export function createNaHangAgentAvatars(
     if (camera) {
       camera.getWorldPosition(_tmpCamPos)
     }
+    const hasActivePlayer = queryPlayerPosition(_tmpPlayerPos)
     const windDirX = reg.sharedUniforms?.uWindDir.value.x ?? 0.82
     const windDirZ = reg.sharedUniforms?.uWindDir.value.y ?? 0.57
     const avatarCount = avatars.length
 
     // ------------------------------------------------------------------------
-    // Pass 1: Station Timers, Route Advancement, Turn Rate & Live Terrain/Foot Sampling (0 GC)
+    // Pass 1: Station Timers, Player Avoidance/Yield, Route Advancement & Live Foot Grounding (0 GC)
     // ------------------------------------------------------------------------
     for (let i = 0; i < avatarCount; i++) {
       const av = avatars[i]
@@ -1252,6 +1302,10 @@ export function createNaHangAgentAvatars(
 
       av.socialPartnerIdx = -1
       av.socialPartnerDistM = Infinity
+
+      if (av.playerGreetingRemSec > 0) {
+        av.playerGreetingRemSec = Math.max(0, av.playerGreetingRemSec - dt)
+      }
 
       if (av.socialPauseRemainingSec > 0) {
         av.socialPauseRemainingSec = Math.max(0, av.socialPauseRemainingSec - dt)
@@ -1276,10 +1330,85 @@ export function createNaHangAgentAvatars(
         }
       }
 
-      const isPaused = av.pauseRemainingSec > 0 || av.socialPauseRemainingSec > 0
-      const passingGreetSlowdown = !isPaused && av.socialBlend > 0.45 ? 0.68 : 1.0
+      // Evaluate player proximity (`<= 2.4m`) for smooth lateral sidestep (`±0.95m`) or polite social yield pause
+      const prevGroundY = av.root.position.y - SHOE_SOLE_OFFSET_M
+      av.curve.getPointAt(av.uStation, _tmpCurvePos)
+      sampleCurveTangentZeroGC(av.curve, av.uStation, _tmpTan)
+      const splRx = -_tmpTan.z
+      const splRz = _tmpTan.x
+
+      let yieldToPlayer = av.playerGreetingRemSec > 0
+      let desiredAvoidOffsetM = 0
+      let playerEncounterActive = av.playerGreetingRemSec > 0
+
+      if (hasActivePlayer && av.root.visible) {
+        const dyP = Math.abs(_tmpPlayerPos.y - prevGroundY)
+        const dxSpline = _tmpPlayerPos.x - _tmpCurvePos.x
+        const dzSpline = _tmpPlayerPos.z - _tmpCurvePos.z
+        const distSpline = Math.hypot(dxSpline, dzSpline)
+        const dxCurr = _tmpPlayerPos.x - av.root.position.x
+        const dzCurr = _tmpPlayerPos.z - av.root.position.z
+        const distCurr = Math.hypot(dxCurr, dzCurr)
+
+        if (dyP <= 2.2 && (distSpline <= PLAYER_AVOIDANCE_RADIUS_M || distCurr <= PLAYER_AVOIDANCE_RADIUS_M)) {
+          playerEncounterActive = true
+          const alongM = dxSpline * _tmpTan.x + dzSpline * _tmpTan.z
+          const playerLatM = dxSpline * splRx + dzSpline * splRz
+
+          const canStepLateral = (offM: number): boolean => {
+            const cx = _tmpCurvePos.x + splRx * offM
+            const cz = _tmpCurvePos.z + splRz * offM
+            const cy = sampleGroundY(cx, cz, prevGroundY)
+            if (Math.abs(cy - prevGroundY) > 0.55) return false
+            if (world.isPointWalkable && !world.isPointWalkable(cx, cz, 0.38, prevGroundY)) {
+              return false
+            }
+            if (Math.hypot(cx - _tmpPlayerPos.x, cz - _tmpPlayerPos.z) < 0.9) return false
+            return true
+          }
+
+          if (!yieldToPlayer && alongM >= -0.9 && alongM <= PLAYER_AVOIDANCE_RADIUS_M && Math.abs(playerLatM) < 1.05) {
+            const prefSign =
+              Math.abs(playerLatM) > 0.06 ? (playerLatM > 0 ? -1 : 1) : i % 2 === 0 ? 1 : -1
+            if (canStepLateral(prefSign * PLAYER_LATERAL_AVOID_OFFSET_M)) {
+              desiredAvoidOffsetM = prefSign * PLAYER_LATERAL_AVOID_OFFSET_M
+            } else if (
+              Math.abs(playerLatM) < 0.34 &&
+              canStepLateral(-prefSign * PLAYER_LATERAL_AVOID_OFFSET_M)
+            ) {
+              desiredAvoidOffsetM = -prefSign * PLAYER_LATERAL_AVOID_OFFSET_M
+            } else {
+              // Narrow deck or blocked sidestep: stop politely, smile, and wave!
+              yieldToPlayer = true
+            }
+          }
+
+          if (distCurr < 1.25 && alongM > -0.2 && Math.abs(desiredAvoidOffsetM) < 0.5) {
+            yieldToPlayer = true
+          }
+        }
+      }
+
+      av.playerYieldBlend = expDamp(
+        av.playerYieldBlend,
+        playerEncounterActive ? 1.0 : 0.0,
+        7.2,
+        dt,
+      )
+      av.lateralAvoidOffsetM = expDamp(
+        av.lateralAvoidOffsetM,
+        desiredAvoidOffsetM,
+        desiredAvoidOffsetM !== 0 ? 7.8 : 4.8,
+        dt,
+      )
+
+      const isPaused =
+        av.pauseRemainingSec > 0 || av.socialPauseRemainingSec > 0 || yieldToPlayer
+      const passingGreetSlowdown =
+        !isPaused && (av.socialBlend > 0.45 || playerEncounterActive) ? 0.68 : 1.0
       const targetGait = isPaused ? 0.0 : passingGreetSlowdown
-      av.gaitBlend = expDamp(av.gaitBlend, targetGait, 6.4, dt)
+      av.gaitBlend = expDamp(av.gaitBlend, targetGait, yieldToPlayer ? 11.5 : 6.4, dt)
+      if (yieldToPlayer && av.gaitBlend < 0.03) av.gaitBlend = 0
 
       // Energetic child skip/jog bursts (`runBlend ~ 0.35` peaks for Bé Hà) vs calm adult stroll
       let targetRunBlend = 0
@@ -1290,7 +1419,7 @@ export function createNaHangAgentAvatars(
             : 0
         targetRunBlend = clamp01(
           (sig.locomotionRunBlendBase + sig.skipBurstAmplitude * skipWave) *
-            (av.socialBlend > 0.35 ? 0.25 : 1.0),
+            (av.socialBlend > 0.35 || playerEncounterActive ? 0.25 : 1.0),
         )
       }
       av.runBlend = expDamp(av.runBlend, targetRunBlend, 6.8, dt)
@@ -1302,14 +1431,45 @@ export function createNaHangAgentAvatars(
 
       av.curve.getPointAt(av.uStation, _tmpCurvePos)
       sampleCurveTangentZeroGC(av.curve, av.uStation, _tmpTan)
+      const rightX = -_tmpTan.z
+      const rightZ = _tmpTan.x
+      let finalX = _tmpCurvePos.x + rightX * av.lateralAvoidOffsetM
+      let finalZ = _tmpCurvePos.z + rightZ * av.lateralAvoidOffsetM
 
-      // Seat 100% flush (+0.005m) on walkable terrain / bridge / dam-crest surface
-      const walkableY = world.getWalkableHeight(_tmpCurvePos.x, _tmpCurvePos.z)
-      av.root.position.set(_tmpCurvePos.x, walkableY + SHOE_SOLE_OFFSET_M, _tmpCurvePos.z)
+      // Enforce hard personal-space capsule separation (`>= 0.88m`) so villager & player never ghost through each other
+      if (hasActivePlayer && av.root.visible && Math.abs(_tmpPlayerPos.y - prevGroundY) <= 2.2) {
+        const sepDx = finalX - _tmpPlayerPos.x
+        const sepDz = finalZ - _tmpPlayerPos.z
+        const sepDist = Math.hypot(sepDx, sepDz)
+        const minSepM = 0.88
+        if (sepDist < minSepM) {
+          const pushX = sepDist > 1e-4 ? sepDx / sepDist : rightX
+          const pushZ = sepDist > 1e-4 ? sepDz / sepDist : rightZ
+          const candX = _tmpPlayerPos.x + pushX * minSepM
+          const candZ = _tmpPlayerPos.z + pushZ * minSepM
+          const candY = sampleGroundY(candX, candZ, prevGroundY)
+          if (Math.abs(candY - prevGroundY) <= 0.6) {
+            finalX = candX
+            finalZ = candZ
+          }
+        }
+      }
+
+      // Seat 100% flush (+0.005m) on true walkable terrain / carved road / bridge / plinth surface
+      const walkableY = sampleGroundY(finalX, finalZ, prevGroundY)
+      av.root.position.set(finalX, walkableY + SHOE_SOLE_OFFSET_M, finalZ)
 
       // Exponentially damped heading yaw + live smoothed `turnRateRadPerSec` for centripetal banking
       const prevYaw = av.headingYawRad
-      av.targetYawRad = Math.atan2(_tmpTan.x, _tmpTan.z)
+      if (av.playerGreetingRemSec > 0 || (yieldToPlayer && hasActivePlayer)) {
+        const dxFace = _tmpPlayerPos.x - finalX
+        const dzFace = _tmpPlayerPos.z - finalZ
+        if (Math.hypot(dxFace, dzFace) > 1e-4) {
+          av.targetYawRad = Math.atan2(dxFace, dzFace)
+        }
+      } else {
+        av.targetYawRad = Math.atan2(_tmpTan.x, _tmpTan.z)
+      }
       av.headingYawRad = expDampAngle(prevYaw, av.targetYawRad, 7.8, dt)
       av.root.rotation.y = av.headingYawRad
 
@@ -1323,8 +1483,8 @@ export function createNaHangAgentAvatars(
       const px = av.root.position.x
       const pz = av.root.position.z
 
-      const hAhead = world.getWalkableHeight(px + sinH * 0.4, pz + cosH * 0.4)
-      const hBehind = world.getWalkableHeight(px - sinH * 0.4, pz - cosH * 0.4)
+      const hAhead = sampleGroundY(px + sinH * 0.4, pz + cosH * 0.4, walkableY)
+      const hBehind = sampleGroundY(px - sinH * 0.4, pz - cosH * 0.4, walkableY)
       const dhAhead = Math.abs(hAhead - walkableY) <= 0.65 ? hAhead - walkableY : 0
       const dhBehind = Math.abs(hBehind - walkableY) <= 0.65 ? walkableY - hBehind : 0
       av.groundSlopeRad = Math.atan2(dhAhead + dhBehind, 0.8)
@@ -1332,8 +1492,8 @@ export function createNaHangAgentAvatars(
       const rig = av.characterRig
       const invScale = 1.0 / rig.dioramaScale
       const footSpanWorld = rig.hipHalfX * rig.dioramaScale
-      const hFootL = world.getWalkableHeight(px - cosH * footSpanWorld, pz + sinH * footSpanWorld)
-      const hFootR = world.getWalkableHeight(px + cosH * footSpanWorld, pz - sinH * footSpanWorld)
+      const hFootL = sampleGroundY(px - cosH * footSpanWorld, pz + sinH * footSpanWorld, walkableY)
+      const hFootR = sampleGroundY(px + cosH * footSpanWorld, pz - sinH * footSpanWorld, walkableY)
       av.footGroundOffsetYL =
         Math.abs(hFootL - walkableY) <= 0.48 ? (hFootL - walkableY) * invScale : 0
       av.footGroundOffsetYR =
@@ -1395,6 +1555,31 @@ export function createNaHangAgentAvatars(
       const av = avatars[i]
       const p = av.persona
       const sig = av.motionSignature
+      const isSelected = selectedId !== null && selectedId === av.id
+      const distSq = camera ? _tmpCamPos.distanceToSquared(av.root.position) : 0
+
+      if (camera && !isSelected && distSq > AVATAR_CULL_DIST_SQ_M) {
+        av.bodyGroup.visible = false
+        av.badge.visible = false
+        av.selectionRing.visible = false
+        av.accumIkDt = 0
+        continue
+      }
+      av.bodyGroup.visible = true
+
+      let stepDt: number
+      if (!camera || isSelected || distSq <= AVATAR_THROTTLE_DIST_SQ_M) {
+        stepDt = av.accumIkDt > 0 ? Math.min(0.1, dt + av.accumIkDt) : dt
+        av.accumIkDt = 0
+      } else {
+        av.accumIkDt = Math.min(0.1, av.accumIkDt + dt)
+        if (((ikFrameCounter + i) & 3) !== 0) {
+          av.selectionRing.visible = false
+          continue
+        }
+        stepDt = av.accumIkDt
+        av.accumIkDt = 0
+      }
 
       const gust = sampleTravelingWindGust(
         av.root.position.x,
@@ -1407,8 +1592,10 @@ export function createNaHangAgentAvatars(
 
       const strideRate =
         (2.45 + av.liveSpeedMps * 2.95) * sig.strideCadenceScale * av.gaitBlend
-      av.stridePhaseRad = (av.stridePhaseRad + dt * strideRate) % TWO_PI
+      av.stridePhaseRad = (av.stridePhaseRad + stepDt * strideRate) % TWO_PI
 
+      const hasPlayerGreet =
+        av.playerGreetingRemSec > 0 || (av.playerYieldBlend > 0.35 && hasActivePlayer)
       const hasProximityPartner = av.socialPartnerIdx >= 0
       const hasSocialTrigger =
         hasProximityPartner || av.isActionConversing || av.isActionWaving
@@ -1416,11 +1603,31 @@ export function createNaHangAgentAvatars(
       let targetGazeYaw = 0
       let targetGazePitch = 0
 
-      if (hasProximityPartner) {
+      if (hasPlayerGreet && hasActivePlayer) {
+        av.socialPartnerId = 'player'
+        av.socialBlend = expDamp(av.socialBlend, 1.0, 8.2, stepDt)
+        av.socialEncounterSec += stepDt
+        const dxPl = _tmpPlayerPos.x - av.root.position.x
+        const dzPl = _tmpPlayerPos.z - av.root.position.z
+        const distPl = Math.max(0.75, Math.hypot(dxPl, dzPl))
+        const bearingToPlayer = Math.atan2(dxPl, dzPl)
+        targetGazeYaw = clampScalar(
+          shortestAngleDiffRad(av.headingYawRad, bearingToPlayer),
+          -1.08,
+          1.08,
+        )
+        const selfEyeY = av.root.position.y + av.scaledHeightM * 0.86
+        const playerEyeY = _tmpPlayerPos.y + 1.54
+        targetGazePitch = clampScalar(
+          -Math.atan2(playerEyeY - selfEyeY, distPl),
+          -0.32,
+          0.32,
+        )
+      } else if (hasProximityPartner) {
         const partner = avatars[av.socialPartnerIdx]
         av.socialPartnerId = partner.id
-        av.socialBlend = expDamp(av.socialBlend, 1.0, 6.8, dt)
-        av.socialEncounterSec += dt
+        av.socialBlend = expDamp(av.socialBlend, 1.0, 6.8, stepDt)
+        av.socialEncounterSec += stepDt
 
         // Brief warm neighborhood chat pause when two warm villagers meet closely off cooldown
         if (
@@ -1452,13 +1659,13 @@ export function createNaHangAgentAvatars(
         )
       } else if (hasSocialTrigger) {
         av.socialPartnerId = null
-        av.socialBlend = expDamp(av.socialBlend, 0.9, 5.8, dt)
-        av.socialEncounterSec += dt
+        av.socialBlend = expDamp(av.socialBlend, 0.9, 5.8, stepDt)
+        av.socialEncounterSec += stepDt
         targetGazeYaw = Math.sin(elapsedSec * 0.92 + i * 1.47) * 0.24
         targetGazePitch = -0.02 + Math.cos(elapsedSec * 0.74 + i) * 0.03
       } else {
         av.socialPartnerId = null
-        av.socialBlend = expDamp(av.socialBlend, 0.0, 5.2, dt)
+        av.socialBlend = expDamp(av.socialBlend, 0.0, 5.2, stepDt)
         if (av.socialBlend < 0.05) {
           av.socialEncounterSec = 0
         }
@@ -1469,7 +1676,11 @@ export function createNaHangAgentAvatars(
       let pose: CharacterActivityPose
       let talkIntensity = 0
 
-      if (av.socialBlend > 0.32) {
+      if (hasPlayerGreet) {
+        pose =
+          sig.trayStabilizeUpperBody && av.gaitBlend > 0.35 ? 'serving_phin_coffee' : 'waving'
+        talkIntensity = 0.64 * Math.max(0.55, av.playerYieldBlend)
+      } else if (av.socialBlend > 0.32) {
         if (sig.trayStabilizeUpperBody) {
           // Chị Hương keeps her right palm level under the phin coffee tray while gesturing/speaking!
           pose = av.gaitBlend < 0.35 ? 'conversing' : 'serving_phin_coffee'
@@ -1503,9 +1714,9 @@ export function createNaHangAgentAvatars(
       }
 
       av.gazeYawRad =
-        dt <= 0 ? targetGazeYaw : expDamp(av.gazeYawRad, targetGazeYaw, 5.4, dt)
+        stepDt <= 0 ? targetGazeYaw : expDamp(av.gazeYawRad, targetGazeYaw, 5.4, stepDt)
       av.gazePitchRad =
-        dt <= 0 ? targetGazePitch : expDamp(av.gazePitchRad, targetGazePitch, 5.4, dt)
+        stepDt <= 0 ? targetGazePitch : expDamp(av.gazePitchRad, targetGazePitch, 5.4, stepDt)
       av.activePose = pose
       av.talkIntensity = talkIntensity
 
@@ -1513,7 +1724,7 @@ export function createNaHangAgentAvatars(
       _motionParams.stridePhaseRad = av.stridePhaseRad
       _motionParams.gaitBlend = av.gaitBlend
       _motionParams.elapsedSec = elapsedSec
-      _motionParams.dt = dt
+      _motionParams.dt = stepDt
       _motionParams.gust = gust
       _motionParams.pauseGesturePhase = elapsedSec * 2.6 + i * 1.3
       _motionParams.gazeYawRad = av.gazeYawRad
@@ -1535,13 +1746,13 @@ export function createNaHangAgentAvatars(
       solveCharacterMotionZeroGC(av.characterRig, _motionParams)
 
       // Extra forward-velocity rotor coupling for Bé Hà's 6-vane bamboo pinwheel
-      if (av.pinwheelRotor && sig.pinwheelVelocitySpinGain > 0 && dt > 0) {
+      if (av.pinwheelRotor && sig.pinwheelVelocitySpinGain > 0 && stepDt > 0) {
         av.pinwheelRotor.rotation.z =
-          (av.pinwheelRotor.rotation.z + dt * av.liveSpeedMps * sig.pinwheelVelocitySpinGain) %
+          (av.pinwheelRotor.rotation.z +
+            stepDt * av.liveSpeedMps * sig.pinwheelVelocitySpinGain) %
           TWO_PI
       }
 
-      const isSelected = selectedId !== null && selectedId === av.id
       av.selectionRing.visible = isSelected
       if (isSelected) {
         av.selectionRing.rotation.z = elapsedSec * 0.9
@@ -1549,7 +1760,7 @@ export function createNaHangAgentAvatars(
 
       // 3-Tier Distance LOD Badge ('near' | 'mid' | 'far') — zero per-frame allocations
       if (camera) {
-        const dist = _tmpCamPos.distanceTo(av.root.position)
+        const dist = Math.sqrt(distSq)
         const visibleBadge = isSelected || dist < 330
         av.badge.visible = visibleBadge
         if (visibleBadge) {
@@ -1581,6 +1792,7 @@ export function createNaHangAgentAvatars(
         }
       }
     }
+    ikFrameCounter = (ikFrameCounter + 1) | 0
   }
 
   function syncExternalAgents(agents: readonly Agent[]): void {
@@ -1695,6 +1907,42 @@ export function createNaHangAgentAvatars(
     return best
   }
 
+  function triggerGreetingNear(x: number, z: number, radiusM = 4.5): boolean {
+    let best: AgentAvatarInstance | null = null
+    let bestD2 = radiusM * radiusM
+    for (let i = 0; i < avatars.length; i++) {
+      const av = avatars[i]
+      if (!av.root.visible) continue
+      const dx = av.root.position.x - x
+      const dz = av.root.position.z - z
+      const d2 = dx * dx + dz * dz
+      if (d2 <= bestD2) {
+        bestD2 = d2
+        best = av
+      }
+    }
+    if (!best) return false
+
+    const dxFace = x - best.root.position.x
+    const dzFace = z - best.root.position.z
+    if (Math.hypot(dxFace, dzFace) > 1e-4) {
+      const yawToCaller = Math.atan2(dxFace, dzFace)
+      best.targetYawRad = yawToCaller
+      best.headingYawRad = expDampAngle(best.headingYawRad, yawToCaller, 12.0, 0.12)
+      best.root.rotation.y = best.headingYawRad
+    }
+    best.playerGreetingRemSec = 3.5
+    best.playerYieldBlend = 1.0
+    best.socialPauseRemainingSec = Math.max(best.socialPauseRemainingSec, 3.5)
+    best.socialBlend = 1.0
+    best.gaitBlend = 0
+    best.liveSpeedMps = 0
+    best.activePose = 'waving'
+    best.talkIntensity = 0.68
+    best.gazeYawRad = 0
+    return true
+  }
+
   function dispose(): void {
     disposePersonaResourceRegistry(reg)
     avatarMap.clear()
@@ -1711,6 +1959,7 @@ export function createNaHangAgentAvatars(
     getAvatarById: (id: string) => avatarMap.get(id),
     getFollowTarget,
     pickAvatarAtNDC,
+    triggerGreetingNear,
     setHiddenAvatarId,
     setDebugRoutesVisible: (visible: boolean) => {
       debugRouteGroup.visible = visible
@@ -1799,6 +2048,10 @@ export class AgentAvatarManager implements NaHangAgentAvatarsHandle {
     maxNdcDist?: number,
   ): AgentAvatarInstance | null {
     return this.handle.pickAvatarAtNDC(ndcX, ndcY, camera, maxNdcDist)
+  }
+
+  triggerGreetingNear(x: number, z: number, radiusM?: number): boolean {
+    return this.handle.triggerGreetingNear(x, z, radiusM)
   }
 
   setHiddenAvatarId(id: string | null): void {

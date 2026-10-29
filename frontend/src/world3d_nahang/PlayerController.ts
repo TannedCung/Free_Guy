@@ -43,9 +43,51 @@ export const REVERIE_MAX_TILE_Y = 99
 export const PLAYER_WALK_SPEED_MPS = 3.15
 /** Energetic Studio Ghibli / Nintendo sprint & jog speed (`~5.4 m/s`, `runBlend -> 1`) */
 export const PLAYER_RUN_SPEED_MPS = 5.45
-export const MAX_STEP_HEIGHT_DELTA_M = 2.8
+/** Tightened per-frame step height limit (`0.75m`) preventing roof vaulting or stepping off bridge sides */
+export const MAX_STEP_HEIGHT_DELTA_M = 0.75
+/** Standard player collision capsule radius (`0.42m`) */
+export const PLAYER_CAPSULE_RADIUS_M = 0.42
 
 const PLAYER_SHOE_SOLE_OFFSET_M = 0.005
+const MAX_FALLBACK_SUBSTEP_M = 0.42
+
+export interface PlayerCollisionMoveOut {
+  x: number
+  y: number
+  z: number
+  blocked: boolean
+  hitObstacleId: string | null
+  hitTag: string | null
+}
+
+export interface PlayerCollisionAdapter {
+  sampleGroundY(x: number, z: number, refY?: number): number
+  isPointWalkable(x: number, z: number, radiusM: number, refY?: number): boolean
+  isSegmentWalkable(ax: number, az: number, bx: number, bz: number, radiusM: number): boolean
+  resolveCapsuleMove(
+    curX: number,
+    curY: number,
+    curZ: number,
+    targetX: number,
+    targetZ: number,
+    radiusM: number,
+    out: {
+      x: number
+      y: number
+      z: number
+      blocked: boolean
+      hitObstacleId: string | null
+      hitTag: string | null
+    },
+  ): boolean
+}
+
+export interface PlayerFootstepOrLandEvent {
+  kind: 'step' | 'run_step' | 'jump_land'
+  x: number
+  y: number
+  z: number
+}
 
 export interface DropPlaceOption {
   id: string
@@ -1258,7 +1300,18 @@ const SOLID_HOMESTEAD_IDS = [
  * Evaluates whether `(x, z)` is a safe, dry walkable surface for a foot character,
  * including highway bridges (`gam_river_bridge_span`) and dam crest decks (`spillway_crest_bridge_span`).
  */
-export function isPointWalkable(world: NaHangWorldModel, x: number, z: number): boolean {
+export function isPointWalkable(
+  world: NaHangWorldModel,
+  x: number,
+  z: number,
+  collisionWorld?: PlayerCollisionAdapter,
+  radiusM = PLAYER_CAPSULE_RADIUS_M,
+  refY?: number,
+): boolean {
+  if (collisionWorld) {
+    return collisionWorld.isPointWalkable(x, z, radiusM, refY)
+  }
+
   const margin = 10
   if (
     x < -world.HALF_WORLD_W + margin ||
@@ -1336,29 +1389,40 @@ export function resolveNearestWalkablePoint(
   x: number,
   z: number,
   maxSearchRadiusM = 110,
+  collisionWorld?: PlayerCollisionAdapter,
+  refY?: number,
 ): WalkablePointResult {
   const clampedX = THREE.MathUtils.clamp(x, -world.HALF_WORLD_W + 12, world.HALF_WORLD_W - 12)
   const clampedZ = THREE.MathUtils.clamp(z, -world.HALF_WORLD_D + 12, world.HALF_WORLD_D - 12)
 
-  if (isPointWalkable(world, clampedX, clampedZ)) {
+  const sampleY = (px: number, pz: number): number =>
+    collisionWorld ? collisionWorld.sampleGroundY(px, pz, refY) : world.getWalkableHeight(px, pz)
+  const walkableAt = (px: number, pz: number): boolean =>
+    collisionWorld
+      ? collisionWorld.isPointWalkable(px, pz, PLAYER_CAPSULE_RADIUS_M, refY)
+      : isPointWalkable(world, px, pz)
+
+  if (walkableAt(clampedX, clampedZ)) {
     return {
       x: clampedX,
-      y: world.getWalkableHeight(clampedX, clampedZ),
+      y: sampleY(clampedX, clampedZ),
       z: clampedZ,
       snapped: Math.hypot(clampedX - x, clampedZ - z) > 0.5,
     }
   }
 
-  const angles = 20
-  for (let r = 3; r <= maxSearchRadiusM; r += 3.5) {
+  const angles = collisionWorld ? 24 : 20
+  const startR = collisionWorld ? 1.5 : 3.0
+  const stepR = collisionWorld ? 2.0 : 3.5
+  for (let r = startR; r <= maxSearchRadiusM; r += stepR) {
     for (let k = 0; k < angles; k++) {
       const ang = (k / angles) * Math.PI * 2
       const tx = clampedX + Math.cos(ang) * r
       const tz = clampedZ + Math.sin(ang) * r
-      if (isPointWalkable(world, tx, tz)) {
+      if (walkableAt(tx, tz)) {
         return {
           x: tx,
-          y: world.getWalkableHeight(tx, tz),
+          y: sampleY(tx, tz),
           z: tz,
           snapped: true,
         }
@@ -1366,13 +1430,30 @@ export function resolveNearestWalkablePoint(
     }
   }
 
-  // Ultimate fallback: snap onto nearest road centerline
+  // Ultimate fallback: snap onto nearest road centerline (nudging clear of solid props if needed)
   const rd = world.queryRoadNearest(clampedX, clampedZ)
-  const rx = rd.closestXZ[0]
-  const rz = rd.closestXZ[1]
+  let rx = rd.closestXZ[0]
+  let rz = rd.closestXZ[1]
+  if (collisionWorld && !walkableAt(rx, rz)) {
+    for (let r = 1.5; r <= 6.0; r += 1.5) {
+      let found = false
+      for (let k = 0; k < 12; k++) {
+        const ang = (k / 12) * Math.PI * 2
+        const tx = rx + Math.cos(ang) * r
+        const tz = rz + Math.sin(ang) * r
+        if (walkableAt(tx, tz)) {
+          rx = tx
+          rz = tz
+          found = true
+          break
+        }
+      }
+      if (found) break
+    }
+  }
   return {
     x: rx,
-    y: world.getWalkableHeight(rx, rz),
+    y: sampleY(rx, rz),
     z: rz,
     snapped: true,
   }
@@ -1390,6 +1471,15 @@ const DEFLECTION_ANGLES_RAD = [
   -1.45,
 ] as const
 
+const _stepCapsuleOut: PlayerCollisionMoveOut = {
+  x: 0,
+  y: 0,
+  z: 0,
+  blocked: false,
+  hitObstacleId: null,
+  hitTag: null,
+}
+
 /**
  * Advances `(curX, curZ)` by `(dx, dz)` while enforcing shoreline/cliff/bridge-parapet collision
  * and smoothly sliding along boundaries instead of snagging.
@@ -1401,6 +1491,8 @@ export function stepWalkableMove(
   dx: number,
   dz: number,
   outXZ: Vec2XZ,
+  collisionWorld?: PlayerCollisionAdapter,
+  curYOverride?: number,
 ): boolean {
   const stepLen = Math.hypot(dx, dz)
   if (stepLen < 1e-6) {
@@ -1409,33 +1501,79 @@ export function stepWalkableMove(
     return false
   }
 
-  const curY = world.getWalkableHeight(curX, curZ)
-  const baseAng = Math.atan2(dz, dx)
-
-  for (let i = 0; i < DEFLECTION_ANGLES_RAD.length; i++) {
-    const deltaAng = DEFLECTION_ANGLES_RAD[i]
-    const scale = i === 0 ? 1.0 : Math.max(0.35, Math.cos(deltaAng))
-    const tryAng = baseAng + deltaAng
-    const nx = curX + Math.cos(tryAng) * stepLen * scale
-    const nz = curZ + Math.sin(tryAng) * stepLen * scale
-    if (!isPointWalkable(world, nx, nz)) continue
-    const ny = world.getWalkableHeight(nx, nz)
-    // Prevent stepping off the side of a high bridge deck or leaping up sheer walls
-    if (Math.abs(ny - curY) > MAX_STEP_HEIGHT_DELTA_M) continue
-    outXZ[0] = nx
-    outXZ[1] = nz
-    return true
+  if (collisionWorld) {
+    const startY = curYOverride ?? collisionWorld.sampleGroundY(curX, curZ)
+    _stepCapsuleOut.x = curX
+    _stepCapsuleOut.y = startY
+    _stepCapsuleOut.z = curZ
+    _stepCapsuleOut.blocked = false
+    _stepCapsuleOut.hitObstacleId = null
+    _stepCapsuleOut.hitTag = null
+    const ok = collisionWorld.resolveCapsuleMove(
+      curX,
+      startY,
+      curZ,
+      curX + dx,
+      curZ + dz,
+      PLAYER_CAPSULE_RADIUS_M,
+      _stepCapsuleOut,
+    )
+    const movedDist = Math.hypot(_stepCapsuleOut.x - curX, _stepCapsuleOut.z - curZ)
+    if (ok && movedDist > 1e-5) {
+      outXZ[0] = _stepCapsuleOut.x
+      outXZ[1] = _stepCapsuleOut.z
+      return true
+    }
+    outXZ[0] = curX
+    outXZ[1] = curZ
+    return false
   }
 
-  outXZ[0] = curX
-  outXZ[1] = curZ
-  return false
+  // Sub-step large synthetic displacements so per-step height delta (`<= 0.75m`) cannot tunnel
+  // across walls/parapets or fail on moderate graded hillsides.
+  const subSteps = Math.max(1, Math.ceil(stepLen / MAX_FALLBACK_SUBSTEP_M))
+  const subLen = stepLen / subSteps
+  const baseAng = Math.atan2(dz, dx)
+
+  let runX = curX
+  let runZ = curZ
+  let runY = curYOverride ?? world.getWalkableHeight(curX, curZ)
+  let anyMoved = false
+
+  for (let s = 0; s < subSteps; s++) {
+    let subMoved = false
+    for (let i = 0; i < DEFLECTION_ANGLES_RAD.length; i++) {
+      const deltaAng = DEFLECTION_ANGLES_RAD[i]
+      const scale = i === 0 ? 1.0 : Math.max(0.35, Math.cos(deltaAng))
+      const tryAng = baseAng + deltaAng
+      const nx = runX + Math.cos(tryAng) * subLen * scale
+      const nz = runZ + Math.sin(tryAng) * subLen * scale
+      if (!isPointWalkable(world, nx, nz)) continue
+      const ny = world.getWalkableHeight(nx, nz)
+      // Prevent vaulting onto roofs or stepping off the side of a bridge deck (`> 0.75m`)
+      if (Math.abs(ny - runY) > MAX_STEP_HEIGHT_DELTA_M) continue
+      runX = nx
+      runZ = nz
+      runY = ny
+      subMoved = true
+      anyMoved = true
+      break
+    }
+    if (!subMoved) break
+  }
+
+  outXZ[0] = runX
+  outXZ[1] = runZ
+  return anyMoved
 }
 
 // ============================================================================
 // Curated Named Drop Places Across Na Hang
 // ============================================================================
-export function buildNaHangDropPlaces(world: NaHangWorldModel): DropPlaceOption[] {
+export function buildNaHangDropPlaces(
+  world: NaHangWorldModel,
+  collisionWorld?: PlayerCollisionAdapter,
+): DropPlaceOption[] {
   const lm = world.landmarks
   const rawSpecs: Array<{
     id: string
@@ -1566,11 +1704,20 @@ export function buildNaHangDropPlaces(world: NaHangWorldModel): DropPlaceOption[
   ]
 
   return rawSpecs.map((sp) => {
-    const resolved = resolveNearestWalkablePoint(world, sp.targetXZ[0], sp.targetXZ[1], 80)
+    const resolved = resolveNearestWalkablePoint(
+      world,
+      sp.targetXZ[0],
+      sp.targetXZ[1],
+      80,
+      collisionWorld,
+    )
     const cx = THREE.MathUtils.clamp(resolved.x + sp.camOffset[0], -world.HALF_WORLD_W + 18, world.HALF_WORLD_W - 18)
     const cz = THREE.MathUtils.clamp(resolved.z + sp.camOffset[2], -world.HALF_WORLD_D + 18, world.HALF_WORLD_D - 18)
+    const camGroundSample = collisionWorld
+      ? collisionWorld.sampleGroundY(cx, cz)
+      : world.getWalkableHeight(cx, cz)
     const groundAtCam = Math.max(
-      world.getWalkableHeight(cx, cz),
+      camGroundSample,
       world.getWaterSurfaceY(cx, cz) ?? -Infinity,
     )
     const cy = Math.max(resolved.y + sp.camOffset[1], groundAtCam + 6.5)
@@ -1607,10 +1754,16 @@ function isSegmentWalkable(
   bx: number,
   bz: number,
   sampleStepM = 2.6,
+  collisionWorld?: PlayerCollisionAdapter,
 ): boolean {
+  if (collisionWorld) {
+    return collisionWorld.isSegmentWalkable(ax, az, bx, bz, PLAYER_CAPSULE_RADIUS_M)
+  }
   const dist = Math.hypot(bx - ax, bz - az)
   if (dist < 0.25) return isPointWalkable(world, bx, bz)
   const steps = Math.max(1, Math.ceil(dist / sampleStepM))
+  const actualStepM = dist / steps
+  const maxSegmentStepY = Math.max(MAX_STEP_HEIGHT_DELTA_M, Math.min(2.4, actualStepM * 0.92))
   let prevY = world.getWalkableHeight(ax, az)
   for (let s = 1; s <= steps; s++) {
     const t = s / steps
@@ -1618,7 +1771,7 @@ function isSegmentWalkable(
     const pz = az + (bz - az) * t
     if (!isPointWalkable(world, px, pz)) return false
     const py = world.getWalkableHeight(px, pz)
-    if (Math.abs(py - prevY) > MAX_STEP_HEIGHT_DELTA_M) return false
+    if (Math.abs(py - prevY) > maxSegmentStepY) return false
     prevY = py
   }
   return true
@@ -1628,9 +1781,30 @@ export interface WalkableNavGraph {
   nodes: NavGraphNode[]
 }
 
-export function buildWalkableNavGraph(world: NaHangWorldModel): WalkableNavGraph {
+export function buildWalkableNavGraph(
+  world: NaHangWorldModel,
+  collisionWorld?: PlayerCollisionAdapter,
+): WalkableNavGraph {
   const nodes: NavGraphNode[] = []
   const roadCorridors = Object.values(world.roads)
+
+  const resolveRoadSample = (rx: number, rz: number): { x: number; y: number; z: number } | null => {
+    if (!collisionWorld) {
+      if (!isPointWalkable(world, rx, rz)) return null
+      return { x: rx, y: world.getWalkableHeight(rx, rz), z: rz }
+    }
+    if (collisionWorld.isPointWalkable(rx, rz, PLAYER_CAPSULE_RADIUS_M)) {
+      return { x: rx, y: collisionWorld.sampleGroundY(rx, rz), z: rz }
+    }
+    const nudged = resolveNearestWalkablePoint(world, rx, rz, 3.8, collisionWorld)
+    if (
+      Math.hypot(nudged.x - rx, nudged.z - rz) <= 4.0 &&
+      collisionWorld.isPointWalkable(nudged.x, nudged.z, PLAYER_CAPSULE_RADIUS_M)
+    ) {
+      return { x: nudged.x, y: nudged.y, z: nudged.z }
+    }
+    return null
+  }
 
   // 1. Sample nodes every ~22m along each road/bridge corridor and link sequential corridor samples
   for (const rd of roadCorridors) {
@@ -1638,12 +1812,13 @@ export function buildWalkableNavGraph(world: NaHangWorldModel): WalkableNavGraph
     let prevNodeIdx = -1
     for (let i = 0; i < rd.samples.length; i += stride) {
       const smp = rd.samples[i]
-      if (!isPointWalkable(world, smp.x, smp.z)) continue
+      const valid = resolveRoadSample(smp.x, smp.z)
+      if (!valid) continue
       const idx = nodes.length
-      nodes.push({ x: smp.x, y: world.getWalkableHeight(smp.x, smp.z), z: smp.z, edges: [] })
+      nodes.push({ x: valid.x, y: valid.y, z: valid.z, edges: [] })
       if (prevNodeIdx >= 0) {
         const prev = nodes[prevNodeIdx]
-        const d = Math.hypot(smp.x - prev.x, smp.z - prev.z)
+        const d = Math.hypot(valid.x - prev.x, valid.z - prev.z)
         nodes[prevNodeIdx].edges.push({ to: idx, cost: d })
         nodes[idx].edges.push({ to: prevNodeIdx, cost: d })
       }
@@ -1651,20 +1826,23 @@ export function buildWalkableNavGraph(world: NaHangWorldModel): WalkableNavGraph
     }
     // Always include the exact final sample of each corridor so junctions connect cleanly
     const lastSmp = rd.samples[rd.samples.length - 1]
-    if (lastSmp && isPointWalkable(world, lastSmp.x, lastSmp.z)) {
-      const prev = prevNodeIdx >= 0 ? nodes[prevNodeIdx] : null
-      if (!prev || Math.hypot(lastSmp.x - prev.x, lastSmp.z - prev.z) > 3.0) {
-        const idx = nodes.length
-        nodes.push({
-          x: lastSmp.x,
-          y: world.getWalkableHeight(lastSmp.x, lastSmp.z),
-          z: lastSmp.z,
-          edges: [],
-        })
-        if (prevNodeIdx >= 0 && prev) {
-          const d = Math.hypot(lastSmp.x - prev.x, lastSmp.z - prev.z)
-          nodes[prevNodeIdx].edges.push({ to: idx, cost: d })
-          nodes[idx].edges.push({ to: prevNodeIdx, cost: d })
+    if (lastSmp) {
+      const validLast = resolveRoadSample(lastSmp.x, lastSmp.z)
+      if (validLast) {
+        const prev = prevNodeIdx >= 0 ? nodes[prevNodeIdx] : null
+        if (!prev || Math.hypot(validLast.x - prev.x, validLast.z - prev.z) > 3.0) {
+          const idx = nodes.length
+          nodes.push({
+            x: validLast.x,
+            y: validLast.y,
+            z: validLast.z,
+            edges: [],
+          })
+          if (prevNodeIdx >= 0 && prev) {
+            const d = Math.hypot(validLast.x - prev.x, validLast.z - prev.z)
+            nodes[prevNodeIdx].edges.push({ to: idx, cost: d })
+            nodes[idx].edges.push({ to: prevNodeIdx, cost: d })
+          }
         }
       }
     }
@@ -1678,7 +1856,7 @@ export function buildWalkableNavGraph(world: NaHangWorldModel): WalkableNavGraph
       if (Math.abs(nodes[i].y - nodes[j].y) > 8.5) continue
       const alreadyLinked = nodes[i].edges.some((e) => e.to === j)
       if (alreadyLinked) continue
-      if (isSegmentWalkable(world, nodes[i].x, nodes[i].z, nodes[j].x, nodes[j].z, 2.5)) {
+      if (isSegmentWalkable(world, nodes[i].x, nodes[i].z, nodes[j].x, nodes[j].z, 2.5, collisionWorld)) {
         nodes[i].edges.push({ to: j, cost: d })
         nodes[j].edges.push({ to: i, cost: d })
       }
@@ -1699,10 +1877,12 @@ export function planWalkWaypoints(
   startZ: number,
   rawGoalX: number,
   rawGoalZ: number,
+  collisionWorld?: PlayerCollisionAdapter,
+  startRefY?: number,
 ): Vec2XZ[] {
-  const goal = resolveNearestWalkablePoint(world, rawGoalX, rawGoalZ, 110)
+  const goal = resolveNearestWalkablePoint(world, rawGoalX, rawGoalZ, 110, collisionWorld)
 
-  if (isSegmentWalkable(world, startX, startZ, goal.x, goal.z, 2.5)) {
+  if (isSegmentWalkable(world, startX, startZ, goal.x, goal.z, 2.5, collisionWorld)) {
     return [[goal.x, goal.z]]
   }
 
@@ -1726,11 +1906,15 @@ export function planWalkWaypoints(
   for (let i = 0; i < n; i++) {
     const nd = navGraph.nodes[i]
     const ds = Math.hypot(nd.x - startX, nd.z - startZ)
-    if (ds <= 165 && isSegmentWalkable(world, startX, startZ, nd.x, nd.z, 3.0)) {
+    if (
+      ds <= 165 &&
+      (typeof startRefY !== 'number' || Math.abs(nd.y - startRefY) <= 18.0) &&
+      isSegmentWalkable(world, startX, startZ, nd.x, nd.z, 3.0, collisionWorld)
+    ) {
       startLinks.push({ to: i, cost: ds })
     }
     const dg = Math.hypot(nd.x - goal.x, nd.z - goal.z)
-    if (dg <= 165 && isSegmentWalkable(world, nd.x, nd.z, goal.x, goal.z, 3.0)) {
+    if (dg <= 165 && isSegmentWalkable(world, nd.x, nd.z, goal.x, goal.z, 3.0, collisionWorld)) {
       goalFromNodeCost[i] = dg
     }
   }
@@ -1826,7 +2010,9 @@ export function planWalkWaypoints(
   while (idx < rawPts.length) {
     let furthest = idx
     for (let probe = rawPts.length - 1; probe > idx; probe--) {
-      if (isSegmentWalkable(world, anchorX, anchorZ, rawPts[probe][0], rawPts[probe][1], 2.5)) {
+      if (
+        isSegmentWalkable(world, anchorX, anchorZ, rawPts[probe][0], rawPts[probe][1], 2.5, collisionWorld)
+      ) {
         furthest = probe
         break
       }
@@ -1898,10 +2084,33 @@ export interface PlayerTelemetrySnapshot {
   archetypeLabel?: string
 }
 
+export interface NaHangPlayerControllerOptions {
+  world: NaHangWorldModel
+  collisionWorld?: PlayerCollisionAdapter
+  sharedUniforms?: GhibliShaderUniforms
+  onMaterialCreated?: (root: THREE.Object3D) => void
+  onFootstepOrLand?: (event: PlayerFootstepOrLandEvent) => void
+  onObstacleBump?: (
+    hitId: string,
+    hitTag: string | null,
+    x: number,
+    y: number,
+    z: number,
+  ) => void
+}
+
 export interface NaHangPlayerControllerHandle {
   readonly group: THREE.Group
   readonly navGraph: WalkableNavGraph
   readonly dropPlaces: readonly DropPlaceOption[]
+  onFootstepOrLand?: (event: PlayerFootstepOrLandEvent) => void
+  onObstacleBump?: (
+    hitId: string,
+    hitTag: string | null,
+    x: number,
+    y: number,
+    z: number,
+  ) => void
   hasActivePlayer(): boolean
   getPlayerSpec(): PlayerCharacterSpec | null
   getPosition(out: THREE.Vector3): boolean
@@ -1920,6 +2129,12 @@ export interface NaHangPlayerControllerHandle {
   clearWalkDestination(): void
   /** Triggers an expressive `'waving'` greeting or the character's role-matched prop gesture */
   triggerEmote(poseOverride?: CharacterActivityPose): void
+  /** Turns the player toward `(targetX, targetZ)` and triggers a contextual interaction/emote pose */
+  faceTowardsAndEmote(
+    targetX: number,
+    targetZ: number,
+    pose?: CharacterActivityPose,
+  ): void
   removePlayer(): void
   /** Zero-GC per-frame update. When `acceptKeyboardInput` is true, WASD/Arrows/Shift/Space/F control the player. */
   update(
@@ -1938,6 +2153,14 @@ const _camFwdXZ = new THREE.Vector3()
 const _camRightXZ = new THREE.Vector3()
 const _worldUp = new THREE.Vector3(0, 1, 0)
 const _stepOutXZ: Vec2XZ = [0, 0]
+const _moveOut: PlayerCollisionMoveOut = {
+  x: 0,
+  y: 0,
+  z: 0,
+  blocked: false,
+  hitObstacleId: null,
+  hitTag: null,
+}
 
 function expDamp(current: number, target: number, stiffness: number, dt: number): number {
   return current + (target - current) * (1.0 - Math.exp(-stiffness * dt))
@@ -1952,14 +2175,15 @@ function expDampAngle(currentRad: number, targetRad: number, stiffness: number, 
   return currentRad + diff * (1.0 - Math.exp(-stiffness * dt))
 }
 
-export function createNaHangPlayerController(options: {
-  world: NaHangWorldModel
-  sharedUniforms?: GhibliShaderUniforms
-  onMaterialCreated?: (root: THREE.Object3D) => void
-}): NaHangPlayerControllerHandle {
-  const { world, sharedUniforms, onMaterialCreated } = options
-  const navGraph = buildWalkableNavGraph(world)
-  const dropPlaces = buildNaHangDropPlaces(world)
+export function createNaHangPlayerController(
+  options: NaHangPlayerControllerOptions,
+): NaHangPlayerControllerHandle {
+  const { world, collisionWorld, sharedUniforms, onMaterialCreated } = options
+  const navGraph = buildWalkableNavGraph(world, collisionWorld)
+  const dropPlaces = buildNaHangDropPlaces(world, collisionWorld)
+
+  const sampleGroundY = (x: number, z: number, refY?: number): number =>
+    collisionWorld ? collisionWorld.sampleGroundY(x, z, refY) : world.getWalkableHeight(x, z)
 
   const sharedGeos: THREE.BufferGeometry[] = []
   const sharedMats: THREE.Material[] = []
@@ -2123,12 +2347,15 @@ export function createNaHangPlayerController(options: {
   let emoteStartedWhileMoving = false
   let emoteToggleCounter = 0
 
-  // Click-to-walk queue
+  // Click-to-walk queue & tactile event state
   let waypoints: Vec2XZ[] = []
   let waypointIdx = 0
   let walkToRunMode = false
   let isCurrentlyMoving = false
   let isCurrentlyRunning = false
+  let waypointBlockedFrames = 0
+  let lastBumpObstacleId: string | null = null
+  let bumpCooldownSec = 0
 
   function teardownActiveRig(): void {
     if (auraGroup && auraGroup.parent) {
@@ -2197,7 +2424,10 @@ export function createNaHangPlayerController(options: {
     z: number,
     yawRad?: number,
   ): WalkablePointResult {
-    const resolved = resolveNearestWalkablePoint(world, x, z, 110)
+    const resolved = resolveNearestWalkablePoint(world, x, z, 110, collisionWorld)
+    const exactY = sampleGroundY(resolved.x, resolved.z, resolved.y)
+    resolved.y = exactY
+
     const specChanged =
       !activeSpec ||
       activeSpec.name !== spec.name ||
@@ -2218,7 +2448,7 @@ export function createNaHangPlayerController(options: {
     }
 
     posX = resolved.x
-    posY = resolved.y
+    posY = exactY
     posZ = resolved.z
     if (typeof yawRad === 'number') {
       headingYaw = yawRad
@@ -2230,10 +2460,14 @@ export function createNaHangPlayerController(options: {
     smoothedTurnRate = 0
     gaitBlend = 0
     runBlend = 0
+    stridePhase = 0
     emoteRemSec = 0
     emoteAgeSec = 0
     waypoints = []
     waypointIdx = 0
+    waypointBlockedFrames = 0
+    lastBumpObstacleId = null
+    bumpCooldownSec = 0
     waypointGroup.visible = false
     previewGroup.visible = false
     dropEntranceRemSec = dropEntranceDurSec
@@ -2253,22 +2487,35 @@ export function createNaHangPlayerController(options: {
       previewGroup.visible = false
       return null
     }
-    const resolved = resolveNearestWalkablePoint(world, point.x, point.z, 110)
+    const resolved = resolveNearestWalkablePoint(world, point.x, point.z, 110, collisionWorld)
+    const exactY = sampleGroundY(resolved.x, resolved.z, resolved.y)
+    resolved.y = exactY
     previewGroup.visible = true
-    previewGroup.position.set(resolved.x, resolved.y, resolved.z)
+    previewGroup.position.set(resolved.x, exactY, resolved.z)
     return resolved
   }
 
   function setWalkDestination(x: number, z: number, run = false): WalkablePointResult | null {
     if (!builtRig || !activeSpec) return null
-    const resolved = resolveNearestWalkablePoint(world, x, z, 110)
-    waypoints = planWalkWaypoints(world, navGraph, posX, posZ, resolved.x, resolved.z)
+    const resolved = resolveNearestWalkablePoint(world, x, z, 110, collisionWorld)
+    resolved.y = sampleGroundY(resolved.x, resolved.z, resolved.y)
+    waypoints = planWalkWaypoints(
+      world,
+      navGraph,
+      posX,
+      posZ,
+      resolved.x,
+      resolved.z,
+      collisionWorld,
+      posY,
+    )
     waypointIdx = 0
+    waypointBlockedFrames = 0
     walkToRunMode = run
     emoteRemSec = 0
     if (waypoints.length > 0) {
       const finalPt = waypoints[waypoints.length - 1]
-      const fy = world.getWalkableHeight(finalPt[0], finalPt[1])
+      const fy = sampleGroundY(finalPt[0], finalPt[1], resolved.y)
       waypointGroup.position.set(finalPt[0], fy, finalPt[1])
       waypointGroup.visible = true
     }
@@ -2278,6 +2525,7 @@ export function createNaHangPlayerController(options: {
   function clearWalkDestination(): void {
     waypoints = []
     waypointIdx = 0
+    waypointBlockedFrames = 0
     waypointGroup.visible = false
   }
 
@@ -2301,6 +2549,57 @@ export function createNaHangPlayerController(options: {
     emoteStartedWhileMoving = isCurrentlyMoving
     emoteAgeSec = 0
     emoteRemSec = isCurrentlyMoving ? 1.65 : chosen === 'waving' ? 2.9 : 4.2
+  }
+
+  function faceTowardsAndEmote(
+    targetX: number,
+    targetZ: number,
+    pose?: CharacterActivityPose,
+  ): void {
+    if (!builtRig || !activeProfile) return
+    clearWalkDestination()
+    currentSpeedMps = 0
+    isCurrentlyMoving = false
+    isCurrentlyRunning = false
+    gaitBlend = 0
+    runBlend = 0
+
+    const dx = targetX - posX
+    const dz = targetZ - posZ
+    if (Math.hypot(dx, dz) > 1e-4) {
+      const yaw = Math.atan2(dx, dz)
+      targetYaw = yaw
+      headingYaw = yaw
+      moveDirX = Math.sin(yaw)
+      moveDirZ = Math.cos(yaw)
+      builtRig.root.rotation.y = yaw
+    }
+    gazeYaw = 0
+
+    const chosenPose = pose ?? activeProfile.emotePose
+    activeEmotePose = chosenPose
+    emoteStartedWhileMoving = false
+    emoteAgeSec = 0
+    emoteRemSec = chosenPose === 'waving' ? 2.9 : 4.2
+    emoteToggleCounter++
+
+    motionParams.stridePhaseRad = stridePhase
+    motionParams.gaitBlend = 0
+    motionParams.dt = 0.016
+    motionParams.gazeYawRad = 0
+    motionParams.gazePitchRad = 0
+    motionParams.speedMps = 0
+    motionParams.runBlend = 0
+    motionParams.turnRateRadPerSec = 0
+    motionParams.activityPose = activeEmotePose
+    motionParams.activityPhase = emoteToggleCounter * 0.7
+    motionParams.talkIntensity =
+      activeEmotePose === 'waving' ||
+      activeEmotePose === 'conversing' ||
+      activeEmotePose === 'playing_dan_tinh'
+        ? 0.65
+        : 0
+    solveCharacterMotionZeroGC(builtRig, motionParams)
   }
 
   function removePlayer(): void {
@@ -2330,6 +2629,32 @@ export function createNaHangPlayerController(options: {
     return 'Na Hang Valley'
   }
 
+  const handle: NaHangPlayerControllerHandle = {
+    group,
+    navGraph,
+    dropPlaces,
+    onFootstepOrLand: options.onFootstepOrLand,
+    onObstacleBump: options.onObstacleBump,
+    hasActivePlayer: () => Boolean(activeSpec && builtRig),
+    getPlayerSpec: () => (activeSpec ? { ...activeSpec } : null),
+    getPosition: (out: THREE.Vector3) => {
+      if (!activeSpec || !builtRig) return false
+      out.set(posX, posY, posZ)
+      return true
+    },
+    getHeadingYaw: () => headingYaw,
+    dropPlayerAt,
+    setDropPreviewPoint,
+    setWalkDestination,
+    clearWalkDestination,
+    triggerEmote,
+    faceTowardsAndEmote,
+    removePlayer,
+    update,
+    sampleTelemetry,
+    dispose,
+  }
+
   function update(
     rawDtSec: number,
     elapsedSec: number,
@@ -2339,6 +2664,7 @@ export function createNaHangPlayerController(options: {
     windStrength: number,
   ): void {
     const dt = Math.max(0.001, Math.min(0.08, rawDtSec))
+    bumpCooldownSec = Math.max(0, bumpCooldownSec - dt)
 
     if (previewGroup.visible) {
       prevOuterRing.rotation.z = elapsedSec * 1.1
@@ -2413,6 +2739,7 @@ export function createNaHangPlayerController(options: {
       const reachRadius = waypointIdx < waypoints.length - 1 ? 1.8 : 0.62
       if (dist <= reachRadius) {
         waypointIdx++
+        waypointBlockedFrames = 0
         if (waypointIdx >= waypoints.length) {
           clearWalkDestination()
         }
@@ -2439,34 +2766,103 @@ export function createNaHangPlayerController(options: {
     }
 
     let movedThisFrame = false
+    let resolvedHintY = posY
     if (currentSpeedMps > 0.04 && dropEntranceRemSec <= 0.28) {
       const stepDist = currentSpeedMps * dt
-      movedThisFrame = stepWalkableMove(
-        world,
-        posX,
-        posZ,
-        moveDirX * stepDist,
-        moveDirZ * stepDist,
-        _stepOutXZ,
-      )
-      if (movedThisFrame) {
-        posX = _stepOutXZ[0]
-        posZ = _stepOutXZ[1]
-        if (targetSpeedMps > 0.01) {
-          targetYaw = Math.atan2(moveDirX, moveDirZ)
+      if (collisionWorld) {
+        const prevX = posX
+        const prevZ = posZ
+        const targetX = posX + moveDirX * stepDist
+        const targetZ = posZ + moveDirZ * stepDist
+        _moveOut.x = posX
+        _moveOut.y = posY
+        _moveOut.z = posZ
+        _moveOut.blocked = false
+        _moveOut.hitObstacleId = null
+        _moveOut.hitTag = null
+
+        const resolvedOk = collisionWorld.resolveCapsuleMove(
+          posX,
+          posY,
+          posZ,
+          targetX,
+          targetZ,
+          PLAYER_CAPSULE_RADIUS_M,
+          _moveOut,
+        )
+        const actualMoveDist = Math.hypot(_moveOut.x - prevX, _moveOut.z - prevZ)
+        movedThisFrame = resolvedOk && actualMoveDist > 1e-5
+
+        if (_moveOut.hitObstacleId) {
+          const isNewHit = _moveOut.hitObstacleId !== lastBumpObstacleId
+          if ((isNewHit && bumpCooldownSec <= 0.12) || bumpCooldownSec <= 0) {
+            lastBumpObstacleId = _moveOut.hitObstacleId
+            bumpCooldownSec = 0.5
+            handle.onObstacleBump?.(
+              _moveOut.hitObstacleId,
+              _moveOut.hitTag,
+              _moveOut.x,
+              Number.isFinite(_moveOut.y) ? _moveOut.y : posY,
+              _moveOut.z,
+            )
+          }
+        }
+
+        if (movedThisFrame) {
+          posX = _moveOut.x
+          posZ = _moveOut.z
+          if (Number.isFinite(_moveOut.y)) resolvedHintY = _moveOut.y
+          waypointBlockedFrames = 0
+          if (targetSpeedMps > 0.01) {
+            const slideX = (_moveOut.x - prevX) / actualMoveDist
+            const slideZ = (_moveOut.z - prevZ) / actualMoveDist
+            const blendSlide = _moveOut.hitObstacleId !== null || _moveOut.blocked
+            const faceX = blendSlide ? moveDirX * 0.35 + slideX * 0.65 : moveDirX
+            const faceZ = blendSlide ? moveDirZ * 0.35 + slideZ * 0.65 : moveDirZ
+            if (Math.hypot(faceX, faceZ) > 1e-4) {
+              targetYaw = Math.atan2(faceX, faceZ)
+            }
+          }
+        } else {
+          currentSpeedMps = 0
+          if (waypointIdx < waypoints.length) {
+            waypointBlockedFrames++
+            if (waypointBlockedFrames >= 3) {
+              clearWalkDestination()
+            }
+          }
         }
       } else {
-        currentSpeedMps = 0
-        if (waypointIdx < waypoints.length) {
-          // Reached shoreline/guardrail boundary during click-to-walk — stop cleanly
-          clearWalkDestination()
+        movedThisFrame = stepWalkableMove(
+          world,
+          posX,
+          posZ,
+          moveDirX * stepDist,
+          moveDirZ * stepDist,
+          _stepOutXZ,
+          undefined,
+          posY,
+        )
+        if (movedThisFrame) {
+          posX = _stepOutXZ[0]
+          posZ = _stepOutXZ[1]
+          waypointBlockedFrames = 0
+          if (targetSpeedMps > 0.01) {
+            targetYaw = Math.atan2(moveDirX, moveDirZ)
+          }
+        } else {
+          currentSpeedMps = 0
+          if (waypointIdx < waypoints.length) {
+            // Reached shoreline/guardrail boundary during click-to-walk — stop cleanly
+            clearWalkDestination()
+          }
         }
       }
     }
 
     isCurrentlyMoving = movedThisFrame && targetSpeedMps > 0.01
     isCurrentlyRunning = isCurrentlyMoving && wantsRun
-    posY = world.getWalkableHeight(posX, posZ)
+    posY = sampleGroundY(posX, posZ, resolvedHintY)
 
     // 2. Expressive `KeyF` Emote Trigger & Instant Locomotion Blend-Out
     if (fDown && !fWasDown && dropEntranceRemSec <= 0 && jumpOffsetY <= 0.02) {
@@ -2492,18 +2888,22 @@ export function createNaHangPlayerController(options: {
       }
     }
 
-    // 3. Drop-in entrance & Spacebar jump vertical arcs
+    // 3. Drop-in entrance & Spacebar jump vertical arcs (+ landing event trigger)
     let extraLiftY = 0
     if (dropEntranceRemSec > 0) {
       dropEntranceRemSec = Math.max(0, dropEntranceRemSec - dt)
       const u = dropEntranceRemSec / dropEntranceDurSec // 1 -> 0
       extraLiftY = u * u * 2.8
+      if (dropEntranceRemSec === 0) {
+        handle.onFootstepOrLand?.({ kind: 'jump_land', x: posX, y: posY, z: posZ })
+      }
     } else if (jumpOffsetY > 0 || jumpVelY > 0) {
       jumpOffsetY += jumpVelY * dt
       jumpVelY -= 21.5 * dt
       if (jumpOffsetY <= 0) {
         jumpOffsetY = 0
         jumpVelY = 0
+        handle.onFootstepOrLand?.({ kind: 'jump_land', x: posX, y: posY, z: posZ })
       }
       extraLiftY = jumpOffsetY
     }
@@ -2532,8 +2932,8 @@ export function createNaHangPlayerController(options: {
     const sinYaw = Math.sin(headingYaw)
     const cosYaw = Math.cos(headingYaw)
     const probeFwdM = 0.44
-    const hAhead = world.getWalkableHeight(posX + sinYaw * probeFwdM, posZ + cosYaw * probeFwdM)
-    const hBehind = world.getWalkableHeight(posX - sinYaw * probeFwdM, posZ - cosYaw * probeFwdM)
+    const hAhead = sampleGroundY(posX + sinYaw * probeFwdM, posZ + cosYaw * probeFwdM, posY)
+    const hBehind = sampleGroundY(posX - sinYaw * probeFwdM, posZ - cosYaw * probeFwdM, posY)
     let dhFwd = 0
     const aheadValid = Math.abs(hAhead - posY) <= 0.85
     const behindValid = Math.abs(hBehind - posY) <= 0.85
@@ -2550,8 +2950,8 @@ export function createNaHangPlayerController(options: {
     // In `StudioCharacterRig`, `hipL` sits at local `-X` (`(-cosYaw, +sinYaw)` world)
     // and `hipR` sits at local `+X` (`(+cosYaw, -sinYaw)` world)
     const footLatM = builtRig.hipHalfX * builtRig.dioramaScale
-    const hFootL = world.getWalkableHeight(posX - cosYaw * footLatM, posZ + sinYaw * footLatM)
-    const hFootR = world.getWalkableHeight(posX + cosYaw * footLatM, posZ - sinYaw * footLatM)
+    const hFootL = sampleGroundY(posX - cosYaw * footLatM, posZ + sinYaw * footLatM, posY)
+    const hFootR = sampleGroundY(posX + cosYaw * footLatM, posZ - sinYaw * footLatM, posY)
     const footOffYL =
       Math.abs(hFootL - posY) <= 0.52
         ? ((hFootL - posY) / builtRig.dioramaScale) * groundAirFade
@@ -2561,7 +2961,7 @@ export function createNaHangPlayerController(options: {
         ? ((hFootR - posY) / builtRig.dioramaScale) * groundAirFade
         : 0
 
-    // 6. Multi-Regime Gait Blending (`Walk <-> Sprint`) & Zero-GC `solveCharacterMotionZeroGC`
+    // 6. Multi-Regime Gait Blending (`Walk <-> Sprint`), Stride Footsteps & Zero-GC `solveCharacterMotionZeroGC`
     const speedRatio = Math.min(1.0, currentSpeedMps / PLAYER_WALK_SPEED_MPS)
     const airbornePoseBoost = extraLiftY > 0.04 ? 0.52 : 0.0
     const targetGait = movedThisFrame ? Math.max(0.28, speedRatio) : airbornePoseBoost
@@ -2582,7 +2982,17 @@ export function createNaHangPlayerController(options: {
 
     const cadence =
       (6.6 * Math.max(0.32, speedRatio) + runBlend * 4.8) * activeProfile.cadenceScale
+    const prevHalfStep = Math.floor(stridePhase / Math.PI)
     stridePhase = (stridePhase + dt * cadence * Math.max(0.08, gaitBlend)) % TWO_PI
+    const nextHalfStep = Math.floor(stridePhase / Math.PI)
+    if (movedThisFrame && extraLiftY <= 0.05 && dropEntranceRemSec <= 0 && nextHalfStep !== prevHalfStep) {
+      handle.onFootstepOrLand?.({
+        kind: isCurrentlyRunning ? 'run_step' : 'step',
+        x: posX,
+        y: posY,
+        z: posZ,
+      })
+    }
 
     const windDirX = sharedUniforms?.uWindDir.value.x ?? 0.82
     const windDirZ = sharedUniforms?.uWindDir.value.y ?? 0.57
@@ -2669,26 +3079,5 @@ export function createNaHangPlayerController(options: {
     if (group.parent) group.parent.remove(group)
   }
 
-  return {
-    group,
-    navGraph,
-    dropPlaces,
-    hasActivePlayer: () => Boolean(activeSpec && builtRig),
-    getPlayerSpec: () => (activeSpec ? { ...activeSpec } : null),
-    getPosition: (out: THREE.Vector3) => {
-      if (!activeSpec || !builtRig) return false
-      out.set(posX, posY, posZ)
-      return true
-    },
-    getHeadingYaw: () => headingYaw,
-    dropPlayerAt,
-    setDropPreviewPoint,
-    setWalkDestination,
-    clearWalkDestination,
-    triggerEmote,
-    removePlayer,
-    update,
-    sampleTelemetry,
-    dispose,
-  }
+  return handle
 }

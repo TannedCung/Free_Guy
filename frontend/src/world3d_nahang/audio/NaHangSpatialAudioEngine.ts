@@ -94,6 +94,7 @@ export interface NaHangSpatialAudioEngine {
   getMixerState(): NaHangAudioMixerState
   getDiagnostics(): NaHangAudioDiagnostics
   getDebugEmittersSnapshot(): ReadonlyArray<SpatialEmitterDebugPoint>
+  playInteractionCue(cueKind: string, x: number, y: number, z: number): boolean
   update(input: NaHangSpatialAudioFrameInput): void
   dispose(): void
 }
@@ -120,7 +121,8 @@ export function createNaHangSpatialAudioEngine(
   let masterGain: GainNode | null = null
   let masterCompressor: DynamicsCompressorNode | null = null
   let spatialSubmix: GainNode | null = null
-  let gorgeConvolver: ConvolverNode | null = null
+  let gorgeDelay: DelayNode | null = null
+  let gorgeFilter: BiquadFilterNode | null = null
   let gorgeWetGain: GainNode | null = null
   let musicSubmix: GainNode | null = null
   let pool: SpatialVoicePoolController | null = null
@@ -250,18 +252,23 @@ export function createNaHangSpatialAudioEngine(
     const limiterEntry: AudioNode = masterCompressor ?? masterGain
     masterGain.connect(ctx.destination)
 
-    // 1. 3D Spatial World Bus + Outdoor Limestone Gorge Early-Reflection Send (16% wet)
+    // 1. 3D Spatial World Bus + Zero-FFT Limestone Gorge Slapback Delay (115ms, 2.1kHz LPF, 12% wet)
     spatialSubmix = ctx.createGain()
     spatialSubmix.gain.value = spatialVolume
     spatialSubmix.connect(limiterEntry)
 
-    if (typeof ctx.createConvolver === 'function') {
-      gorgeConvolver = ctx.createConvolver()
-      gorgeConvolver.buffer = sharedBuffers.gorgeSlapbackIr
+    if (typeof ctx.createDelay === 'function') {
+      gorgeDelay = ctx.createDelay(0.5)
+      gorgeDelay.delayTime.value = 0.115
+      gorgeFilter = ctx.createBiquadFilter()
+      gorgeFilter.type = 'lowpass'
+      gorgeFilter.frequency.value = 2100
+      gorgeFilter.Q.value = 0.5
       gorgeWetGain = ctx.createGain()
-      gorgeWetGain.gain.value = 0.16
-      spatialSubmix.connect(gorgeConvolver)
-      gorgeConvolver.connect(gorgeWetGain)
+      gorgeWetGain.gain.value = 0.12
+      spatialSubmix.connect(gorgeDelay)
+      gorgeDelay.connect(gorgeFilter)
+      gorgeFilter.connect(gorgeWetGain)
       gorgeWetGain.connect(limiterEntry)
     }
 
@@ -385,6 +392,9 @@ export function createNaHangSpatialAudioEngine(
     musicMode,
   })
 
+  let firstAcousticTickDone = false
+  let acousticAccumSec = 0
+
   const update = (input: NaHangSpatialAudioFrameInput): void => {
     lastDiurnal = input.diurnal
     if (disposed || !ctx || !pool) return
@@ -394,6 +404,15 @@ export function createNaHangSpatialAudioEngine(
       notifyState()
     }
     if (ctx.state !== 'running' || muted) return
+
+    // Cap JS acoustic raycasting/modulation at ~30 Hz on 60-144 Hz screens (unit tests with dt >= 0.032 run every step)
+    acousticAccumSec += Math.max(0.001, Math.min(0.1, input.dt))
+    if (firstAcousticTickDone && input.dt < 0.031 && acousticAccumSec < 0.031) {
+      return
+    }
+    const effectiveDt = Math.max(0.001, Math.min(0.12, acousticAccumSec))
+    acousticAccumSec = 0
+    firstAcousticTickDone = true
 
     // Extract orthonormal 3D listener basis from active Three.js camera (zero heap allocations)
     input.camera.getWorldDirection(_camForward)
@@ -434,7 +453,7 @@ export function createNaHangSpatialAudioEngine(
     const audioTime = ctx.currentTime
     pool.syncFrameAcoustics(listenerPose, audioTime, mistOrRain)
 
-    mutableFrame.dt = Math.max(0.001, Math.min(0.1, input.dt))
+    mutableFrame.dt = effectiveDt
     mutableFrame.elapsedSec = input.elapsedSec
     mutableFrame.audioTime = audioTime
     mutableFrame.diurnal = input.diurnal
@@ -547,6 +566,11 @@ export function createNaHangSpatialAudioEngine(
   const getDebugEmittersSnapshot = (): ReadonlyArray<SpatialEmitterDebugPoint> =>
     pool?.getDebugEmittersSnapshot() ?? []
 
+  const playInteractionCue = (cueKind: string, x: number, y: number, z: number): boolean => {
+    if (disposed || muted || !ctx || ctx.state !== 'running' || !villageMod) return false
+    return villageMod.playInteractionCue(cueKind, x, y, z)
+  }
+
   const dispose = (): void => {
     if (disposed) return
     disposed = true
@@ -560,7 +584,8 @@ export function createNaHangSpatialAudioEngine(
 
     try {
       spatialSubmix?.disconnect()
-      gorgeConvolver?.disconnect()
+      gorgeDelay?.disconnect()
+      gorgeFilter?.disconnect()
       gorgeWetGain?.disconnect()
       musicSubmix?.disconnect()
       masterCompressor?.disconnect()
@@ -608,6 +633,7 @@ export function createNaHangSpatialAudioEngine(
     getMixerState,
     getDiagnostics,
     getDebugEmittersSnapshot,
+    playInteractionCue,
     update,
     dispose,
   }

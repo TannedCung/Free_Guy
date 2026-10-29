@@ -1,0 +1,198 @@
+{
+  "schemaVersion": "1.0.0",
+  "coordinateSystem": "three_right_handed_y_up",
+  "referenceWorldWidthM": 1440.0,
+  "referenceWorldDepthM": 1120.0,
+  "windField": {
+    "warpSpatialFreq": 0.026,
+    "warpTimeFreq": 0.42,
+    "warpAmp": 1.35,
+    "primarySpatialFreq": 0.038,
+    "primaryTimeFreq": 1.65,
+    "secondarySpatialFreq": 0.089,
+    "secondaryTimeFreq": 2.75,
+    "secondaryCrossFreq": 0.034,
+    "microSpatialFreq": 0.22,
+    "microTimeFreq": 4.4,
+    "microCrossFreq": 0.17,
+    "primaryWeight": 0.62,
+    "secondaryWeight": 0.38,
+    "baseGustFloor": 0.18,
+    "gustSwellGain": 0.82,
+    "microFlutterGain": 0.14,
+    "minWindStrength": 0.05,
+    "defaultDirXZ": [0.82, 0.57],
+    "clearWindStrength": 0.46,
+    "sunnyBreezeWindStrength": 0.68,
+    "gustCrestSheenHex": "#dcefa0",
+    "gustCrestSheenStrength": 0.34,
+    "grassQuadraticBendM": 0.42,
+    "grassForeshortenRatio": 0.24
+  },
+  "meadowScatter": {
+    "highMaxGrassTufts": 28000,
+    "balancedScale": 0.65,
+    "fastScale": 0.32,
+    "wildflowerRatio": 0.16,
+    "wildflowerPigmentsHex": [
+      "#fbf6e4",
+      "#f5c84c",
+      "#b8a9de"
+    ],
+    "meadowClearings": [
+      {
+        "id": "la_ca_quan_riverside_meadow",
+        "label": "La Cà Quán Riverside Garden Meadow",
+        "center": [-546.0, 398.0],
+        "innerRadiusM": 34.0,
+        "outerRadiusM": 70.0,
+        "grassDensity": 1.35
+      },
+      {
+        "id": "na_hang_camping_meadow",
+        "label": "Na Hang Camping Bridgehead Meadow",
+        "center": [-615.0, 486.0],
+        "innerRadiusM": 38.0,
+        "outerRadiusM": 76.0,
+        "grassDensity": 1.35
+      },
+      {
+        "id": "tay_foothill_terraces_meadow",
+        "label": "Tày Foothill Terraces & Craft Plaza Meadow",
+        "center": [-596.0, 256.0],
+        "innerRadiusM": 42.0,
+        "outerRadiusM": 80.0,
+        "grassDensity": 1.45
+      },
+      {
+        "id": "tay_south_valley_meadow",
+        "label": "Sông Gâm South Valley Foothill Meadow",
+        "center": [-408.0, 428.0],
+        "innerRadiusM": 28.0,
+        "outerRadiusM": 60.0,
+        "grassDensity": 1.25
+      },
+      {
+        "id": "dividing_mole_tailrace_meadow",
+        "label": "Dividing Mole & Tailrace Sunlit Bench",
+        "center": [-95.0, 65.0],
+        "innerRadiusM": 32.0,
+        "outerRadiusM": 68.0,
+        "grassDensity": 1.25
+      },
+      {
+        "id": "se_dam_overlook_meadow",
+        "label": "SE Dam Overlook Panoramic Meadow",
+        "center": [418.0, 249.0],
+        "innerRadiusM": 28.0,
+        "outerRadiusM": 62.0,
+        "grassDensity": 1.20
+      },
+      {
+        "id": "hao_nam_ridge_saddle_meadow",
+        "label": "Hào Nam Ridge Saddle Pasture",
+        "center": [-438.0, -268.0],
+        "innerRadiusM": 26.0,
+        "outerRadiusM": 58.0,
+        "grassDensity": 1.20
+      }
+    ]
+  },
+  "komorebi": {
+    "maxShaftsHigh": 136,
+    "balancedScale": 0.65,
+    "fastScale": 0.32,
+    "pollenMoteCount": 260,
+    "fresnelPower": 1.65,
+    "leafShutterScrollSpeed": 0.48,
+    "groundDappleScale": 0.14,
+    "tyndallMistBoost": 0.42,
+    "rainSuppressionScale": 1.25,
+    "nearFadeStartM": 1.35,
+    "nearFadeEndM": 5.5,
+    "dayColorHex": "#fff6cf",
+    "dayTipHex": "#d8eb8a",
+    "goldenSunsetColorHex": "#ffd089",
+    "goldenSunsetTipHex": "#ffb35c",
+    "dawnColorHex": "#ffd8a8",
+    "komorebiGroves": [
+      {
+        "id": "tay_watermill_gorge",
+        "landmarkName": "Tày Watermill Gorge",
+        "center": [-646.0, 218.0],
+        "radiusM": 22.0,
+        "crownHeightOffsetM": 8.6,
+        "crownRadiusM": 6.6,
+        "shaftCount": 4,
+        "kind": "broadleaf",
+        "intensityBoost": 1.22
+      },
+      {
+        "id": "la_ca_quan_banyan",
+        "landmarkName": "La Cà Quán Banyan",
+        "center": [-538.0, 400.0],
+        "radiusM": 20.0,
+        "crownHeightOffsetM": 8.2,
+        "crownRadiusM": 6.8,
+        "shaftCount": 4,
+        "kind": "broadleaf",
+        "intensityBoost": 1.18
+      },
+      {
+        "id": "na_tong_stilt_village",
+        "landmarkName": "Nà Tông Stilt Village",
+        "center": [-614.0, 288.0],
+        "radiusM": 22.0,
+        "crownHeightOffsetM": 7.8,
+        "crownRadiusM": 5.8,
+        "shaftCount": 4,
+        "kind": "bamboo",
+        "intensityBoost": 1.15
+      },
+      {
+        "id": "cay_neu_meadow_margin",
+        "landmarkName": "Cây Nêu Meadow Margin",
+        "center": [-586.0, 458.0],
+        "radiusM": 22.0,
+        "crownHeightOffsetM": 7.4,
+        "crownRadiusM": 5.6,
+        "shaftCount": 4,
+        "kind": "hoa_ban",
+        "intensityBoost": 1.16
+      },
+      {
+        "id": "tay_foothill_terraces",
+        "landmarkName": "Tày Foothill Terraces",
+        "center": [-564.0, 222.0],
+        "radiusM": 24.0,
+        "crownHeightOffsetM": 8.4,
+        "crownRadiusM": 6.4,
+        "shaftCount": 4,
+        "kind": "broadleaf",
+        "intensityBoost": 1.20
+      },
+      {
+        "id": "chuong_trong_dao_sacred_grove",
+        "landmarkName": "Chuông & Trống Dao Sacred Grove",
+        "center": [-636.0, 248.0],
+        "radiusM": 20.0,
+        "crownHeightOffsetM": 8.8,
+        "crownRadiusM": 6.5,
+        "shaftCount": 4,
+        "kind": "broadleaf",
+        "intensityBoost": 1.20
+      },
+      {
+        "id": "hao_nam_cove_slope",
+        "landmarkName": "Hào Nam Cove Slope",
+        "center": [-418.0, -252.0],
+        "radiusM": 24.0,
+        "crownHeightOffsetM": 8.0,
+        "crownRadiusM": 6.0,
+        "shaftCount": 4,
+        "kind": "hoa_ban",
+        "intensityBoost": 1.14
+      }
+    ]
+  }
+}

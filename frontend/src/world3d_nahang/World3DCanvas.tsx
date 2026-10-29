@@ -13,6 +13,8 @@ import {
 import { createNaHangTerrainSystem } from './TerrainShader'
 import { createNaHangWaterAndHydraulics } from './WaterAndHydraulics'
 import { createNaHangForestsAndMeadows } from './ForestsAndMeadows'
+import { createGhibliSunbeams, type GhibliSunbeamsSystem } from './GhibliSunbeams'
+import { GHIBLI_BREEZE_AND_KOMOREBI_SPEC } from './GhibliBreezeKomorebiSpec'
 import {
   createNaHangSkyAndLighting,
   type SkyAndLightingSystem,
@@ -24,8 +26,21 @@ import {
 } from './WorldAssembly'
 import {
   createNaHangKineticCorridors,
+  extractStaticTrunkAndBoulderCircles,
   type KineticCorridorsSystem,
 } from './KineticCorridors'
+import {
+  createWorldCollisionAndSurface,
+  type CapsuleMoveResult,
+  type WorldCollisionAndSurfaceSystem,
+} from './WorldCollisionAndSurface'
+import {
+  createNaHangInteractiveWorldEffects,
+  type InteractiveEffectsDiagnostics,
+  type InteractivePromptSnapshot,
+  type InteractiveTriggerResult,
+  type InteractiveWorldEffectsSystem,
+} from './InteractiveWorldEffects'
 import {
   NA_HANG_PERSONAS,
   createNaHangAgentAvatars,
@@ -60,6 +75,104 @@ import type { NaHangCoupledMechanicsSnapshot } from './CoupledMechanics'
 
 export type MillWorkshopFocusView = 'sluice_wheel' | 'sawmill_cutaway' | 'forge_anvil_closeup'
 
+export interface NaHangCollisionAndInteractTestApi {
+  dropPlayerAt: (
+    x: number,
+    z: number,
+    options?: {
+      name?: string
+      styleIndex?: number
+      yawRad?: number
+      frameCamera?: boolean
+      skipSettle?: boolean
+    },
+  ) => { x: number; y: number; z: number; yawRad: number }
+  removePlayer: () => void
+  walkPlayerToward: (
+    targetX: number,
+    targetZ: number,
+    options?: { steps?: number; dt?: number; run?: boolean; frameCamera?: boolean },
+  ) => {
+    startX: number
+    startY: number
+    startZ: number
+    endX: number
+    endY: number
+    endZ: number
+    surfaceY: number
+    footSinkErrorM: number
+    blockedAny: boolean
+    lastHitObstacleId: string | null
+    lastHitTag: string | null
+  }
+  sampleSurface: (
+    x: number,
+    z: number,
+    refY?: number,
+  ) => {
+    trueWalkableY: number
+    carvedTerrainY: number
+    modelWalkableY: number
+    isPointWalkable: boolean
+    hasColliderOverlap: boolean
+  }
+  resolveCapsuleStep: (
+    curX: number,
+    curY: number,
+    curZ: number,
+    targetX: number,
+    targetZ: number,
+    radiusM?: number,
+  ) => CapsuleMoveResult
+  triggerInteraction: (
+    hotspotId?: string,
+    renderFrames?: number,
+  ) => {
+    triggered: InteractiveTriggerResult | null
+    activePrompt: InteractivePromptSnapshot | null
+    diagnostics: InteractiveEffectsDiagnostics
+  }
+  emitFootstepVfx: (kind?: 'step' | 'run_step' | 'jump_land', count?: number) => void
+  stepFrames: (frames?: number, dt?: number) => void
+  getState: () => {
+    hasPlayer: boolean
+    isControllingPlayer: boolean
+    playerPos: { x: number; y: number; z: number; yawRad: number } | null
+    surfaceYAtPlayer: number | null
+    uInteractorPos: [number, number, number, number]
+    staticColliderCount: number
+    dynamicColliderCount: number
+    placedColliderCount: number
+    walkableDeckCount: number
+    activePrompt: InteractivePromptSnapshot | null
+    interactiveDiagnostics: InteractiveEffectsDiagnostics
+    hotspots: ReadonlyArray<{
+      id: string
+      title: string
+      actionLabel: string
+      category: string
+      worldX: number
+      worldY: number
+      worldZ: number
+    }>
+  }
+}
+
+export interface NaHangDebugTelemetry {
+  readonly sunbeamCount: number
+  readonly grassTuftCount: number
+  readonly wildflowerCount: number
+  readonly pollenMoteCount: number
+  readonly canopyAnchorCount: number
+  readonly sunbeamIntensity: number
+  readonly pollenIntensity: number
+  readonly sunbeamMeshVisible: boolean
+  readonly windStrength: number
+  readonly diurnal: DiurnalPresetId
+  readonly weather: NaHangWeatherId
+  readonly sharedSpecVersion: string
+}
+
 declare global {
   interface Window {
     __naHangSetPreset?: (presetId: string) => void
@@ -73,6 +186,8 @@ declare global {
     __naHangSetMusicMode?: (mode: NaHangMusicMode) => void
     __naHangAudioDiagnostics?: () => NaHangAudioDiagnostics
     __naHangUnlockAudio?: () => Promise<boolean>
+    __naHangTestCollisionAndInteract?: NaHangCollisionAndInteractTestApi
+    __naHangDebug?: NaHangDebugTelemetry
   }
 }
 
@@ -112,6 +227,10 @@ export interface World3DCanvasProps {
   }) => Promise<{ agentId?: string; characterId?: number | null } | void>
   /** Throttled callback as the controlled player moves across Reverie tiles */
   onPlayerTileChange?: (agentId: string, tilePos: { x: number; y: number }) => void
+  /** Dynamic 3-tier rendering quality level (ignored in `?capture=1` mode, which forces `'high'`) */
+  qualityTier?: 'fast' | 'balanced' | 'high'
+  /** Invoked once when rolling FPS falls below 20 FPS across consecutive windows */
+  onAutoDowngradeQuality?: () => void
 }
 
 interface CameraPresetSpec {
@@ -257,10 +376,15 @@ function buildCameraPresets(world: NaHangWorldModel): Record<NaHangPresetId, Cam
 /**
  * Prevents the interactive camera from dipping below terrain, bridge decks, or water surfaces.
  */
-function clampCameraAboveTerrain(world: NaHangWorldModel, pos: THREE.Vector3, minClearanceM = 3.8): void {
+function clampCameraAboveTerrain(
+  world: NaHangWorldModel,
+  pos: THREE.Vector3,
+  minClearanceM = 3.8,
+  sampleSurfaceY?: (x: number, z: number) => number,
+): void {
   pos.x = THREE.MathUtils.clamp(pos.x, -world.HALF_WORLD_W + 14, world.HALF_WORLD_W + 14)
   pos.z = THREE.MathUtils.clamp(pos.z, -world.HALF_WORLD_D + 14, world.HALF_WORLD_D + 14)
-  const terrainY = world.getWalkableHeight(pos.x, pos.z)
+  const terrainY = sampleSurfaceY ? sampleSurfaceY(pos.x, pos.z) : world.getWalkableHeight(pos.x, pos.z)
   const waterY = world.getWaterSurfaceY(pos.x, pos.z) ?? -Infinity
   const floorY = Math.max(terrainY, waterY) + minClearanceM
   if (pos.y < floorY) {
@@ -269,22 +393,24 @@ function clampCameraAboveTerrain(world: NaHangWorldModel, pos: THREE.Vector3, mi
 }
 
 /**
- * Ray-marches the heightfield along a world camera ray (`O(1)` zero-mesh-raycast cost)
- * to convert `dropMode` clicks into logical Reverie tile coordinates `[0..139, 0..99]`.
+ * Ray-marches the heightfield + 3D decks along a world camera ray (`O(1)` zero-mesh-raycast cost)
+ * to convert `dropMode` & click-to-walk clicks into world/tile coordinates.
  */
 function raymarchHeightfieldClick(
   world: NaHangWorldModel,
   rayOrigin: THREE.Vector3,
   rayDir: THREE.Vector3,
   outHit: THREE.Vector3,
+  sampleSurfaceY?: (x: number, z: number) => number,
 ): boolean {
   const maxDist = 2400
+  const getSurf = sampleSurfaceY ?? ((x: number, z: number) => world.getWalkableHeight(x, z))
   let prevT = 1.5
   let prevDiff =
     rayOrigin.y +
     rayDir.y * prevT -
     Math.max(
-      world.getWalkableHeight(rayOrigin.x + rayDir.x * prevT, rayOrigin.z + rayDir.z * prevT),
+      getSurf(rayOrigin.x + rayDir.x * prevT, rayOrigin.z + rayDir.z * prevT),
       world.getWaterSurfaceY(rayOrigin.x + rayDir.x * prevT, rayOrigin.z + rayDir.z * prevT) ?? -Infinity,
     )
   for (let t = 4.5; t <= maxDist; t += 3.5) {
@@ -292,7 +418,7 @@ function raymarchHeightfieldClick(
     const py = rayOrigin.y + rayDir.y * t
     const pz = rayOrigin.z + rayDir.z * t
     if (Math.abs(px) > world.HALF_WORLD_W && Math.abs(pz) > world.HALF_WORLD_D && t > 400) continue
-    const h = Math.max(world.getWalkableHeight(px, pz), world.getWaterSurfaceY(px, pz) ?? -Infinity)
+    const h = Math.max(getSurf(px, pz), world.getWaterSurfaceY(px, pz) ?? -Infinity)
     const diff = py - h
     if (diff <= 0 && prevDiff >= 0) {
       const frac = prevDiff / Math.max(1e-4, prevDiff - diff)
@@ -355,11 +481,15 @@ interface RuntimeController {
   setSelectedAvatarId: (id: string | null) => void
   setDevDebug: (enabled: boolean) => void
   skySys: SkyAndLightingSystem
+  sunbeamsSys: GhibliSunbeamsSystem
   assemblySys: WorldAssemblySystem
+  collisionSys: WorldCollisionAndSurfaceSystem
+  interactiveSys: InteractiveWorldEffectsSystem
   kineticSys: KineticCorridorsSystem
   avatarSys: NaHangAgentAvatarsHandle
   playerSys: NaHangPlayerControllerHandle
   audioSys: NaHangSpatialAudioEngine
+  triggerActiveObjectInteraction: () => InteractiveTriggerResult | null
 }
 // Pre-allocated scratch vectors for zero-GC camera flight, WASD & Follow-Cam
 const _camForward = new THREE.Vector3()
@@ -372,11 +502,21 @@ const _npcFollowAnchor = new THREE.Vector3()
 const _faunaWorldPos = new THREE.Vector3()
 const _faunaPickProj = new THREE.Vector3()
 const _playerPos = new THREE.Vector3()
+const _prevPlayerPos = new THREE.Vector3()
 const _playerFollowAnchor = new THREE.Vector3()
 const _desiredPlayerAnchor = new THREE.Vector3()
 const _rayOrigin = new THREE.Vector3()
 const _rayDir = new THREE.Vector3()
 const _dropHit = new THREE.Vector3()
+const _walkTestCam = new THREE.PerspectiveCamera(46, 16 / 9, 0.3, 5400)
+const _capsuleStepScratch: CapsuleMoveResult = {
+  x: 0,
+  y: 0,
+  z: 0,
+  blocked: false,
+  hitObstacleId: null,
+  hitTag: null,
+}
 
 const PRESET_LIST: ReadonlyArray<{ id: NaHangPresetId; key: string; label: string }> = [
   { id: 'overview', key: '1', label: 'Overview' },
@@ -403,6 +543,8 @@ export function World3DCanvas({
   externalControlRequest = null,
   onDropCharacterToSimulation,
   onPlayerTileChange,
+  qualityTier = 'high',
+  onAutoDowngradeQuality,
 }: World3DCanvasProps) {
   const hostRef = useRef<HTMLDivElement | null>(null)
   const compassDialRef = useRef<SVGGElement | null>(null)
@@ -480,6 +622,8 @@ export function World3DCanvas({
   const [activePlayer, setActivePlayer] = useState<PlayerCharacterSpec | null>(null)
   const [isControllingPlayer, setIsControllingPlayer] = useState<boolean>(false)
   const [playerTelemetry, setPlayerTelemetry] = useState<PlayerTelemetrySnapshot | null>(null)
+  const [activeInteractPrompt, setActiveInteractPrompt] =
+    useState<InteractivePromptSnapshot | null>(null)
   const [dropSubmitting, setDropSubmitting] = useState<boolean>(false)
   const [dropError, setDropError] = useState<string | null>(null)
 
@@ -488,6 +632,12 @@ export function World3DCanvas({
   const pendingSpecRef = useRef<PlayerCharacterSpec>(pendingSpec)
   const onPlayerTileChangeRef = useRef(onPlayerTileChange)
   const confirmMapClickDropRef = useRef<(worldX: number, worldZ: number) => void>(() => {})
+  const lastPromptKeyRef = useRef<string>('')
+  const effectiveQualityTier: 'fast' | 'balanced' | 'high' = isCaptureMode ? 'high' : qualityTier
+  const qualityTierRef = useRef<'fast' | 'balanced' | 'high'>(effectiveQualityTier)
+  const applyQualityTierRef = useRef<(tier: 'fast' | 'balanced' | 'high') => void>(() => {})
+  const onAutoDowngradeQualityRef = useRef(onAutoDowngradeQuality)
+  const mechanicsOpenRef = useRef<boolean>(mechanicsOpen)
 
   useEffect(() => {
     dropModeRef.current = dropMode
@@ -521,6 +671,19 @@ export function World3DCanvas({
   }, [onPlayerTileChange])
 
   useEffect(() => {
+    onAutoDowngradeQualityRef.current = onAutoDowngradeQuality
+  }, [onAutoDowngradeQuality])
+
+  useEffect(() => {
+    mechanicsOpenRef.current = mechanicsOpen
+  }, [mechanicsOpen])
+
+  useEffect(() => {
+    qualityTierRef.current = effectiveQualityTier
+    applyQualityTierRef.current(effectiveQualityTier)
+  }, [effectiveQualityTier])
+
+  useEffect(() => {
     agentsRef.current = agents
     if (agents && ctrlRef.current) {
       ctrlRef.current.avatarSys.syncExternalAgents(agents)
@@ -533,6 +696,14 @@ export function World3DCanvas({
 
     const initW = host.clientWidth || 1360
     const initH = host.clientHeight || 768
+    const initTier: 'fast' | 'balanced' | 'high' = isCaptureMode ? 'high' : qualityTierRef.current
+    const initDpr = isCaptureMode
+      ? 1
+      : initTier === 'fast'
+        ? 0.75
+        : initTier === 'balanced'
+          ? 1.0
+          : Math.min(window.devicePixelRatio || 1, 1.5)
 
     const renderer = new THREE.WebGLRenderer({
       antialias: true,
@@ -540,8 +711,8 @@ export function World3DCanvas({
       preserveDrawingBuffer: isCaptureMode,
     })
     renderer.setSize(initW, initH)
-    renderer.setPixelRatio(isCaptureMode ? 1 : Math.min(window.devicePixelRatio || 1, 2))
-    renderer.shadowMap.enabled = true
+    renderer.setPixelRatio(initDpr)
+    renderer.shadowMap.enabled = initTier !== 'fast'
     renderer.shadowMap.type = THREE.PCFSoftShadowMap
     renderer.toneMapping = THREE.ACESFilmicToneMapping
     renderer.toneMappingExposure = 1.06
@@ -873,8 +1044,8 @@ export function World3DCanvas({
       terrain: terrainAccess,
       initialDiurnal: 'day',
       initialWeather: 'sunny_breeze',
-      enableShadows: true,
-      shadowMapSize: 2048,
+      enableShadows: initTier !== 'fast',
+      shadowMapSize: initTier === 'balanced' ? 1024 : 2048,
     })
     scene.add(skySys.group)
 
@@ -915,9 +1086,70 @@ export function World3DCanvas({
     })
     scene.add(foliageSys.group)
 
+    // 5A. Studio Ghibli Volumetric *Komorebi* Canopy Sunbeams & Sunlit Forest Pollen Motes
+    const sunbeamTerrainSource = {
+      worldWidthM: terrainAccess.worldWidthM,
+      worldDepthM: terrainAccess.worldDepthM,
+      sampleRenderedHeight: terrainSys.sampleRenderedHeight,
+      isReservoirWater: terrainAccess.isReservoirWater,
+      isTailraceWater: terrainAccess.isTailraceWater,
+      getRoadDistance: terrainAccess.getRoadDistance,
+      isStructureFootprint: terrainAccess.isStructureFootprint,
+    }
+    const sunbeamsSys = createGhibliSunbeams({
+      terrain: sunbeamTerrainSource,
+      sharedUniforms,
+      anchors: foliageSys.canopySunbeamAnchors,
+      optics: GHIBLI_BREEZE_AND_KOMOREBI_SPEC.komorebi,
+    })
+    scene.add(sunbeamsSys.group)
+
+    // 5B. Zero-GC 2.5D Surface-Height & 16m Spatial-Hash Capsule Collision Engine
+    //     Fuses exact rendered `terrainSys.sampleRenderedHeight`, road/dam deckSpans, 27 `walkableDecks`, 296 `placedColliders` + forest trunks!
+    const collisionSys = createWorldCollisionAndSurface({
+      world,
+      sampleRenderedTerrainHeight: terrainSys.sampleRenderedHeight,
+      staticColliders: assemblySys.placedColliders,
+      walkableDecks: assemblySys.walkableDecks,
+      placedStructures: assemblySys.placedStructures,
+    })
+    const trunkCircles = extractStaticTrunkAndBoulderCircles(foliageSys.group, {
+      minRadiusM: 0.24,
+      maxRadiusM: 0.62,
+      tag: 'tree_trunk',
+    })
+    for (let i = 0; i < trunkCircles.length; i++) {
+      const tc = trunkCircles[i]
+      if (
+        world.queryRoadNearest(tc.x, tc.z).distanceM >= 4.2 &&
+        !assemblySys.isStructureFootprint(tc.x, tc.z)
+      ) {
+        collisionSys.registerStaticCircle(
+          tc.x,
+          tc.z,
+          tc.radiusM,
+          tc.bottomY,
+          tc.topY,
+          tc.id,
+          tc.tag,
+        )
+      }
+    }
+
+    // Forward references so villagers, scooters & audio cross-link cleanly with zero circular init issues
+    let playerSysRef: NaHangPlayerControllerHandle | null = null
+    let audioSysRef: NaHangSpatialAudioEngine | null = null
+    const getActivePlayerPosition = (out: THREE.Vector3): boolean =>
+      playerSysRef ? playerSysRef.getPosition(out) : false
+
     // 6. Concentrated Kinetic Corridors (`>= 85%` in 4 Focal Zones: Boats, Scooters, Carp, Egrets, Birds)
     const kineticSys = createNaHangKineticCorridors({
       world,
+      sampleGroundY: collisionSys.sampleTrueWalkableSurfaceY,
+      getPlayerPosition: getActivePlayerPosition,
+      onScooterYieldHorn: (_scooterId, hx, hy, hz) => {
+        audioSysRef?.playInteractionCue('scooter_yield_horn', hx, hy, hz)
+      },
       sharedUniforms,
       skySys,
       showDebugRoutes: false,
@@ -925,13 +1157,21 @@ export function World3DCanvas({
     scene.add(kineticSys.group)
     const kineticAudit = kineticSys.getKineticAuditStats()
 
-    // 7. Individualized 7D Studio Ghibli / Tày Personas (`+0.005m` walkable seating)
+    // 7. Individualized 7D Studio Ghibli / Tày Personas (`+0.005m` exact road/bridge/plinth seating + player yield)
     const avatarSys = createNaHangAgentAvatars(
-      { getWalkableHeight: (x, z) => world.getWalkableHeight(x, z) },
+      {
+        getWalkableHeight: (x, z) => collisionSys.sampleTrueWalkableSurfaceY(x, z),
+        sampleGroundY: collisionSys.sampleTrueWalkableSurfaceY,
+        getPlayerPosition: getActivePlayerPosition,
+        isPointWalkable: collisionSys.isPointWalkable,
+      },
       {
         sharedUniforms,
         externalAgents: agentsRef.current,
         showDebugRoutes: false,
+        sampleGroundY: collisionSys.sampleTrueWalkableSurfaceY,
+        getPlayerPosition: getActivePlayerPosition,
+        isPointWalkable: collisionSys.isPointWalkable,
       },
     )
     scene.add(avatarSys.group)
@@ -948,12 +1188,14 @@ export function World3DCanvas({
       })
     }
 
-    // 8. Interactive User-Dropped Player Avatar, Ground Preview Beacon & Waypoint Controller
+    // 8. Interactive User-Dropped Player Avatar, Ground Preview Beacon & Capsule-Collision Waypoint Controller
     const playerSys = createNaHangPlayerController({
       world,
+      collisionWorld: collisionSys,
       sharedUniforms,
       onMaterialCreated: applyGouacheToRoot,
     })
+    playerSysRef = playerSys
     scene.add(playerSys.group)
     if (wizardStepRef.current === 'place' && playerSys.dropPlaces.length > 0) {
       const p0 = playerSys.dropPlaces[0]
@@ -975,6 +1217,97 @@ export function World3DCanvas({
       isCaptureMode,
       onStateChange: (st) => setAudioMixer(st),
     })
+    audioSysRef = audioSys
+
+    // 10. Tactile Studio Ghibli Interactive World Effects (`[E]` Hotspots, Contact Springs, Dust & Water Ripples)
+    const interactiveSys = createNaHangInteractiveWorldEffects({
+      world,
+      sharedUniforms,
+      placedStructures: assemblySys.placedStructures,
+      craftArtisans: assemblySys.craftArtisans,
+      getVillagers: () => avatarSys.avatars,
+      buffaloes: kineticSys.acousticEntities.buffaloes,
+      dogs: kineticSys.acousticEntities.dogs,
+      isCaptureMode,
+      onToggleCutaway: () => {
+        const nextOpen = assemblySys.mechanics.toggleCutaway()
+        setCutawayOpen(nextOpen)
+      },
+      onToggleMillSluice: () => {
+        const next = assemblySys.mechanics.snapshot.millSluiceTarget01 > 0.15 ? 0.0 : 0.92
+        assemblySys.mechanics.setMillSluiceOpening(next)
+        setMillSluicePct(Math.round(next * 100))
+      },
+      onStokeForgeBellows: () => {
+        assemblySys.mechanics.setMillSluiceOpening(1.0)
+        setMillSluicePct(100)
+      },
+      onAdjustDamGates: () => {
+        const cur = assemblySys.mechanics.snapshot.damGateTarget01
+        const next = cur > 0.75 ? 0.35 : cur > 0.15 ? 0.0 : 0.9
+        assemblySys.mechanics.setDamGateOpening(next)
+        setDamGatesPct(Math.round(next * 100))
+      },
+      onGreetVillager: (_villagerId, vx, vz) => {
+        avatarSys.triggerGreetingNear(vx, vz, 5.2)
+      },
+      onGreetArtisan: () => {
+        // Artisan continues craft gesture while player waves & 3D greeting chime plays
+      },
+      onInteractFauna: (faunaId, _species, fx, fz) => {
+        if (!kineticSys.triggerFaunaInteraction(faunaId)) {
+          kineticSys.triggerFaunaInteractionNear(fx, fz, 5.5)
+        }
+      },
+      onContactFoley: (kind, worldPos) => {
+        audioSys.playInteractionCue(kind, worldPos.x, worldPos.y, worldPos.z)
+      },
+      onPlaySpatialEffect: (effectKind, worldPos) => {
+        audioSys.playInteractionCue(effectKind, worldPos.x, worldPos.y, worldPos.z)
+      },
+      onPlayerInteractPose: (targetPos, pose) => {
+        playerSys.faceTowardsAndEmote(targetPos.x, targetPos.z, pose)
+      },
+    })
+    scene.add(interactiveSys.group)
+
+    let lastBumpObstacleId: string | null = null
+    let lastBumpTag: string | null = null
+    playerSys.onFootstepOrLand = (ev) => {
+      interactiveSys.handleFootstepOrLand(ev)
+    }
+    playerSys.onObstacleBump = (hitId, hitTag, bx, by, bz) => {
+      lastBumpObstacleId = hitId
+      lastBumpTag = hitTag
+      interactiveSys.notifyObstacleBump(hitId, hitTag, bx, by, bz)
+    }
+
+    // Pre-cache stationary 7 craft artisan world positions once for zero-GC dynamic circle push each frame
+    const artisanObstacleCoords: Array<{ id: string; x: number; y: number; z: number }> = []
+    for (let i = 0; i < assemblySys.craftArtisans.length; i++) {
+      const ca = assemblySys.craftArtisans[i]
+      ca.getWorldFocusTarget(_followPos, _followLook, _desiredFollowCam)
+      artisanObstacleCoords.push({
+        id: ca.id,
+        x: _followPos.x,
+        y: _followPos.y,
+        z: _followPos.z,
+      })
+    }
+
+    const interactivePlayerScratch = {
+      active: false,
+      x: 0,
+      y: 0,
+      z: 0,
+      yawRad: 0,
+      speedMps: 0,
+      isRunning: false,
+      isGrounded: true,
+      jumpOffsetY: 0,
+    }
+    let hasPrevPlayerFrame = false
+
     const playerAudioScratch = {
       active: false,
       x: 0,
@@ -1347,12 +1680,201 @@ export function World3DCanvas({
       return true
     }
 
+    const pushDynamicObstaclesZeroGC = (): void => {
+      collisionSys.beginDynamicFrame()
+
+      // 1. 12 Walking Villagers (skip hidden avatar when controlled by player)
+      const avatars = avatarSys.avatars
+      for (let i = 0; i < avatars.length; i++) {
+        const av = avatars[i]
+        if (!av.root.visible) continue
+        collisionSys.pushDynamicCircle(
+          av.position.x,
+          av.position.z,
+          0.38,
+          av.id,
+          'villager',
+          av.position.y - 0.1,
+          av.position.y + 1.72,
+        )
+      }
+
+      // 2. 7 Station-Bound Tày & Red Dao Craft Artisans
+      for (let i = 0; i < artisanObstacleCoords.length; i++) {
+        const art = artisanObstacleCoords[i]
+        collisionSys.pushDynamicCircle(
+          art.x,
+          art.z,
+          0.42,
+          art.id,
+          'artisan',
+          art.y - 0.1,
+          art.y + 1.72,
+        )
+      }
+
+      // 3. Road Scooters, Water Buffaloes (`Trâu Bản`) & Highland Spitz Dogs (`Chó Bắc Hà`)
+      const dynKinetic = kineticSys.getDynamicObstacles()
+      for (let i = 0; i < dynKinetic.length; i++) {
+        const ob = dynKinetic[i]
+        collisionSys.pushDynamicCircle(
+          ob.x,
+          ob.z,
+          ob.radiusM,
+          ob.id,
+          ob.tag,
+          ob.y - 0.15,
+          ob.y + 1.85,
+        )
+      }
+    }
+
+    const computeRainIntensityZeroGC = (): number => {
+      const wth = skySys.getWeather()
+      if (wth === 'monsoon_storm') return 1.0
+      if (wth === 'tropical_rain') return 0.78
+      if (wth === 'sun_shower_rainbow') return 0.38
+      return 0.0
+    }
+
+    const syncInteractiveWorldZeroGC = (dt: number, absTimeSec: number): void => {
+      if (playerSys.getPosition(_playerPos)) {
+        const groundY = collisionSys.sampleTrueWalkableSurfaceY(
+          _playerPos.x,
+          _playerPos.z,
+          _playerPos.y,
+        )
+        const moveStepM = hasPrevPlayerFrame
+          ? Math.hypot(_playerPos.x - _prevPlayerPos.x, _playerPos.z - _prevPlayerPos.z)
+          : 0
+        const speedMps = dt > 1e-4 ? moveStepM / dt : 0
+        const jumpLift = Math.max(0, _playerPos.y - groundY - 0.01)
+
+        interactivePlayerScratch.active = true
+        interactivePlayerScratch.x = _playerPos.x
+        interactivePlayerScratch.y = _playerPos.y
+        interactivePlayerScratch.z = _playerPos.z
+        interactivePlayerScratch.yawRad = playerSys.getHeadingYaw()
+        interactivePlayerScratch.speedMps = speedMps
+        interactivePlayerScratch.isRunning = speedMps >= 4.15
+        interactivePlayerScratch.isGrounded = jumpLift <= 0.04
+        interactivePlayerScratch.jumpOffsetY = jumpLift
+
+        _prevPlayerPos.copy(_playerPos)
+        hasPrevPlayerFrame = true
+      } else {
+        interactivePlayerScratch.active = false
+        interactivePlayerScratch.speedMps = 0
+        interactivePlayerScratch.isRunning = false
+        interactivePlayerScratch.isGrounded = true
+        interactivePlayerScratch.jumpOffsetY = 0
+        hasPrevPlayerFrame = false
+      }
+
+      const rainInt = computeRainIntensityZeroGC()
+      interactiveSys.update({
+        dt,
+        elapsedSec: absTimeSec,
+        player: interactivePlayerScratch,
+        rainIntensity: rainInt,
+        wetness: sharedUniforms.uWetness.value,
+        cameraPos: camera.position,
+      })
+
+      const prompt = interactiveSys.getActivePrompt()
+      const nextKey = prompt ? `${prompt.id}|${prompt.actionLabel}` : ''
+      if (nextKey !== lastPromptKeyRef.current) {
+        lastPromptKeyRef.current = nextKey
+        setActiveInteractPrompt(prompt ? { ...prompt } : null)
+      }
+    }
+
+    const triggerActiveObjectInteraction = (): InteractiveTriggerResult | null => {
+      if (!isCaptureMode && !audioSys.getMixerState().muted && !audioSys.getMixerState().unlocked) {
+        void audioSys.unlock()
+      }
+      const res = interactiveSys.triggerActiveInteraction()
+      const refreshed = interactiveSys.getActivePrompt()
+      const nextKey = refreshed ? `${refreshed.id}|${refreshed.actionLabel}` : ''
+      if (nextKey !== lastPromptKeyRef.current) {
+        lastPromptKeyRef.current = nextKey
+        setActiveInteractPrompt(refreshed ? { ...refreshed } : null)
+      }
+      return res
+    }
+
+    const recordAndSetGroupShadows = (grp: THREE.Object3D, allowShadows: boolean): void => {
+      grp.traverse((obj) => {
+        if (!(obj instanceof THREE.Mesh)) return
+        if (obj.userData.__baseCastShadow === undefined) {
+          obj.userData.__baseCastShadow = obj.castShadow
+        }
+        obj.castShadow = allowShadows ? Boolean(obj.userData.__baseCastShadow) : false
+      })
+    }
+
+    let balancedSubscaled = false
+    let lowFpsConsecutiveWindows = 0
+    let subscaleConsecutiveWindows = 0
+
+    const applySceneQualityTier = (rawTier: 'fast' | 'balanced' | 'high'): void => {
+      balancedSubscaled = false
+      lowFpsConsecutiveWindows = 0
+      subscaleConsecutiveWindows = 0
+      const tier: 'fast' | 'balanced' | 'high' = isCaptureMode ? 'high' : rawTier
+      const targetDpr = isCaptureMode
+        ? 1
+        : tier === 'fast'
+          ? 0.75
+          : tier === 'balanced'
+            ? 1.0
+            : Math.min(window.devicePixelRatio || 1, 1.5)
+      if (renderer.getPixelRatio() !== targetDpr) {
+        renderer.setPixelRatio(targetDpr)
+        const w = host.clientWidth || 1360
+        const h = host.clientHeight || 768
+        renderer.setSize(w, h, false)
+      }
+
+      sharedUniforms.uQualityLevel.value = tier === 'fast' ? 0 : tier === 'balanced' ? 1 : 2
+
+      const nextShadowEnabled = tier !== 'fast'
+      if (renderer.shadowMap.enabled !== nextShadowEnabled) {
+        renderer.shadowMap.enabled = nextShadowEnabled
+        scene.traverse((obj) => {
+          if (!(obj instanceof THREE.Mesh)) return
+          const mats = Array.isArray(obj.material) ? obj.material : [obj.material]
+          for (let i = 0; i < mats.length; i++) {
+            const m = mats[i]
+            if (m instanceof THREE.MeshStandardMaterial) {
+              m.needsUpdate = true
+            }
+          }
+        })
+        renderer.shadowMap.needsUpdate = true
+      } else if (nextShadowEnabled) {
+        renderer.shadowMap.needsUpdate = true
+      }
+
+      skySys.applyQualityTier(tier)
+      foliageSys.applyQualityTier?.(tier)
+      sunbeamsSys.applyQualityTier(tier)
+
+      const allowDynamicActorShadows = tier === 'high'
+      recordAndSetGroupShadows(avatarSys.group, allowDynamicActorShadows)
+      recordAndSetGroupShadows(kineticSys.group, allowDynamicActorShadows)
+    }
+
+    applyQualityTierRef.current = applySceneQualityTier
+    applySceneQualityTier(qualityTierRef.current)
+
     const stepWorldSystems = (dt: number, absTimeSec: number): void => {
       skySys.update(dt, absTimeSec, controls.target)
-      waterSys.update(dt, absTimeSec)
-      assemblySys.update(dt, absTimeSec)
-      foliageSys.update(dt, absTimeSec)
-      kineticSys.update(dt, absTimeSec)
+      waterSys.update(dt, absTimeSec, camera.position)
+      assemblySys.update(dt, absTimeSec, camera.position)
+      foliageSys.update(dt, absTimeSec, camera.position)
+      sunbeamsSys.update(dt, absTimeSec, camera.position)
+      kineticSys.update(dt, absTimeSec, camera.position)
       avatarSys.update(
         dt,
         absTimeSec,
@@ -1363,6 +1885,7 @@ export function World3DCanvas({
     }
 
     const stepSimulation = (dt: number, absTimeSec: number): void => {
+      pushDynamicObstaclesZeroGC()
       playerSys.update(
         dt,
         absTimeSec,
@@ -1372,6 +1895,7 @@ export function World3DCanvas({
         sharedUniforms.uWindStrength.value,
       )
       stepWorldSystems(dt, absTimeSec)
+      syncInteractiveWorldZeroGC(dt, absTimeSec)
     }
 
     // Warm-up 1 crisp initial frame before signaling `__naHangMapReady = true`
@@ -1398,17 +1922,21 @@ export function World3DCanvas({
     }
     window.__naHangSetTimePreset = (tod: DiurnalPresetId) => {
       skySys.setDiurnalPreset(tod, true)
+      sunbeamsSys.update(0, simElapsedSec, camera.position)
     }
     window.__naHangSetWeather = (wth: NaHangWeatherId) => {
       skySys.setWeather(wth, true)
+      sunbeamsSys.update(0, simElapsedSec, camera.position)
     }
     window.__naHangSetStageMode = (mode) => {
       const showDetail = mode !== 'terrain_blockout'
       foliageSys.group.visible = showDetail
+      sunbeamsSys.group.visible = showDetail
       assemblySys.group.visible = showDetail
       kineticSys.group.visible = showDetail
       avatarSys.group.visible = showDetail
       playerSys.group.visible = showDetail
+      interactiveSys.group.visible = showDetail
     }
     window.__naHangRenderAt = (simTimeSec: number) => {
       manualCaptureOverride = true
@@ -1465,6 +1993,313 @@ export function World3DCanvas({
     }
     window.__naHangAudioDiagnostics = () => audioSys.getDiagnostics()
     window.__naHangUnlockAudio = () => audioSys.unlock()
+
+    const simWalkKeys = new Set<string>()
+    window.__naHangTestCollisionAndInteract = {
+      dropPlayerAt: (x, z, opts) => {
+        const spec: PlayerCharacterSpec = {
+          characterId: null,
+          agentId: null,
+          name: opts?.name ?? 'Valley Explorer',
+          pronunciatio: '🧭',
+          styleIndex: opts?.styleIndex ?? 6,
+          currently: 'Exploring Na Hang Valley',
+        }
+        const resolved = playerSys.dropPlayerAt(spec, x, z, opts?.yawRad)
+        setActivePlayer(spec)
+        setPendingSpec(spec)
+        setWizardStep('closed')
+        wizardStepRef.current = 'closed'
+        setIsControllingPlayer(true)
+        isControllingPlayerRef.current = true
+
+        const yaw = opts?.yawRad ?? playerSys.getHeadingYaw()
+        if (opts?.frameCamera !== false) {
+          tweenActive = false
+          currentFollowTarget = null
+          npcFollowAnchorInit = false
+          followAnchorInitialized = false
+          const backDist = 11.5
+          const camX = resolved.x - Math.sin(yaw) * backDist
+          const camZ = resolved.z - Math.cos(yaw) * backDist
+          const camY = Math.max(
+            resolved.y + 4.8,
+            collisionSys.sampleTrueWalkableSurfaceY(camX, camZ, resolved.y) + 3.2,
+          )
+          camera.position.set(camX, camY, camZ)
+          controls.target.set(resolved.x, resolved.y + 1.45, resolved.z)
+          camera.lookAt(controls.target)
+          controls.update()
+        }
+
+        if (!opts?.skipSettle) {
+          const settleFrames = 24
+          const dtStep = 1 / 30
+          for (let f = 0; f < settleFrames; f++) {
+            simElapsedSec += dtStep
+            stepSimulation(dtStep, simElapsedSec)
+          }
+          lastCaptureSimT = simElapsedSec
+        } else {
+          simElapsedSec += 1 / 30
+          stepSimulation(1 / 30, simElapsedSec)
+          lastCaptureSimT = simElapsedSec
+        }
+        setPlayerTelemetry(playerSys.sampleTelemetry())
+        renderer.render(scene, camera)
+        playerSys.getPosition(_playerPos)
+        return {
+          x: _playerPos.x,
+          y: _playerPos.y,
+          z: _playerPos.z,
+          yawRad: playerSys.getHeadingYaw(),
+        }
+      },
+      removePlayer: () => {
+        playerSys.removePlayer()
+        avatarSys.setHiddenAvatarId(null)
+        setActivePlayer(null)
+        setPlayerTelemetry(null)
+        setIsControllingPlayer(false)
+        isControllingPlayerRef.current = false
+        lastPromptKeyRef.current = ''
+        setActiveInteractPrompt(null)
+        simElapsedSec += 1 / 30
+        stepSimulation(1 / 30, simElapsedSec)
+        renderer.render(scene, camera)
+      },
+      walkPlayerToward: (targetX, targetZ, opts) => {
+        const steps = opts?.steps ?? 45
+        const dtStep = opts?.dt ?? 1 / 30
+        const run = Boolean(opts?.run)
+        playerSys.getPosition(_playerPos)
+        const startX = _playerPos.x
+        const startY = _playerPos.y
+        const startZ = _playerPos.z
+
+        lastBumpObstacleId = null
+        lastBumpTag = null
+        let blockedAny = false
+
+        simWalkKeys.clear()
+        simWalkKeys.add('w')
+        if (run) simWalkKeys.add('shift')
+
+        for (let s = 0; s < steps; s++) {
+          playerSys.getPosition(_playerPos)
+          const dx = targetX - _playerPos.x
+          const dz = targetZ - _playerPos.z
+          const dist = Math.hypot(dx, dz)
+          if (dist < 0.12) break
+          const dirX = dx / dist
+          const dirZ = dz / dist
+
+          _walkTestCam.position.set(
+            _playerPos.x - dirX * 10.0,
+            _playerPos.y + 4.2,
+            _playerPos.z - dirZ * 10.0,
+          )
+          _walkTestCam.lookAt(_playerPos.x + dirX * 10.0, _playerPos.y + 1.4, _playerPos.z + dirZ * 10.0)
+          _walkTestCam.updateMatrixWorld(true)
+
+          simElapsedSec += dtStep
+          pushDynamicObstaclesZeroGC()
+          const beforeX = _playerPos.x
+          const beforeZ = _playerPos.z
+          playerSys.update(
+            dtStep,
+            simElapsedSec,
+            _walkTestCam,
+            simWalkKeys,
+            true,
+            sharedUniforms.uWindStrength.value,
+          )
+          playerSys.getPosition(_playerPos)
+          const stepDist = Math.hypot(_playerPos.x - beforeX, _playerPos.z - beforeZ)
+          if (lastBumpObstacleId !== null || stepDist < (run ? 5.45 : 3.15) * dtStep * 0.65) {
+            blockedAny = true
+          }
+          stepWorldSystems(dtStep, simElapsedSec)
+          syncInteractiveWorldZeroGC(dtStep, simElapsedSec)
+        }
+        simWalkKeys.clear()
+
+        playerSys.getPosition(_playerPos)
+        const endX = _playerPos.x
+        const endY = _playerPos.y
+        const endZ = _playerPos.z
+        const surfaceY = collisionSys.sampleTrueWalkableSurfaceY(endX, endZ, endY)
+
+        if (opts?.frameCamera) {
+          tweenActive = false
+          const yaw = playerSys.getHeadingYaw()
+          const backDist = 11.0
+          const camX = endX - Math.sin(yaw) * backDist
+          const camZ = endZ - Math.cos(yaw) * backDist
+          const camY = Math.max(
+            endY + 4.5,
+            collisionSys.sampleTrueWalkableSurfaceY(camX, camZ, endY) + 3.0,
+          )
+          camera.position.set(camX, camY, camZ)
+          controls.target.set(endX, endY + 1.4, endZ)
+          camera.lookAt(controls.target)
+          controls.update()
+        }
+
+        lastCaptureSimT = simElapsedSec
+        setPlayerTelemetry(playerSys.sampleTelemetry())
+        renderer.render(scene, camera)
+        return {
+          startX,
+          startY,
+          startZ,
+          endX,
+          endY,
+          endZ,
+          surfaceY,
+          footSinkErrorM: Math.abs(endY - surfaceY),
+          blockedAny,
+          lastHitObstacleId: lastBumpObstacleId,
+          lastHitTag: lastBumpTag,
+        }
+      },
+      sampleSurface: (x, z, refY) => {
+        const trueWalkableY = collisionSys.sampleTrueWalkableSurfaceY(x, z, refY)
+        return {
+          trueWalkableY,
+          carvedTerrainY: terrainSys.sampleRenderedHeight(x, z),
+          modelWalkableY: world.getWalkableHeight(x, z),
+          isPointWalkable: collisionSys.isCapsulePointWalkable(x, z, 0.42, refY),
+          hasColliderOverlap: collisionSys.hasColliderOverlap(x, z, 0.42, refY),
+        }
+      },
+      resolveCapsuleStep: (curX, curY, curZ, targetX, targetZ, radiusM = 0.42) => {
+        pushDynamicObstaclesZeroGC()
+        collisionSys.resolveCapsuleMoveZeroGC(
+          curX,
+          curY,
+          curZ,
+          targetX,
+          targetZ,
+          radiusM,
+          _capsuleStepScratch,
+        )
+        return { ..._capsuleStepScratch }
+      },
+      triggerInteraction: (hotspotId, renderFrames = 10) => {
+        const triggered = hotspotId
+          ? interactiveSys.triggerInteractionById(hotspotId, true)
+          : triggerActiveObjectInteraction()
+        const dtStep = 1 / 30
+        for (let f = 0; f < Math.max(1, renderFrames); f++) {
+          simElapsedSec += dtStep
+          stepSimulation(dtStep, simElapsedSec)
+        }
+        lastCaptureSimT = simElapsedSec
+        renderer.render(scene, camera)
+        return {
+          triggered,
+          activePrompt: interactiveSys.getActivePrompt(),
+          diagnostics: interactiveSys.getDiagnostics(),
+        }
+      },
+      emitFootstepVfx: (kind = 'run_step', count = 4) => {
+        if (!playerSys.getPosition(_playerPos)) return
+        const yaw = playerSys.getHeadingYaw()
+        for (let i = 0; i < count; i++) {
+          const back = i * 0.48
+          const sx = _playerPos.x - Math.sin(yaw) * back + (i % 2 === 0 ? 0.16 : -0.16)
+          const sz = _playerPos.z - Math.cos(yaw) * back
+          const sy = collisionSys.sampleTrueWalkableSurfaceY(sx, sz, _playerPos.y)
+          interactiveSys.handleFootstepOrLand({ kind, x: sx, y: sy, z: sz })
+        }
+        simElapsedSec += 1 / 30
+        stepSimulation(1 / 30, simElapsedSec)
+        lastCaptureSimT = simElapsedSec
+        renderer.render(scene, camera)
+      },
+      stepFrames: (frames = 10, dtStep = 1 / 30) => {
+        for (let f = 0; f < Math.max(1, frames); f++) {
+          simElapsedSec += dtStep
+          stepSimulation(dtStep, simElapsedSec)
+        }
+        lastCaptureSimT = simElapsedSec
+        renderer.render(scene, camera)
+      },
+      getState: () => {
+        const hasPlayer = playerSys.getPosition(_playerPos)
+        const uVec = sharedUniforms.uInteractorPos.value
+        return {
+          hasPlayer,
+          isControllingPlayer: isControllingPlayerRef.current,
+          playerPos: hasPlayer
+            ? {
+                x: _playerPos.x,
+                y: _playerPos.y,
+                z: _playerPos.z,
+                yawRad: playerSys.getHeadingYaw(),
+              }
+            : null,
+          surfaceYAtPlayer: hasPlayer
+            ? collisionSys.sampleTrueWalkableSurfaceY(_playerPos.x, _playerPos.z, _playerPos.y)
+            : null,
+          uInteractorPos: [uVec.x, uVec.y, uVec.z, uVec.w],
+          staticColliderCount: collisionSys.getStaticColliderCount(),
+          dynamicColliderCount: collisionSys.getDynamicColliderCount(),
+          placedColliderCount: assemblySys.placedColliders.length,
+          walkableDeckCount: assemblySys.walkableDecks.length,
+          activePrompt: interactiveSys.getActivePrompt(),
+          interactiveDiagnostics: interactiveSys.getDiagnostics(),
+          hotspots: interactiveSys.hotspots.map((h) => ({
+            id: h.id,
+            title: h.title,
+            actionLabel: h.actionLabel,
+            category: h.category,
+            worldX: h.worldX,
+            worldY: h.worldY,
+            worldZ: h.worldZ,
+          })),
+        }
+      },
+    }
+    window.__naHangDebug = {
+      get sunbeamCount() {
+        return sunbeamsSys.activeShaftCount
+      },
+      get grassTuftCount() {
+        return foliageSys.grassMeadowMesh.count
+      },
+      get wildflowerCount() {
+        return foliageSys.meadowWildflowerMesh.count
+      },
+      get pollenMoteCount() {
+        return sunbeamsSys.pollenPoints.geometry.drawRange.count
+      },
+      get canopyAnchorCount() {
+        return foliageSys.canopySunbeamAnchors.length
+      },
+      get sunbeamIntensity() {
+        return sunbeamsSys.getEffectiveIntensity()
+      },
+      get pollenIntensity() {
+        return sunbeamsSys.getCurrentPollenIntensity()
+      },
+      get sunbeamMeshVisible() {
+        return sunbeamsSys.shaftMesh.visible
+      },
+      get windStrength() {
+        return sharedUniforms.uWindStrength.value
+      },
+      get diurnal() {
+        return skySys.getDiurnalPreset()
+      },
+      get weather() {
+        return skySys.getWeather()
+      },
+      get sharedSpecVersion() {
+        return GHIBLI_BREEZE_AND_KOMOREBI_SPEC.schemaVersion
+      },
+    }
     window.__naHangMapReady = true
 
     ctrlRef.current = {
@@ -1496,11 +2331,15 @@ export function World3DCanvas({
         kineticSys.setDebugRoutesVisible(enabled)
       },
       skySys,
+      sunbeamsSys,
       assemblySys,
+      collisionSys,
+      interactiveSys,
       kineticSys,
       avatarSys,
       playerSys,
       audioSys,
+      triggerActiveObjectInteraction,
     }
 
     // Pointer interaction (`<= 20 Hz` throttled hover + click picking + `dropMode` / Place-Pick / Click-to-Walk)
@@ -1532,7 +2371,15 @@ export function World3DCanvas({
       if (wizardStepRef.current === 'place') {
         _rayOrigin.copy(camera.position)
         _rayDir.set(ndcX, ndcY, 0.5).unproject(camera).sub(_rayOrigin).normalize()
-        if (raymarchHeightfieldClick(world, _rayOrigin, _rayDir, _dropHit)) {
+        if (
+          raymarchHeightfieldClick(
+            world,
+            _rayOrigin,
+            _rayDir,
+            _dropHit,
+            collisionSys.sampleTrueWalkableSurfaceY,
+          )
+        ) {
           playerSys.setDropPreviewPoint({ x: _dropHit.x, z: _dropHit.z })
         }
         renderer.domElement.style.cursor = 'crosshair'
@@ -1542,11 +2389,17 @@ export function World3DCanvas({
       const hitArtisan = assemblySys.pickCraftArtisanAtNDC(ndcX, ndcY, camera, 0.068)
       const hitAv = hitArtisan ? null : avatarSys.pickAvatarAtNDC(ndcX, ndcY, camera)
       const hitFauna = hitArtisan || hitAv ? null : pickFaunaAtNDC(ndcX, ndcY, camera, 0.056)
-      const hitLm =
+      const hitHotspot =
         hitArtisan || hitAv || hitFauna
           ? null
+          : isControllingPlayerRef.current && playerSys.hasActivePlayer()
+            ? interactiveSys.pickHotspotAtNDC(ndcX, ndcY, camera, 0.065)
+            : null
+      const hitLm =
+        hitArtisan || hitAv || hitFauna || hitHotspot
+          ? null
           : assemblySys.pickLandmarkAtNDC(ndcX, ndcY, camera, 0.055)
-      if (hitArtisan || hitAv || hitFauna || hitLm) {
+      if (hitArtisan || hitAv || hitFauna || hitHotspot || hitLm) {
         renderer.domElement.style.cursor = 'pointer'
       } else if (isControllingPlayerRef.current && wizardStepRef.current === 'closed') {
         renderer.domElement.style.cursor = 'default'
@@ -1565,7 +2418,15 @@ export function World3DCanvas({
       if (dropModeRef.current && onMapClickRef.current) {
         _rayOrigin.copy(camera.position)
         _rayDir.set(ndcX, ndcY, 0.5).unproject(camera).sub(_rayOrigin).normalize()
-        if (raymarchHeightfieldClick(world, _rayOrigin, _rayDir, _dropHit)) {
+        if (
+          raymarchHeightfieldClick(
+            world,
+            _rayOrigin,
+            _rayDir,
+            _dropHit,
+            collisionSys.sampleTrueWalkableSurfaceY,
+          )
+        ) {
           const tile = worldXZToTile(world, _dropHit.x, _dropHit.z)
           onMapClickRef.current(tile.x, tile.y)
         }
@@ -1576,7 +2437,15 @@ export function World3DCanvas({
       if (wizardStepRef.current === 'place') {
         _rayOrigin.copy(camera.position)
         _rayDir.set(ndcX, ndcY, 0.5).unproject(camera).sub(_rayOrigin).normalize()
-        if (raymarchHeightfieldClick(world, _rayOrigin, _rayDir, _dropHit)) {
+        if (
+          raymarchHeightfieldClick(
+            world,
+            _rayOrigin,
+            _rayDir,
+            _dropHit,
+            collisionSys.sampleTrueWalkableSurfaceY,
+          )
+        ) {
           confirmMapClickDropRef.current(_dropHit.x, _dropHit.z)
         }
         return
@@ -1607,15 +2476,29 @@ export function World3DCanvas({
         return
       }
 
-      // Active Player Control: clicking walkable ground / bridges navigates your character there
+      // Active Player Control: clicking an in-range interactive object triggers `[E]`, otherwise click-to-walks!
       if (
         isControllingPlayerRef.current &&
         wizardStepRef.current === 'closed' &&
         playerSys.hasActivePlayer()
       ) {
+        const activePromptNow = interactiveSys.getActivePrompt()
+        const clickedHotspot = interactiveSys.pickHotspotAtNDC(ndcX, ndcY, camera, 0.072)
+        if (clickedHotspot && activePromptNow && clickedHotspot.id === activePromptNow.id) {
+          triggerActiveObjectInteraction()
+          return
+        }
         _rayOrigin.copy(camera.position)
         _rayDir.set(ndcX, ndcY, 0.5).unproject(camera).sub(_rayOrigin).normalize()
-        if (raymarchHeightfieldClick(world, _rayOrigin, _rayDir, _dropHit)) {
+        if (
+          raymarchHeightfieldClick(
+            world,
+            _rayOrigin,
+            _rayDir,
+            _dropHit,
+            collisionSys.sampleTrueWalkableSurfaceY,
+          )
+        ) {
           const nowMs = performance.now()
           const isDoubleClick = nowMs - lastGroundClickMs <= 340
           lastGroundClickMs = nowMs
@@ -1670,6 +2553,14 @@ export function World3DCanvas({
 
       if (!isCaptureMode && !audioSys.getMixerState().muted && !audioSys.getMixerState().unlocked) {
         void audioSys.unlock()
+      }
+
+      if (key === 'e' && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
+        if (!ev.repeat && interactiveSys.getActivePrompt()) {
+          ev.preventDefault()
+          triggerActiveObjectInteraction()
+          return
+        }
       }
 
       if (key === 'g' && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
@@ -1780,6 +2671,10 @@ export function World3DCanvas({
     let lastFrameMs = performance.now()
     let fpsFrames = 0
     let fpsAccumMs = 0
+    let autoDowngradeTriggered = false
+    let autoWarmupAccumMs = 0
+    let autoFpsFrames = 0
+    let autoFpsAccumMs = 0
     let playerTelAccumMs = 0
     let lastReportedTileX = -1
     let lastReportedTileY = -1
@@ -1796,6 +2691,7 @@ export function World3DCanvas({
 
       const controllingNow =
         isControllingPlayerRef.current && wizardStepRef.current === 'closed'
+      pushDynamicObstaclesZeroGC()
       playerSys.update(
         dt,
         simElapsedSec,
@@ -1891,29 +2787,23 @@ export function World3DCanvas({
         world,
         camera.position,
         currentFollowTarget || camSpan < 18.0 ? 1.25 : controllingNow ? 2.4 : 3.8,
+        collisionSys.sampleTrueWalkableSurfaceY,
       )
       controls.update()
 
       stepWorldSystems(dt, simElapsedSec)
+      syncInteractiveWorldZeroGC(dt, simElapsedSec)
 
       // Step Phase 6 Spatial Soundscape & Non-Spatial Ghibli × Tày Score (`0` per-frame allocations)
       const activeWeather = skySys.getWeather()
-      const rainTarget =
-        activeWeather === 'monsoon_storm'
-          ? 1.0
-          : activeWeather === 'tropical_rain'
-            ? 0.78
-            : activeWeather === 'sun_shower_rainbow'
-              ? 0.38
-              : 0.0
-      if (playerSys.getPosition(_playerPos)) {
-        const pSnap = playerSys.sampleTelemetry()
+      const rainTarget = computeRainIntensityZeroGC()
+      if (interactivePlayerScratch.active) {
         playerAudioScratch.active = true
-        playerAudioScratch.x = _playerPos.x
-        playerAudioScratch.y = _playerPos.y
-        playerAudioScratch.z = _playerPos.z
-        playerAudioScratch.isMoving = Boolean(pSnap?.isMoving)
-        playerAudioScratch.isRunning = Boolean(pSnap?.isRunning)
+        playerAudioScratch.x = interactivePlayerScratch.x
+        playerAudioScratch.y = interactivePlayerScratch.y
+        playerAudioScratch.z = interactivePlayerScratch.z
+        playerAudioScratch.isMoving = interactivePlayerScratch.speedMps > 0.12
+        playerAudioScratch.isRunning = interactivePlayerScratch.isRunning
       } else {
         playerAudioScratch.active = false
         playerAudioScratch.isMoving = false
@@ -1950,12 +2840,14 @@ export function World3DCanvas({
       playerTelAccumMs += rawDt * 1000
       if (playerTelAccumMs >= 220) {
         playerTelAccumMs = 0
-        setMechHudReadout({
-          wheelRpm: Math.round(mechSnap.wheelRpm * 10) / 10,
-          hearthTempC: mechSnap.hearthTempCelsius,
-          turbineRpm: Math.round(mechSnap.turbineRpm * 10) / 10,
-          anvilStrikes: mechSnap.anvilImpactCount,
-        })
+        if (mechanicsOpenRef.current) {
+          setMechHudReadout({
+            wheelRpm: Math.round(mechSnap.wheelRpm * 10) / 10,
+            hearthTempC: mechSnap.hearthTempCelsius,
+            turbineRpm: Math.round(mechSnap.turbineRpm * 10) / 10,
+            anvilStrikes: mechSnap.anvilImpactCount,
+          })
+        }
         if (playerSys.hasActivePlayer()) {
           const snap = playerSys.sampleTelemetry()
           setPlayerTelemetry(snap)
@@ -1973,6 +2865,52 @@ export function World3DCanvas({
                 x: snap.tileX,
                 y: snap.tileY,
               })
+            }
+          }
+        }
+      }
+
+      if (!isCaptureMode && !autoDowngradeTriggered && onAutoDowngradeQualityRef.current) {
+        if (typeof document !== 'undefined' && document.hidden) {
+          autoFpsFrames = 0
+          autoFpsAccumMs = 0
+          lowFpsConsecutiveWindows = 0
+          subscaleConsecutiveWindows = 0
+        } else {
+          const clampedFrameMs = Math.min(rawDt * 1000, 500)
+          if (autoWarmupAccumMs < 3500) {
+            autoWarmupAccumMs += clampedFrameMs
+          } else {
+            autoFpsFrames++
+            autoFpsAccumMs += clampedFrameMs
+            if (autoFpsAccumMs >= 2000) {
+              const rollingFps = (autoFpsFrames * 1000) / autoFpsAccumMs
+              autoFpsFrames = 0
+              autoFpsAccumMs = 0
+              if (rollingFps < 32) {
+                lowFpsConsecutiveWindows++
+                subscaleConsecutiveWindows = 0
+                if (lowFpsConsecutiveWindows >= 2) {
+                  autoDowngradeTriggered = true
+                  onAutoDowngradeQualityRef.current?.()
+                }
+              } else if (rollingFps < 38) {
+                lowFpsConsecutiveWindows = 0
+                if (!balancedSubscaled && qualityTierRef.current === 'balanced') {
+                  subscaleConsecutiveWindows++
+                  if (subscaleConsecutiveWindows >= 2) {
+                    balancedSubscaled = true
+                    subscaleConsecutiveWindows = 0
+                    renderer.setPixelRatio(0.85)
+                    const w = host.clientWidth || 1360
+                    const h = host.clientHeight || 768
+                    renderer.setSize(w, h, false)
+                  }
+                }
+              } else {
+                lowFpsConsecutiveWindows = 0
+                subscaleConsecutiveWindows = 0
+              }
             }
           }
         }
@@ -2041,13 +2979,18 @@ export function World3DCanvas({
       delete window.__naHangSetMusicMode
       delete window.__naHangAudioDiagnostics
       delete window.__naHangUnlockAudio
+      delete window.__naHangTestCollisionAndInteract
+      delete window.__naHangDebug
       ctrlRef.current = null
+      applyQualityTierRef.current = () => {}
 
       audioSys.dispose()
+      interactiveSys.dispose()
       playerSys.dispose()
       avatarSys.dispose()
       kineticSys.dispose()
       assemblySys.dispose()
+      sunbeamsSys.dispose()
       foliageSys.dispose()
       waterSys.dispose()
       terrainSys.dispose()
@@ -2181,6 +3124,8 @@ export function World3DCanvas({
     }
     setActivePlayer(null)
     setPlayerTelemetry(null)
+    setActiveInteractPrompt(null)
+    lastPromptKeyRef.current = ''
     setIsControllingPlayer(false)
     isControllingPlayerRef.current = false
   }, [])
@@ -2378,7 +3323,7 @@ export function World3DCanvas({
           <div className="pointer-events-none absolute inset-0 z-10 flex flex-col justify-between p-3 text-[#f6f1e3]">
             {/* Top Row: Compact Region + Compass + Atmosphere Pill (Left) & Collapsible Inspector (Right) */}
             <div className="flex items-start justify-between gap-2">
-              <div className="pointer-events-auto flex max-w-[490px] flex-col gap-1.5 rounded-xl border border-[#e6dfd0]/25 bg-[#1d2b32]/82 px-3 py-2 shadow-lg backdrop-blur-md">
+              <div className="pointer-events-auto flex max-w-[490px] flex-col gap-1.5 rounded-xl border border-[#e6dfd0]/25 bg-[#1d2b32]/94 px-3 py-2 shadow-lg">
                 <div className="flex items-center gap-2">
                   <svg width="32" height="32" viewBox="0 0 32 32" className="shrink-0">
                     <circle cx="16" cy="16" r="14.5" fill="#152228" stroke="#c4ae88" strokeWidth="1.2" />
@@ -2680,7 +3625,7 @@ export function World3DCanvas({
               </div>
 
               {/* Top-Right Progressive-Disclosure Artisan / Villager / Fauna / Landmark Inspector */}
-              <div className="pointer-events-auto mt-8 max-w-[308px] rounded-xl border border-[#e6dfd0]/25 bg-[#1d2b32]/82 px-3 py-2 text-xs shadow-lg backdrop-blur-md">
+              <div className="pointer-events-auto mt-8 max-w-[308px] rounded-xl border border-[#e6dfd0]/25 bg-[#1d2b32]/94 px-3 py-2 text-xs shadow-lg">
                 {selectedArtisan ? (
                   <div className="flex flex-col gap-1">
                     <div className="flex items-center justify-between gap-1.5">
@@ -3007,7 +3952,7 @@ export function World3DCanvas({
 
             {/* Bottom Row: Concise [1]-[6] Camera Preset Dock + Optional [F3]/[D] Dev Telemetry */}
             <div className="flex items-end justify-between gap-2">
-              <div className="pointer-events-auto flex flex-wrap items-center gap-1 rounded-xl border border-[#e6dfd0]/25 bg-[#1d2b32]/82 px-2 py-1.5 shadow-lg backdrop-blur-md">
+              <div className="pointer-events-auto flex flex-wrap items-center gap-1 rounded-xl border border-[#e6dfd0]/25 bg-[#1d2b32]/94 px-2 py-1.5 shadow-lg">
                 {PRESET_LIST.map((pr) => (
                   <button
                     key={pr.id}
@@ -3040,6 +3985,29 @@ export function World3DCanvas({
               )}
             </div>
           </div>
+
+          {/* Contextual Studio Ghibli `[E]` Object Interaction Prompt Pill (<= 4.5m proximity, <= 12% HUD) */}
+          {wizardStep === 'closed' && activePlayer && activeInteractPrompt && (
+            <button
+              type="button"
+              data-testid="interactive-prompt-pill"
+              onClick={() => {
+                ctrlRef.current?.triggerActiveObjectInteraction()
+              }}
+              className="pointer-events-auto absolute bottom-[86px] left-1/2 -translate-x-1/2 z-20 flex items-center gap-2 rounded-full border border-[#f5c76b]/65 bg-[#1b2c33]/95 px-4 py-1.5 text-xs font-semibold text-[#faf4e4] shadow-xl transition hover:scale-[1.02] hover:border-[#ffe29e] hover:bg-[#243b44] active:scale-[0.98] whitespace-nowrap"
+            >
+              <span className="text-sm leading-none">{activeInteractPrompt.icon || '✨'}</span>
+              <span className="rounded-md border border-[#ffe29e]/50 bg-[#e5a946] px-1.5 py-0.5 text-[10.5px] font-extrabold tracking-wide text-[#162025] shadow-sm">
+                [E]
+              </span>
+              <span className="text-[#ffe6ad]">
+                {activeInteractPrompt.actionLabel.replace(/^\[E\]\s*/i, '')}
+              </span>
+              <span className="text-[10px] font-normal text-[#9de0d3]">
+                • {activeInteractPrompt.distanceM.toFixed(1)}m
+              </span>
+            </button>
+          )}
 
           <DropCharacterOverlay
             wizardStep={wizardStep}
