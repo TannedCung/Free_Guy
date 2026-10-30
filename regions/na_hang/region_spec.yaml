@@ -40,6 +40,9 @@ hydraulics:
 # Offline/CI cached EO source (pass `--fetch-live` to pull fresh AWS COG / STAC / Overpass)
 cached_blueprint_json: "frontend/src/world3d_nahang/data/nahang_blueprint.json"
 
+# Single-source cross-engine Ghibli Breeze & Komorebi spec shared with Three.js
+breeze_and_komorebi_spec_json: "frontend/src/world3d_nahang/data/ghibli_breeze_and_komorebi.json"
+
 # Maps canonical Na Hang landmarks to legacy Phase 4 persona landmark IDs for 100% compatibility
 landmark_legacy_aliases:
   powerhouse:
