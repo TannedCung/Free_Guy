@@ -9,9 +9,32 @@ services:
     depends_on:
       backend:
         condition: service_healthy
+      backend_v2:
+        condition: service_healthy
       frontend:
         condition: service_healthy
     restart: unless-stopped
+
+  backend_v2:
+    build:
+      context: .
+      dockerfile: ./backend/Dockerfile
+    ports:
+      - "8001:8001"
+    env_file:
+      - .env
+    environment:
+      - LLM_PROVIDER=${LLM_PROVIDER:-vllm}
+      - LLM_MODEL=${LLM_MODEL:-llm}
+      - LLM_BASE_URL=${LLM_BASE_URL:-http://vllm:8000/v1}
+      - FASTAPI_REQUIRE_JWT=${FASTAPI_REQUIRE_JWT:-0}
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "python3 -c \"import urllib.request; urllib.request.urlopen('http://localhost:8001/api/v2/health')\""]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
 
   backend:
     build:
