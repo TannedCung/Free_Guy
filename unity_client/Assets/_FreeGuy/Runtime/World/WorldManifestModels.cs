@@ -246,10 +246,15 @@ namespace FreeGuy.World
         public float defaultDirZ = -0.57f;
         public float clearWindStrength = 0.46f;
         public float sunnyBreezeWindStrength = 0.68f;
-        public string gustCrestSheenHex = "#dcefa0";
+        public string gustCrestSheenHex = "#ace05e";
         public float gustCrestSheenStrength = 0.34f;
-        public float grassQuadraticBendM = 0.42f;
+        public float steadyPrevailingLeanM = 0.28f;
+        public float grassQuadraticBendM = 0.46f;
         public float grassForeshortenRatio = 0.24f;
+        public float cloudShadowScale = 0.0038f;
+        public float cloudShadowSpeed = 0.014f;
+        public float cloudShadowStrength = 0.28f;
+        public string cloudShadowCoolTintHex = "#2f6b58";
 
         public Vector2 DefaultDirectionXZ
         {
@@ -296,6 +301,56 @@ namespace FreeGuy.World
     }
 
     [Serializable]
+    public class SharedMeadowPaletteSpec
+    {
+        public string rootViridianHex = "#356f30";
+        public string troughEmeraldHex = "#448537";
+        public string midMeadowHex = "#5ea43d";
+        public string lushMeadowHex = "#72b844";
+        public string gustCrestSheenHex = "#ace05e";
+        public string rimTipHex = "#c6eb75";
+    }
+
+    [Serializable]
+    public class SharedBladeProfileSpec
+    {
+        public int highMaxGrassTufts = 52000;
+        public int bladesPerTuft = 15;
+        public int bladeSegments = 5;
+        public float bladeBaseWidthM = 0.030f;
+        public float bladeHeightMinM = 0.52f;
+        public float bladeHeightMaxM = 0.92f;
+        public float steadyPrevailingLeanM = 0.28f;
+        public float grassQuadraticBendM = 0.46f;
+        public float grassForeshortenRatio = 0.24f;
+        public float normalTransferUpBlend = 0.86f;
+        public float terrainNormalUpMix = 0.30f;
+    }
+
+    [Serializable]
+    public class SharedWildflowerDriftsSpec
+    {
+        public float[] driftFreqXZ = new float[] { 0.055f, 0.11f };
+        public float driftFreqX = 0.055f;
+        public float driftFreqZ = 0.11f;
+        public float crestThreshold = 0.56f;
+        public float salmonSwathThreshold = 0.58f;
+        public string crestWhiteHex = "#f8faf0";
+        public string salmonRoseHex = "#f29b8e";
+        public string salmonCosmosHex = "#f2889b";
+        public string coralPeachHex = "#eb867a";
+        public string buttercupHex = "#f5cc54";
+        public string scarletPoppyHex = "#e64536";
+        public string violetLupineHex = "#8974c9";
+        public string daylilyOrangeHex = "#f08a2b";
+        public float whiteTipHeightScale = 1.15f;
+
+        public Vector2 DriftFrequencyXZ => (driftFreqXZ != null && driftFreqXZ.Length >= 2)
+            ? new Vector2(driftFreqXZ[0], driftFreqXZ[1])
+            : new Vector2(driftFreqX > 0f ? driftFreqX : 0.055f, driftFreqZ > 0f ? driftFreqZ : 0.11f);
+    }
+
+    [Serializable]
     public class SharedMeadowClearingZone
     {
         public string id = "";
@@ -315,11 +370,11 @@ namespace FreeGuy.World
     [Serializable]
     public class SharedMeadowScatterSpec
     {
-        public int highMaxGrassTufts = 28000;
+        public int highMaxGrassTufts = 52000;
         public float balancedScale = 0.65f;
         public float fastScale = 0.32f;
-        public float wildflowerRatio = 0.16f;
-        public string[] wildflowerPigmentsHex = new string[] { "#fbf6e4", "#f5c84c", "#b8a9de" };
+        public float wildflowerRatio = 0.18f;
+        public string[] wildflowerPigmentsHex = new string[] { "#f8faf0", "#f29b8e", "#eb867a", "#f5cc54" };
         public SharedMeadowClearingZone[] meadowClearings = Array.Empty<SharedMeadowClearingZone>();
     }
 
@@ -350,7 +405,7 @@ namespace FreeGuy.World
     {
         public int maxShaftsHigh = 136;
         public float balancedScale = 0.65f;
-        public float fastScale = 0.30f;
+        public float fastScale = 0.32f;
         public int pollenMoteCount = 260;
         public float fresnelPower = 1.65f;
         public float leafShutterScrollSpeed = 0.48f;
@@ -370,11 +425,14 @@ namespace FreeGuy.World
     [Serializable]
     public class BreezeAndKomorebiManifest
     {
-        public string schemaVersion = "1.0.0";
+        public string schemaVersion = "1.1.0";
         public string coordinateSystem = "unity_left_handed_y_up";
         public float referenceWorldWidthM = 1440.0f;
         public float referenceWorldDepthM = 1120.0f;
         public SharedWindFieldSpec windField = new SharedWindFieldSpec();
+        public SharedMeadowPaletteSpec meadowPalette = new SharedMeadowPaletteSpec();
+        public SharedBladeProfileSpec bladeProfile = new SharedBladeProfileSpec();
+        public SharedWildflowerDriftsSpec wildflowerDrifts = new SharedWildflowerDriftsSpec();
         public SharedMeadowScatterSpec meadowScatter = new SharedMeadowScatterSpec();
         public SharedKomorebiSpec komorebi = new SharedKomorebiSpec();
     }

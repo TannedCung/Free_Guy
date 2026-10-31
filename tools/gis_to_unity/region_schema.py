@@ -242,10 +242,55 @@ class SharedWindFieldSpec(BaseModel):
     defaultDirZ: Optional[float] = None
     clearWindStrength: float = 0.46
     sunnyBreezeWindStrength: float = 0.68
-    gustCrestSheenHex: str = "#dcefa0"
+    gustCrestSheenHex: str = "#ace05e"
     gustCrestSheenStrength: float = 0.34
-    grassQuadraticBendM: float = 0.42
+    steadyPrevailingLeanM: float = 0.28
+    grassQuadraticBendM: float = 0.46
     grassForeshortenRatio: float = 0.24
+    cloudShadowScale: float = 0.0038
+    cloudShadowSpeed: float = 0.014
+    cloudShadowStrength: float = 0.28
+    cloudShadowCoolTintHex: str = "#2f6b58"
+
+
+class SharedMeadowPaletteSpec(BaseModel):
+    rootViridianHex: str = "#356f30"
+    troughEmeraldHex: str = "#448537"
+    midMeadowHex: str = "#5ea43d"
+    lushMeadowHex: str = "#72b844"
+    gustCrestSheenHex: str = "#ace05e"
+    rimTipHex: str = "#c6eb75"
+
+
+class SharedBladeProfileSpec(BaseModel):
+    highMaxGrassTufts: int = 52000
+    bladesPerTuft: int = 15
+    bladeSegments: int = 5
+    bladeBaseWidthM: float = 0.030
+    bladeHeightMinM: float = 0.52
+    bladeHeightMaxM: float = 0.92
+    steadyPrevailingLeanM: float = 0.28
+    grassQuadraticBendM: float = 0.46
+    grassForeshortenRatio: float = 0.24
+    normalTransferUpBlend: float = 0.86
+    terrainNormalUpMix: float = 0.30
+
+
+class SharedWildflowerDriftsSpec(BaseModel):
+    driftFreqXZ: Tuple[float, float] = (0.055, 0.11)
+    driftFreqX: Optional[float] = None
+    driftFreqZ: Optional[float] = None
+    crestThreshold: float = 0.56
+    salmonSwathThreshold: float = 0.58
+    crestWhiteHex: str = "#f8faf0"
+    salmonRoseHex: str = "#f29b8e"
+    salmonCosmosHex: str = "#f2889b"
+    coralPeachHex: str = "#eb867a"
+    buttercupHex: str = "#f5cc54"
+    scarletPoppyHex: str = "#e64536"
+    violetLupineHex: str = "#8974c9"
+    daylilyOrangeHex: str = "#f08a2b"
+    whiteTipHeightScale: float = 1.15
 
 
 class SharedMeadowClearingZone(BaseModel):
@@ -260,12 +305,12 @@ class SharedMeadowClearingZone(BaseModel):
 
 
 class SharedMeadowScatterSpec(BaseModel):
-    highMaxGrassTufts: int = 28000
+    highMaxGrassTufts: int = 52000
     balancedScale: float = 0.65
     fastScale: float = 0.32
-    wildflowerRatio: float = 0.16
+    wildflowerRatio: float = 0.18
     wildflowerPigmentsHex: List[str] = Field(
-        default_factory=lambda: ["#fbf6e4", "#f5c84c", "#b8a9de"]
+        default_factory=lambda: ["#f8faf0", "#f29b8e", "#eb867a", "#f5cc54"]
     )
     meadowClearings: List[SharedMeadowClearingZone] = Field(default_factory=list)
 
@@ -289,7 +334,7 @@ class SharedKomorebiGroveZone(BaseModel):
 class SharedKomorebiSpec(BaseModel):
     maxShaftsHigh: int = 136
     balancedScale: float = 0.65
-    fastScale: float = 0.30
+    fastScale: float = 0.32
     pollenMoteCount: int = 260
     fresnelPower: float = 1.65
     leafShutterScrollSpeed: float = 0.48
@@ -309,13 +354,22 @@ class SharedKomorebiSpec(BaseModel):
 class BreezeAndKomorebiManifest(BaseModel):
     """Cross-engine Ghibli Breeze & Komorebi contract (Three.js RH source -> Unity LH bundle)."""
 
-    schemaVersion: str = "1.0.0"
+    schemaVersion: str = "1.1.0"
     coordinateSystem: Literal[
         "three_right_handed_y_up", "unity_left_handed_y_up"
     ] = "unity_left_handed_y_up"
     referenceWorldWidthM: float = 1440.0
     referenceWorldDepthM: float = 1120.0
     windField: SharedWindFieldSpec = Field(default_factory=SharedWindFieldSpec)
+    meadowPalette: SharedMeadowPaletteSpec = Field(
+        default_factory=SharedMeadowPaletteSpec
+    )
+    bladeProfile: SharedBladeProfileSpec = Field(
+        default_factory=SharedBladeProfileSpec
+    )
+    wildflowerDrifts: SharedWildflowerDriftsSpec = Field(
+        default_factory=SharedWildflowerDriftsSpec
+    )
     meadowScatter: SharedMeadowScatterSpec = Field(
         default_factory=SharedMeadowScatterSpec
     )

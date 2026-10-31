@@ -1,11 +1,15 @@
 """Cross-engine reuse tests for Studio Ghibli Breeze & Komorebi single-source spec.
 
 Verifies:
-  1. `frontend/src/world3d_nahang/data/ghibli_breeze_and_komorebi.json` schema & harmonic constants.
+  1. `frontend/src/world3d_nahang/data/ghibli_breeze_and_komorebi.json` schema, harmonic constants,
+     and *The Wind Rises* (`meadow_grass_wind_rises_ref.jpg`) `meadowPalette`, `bladeProfile`,
+     and `wildflowerDrifts` parameters.
   2. `tools/gis_to_unity/compile_region.py` embeds `breeze_and_komorebi` into `world_vectors.json`
      with exact right-to-left-handed coordinate flip (`z_unity == -z_three`) for `windField.defaultDirXZ`,
-     every `meadowClearings` zone, and every `komorebiGroves` zone.
-  3. Cross-engine traveling wind gust parity between Three.js RH and Unity 6 LH + C# `JsonUtility` field contract.
+     every `meadowClearings` zone, and every `komorebiGroves` zone, plus full `meadowPalette`,
+     `bladeProfile`, and `wildflowerDrifts` parity.
+  3. Cross-engine traveling wind gust parity between Three.js RH and Unity 6 LH, WebGL2 pure GLSL
+     `sin(` check on `GhibliBreezeKomorebiSpec.ts`, and C# `JsonUtility` field contract.
 """
 
 from __future__ import annotations
@@ -35,6 +39,13 @@ SHARED_BREEZE_KOMOREBI_JSON = (
     / "data"
     / "ghibli_breeze_and_komorebi.json"
 )
+TS_SHARED_SPEC_MODULE = (
+    REPO_ROOT
+    / "frontend"
+    / "src"
+    / "world3d_nahang"
+    / "GhibliBreezeKomorebiSpec.ts"
+)
 CSHARP_MANIFEST_MODELS = (
     REPO_ROOT
     / "unity_client"
@@ -46,7 +57,7 @@ CSHARP_MANIFEST_MODELS = (
 )
 
 
-def test_canonical_json_schema_and_harmonic_constants() -> None:
+def test_canonical_json_schema_and_wind_rises_parameters() -> None:
     assert SHARED_BREEZE_KOMOREBI_JSON.exists()
 
     region_spec = RegionSpecYaml.model_validate(
@@ -79,17 +90,51 @@ def test_canonical_json_schema_and_harmonic_constants() -> None:
     assert wf.defaultDirXZ == (0.82, 0.57)
     assert wf.clearWindStrength == 0.46
     assert wf.sunnyBreezeWindStrength == 0.68
-    assert wf.gustCrestSheenHex == "#dcefa0"
+    assert wf.gustCrestSheenHex == "#ace05e"
     assert wf.gustCrestSheenStrength == 0.34
-    assert wf.grassQuadraticBendM == 0.42
+    assert wf.steadyPrevailingLeanM == 0.28
+    assert wf.grassQuadraticBendM == 0.46
     assert wf.grassForeshortenRatio == 0.24
 
+    # Round 2 *The Wind Rises* meadow palette
+    mp = spec.meadowPalette
+    assert mp.rootViridianHex == "#356f30"
+    assert mp.troughEmeraldHex == "#448537"
+    assert mp.midMeadowHex == "#5ea43d"
+    assert mp.lushMeadowHex == "#72b844"
+    assert mp.gustCrestSheenHex == "#ace05e"
+    assert mp.rimTipHex == "#c6eb75"
+
+    # Round 2 *The Wind Rises* slender 15-blade grass profile
+    bp = spec.bladeProfile
+    assert bp.highMaxGrassTufts == 52000
+    assert bp.bladesPerTuft == 15
+    assert bp.bladeBaseWidthM == 0.030
+    assert bp.bladeHeightMinM == 0.52
+    assert bp.bladeHeightMaxM == 0.92
+    assert bp.steadyPrevailingLeanM == 0.28
+    assert bp.grassQuadraticBendM == 0.46
+    assert bp.normalTransferUpBlend == 0.86
+
+    # Round 2 *The Wind Rises* + Howl/Kiki/Totoro wind-combed FBM wildflower swaths
+    wd = spec.wildflowerDrifts
+    assert wd.driftFreqXZ == (0.055, 0.11)
+    assert wd.crestWhiteHex == "#f8faf0"
+    assert wd.salmonRoseHex == "#f29b8e"
+    assert wd.salmonCosmosHex == "#f2889b"
+    assert wd.coralPeachHex == "#eb867a"
+    assert wd.buttercupHex == "#f5cc54"
+    assert wd.scarletPoppyHex == "#e64536"
+    assert wd.violetLupineHex == "#8974c9"
+    assert wd.daylilyOrangeHex == "#f08a2b"
+    assert wd.whiteTipHeightScale == 1.15
+    assert wf.cloudShadowStrength == 0.28
+
     ms = spec.meadowScatter
-    assert ms.highMaxGrassTufts == 28000
+    assert ms.highMaxGrassTufts == 52000
     assert ms.balancedScale == 0.65
     assert ms.fastScale == 0.32
-    assert ms.wildflowerRatio == 0.16
-    assert ms.wildflowerPigmentsHex == ["#fbf6e4", "#f5c84c", "#b8a9de"]
+    assert ms.wildflowerPigmentsHex == ["#f8faf0", "#f29b8e", "#eb867a", "#f5cc54"]
     assert len(ms.meadowClearings) >= 6
     for zone in ms.meadowClearings:
         assert 0.0 < zone.innerRadiusM < zone.outerRadiusM
@@ -97,6 +142,7 @@ def test_canonical_json_schema_and_harmonic_constants() -> None:
 
     km = spec.komorebi
     assert km.maxShaftsHigh == 136
+    assert km.fastScale == 0.32
     assert km.pollenMoteCount == 260
     assert km.fresnelPower == 1.65
     assert km.leafShutterScrollSpeed == 0.48
@@ -223,6 +269,12 @@ def test_compile_region_embeds_breeze_and_komorebi_with_exact_z_flip(
     assert bk.windField.defaultDirXZ[1] == -three_spec.windField.defaultDirXZ[1]
     assert bk.windField.defaultDirX == three_spec.windField.defaultDirXZ[0]
     assert bk.windField.defaultDirZ == -three_spec.windField.defaultDirXZ[1]
+    assert bk.meadowPalette.model_dump() == three_spec.meadowPalette.model_dump()
+    assert bk.bladeProfile.model_dump() == three_spec.bladeProfile.model_dump()
+    assert bk.wildflowerDrifts.driftFreqXZ == (0.055, 0.11)
+    assert bk.wildflowerDrifts.driftFreqX == 0.055
+    assert bk.wildflowerDrifts.driftFreqZ == 0.11
+    assert bk.wildflowerDrifts.whiteTipHeightScale == 1.15
 
     # Exact right-to-left-handed coordinate flip (z_unity == -z_three) for every meadowClearings zone
     assert len(bk.meadowScatter.meadowClearings) == len(
@@ -259,15 +311,25 @@ def test_compile_region_embeds_breeze_and_komorebi_with_exact_z_flip(
         )
 
 
-def test_unity_csharp_manifest_models_match_json_contract() -> None:
+def test_unity_csharp_and_ts_glsl_contracts() -> None:
     cs_source = CSHARP_MANIFEST_MODELS.read_text(encoding="utf-8")
     for required_symbol in [
         "class BreezeAndKomorebiManifest",
         "class SharedWindFieldSpec",
+        "class SharedMeadowPaletteSpec",
+        "class SharedBladeProfileSpec",
+        "class SharedWildflowerDriftsSpec",
         "class SharedMeadowScatterSpec",
         "class SharedKomorebiSpec",
         "class SharedKomorebiGroveZone",
         "class SharedMeadowClearingZone",
         "public BreezeAndKomorebiManifest breeze_and_komorebi",
+        "public SharedMeadowPaletteSpec meadowPalette",
+        "public SharedBladeProfileSpec bladeProfile",
+        "public SharedWildflowerDriftsSpec wildflowerDrifts",
     ]:
         assert required_symbol in cs_source, f"Missing '{required_symbol}' in WorldManifestModels.cs"
+
+    ts_source = TS_SHARED_SPEC_MODULE.read_text(encoding="utf-8")
+    glsl_idx = ts_source.index("/* glsl */")
+    assert "Math." not in ts_source[glsl_idx:]

@@ -1,5 +1,5 @@
 {
-  "schemaVersion": "1.0.0",
+  "schemaVersion": "1.1.0",
   "coordinateSystem": "three_right_handed_y_up",
   "referenceWorldWidthM": 1440.0,
   "referenceWorldDepthM": 1120.0,
@@ -24,20 +24,61 @@
     "defaultDirXZ": [0.82, 0.57],
     "clearWindStrength": 0.46,
     "sunnyBreezeWindStrength": 0.68,
-    "gustCrestSheenHex": "#dcefa0",
+    "gustCrestSheenHex": "#ace05e",
     "gustCrestSheenStrength": 0.34,
-    "grassQuadraticBendM": 0.42,
-    "grassForeshortenRatio": 0.24
+    "steadyPrevailingLeanM": 0.28,
+    "grassQuadraticBendM": 0.46,
+    "grassForeshortenRatio": 0.24,
+    "cloudShadowScale": 0.0038,
+    "cloudShadowSpeed": 0.014,
+    "cloudShadowStrength": 0.28,
+    "cloudShadowCoolTintHex": "#2f6b58"
+  },
+  "meadowPalette": {
+    "rootViridianHex": "#356f30",
+    "troughEmeraldHex": "#448537",
+    "midMeadowHex": "#5ea43d",
+    "lushMeadowHex": "#72b844",
+    "gustCrestSheenHex": "#ace05e",
+    "rimTipHex": "#c6eb75"
+  },
+  "bladeProfile": {
+    "highMaxGrassTufts": 52000,
+    "bladesPerTuft": 15,
+    "bladeSegments": 5,
+    "bladeBaseWidthM": 0.030,
+    "bladeHeightMinM": 0.52,
+    "bladeHeightMaxM": 0.92,
+    "steadyPrevailingLeanM": 0.28,
+    "grassQuadraticBendM": 0.46,
+    "grassForeshortenRatio": 0.24,
+    "normalTransferUpBlend": 0.86,
+    "terrainNormalUpMix": 0.30
+  },
+  "wildflowerDrifts": {
+    "driftFreqXZ": [0.055, 0.11],
+    "crestThreshold": 0.56,
+    "salmonSwathThreshold": 0.58,
+    "crestWhiteHex": "#f8faf0",
+    "salmonRoseHex": "#f29b8e",
+    "salmonCosmosHex": "#f2889b",
+    "coralPeachHex": "#eb867a",
+    "buttercupHex": "#f5cc54",
+    "scarletPoppyHex": "#e64536",
+    "violetLupineHex": "#8974c9",
+    "daylilyOrangeHex": "#f08a2b",
+    "whiteTipHeightScale": 1.15
   },
   "meadowScatter": {
-    "highMaxGrassTufts": 28000,
+    "highMaxGrassTufts": 52000,
     "balancedScale": 0.65,
     "fastScale": 0.32,
-    "wildflowerRatio": 0.16,
+    "wildflowerRatio": 0.18,
     "wildflowerPigmentsHex": [
-      "#fbf6e4",
-      "#f5c84c",
-      "#b8a9de"
+      "#f8faf0",
+      "#f29b8e",
+      "#eb867a",
+      "#f5cc54"
     ],
     "meadowClearings": [
       {

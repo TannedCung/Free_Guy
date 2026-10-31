@@ -55,10 +55,13 @@ from tools.gis_to_unity.region_schema import (
     RiverSplineManifest,
     RoadDeckSpanManifest,
     RoadSplineManifest,
+    SharedBladeProfileSpec,
     SharedKomorebiGroveZone,
     SharedKomorebiSpec,
     SharedMeadowClearingZone,
+    SharedMeadowPaletteSpec,
     SharedMeadowScatterSpec,
+    SharedWildflowerDriftsSpec,
     SharedWindFieldSpec,
     SpillwayProfileManifest,
     SpillwayStationManifest,
@@ -566,8 +569,58 @@ def compile_breeze_and_komorebi_manifest(
         sunnyBreezeWindStrength=wf_src.sunnyBreezeWindStrength,
         gustCrestSheenHex=wf_src.gustCrestSheenHex,
         gustCrestSheenStrength=wf_src.gustCrestSheenStrength,
+        steadyPrevailingLeanM=wf_src.steadyPrevailingLeanM,
         grassQuadraticBendM=wf_src.grassQuadraticBendM,
         grassForeshortenRatio=wf_src.grassForeshortenRatio,
+        cloudShadowScale=wf_src.cloudShadowScale,
+        cloudShadowSpeed=wf_src.cloudShadowSpeed,
+        cloudShadowStrength=wf_src.cloudShadowStrength,
+        cloudShadowCoolTintHex=wf_src.cloudShadowCoolTintHex,
+    )
+
+    mp_src = raw_source.meadowPalette
+    compiled_palette = SharedMeadowPaletteSpec(
+        rootViridianHex=mp_src.rootViridianHex,
+        troughEmeraldHex=mp_src.troughEmeraldHex,
+        midMeadowHex=mp_src.midMeadowHex,
+        lushMeadowHex=mp_src.lushMeadowHex,
+        gustCrestSheenHex=mp_src.gustCrestSheenHex,
+        rimTipHex=mp_src.rimTipHex,
+    )
+
+    bp_src = raw_source.bladeProfile
+    compiled_blade_profile = SharedBladeProfileSpec(
+        highMaxGrassTufts=bp_src.highMaxGrassTufts,
+        bladesPerTuft=bp_src.bladesPerTuft,
+        bladeSegments=bp_src.bladeSegments,
+        bladeBaseWidthM=bp_src.bladeBaseWidthM,
+        bladeHeightMinM=bp_src.bladeHeightMinM,
+        bladeHeightMaxM=bp_src.bladeHeightMaxM,
+        steadyPrevailingLeanM=bp_src.steadyPrevailingLeanM,
+        grassQuadraticBendM=bp_src.grassQuadraticBendM,
+        grassForeshortenRatio=bp_src.grassForeshortenRatio,
+        normalTransferUpBlend=bp_src.normalTransferUpBlend,
+        terrainNormalUpMix=bp_src.terrainNormalUpMix,
+    )
+
+    wd_src = raw_source.wildflowerDrifts
+    df_x = round(float(wd_src.driftFreqXZ[0]), 5)
+    df_z = round(float(wd_src.driftFreqXZ[1]), 5)
+    compiled_wildflower_drifts = SharedWildflowerDriftsSpec(
+        driftFreqXZ=(df_x, df_z),
+        driftFreqX=df_x,
+        driftFreqZ=df_z,
+        crestThreshold=wd_src.crestThreshold,
+        salmonSwathThreshold=wd_src.salmonSwathThreshold,
+        crestWhiteHex=wd_src.crestWhiteHex,
+        salmonRoseHex=wd_src.salmonRoseHex,
+        salmonCosmosHex=wd_src.salmonCosmosHex,
+        coralPeachHex=wd_src.coralPeachHex,
+        buttercupHex=wd_src.buttercupHex,
+        scarletPoppyHex=wd_src.scarletPoppyHex,
+        violetLupineHex=wd_src.violetLupineHex,
+        daylilyOrangeHex=wd_src.daylilyOrangeHex,
+        whiteTipHeightScale=wd_src.whiteTipHeightScale,
     )
 
     ms_src = raw_source.meadowScatter
@@ -647,6 +700,9 @@ def compile_breeze_and_komorebi_manifest(
         referenceWorldWidthM=raw_source.referenceWorldWidthM,
         referenceWorldDepthM=raw_source.referenceWorldDepthM,
         windField=compiled_wind,
+        meadowPalette=compiled_palette,
+        bladeProfile=compiled_blade_profile,
+        wildflowerDrifts=compiled_wildflower_drifts,
         meadowScatter=compiled_meadow_scatter,
         komorebi=compiled_komorebi,
     )

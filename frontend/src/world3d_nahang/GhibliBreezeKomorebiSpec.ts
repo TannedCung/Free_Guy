@@ -2,14 +2,25 @@
  * Single-Source-of-Truth Cross-Engine Studio Ghibli Breeze & Komorebi Specification
  * (`frontend/src/world3d_nahang/data/ghibli_breeze_and_komorebi.json`).
  *
- * Consumed directly by Three.js (`ForestsAndMeadows.ts`, `GhibliMaterials.ts`,
- * `GhibliSunbeams.ts`, `SkyAndLighting.ts`) AND compiled by `tools/gis_to_unity/compile_region.py`
- * into Unity 6's `world_vectors.json` (`WorldManifestModels.cs` -> `breeze_and_komorebi`).
+ * Tuned 1:1 against Studio Ghibli's *The Wind Rises* (`docs/na_hang_ghibli_refs/meadow_grass_wind_rises_ref.jpg`)
+ * and reused across BOTH Three.js (`ForestsAndMeadows.ts`, `GhibliMaterials.ts`,
+ * `GhibliSunbeams.ts`, `SkyAndLighting.ts`) AND Unity 6 (`compile_region.py` ->
+ * `world_vectors.json` -> `WorldManifestModels.cs` -> `breeze_and_komorebi`).
  */
 import rawSpec from './data/ghibli_breeze_and_komorebi.json'
 
 export type SharedCanopyAnchorKind = 'broadleaf' | 'hoa_ban' | 'bamboo'
 export type SharedQualityTier = 'fast' | 'balanced' | 'high'
+export type SharedWildflowerSwathKind =
+  | 'none'
+  | 'crest_white'
+  | 'salmon_rose'
+  | 'salmon_cosmos'
+  | 'coral_peach'
+  | 'buttercup'
+  | 'scarlet_poppy'
+  | 'violet_lupine'
+  | 'daylily_orange'
 
 export interface SharedWindFieldSpec {
   readonly warpSpatialFreq: number
@@ -34,8 +45,51 @@ export interface SharedWindFieldSpec {
   readonly sunnyBreezeWindStrength: number
   readonly gustCrestSheenHex: string
   readonly gustCrestSheenStrength: number
+  readonly steadyPrevailingLeanM: number
   readonly grassQuadraticBendM: number
   readonly grassForeshortenRatio: number
+  readonly cloudShadowScale: number
+  readonly cloudShadowSpeed: number
+  readonly cloudShadowStrength: number
+  readonly cloudShadowCoolTintHex: string
+}
+
+export interface SharedMeadowPaletteSpec {
+  readonly rootViridianHex: string
+  readonly troughEmeraldHex: string
+  readonly midMeadowHex: string
+  readonly lushMeadowHex: string
+  readonly gustCrestSheenHex: string
+  readonly rimTipHex: string
+}
+
+export interface SharedBladeProfileSpec {
+  readonly highMaxGrassTufts: number
+  readonly bladesPerTuft: number
+  readonly bladeSegments: number
+  readonly bladeBaseWidthM: number
+  readonly bladeHeightMinM: number
+  readonly bladeHeightMaxM: number
+  readonly steadyPrevailingLeanM: number
+  readonly grassQuadraticBendM: number
+  readonly grassForeshortenRatio: number
+  readonly normalTransferUpBlend: number
+  readonly terrainNormalUpMix: number
+}
+
+export interface SharedWildflowerDriftsSpec {
+  readonly driftFreqXZ: readonly [number, number]
+  readonly crestThreshold: number
+  readonly salmonSwathThreshold: number
+  readonly crestWhiteHex: string
+  readonly salmonRoseHex: string
+  readonly salmonCosmosHex: string
+  readonly coralPeachHex: string
+  readonly buttercupHex: string
+  readonly scarletPoppyHex: string
+  readonly violetLupineHex: string
+  readonly daylilyOrangeHex: string
+  readonly whiteTipHeightScale: number
 }
 
 export interface SharedMeadowClearingZone {
@@ -53,7 +107,10 @@ export interface SharedMeadowScatterSpec {
   readonly balancedScale: number
   readonly fastScale: number
   readonly wildflowerRatio: number
-  readonly wildflowerPigmentsHex: readonly [string, string, string]
+  readonly wildflowerPigmentsHex: readonly [string, string, string, string]
+  readonly meadowPalette: SharedMeadowPaletteSpec
+  readonly bladeProfile: SharedBladeProfileSpec
+  readonly wildflowerDrifts: SharedWildflowerDriftsSpec
   readonly meadowClearings: ReadonlyArray<SharedMeadowClearingZone>
 }
 
@@ -96,6 +153,9 @@ export interface GhibliBreezeAndKomorebiSpec {
   readonly referenceWorldWidthM: number
   readonly referenceWorldDepthM: number
   readonly windField: SharedWindFieldSpec
+  readonly meadowPalette: SharedMeadowPaletteSpec
+  readonly bladeProfile: SharedBladeProfileSpec
+  readonly wildflowerDrifts: SharedWildflowerDriftsSpec
   readonly meadowScatter: SharedMeadowScatterSpec
   readonly komorebi: SharedKomorebiSpec
 }
@@ -109,6 +169,13 @@ export interface SharedHeroKomorebiAnchor {
   readonly groveId: string
   readonly landmarkName: string
   readonly intensityBoost: number
+}
+
+export interface WildflowerDriftSampleOut {
+  kind: SharedWildflowerSwathKind
+  pigmentHex: string
+  heightScale: number
+  densityWeight: number
 }
 
 export type HeightQueryOrTerrain =
@@ -125,8 +192,49 @@ function normalizeKind(kind: string): SharedCanopyAnchorKind {
 
 function buildTypedSpec(): GhibliBreezeAndKomorebiSpec {
   const wf = rawSpec.windField
+  const mp = rawSpec.meadowPalette
+  const bp = rawSpec.bladeProfile
+  const wd = rawSpec.wildflowerDrifts
   const ms = rawSpec.meadowScatter
   const km = rawSpec.komorebi
+
+  const meadowPalette: SharedMeadowPaletteSpec = {
+    rootViridianHex: mp.rootViridianHex,
+    troughEmeraldHex: mp.troughEmeraldHex,
+    midMeadowHex: mp.midMeadowHex,
+    lushMeadowHex: mp.lushMeadowHex,
+    gustCrestSheenHex: mp.gustCrestSheenHex,
+    rimTipHex: mp.rimTipHex,
+  }
+
+  const bladeProfile: SharedBladeProfileSpec = {
+    highMaxGrassTufts: bp.highMaxGrassTufts,
+    bladesPerTuft: bp.bladesPerTuft,
+    bladeSegments: bp.bladeSegments,
+    bladeBaseWidthM: bp.bladeBaseWidthM,
+    bladeHeightMinM: bp.bladeHeightMinM,
+    bladeHeightMaxM: bp.bladeHeightMaxM,
+    steadyPrevailingLeanM: bp.steadyPrevailingLeanM,
+    grassQuadraticBendM: bp.grassQuadraticBendM,
+    grassForeshortenRatio: bp.grassForeshortenRatio,
+    normalTransferUpBlend: bp.normalTransferUpBlend,
+    terrainNormalUpMix: bp.terrainNormalUpMix,
+  }
+
+  const wildflowerDrifts: SharedWildflowerDriftsSpec = {
+    driftFreqXZ: [wd.driftFreqXZ[0], wd.driftFreqXZ[1]] as const,
+    crestThreshold: wd.crestThreshold,
+    salmonSwathThreshold: wd.salmonSwathThreshold,
+    crestWhiteHex: wd.crestWhiteHex,
+    salmonRoseHex: wd.salmonRoseHex,
+    salmonCosmosHex: wd.salmonCosmosHex,
+    coralPeachHex: wd.coralPeachHex,
+    buttercupHex: wd.buttercupHex,
+    scarletPoppyHex: wd.scarletPoppyHex,
+    violetLupineHex: wd.violetLupineHex,
+    daylilyOrangeHex: wd.daylilyOrangeHex,
+    whiteTipHeightScale: wd.whiteTipHeightScale,
+  }
 
   const clearings: SharedMeadowClearingZone[] = ms.meadowClearings.map((c) => ({
     id: c.id,
@@ -177,9 +285,17 @@ function buildTypedSpec(): GhibliBreezeAndKomorebiSpec {
       sunnyBreezeWindStrength: wf.sunnyBreezeWindStrength,
       gustCrestSheenHex: wf.gustCrestSheenHex,
       gustCrestSheenStrength: wf.gustCrestSheenStrength,
+      steadyPrevailingLeanM: wf.steadyPrevailingLeanM,
       grassQuadraticBendM: wf.grassQuadraticBendM,
       grassForeshortenRatio: wf.grassForeshortenRatio,
+      cloudShadowScale: wf.cloudShadowScale,
+      cloudShadowSpeed: wf.cloudShadowSpeed,
+      cloudShadowStrength: wf.cloudShadowStrength,
+      cloudShadowCoolTintHex: wf.cloudShadowCoolTintHex,
     },
+    meadowPalette,
+    bladeProfile,
+    wildflowerDrifts,
     meadowScatter: {
       highMaxGrassTufts: ms.highMaxGrassTufts,
       balancedScale: ms.balancedScale,
@@ -189,7 +305,11 @@ function buildTypedSpec(): GhibliBreezeAndKomorebiSpec {
         ms.wildflowerPigmentsHex[0],
         ms.wildflowerPigmentsHex[1],
         ms.wildflowerPigmentsHex[2],
+        ms.wildflowerPigmentsHex[3] ?? wd.buttercupHex,
       ] as const,
+      meadowPalette,
+      bladeProfile,
+      wildflowerDrifts,
       meadowClearings: clearings,
     },
     komorebi: {
@@ -217,6 +337,7 @@ function buildTypedSpec(): GhibliBreezeAndKomorebiSpec {
 export const GHIBLI_BREEZE_AND_KOMOREBI_SPEC: GhibliBreezeAndKomorebiSpec = buildTypedSpec()
 
 const WIND = GHIBLI_BREEZE_AND_KOMOREBI_SPEC.windField
+const DRIFTS = GHIBLI_BREEZE_AND_KOMOREBI_SPEC.wildflowerDrifts
 const GOLDEN_ANGLE_RAD = 2.399963229728653
 
 /**
@@ -280,6 +401,97 @@ export function evaluateSharedWindCrest01(
   const gust = evaluateSharedTravelingGust(x, z, timeSec, windDirX, windDirZ, windStrength)
   const t = Math.max(0.0, Math.min(1.0, (gust - 0.16) / 0.58))
   return t * t * (3.0 - 2.0 * t)
+}
+
+function hash2D(ix: number, iz: number): number {
+  const s = Math.sin(ix * 127.1 + iz * 311.7) * 43758.5453123
+  return s - Math.floor(s)
+}
+
+function valueNoise2D(x: number, z: number): number {
+  const ix = Math.floor(x)
+  const iz = Math.floor(z)
+  const fx = x - ix
+  const fz = z - iz
+  const ux = fx * fx * (3.0 - 2.0 * fx)
+  const uz = fz * fz * (3.0 - 2.0 * fz)
+  const a = hash2D(ix, iz)
+  const b = hash2D(ix + 1, iz)
+  const c = hash2D(ix, iz + 1)
+  const d = hash2D(ix + 1, iz + 1)
+  return a + (b - a) * ux + (c - a + (a - b - c + d) * ux) * uz
+}
+
+function fbm2D(x: number, z: number): number {
+  return (
+    0.56 * valueNoise2D(x, z) +
+    0.29 * valueNoise2D(x * 2.03 + 17.3, z * 2.03 - 11.9) +
+    0.15 * valueNoise2D(x * 4.07 - 7.1, z * 4.07 + 23.5)
+  )
+}
+
+/**
+ * Pure zero-GC wind-combed FBM wildflower drift evaluator matching *The Wind Rises*:
+ *  - Lacy creamy-white blossom crests (`#f8faf0` at `1.15x` height) along sunlit wind ridges
+ *  - Diagonal salmon-rose (`#f29b8e`) & coral-peach (`#eb867a`) swaths combed along the breeze
+ *  - Warm golden buttercup accents (`#f5cc54`) in sheltered sunny pockets
+ */
+export function sampleSharedWildflowerDriftSwath(
+  x: number,
+  z: number,
+  out: WildflowerDriftSampleOut,
+  windDirX = WIND.defaultDirXZ[0],
+  windDirZ = WIND.defaultDirXZ[1]
+): WildflowerDriftSampleOut {
+  const dirLen = Math.hypot(windDirX, windDirZ) || 1.0
+  const dx = windDirX / dirLen
+  const dz = windDirZ / dirLen
+
+  // Anisotropic wind-combed coordinates (stretched along wind, narrower across wind)
+  const along = x * dx + z * dz
+  const across = -x * dz + z * dx
+  const uAlong = along * DRIFTS.driftFreqXZ[0]
+  const vAcross = across * DRIFTS.driftFreqXZ[1]
+
+  const crestBand = fbm2D(uAlong + 3.7, vAcross - 8.2)
+  const salmonBand = fbm2D(uAlong * 0.92 - 14.5 + vAcross * 0.35, vAcross * 1.08 + 6.4)
+  const accentDetail = valueNoise2D(along * 0.19 + 5.1, across * 0.24 - 3.3)
+
+  if (crestBand >= DRIFTS.crestThreshold) {
+    const w = Math.min(1.0, (crestBand - DRIFTS.crestThreshold) / (1.0 - DRIFTS.crestThreshold))
+    out.kind = 'crest_white'
+    out.pigmentHex = DRIFTS.crestWhiteHex
+    out.heightScale = DRIFTS.whiteTipHeightScale
+    out.densityWeight = 0.45 + 0.55 * w
+    return out
+  }
+
+  if (salmonBand >= DRIFTS.salmonSwathThreshold) {
+    const w = Math.min(
+      1.0,
+      (salmonBand - DRIFTS.salmonSwathThreshold) / (1.0 - DRIFTS.salmonSwathThreshold)
+    )
+    const isCoral = accentDetail > 0.54
+    out.kind = isCoral ? 'coral_peach' : 'salmon_rose'
+    out.pigmentHex = isCoral ? DRIFTS.coralPeachHex : DRIFTS.salmonRoseHex
+    out.heightScale = 1.0
+    out.densityWeight = 0.42 + 0.58 * w
+    return out
+  }
+
+  if (crestBand > DRIFTS.crestThreshold - 0.06 && accentDetail > 0.72) {
+    out.kind = 'buttercup'
+    out.pigmentHex = DRIFTS.buttercupHex
+    out.heightScale = 0.96
+    out.densityWeight = 0.35
+    return out
+  }
+
+  out.kind = 'none'
+  out.pigmentHex = DRIFTS.crestWhiteHex
+  out.heightScale = 1.0
+  out.densityWeight = 0.0
+  return out
 }
 
 /**
@@ -383,7 +595,7 @@ export function resolveSharedKomorebiShaftBudget(tier: SharedQualityTier): numbe
 
 /**
  * Generates GLSL wind helpers (`sampleTravelingWindGust` and `sampleGhibliWindSheen`)
- * parameterized directly from `ghibli_breeze_and_komorebi.json`.
+ * parameterized directly from `ghibli_breeze_and_komorebi.json` (pure WebGL2 GLSL `sin(...)`).
  */
 export function buildSharedGhibliWindGlsl(
   wind: SharedWindFieldSpec = GHIBLI_BREEZE_AND_KOMOREBI_SPEC.windField
