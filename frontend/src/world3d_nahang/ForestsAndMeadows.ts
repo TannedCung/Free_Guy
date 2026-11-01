@@ -45,8 +45,82 @@ export interface ForestsAndMeadowsOptions {
     rotationRad?: number
     style?: 'sandstone_cobble' | 'compacted_earth'
   }>
-  /** Maximum instanced grass tufts across clearings, hillsides, verges & banks (default: 28000) */
+  /** Maximum instanced grass tufts across clearings, hillsides, verges & banks (default: 52000) */
   maxGrassTufts?: number
+}
+
+interface SharedMeadowPaletteSpec {
+  readonly rootViridianHex: string
+  readonly troughEmeraldHex: string
+  readonly midMeadowHex: string
+  readonly lushMeadowHex: string
+  readonly gustCrestSheenHex: string
+  readonly rimTipHex: string
+}
+
+interface SharedBladeProfileSpec {
+  readonly highMaxGrassTufts: number
+  readonly bladesPerTuft: number
+  readonly bladeBaseWidthM: number
+  readonly bladeHeightMinM: number
+  readonly bladeHeightMaxM: number
+  readonly steadyPrevailingLeanM: number
+  readonly grassQuadraticBendM: number
+  readonly normalTransferUpBlend: number
+}
+
+interface SharedWildflowerDriftsSpec {
+  readonly driftFreqXZ: readonly [number, number]
+  readonly crestWhiteHex: string
+  readonly salmonRoseHex: string
+  readonly coralPeachHex: string
+  readonly buttercupHex: string
+  readonly whiteTipHeightScale: number
+}
+
+interface Round2BreezeSpecExtension {
+  readonly meadowPalette?: Partial<SharedMeadowPaletteSpec>
+  readonly bladeProfile?: Partial<SharedBladeProfileSpec>
+  readonly wildflowerDrifts?: Partial<SharedWildflowerDriftsSpec>
+}
+
+function getWindRisesMeadowConfig(): {
+  palette: SharedMeadowPaletteSpec
+  blade: SharedBladeProfileSpec
+  wildflowers: SharedWildflowerDriftsSpec
+} {
+  const ext = GHIBLI_BREEZE_AND_KOMOREBI_SPEC as unknown as Round2BreezeSpecExtension
+  const mp = ext.meadowPalette
+  const bp = ext.bladeProfile
+  const wd = ext.wildflowerDrifts
+  return {
+    palette: {
+      rootViridianHex: mp?.rootViridianHex ?? '#356f30',
+      troughEmeraldHex: mp?.troughEmeraldHex ?? '#448537',
+      midMeadowHex: mp?.midMeadowHex ?? '#5ea43d',
+      lushMeadowHex: mp?.lushMeadowHex ?? '#72b844',
+      gustCrestSheenHex: mp?.gustCrestSheenHex ?? '#ace05e',
+      rimTipHex: mp?.rimTipHex ?? '#c6eb75',
+    },
+    blade: {
+      highMaxGrassTufts: bp?.highMaxGrassTufts ?? 52000,
+      bladesPerTuft: bp?.bladesPerTuft ?? 15,
+      bladeBaseWidthM: bp?.bladeBaseWidthM ?? 0.03,
+      bladeHeightMinM: bp?.bladeHeightMinM ?? 0.52,
+      bladeHeightMaxM: bp?.bladeHeightMaxM ?? 0.92,
+      steadyPrevailingLeanM: bp?.steadyPrevailingLeanM ?? 0.28,
+      grassQuadraticBendM: bp?.grassQuadraticBendM ?? 0.46,
+      normalTransferUpBlend: bp?.normalTransferUpBlend ?? 0.86,
+    },
+    wildflowers: {
+      driftFreqXZ: wd?.driftFreqXZ ?? [0.055, 0.11],
+      crestWhiteHex: wd?.crestWhiteHex ?? '#f8faf0',
+      salmonRoseHex: wd?.salmonRoseHex ?? '#f29b8e',
+      coralPeachHex: wd?.coralPeachHex ?? '#eb867a',
+      buttercupHex: wd?.buttercupHex ?? '#f5cc54',
+      whiteTipHeightScale: wd?.whiteTipHeightScale ?? 1.15,
+    },
+  }
 }
 
 export interface ForestsAndMeadowsSystem {
@@ -76,11 +150,12 @@ function glslSmoothstep(edge0: number, edge1: number, x: number): number {
 }
 
 /**
- * Pure zero-GC CPU evaluation of the coherent traveling wind displacement on a ribbon grass,
+ * Pure zero-GC CPU evaluation of the coherent *The Wind Rises* wind displacement on a grass,
  * wildflower, or meadow fern vertex, matching `createRibbonGrassMaterial`'s vertex shader:
  *  - `bladeHeight01 == 0` stays 100% locked at `(0, 0, 0)` on the ground (`0.00m` root lock!)
- *  - Upper blades bend along `(windDirX, windDirZ)` with a smooth quadratic arc (`h * h`)
- *    plus `-dy` arc foreshortening (so blades curve instead of stretching) and tip flutter.
+ *  - Upper blades combine a steady prevailing downwind lean (`~0.28m`) + traveling gust wave bow
+ *    (`+0.46m`) along `(windDirX, windDirZ)` with a smooth quadratic arc (`h * h`), `-dy` arc
+ *    foreshortening (so blades curve instead of stretching), and fine tip flutter.
  * Returns scalar traveling wind gust magnitude and writes `(dx, dy, dz)` into `outWorldDisp`.
  */
 export function evaluateRibbonGrassWindDisplacement(
@@ -100,6 +175,7 @@ export function evaluateRibbonGrassWindDisplacement(
     outWorldDisp.set(0, 0, 0)
     return 0
   }
+  const cfg = getWindRisesMeadowConfig().blade
   const dirLen = Math.hypot(windDirX, windDirZ) || 1.0
   const wx = windDirX / dirLen
   const wz = windDirZ / dirLen
@@ -109,20 +185,23 @@ export function evaluateRibbonGrassWindDisplacement(
   const gust = sampleTravelingWindGust(bladeWorldX, bladeWorldZ, timeSec, wx, wz, windStrength)
   const gustCrest = sampleGhibliWindSheen(bladeWorldX, bladeWorldZ, timeSec, wx, wz, windStrength)
   const bend = h * h
-  const bendScale = isFernShrub ? 0.44 : 0.64
-  const arcReach = gust * bendScale * bend
+
+  const prevailingGain = Math.max(0.25, Math.min(1.15, 0.48 + 0.78 * windStrength))
+  const steadyLeanM = (isFernShrub ? cfg.steadyPrevailingLeanM * 0.55 : cfg.steadyPrevailingLeanM) * prevailingGain
+  const gustBowScale = isFernShrub ? cfg.grassQuadraticBendM * 0.72 : cfg.grassQuadraticBendM
+  const arcReach = (steadyLeanM + gust * gustBowScale) * bend
 
   const flutterPhase =
     timeSec * 5.6 + bladeHash * 23.0 + (bladeWorldX * 0.47 - bladeWorldZ * 0.39)
-  const flutterAmp = (0.015 + 0.062 * gust + 0.032 * gustCrest) * bend
+  const flutterAmp = (0.012 + 0.048 * gust + 0.028 * gustCrest) * bend
   const flutterAlong = Math.sin(flutterPhase) * flutterAmp
-  const flutterAcross = Math.cos(flutterPhase * 1.27 + 1.1) * flutterAmp * 0.68
+  const flutterAcross = Math.cos(flutterPhase * 1.27 + 1.1) * flutterAmp * 0.62
 
   const dx = wx * (arcReach + flutterAlong) + px * flutterAcross
   const dz = wz * (arcReach + flutterAlong) + pz * flutterAcross
   const horizSq = dx * dx + dz * dz
-  const foreshortenScale = isFernShrub ? 0.18 : 0.24
-  const dy = -(foreshortenScale * bend * gust + 0.36 * horizSq)
+  const foreshortenScale = isFernShrub ? 0.14 : 0.18
+  const dy = -(foreshortenScale * bend * gust + 0.38 * horizSq)
 
   outWorldDisp.set(dx, dy, dz)
   return gust
@@ -842,61 +921,73 @@ function buildBananaPalmGeometries(): {
 }
 
 /**
- * Builds a lush 8-blade curved ribbon grass tuft geometry for Ghibli foreground & hillside meadows.
- * Root vertices (`j == 0`, `aBladeMeta.x == 0`) sit strictly at `y = 0.00m` on the ground!
+ * Builds a lush 15-blade slender curved painterly brush-stroke grass tuft (*The Wind Rises*):
+ *  - `15` slender multi-segment curved blades (`~2.8–3.4cm` base tapering to a single pointed brush tip!)
+ *  - `0.52m–0.92m` natural blade heights distributed on a golden-angle spiral (`0.02..0.38m` tuft spread)
+ *    so neighboring tufts interleave into a continuous velvety sea of grass with zero bare gaps!
+ *  - Root vertices (`j == 0`, `aBladeMeta.x == 0`) sit strictly at `y = 0.00m` on the ground!
  */
 function buildRibbonGrassTuftGeometry(): THREE.BufferGeometry {
+  const cfg = getWindRisesMeadowConfig().blade
   const positions: number[] = []
   const normals: number[] = []
   const uvs: number[] = []
   const bladeMeta: number[] = [] // [heightFraction, bladeHash]
   const indices: number[] = []
 
-  const bladeCount = 8
-  const segs = 3
+  const bladeCount = cfg.bladesPerTuft
+  const segs = 4
+  const goldenAngle = 2.399963229728653
+  const heightSpan = Math.max(0.1, cfg.bladeHeightMaxM - cfg.bladeHeightMinM)
 
   for (let b = 0; b < bladeCount; b++) {
-    const az = (b / bladeCount) * Math.PI * 2 + (b % 2) * 0.41
-    const radialOffset = b === 0 ? 0.02 : 0.08 + (b % 3) * 0.055
-    const bladeH = 0.64 + ((b * 37) % 5) * 0.105
-    const bladeW = 0.115 + (b % 2) * 0.03
-    const droop = 0.22 + (b % 3) * 0.095
+    const frac = b / Math.max(1, bladeCount - 1)
+    const az = b * goldenAngle + ((b % 3) - 1) * 0.14
+    const radialOffset = b === 0 ? 0.015 : 0.055 + Math.sqrt(frac) * 0.31
+    const hHash = (((b * 41 + 7) % 15) + 0.5) / 15
+    const bladeH = cfg.bladeHeightMinM + hHash * heightSpan
+    const bladeW = cfg.bladeBaseWidthM * (0.92 + (b % 3) * 0.08) // ~2.8cm - 3.4cm slender base!
+    const gracefulCurve = 0.14 + ((b * 19) % 5) * 0.032
 
     const dirX = Math.cos(az)
     const dirZ = Math.sin(az)
     const perpX = -dirZ
     const perpZ = dirX
     const startV = positions.length / 3
-    const bHash = ((b * 3 + 1) % 8) / 8 + 0.07
+    const bHash = (((b * 7 + 3) % bladeCount) + 0.5) / bladeCount
 
-    for (let j = 0; j <= segs; j++) {
+    // Stations 0..segs-1 are tapered ribbon pairs; station `segs` (t = 1.0) is a single pointed brush tip!
+    for (let j = 0; j < segs; j++) {
       const t = j / segs
-      const reach = radialOffset + t * t * droop
-      // Strictly 0.00m root height at t == 0 so tufts sit flush on ground without floating
-      const y = t * bladeH * (1.0 - t * 0.09)
-      const halfW = bladeW * 0.5 * (1.0 - Math.pow(t, 1.38) * 0.88)
-
-      const nx = dirX * 0.2
-      const ny = 0.98
-      const nz = dirZ * 0.2
+      const reach = radialOffset + t * t * gracefulCurve
+      const y = t * bladeH * (1.0 - t * 0.07)
+      const halfW = bladeW * 0.5 * (1.0 - Math.pow(t, 1.18) * 0.82)
 
       for (let side = -1; side <= 1; side += 2) {
         const px = dirX * reach + perpX * (side * halfW)
         const pz = dirZ * reach + perpZ * (side * halfW)
         positions.push(px, y, pz)
-        normals.push(nx, ny, nz)
+        normals.push(0, 1, 0)
         uvs.push(side < 0 ? 0 : 1, t)
         bladeMeta.push(t, bHash)
       }
     }
 
-    for (let j = 0; j < segs; j++) {
+    // Fine pointed painter's brush-stroke tip at t = 1.0 (zero blunt polygon sword ends!)
+    const tipReach = radialOffset + gracefulCurve
+    const tipY = bladeH * 0.93
+    const tipIdx = positions.length / 3
+    positions.push(dirX * tipReach, tipY, dirZ * tipReach)
+    normals.push(0, 1, 0)
+    uvs.push(0.5, 1.0)
+    bladeMeta.push(1.0, bHash)
+
+    for (let j = 0; j < segs - 1; j++) {
       const a = startV + j * 2
-      const b1 = a + 1
-      const c = a + 2
-      const d = a + 3
-      indices.push(a, b1, c, b1, d, c)
+      indices.push(a, a + 1, a + 2, a + 1, a + 3, a + 2)
     }
+    const lastPair = startV + (segs - 1) * 2
+    indices.push(lastPair, lastPair + 1, tipIdx)
   }
 
   const geom = new THREE.BufferGeometry()
@@ -910,10 +1001,11 @@ function buildRibbonGrassTuftGeometry(): THREE.BufferGeometry {
 }
 
 /**
- * Builds a delicate 3D Studio Ghibli wildflower tuft cluster (*My Neighbor Totoro* / *Howl's Moving Castle*):
- *  - 4 arched basal stem-leaves rooted strictly at `y = 0.00m` (`aFlowerMeta = [t, hash, 0.0]`)
- *  - 3 cupped 5-petal star blossoms perched at `0.46m–0.68m` (`aFlowerMeta = [t, hash, 1.0]` on petals,
- *    `[t, hash, 0.5]` on warm golden stamen centers) swaying in exact phase with ribbon grass!
+ * Builds an airy, lacy 3D Studio Ghibli wildflower panicle (*The Wind Rises* hilltop blossoms):
+ *  - 5 slender curved stem-leaves (`~2.4cm` wide) rooted strictly at `y = 0.00m` (`aFlowerMeta = [t, hash, 0.0]`)
+ *  - 7 delicate tilted 4-petal gouache florets (`0.54m–0.84m` height) angled outward/upward across 360°
+ *    so lacy creamy-white crest blossoms (`#f8faf0` at `1.15x` height) and diagonal salmon-pink / coral-peach
+ *    drifts (`#f29b8e` / `#eb867a`) read vividly from low grazing hilltop angles AND overhead views!
  */
 function buildGhibliWildflowerTuftGeometry(): THREE.BufferGeometry {
   const positions: number[] = []
@@ -922,67 +1014,96 @@ function buildGhibliWildflowerTuftGeometry(): THREE.BufferGeometry {
   const flowerMeta: number[] = [] // [heightFraction, partHash, partKind(0=leaf, 0.5=center, 1.0=petal)]
   const indices: number[] = []
 
-  const stemLeafCount = 4
-  const leafSegs = 2
+  const stemLeafCount = 5
+  const leafSegs = 3
   for (let s = 0; s < stemLeafCount; s++) {
-    const az = (s / stemLeafCount) * Math.PI * 2 + 0.35
+    const az = (s / stemLeafCount) * Math.PI * 2 + 0.31
     const dirX = Math.cos(az)
     const dirZ = Math.sin(az)
     const perpX = -dirZ
     const perpZ = dirX
-    const leafH = 0.44 + (s % 2) * 0.1
-    const droop = 0.17 + (s % 2) * 0.06
+    const leafH = 0.52 + (s % 3) * 0.09
+    const droop = 0.13 + (s % 2) * 0.05
     const startV = positions.length / 3
-    const pHash = 0.13 + s * 0.21
+    const pHash = 0.11 + s * 0.17
 
-    for (let j = 0; j <= leafSegs; j++) {
+    for (let j = 0; j < leafSegs; j++) {
       const t = j / leafSegs
-      const reach = 0.03 + t * t * droop
-      const y = t * leafH * (1.0 - t * 0.08)
-      const halfW = 0.042 * (1.0 - t * 0.78)
+      const reach = 0.025 + t * t * droop
+      const y = t * leafH * (1.0 - t * 0.07)
+      const halfW = 0.013 * (1.0 - t * 0.72)
       for (let side = -1; side <= 1; side += 2) {
-        positions.push(dirX * reach + perpX * (side * halfW), y, dirZ * reach + perpZ * (side * halfW))
-        normals.push(dirX * 0.18, 0.98, dirZ * 0.18)
+        positions.push(
+          dirX * reach + perpX * (side * halfW),
+          y,
+          dirZ * reach + perpZ * (side * halfW)
+        )
+        normals.push(0, 1, 0)
         uvs.push(side < 0 ? 0 : 1, t)
-        flowerMeta.push(t * 0.72, pHash, 0.0)
+        flowerMeta.push(t * 0.76, pHash, 0.0)
       }
     }
-    for (let j = 0; j < leafSegs; j++) {
+    const tipIdx = positions.length / 3
+    positions.push(dirX * (0.025 + droop), leafH * 0.93, dirZ * (0.025 + droop))
+    normals.push(0, 1, 0)
+    uvs.push(0.5, 1.0)
+    flowerMeta.push(0.78, pHash, 0.0)
+
+    for (let j = 0; j < leafSegs - 1; j++) {
       const a = startV + j * 2
       indices.push(a, a + 1, a + 2, a + 1, a + 3, a + 2)
     }
+    const last = startV + (leafSegs - 1) * 2
+    indices.push(last, last + 1, tipIdx)
   }
 
-  const blossomSpecs: ReadonlyArray<readonly [number, number, number, number, number]> = [
-    [0.02, 0.64, -0.01, 0.095, 0.96],
-    [-0.14, 0.53, 0.11, 0.084, 0.84],
-    [0.13, 0.48, -0.1, 0.078, 0.78],
+  // 7 airy lacy panicle florets tilted outward (35°-45°) so grazing hilltop cameras see lush painted dabs!
+  const floretSpecs: ReadonlyArray<readonly [number, number, number, number, number, number]> = [
+    [0.01, 0.83, 0.0, 0.048, 0.98, 0.35],
+    [-0.12, 0.76, 0.09, 0.044, 0.91, 1.42],
+    [0.13, 0.73, -0.08, 0.045, 0.88, 2.68],
+    [-0.07, 0.67, -0.14, 0.042, 0.82, 3.85],
+    [0.1, 0.64, 0.13, 0.041, 0.79, 5.02],
+    [-0.18, 0.59, -0.03, 0.038, 0.74, 0.95],
+    [0.17, 0.56, 0.04, 0.038, 0.71, 4.25],
   ]
 
-  const petalCount = 5
-  for (let f = 0; f < blossomSpecs.length; f++) {
-    const [cx, cy, cz, radius, swayH] = blossomSpecs[f]
-    const fHash = 0.19 + f * 0.29
+  const petalCount = 4
+  for (let f = 0; f < floretSpecs.length; f++) {
+    const [cx, cy, cz, radius, swayH, tiltAz] = floretSpecs[f]
+    const fHash = 0.14 + f * 0.12
+    const tx = Math.cos(tiltAz)
+    const tz = Math.sin(tiltAz)
+    // Outward-tilted tangent basis so florets face both grazing horizon cameras and sky
+    const uAxisX = -tz
+    const uAxisZ = tx
+    const vAxisX = tx * 0.74
+    const vAxisY = 0.67
+    const vAxisZ = tz * 0.74
+
     const centerIdx = positions.length / 3
-    positions.push(cx, cy + 0.012, cz)
+    positions.push(cx + tx * 0.008, cy + 0.01, cz + tz * 0.008)
     normals.push(0, 1, 0)
     uvs.push(0.5, 0.5)
     flowerMeta.push(swayH, fHash, 0.5)
 
     for (let p = 0; p < petalCount; p++) {
-      const a0 = (p / petalCount) * Math.PI * 2 + f * 0.45 - 0.26
-      const a1 = a0 + 0.52
+      const a0 = (p / petalCount) * Math.PI * 2 + f * 0.37 - 0.34
+      const a1 = a0 + 0.68
+      const c0 = Math.cos(a0) * radius
+      const s0 = Math.sin(a0) * radius
+      const c1 = Math.cos(a1) * radius
+      const s1 = Math.sin(a1) * radius
       const v0 = positions.length / 3
-      const cupLift = radius * 0.26
       positions.push(
-        cx + Math.cos(a0) * radius,
-        cy + cupLift,
-        cz + Math.sin(a0) * radius,
-        cx + Math.cos(a1) * radius,
-        cy + cupLift,
-        cz + Math.sin(a1) * radius
+        cx + uAxisX * c0 + vAxisX * s0,
+        cy + vAxisY * s0 + radius * 0.18,
+        cz + uAxisZ * c0 + vAxisZ * s0,
+        cx + uAxisX * c1 + vAxisX * s1,
+        cy + vAxisY * s1 + radius * 0.18,
+        cz + uAxisZ * c1 + vAxisZ * s1
       )
-      normals.push(0, 0.96, 0.28, 0, 0.96, 0.28)
+      normals.push(0, 1, 0, 0, 1, 0)
       uvs.push(0, 1, 1, 1)
       flowerMeta.push(swayH, fHash, 1.0, swayH, fHash, 1.0)
       indices.push(centerIdx, v0, v0 + 1)
@@ -1429,10 +1550,12 @@ function createBambooCulmMaterial(
 }
 
 /**
- * Ground-Blended Ribbon Grass & Low Fern/Shrub Meadow Shader:
- *  - Root (`bladeHeight01 == 0`) stays 100% locked at `0.00m` and blends seamlessly into `computeGhibliMeadowBaseColor`
- *  - Coherent world-space quadratic breeze arc + `-dy` foreshortening + tip flutter (`sampleTravelingWindGust`)
- *  - Kazuo Oga Wind-Crest Sheen (`sampleGhibliWindSheen` -> `mix(albedo, vec3(0.86, 0.93, 0.54), gustCrest * bladeHeightFactor * 0.34 * uDayFactor)`)
+ * *The Wind Rises* Ground-Normal-Transferred Velvety Grass & Fern Meadow Shader:
+ *  - CRITICAL Ground-Normal Transfer: `normalize(mix(terrainNormal, vec3(0.0, 1.0, 0.0), 0.30))`
+ *    overriding `DoubleSide` `faceDirection` flip + pure matte gouache Lambert BRDF (zero polygon sword facets!)
+ *  - Smooth root-to-tip gouache gradient (`#356f30` cool viridian root -> `#448537` trough emerald ->
+ *    `#5ea43d`/`#72b844` fresh spring green -> `#ace05e`/`#c6eb75` sunlit crest & rim sheen)
+ *  - Steady prevailing downwind lean (`~28cm`) + traveling gust wave bow (`+46cm`) + `-dy` foreshortening
  *  - Reactive player/character grass & fern parting (`uInteractorPos`: `smoothstep(interactorRadius, 0.15, distXZ) * bladeHeightFactor`)!
  */
 function createRibbonGrassMaterial(
@@ -1440,6 +1563,7 @@ function createRibbonGrassMaterial(
   options?: { isFernShrub?: boolean }
 ): THREE.MeshStandardMaterial {
   const isFern = Boolean(options?.isFernShrub)
+  const cfg = getWindRisesMeadowConfig()
   const mat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
     roughness: isFern ? 0.83 : 0.86,
@@ -1450,24 +1574,36 @@ function createRibbonGrassMaterial(
   })
 
   mat.customProgramCacheKey = () =>
-    `nahang_ribbon_grass_meadow_v5_${isFern ? 'fern' : 'grass'}`
+    `nahang_ribbon_grass_meadow_v6_wind_rises_${isFern ? 'fern' : 'grass'}`
 
   mat.onBeforeCompile = (shader: THREE.WebGLProgramParametersWithUniforms) => {
     bindSharedGhibliUniforms(shader.uniforms, sharedUniforms)
-    shader.uniforms.uColTipSage = {
-      value: new THREE.Color(isFern ? '#8ec44d' : '#a4cc52'),
+    shader.uniforms.uColRootViridian = { value: new THREE.Color(cfg.palette.rootViridianHex) }
+    shader.uniforms.uColTroughEmerald = { value: new THREE.Color(cfg.palette.troughEmeraldHex) }
+    shader.uniforms.uColMidMeadow = {
+      value: new THREE.Color(isFern ? '#529c42' : cfg.palette.midMeadowHex),
     }
-    shader.uniforms.uColTipGold = {
-      value: new THREE.Color(isFern ? '#cfd462' : '#e5d46a'),
+    shader.uniforms.uColLushMeadow = {
+      value: new THREE.Color(isFern ? '#6ab048' : cfg.palette.lushMeadowHex),
     }
-    shader.uniforms.uColFlowerIvory = { value: new THREE.Color('#fbf6e4') }
-    shader.uniforms.uColFlowerButtercup = { value: new THREE.Color('#f5c84c') }
-    shader.uniforms.uColFlowerLavender = { value: new THREE.Color('#b8a9de') }
+    shader.uniforms.uColGustCrest = { value: new THREE.Color(cfg.palette.gustCrestSheenHex) }
+    shader.uniforms.uColRimTip = { value: new THREE.Color(cfg.palette.rimTipHex) }
+    shader.uniforms.uColCrestWhite = { value: new THREE.Color(cfg.wildflowers.crestWhiteHex) }
+    shader.uniforms.uColSalmonRose = { value: new THREE.Color(cfg.wildflowers.salmonRoseHex) }
+    shader.uniforms.uColCoralPeach = { value: new THREE.Color(cfg.wildflowers.coralPeachHex) }
     shader.uniforms.uColGrassSSS = {
-      value: new THREE.Color(isFern ? '#b4e058' : '#c6ea5c'),
+      value: new THREE.Color(isFern ? '#a8de58' : cfg.palette.rimTipHex),
     }
-    shader.uniforms.uWindBendScale = { value: isFern ? 0.44 : 0.64 }
-    shader.uniforms.uForeshortenScale = { value: isFern ? 0.18 : 0.24 }
+    shader.uniforms.uDriftFreqXZ = {
+      value: new THREE.Vector2(cfg.wildflowers.driftFreqXZ[0], cfg.wildflowers.driftFreqXZ[1]),
+    }
+    shader.uniforms.uSteadyLeanM = {
+      value: isFern ? cfg.blade.steadyPrevailingLeanM * 0.55 : cfg.blade.steadyPrevailingLeanM,
+    }
+    shader.uniforms.uWindBendScale = {
+      value: isFern ? cfg.blade.grassQuadraticBendM * 0.72 : cfg.blade.grassQuadraticBendM,
+    }
+    shader.uniforms.uForeshortenScale = { value: isFern ? 0.14 : 0.18 }
     shader.uniforms.uIsFernShrub = { value: isFern ? 1.0 : 0.0 }
     shader.uniforms.uRadialPartScale = { value: isFern ? 0.62 : 0.72 }
     shader.uniforms.uDownPartScale = { value: isFern ? 0.22 : 0.28 }
@@ -1489,6 +1625,7 @@ function createRibbonGrassMaterial(
         uniform float uWindStrength;
         uniform vec2 uWindDir;
         uniform vec4 uInteractorPos;
+        uniform float uSteadyLeanM;
         uniform float uWindBendScale;
         uniform float uForeshortenScale;
         uniform float uRadialPartScale;
@@ -1500,8 +1637,8 @@ function createRibbonGrassMaterial(
         '#include <beginnormal_vertex>',
         /* glsl */ `
         #include <beginnormal_vertex>
-        // Align grass lighting normal smoothly upward so blades share exact ground luminance (zero dark stipple!)
-        objectNormal = normalize(vec3(objectNormal.x * 0.14, 0.99, objectNormal.z * 0.14));
+        // Local Up vector maps through slope-aligned instanceMatrix directly to terrainNormal!
+        objectNormal = vec3(0.0, 1.0, 0.0);
         `
       )
       .replace(
@@ -1527,17 +1664,20 @@ function createRibbonGrassMaterial(
           float gust = sampleTravelingWindGust(worldBladeBefore.xz, uTime, uWindDir, uWindStrength);
           float gustCrest = sampleGhibliWindSheen(worldBladeBefore.xz, uTime, uWindDir, uWindStrength);
 
-          // Quadratic world-space bend + tip flutter + -dy arc foreshortening (strictly 0.00m at h == 0!)
-          float arcReach = gust * uWindBendScale * bend;
+          // Steady prevailing downwind lean (~28cm) + traveling gust wave bow (+46cm) — strictly 0.00m at h == 0!
+          float prevailingGain = clamp(0.48 + 0.78 * uWindStrength, 0.25, 1.15);
+          float steadyLean = uSteadyLeanM * prevailingGain;
+          float arcReach = (steadyLean + gust * uWindBendScale) * bend;
+
           float flutterPhase = uTime * 5.6 + aBladeMeta.y * 23.0 + dot(worldBladeBefore.xz, vec2(0.47, -0.39));
-          float flutterAmp = (0.015 + 0.062 * gust + 0.032 * gustCrest) * bend;
+          float flutterAmp = (0.012 + 0.048 * gust + 0.028 * gustCrest) * bend;
           float flutterAlong = sin(flutterPhase) * flutterAmp;
-          float flutterAcross = cos(flutterPhase * 1.27 + 1.1) * flutterAmp * 0.68;
+          float flutterAcross = cos(flutterPhase * 1.27 + 1.1) * flutterAmp * 0.62;
 
           float windDx = wDir.x * (arcReach + flutterAlong) + wPerp.x * flutterAcross;
           float windDz = wDir.y * (arcReach + flutterAlong) + wPerp.y * flutterAcross;
           float horizSq = windDx * windDx + windDz * windDz;
-          float windDy = -(uForeshortenScale * bend * gust + 0.36 * horizSq);
+          float windDy = -(uForeshortenScale * bend * gust + 0.38 * horizSq);
           vec3 worldWindDisp = vec3(windDx, windDy, windDz);
 
           vec3 colX = worldLinear[0];
@@ -1573,6 +1713,10 @@ function createRibbonGrassMaterial(
             }
           }
 
+          // Ground-Normal Shading Transfer: normalize(mix(terrainNormal, vec3(0.0, 1.0, 0.0), 0.30))
+          vec3 terrainNormal = normalize(colY + vec3(0.0, 0.0001, 0.0));
+          vGhibliWorldNormal = normalize(mix(terrainNormal, vec3(0.0, 1.0, 0.0), 0.30));
+
           vWindGust = gust;
           vGustCrest = gustCrest;
           vInteractorBend = partBend;
@@ -1589,7 +1733,6 @@ function createRibbonGrassMaterial(
           ghibliLocalPos = instanceMatrix * ghibliLocalPos;
         #endif
         vGhibliWorldPos = (modelMatrix * ghibliLocalPos).xyz;
-        vGhibliWorldNormal = vec3(0.0, 1.0, 0.0);
         vBladeMeta = aBladeMeta;
         `
       )
@@ -1606,14 +1749,63 @@ function createRibbonGrassMaterial(
         varying float vGustCrest;
         varying float vInteractorBend;
         varying vec2 vWorldAnchorXZ;
-        uniform vec3 uColTipSage;
-        uniform vec3 uColTipGold;
-        uniform vec3 uColFlowerIvory;
-        uniform vec3 uColFlowerButtercup;
-        uniform vec3 uColFlowerLavender;
+        uniform vec3 uColRootViridian;
+        uniform vec3 uColTroughEmerald;
+        uniform vec3 uColMidMeadow;
+        uniform vec3 uColLushMeadow;
+        uniform vec3 uColGustCrest;
+        uniform vec3 uColRimTip;
+        uniform vec3 uColCrestWhite;
+        uniform vec3 uColSalmonRose;
+        uniform vec3 uColCoralPeach;
         uniform vec3 uColGrassSSS;
+        uniform vec2 uDriftFreqXZ;
         uniform float uIsFernShrub;
         ${GHIBLI_COMMON_GLSL}
+        `
+      )
+      .replace(
+        '#include <lights_physical_pars_fragment>',
+        /* glsl */ `
+        #include <lights_physical_pars_fragment>
+        void RE_Direct_GhibliGrassMatte(
+          const in IncidentLight directLight,
+          const in vec3 geometryPosition,
+          const in vec3 geometryNormal,
+          const in vec3 geometryViewDir,
+          const in vec3 geometryClearcoatNormal,
+          const in PhysicalMaterial material,
+          inout ReflectedLight reflectedLight
+        ) {
+          float dotNL = saturate( dot( geometryNormal, directLight.direction ) );
+          reflectedLight.directDiffuse += dotNL * directLight.color * BRDF_Lambert( material.diffuseContribution );
+        }
+        void RE_IndirectSpecular_GhibliGrassMatte(
+          const in vec3 radiance,
+          const in vec3 irradiance,
+          const in vec3 clearcoatRadiance,
+          const in vec3 geometryPosition,
+          const in vec3 geometryNormal,
+          const in vec3 geometryViewDir,
+          const in vec3 geometryClearcoatNormal,
+          const in PhysicalMaterial material,
+          inout ReflectedLight reflectedLight
+        ) {
+          reflectedLight.indirectDiffuse += material.diffuseContribution * ( irradiance * RECIPROCAL_PI * 0.94 + radiance * 0.03 );
+        }
+        #undef RE_Direct
+        #define RE_Direct RE_Direct_GhibliGrassMatte
+        #undef RE_IndirectSpecular
+        #define RE_IndirectSpecular RE_IndirectSpecular_GhibliGrassMatte
+        `
+      )
+      .replace(
+        '#include <normal_fragment_maps>',
+        /* glsl */ `
+        #include <normal_fragment_maps>
+        // Prevent DoubleSide gl_FrontFacing from flipping back-facing blades into upside-down shadow!
+        normal = normalize(mat3(viewMatrix) * normalize(vGhibliWorldNormal));
+        nonPerturbedNormal = normal;
         `
       )
       .replace(
@@ -1623,30 +1815,45 @@ function createRibbonGrassMaterial(
         {
           float h = clamp(vBladeMeta.x, 0.0, 1.0);
           float bladeHeightFactor = h * (0.35 + 0.65 * h);
+          float gustCrest = clamp(vGustCrest, 0.0, 1.0);
 
-          // Ground-matched base melts 100% seamlessly into computeGhibliMeadowBaseColor at (x, z)
-          vec3 warmBase = diffuseColor.rgb * 1.02;
-          vec3 tipCol = mix(uColTipSage, uColTipGold, clamp(vBladeMeta.y * 0.76, 0.0, 0.66));
+          // *The Wind Rises* velvety gouache gradient:
+          // #356f30 cool viridian root -> #448537 trough -> #5ea43d/#72b844 spring green -> #ace05e/#c6eb75 sunlit crest!
+          vec3 groundBase = diffuseColor.rgb;
+          vec3 deepRoot = mix(groundBase, mix(uColRootViridian, uColTroughEmerald, smoothstep(0.0, 0.30, h)), 0.46 * (1.0 - 0.32 * gustCrest));
+          vec3 springMid = mix(groundBase, mix(uColMidMeadow, uColLushMeadow, clamp(vBladeMeta.y * 0.85 + 0.12, 0.0, 1.0)), 0.64);
+          vec3 sunlitTip = mix(uColLushMeadow, uColGustCrest, 0.56);
 
-          // Subtle Kazuo Oga hillside wildflower tip dabs (#fbf6e4, #f5c84c, #b8a9de) for 180m drift readability
+          vec3 bladeCol = mix(deepRoot, springMid, smoothstep(0.06, 0.58, h));
+          bladeCol = mix(bladeCol, sunlitTip, smoothstep(0.54, 0.98, h) * 0.68);
+
+          // Wind-combed FBM wildflower drift washes (#f8faf0 white crests + #f29b8e/#eb867a salmon-coral swaths)
           if (uIsFernShrub < 0.5) {
-            float tuftHash = ghibliHash21(floor(vWorldAnchorXZ * 1.25));
-            float driftPatch = ghibliFbm2D(vWorldAnchorXZ * 0.055 + vec2(4.2, -7.8));
-            float isFlowerBlade = step(0.84, vBladeMeta.y) * step(0.82, tuftHash) * smoothstep(0.74, 0.98, h);
-            vec3 flowerCol = driftPatch < 0.42
-              ? uColFlowerIvory
-              : (driftPatch < 0.76 ? uColFlowerButtercup : uColFlowerLavender);
-            tipCol = mix(tipCol, flowerCol, isFlowerBlade * 0.85);
+            vec2 wDirF = normalize(uWindDir + vec2(0.0001, 0.0));
+            float alongW = dot(vWorldAnchorXZ, wDirF);
+            float acrossW = vWorldAnchorXZ.x * (-wDirF.y) + vWorldAnchorXZ.y * wDirF.x;
+            float crestSwath = ghibliFbm2D(vec2(alongW * (uDriftFreqXZ.x * 0.86) + 3.7, acrossW * (uDriftFreqXZ.y * 0.86) - 6.2));
+            float salmonSwath = ghibliFbm2D(vec2(alongW * uDriftFreqXZ.x - 8.4, acrossW * uDriftFreqXZ.y + 4.9));
+            float bladeSel = step(0.80, vBladeMeta.y) * smoothstep(0.76, 0.99, h);
+
+            float whiteMask = smoothstep(0.58, 0.74, crestSwath) * bladeSel;
+            float salmonMask = smoothstep(0.57, 0.73, salmonSwath) * (1.0 - whiteMask * 0.75) * bladeSel;
+            vec3 salmonCol = mix(uColSalmonRose, uColCoralPeach, clamp(vBladeMeta.y, 0.0, 1.0));
+
+            bladeCol = mix(bladeCol, salmonCol, salmonMask * 0.72);
+            bladeCol = mix(bladeCol, uColCrestWhite, whiteMask * 0.78);
           }
 
-          vec3 bladeCol = mix(warmBase, mix(warmBase, tipCol, 0.68), smoothstep(0.08, 0.96, h));
-
-          // Kazuo Oga Wind-Crest Sheen: warm sunlit chartreuse-ivory highlight sweeping across hillsides!
-          float gustCrest = clamp(vGustCrest, 0.0, 1.0);
+          // Kazuo Oga Wind-Crest Sheen (#ace05e -> #c6eb75 / vec3(0.86, 0.93, 0.54)) sweeping across hillsides!
           bladeCol = mix(
             bladeCol,
             vec3(0.86, 0.93, 0.54),
             gustCrest * bladeHeightFactor * 0.34 * uDayFactor
+          );
+          bladeCol = mix(
+            bladeCol,
+            uColRimTip,
+            gustCrest * smoothstep(0.66, 1.0, h) * 0.28 * uDayFactor
           );
           bladeCol *= 1.0 + vInteractorBend * 0.10 * uDayFactor;
 
@@ -1673,13 +1880,14 @@ function createRibbonGrassMaterial(
             normalW,
             vGhibliWorldPos,
             diffuseColor.rgb,
-            0.22,
+            0.20,
             0.28
           );
           vec3 viewToCam = normalize(cameraPosition - vGhibliWorldPos);
           float backSun = pow(max(dot(viewToCam, -normalize(uSunDirection)), 0.0), 2.0);
-          outgoingLight += uColGrassSSS * backSun * h * 0.30 * uDayFactor;
-          outgoingLight += vec3(0.86, 0.93, 0.54) * clamp(vGustCrest, 0.0, 1.0) * bladeHeightFactor * 0.12 * uDayFactor;
+          float grazRim = pow(1.0 - clamp(viewToCam.y, 0.0, 1.0), 2.2) * smoothstep(0.55, 1.0, h);
+          outgoingLight += uColGrassSSS * (backSun * h * 0.28 + grazRim * 0.16) * uDayFactor;
+          outgoingLight += uColRimTip * clamp(vGustCrest, 0.0, 1.0) * bladeHeightFactor * 0.12 * uDayFactor;
           outgoingLight = applyGhibliAerialPerspective(outgoingLight, vGhibliWorldPos, 1.0);
         }
         #include <opaque_fragment>
@@ -1691,13 +1899,15 @@ function createRibbonGrassMaterial(
 }
 
 /**
- * Kazuo Oga Matte Gouache 3D Wildflower Tuft Material:
- *  - Renders warm ivory daisies (`#fbf6e4`), golden buttercups (`#f5c84c`), and soft highland lavender (`#b8a9de`)
- *  - Shares exact world-space quadratic wind arc, `-dy` foreshortening, and character parting with `createRibbonGrassMaterial`!
+ * *The Wind Rises* Lacy Gouache 3D Wildflower Drift Material:
+ *  - Renders creamy-white crest blossoms (`#f8faf0`), salmon-rose (`#f29b8e`), coral-peach (`#eb867a`),
+ *    and sunlit buttercups (`#f5cc54`) with ground-transferred normals & pure matte gouache BRDF!
+ *  - Shares exact steady prevailing lean (`28cm`) + gust bow (`+46cm`) + character parting with grass!
  */
 function createWildflowerTuftMaterial(
   sharedUniforms: GhibliShaderUniforms
 ): THREE.MeshStandardMaterial {
+  const cfg = getWindRisesMeadowConfig()
   const mat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
     roughness: 0.82,
@@ -1707,13 +1917,15 @@ function createWildflowerTuftMaterial(
     name: 'NaHangGhibliWildflowerGouache',
   })
 
-  mat.customProgramCacheKey = () => 'nahang_ghibli_wildflower_v2'
+  mat.customProgramCacheKey = () => 'nahang_ghibli_wildflower_v3_wind_rises'
 
   mat.onBeforeCompile = (shader: THREE.WebGLProgramParametersWithUniforms) => {
     bindSharedGhibliUniforms(shader.uniforms, sharedUniforms)
-    shader.uniforms.uColStemBase = { value: new THREE.Color('#4d8f44') }
-    shader.uniforms.uColStemTip = { value: new THREE.Color('#83be4d') }
-    shader.uniforms.uColStamenGold = { value: new THREE.Color('#f0b636') }
+    shader.uniforms.uColStemBase = { value: new THREE.Color(cfg.palette.troughEmeraldHex) }
+    shader.uniforms.uColStemTip = { value: new THREE.Color(cfg.palette.lushMeadowHex) }
+    shader.uniforms.uColStamenGold = { value: new THREE.Color('#f4c64e') }
+    shader.uniforms.uSteadyLeanM = { value: cfg.blade.steadyPrevailingLeanM }
+    shader.uniforms.uWindBendScale = { value: cfg.blade.grassQuadraticBendM }
 
     shader.vertexShader = shader.vertexShader
       .replace(
@@ -1729,6 +1941,8 @@ function createWildflowerTuftMaterial(
         uniform float uWindStrength;
         uniform vec2 uWindDir;
         uniform vec4 uInteractorPos;
+        uniform float uSteadyLeanM;
+        uniform float uWindBendScale;
         ${GHIBLI_WIND_GLSL}
         `
       )
@@ -1736,7 +1950,7 @@ function createWildflowerTuftMaterial(
         '#include <beginnormal_vertex>',
         /* glsl */ `
         #include <beginnormal_vertex>
-        objectNormal = normalize(vec3(objectNormal.x * 0.16, 0.985, objectNormal.z * 0.16));
+        objectNormal = vec3(0.0, 1.0, 0.0);
         `
       )
       .replace(
@@ -1762,16 +1976,17 @@ function createWildflowerTuftMaterial(
           float gust = sampleTravelingWindGust(worldVertBefore.xz, uTime, uWindDir, uWindStrength);
           float gustCrest = sampleGhibliWindSheen(worldVertBefore.xz, uTime, uWindDir, uWindStrength);
 
-          float arcReach = gust * 0.64 * bend;
+          float prevailingGain = clamp(0.48 + 0.78 * uWindStrength, 0.25, 1.15);
+          float arcReach = (uSteadyLeanM * prevailingGain + gust * uWindBendScale) * bend;
           float flutterPhase = uTime * 5.6 + aFlowerMeta.y * 23.0 + dot(worldVertBefore.xz, vec2(0.47, -0.39));
-          float flutterAmp = (0.015 + 0.062 * gust + 0.032 * gustCrest) * bend;
+          float flutterAmp = (0.012 + 0.048 * gust + 0.028 * gustCrest) * bend;
           float flutterAlong = sin(flutterPhase) * flutterAmp;
-          float flutterAcross = cos(flutterPhase * 1.27 + 1.1) * flutterAmp * 0.68;
+          float flutterAcross = cos(flutterPhase * 1.27 + 1.1) * flutterAmp * 0.62;
 
           float windDx = wDir.x * (arcReach + flutterAlong) + wPerp.x * flutterAcross;
           float windDz = wDir.y * (arcReach + flutterAlong) + wPerp.y * flutterAcross;
           float horizSq = windDx * windDx + windDz * windDz;
-          float windDy = -(0.24 * bend * gust + 0.36 * horizSq);
+          float windDy = -(0.18 * bend * gust + 0.38 * horizSq);
           vec3 worldWindDisp = vec3(windDx, windDy, windDz);
 
           vec3 colX = worldLinear[0];
@@ -1800,6 +2015,9 @@ function createWildflowerTuftMaterial(
               );
             }
           }
+
+          vec3 terrainNormal = normalize(colY + vec3(0.0, 0.0001, 0.0));
+          vGhibliWorldNormal = normalize(mix(terrainNormal, vec3(0.0, 1.0, 0.0), 0.30));
           vGustCrest = gustCrest;
         }
         `
@@ -1813,7 +2031,6 @@ function createWildflowerTuftMaterial(
           ghibliLocalPos = instanceMatrix * ghibliLocalPos;
         #endif
         vGhibliWorldPos = (modelMatrix * ghibliLocalPos).xyz;
-        vGhibliWorldNormal = vec3(0.0, 1.0, 0.0);
         vFlowerMeta = aFlowerMeta;
         `
       )
@@ -1834,18 +2051,62 @@ function createWildflowerTuftMaterial(
         `
       )
       .replace(
+        '#include <lights_physical_pars_fragment>',
+        /* glsl */ `
+        #include <lights_physical_pars_fragment>
+        void RE_Direct_GhibliWildflowerMatte(
+          const in IncidentLight directLight,
+          const in vec3 geometryPosition,
+          const in vec3 geometryNormal,
+          const in vec3 geometryViewDir,
+          const in vec3 geometryClearcoatNormal,
+          const in PhysicalMaterial material,
+          inout ReflectedLight reflectedLight
+        ) {
+          float dotNL = saturate( dot( geometryNormal, directLight.direction ) );
+          reflectedLight.directDiffuse += dotNL * directLight.color * BRDF_Lambert( material.diffuseContribution );
+        }
+        void RE_IndirectSpecular_GhibliWildflowerMatte(
+          const in vec3 radiance,
+          const in vec3 irradiance,
+          const in vec3 clearcoatRadiance,
+          const in vec3 geometryPosition,
+          const in vec3 geometryNormal,
+          const in vec3 geometryViewDir,
+          const in vec3 geometryClearcoatNormal,
+          const in PhysicalMaterial material,
+          inout ReflectedLight reflectedLight
+        ) {
+          reflectedLight.indirectDiffuse += material.diffuseContribution * ( irradiance * RECIPROCAL_PI * 0.94 + radiance * 0.03 );
+        }
+        #undef RE_Direct
+        #define RE_Direct RE_Direct_GhibliWildflowerMatte
+        #undef RE_IndirectSpecular
+        #define RE_IndirectSpecular RE_IndirectSpecular_GhibliWildflowerMatte
+        `
+      )
+      .replace(
+        '#include <normal_fragment_maps>',
+        /* glsl */ `
+        #include <normal_fragment_maps>
+        normal = normalize(mat3(viewMatrix) * normalize(vGhibliWorldNormal));
+        nonPerturbedNormal = normal;
+        `
+      )
+      .replace(
         '#include <color_fragment>',
         /* glsl */ `
         #include <color_fragment>
         {
           float h = clamp(vFlowerMeta.x, 0.0, 1.0);
           float partKind = vFlowerMeta.z;
-          vec3 stemCol = mix(uColStemBase, uColStemTip, smoothstep(0.0, 0.75, h));
+          vec3 stemCol = mix(uColStemBase, uColStemTip, smoothstep(0.0, 0.78, h));
           vec3 petalCol = diffuseColor.rgb;
+          vec3 coreCol = mix(uColStamenGold, petalCol, 0.35);
           vec3 col = partKind < 0.25
             ? stemCol
-            : (partKind < 0.75 ? uColStamenGold : mix(uColStamenGold, petalCol, 0.88));
-          col = mix(col, vec3(0.95, 0.97, 0.78), clamp(vGustCrest, 0.0, 1.0) * h * 0.22 * uDayFactor);
+            : (partKind < 0.75 ? coreCol : mix(coreCol, petalCol, 0.92));
+          col = mix(col, vec3(0.97, 0.98, 0.90), clamp(vGustCrest, 0.0, 1.0) * h * 0.20 * uDayFactor);
           diffuseColor.rgb = col * mix(1.0, 0.86, uWetness * 0.6);
         }
         `
@@ -1865,10 +2126,10 @@ function createWildflowerTuftMaterial(
             normalW,
             vGhibliWorldPos,
             diffuseColor.rgb,
-            0.22,
+            0.20,
             0.28
           );
-          outgoingLight += diffuseColor.rgb * smoothstep(0.4, 1.0, vFlowerMeta.z) * 0.14 * uDayFactor;
+          outgoingLight += diffuseColor.rgb * smoothstep(0.4, 1.0, vFlowerMeta.z) * 0.18 * uDayFactor;
           outgoingLight = applyGhibliAerialPerspective(outgoingLight, vGhibliWorldPos, 1.0);
         }
         #include <opaque_fragment>
@@ -2310,12 +2571,18 @@ interface InstanceTransformColor {
   yaw: number
   tiltX: number
   tiltZ: number
+  nx?: number
+  ny?: number
+  nz?: number
   scaleXZ: number
   scaleY: number
   r: number
   g: number
   b: number
 }
+
+const _tmpSlopeNorm = new THREE.Vector3()
+const _tmpQuatYaw = new THREE.Quaternion()
 
 function populateInstancedMesh(
   geom: THREE.BufferGeometry,
@@ -2341,8 +2608,15 @@ function populateInstancedMesh(
   for (let i = 0; i < items.length; i++) {
     const it = items[i]
     _tmpPos.set(it.x, it.y, it.z)
-    _tmpEuler.set(it.tiltX, it.yaw, it.tiltZ)
-    _tmpQuat.setFromEuler(_tmpEuler)
+    if (it.ny !== undefined) {
+      _tmpSlopeNorm.set(it.nx ?? 0, it.ny, it.nz ?? 0).normalize()
+      _tmpQuat.setFromUnitVectors(UP, _tmpSlopeNorm)
+      _tmpQuatYaw.setFromAxisAngle(UP, it.yaw)
+      _tmpQuat.multiply(_tmpQuatYaw)
+    } else {
+      _tmpEuler.set(it.tiltX, it.yaw, it.tiltZ)
+      _tmpQuat.setFromEuler(_tmpEuler)
+    }
     _tmpScale.set(it.scaleXZ, it.scaleY, it.scaleXZ)
     _tmpMatrix.compose(_tmpPos, _tmpQuat, _tmpScale)
     mesh.setMatrixAt(i, _tmpMatrix)
@@ -2463,8 +2737,12 @@ export function createNaHangForestsAndMeadows(
     terrain.worldDepthM,
     clearings
   )
-  const maxGrassTufts =
-    options.maxGrassTufts ?? GHIBLI_BREEZE_AND_KOMOREBI_SPEC.meadowScatter.highMaxGrassTufts
+  const windRisesCfg = getWindRisesMeadowConfig()
+  const defaultMaxGrassTufts = Math.max(
+    windRisesCfg.blade.highMaxGrassTufts,
+    GHIBLI_BREEZE_AND_KOMOREBI_SPEC.meadowScatter.highMaxGrassTufts
+  )
+  const maxGrassTufts = options.maxGrassTufts ?? defaultMaxGrassTufts
 
   // Upgraded multi-hue Kazuo Oga Northern Vietnam botanical palette in linear space
   const colLimeGold = new THREE.Color('#b8dc56')
@@ -2482,10 +2760,11 @@ export function createNaHangForestsAndMeadows(
   const colWarmTimber = new THREE.Color('#7a5b47')
   const colDarkTimber = new THREE.Color('#4d3c34')
 
-  // Studio Ghibli / Kazuo Oga Wildflower Accent Pigments
-  const colWildflowerDaisyIvory = new THREE.Color('#fbf6e4')
-  const colWildflowerButtercup = new THREE.Color('#f5c84c')
-  const colWildflowerLavender = new THREE.Color('#b8a9de')
+  // *The Wind Rises* Sweeping FBM Wildflower Drift Pigments
+  const colWildflowerCrestWhite = new THREE.Color(windRisesCfg.wildflowers.crestWhiteHex)
+  const colWildflowerSalmonRose = new THREE.Color(windRisesCfg.wildflowers.salmonRoseHex)
+  const colWildflowerCoralPeach = new THREE.Color(windRisesCfg.wildflowers.coralPeachHex)
+  const colWildflowerButtercup = new THREE.Color(windRisesCfg.wildflowers.buttercupHex)
 
   const broadleafAList: InstanceTransformColor[] = []
   const broadleafBList: InstanceTransformColor[] = []
@@ -2741,53 +3020,88 @@ export function createNaHangForestsAndMeadows(
     bambooLeafList
   )
 
-  // 2. Organic Halton-Sampled Ground-Matched Ribbon Grass & Wildflower Meadows
-  //    Strictly 100% clear of roads (>= 4.85m), water, structures, and paved courtyards!
+  // 2. *The Wind Rises* 52,000-Tuft Velvety Sea of Grass & Sweeping FBM Wildflower Drifts
+  //    Strictly 100% clear of roadbeds (>= 4.45m), water, structures, and paved courtyards!
   const rawGrassList: InstanceTransformColor[] = []
   const rawWildflowerList: InstanceTransformColor[] = []
-  const maxWildflowerTufts = Math.max(16, Math.round(maxGrassTufts * 0.16))
+  const maxWildflowerTufts = Math.max(24, Math.round(maxGrassTufts * 0.19))
+
+  const wDefX = GHIBLI_BREEZE_AND_KOMOREBI_SPEC.windField.defaultDirXZ[0]
+  const wDefZ = GHIBLI_BREEZE_AND_KOMOREBI_SPEC.windField.defaultDirXZ[1]
+  const wDefLen = Math.hypot(wDefX, wDefZ) || 1.0
+  const windUx = wDefX / wDefLen
+  const windUz = wDefZ / wDefLen
+  const driftFreqX = windRisesCfg.wildflowers.driftFreqXZ[0]
+  const driftFreqZ = windRisesCfg.wildflowers.driftFreqXZ[1]
+  const whiteTipHeightScale = windRisesCfg.wildflowers.whiteTipHeightScale
 
   const pushWildflowerIfEligible = (
     x: number,
     y: number,
     z: number,
     nx: number,
+    ny: number,
     nz: number,
     seedVal: number
   ): void => {
     if (rawWildflowerList.length >= maxWildflowerTufts) return
-    const wfChance = hash11(seedVal * 6.13 + 41.9)
-    if (wfChance > 0.24) return
-    const drift = sampleCpuGouacheFbm(x * 0.038 + 6.4, z * 0.038 - 5.1)
-    const mixJitter = (hash11(seedVal * 2.77 + 11.5) - 0.5) * 0.18
-    const speciesSelector = drift + mixJitter
-    if (speciesSelector < 0.44) {
-      _tmpColor2.copy(colWildflowerDaisyIvory)
-    } else if (speciesSelector < 0.76) {
+
+    // Project into wind-combed hillside coordinates so flowers form sweeping painted ribbons!
+    const alongW = x * windUx + z * windUz
+    const acrossW = -x * windUz + z * windUx
+    const crestElevBoost = Math.min(0.08, Math.max(0.0, (y - terrain.tailraceWaterY - 8.0) * 0.0022))
+    const crestSwath =
+      sampleCpuGouacheFbm(alongW * (driftFreqX * 0.86) + 3.7, acrossW * (driftFreqZ * 0.86) - 6.2) +
+      crestElevBoost
+    const salmonSwath = sampleCpuGouacheFbm(alongW * driftFreqX - 8.4, acrossW * driftFreqZ + 4.9)
+    const buttercupSwath = sampleCpuGouacheFbm(
+      alongW * (driftFreqX * 1.12) + 14.1,
+      acrossW * (driftFreqZ * 0.95) + 9.3
+    )
+
+    const wfRoll = hash11(seedVal * 6.13 + 41.9)
+    const toneMix = hash11(seedVal * 2.77 + 11.5)
+    let heightBoost = 1.0
+
+    if (crestSwath > 0.51 && wfRoll < Math.min(0.68, (crestSwath - 0.46) * 2.4)) {
+      // Lacy creamy-white blossom clusters (#f8faf0) rising 1.15x above grass tips along sunlit crests!
+      _tmpColor2.copy(colWildflowerCrestWhite)
+      heightBoost = whiteTipHeightScale
+    } else if (salmonSwath > 0.51 && wfRoll < Math.min(0.64, (salmonSwath - 0.46) * 2.3)) {
+      // Diagonal salmon-pink / coral-peach wildflower drifts (#f29b8e / #eb867a) sweeping through green grass!
+      _tmpColor2.copy(colWildflowerSalmonRose).lerp(colWildflowerCoralPeach, toneMix)
+      heightBoost = 0.96 + toneMix * 0.08
+    } else if (buttercupSwath > 0.57 && wfRoll < Math.min(0.45, (buttercupSwath - 0.52) * 1.9)) {
+      // Warm sunlit buttercup accents (#f5cc54)
       _tmpColor2.copy(colWildflowerButtercup)
+      heightBoost = 0.92 + toneMix * 0.08
     } else {
-      _tmpColor2.copy(colWildflowerLavender)
+      return
     }
-    const wfScale = 0.88 + hash11(seedVal * 4.37 + 8.1) * 0.46
+
+    const wfScale = 0.88 + hash11(seedVal * 4.37 + 8.1) * 0.36
     rawWildflowerList.push({
       x,
       y,
       z,
-      yaw: wfChance * Math.PI * 8.0,
+      yaw: wfRoll * Math.PI * 8.0,
       tiltX: nz * 0.26,
       tiltZ: -nx * 0.26,
-      scaleXZ: wfScale * 1.12,
-      scaleY: wfScale,
+      nx,
+      ny,
+      nz,
+      scaleXZ: wfScale * 1.18,
+      scaleY: wfScale * heightBoost,
       r: _tmpColor2.r,
       g: _tmpColor2.g,
       b: _tmpColor2.b,
     })
   }
 
-  // Pass A: Focal clearings, Tày terraced rice/tea bund margins, watermill gorge & village lawns
+  // Pass A: Dense velvety sea across focal clearings, Tày foothill terraces, watermill gorge & village lawns
   let haltonSeed = 1
-  const passACap = Math.max(Math.min(maxGrassTufts, 64), Math.round(maxGrassTufts * 0.5))
-  const densityScale = Math.min(1.8, Math.max(0.25, maxGrassTufts / 28000))
+  const passACap = Math.max(Math.min(maxGrassTufts, 64), Math.round(maxGrassTufts * 0.54))
+  const densityScale = Math.min(2.2, Math.max(0.25, maxGrassTufts / 32000))
 
   for (
     let cIdx = 0;
@@ -2795,10 +3109,10 @@ export function createNaHangForestsAndMeadows(
     cIdx++
   ) {
     const zone = meadowScatterZones[cIdx]
-    const rMax = zone.outerRadiusM * 0.98
+    const rMax = zone.outerRadiusM * 0.99
     const areaSamples = Math.max(
-      24,
-      Math.round(rMax * rMax * 0.82 * (zone.grassDensity ?? 1.0) * densityScale)
+      32,
+      Math.round(rMax * rMax * 1.12 * (zone.grassDensity ?? 1.0) * densityScale)
     )
 
     for (let s = 0; s < areaSamples && rawGrassList.length < passACap; s++, haltonSeed++) {
@@ -2819,29 +3133,30 @@ export function createNaHangForestsAndMeadows(
       const patchFbm = sampleCpuGouacheFbm(x * 0.042 + 3.1, z * 0.042 - 2.7)
       const edgeT = Math.max(
         0.0,
-        (dist - zone.innerRadiusM * 0.78) / Math.max(1.0, rMax - zone.innerRadiusM * 0.78)
+        (dist - zone.innerRadiusM * 0.84) / Math.max(1.0, rMax - zone.innerRadiusM * 0.84)
       )
-      const keepProb = (1.0 - edgeT * edgeT * 0.92) * (0.58 + 0.52 * patchFbm)
+      const keepProb = (1.0 - edgeT * edgeT * 0.85) * (0.72 + 0.36 * patchFbm)
       if (r1 > keepProb) continue
 
       const roadDist = terrain.getRoadDistance?.(x, z) ?? 999.0
-      if (roadDist < 4.9) continue
-      if (!isClearOfWaterAndStructures(terrain, x, z, 2.2, 2.5, courtyards)) continue
+      if (roadDist < 4.45) continue
+      if (!isClearOfWaterAndStructures(terrain, x, z, 2.1, 2.4, courtyards)) continue
 
       const y = terrain.getTerrainHeight(x, z)
       if (y < terrain.tailraceWaterY + 0.5) continue
       if (roadDist < 14.8 && y >= terrain.reservoirWaterY + 2.5) continue
 
       const n = terrain.getTerrainNormal(x, z, _tmpNormal)
-      if (1.0 - n.y > 0.46) continue
+      if (1.0 - n.y > 0.48) continue
 
       const biome = terrain.getBiomeSample(x, z)
       if (biome.rock > 0.46 || biome.built > 0.18) continue
 
       computeGhibliMeadowBaseColor(terrain, x, z, _tmpColor)
 
-      const edgeTaper = 1.0 - edgeT * 0.32
-      const tuftScale = (0.94 + r2 * 0.68) * edgeTaper
+      const trailSoftTaper = Math.min(1.0, 0.58 + Math.max(0.0, roadDist - 4.45) * 0.12)
+      const edgeTaper = (1.0 - edgeT * 0.26) * trailSoftTaper
+      const tuftScale = (0.96 + r2 * 0.54) * edgeTaper
       rawGrassList.push({
         x,
         y,
@@ -2849,44 +3164,48 @@ export function createNaHangForestsAndMeadows(
         yaw: r1 * Math.PI * 2.0,
         tiltX: n.z * 0.28,
         tiltZ: -n.x * 0.28,
-        scaleXZ: tuftScale * 1.28,
-        scaleY: tuftScale * (0.95 + r1 * 0.38),
+        nx: n.x,
+        ny: n.y,
+        nz: n.z,
+        scaleXZ: tuftScale * 1.38,
+        scaleY: tuftScale * (0.92 + r1 * 0.28),
         r: _tmpColor.r,
         g: _tmpColor.g,
         b: _tmpColor.b,
       })
-      pushWildflowerIfEligible(x, y, z, n.x, n.z, haltonSeed)
+      pushWildflowerIfEligible(x, y, z, n.x, n.y, n.z, haltonSeed)
     }
   }
 
-  // Pass B: Village footpath verges & scenic hillside road borders (4.9m..16.5m road shoulder band)
-  const passBCap = Math.round(maxGrassTufts * 0.64)
-  const vergeCandidates = Math.min(42000, Math.max(240, maxGrassTufts * 2))
+  // Pass B: Soft grass blades leaning gently along dirt trail & hillside road margins (4.45m..16.5m)
+  const passBCap = Math.round(maxGrassTufts * 0.70)
+  const vergeCandidates = Math.min(82000, Math.max(320, maxGrassTufts * 2))
   for (let v = 1; v <= vergeCandidates && rawGrassList.length < passBCap; v++, haltonSeed++) {
     const x = -halfW + halton(haltonSeed, 2) * spanX
     const z = -halfD + halton(haltonSeed, 3) * spanZ
 
     const roadDist = terrain.getRoadDistance?.(x, z) ?? 999.0
-    if (roadDist < 4.9 || roadDist > 16.5) continue
-    if (!isClearOfWaterAndStructures(terrain, x, z, 2.2, 2.6, courtyards)) continue
+    if (roadDist < 4.45 || roadDist > 16.5) continue
+    if (!isClearOfWaterAndStructures(terrain, x, z, 2.1, 2.5, courtyards)) continue
 
     const y = terrain.getTerrainHeight(x, z)
     if (y < terrain.tailraceWaterY + 0.5) continue
     if (roadDist < 14.8 && y >= terrain.reservoirWaterY + 2.5) continue
 
     const n = terrain.getTerrainNormal(x, z, _tmpNormal)
-    if (1.0 - n.y > 0.44) continue
+    if (1.0 - n.y > 0.46) continue
 
     const biome = terrain.getBiomeSample(x, z)
-    if (biome.rock > 0.45 || biome.built > 0.18 || biome.ndvi < 0.26) continue
+    if (biome.rock > 0.46 || biome.built > 0.18 || biome.ndvi < 0.25) continue
 
-    const vergeFade = 1.0 - Math.max(0.0, (roadDist - 8.5) / 8.0) * 0.55
+    const vergeFade = 1.0 - Math.max(0.0, (roadDist - 8.5) / 8.0) * 0.45
     const r1 = hash11(haltonSeed * 1.91 + 7.4)
-    if (r1 > vergeFade * 0.85) continue
+    if (r1 > vergeFade * 0.92) continue
 
     computeGhibliMeadowBaseColor(terrain, x, z, _tmpColor)
     const r2 = hash11(haltonSeed * 3.47 + 15.2)
-    const sc = 0.86 + r2 * 0.58
+    const trailSoftTaper = Math.min(1.0, 0.56 + Math.max(0.0, roadDist - 4.45) * 0.12)
+    const sc = (0.90 + r2 * 0.48) * trailSoftTaper
     rawGrassList.push({
       x,
       y,
@@ -2894,18 +3213,21 @@ export function createNaHangForestsAndMeadows(
       yaw: r2 * Math.PI * 2.0,
       tiltX: n.z * 0.28,
       tiltZ: -n.x * 0.28,
-      scaleXZ: sc * 1.22,
-      scaleY: sc * (0.94 + r1 * 0.34),
+      nx: n.x,
+      ny: n.y,
+      nz: n.z,
+      scaleXZ: sc * 1.35,
+      scaleY: sc * (0.90 + r1 * 0.28),
       r: _tmpColor.r,
       g: _tmpColor.g,
       b: _tmpColor.b,
     })
-    pushWildflowerIfEligible(x, y, z, n.x, n.z, haltonSeed)
+    pushWildflowerIfEligible(x, y, z, n.x, n.y, n.z, haltonSeed)
   }
 
   // Pass C: Sunlit riverside & reservoir cove grassy banks
-  const passCCap = Math.round(maxGrassTufts * 0.78)
-  const bankCandidates = Math.min(36000, Math.max(240, Math.round(maxGrassTufts * 1.6)))
+  const passCCap = Math.round(maxGrassTufts * 0.82)
+  const bankCandidates = Math.min(64000, Math.max(320, Math.round(maxGrassTufts * 1.6)))
   for (let b = 1; b <= bankCandidates && rawGrassList.length < passCCap; b++, haltonSeed++) {
     const x = -halfW + halton(haltonSeed, 2) * spanX
     const z = -halfD + halton(haltonSeed, 3) * spanZ
@@ -2917,23 +3239,23 @@ export function createNaHangForestsAndMeadows(
     if (!onTailraceBank && !onReservoirBank) continue
 
     const roadDist = terrain.getRoadDistance?.(x, z) ?? 999.0
-    if (roadDist < 4.9) continue
+    if (roadDist < 4.45) continue
     if (roadDist < 14.8 && y >= terrain.reservoirWaterY + 2.5) continue
-    if (!isClearOfWaterAndStructures(terrain, x, z, 2.2, 2.6, courtyards)) continue
+    if (!isClearOfWaterAndStructures(terrain, x, z, 2.1, 2.5, courtyards)) continue
 
     const n = terrain.getTerrainNormal(x, z, _tmpNormal)
-    if (1.0 - n.y > 0.45) continue
+    if (1.0 - n.y > 0.46) continue
 
     const biome = terrain.getBiomeSample(x, z)
-    if (biome.rock > 0.44 || biome.built > 0.16 || biome.ndvi < 0.28) continue
+    if (biome.rock > 0.44 || biome.built > 0.16 || biome.ndvi < 0.26) continue
 
     const bankPatch = sampleCpuGouacheFbm(x * 0.034 + 9.2, z * 0.034 - 4.6)
     const r1 = hash11(haltonSeed * 2.33 + 13.8)
-    if (r1 > 0.38 + bankPatch * 0.62) continue
+    if (r1 > 0.48 + bankPatch * 0.55) continue
 
     computeGhibliMeadowBaseColor(terrain, x, z, _tmpColor)
     const r2 = hash11(haltonSeed * 4.09 + 21.6)
-    const sc = 0.9 + r2 * 0.62
+    const sc = 0.94 + r2 * 0.54
     rawGrassList.push({
       x,
       y,
@@ -2941,17 +3263,20 @@ export function createNaHangForestsAndMeadows(
       yaw: r2 * Math.PI * 2.0,
       tiltX: n.z * 0.28,
       tiltZ: -n.x * 0.28,
-      scaleXZ: sc * 1.24,
-      scaleY: sc * (0.96 + r1 * 0.36),
+      nx: n.x,
+      ny: n.y,
+      nz: n.z,
+      scaleXZ: sc * 1.36,
+      scaleY: sc * (0.94 + r1 * 0.28),
       r: _tmpColor.r,
       g: _tmpColor.g,
       b: _tmpColor.b,
     })
-    pushWildflowerIfEligible(x, y, z, n.x, n.z, haltonSeed)
+    pushWildflowerIfEligible(x, y, z, n.x, n.y, n.z, haltonSeed)
   }
 
-  // Pass D: Rolling sunlit hillsides & terraced contour benches across the entire valley
-  const hillsideCandidates = Math.min(140000, Math.max(600, maxGrassTufts * 5))
+  // Pass D: Continuous velvety hillsides & terraced contour benches across the valley
+  const hillsideCandidates = Math.min(280000, Math.max(800, maxGrassTufts * 6))
   for (
     let k = 1;
     k <= hillsideCandidates && rawGrassList.length < maxGrassTufts;
@@ -2961,22 +3286,22 @@ export function createNaHangForestsAndMeadows(
     const z = -halfD + halton(haltonSeed, 3) * spanZ
 
     const patchVal = sampleCpuGouacheFbm(x * 0.024 + 11.4, z * 0.024 - 7.9)
-    if (patchVal < 0.28) continue
+    if (patchVal < 0.20) continue
 
     const r1 = hash11(haltonSeed * 1.63 + 9.2)
-    if (r1 > (patchVal - 0.22) * 1.75) continue
+    if (r1 > (patchVal - 0.14) * 1.95) continue
 
     const roadDist = terrain.getRoadDistance?.(x, z) ?? 999.0
-    if (roadDist < 4.95) continue
-    if (!isClearOfWaterAndStructures(terrain, x, z, 2.2, 2.8, courtyards)) continue
+    if (roadDist < 4.5) continue
+    if (!isClearOfWaterAndStructures(terrain, x, z, 2.1, 2.7, courtyards)) continue
 
     const biome = terrain.getBiomeSample(x, z)
     if (
-      biome.ndvi < 0.28 ||
-      biome.rock > 0.45 ||
+      biome.ndvi < 0.26 ||
+      biome.rock > 0.46 ||
       biome.built > 0.16 ||
-      biome.forest > 0.8 ||
-      (biome.meadow < 0.18 && biome.forest > 0.62)
+      biome.forest > 0.84 ||
+      (biome.meadow < 0.14 && biome.forest > 0.68)
     ) {
       continue
     }
@@ -2986,11 +3311,11 @@ export function createNaHangForestsAndMeadows(
     if (roadDist < 14.8 && y >= terrain.reservoirWaterY + 2.5) continue
 
     const n = terrain.getTerrainNormal(x, z, _tmpNormal)
-    if (1.0 - n.y > 0.46) continue
+    if (1.0 - n.y > 0.48) continue
 
     computeGhibliMeadowBaseColor(terrain, x, z, _tmpColor)
     const r2 = hash11(haltonSeed * 3.71 + 2.8)
-    const sc = 0.86 + r2 * 0.62
+    const sc = 0.90 + r2 * 0.54
     rawGrassList.push({
       x,
       y,
@@ -2998,19 +3323,22 @@ export function createNaHangForestsAndMeadows(
       yaw: r2 * Math.PI * 2.0,
       tiltX: n.z * 0.28,
       tiltZ: -n.x * 0.28,
-      scaleXZ: sc * 1.2,
-      scaleY: sc * (0.94 + r1 * 0.34),
+      nx: n.x,
+      ny: n.y,
+      nz: n.z,
+      scaleXZ: sc * 1.34,
+      scaleY: sc * (0.92 + r1 * 0.28),
       r: _tmpColor.r,
       g: _tmpColor.g,
       b: _tmpColor.b,
     })
-    pushWildflowerIfEligible(x, y, z, n.x, n.z, haltonSeed)
+    pushWildflowerIfEligible(x, y, z, n.x, n.y, n.z, haltonSeed)
   }
 
   // Pass E: Low Ghibli meadow fern & woodland edge shrub rosettes along grove margins & damp clearings
   const rawFernList: InstanceTransformColor[] = []
-  const maxFernRosettes = Math.max(24, Math.min(1080, Math.round(maxGrassTufts * 0.038)))
-  const fernCandidates = Math.min(9600, maxFernRosettes * 10)
+  const maxFernRosettes = Math.max(24, Math.min(1150, Math.round(maxGrassTufts * 0.024)))
+  const fernCandidates = Math.min(10800, maxFernRosettes * 10)
   for (let m = 1; m <= fernCandidates && rawFernList.length < maxFernRosettes; m++, haltonSeed++) {
     const x = -halfW + halton(haltonSeed, 2) * spanX
     const z = -halfD + halton(haltonSeed, 3) * spanZ
@@ -3047,6 +3375,9 @@ export function createNaHangForestsAndMeadows(
       yaw: r2 * Math.PI * 2.0,
       tiltX: n.z * 0.26,
       tiltZ: -n.x * 0.26,
+      nx: n.x,
+      ny: n.y,
+      nz: n.z,
       scaleXZ: sc * 1.12,
       scaleY: sc,
       r: _tmpColor.r,

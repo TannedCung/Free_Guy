@@ -883,12 +883,12 @@ export function enforceGhibliGouacheMaterial(
   }
 }
 
-// Pre-allocated linear palette colors synced with upgraded Kazuo Oga TerrainShader.ts greens!
-const _colGoldenChartreuse = new THREE.Color('#a6cf52')
-const _colSpringMeadow = new THREE.Color('#8bc44a')
-const _colEmeraldSlope = new THREE.Color('#479c4f')
-const _colDeepViridian = new THREE.Color('#348552')
-const _colWarmStraw = new THREE.Color('#e2ca68')
+// Pre-allocated linear palette colors synced with *The Wind Rises* / Kazuo Oga hillside greens!
+const _colRootViridian = new THREE.Color('#356f30')
+const _colTroughEmerald = new THREE.Color('#448537')
+const _colMidMeadow = new THREE.Color('#5ea43d')
+const _colLushMeadow = new THREE.Color('#72b844')
+const _colGoldenChartreuse = new THREE.Color('#ace05e')
 const _scratchNormal = new THREE.Vector3()
 
 function cpuHash21(x: number, z: number): number {
@@ -934,9 +934,9 @@ export function sampleCpuGouacheFbm(x: number, z: number): number {
 }
 
 /**
- * Samples the exact underlying Kazuo Oga gouache meadow pigment at `(x, z)` so instanced
- * ribbon grass tufts in `ForestsAndMeadows.ts` melt seamlessly into `TerrainShader.ts`
- * like *My Neighbor Totoro* / *Breath of the Wild*.
+ * Samples the exact underlying Kazuo Oga / *The Wind Rises* gouache meadow pigment at `(x, z)`
+ * (`#356f30` -> `#448537` -> `#5ea43d` -> `#72b844` -> `#ace05e`) so instanced grass tufts in
+ * `ForestsAndMeadows.ts` melt seamlessly into hillside terrain with zero color seam!
  * Mutates `outColor` in place with zero heap allocations.
  */
 export function computeGhibliMeadowBaseColor(
@@ -952,30 +952,27 @@ export function computeGhibliMeadowBaseColor(
   const macroPatch = sampleCpuGouacheFbm(x * 0.011, z * 0.011)
   const brushPatch = sampleCpuGouacheFbm(x * 0.042 + 7.3, z * 0.042 - 4.1)
 
-  // Vibrant Kazuo Oga spring meadow (#8bc44a) -> sunlit golden-chartreuse (#a6cf52)
+  // *The Wind Rises* fresh spring hillside ramp: #448537 -> #5ea43d -> #72b844 -> #ace05e
   const sunlitMix = Math.max(
     0.0,
-    Math.min(1.0, 0.52 + biome.meadow * 0.38 + (macroPatch - 0.5) * 0.68 - biome.forest * 0.26)
+    Math.min(1.0, 0.5 + biome.meadow * 0.4 + (macroPatch - 0.5) * 0.62 - biome.forest * 0.24)
   )
-  outColor.copy(_colEmeraldSlope).lerp(_colSpringMeadow, Math.min(1.0, sunlitMix * 1.18))
-  outColor.lerp(_colGoldenChartreuse, Math.max(0.0, sunlitMix - 0.28) * 0.92)
+  outColor.copy(_colTroughEmerald).lerp(_colMidMeadow, Math.min(1.0, sunlitMix * 1.35))
+  outColor.lerp(_colLushMeadow, Math.max(0.0, Math.min(1.0, (sunlitMix - 0.18) * 1.15)))
+  outColor.lerp(
+    _colGoldenChartreuse,
+    Math.max(0.0, Math.min(0.42, (sunlitMix - 0.44) * 0.68 + (brushPatch - 0.5) * 0.18))
+  )
 
-  // Deepen toward saturated emerald-viridian (#348552) under dense forest canopy
+  // Deepen toward cool viridian (#356f30) under dense forest canopy & steep shaded hollows
   const forestShade = Math.max(
     0.0,
-    Math.min(0.62, biome.forest * 0.5 + Math.max(0.0, biome.ndvi - 0.66) * 0.34)
-  )
-  outColor.lerp(_colDeepViridian, forestShade * 0.48)
-
-  // Warm golden butter-straw gouache patches in sunlit clearings
-  const strawWeight = Math.max(
-    0.0,
     Math.min(
-      0.34,
-      (1.0 - biome.forest) * 0.22 * Math.max(0.0, brushPatch - 0.48) * 2.1 + slope * 0.08
+      0.64,
+      biome.forest * 0.48 + Math.max(0.0, biome.ndvi - 0.68) * 0.3 + slope * 0.14
     )
   )
-  outColor.lerp(_colWarmStraw, strawWeight)
+  outColor.lerp(_colRootViridian, forestShade * 0.52)
 
   return outColor
 }

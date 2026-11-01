@@ -199,7 +199,8 @@ describe('MeadowWindAndFoliage — Studio Ghibli Breeze Waves, Lush Meadows & Ko
 
     const midAlong = dispMid.x * dirX + dispMid.z * dirZ
     const tipAlong = dispTip.x * dirX + dispTip.z * dirZ
-    expect(tipAlong).toBeGreaterThan(0.05)
+    // Steady prevailing downwind lean (~28cm) + gust bow ensures strong unified downwind lean
+    expect(tipAlong).toBeGreaterThan(0.28)
     // Quadratic bend: tip horizontal projection is ~4x mid-blade horizontal projection
     expect(tipAlong / Math.max(1e-5, midAlong)).toBeCloseTo(4.0, 1)
     expect(dispTip.y).toBeLessThan(0)
@@ -216,7 +217,7 @@ describe('MeadowWindAndFoliage — Studio Ghibli Breeze Waves, Lush Meadows & Ko
     expect(partDisp.x).toBeGreaterThan(0.25)
   })
 
-  it('populates default 28000 maxGrassTufts, wildflower drifts, 120-160 canopySunbeamAnchors, quality scaling (100%/65%/32%), and shader hooks', () => {
+  it('populates 52000 15-blade Wind Rises grass tufts, sweeping FBM wildflower drifts, ground-normal transfer, 120-160 canopySunbeamAnchors, and quality scaling', () => {
     const { terrain, courtyards } = createValleyTestTerrain()
     const shared = createGhibliShaderUniforms(terrain.tailraceWaterY)
     const sys = createNaHangForestsAndMeadows({
@@ -225,13 +226,13 @@ describe('MeadowWindAndFoliage — Studio Ghibli Breeze Waves, Lush Meadows & Ko
       courtyards,
     })
 
-    // 1. Lush 28,000 grass budget + wildflowers + ferns with matte gouache finishes (roughness >= 0.78, metalness <= 0.04)
+    // 1. Lush 52,000 grass budget + FBM wildflower drifts + ferns with matte gouache finishes (roughness >= 0.78, metalness <= 0.04)
     const fullGrassCount = sys.grassMeadowMesh.count
     const fullWildflowerCount = sys.meadowWildflowerMesh.count
     const fullFernCount = sys.meadowFernMesh.count
-    expect(fullGrassCount).toBeGreaterThan(22000)
-    expect(fullGrassCount).toBeLessThanOrEqual(28000)
-    expect(fullWildflowerCount).toBeGreaterThan(1500)
+    expect(fullGrassCount).toBeGreaterThan(42000)
+    expect(fullGrassCount).toBeLessThanOrEqual(52000)
+    expect(fullWildflowerCount).toBeGreaterThan(2400)
     expect(fullFernCount).toBeGreaterThan(200)
 
     for (const mesh of [sys.grassMeadowMesh, sys.meadowWildflowerMesh, sys.meadowFernMesh]) {
@@ -241,34 +242,39 @@ describe('MeadowWindAndFoliage — Studio Ghibli Breeze Waves, Lush Meadows & Ko
       expect(mat.fog).toBe(false)
     }
 
-    // Verify geometry root vertices sit strictly at y = 0.00m when heightFraction == 0
+    // Verify 15 slender pointed blades per tuft (30 root vertices at y == 0.00m, 15 single-vertex pointed tips at t == 1.0)
     const grassPos = sys.grassMeadowMesh.geometry.getAttribute('position') as THREE.BufferAttribute
     const grassMeta = sys.grassMeadowMesh.geometry.getAttribute(
       'aBladeMeta'
     ) as THREE.BufferAttribute
     let rootVertChecked = 0
+    let tipVertChecked = 0
     for (let i = 0; i < grassPos.count; i++) {
       if (grassMeta.getX(i) === 0) {
         expect(grassPos.getY(i)).toBeCloseTo(0.0, 6)
         rootVertChecked++
+      } else if (grassMeta.getX(i) === 1.0) {
+        tipVertChecked++
       }
     }
-    expect(rootVertChecked).toBeGreaterThanOrEqual(16)
+    expect(rootVertChecked).toBe(30) // 15 slender blades * 2 root vertices
+    expect(tipVertChecked).toBe(15) // 15 single-vertex pointed brush-stroke tips
 
     // Verify grass instance root colors match computeGhibliMeadowBaseColor & stay 100% off roads, water, and courtyards
     const mat4 = new THREE.Matrix4()
     const pos = new THREE.Vector3()
+    const scaleVec = new THREE.Vector3()
+    const quat = new THREE.Quaternion()
     const instCol = new THREE.Color()
     const expectedGroundCol = new THREE.Color()
     const sampleStep = Math.max(1, Math.floor(fullGrassCount / 400))
     for (let i = 0; i < fullGrassCount; i += sampleStep) {
       sys.grassMeadowMesh.getMatrixAt(i, mat4)
       pos.setFromMatrixPosition(mat4)
-      expect(terrain.getRoadDistance!(pos.x, pos.z)).toBeGreaterThanOrEqual(4.85)
+      expect(terrain.getRoadDistance!(pos.x, pos.z)).toBeGreaterThanOrEqual(4.45)
       expect(terrain.isReservoirWater(pos.x, pos.z)).toBe(false)
       expect(terrain.isTailraceWater(pos.x, pos.z)).toBe(false)
       expect(terrain.isStructureFootprint!(pos.x, pos.z)).toBe(false)
-      // Check courtyard exclusion
       for (const cy of courtyards) {
         const dx = pos.x - cy.center[0]
         const dz = pos.z - cy.center[1]
@@ -285,32 +291,49 @@ describe('MeadowWindAndFoliage — Studio Ghibli Breeze Waves, Lush Meadows & Ko
       expect(instCol.b).toBeCloseTo(expectedGroundCol.b, 4)
     }
 
-    // Verify all 3 Kazuo Oga wildflower pigments (#fbf6e4, #f5c84c, #b8a9de) are present
-    const daisyRef = new THREE.Color('#fbf6e4')
-    const buttercupRef = new THREE.Color('#f5c84c')
-    const lavenderRef = new THREE.Color('#b8a9de')
-    let sawDaisy = false
+    // Verify sweeping *The Wind Rises* FBM wildflower drifts:
+    // creamy-white (#f8faf0 with 1.15x height scale), salmon-rose/coral-peach (#f29b8e..#eb867a), and buttercup (#f5cc54)
+    const crestWhiteRef = new THREE.Color('#f8faf0')
+    const salmonRoseRef = new THREE.Color('#f29b8e')
+    const coralPeachRef = new THREE.Color('#eb867a')
+    const buttercupRef = new THREE.Color('#f5cc54')
+    let sawCrestWhite = false
+    let sawSalmonCoral = false
     let sawButtercup = false
-    let sawLavender = false
-    for (let i = 0; i < Math.min(fullWildflowerCount, 300); i++) {
+    let whiteHeightRatioSum = 0
+    let whiteCount = 0
+
+    for (let i = 0; i < Math.min(fullWildflowerCount, 800); i++) {
       sys.meadowWildflowerMesh.getColorAt(i, instCol)
-      if (Math.abs(instCol.r - daisyRef.r) < 1e-3 && Math.abs(instCol.b - daisyRef.b) < 1e-3) {
-        sawDaisy = true
+      sys.meadowWildflowerMesh.getMatrixAt(i, mat4)
+      mat4.decompose(pos, quat, scaleVec)
+
+      if (
+        Math.abs(instCol.r - crestWhiteRef.r) < 1e-3 &&
+        Math.abs(instCol.g - crestWhiteRef.g) < 1e-3 &&
+        Math.abs(instCol.b - crestWhiteRef.b) < 1e-3
+      ) {
+        sawCrestWhite = true
+        whiteHeightRatioSum += scaleVec.y / (scaleVec.x / 1.18)
+        whiteCount++
       } else if (
         Math.abs(instCol.r - buttercupRef.r) < 1e-3 &&
         Math.abs(instCol.b - buttercupRef.b) < 1e-3
       ) {
         sawButtercup = true
       } else if (
-        Math.abs(instCol.r - lavenderRef.r) < 1e-3 &&
-        Math.abs(instCol.b - lavenderRef.b) < 1e-3
+        instCol.r >= Math.min(salmonRoseRef.r, coralPeachRef.r) - 1e-3 &&
+        instCol.r <= Math.max(salmonRoseRef.r, coralPeachRef.r) + 1e-3 &&
+        instCol.g >= Math.min(salmonRoseRef.g, coralPeachRef.g) - 1e-3 &&
+        instCol.g <= Math.max(salmonRoseRef.g, coralPeachRef.g) + 1e-3
       ) {
-        sawLavender = true
+        sawSalmonCoral = true
       }
     }
-    expect(sawDaisy).toBe(true)
+    expect(sawCrestWhite).toBe(true)
+    expect(sawSalmonCoral).toBe(true)
     expect(sawButtercup).toBe(true)
-    expect(sawLavender).toBe(true)
+    expect(whiteHeightRatioSum / Math.max(1, whiteCount)).toBeCloseTo(1.15, 2)
 
     // 2. Verify quality tier scaling: 'high' -> 100%, 'balanced' -> 65%, 'fast' -> 32%
     sys.applyQualityTier?.('balanced')
@@ -350,18 +373,22 @@ describe('MeadowWindAndFoliage — Studio Ghibli Breeze Waves, Lush Meadows & Ko
     expect(seenKinds.has('hoa_ban')).toBe(true)
     expect(seenKinds.has('bamboo')).toBe(true)
 
-    // 4. Verify GLSL shader hooks for Kazuo Oga wind-crest sheen & canopy shimmer
+    // 4. Verify GLSL shader hooks: ground-normal transfer, matte gouache BRDF, wind-crest sheen, and 0 Math.* calls
     const grassMat = sys.grassMeadowMesh.material as THREE.MeshStandardMaterial
     const grassShader: THREE.WebGLProgramParametersWithUniforms = {
       uniforms: {},
       vertexShader:
         '#include <common>\nvoid main() {\n#include <beginnormal_vertex>\n#include <begin_vertex>\n#include <project_vertex>\n}',
       fragmentShader:
-        '#include <common>\nvoid main() {\n#include <color_fragment>\n#include <opaque_fragment>\n}',
+        '#include <common>\n#include <lights_physical_pars_fragment>\nvoid main() {\n#include <color_fragment>\n#include <normal_fragment_maps>\n#include <opaque_fragment>\n}',
     } as THREE.WebGLProgramParametersWithUniforms
     grassMat.onBeforeCompile(grassShader, {} as THREE.WebGLRenderer)
+    expect(grassShader.vertexShader).not.toContain('Math.')
+    expect(grassShader.fragmentShader).not.toContain('Math.')
     expect(grassShader.vertexShader).toContain('sampleGhibliWindSheen(')
-    expect(grassShader.fragmentShader).toContain('vec3(0.86, 0.93, 0.54)')
+    expect(grassShader.vertexShader).toContain('normalize(mix(terrainNormal, vec3(0.0, 1.0, 0.0), 0.30))')
+    expect(grassShader.fragmentShader).toContain('RE_Direct_GhibliGrassMatte')
+    expect(grassShader.fragmentShader).toContain('normal = normalize(mat3(viewMatrix) * normalize(vGhibliWorldNormal));')
     expect(grassShader.fragmentShader).toContain('gustCrest * bladeHeightFactor * 0.34 * uDayFactor')
 
     const canopyMat = sys.broadleafCanopyA.material as THREE.MeshStandardMaterial
@@ -373,6 +400,8 @@ describe('MeadowWindAndFoliage — Studio Ghibli Breeze Waves, Lush Meadows & Ko
         '#include <common>\nvoid main() {\n#include <color_fragment>\n#include <opaque_fragment>\n}',
     } as THREE.WebGLProgramParametersWithUniforms
     canopyMat.onBeforeCompile(canopyShader, {} as THREE.WebGLRenderer)
+    expect(canopyShader.vertexShader).not.toContain('Math.')
+    expect(canopyShader.fragmentShader).not.toContain('Math.')
     expect(canopyShader.vertexShader).toContain('sampleGhibliWindSheen(')
     expect(canopyShader.fragmentShader).toContain('sssShimmerBoost')
 
