@@ -5,6 +5,7 @@ Shader "FreeGuy/GhibliFoliageInstanced"
         [MainColor] _BaseColor ("Canopy Base Tint", Color) = (1, 1, 1, 1)
         _BacklitColor ("Backlit SSS Chartreuse", Color) = (0.761, 0.922, 0.388, 1)
         _SwayAmplitude ("Wind Sway Amplitude (m)", Range(0.0, 1.5)) = 0.32
+        _SteadyWindLean ("Steady Prevailing Wind Lean (m)", Range(0.0, 0.8)) = 0.0
         _CastShadowFlag ("Enable Shadow", Float) = 1.0
         _IsWildflower ("Wildflower Petal Mode", Float) = 0.0
         _IsFirefly ("Nocturnal Spirit Firefly Mode", Float) = 0.0
@@ -36,6 +37,7 @@ Shader "FreeGuy/GhibliFoliageInstanced"
         #endif
             float4 _BacklitColor;
             float _SwayAmplitude;
+            float _SteadyWindLean;
             float _CastShadowFlag;
             float _IsWildflower;
             float _IsFirefly;
@@ -89,13 +91,13 @@ Shader "FreeGuy/GhibliFoliageInstanced"
             float instSeed = GhibliHash21(floor(instOriginWS.xz * 1.73) + float2(13.7, 29.1));
             float phase = metaUV.y;
 
-            // Ground Ribbon Grass, Wildflowers & Riverbank Ferns:
-            // Roots (localY <= 0 / base UV) stay 100% locked at 0.00m while upper blades curve
-            // along _FreeGuyWindParams.xy with quadratic bend + vertical arc foreshortening + phase jitter!
+            // Ground Ribbon Grass, Wildflowers & Riverbank Ferns ("The Wind Rises" wind-combed sea of grass):
+            // Roots (localY <= 0 / base UV) stay 100% locked at 0.00m while upper blades comb downwind with
+            // steady prevailing lean (~0.28m) + cohesive traveling gust wave bow (+0.46m) + arc foreshortening!
             if (_IsGroundFoliage > 0.5 || _IsWildflower > 0.5)
             {
-                float rootGate = smoothstep(0.0, 0.04, max(0.0, localY));
-                float heightNorm = saturate(max(0.0, localY) / 0.84);
+                float rootGate = smoothstep(0.0, 0.035, max(0.0, localY));
+                float heightNorm = saturate(max(0.0, localY) / 0.88);
                 float uvSpanNorm = saturate((flutterWeight - 0.015) / 0.96);
                 float span01 = rootGate * max(heightNorm, uvSpanNorm * 0.92);
                 outBladeSpan01 = span01;
@@ -108,22 +110,24 @@ Shader "FreeGuy/GhibliFoliageInstanced"
                     return posWS;
                 }
 
-                float phaseSec = (instSeed - 0.5) * 0.72 + (phase - 0.5) * 0.48;
+                float windStr = GhibliResolveWindStrength();
+                float phaseSec = (instSeed - 0.5) * 0.34 + (phase - 0.5) * 0.26;
                 float instCrest01;
                 float gust = SampleGhibliTravelingGustPhase(posWS.xz, phaseSec, instCrest01);
-                outGustCrest01 = lerp(macroCrest01, instCrest01, 0.35);
+                outGustCrest01 = lerp(macroCrest01, instCrest01, 0.22);
 
                 float quadBend = span01 * span01;
-                float bladeFlutter = sin(_FreeGuyTime * 5.3 + phase * 19.3 + instSeed * 31.7 + dot(posWS.xz, float2(1.35, -1.15)))
-                    * 0.075 * (0.30 + 0.70 * outGustCrest01);
-                float latSway = sin(_FreeGuyTime * 3.15 + instSeed * 23.4 + phase * 11.7)
-                    * 0.052 * (0.25 + 0.75 * gust);
+                float steadyLean = _SteadyWindLean * (0.62 + 0.72 * windStr) * pow(max(span01, 0.0001), 1.38);
+                float bladeFlutter = sin(_FreeGuyTime * 5.1 + phase * 17.9 + instSeed * 29.3 + dot(posWS.xz, float2(1.25, -1.05)))
+                    * 0.048 * (0.30 + 0.70 * outGustCrest01);
+                float latSway = sin(_FreeGuyTime * 2.95 + instSeed * 21.7 + phase * 11.1)
+                    * 0.036 * (0.25 + 0.75 * gust);
 
-                float alongDisp = (gust * _SwayAmplitude * 1.38 + bladeFlutter) * quadBend;
+                float alongDisp = steadyLean + (gust * _SwayAmplitude * 1.08 + bladeFlutter) * quadBend;
                 float2 horizDisp = windDir * alongDisp + crossDir * (latSway * quadBend);
                 posWS.xz += horizDisp;
-                // Slight vertical arc foreshortening so curved blades bend gracefully instead of stretching
-                posWS.y -= length(horizDisp) * 0.24 * span01;
+                // Circular-arc vertical foreshortening so wind-combed blades curve gracefully instead of stretching
+                posWS.y -= length(horizDisp) * 0.26 * span01;
                 return posWS;
             }
 
@@ -264,9 +268,11 @@ Shader "FreeGuy/GhibliFoliageInstanced"
                 float3 normWS = TransformObjectToWorldNormal(IN.normalOS);
                 if (_IsGroundFoliage > 0.5 || _IsWildflower > 0.5)
                 {
+                    // Ground-normal shading transfer (86% upward + terrain slope, zero flat ribbon faceting!)
+                    float3 transferredUp = normalize(lerp(normWS, float3(0.0, 1.0, 0.0), 0.72));
                     float2 wDir = GhibliResolveWindDir();
-                    float3 bentUp = normalize(float3(-wDir.x * 0.32, 0.94, -wDir.y * 0.32));
-                    normWS = normalize(lerp(normWS, bentUp, gustCrest01 * bladeSpan01 * 0.34));
+                    float3 combedNormal = normalize(float3(-wDir.x * 0.24, 0.97, -wDir.y * 0.24));
+                    normWS = normalize(lerp(transferredUp, combedNormal, (0.18 + 0.42 * gustCrest01) * bladeSpan01));
                 }
 
                 OUT.positionWS = posWS;
@@ -337,9 +343,10 @@ Shader "FreeGuy/GhibliFoliageInstanced"
                         + skyWrap * (half)lerp(0.32, 0.48, dayF));
 
                     // Soft translucent petal rim glow in afternoon / sunset light + gentle wind-crest shimmer
+                    float sunVisPetal = dayF * smoothstep(0.12, 0.35, dayF) * (1.0 - overcast * 0.6);
                     float3 viewDir = normalize(_WorldSpaceCameraPos.xyz - IN.positionWS);
-                    float backGlow = pow(max(saturate(dot(viewDir, -sunDir)), 0.0001), 2.0) * dayF * (1.0 - overcast * 0.6);
-                    litPetal += petalAlbedo * sunCol * (half)((backGlow * 0.34) + gustCrest01 * 0.12 * dayF * effShadow);
+                    float backGlow = pow(max(saturate(dot(viewDir, -sunDir)), 0.0001), 2.0) * sunVisPetal;
+                    litPetal += petalAlbedo * sunCol * (half)((backGlow * 0.34) + gustCrest01 * 0.12 * sunVisPetal * effShadow);
 
                     litPetal = SoftGouacheHighlightRollOff(litPetal);
                     litPetal = ApplyGhibliAerialPerspective(litPetal, IN.positionWS);
@@ -353,6 +360,58 @@ Shader "FreeGuy/GhibliFoliageInstanced"
                     half3 litBark = EvaluateGhibliGouacheLighting(barkCol, nWS, IN.positionWS, shadowAtten, 0.52h, 0.09h);
                     litBark = ApplyGhibliAerialPerspective(litBark, IN.positionWS);
                     return half4(litBark, 1.0h);
+                }
+
+                // Kazuo Oga "The Wind Rises" Ground-Normal-Transferred Meadow Grass, Stems & Ferns:
+                // Shades with transferred terrain/upward normal (zero flat polygon faceting!) and exact
+                // #356f30 -> #68b041 -> #b4e362 / #ace05e / #c6eb75 gradient matched 1:1 to GhibliTerrain.shader!
+                if (isGroundFoliage)
+                {
+                    float3 terrainUpN = normalize(lerp(nWS, float3(0.0, 1.0, 0.0), 0.62));
+                    float macroPatch = GhibliFbm2D(IN.positionWS.xz * 0.0105);
+                    float brushDab   = GhibliBrushGrain(IN.positionWS.xz * 0.42 + float2(IN.positionWS.y * 0.18, -IN.positionWS.y * 0.14));
+
+                    // Root-to-tip Kazuo Oga gouache blade pigment harmonized with hillside turf below
+                    half3 rootViridian  = GhibliWindRisesRootViridian();  // #356f30
+                    half3 troughEmerald = GhibliWindRisesTroughEmerald(); // #448537
+                    half3 springBody    = lerp(GhibliWindRisesMidMeadow(), GhibliWindRisesLushMeadow(), (half)saturate(0.35 + macroPatch * 0.65));
+                    half3 sunlitTipCol  = lerp(GhibliWindRisesGustCrest(), GhibliWindRisesRimTip(), 0.42h); // #b4e362
+
+                    float rootT = smoothstep(0.0, 0.34, bladeSpan01);
+                    float tipT  = smoothstep(0.42, 0.98, bladeSpan01);
+                    half3 gradCol = lerp(rootViridian, lerp(troughEmerald, springBody, (half)rootT), (half)smoothstep(0.0, 0.55, bladeSpan01));
+                    gradCol = lerp(gradCol, sunlitTipCol, (half)(tipT * 0.72));
+
+                    // Blend baked vertex stroke variation & per-instance meadow tint seamlessly
+                    half3 grassAlbedo = lerp(vcolLinear, gradCol * (half3)instTint.rgb, 0.56h);
+                    grassAlbedo *= (half)(0.94 + 0.12 * brushDab) * (half)lerp(0.80, 1.04, contactAO);
+
+                    // Evaluate exact same gouache hillside lighting as GhibliTerrain.shader for zero color seam!
+                    half3 litGrass = EvaluateGhibliGouacheLighting(grassAlbedo, terrainUpN, IN.positionWS, shadowAtten, 0.22h, 0.05h);
+
+                    float3 sunDirG = GhibliResolveSunDir();
+                    float dayFG = GhibliSafeDayFactor();
+                    float overcastG = saturate(_FreeGuyAtmosphereExtra.z);
+                    float cloudAttenG = SampleTravelingCloudShadow(IN.positionWS.xz, _FreeGuyTime);
+                    float effShadowG = saturate((float)shadowAtten) * cloudAttenG;
+                    float goldenMaskG = saturate(1.0 - abs(dayFG - 0.63) * 3.0) * (1.0 - overcastG * 0.72);
+
+                    // Sweeping Kazuo Oga Wind-Crest Sheen (#ace05e -> #c6eb75) + backlit grazing rim translucency
+                    float sunVisGrass = dayFG * smoothstep(0.12, 0.35, dayFG) * (1.0 - overcastG * 0.65);
+                    half3 crestPigment = lerp(GhibliWindRisesGustCrest(), GhibliWindRisesRimTip(), (half)(0.35 + 0.55 * gustCrest01));
+                    crestPigment = lerp(crestPigment, GhibliSRGB(0.985, 0.865, 0.445), (half)(goldenMaskG * 0.38));
+
+                    float tipWeight = smoothstep(0.14, 0.92, bladeSpan01);
+                    float crestSheen = gustCrest01 * tipWeight * 0.44 * sunVisGrass * lerp(0.36, 1.0, effShadowG);
+                    litGrass = lerp(litGrass, max(litGrass, crestPigment * (half)lerp(0.58, 1.04, dayFG)), (half)crestSheen);
+
+                    float3 viewDirG = normalize(_WorldSpaceCameraPos.xyz - IN.positionWS);
+                    float backRim = pow(max(saturate(dot(viewDirG, -sunDirG)), 0.0001), 2.1) * tipWeight * sunVisGrass * lerp(0.35, 1.0, effShadowG);
+                    litGrass += crestPigment * (half)(backRim * 0.30);
+
+                    litGrass = SoftGouacheHighlightRollOff(litGrass);
+                    litGrass = ApplyGhibliAerialPerspective(litGrass, IN.positionWS);
+                    return half4(litGrass, 1.0h);
                 }
 
                 // Painterly Kazuo Oga Normal-Transferred Canopy & Ribbon Meadow Grass Shading:

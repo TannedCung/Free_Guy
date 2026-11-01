@@ -122,13 +122,17 @@ Shader "FreeGuy/GhibliTerrain"
                     IN.positionWS.z * 0.11 - IN.positionWS.x * 0.04));
                 float fineCanvas = GhibliBrushGrain(IN.positionWS.xz * 0.34 + float2(IN.positionWS.y * 0.16, -IN.positionWS.y * 0.11));
 
-                // Linear-accurate Kazuo Oga Studio Ghibli palette pigments
-                half3 colSpringMeadow     = GhibliSRGB(0.545, 0.769, 0.290); // #8bc44a
-                half3 colSunlitChartreuse = GhibliSRGB(0.651, 0.812, 0.322); // #a6cf52
-                half3 colRichMoss         = GhibliSRGB(0.278, 0.612, 0.310); // #479c4f
-                half3 colDeepViridian     = GhibliSRGB(0.204, 0.522, 0.322); // #348552
-                half3 colStrawOchre       = GhibliSRGB(0.886, 0.792, 0.408); // #e2ca68
-                half3 colWildflowerButter = GhibliSRGB(0.980, 0.894, 0.471); // #fae478
+                // Linear-accurate Kazuo Oga "The Wind Rises" Studio Ghibli palette pigments
+                half3 colDeepViridian     = GhibliWindRisesRootViridian();  // #356f30 cool viridian root/grove depth
+                half3 colRichMoss         = GhibliWindRisesTroughEmerald(); // #448537 lush trough emerald
+                half3 colSpringMeadow     = GhibliWindRisesSpringBody();    // #68b041 (#5ea43d..#72b844) fresh spring meadow
+                half3 colSunlitChartreuse = GhibliWindRisesLushMeadow();    // #72b844 sunlit hillside meadow
+                half3 colStrawOchre       = GhibliSRGB(0.845, 0.765, 0.420); // warm golden-ochre path verge
+                half3 colWildflowerWhite  = GhibliSRGB(0.973, 0.980, 0.941); // #f8faf0 lacy white crest blossoms
+                half3 colWildflowerRose   = GhibliSRGB(0.949, 0.608, 0.557); // #f29b8e salmon-rose wildflower drift
+                half3 colWildflowerGold   = GhibliSRGB(0.961, 0.800, 0.329); // #f5cc54 Howl golden buttercup wash
+                half3 colWildflowerViolet = GhibliSRGB(0.537, 0.455, 0.788); // #8974c9 Howl alpine violet-lupine
+                half3 colWildflowerPoppy  = GhibliSRGB(0.902, 0.271, 0.212); // #e64536 Kiki scarlet country-lane poppy
                 half3 colCutBankGold      = GhibliSRGB(0.855, 0.686, 0.467); // #daaf77
                 half3 colCutBankTerra     = GhibliSRGB(0.812, 0.588, 0.380); // #cf9661
                 half3 colBuffLimestone    = GhibliSRGB(0.922, 0.839, 0.686); // #ebd6af
@@ -147,32 +151,39 @@ Shader "FreeGuy/GhibliTerrain"
                 float effForest = lerp(wForest, saturate(0.56 + 0.36 * macroBrush), skirtOutBlend);
                 float effKarst  = lerp(wKarst, smoothstep(0.42, 0.72, slope), skirtOutBlend);
 
-                // 1. Lush Kazuo Oga Meadow (#8bc44a) -> Sunlit Chartreuse (#a6cf52) -> Deep Viridian (#348552)
-                float sunlitMix = saturate(0.50 + effMeadow * 0.38 + (macroBrush - 0.5) * 0.68 - effForest * 0.28);
+                // 1. Kazuo Oga "The Wind Rises" Trough Emerald (#448537) -> Spring Meadow (#68b041) -> Lush Meadow (#72b844)
+                float sunlitMix = saturate(0.48 + effMeadow * 0.40 + (macroBrush - 0.5) * 0.64 - effForest * 0.28);
                 float gouacheDab = smoothstep(0.35, 0.67, dabPatch + (fineCanvas - 0.5) * 0.22);
 
-                half3 turfAlbedo = lerp(colRichMoss, colSpringMeadow, (half)saturate(sunlitMix * 1.16));
+                half3 turfAlbedo = lerp(colRichMoss, colSpringMeadow, (half)saturate(sunlitMix * 1.15));
                 turfAlbedo = lerp(
                     turfAlbedo,
                     colSunlitChartreuse,
-                    (half)clamp((sunlitMix - 0.22) * 0.92 * (0.60 + 0.55 * gouacheDab), 0.0, 0.88));
+                    (half)clamp((sunlitMix - 0.24) * 0.88 * (0.58 + 0.52 * gouacheDab), 0.0, 0.86));
 
-                float viridianWeight = clamp(effForest * 0.58 + max(0.0, ndvi - 0.64) * 0.28, 0.0, 0.76);
-                turfAlbedo = lerp(turfAlbedo, colDeepViridian, (half)(viridianWeight * (0.58 - 0.16 * gouacheDab)));
+                float viridianWeight = clamp(effForest * 0.62 + max(0.0, ndvi - 0.64) * 0.26, 0.0, 0.78);
+                turfAlbedo = lerp(turfAlbedo, colDeepViridian, (half)(viridianWeight * (0.60 - 0.16 * gouacheDab)));
 
-                // Sunlit golden straw clearings & delicate butter-yellow wildflower speckles on flat meadows
-                float strawWeight = clamp((1.0 - effForest) * 0.24 * max(0.0, midBrush - 0.46) * 2.0, 0.0, 0.32);
+                // Subtle warm path-verge earth & sweeping wind-combed FBM wildflower drifts (#f8faf0 white + #f29b8e salmon-rose)
+                float strawWeight = clamp((1.0 - effForest) * 0.14 * max(0.0, midBrush - 0.54) * 2.0, 0.0, 0.18);
                 turfAlbedo = lerp(turfAlbedo, colStrawOchre, (half)strawWeight);
 
                 if (_IsSkirt < 0.5)
                 {
-                    float wfCluster = GhibliFbm2D(IN.positionWS.xz * 0.23 + float2(-11.2, 6.7));
-                    float wfSpeck = GhibliNoise2D(IN.positionWS.xz * 1.62 + float2(3.1, -8.4));
-                    float wfMask = (1.0 - smoothstep(0.14, 0.28, slope))
-                        * (1.0 - smoothstep(0.28, 0.62, effForest))
-                        * smoothstep(0.58, 0.78, wfCluster)
-                        * smoothstep(0.72, 0.89, wfSpeck);
-                    turfAlbedo = lerp(turfAlbedo, colWildflowerButter, (half)(wfMask * 0.62));
+                    float openMeadowMask = (1.0 - smoothstep(0.16, 0.34, slope))
+                        * (1.0 - smoothstep(0.28, 0.62, effForest));
+                    if (openMeadowMask > 0.01)
+                    {
+                        float wfWhite01;
+                        float wfRose01;
+                        float wfButtercup01;
+                        float wfViolet01;
+                        SampleGhibliAlpineFlowerSea(IN.positionWS.xz, wfWhite01, wfRose01, wfButtercup01, wfViolet01);
+                        turfAlbedo = lerp(turfAlbedo, colWildflowerGold,   (half)(wfButtercup01 * openMeadowMask * 0.38));
+                        turfAlbedo = lerp(turfAlbedo, colWildflowerViolet, (half)(wfViolet01 * openMeadowMask * 0.34));
+                        turfAlbedo = lerp(turfAlbedo, colWildflowerRose,   (half)(wfRose01 * openMeadowMask * 0.48));
+                        turfAlbedo = lerp(turfAlbedo, colWildflowerWhite,  (half)(wfWhite01 * openMeadowMask * 0.56));
+                    }
                 }
 
                 // Gentle Earth-Observation Sentinel-2 tonal nuance without washing out gouache greens
@@ -243,22 +254,44 @@ Shader "FreeGuy/GhibliTerrain"
                         float roadGrain = (GhibliBrushGrain(IN.positionWS.xz * 0.92) - 0.5) * 0.08;
                         half3 trueRoadCol = max(half3(0.0h, 0.0h, 0.0h), roadSample.rgb * (half)(1.0 + roadGrain));
 
-                        // Crisp solid asphalt/markings at high alpha; organic grass-tuft feathering on shoulders & courtyards
-                        float edgeTuft = GhibliFbm2D(IN.positionWS.xz * 0.34 + float2(4.7, -9.1)) * 0.62
-                            + GhibliNoise2D(IN.positionWS.xz * 1.55) * 0.38;
+                        // Crisp solid asphalt/markings at high alpha; organic grass-tuft feathering on shoulders, country lanes & courtyards
+                        float edgeTuft = GhibliFbm2D(IN.positionWS.xz * 0.38 + float2(4.7, -9.1)) * 0.58
+                            + GhibliNoise2D(IN.positionWS.xz * 1.85) * 0.42;
                         float rAlpha = (float)roadSample.a;
-                        float organicRoadAlpha = (rAlpha > 0.86)
+                        float warmRatio = ((float)roadSample.r - (float)roadSample.b) / max((float)roadSample.r, 0.02);
+                        float isWarmEarthOrSand = smoothstep(0.20, 0.38, warmRatio);
+
+                        // Two-Track Sandy Country Lanes (Ref 7 Kiki: baked #e8d8a2 sandy tracks where lin.g in [0.56..0.78])
+                        float sandyLaneHue = isWarmEarthOrSand
+                            * smoothstep(0.54, 0.63, (float)roadSample.g)
+                            * (1.0 - smoothstep(0.76, 0.84, (float)roadSample.g));
+
+                        float organicRoadAlpha = (rAlpha > 0.88)
                             ? rAlpha
-                            : smoothstep(0.14, 0.86, rAlpha + (edgeTuft - 0.50) * 0.42) * 0.86;
+                            : smoothstep(0.13, 0.84, rAlpha + (edgeTuft - 0.49) * lerp(0.42, 0.54, sandyLaneHue)) * 0.88;
                         appliedRoadAlpha = saturate(organicRoadAlpha);
 
+                        if (sandyLaneHue > 0.01)
+                        {
+                            // Painterly Kazuo Oga sandy wheel-rut warmth (#dfcf9e / #c8b482) + lush green clover tufts nibbling track margins
+                            float rutStroke = GhibliFbm2D(IN.positionWS.xz * 1.35 + float2(-3.2, 6.8));
+                            float rutGravel = GhibliNoise2D(IN.positionWS.xz * 6.4 + float2(2.1, -4.9));
+                            half3 sandyCrown = GhibliSRGB(0.894, 0.831, 0.635); // #e4d4a2 sunlit sandy track
+                            half3 sandyRut   = GhibliSRGB(0.784, 0.706, 0.510); // #c8b482 wheel-rut ochre
+                            half3 cloverNib  = GhibliSRGB(0.353, 0.643, 0.220); // #5aa438 Kiki green clover crown strip
+
+                            half3 laneCol = lerp(sandyRut, sandyCrown, (half)smoothstep(0.28, 0.72, rutStroke * 0.72 + rutGravel * 0.28));
+                            float innerGrassNib = (1.0 - smoothstep(0.36, 0.74, rAlpha)) * smoothstep(0.46, 0.76, edgeTuft);
+                            laneCol = lerp(laneCol, cloverNib, (half)(innerGrassNib * 0.56));
+                            trueRoadCol = lerp(trueRoadCol, laneCol, (half)(sandyLaneHue * 0.92));
+                        }
+
                         // Close-up (< 35m) Warm Flagstone / Cobble Stone-Joint Mortar Pattern on Paved Courtyards
-                        // (roadSample.a > 0.3 where color is warm sandstone cobble; excludes cool grey asphalt & white dashes)
+                        // (roadSample.a > 0.3 where color is warm sandstone cobble lin.g < 0.56; excludes grey asphalt, white dashes & sandy lanes)
                         if (GhibliEffectiveQuality() >= 0.5 && closeFade35 > 0.002 && rAlpha > 0.30)
                         {
-                            float warmRatio = ((float)roadSample.r - (float)roadSample.b) / max((float)roadSample.r, 0.02);
                             float warmCobbleHue = smoothstep(0.22, 0.40, warmRatio)
-                                * (1.0 - smoothstep(0.66, 0.80, (float)roadSample.g));
+                                * (1.0 - smoothstep(0.52, 0.60, (float)roadSample.g));
                             float cobbleWeight = smoothstep(0.30, 0.54, rAlpha) * warmCobbleHue * closeFade35;
                             if (cobbleWeight > 0.004)
                             {
@@ -298,6 +331,27 @@ Shader "FreeGuy/GhibliTerrain"
                         }
 
                         baseAlbedo = lerp(baseAlbedo, trueRoadCol, (half)appliedRoadAlpha);
+                    }
+
+                    // Kiki's Delivery Service (Ref 7) Scarlet Poppy & Cosmos Gouache Borders along Country-Lane & Meadow Verges
+                    float laneVergeProx = 0.0;
+                    if (inCoreUV && roadSample.a > 0.002h && roadSample.r > roadSample.b * 1.15h)
+                    {
+                        float rA = (float)roadSample.a;
+                        laneVergeProx = smoothstep(0.005, 0.16, rA) * (1.0 - smoothstep(0.24, 0.58, rA));
+                    }
+                    float poppyVergeMask = max(laneVergeProx, saturate(wShoulder * 1.25) * (1.0 - saturate(wAsphalt * 2.2)))
+                        * (1.0 - saturate(appliedRoadAlpha * 1.45))
+                        * (1.0 - smoothstep(0.24, 0.44, slope))
+                        * (1.0 - shoreBand * 0.95);
+                    if (poppyVergeMask > 0.01)
+                    {
+                        float poppyCluster = GhibliFbm2D(IN.positionWS.xz * 0.22 + float2(-8.4, 5.7));
+                        float poppySpeck   = GhibliNoise2D(IN.positionWS.xz * 2.35 + float2(3.9, -7.2));
+                        float poppyDab = smoothstep(0.46, 0.72, poppyCluster) * smoothstep(0.52, 0.84, poppySpeck);
+                        float daisyDab = smoothstep(0.54, 0.78, 1.0 - poppyCluster) * smoothstep(0.60, 0.88, poppySpeck);
+                        baseAlbedo = lerp(baseAlbedo, colWildflowerPoppy, (half)(poppyDab * poppyVergeMask * 0.62));
+                        baseAlbedo = lerp(baseAlbedo, colWildflowerWhite, (half)(daisyDab * poppyVergeMask * 0.46));
                     }
 
                     // Close-up (< 35m) Meadow Clover/Blade Gouache Stipple & Shoreline Rounded River-Pebble Mottling
@@ -425,13 +479,16 @@ Shader "FreeGuy/GhibliTerrain"
                     float meadowSlopeMask = naturalTurfOrGroveMask
                         * saturate(effMeadow * 1.10 + (1.0 - effForest) * 0.42)
                         * (1.0 - smoothstep(0.28, 0.50, slope));
-                    half3 meadowSheenPigment = GhibliSRGB(0.863, 0.937, 0.627); // #dcefa0 sunlit chartreuse-ivory
+                    half3 meadowSheenPigment = lerp(
+                        GhibliWindRisesGustCrest(),
+                        GhibliWindRisesRimTip(),
+                        (half)(terrainGustCrest01 * 0.45)); // #ace05e -> #c6eb75 Wind Rises crest sheen
                     float waveSheen = terrainGustCrest01
                         * meadowSlopeMask
                         * sunVisGate
-                        * lerp(0.28, 1.0, saturate((float)shadowAtten))
-                        * 0.22;
-                    lit = lerp(lit, max(lit, meadowSheenPigment * (half)lerp(0.55, 0.96, dayFactorSafe)), (half)waveSheen);
+                        * lerp(0.32, 1.0, saturate((float)shadowAtten))
+                        * 0.28;
+                    lit = lerp(lit, max(lit, meadowSheenPigment * (half)lerp(0.56, 0.98, dayFactorSafe)), (half)waveSheen);
 
                     // (b) Animated Komorebi dappled leaf-shadow sunlight pools projected along _FreeGuySunDir
                     if (_IsSkirt < 0.5)

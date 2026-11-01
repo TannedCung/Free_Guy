@@ -381,7 +381,7 @@ void ApplyGhibliCloseUpArchMicroDetail(
 float2 GhibliResolveWindDir()
 {
     float lenSq = dot(_FreeGuyWindParams.xy, _FreeGuyWindParams.xy);
-    return (lenSq > 0.0001) ? (_FreeGuyWindParams.xy * rsqrt(lenSq)) : normalize(float2(0.82, 0.57));
+    return (lenSq > 0.0001) ? (_FreeGuyWindParams.xy * rsqrt(lenSq)) : normalize(float2(0.82, -0.57));
 }
 
 float GhibliResolveWindStrength()
@@ -389,6 +389,54 @@ float GhibliResolveWindStrength()
     return (_FreeGuyAtmosphereExtra.w > 0.5 || _FreeGuyWindParams.z > 0.01)
         ? max(0.06, _FreeGuyWindParams.z)
         : 0.46;
+}
+
+// Canonical Studio Ghibli "The Wind Rises" (Kaze Tachinu / Kazuo Oga) Meadow Palette
+half3 GhibliWindRisesRootViridian()  { return GhibliSRGB(0.208, 0.435, 0.188); } // #356f30
+half3 GhibliWindRisesTroughEmerald() { return GhibliSRGB(0.267, 0.522, 0.216); } // #448537
+half3 GhibliWindRisesMidMeadow()     { return GhibliSRGB(0.369, 0.643, 0.239); } // #5ea43d
+half3 GhibliWindRisesSpringBody()    { return GhibliSRGB(0.408, 0.690, 0.255); } // #68b041
+half3 GhibliWindRisesLushMeadow()    { return GhibliSRGB(0.447, 0.722, 0.267); } // #72b844
+half3 GhibliWindRisesGustCrest()     { return GhibliSRGB(0.675, 0.878, 0.369); } // #ace05e
+half3 GhibliWindRisesRimTip()        { return GhibliSRGB(0.776, 0.922, 0.459); } // #c6eb75
+
+// Shared wind-combed FBM wildflower drift swaths (driftFreqXZ = [0.055, 0.11]) for seamless 3D + terrain melt
+void SampleGhibliWindCombedWildflowerDrifts(float2 worldXZ, out float outWhiteCrest01, out float outSalmonRose01)
+{
+    float2 d = GhibliResolveWindDir();
+    float alongW = dot(worldXZ, d);
+    float acrossW = worldXZ.x * (-d.y) + worldXZ.y * d.x;
+    float warp = GhibliFbm2D(worldXZ * 0.024 + float2(4.3, -7.1)) * 2.4;
+
+    float whiteRaw = GhibliFbm2D(float2(alongW * 0.055 + warp, acrossW * 0.11 - 5.2));
+    float roseRaw  = GhibliFbm2D(float2(alongW * 0.055 - 11.7 + warp * 0.8, acrossW * 0.11 + 8.9));
+    float fineLace = GhibliNoise2D(worldXZ * 1.45 + float2(3.1, -8.4));
+
+    outWhiteCrest01 = smoothstep(0.54, 0.75, whiteRaw) * smoothstep(0.38, 0.80, fineLace);
+    outSalmonRose01 = smoothstep(0.53, 0.74, roseRaw) * smoothstep(0.42, 0.82, fineLace);
+}
+
+// Multi-species Howl's Moving Castle / Kiki alpine flower-sea dabs (white lace, salmon cosmos, golden buttercup, violet lupine)
+void SampleGhibliAlpineFlowerSea(
+    float2 worldXZ,
+    out float outWhiteCrest01,
+    out float outSalmonRose01,
+    out float outButtercup01,
+    out float outVioletLupine01)
+{
+    SampleGhibliWindCombedWildflowerDrifts(worldXZ, outWhiteCrest01, outSalmonRose01);
+
+    float2 d = GhibliResolveWindDir();
+    float alongW = dot(worldXZ, d);
+    float acrossW = worldXZ.x * (-d.y) + worldXZ.y * d.x;
+    float warp = GhibliFbm2D(worldXZ * 0.021 + float2(-6.4, 3.8)) * 2.1;
+
+    float goldRaw   = GhibliFbm2D(float2(alongW * 0.048 + 7.3 + warp * 0.75, acrossW * 0.095 - 12.4));
+    float violetRaw = GhibliFbm2D(float2(alongW * 0.062 - 16.2 + warp * 0.65, acrossW * 0.125 + 14.1));
+    float petalDab  = GhibliNoise2D(worldXZ * 1.85 + float2(-5.7, 4.9));
+
+    outButtercup01    = smoothstep(0.56, 0.76, goldRaw) * smoothstep(0.44, 0.84, petalDab);
+    outVioletLupine01 = smoothstep(0.60, 0.79, violetRaw) * smoothstep(0.48, 0.86, petalDab);
 }
 
 // Exact GPU counterpart to WindField.SampleTravelingWindGust on CPU
@@ -450,11 +498,20 @@ float SampleTravelingCloudShadow(float2 worldXZ, float timeSec)
     {
         float dayF = GhibliSafeDayFactor();
         float overcast = saturate(_FreeGuyAtmosphereExtra.z);
-        float2 windDir = length(_FreeGuyWindParams.xy) > 0.01 ? normalize(_FreeGuyWindParams.xy) : float2(0.82, 0.57);
-        float2 drift = worldXZ * 0.0019 - windDir * (timeSec * 0.012);
-        float cloudPatch = GhibliFbm2D(drift);
-        float shadowStrength = 0.18 * dayF * (1.0 - overcast * 0.75);
-        result = lerp(1.0, 1.0 - shadowStrength, smoothstep(0.58, 0.82, cloudPatch));
+        float wetness = saturate(_FreeGuyWetness);
+        float dayGate = dayF * smoothstep(0.12, 0.34, dayF) * (1.0 - overcast * 0.75) * (1.0 - wetness * 0.85);
+        if (dayGate > 0.005)
+        {
+            float2 windDir = GhibliResolveWindDir();
+            // Macro-scale Howl's Moving Castle cumulonimbus shadow field gliding slowly across hillsides
+            float2 drift = worldXZ * 0.0038 - windDir * (timeSec * 0.018);
+            float coarseCloud = GhibliFbm2D(drift);
+            float cauliflowerLobe = GhibliFbm2D(drift * 2.35 + float2(5.7, -3.4));
+            float cloudBillow = coarseCloud * 0.68 + cauliflowerLobe * 0.32;
+            float cloudMask = smoothstep(0.47, 0.64, cloudBillow);
+            float shadowStrength = 0.34 * dayGate;
+            result = lerp(1.0, 1.0 - shadowStrength, cloudMask);
+        }
     }
     return result;
 }
@@ -538,10 +595,13 @@ half3 EvaluateGhibliGouacheLighting(
     float bounceMask = saturate(0.68 - normalWS.y * 0.52) * lerp(0.04, 0.19 + 0.08 * goldenHourMask, sunlitDayCurve) * (1.0 - overcast * 0.62);
     half3 warmGroundBounce = warmGroundPigment * (half3(0.022h, 0.018h, 0.010h) + gouacheAlbedo * 0.90h) * (half)bounceMask;
 
-    // Soft cobalt-teal sky shadow harmony on shaded upward & side planes
+    // Soft cobalt-teal sky shadow harmony on shaded upward & side planes + Howl viridian-cobalt cloud shadow pool lift
     float inShadeMask = saturate(1.0 - directFactor);
+    float cloudShade01 = saturate((1.0 - cloudAtten) * 2.65);
     float lowSunBoost = 1.0 + 0.30 * goldenHourMask;
     half3 coolWash = lerp(coolTealShadow, cobaltShadowPigment, (half)saturate(0.38 + upMask * 0.42));
+    half3 cloudPoolPigment = GhibliSRGB(0.173, 0.388, 0.345); // #2c6358 cool viridian-cobalt cumulus shadow wash
+    coolWash = lerp(coolWash, cloudPoolPigment, (half)(cloudShade01 * 0.42 * upMask));
     half3 shadowLift = coolWash * (half3(0.032h, 0.048h, 0.064h) + gouacheAlbedo * 0.86h) * (half)(inShadeMask * lerp(0.15, 0.28, sunlitDayCurve) * lowSunBoost);
 
     half3 lit = directLit + gouacheAlbedo * hemiAmbient * ambScale + warmGroundBounce + warmTerminator + shadowLift;

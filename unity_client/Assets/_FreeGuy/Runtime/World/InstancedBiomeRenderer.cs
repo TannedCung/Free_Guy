@@ -21,10 +21,11 @@ namespace FreeGuy.World
     public sealed class InstancedBiomeRenderer : MonoBehaviour
     {
         private const int MaxMatricesPerBatch = 1023;
-        private const float ChunkSizeM = 320.0f;
+        private const float ChunkSizeM = 200.0f;
         private const float DiagInvSqrt2 = 0.70710678f;
 
         private static readonly int IdBaseColor = Shader.PropertyToID("_BaseColor");
+        private static readonly int IdSteadyWindLean = Shader.PropertyToID("_SteadyWindLean");
         private static readonly int IdUseBakedChunkPivot = Shader.PropertyToID("_UseBakedChunkPivot");
         private static readonly int IdDayFactor = Shader.PropertyToID("_FreeGuyDayFactor");
         private static readonly int IdWetness = Shader.PropertyToID("_FreeGuyWetness");
@@ -214,16 +215,18 @@ namespace FreeGuy.World
 
         [SerializeField] private float maxTreeCullDistanceM = 1650.0f;
         [SerializeField] private float maxGrassCullDistanceM = 580.0f;
-        [SerializeField] private float maxWildflowerCullDistanceM = 340.0f;
+        [SerializeField] private float maxWildflowerCullDistanceM = 420.0f;
         [SerializeField] private float maxBananaFernCullDistanceM = 620.0f;
         [SerializeField] private float maxFireflyCullDistanceM = 250.0f;
         [SerializeField] private float maxKomorebiCullDistanceM = 460.0f;
         [SerializeField] private float maxPollenCullDistanceM = 175.0f;
 
-        private int _targetMaxGrassTufts = 24000;
+        private int _targetMaxGrassTufts = 50000;
         private int _targetKomorebiShafts = 140;
         private int _targetSunlitPollen = 260;
-        private float _grassSwayAmplitude = 0.42f;
+        private float _grassSwayAmplitude = 0.46f;
+        private float _steadyPrevailingLeanM = 0.28f;
+        private float _whiteTipHeightScale = 1.15f;
         private Vector2[] _customHeroGrovesXZ;
         private float _shadowTreeDistM = 210.0f;
         private float _lodSplitDistM = 190.0f;
@@ -255,18 +258,27 @@ namespace FreeGuy.World
         public int SunlitPollenInstanceCount { get; private set; }
 
         public void ConfigureSharedBreezeAndKomorebi(
-            int maxGrassHigh = 24000,
+            int maxGrassHigh = 52000,
             int maxShaftsHigh = 140,
             int pollenCount = 260,
-            float grassBendAmplitude = 0.42f,
-            Vector2[] heroKomorebiGrovesXZ = null)
+            float grassBendAmplitude = 0.46f,
+            Vector2[] heroKomorebiGrovesXZ = null,
+            float steadyPrevailingLeanM = 0.28f,
+            float whiteTipHeightScale = 1.15f)
         {
-            if (maxGrassHigh > 0) _targetMaxGrassTufts = Mathf.Clamp(maxGrassHigh, 4000, 32000);
+            if (maxGrassHigh > 0) _targetMaxGrassTufts = Mathf.Clamp(maxGrassHigh, 4000, 65000);
             if (maxShaftsHigh > 0) _targetKomorebiShafts = Mathf.Clamp(maxShaftsHigh, 24, 240);
             if (pollenCount >= 0) _targetSunlitPollen = Mathf.Clamp(pollenCount, 0, 512);
+            if (whiteTipHeightScale > 0.5f) _whiteTipHeightScale = Mathf.Clamp(whiteTipHeightScale, 0.85f, 1.50f);
             if (heroKomorebiGrovesXZ != null && heroKomorebiGrovesXZ.Length > 0)
             {
                 _customHeroGrovesXZ = heroKomorebiGrovesXZ;
+            }
+            if (steadyPrevailingLeanM >= 0.0f)
+            {
+                _steadyPrevailingLeanM = Mathf.Clamp(steadyPrevailingLeanM, 0.0f, 0.65f);
+                if (grassTuftMaterial != null) grassTuftMaterial.SetFloat(IdSteadyWindLean, _steadyPrevailingLeanM);
+                if (_grassBakedMat != null) _grassBakedMat.SetFloat(IdSteadyWindLean, _steadyPrevailingLeanM);
             }
             if (grassBendAmplitude > 0.01f)
             {
@@ -289,10 +301,11 @@ namespace FreeGuy.World
                 return;
             }
 
-            int maxGrass = sharedSpec.meadowScatter != null ? sharedSpec.meadowScatter.highMaxGrassTufts : 28000;
+            int rawGrass = sharedSpec.meadowScatter != null ? sharedSpec.meadowScatter.highMaxGrassTufts : 52000;
+            int maxGrass = Mathf.Max(48000, rawGrass);
             int maxShafts = sharedSpec.komorebi != null ? sharedSpec.komorebi.maxShaftsHigh : 136;
             int pollenCount = sharedSpec.komorebi != null ? sharedSpec.komorebi.pollenMoteCount : 260;
-            float grassBend = sharedSpec.windField != null ? sharedSpec.windField.grassQuadraticBendM : 0.42f;
+            float grassBend = sharedSpec.windField != null ? Mathf.Max(0.44f, sharedSpec.windField.grassQuadraticBendM) : 0.46f;
 
             Vector2[] heroGroves = null;
             if (sharedSpec.komorebi != null &&
@@ -307,7 +320,7 @@ namespace FreeGuy.World
                 }
             }
 
-            ConfigureSharedBreezeAndKomorebi(maxGrass, maxShafts, pollenCount, grassBend, heroGroves);
+            ConfigureSharedBreezeAndKomorebi(maxGrass, maxShafts, pollenCount, grassBend, heroGroves, 0.28f, 1.15f);
         }
 
         public void SetQualityLevel(int level)
@@ -340,7 +353,7 @@ namespace FreeGuy.World
             {
                 maxTreeCullDistanceM = 1650.0f;
                 maxGrassCullDistanceM = 580.0f;
-                maxWildflowerCullDistanceM = 340.0f;
+                maxWildflowerCullDistanceM = 420.0f;
                 maxBananaFernCullDistanceM = 620.0f;
                 maxFireflyCullDistanceM = 250.0f;
                 maxKomorebiCullDistanceM = 460.0f;
@@ -354,7 +367,8 @@ namespace FreeGuy.World
         {
             if (m == null) return;
             m.enableInstancing = true;
-            m.SetFloat("_SwayAmplitude", 0.42f);
+            m.SetFloat("_SwayAmplitude", 0.46f);
+            m.SetFloat("_SteadyWindLean", 0.28f);
             m.SetFloat("_IsWildflower", 0.0f);
             m.SetFloat("_IsFirefly", 0.0f);
             m.SetFloat("_IsGroundFoliage", 1.0f);
@@ -368,7 +382,8 @@ namespace FreeGuy.World
         {
             if (m == null) return;
             m.enableInstancing = true;
-            m.SetFloat("_SwayAmplitude", 0.34f);
+            m.SetFloat("_SwayAmplitude", 0.40f);
+            m.SetFloat("_SteadyWindLean", 0.22f);
             m.SetFloat("_IsWildflower", 1.0f);
             m.SetFloat("_IsFirefly", 0.0f);
             m.SetFloat("_IsGroundFoliage", 1.0f);
@@ -398,7 +413,8 @@ namespace FreeGuy.World
             if (m == null) return;
             m.enableInstancing = true;
             m.SetColor("_BacklitColor", new Color(0.72f, 0.92f, 0.38f, 1f));
-            m.SetFloat("_SwayAmplitude", 0.32f);
+            m.SetFloat("_SwayAmplitude", 0.34f);
+            m.SetFloat("_SteadyWindLean", 0.08f);
             m.SetFloat("_IsWildflower", 0.0f);
             m.SetFloat("_IsFirefly", 0.0f);
             m.SetFloat("_IsGroundFoliage", 1.0f);
@@ -512,6 +528,7 @@ namespace FreeGuy.World
                 grassTuftMaterial.SetFloat("_CullMode", 0.0f);
                 grassTuftMaterial.SetFloat("_IsGroundFoliage", 1.0f);
                 grassTuftMaterial.SetFloat("_SwayAmplitude", _grassSwayAmplitude);
+                grassTuftMaterial.SetFloat(IdSteadyWindLean, _steadyPrevailingLeanM);
             }
 
             if (wildflowerMaterial == null && foliageShader != null)
@@ -519,10 +536,12 @@ namespace FreeGuy.World
                 wildflowerMaterial = new Material(foliageShader) { name = "Runtime_WildflowerMat" };
                 ConfigureWildflowerMaterial(wildflowerMaterial);
             }
-            else if (wildflowerMaterial != null)
+            if (wildflowerMaterial != null)
             {
                 wildflowerMaterial.SetFloat("_CullMode", 0.0f);
                 wildflowerMaterial.SetFloat("_IsGroundFoliage", 1.0f);
+                wildflowerMaterial.SetFloat("_SwayAmplitude", Mathf.Max(0.38f, _grassSwayAmplitude * 0.86f));
+                wildflowerMaterial.SetFloat(IdSteadyWindLean, _steadyPrevailingLeanM * 0.78f);
             }
 
             if (bananaPalmMaterial == null && foliageShader != null)
@@ -541,10 +560,11 @@ namespace FreeGuy.World
                 riverbankFernMaterial = new Material(foliageShader) { name = "Runtime_RiverbankFernMat" };
                 ConfigureRiverbankFernMaterial(riverbankFernMaterial);
             }
-            else if (riverbankFernMaterial != null)
+            if (riverbankFernMaterial != null)
             {
                 riverbankFernMaterial.SetFloat("_CullMode", 0.0f);
                 riverbankFernMaterial.SetFloat("_IsGroundFoliage", 1.0f);
+                riverbankFernMaterial.SetFloat(IdSteadyWindLean, 0.08f);
             }
 
             if (fireflyMaterial == null && foliageShader != null)
@@ -971,17 +991,50 @@ namespace FreeGuy.World
             }
 
             // =========================================================================
-            // Pass 3: Dense Sunlit Kazuo Oga Meadow Grass Tufts (Zero Grid Rows!)
+            // Pass 3: "The Wind Rises" Velvety Meadow Grass Sea (~50,000 15-blade tufts)
             // =========================================================================
             int maxGrassTufts = _targetMaxGrassTufts;
             int placedGrass = 0;
             int grassHaltonIdx = 1;
 
+            // 3A: Lush country-lane flanking grass borders (Ref 7 Kiki: tall swaying grass framing two-track sandy lanes)
+            for (int lp = 0; lp < CountryLanePolylinesXZ.Length && placedGrass < maxGrassTufts; lp++)
+            {
+                Vector2[] poly = CountryLanePolylinesXZ[lp];
+                for (int seg = 0; seg < poly.Length - 1 && placedGrass < maxGrassTufts; seg++)
+                {
+                    Vector2 a = poly[seg];
+                    Vector2 b = poly[seg + 1];
+                    Vector2 ab = b - a;
+                    float segLen = ab.magnitude;
+                    if (segLen < 0.5f) continue;
+                    Vector2 tang = ab / segLen;
+                    Vector2 perp = new Vector2(-tang.y, tang.x);
+                    int vergeSamples = Mathf.CeilToInt(segLen * 5.2f);
+                    for (int s = 0; s < vergeSamples && placedGrass < maxGrassTufts; s++, grassHaltonIdx++)
+                    {
+                        float t = Halton(grassHaltonIdx, 2);
+                        float side = (s % 2 == 0) ? 1.0f : -1.0f;
+                        float lat = 2.02f + Halton(grassHaltonIdx, 3) * 4.4f;
+                        Vector2 pt = Vector2.Lerp(a, b, t) + perp * (side * lat);
+                        if (Mathf.Abs(pt.x) > marginX || Mathf.Abs(pt.y) > marginZ) continue;
+
+                        float r1 = Hash11(grassHaltonIdx * 23 + 71);
+                        float r2 = Hash11(grassHaltonIdx * 47 + 211);
+                        TryPlaceGrassTuft(
+                            pt.x, pt.y, r1, r2, 1.04f,
+                            scatterMap, heightSampler, worldW, worldD, halfW, halfD,
+                            roadSegments, landmarkCircles, exclusionBoxes, GetChunkAt, ref placedGrass);
+                    }
+                }
+            }
+
+            // 3B: Continuous velvety grass sea across focal sunlit clearings & Tày foothill terraces
             for (int cIdx = 0; cIdx < clearings.Length && placedGrass < maxGrassTufts; cIdx++)
             {
                 MeadowClearingZone zone = clearings[cIdx];
-                float rMax = zone.OuterRadiusM * 1.08f;
-                int samples = Mathf.RoundToInt(rMax * rMax * 0.54f * zone.GrassBoost);
+                float rMax = zone.OuterRadiusM * 1.12f;
+                int samples = Mathf.RoundToInt(rMax * rMax * 1.18f * zone.GrassBoost);
 
                 for (int s = 0; s < samples && placedGrass < maxGrassTufts; s++, grassHaltonIdx++)
                 {
@@ -996,55 +1049,93 @@ namespace FreeGuy.World
 
                     float r1 = Hash11(grassHaltonIdx * 23 + 53);
                     float r2 = Hash11(grassHaltonIdx * 47 + 197);
-                    float patchFbm = SampleCpuFbm(px * 0.045f + 3.1f, pz * 0.045f - 2.7f);
-                    float edgeT = Mathf.Clamp01((dist - zone.InnerRadiusM * 0.80f) / Mathf.Max(1.0f, rMax - zone.InnerRadiusM * 0.80f));
-                    float keepProb = (1.0f - edgeT * edgeT) * (0.58f + 0.56f * patchFbm);
+                    float patchFbm = SampleCpuFbm(px * 0.042f + 3.1f, pz * 0.042f - 2.7f);
+                    float edgeT = Mathf.Clamp01((dist - zone.InnerRadiusM * 0.84f) / Mathf.Max(1.0f, rMax - zone.InnerRadiusM * 0.84f));
+                    float keepProb = (1.0f - edgeT * edgeT * 0.88f) * (0.68f + 0.48f * patchFbm);
                     if (r1 > keepProb) continue;
 
                     TryPlaceGrassTuft(
-                        px, pz, r1, r2, 1.0f - edgeT * 0.28f,
+                        px, pz, r1, r2, 1.04f - edgeT * 0.22f,
                         scatterMap, heightSampler, worldW, worldD, halfW, halfD,
                         roadSegments, landmarkCircles, exclusionBoxes, GetChunkAt, ref placedGrass);
                 }
             }
 
-            const int driftCandidates = 44000;
+            // 3C: Valley-wide sunlit hillside grass waves
+            const int driftCandidates = 96000;
             for (int k = 1; k <= driftCandidates && placedGrass < maxGrassTufts; k++, grassHaltonIdx++)
             {
                 float px = -marginX + Halton(grassHaltonIdx, 2) * spanX;
                 float pz = -marginZ + Halton(grassHaltonIdx, 3) * spanZ;
 
-                float patchVal = SampleCpuFbm(px * 0.028f + 11.4f, pz * 0.028f - 7.9f);
-                if (patchVal < 0.36f) continue;
+                float patchVal = SampleCpuFbm(px * 0.026f + 11.4f, pz * 0.026f - 7.9f);
+                if (patchVal < 0.30f) continue;
 
                 float r1 = Hash11(grassHaltonIdx * 19 + 91);
-                if (r1 > (patchVal - 0.30f) * 2.05f) continue;
+                if (r1 > (patchVal - 0.24f) * 2.25f) continue;
 
                 float r2 = Hash11(grassHaltonIdx * 37 + 283);
                 TryPlaceGrassTuft(
-                    px, pz, r1, r2, 0.94f,
+                    px, pz, r1, r2, 0.98f,
                     scatterMap, heightSampler, worldW, worldD, halfW, halfD,
                     roadSegments, landmarkCircles, exclusionBoxes, GetChunkAt, ref placedGrass);
             }
             GrassInstanceCount = placedGrass;
 
             // =========================================================================
-            // Pass 4: Ghibli Wildflower Clusters (~2,400 instances)
-            //   Warm-ivory daisies, golden buttercups & soft lavender blossoms swaying
-            //   in sunlit meadows and courtyard margins!
+            // Pass 4: Studio Ghibli Wind-Combed Wildflower Drifts & Kiki Poppy Borders (~6,800 clusters)
+            //   - Ref 1 (Wind Rises): Lacy creamy-white crests (#f8faf0, 1.15x tall) + salmon-rose cosmos (#f29b8e)
+            //   - Ref 6 (Howl): Alpine flower sea with golden buttercups (#f5cc54) & violet lupines (#8974c9)
+            //   - Ref 7 (Kiki): Scarlet poppies (#e64536) & cosmos flanking two-track country lanes!
             // =========================================================================
-            const int maxWildflowers = 2440;
+            const int maxWildflowers = 6800;
             int placedWildflowers = 0;
             int wfSeedIdx = 1;
 
-            // 4A: Concentrated wildflower drifts across focal sunlit clearings & courtyard margins
-            for (int cIdx = 0; cIdx < clearings.Length && placedWildflowers < 1660; cIdx++)
+            // 4A: Kiki's Delivery Service (Ref 7) Scarlet Poppy & Cosmos Borders along Country Lanes
+            for (int lp = 0; lp < CountryLanePolylinesXZ.Length && placedWildflowers < 1450; lp++)
+            {
+                Vector2[] poly = CountryLanePolylinesXZ[lp];
+                for (int seg = 0; seg < poly.Length - 1 && placedWildflowers < 1450; seg++)
+                {
+                    Vector2 a = poly[seg];
+                    Vector2 b = poly[seg + 1];
+                    Vector2 ab = b - a;
+                    float segLen = ab.magnitude;
+                    if (segLen < 0.5f) continue;
+                    Vector2 tang = ab / segLen;
+                    Vector2 perp = new Vector2(-tang.y, tang.x);
+                    int borderSamples = Mathf.CeilToInt(segLen * 3.8f);
+                    for (int s = 0; s < borderSamples && placedWildflowers < 1450; s++, wfSeedIdx++)
+                    {
+                        float t = Halton(wfSeedIdx, 3);
+                        float side = (s % 2 == 0) ? 1.0f : -1.0f;
+                        float lat = 2.05f + Mathf.Pow(Halton(wfSeedIdx, 5), 0.78f) * 3.85f;
+                        Vector2 pt = Vector2.Lerp(a, b, t) + perp * (side * lat);
+                        if (Mathf.Abs(pt.x) > marginX || Mathf.Abs(pt.y) > marginZ) continue;
+
+                        float r1 = Hash11(wfSeedIdx * 31 + 433);
+                        float r2 = Hash11(wfSeedIdx * 59 + 827);
+                        float r3 = Hash11(wfSeedIdx * 73 + 151);
+                        TryPlaceWildflowerCluster(
+                            pt.x, pt.y, r1, r2, r3,
+                            preferCountryLanePoppy: true,
+                            _whiteTipHeightScale,
+                            scatterMap, heightSampler, worldW, worldD, halfW, halfD,
+                            roadSegments, landmarkCircles, exclusionBoxes, GetChunkAt, ref placedWildflowers);
+                    }
+                }
+            }
+
+            // 4B: Wind-combed FBM wildflower swaths (driftFreqXZ = [0.055, 0.11]) across focal sunlit clearings
+            Vector2 windCombDir = new Vector2(0.82f, -0.57f).normalized;
+            for (int cIdx = 0; cIdx < clearings.Length && placedWildflowers < 4750; cIdx++)
             {
                 MeadowClearingZone zone = clearings[cIdx];
-                float rMax = zone.OuterRadiusM * 0.94f;
-                int wfSamples = Mathf.RoundToInt(rMax * rMax * 0.36f * zone.GrassBoost);
+                float rMax = zone.OuterRadiusM * 1.02f;
+                int wfSamples = Mathf.RoundToInt(rMax * rMax * 0.74f * zone.GrassBoost);
 
-                for (int s = 0; s < wfSamples && placedWildflowers < 1660; s++, wfSeedIdx++)
+                for (int s = 0; s < wfSamples && placedWildflowers < 4750; s++, wfSeedIdx++)
                 {
                     float dx = (Halton(wfSeedIdx, 3) * 2.0f - 1.0f) * rMax;
                     float dz = (Halton(wfSeedIdx, 5) * 2.0f - 1.0f) * rMax;
@@ -1055,38 +1146,46 @@ namespace FreeGuy.World
                     float pz = zone.CenterXZ.y + dz;
                     if (Mathf.Abs(px) > marginX || Mathf.Abs(pz) > marginZ) continue;
 
-                    float clusterNoise = SampleCpuFbm(px * 0.068f - 8.3f, pz * 0.068f + 5.1f);
-                    if (clusterNoise < 0.36f) continue;
+                    float alongW = px * windCombDir.x + pz * windCombDir.y;
+                    float acrossW = px * (-windCombDir.y) + pz * windCombDir.x;
+                    float combSwath = SampleCpuFbm(alongW * 0.055f + 2.4f, acrossW * 0.11f - 5.2f);
+                    if (combSwath < 0.34f) continue;
 
                     float r1 = Hash11(wfSeedIdx * 31 + 409);
                     float r2 = Hash11(wfSeedIdx * 59 + 811);
                     float r3 = Hash11(wfSeedIdx * 73 + 127);
-                    if (r1 > (clusterNoise - 0.28f) * 1.95f) continue;
+                    if (r1 > (combSwath - 0.26f) * 2.15f) continue;
 
                     TryPlaceWildflowerCluster(
                         px, pz, r1, r2, r3,
+                        preferCountryLanePoppy: false,
+                        _whiteTipHeightScale,
                         scatterMap, heightSampler, worldW, worldD, halfW, halfD,
                         roadSegments, landmarkCircles, exclusionBoxes, GetChunkAt, ref placedWildflowers);
                 }
             }
 
-            // 4B: Valley-wide sunlit wildflower meadow patches
-            const int wfDriftCandidates = 28000;
+            // 4C: Valley-wide sunlit hillside flower-sea drifts
+            const int wfDriftCandidates = 48000;
             for (int k = 1; k <= wfDriftCandidates && placedWildflowers < maxWildflowers; k++, wfSeedIdx++)
             {
                 float px = -marginX + Halton(wfSeedIdx, 3) * spanX;
                 float pz = -marginZ + Halton(wfSeedIdx, 5) * spanZ;
 
-                float wfPatch = SampleCpuFbm(px * 0.036f - 14.2f, pz * 0.036f + 9.4f);
-                if (wfPatch < 0.44f) continue;
+                float alongW = px * windCombDir.x + pz * windCombDir.y;
+                float acrossW = px * (-windCombDir.y) + pz * windCombDir.x;
+                float wfPatch = SampleCpuFbm(alongW * 0.055f - 11.7f, acrossW * 0.11f + 8.9f);
+                if (wfPatch < 0.40f) continue;
 
                 float r1 = Hash11(wfSeedIdx * 29 + 613);
-                if (r1 > (wfPatch - 0.38f) * 2.15f) continue;
+                if (r1 > (wfPatch - 0.34f) * 2.25f) continue;
 
                 float r2 = Hash11(wfSeedIdx * 53 + 271);
                 float r3 = Hash11(wfSeedIdx * 79 + 953);
                 TryPlaceWildflowerCluster(
                     px, pz, r1, r2, r3,
+                    preferCountryLanePoppy: false,
+                    _whiteTipHeightScale,
                     scatterMap, heightSampler, worldW, worldD, halfW, halfD,
                     roadSegments, landmarkCircles, exclusionBoxes, GetChunkAt, ref placedWildflowers);
             }
@@ -1515,7 +1614,7 @@ namespace FreeGuy.World
             bakedMesh.SetUVs(2, outUv2);
             bakedMesh.SetColors(outColors);
             bakedMesh.SetTriangles(outTris, 0, calculateBounds: true);
-            bakedMesh.UploadMeshData(markNoLongerReadable: false);
+            bakedMesh.UploadMeshData(markNoLongerReadable: Application.isPlaying);
             _bakedChunkMeshes.Add(bakedMesh);
 
             GameObject go = new GameObject(layerName);
@@ -1565,11 +1664,11 @@ namespace FreeGuy.World
                 return;
             }
 
-            if (!SampleScatterClearance(scatterMap, worldW, worldD, halfW, halfD, px, pz, 2.1f, out Color density))
+            if (!SampleScatterClearance(scatterMap, worldW, worldD, halfW, halfD, px, pz, 1.35f, out Color density))
             {
                 return;
             }
-            if (density.b < 0.14f && density.r < 0.24f && density.g < 0.26f)
+            if (density.b < 0.12f && density.r < 0.20f && density.g < 0.22f)
             {
                 return;
             }
@@ -1578,14 +1677,16 @@ namespace FreeGuy.World
                 return;
             }
 
-            float sc = (0.84f + r2 * 0.58f) * scaleWeight;
-            Vector3 scaleVec = new Vector3(sc * 1.12f, sc * (0.92f + r1 * 0.32f), sc * 1.12f);
-            Quaternion rot = Quaternion.Euler(n.z * 13f, r1 * 360f, -n.x * 13f);
+            // Ground-normal transfer (86% upward + 14% terrain slope) so blades sit naturally without flat faceting
+            Vector3 upTransferred = Vector3.Lerp(n, Vector3.up, 0.86f).normalized;
+            Quaternion rot = Quaternion.FromToRotation(Vector3.up, upTransferred) * Quaternion.Euler(0f, r1 * 360f, 0f);
+            float sc = (0.88f + r2 * 0.48f) * scaleWeight;
+            Vector3 scaleVec = new Vector3(sc * 1.14f, sc * (0.94f + r1 * 0.28f), sc * 1.14f);
 
             ChunkAccumulator chunk = getChunkAt(px, pz);
             chunk.GrassMatrices.Add(Matrix4x4.TRS(new Vector3(px, y, pz), rot, scaleVec));
             chunk.GrassColors.Add(ComputeMeadowGrassTintLinear(px, pz, r1, r2));
-            chunk.ExpandY(y - 0.2f, y + 1.0f);
+            chunk.ExpandY(y - 0.2f, y + 1.25f);
             placedGrass++;
         }
 
@@ -1595,6 +1696,8 @@ namespace FreeGuy.World
             float r1,
             float r2,
             float r3,
+            bool preferCountryLanePoppy,
+            float whiteTipHeightScale,
             Texture2D scatterMap,
             WorldHeightSampler heightSampler,
             float worldW,
@@ -1609,22 +1712,22 @@ namespace FreeGuy.World
         {
             float y = heightSampler.SampleTerrainHeight(px, pz);
             float waterY = heightSampler.SampleWaterSurfaceY(px, pz);
-            if (y < waterY + 0.65f || !IsDryAround(heightSampler, px, pz, 1.8f, 0.38f))
+            if (y < waterY + 0.65f || !IsDryAround(heightSampler, px, pz, 1.6f, 0.36f))
             {
                 return;
             }
 
             Vector3 n = heightSampler.SampleTerrainNormal(px, pz);
-            if (n.y < 0.70f)
+            if (n.y < 0.68f)
             {
                 return;
             }
 
-            if (!SampleScatterClearance(scatterMap, worldW, worldD, halfW, halfD, px, pz, 2.0f, out Color density))
+            if (!SampleScatterClearance(scatterMap, worldW, worldD, halfW, halfD, px, pz, 1.40f, out Color density))
             {
                 return;
             }
-            if (density.b < 0.16f && density.r < 0.28f)
+            if (density.b < 0.14f && density.r < 0.24f)
             {
                 return;
             }
@@ -1633,14 +1736,17 @@ namespace FreeGuy.World
                 return;
             }
 
-            float sc = 0.88f + r2 * 0.54f;
-            Vector3 scaleVec = new Vector3(sc, sc * (0.92f + r1 * 0.28f), sc);
-            Quaternion rot = Quaternion.Euler(n.z * 12f, r1 * 360f, -n.x * 12f);
+            Vector4 petalTint = ComputeWildflowerPetalTintLinear(px, pz, r2, r3, preferCountryLanePoppy, out bool isWhiteCrest);
+            float sc = 0.90f + r2 * 0.46f;
+            float heightBoost = isWhiteCrest ? whiteTipHeightScale : 1.0f;
+            Vector3 scaleVec = new Vector3(sc, sc * (0.94f + r1 * 0.24f) * heightBoost, sc);
+            Vector3 upTransferred = Vector3.Lerp(n, Vector3.up, 0.86f).normalized;
+            Quaternion rot = Quaternion.FromToRotation(Vector3.up, upTransferred) * Quaternion.Euler(0f, r1 * 360f, 0f);
 
             ChunkAccumulator chunk = getChunkAt(px, pz);
             chunk.WildflowerMatrices.Add(Matrix4x4.TRS(new Vector3(px, y, pz), rot, scaleVec));
-            chunk.WildflowerColors.Add(ComputeWildflowerPetalTintLinear(px, pz, r2, r3));
-            chunk.ExpandY(y - 0.15f, y + 0.85f);
+            chunk.WildflowerColors.Add(petalTint);
+            chunk.ExpandY(y - 0.15f, y + 1.25f);
             placedWildflowers++;
         }
 
@@ -1928,74 +2034,77 @@ namespace FreeGuy.World
         // =========================================================================
 
         /// <summary>
-        /// Synthesizes a 5-blossom Ghibli wildflower cluster (5 slender arched stems + basal leaves +
-        /// 5 cupped 5-petal corollas with raised golden pollen centers).
-        /// Stems encode uv.x &lt; 0.74 (meadow green), centers uv.x = 0.80 (amber), petals uv.x = 0.94 (instance tint).
+        /// Synthesizes an 8-blossom Studio Ghibli lacy wildflower cluster (8 slender arched stems 0.48m-0.78m tall +
+        /// basal rosette leaves + 8 cupped 5-petal corollas with raised golden pollen centers).
+        /// Stems encode uv.x &lt; 0.74 (meadow green), centers uv.x = 0.80 (amber), petals uv.x = 0.95 (instance tint).
         /// </summary>
         public static Mesh BuildWildflowerClusterMesh()
         {
             GhibliMeshBuilder b = new GhibliMeshBuilder();
-            Color32 stemBot = GhibliMeshBuilder.Hex("#4d9939");
-            Color32 stemTop = GhibliMeshBuilder.Hex("#79c44b");
-            Color32 leafCol = GhibliMeshBuilder.Hex("#63b342");
-            Color32 stamenCol = GhibliMeshBuilder.Hex("#ffb524");
+            Color32 stemBot = GhibliMeshBuilder.Hex("#356f30");
+            Color32 stemTop = GhibliMeshBuilder.Hex("#68b041");
+            Color32 leafCol = GhibliMeshBuilder.Hex("#529c3a");
+            Color32 stamenCol = GhibliMeshBuilder.Hex("#ffb829");
             Color32 petalWhite = GhibliMeshBuilder.Hex("#fffdf8");
 
-            // 4 low arched basal rosette leaves
+            // 4 low arched basal rosette leaves anchored at root
             for (int lf = 0; lf < 4; lf++)
             {
                 float az = lf * Mathf.PI * 0.5f + 0.35f;
                 Vector3 dir = new Vector3(Mathf.Cos(az), 0f, Mathf.Sin(az));
-                Vector3 side = new Vector3(-dir.z, 0f, dir.x) * 0.042f;
+                Vector3 side = new Vector3(-dir.z, 0f, dir.x) * 0.036f;
                 Vector3 p0 = dir * 0.03f + new Vector3(0f, -0.02f, 0f);
-                Vector3 pMid = dir * 0.16f + new Vector3(0f, 0.11f, 0f);
-                Vector3 pTip = dir * 0.28f + new Vector3(0f, 0.07f, 0f);
-                Vector2 uvBase = new Vector2(0.18f, lf * 0.21f);
-                Vector2 uvTip  = new Vector2(0.55f, lf * 0.21f);
+                Vector3 pMid = dir * 0.16f + new Vector3(0f, 0.12f, 0f);
+                Vector3 pTip = dir * 0.28f + new Vector3(0f, 0.08f, 0f);
+                Vector2 uvBase = new Vector2(0.14f, lf * 0.21f);
+                Vector2 uvTip  = new Vector2(0.50f, lf * 0.21f);
                 b.AddShadedTri(p0 - side * 0.5f, pMid + side, pMid - side, stemBot, leafCol, leafCol, uvBase, uvTip, uvTip, Vector3.up);
                 b.AddShadedTri(pMid - side, pMid + side, pTip, leafCol, leafCol, stemTop, uvTip, uvTip, uvTip, Vector3.up);
             }
 
-            // 5 swaying flower stems + cupped 5-petal blossom heads
+            // 8 airy swaying flower stems (0.48m - 0.78m tall so lacy crests float gracefully through & above tall grass!)
             Vector3[] headOffsets =
             {
-                new Vector3( 0.02f, 0.44f,  0.01f),
-                new Vector3( 0.21f, 0.36f,  0.12f),
-                new Vector3(-0.19f, 0.39f,  0.14f),
-                new Vector3(-0.15f, 0.31f, -0.19f),
-                new Vector3( 0.18f, 0.34f, -0.16f)
+                new Vector3( 0.02f, 0.76f,  0.01f),
+                new Vector3( 0.22f, 0.66f,  0.13f),
+                new Vector3(-0.21f, 0.70f,  0.15f),
+                new Vector3(-0.17f, 0.56f, -0.21f),
+                new Vector3( 0.20f, 0.61f, -0.18f),
+                new Vector3( 0.30f, 0.52f, -0.02f),
+                new Vector3(-0.29f, 0.50f,  0.03f),
+                new Vector3( 0.05f, 0.64f,  0.27f)
             };
 
             for (int f = 0; f < headOffsets.Length; f++)
             {
                 Vector3 head = headOffsets[f];
-                Vector3 root = new Vector3(head.x * 0.28f, -0.03f, head.z * 0.28f);
-                Vector3 mid = Vector3.Lerp(root, head, 0.54f) + new Vector3(head.z * 0.10f, 0.03f, -head.x * 0.10f);
-                float phase = f * 0.19f;
+                Vector3 root = new Vector3(head.x * 0.30f, -0.025f, head.z * 0.30f);
+                Vector3 mid = Vector3.Lerp(root, head, 0.54f) + new Vector3(head.z * 0.09f, 0.04f, -head.x * 0.09f);
+                float phase = f * 0.125f;
 
                 Vector3 tang = (head - root).normalized;
                 Vector3 perp = Vector3.Cross(tang, Vector3.up);
                 if (perp.sqrMagnitude < 1e-4f) perp = Vector3.right;
-                perp = perp.normalized * 0.016f;
+                perp = perp.normalized * 0.012f;
 
-                Vector2 uvStem0 = new Vector2(0.12f, phase);
-                Vector2 uvStem1 = new Vector2(0.42f, phase);
+                Vector2 uvStem0 = new Vector2(0.08f, phase);
+                Vector2 uvStem1 = new Vector2(0.40f, phase);
                 Vector2 uvStem2 = new Vector2(0.68f, phase);
 
-                b.AddRibbonQuad(root - perp, root + perp, mid + perp * 0.85f, mid - perp * 0.85f,
-                    stemBot, stemBot, stemTop, stemTop, uvStem0, uvStem0, uvStem1, uvStem1, Vector3.up + tang * 0.2f);
-                b.AddRibbonQuad(mid - perp * 0.85f, mid + perp * 0.85f, head + perp * 0.65f, head - perp * 0.65f,
-                    stemTop, stemTop, stemTop, stemTop, uvStem1, uvStem1, uvStem2, uvStem2, Vector3.up + tang * 0.2f);
+                b.AddRibbonQuad(root - perp, root + perp, mid + perp * 0.82f, mid - perp * 0.82f,
+                    stemBot, stemBot, stemTop, stemTop, uvStem0, uvStem0, uvStem1, uvStem1, Vector3.up);
+                b.AddRibbonQuad(mid - perp * 0.82f, mid + perp * 0.82f, head + perp * 0.60f, head - perp * 0.60f,
+                    stemTop, stemTop, stemTop, stemTop, uvStem1, uvStem1, uvStem2, uvStem2, Vector3.up);
 
                 // Sun-tilted flower plane
-                Quaternion tiltQ = Quaternion.Euler((f % 2 == 0 ? 12f : -10f) + head.z * 28f, f * 73f, -head.x * 28f);
+                Quaternion tiltQ = Quaternion.Euler((f % 2 == 0 ? 11f : -9f) + head.z * 24f, f * 53f, -head.x * 24f);
                 Vector3 upAxis = tiltQ * Vector3.up;
-                float petalRadius = 0.068f + (f % 3) * 0.012f;
-                float innerRadius = petalRadius * 0.28f;
+                float petalRadius = 0.058f + (f % 3) * 0.014f;
+                float innerRadius = petalRadius * 0.27f;
 
                 Vector2 uvCenter = new Vector2(0.80f, phase);
                 Vector2 uvPetal  = new Vector2(0.95f, phase);
-                Vector3 diskApex = head + upAxis * 0.016f;
+                Vector3 diskApex = head + upAxis * 0.015f;
 
                 const int petals = 5;
                 for (int p = 0; p < petals; p++)
@@ -2013,9 +2122,9 @@ namespace FreeGuy.World
                     // Diamond-rounded cupped corolla petal
                     float shoulderA0 = aMid - 0.44f;
                     float shoulderA1 = aMid + 0.44f;
-                    Vector3 pSh0 = head + tiltQ * new Vector3(Mathf.Cos(shoulderA0) * (petalRadius * 0.72f), 0.014f, Mathf.Sin(shoulderA0) * (petalRadius * 0.72f));
-                    Vector3 pSh1 = head + tiltQ * new Vector3(Mathf.Cos(shoulderA1) * (petalRadius * 0.72f), 0.014f, Mathf.Sin(shoulderA1) * (petalRadius * 0.72f));
-                    Vector3 pTip = head + tiltQ * new Vector3(Mathf.Cos(aMid) * petalRadius, 0.020f, Mathf.Sin(aMid) * petalRadius);
+                    Vector3 pSh0 = head + tiltQ * new Vector3(Mathf.Cos(shoulderA0) * (petalRadius * 0.72f), 0.013f, Mathf.Sin(shoulderA0) * (petalRadius * 0.72f));
+                    Vector3 pSh1 = head + tiltQ * new Vector3(Mathf.Cos(shoulderA1) * (petalRadius * 0.72f), 0.013f, Mathf.Sin(shoulderA1) * (petalRadius * 0.72f));
+                    Vector3 pTip = head + tiltQ * new Vector3(Mathf.Cos(aMid) * petalRadius, 0.019f, Mathf.Sin(aMid) * petalRadius);
                     Vector3 baseMid = (r0 + r1) * 0.5f;
 
                     b.AddRibbonQuad(baseMid, pSh0, pTip, pSh1,
@@ -2201,53 +2310,58 @@ namespace FreeGuy.World
         }
 
         /// <summary>
-        /// Synthesizes an 11-blade, 3-segment curved feathery tapered Studio Ghibli grass cluster
-        /// (#529e3f ground-melted root -> #b8dc58 warm sunlit tips, soft cantilever breeze sway).
+        /// Synthesizes a 15-blade, 3-segment curved slender brush-stroke "The Wind Rises" Studio Ghibli grass cluster
+        /// (~2.8-3.6cm base width tapering to 0cm fine tip, 0.52m-0.92m tall, 0.42m overlapping tuft spread,
+        /// ground-normal transferred normals, #356f30 viridian root -> #68b041/#72b844 body -> #b4e362 sunlit tip).
         /// </summary>
         public static Mesh BuildGrassBladeClusterMesh()
         {
-            List<Vector3> verts = new List<Vector3>(88);
-            List<Vector3> norms = new List<Vector3>(88);
-            List<Vector2> uvs   = new List<Vector2>(88);
-            List<Color32> cols  = new List<Color32>(88);
-            List<int> tris      = new List<int>(198);
+            const int bladeCount = 15;
+            List<Vector3> verts = new List<Vector3>(bladeCount * 7);
+            List<Vector3> norms = new List<Vector3>(bladeCount * 7);
+            List<Vector2> uvs   = new List<Vector2>(bladeCount * 7);
+            List<Color32> cols  = new List<Color32>(bladeCount * 7);
+            List<int> tris      = new List<int>(bladeCount * 15);
 
-            Color32 colRoot = GhibliMeshBuilder.Hex("#529e3f");
-            Color32 colMid1 = GhibliMeshBuilder.Hex("#74ba46");
-            Color32 colMid2 = GhibliMeshBuilder.Hex("#99cf50");
-            Color32 colTip  = GhibliMeshBuilder.Hex("#b8dc58");
+            Color32 colRoot = GhibliMeshBuilder.Hex("#356f30"); // cool viridian root depth
+            Color32 colMid1 = GhibliMeshBuilder.Hex("#4c9138"); // trough emerald
+            Color32 colMid2 = GhibliMeshBuilder.Hex("#72b844"); // lush sunlit spring body
+            Color32 colTip  = GhibliMeshBuilder.Hex("#b4e362"); // luminous chartreuse tip
 
-            colRoot.a = 172;
-            colMid1.a = 208;
-            colMid2.a = 238;
+            colRoot.a = 192;
+            colMid1.a = 222;
+            colMid2.a = 244;
             colTip.a  = 255;
 
-            const int bladeCount = 11;
             for (int bIdx = 0; bIdx < bladeCount; bIdx++)
             {
-                float az = (bIdx / (float)bladeCount) * Mathf.PI * 2.0f + (bIdx % 2) * 0.37f + (bIdx % 3) * 0.14f;
-                float baseR = (bIdx == 0) ? 0.02f : (0.075f + (bIdx % 4) * 0.048f);
-                float bladeH = 0.34f + ((bIdx * 37) % 5) * 0.052f;
-                float baseHalfW = 0.019f + (bIdx % 3) * 0.0045f; // slender 3.8cm - 5.6cm base width!
-                float droop = 0.15f + (bIdx % 3) * 0.055f;
-                float phase = (bIdx + 1) * 0.089f;
+                // Golden-angle spiral azimuth + organic radial spread out to 0.42m so neighboring tufts weave seamlessly
+                float az = bIdx * 2.3999632f + (bIdx % 3) * 0.16f;
+                float ringFrac = Mathf.Sqrt((bIdx + 0.35f) / bladeCount);
+                float baseR = (bIdx == 0) ? 0.015f : (0.045f + ringFrac * 0.365f);
+                float bladeH = 0.52f + ((bIdx * 37) % 6) * 0.078f;   // 0.52m .. 0.91m tall
+                float baseHalfW = 0.014f + (bIdx % 3) * 0.0020f;     // slender 2.8cm - 3.6cm brush stroke!
+                float archOut = 0.14f + (bIdx % 4) * 0.048f;
+                float phase = ((bIdx * 7) % bladeCount + 1) / (float)(bladeCount + 1);
 
                 Vector3 dir = new Vector3(Mathf.Cos(az), 0f, Mathf.Sin(az));
                 Vector3 perp = new Vector3(-dir.z, 0f, dir.x);
-                Vector3 bladeNorm = new Vector3(dir.x * 0.18f, 0.983f, dir.z * 0.18f).normalized;
+                // Upward-transferred smooth normal (zero flat ribbon faceting!)
+                Vector3 bladeNorm = new Vector3(dir.x * 0.08f, 0.994f, dir.z * 0.08f).normalized;
 
                 int startV = verts.Count;
 
-                // 3 curved segments (stations j = 0, 1, 2 as pairs + j = 3 tapered feathery tip point = 7 verts, 5 tris)
+                // 3 curved segments (stations j = 0, 1, 2 as pairs + j = 3 fine tapered brush tip = 7 verts, 5 tris)
                 for (int j = 0; j < 3; j++)
                 {
                     float t = j / 3.0f;
-                    float reach = baseR + t * 0.085f + t * t * droop;
-                    float y = -0.035f + Mathf.Sin(t * Mathf.PI * 0.58f) * bladeH - t * t * 0.045f;
-                    float halfW = baseHalfW * (1.0f - Mathf.Pow(t, 1.28f) * 0.82f);
+                    float reach = baseR + t * 0.075f + t * t * archOut;
+                    // Root (j = 0) sits at y = -0.025m (100% locked in shader since localY <= 0)
+                    float y = -0.025f + Mathf.Sin(t * Mathf.PI * 0.56f) * bladeH - t * t * 0.035f;
+                    float halfW = baseHalfW * (1.0f - Mathf.Pow(t, 1.18f) * 0.80f);
 
                     Color32 c = (j == 0) ? colRoot : ((j == 1) ? colMid1 : colMid2);
-                    Vector2 uv = new Vector2(0.05f + t * 0.88f, phase);
+                    Vector2 uv = new Vector2(0.02f + t * 0.92f, phase);
 
                     Vector3 center = dir * reach + new Vector3(0f, y, 0f);
                     verts.Add(center - perp * halfW);
@@ -2260,15 +2374,14 @@ namespace FreeGuy.World
                     cols.Add(c);
                 }
 
-                // Station j = 3: feathery #b8dc58 tapered tip apex
-                float tipReach = baseR + 0.085f + droop;
-                float tipY = -0.035f + Mathf.Sin(Mathf.PI * 0.58f) * bladeH - 0.045f;
+                // Station j = 3: fine 0.0cm tapered brush-stroke tip (#b4e362)
+                float tipReach = baseR + 0.075f + archOut;
+                float tipY = -0.025f + Mathf.Sin(Mathf.PI * 0.56f) * bladeH - 0.035f;
                 verts.Add(dir * tipReach + new Vector3(0f, tipY, 0f));
                 norms.Add(bladeNorm);
-                uvs.Add(new Vector2(0.96f, phase));
+                uvs.Add(new Vector2(0.98f, phase));
                 cols.Add(colTip);
 
-                // Segment 0 & 1 quads + Segment 2 tip triangle (Cull Off renders both sides cleanly!)
                 for (int s = 0; s < 2; s++)
                 {
                     int v0 = startV + s * 2;
@@ -2465,6 +2578,16 @@ namespace FreeGuy.World
         // Deterministic Kazuo Oga Color Variation, Clearings & Clearance Helpers
         // =========================================================================
 
+        private static readonly Vector2[][] CountryLanePolylinesXZ =
+        {
+            // Tày Foothill Terraces meadow country lane (in front of tay_foothill_terraces camera)
+            new[] { new Vector2(-532f, -318f), new Vector2(-548f, -304f), new Vector2(-564f, -288f), new Vector2(-580f, -273f), new Vector2(-594f, -259f) },
+            // La Cà Quán Café -> Na Hang Camping riverside bluff lane (in front of riverside_bridge_cafe camera)
+            new[] { new Vector2(-544f, -402f), new Vector2(-568f, -424f), new Vector2(-592f, -452f), new Vector2(-612f, -478f) },
+            // South Cây Nêu meadow -> La Cà Quán village lane
+            new[] { new Vector2(-424f, -434f), new Vector2(-452f, -424f), new Vector2(-482f, -412f), new Vector2(-518f, -404f), new Vector2(-544f, -402f) }
+        };
+
         private static readonly Vector2[] HeroKomorebiGrovesXZ =
         {
             new Vector2(-596.0f, -254.0f), // Tày Foothill Terraces & Dao Sacred Grove
@@ -2570,32 +2693,110 @@ namespace FreeGuy.World
 
         private static Vector4 ComputeMeadowGrassTintLinear(float px, float pz, float r1, float r2)
         {
-            float macro = SampleCpuFbm(px * 0.022f - 4.1f, pz * 0.022f + 5.7f);
-            Vector4 coolSage = new Vector4(0.86f, 0.95f, 0.86f, 1f);
-            Vector4 warmMeadow = new Vector4(1.06f, 1.08f, 0.84f, 1f);
-            return Vector4.Lerp(coolSage, warmMeadow, Mathf.Clamp01(macro * 0.65f + r1 * 0.20f + r2 * 0.15f));
+            float macro = SampleCpuFbm(px * 0.018f - 4.1f, pz * 0.018f + 5.7f);
+            Vector4 coolViridian = new Vector4(0.92f, 0.98f, 0.90f, 1f);
+            Vector4 sunlitMeadow = new Vector4(1.05f, 1.07f, 0.90f, 1f);
+            return Vector4.Lerp(coolViridian, sunlitMeadow, Mathf.Clamp01(macro * 0.68f + r1 * 0.18f + r2 * 0.14f));
         }
 
-        private static Vector4 ComputeWildflowerPetalTintLinear(float px, float pz, float r2, float r3)
+        private static Vector4 ComputeWildflowerPetalTintLinear(
+            float px,
+            float pz,
+            float r2,
+            float r3,
+            bool preferCountryLanePoppy,
+            out bool isWhiteCrest)
         {
-            float speciesDrift = SampleCpuFbm(px * 0.055f + 7.2f, pz * 0.055f - 3.6f);
-            float selector = Mathf.Clamp01(speciesDrift * 0.58f + r2 * 0.42f);
+            isWhiteCrest = false;
 
-            // 1. Warm-ivory daisies (#fffbe6 -> Linear)
-            if (selector < 0.44f)
+            // Ref 7 (Kiki's Delivery Service): Scarlet poppies (#e64536), salmon cosmos (#f29b8e) & lacy white (#f8faf0) flanking country lanes!
+            if (preferCountryLanePoppy)
             {
-                Color c = Color.Lerp(new Color(1.00f, 0.985f, 0.90f, 1f), new Color(1.00f, 0.96f, 0.84f, 1f), r3).linear;
+                if (r2 < 0.48f)
+                {
+                    Color poppy = Color.Lerp(
+                        new Color(0.902f, 0.271f, 0.212f, 1f), // #e64536 scarlet poppy
+                        new Color(0.945f, 0.376f, 0.235f, 1f), // #f1603c vermilion-orange poppy
+                        r3).linear;
+                    return new Vector4(poppy.r, poppy.g, poppy.b, 1f);
+                }
+                if (r2 < 0.74f)
+                {
+                    Color cosmos = Color.Lerp(
+                        new Color(0.949f, 0.608f, 0.557f, 1f), // #f29b8e salmon-rose
+                        new Color(0.922f, 0.525f, 0.478f, 1f), // #eb867a coral-peach
+                        r3).linear;
+                    return new Vector4(cosmos.r, cosmos.g, cosmos.b, 1f);
+                }
+                if (r2 < 0.92f)
+                {
+                    isWhiteCrest = true;
+                    Color whiteLace = Color.Lerp(
+                        new Color(0.973f, 0.980f, 0.941f, 1f), // #f8faf0 lacy white
+                        new Color(1.000f, 0.975f, 0.910f, 1f),
+                        r3).linear;
+                    return new Vector4(whiteLace.r, whiteLace.g, whiteLace.b, 1f);
+                }
+                Color gold = new Color(0.961f, 0.800f, 0.329f, 1f).linear; // #f5cc54 buttercup
+                return new Vector4(gold.r, gold.g, gold.b, 1f);
+            }
+
+            // Wind-combed FBM drifts (driftFreqXZ = [0.055, 0.11]) matching GhibliLighting.hlsl SampleGhibliAlpineFlowerSea!
+            Vector2 d = new Vector2(0.82f, -0.57f).normalized;
+            float alongW = px * d.x + pz * d.y;
+            float acrossW = px * (-d.y) + pz * d.x;
+            float whiteSwath = SampleCpuFbm(alongW * 0.055f + 2.4f, acrossW * 0.11f - 5.2f);
+            float roseSwath  = SampleCpuFbm(alongW * 0.055f - 11.7f, acrossW * 0.11f + 8.9f);
+            float goldSwath  = SampleCpuFbm(alongW * 0.048f + 7.3f, acrossW * 0.095f - 12.4f);
+
+            // 1. Ref 1 (The Wind Rises): Lacy creamy-white crest blossoms (#f8faf0, rising 1.15x above grass tips!)
+            if (whiteSwath > 0.50f && r2 < 0.68f)
+            {
+                isWhiteCrest = true;
+                Color c = Color.Lerp(
+                    new Color(0.973f, 0.980f, 0.941f, 1f), // #f8faf0
+                    new Color(0.992f, 0.984f, 0.925f, 1f),
+                    r3).linear;
                 return new Vector4(c.r, c.g, c.b, 1f);
             }
-            // 2. Golden buttercups (#ffdf3d -> Linear)
-            if (selector < 0.78f)
+
+            // 2. Ref 1 & Ref 6 (Wind Rises / Howl): Sweeping salmon-rose & coral-peach wildflower drifts (#f29b8e / #eb867a)
+            if (roseSwath > 0.48f && r2 < 0.78f)
             {
-                Color c = Color.Lerp(new Color(1.00f, 0.88f, 0.25f, 1f), new Color(1.00f, 0.79f, 0.18f, 1f), r3).linear;
+                Color c = Color.Lerp(
+                    new Color(0.949f, 0.608f, 0.557f, 1f), // #f29b8e
+                    new Color(0.922f, 0.525f, 0.478f, 1f), // #eb867a
+                    r3).linear;
                 return new Vector4(c.r, c.g, c.b, 1f);
             }
-            // 3. Soft lavender & highland lilac blossoms (#dfc0ff -> Linear)
-            Color lav = Color.Lerp(new Color(0.87f, 0.75f, 1.00f, 1f), new Color(0.94f, 0.78f, 0.98f, 1f), r3).linear;
-            return new Vector4(lav.r, lav.g, lav.b, 1f);
+
+            // 3. Ref 6 (Howl's Moving Castle): Sunlit golden buttercups (#f5cc54)
+            if (goldSwath > 0.50f || r2 < 0.38f)
+            {
+                Color c = Color.Lerp(
+                    new Color(0.961f, 0.800f, 0.329f, 1f), // #f5cc54
+                    new Color(0.988f, 0.847f, 0.278f, 1f),
+                    r3).linear;
+                return new Vector4(c.r, c.g, c.b, 1f);
+            }
+
+            // 4. Ref 6 & Ref 7: Alpine violet-lupine (#8974c9) & scattered meadow scarlet poppies (#e64536)
+            if (r2 < 0.72f)
+            {
+                isWhiteCrest = true;
+                Color c = new Color(0.973f, 0.980f, 0.941f, 1f).linear;
+                return new Vector4(c.r, c.g, c.b, 1f);
+            }
+            if (r2 < 0.88f)
+            {
+                Color lupine = Color.Lerp(
+                    new Color(0.537f, 0.455f, 0.788f, 1f), // #8974c9
+                    new Color(0.686f, 0.580f, 0.886f, 1f),
+                    r3).linear;
+                return new Vector4(lupine.r, lupine.g, lupine.b, 1f);
+            }
+            Color accentPoppy = new Color(0.902f, 0.271f, 0.212f, 1f).linear; // #e64536
+            return new Vector4(accentPoppy.r, accentPoppy.g, accentPoppy.b, 1f);
         }
 
         private static Vector4 ComputeBananaFernTintLinear(float h1, float h2)
@@ -2821,9 +3022,10 @@ namespace FreeGuy.World
                     if (road == null || road.knots == null || road.knots.Length < 2) continue;
 
                     bool isDamCrest = road.id != null && road.id.Contains("dam_crest");
-                    float halfW = Mathf.Max(3.2f, road.width_m * 0.5f);
+                    bool isRuralAccess = road.width_m <= 6.2f;
+                    float halfW = Mathf.Max(3.0f, road.width_m * 0.5f);
                     float clearTree = isDamCrest ? 54.0f : (halfW + 6.4f);
-                    float clearGrass = isDamCrest ? 44.0f : (halfW + 2.2f);
+                    float clearGrass = isDamCrest ? 44.0f : (isRuralAccess ? 2.15f : (halfW + 1.35f));
 
                     for (int i = 0; i < road.knots.Length - 1; i++)
                     {
@@ -2835,8 +3037,18 @@ namespace FreeGuy.World
                             a,
                             b,
                             onDamSpan ? clearTree : (halfW + 6.4f),
-                            onDamSpan ? clearGrass : (halfW + 2.2f));
+                            onDamSpan ? clearGrass : (isRuralAccess ? 2.15f : (halfW + 1.35f)));
                     }
+                }
+            }
+
+            // 1b. Two-Track Country Lanes (Ref 7 Kiki: keep the 2 sandy wheel tracks + clover center strip clear, let tall grass & poppies hug +-1.95m!)
+            for (int lp = 0; lp < CountryLanePolylinesXZ.Length; lp++)
+            {
+                Vector2[] poly = CountryLanePolylinesXZ[lp];
+                for (int i = 0; i < poly.Length - 1; i++)
+                {
+                    AppendSegment2D(list, poly[i], poly[i + 1], 7.5f, 1.95f);
                 }
             }
 

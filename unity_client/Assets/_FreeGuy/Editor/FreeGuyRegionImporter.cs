@@ -93,9 +93,9 @@ namespace FreeGuy.Editor
             byte[] skirtRawBytes = File.Exists(skirtRawPath) ? File.ReadAllBytes(skirtRawPath) : null;
             WorldHeightSampler sampler = new WorldHeightSampler(coreRawBytes, manifest);
 
-            // 3. Bake 1024x1024 anti-aliased Road, Shoulder, Lane Marking & Courtyard Overlay PNG + 256x256 seamless Noise LUT
+            // 3. Bake 2048x2048 anti-aliased Road, Rutted Country Lane, Lane Marking & Courtyard Overlay PNG + 256x256 seamless Noise LUT
             string roadOverlayAssetPath = $"{GeneratedDir}/road_courtyard_overlay.png";
-            BakeRoadAndCourtyardOverlayPng(manifest, Path.Combine(projectRoot, roadOverlayAssetPath));
+            BakeRoadAndCourtyardOverlayPng(manifest, sampler, Path.Combine(projectRoot, roadOverlayAssetPath));
 
             string noiseLutAssetPath = $"{GeneratedDir}/noise_lut.png";
             Texture2D noiseLutTmp = GhibliAtmosphereController.BuildSeamlessNoiseLutTexture();
@@ -966,9 +966,9 @@ namespace FreeGuy.Editor
             SpawnStaticMeshObject(name, waterMesh, waterMat, parent, addCollider: false, castShadows: false);
         }
 
-        private static void BakeRoadAndCourtyardOverlayPng(WorldVectorsManifest manifest, string outPngPath)
+        private static void BakeRoadAndCourtyardOverlayPng(WorldVectorsManifest manifest, WorldHeightSampler sampler, string outPngPath)
         {
-            const int res = 1024;
+            const int res = 2048;
             Color32[] pixels = new Color32[res * res];
             float worldW = manifest.meta.world_width_m;
             float worldD = manifest.meta.world_depth_m;
@@ -981,6 +981,8 @@ namespace FreeGuy.Editor
             Color32 colShoulder = GhibliMeshBuilder.Hex("#c4ad82");
             Color32 colCream    = GhibliMeshBuilder.Hex("#efe8d6");
             Color32 colCobble   = GhibliMeshBuilder.Hex("#cbb792");
+            Color32 colLaneSand = GhibliMeshBuilder.Hex("#e8d8a2"); // Ref 7 Kiki sunlit sandy wheel track (lin.g ~ 0.69)
+            Color32 colLaneEdge = GhibliMeshBuilder.Hex("#d4c08a");
 
             void BlendPixel(int px, int py, Color32 src, float alpha01)
             {
@@ -999,6 +1001,61 @@ namespace FreeGuy.Editor
                     (byte)Mathf.RoundToInt(outA * 255f));
             }
 
+            void PaintRuttedCountrySegment(Vector2 a, Vector2 b, float rutOffsetM, float rutHalfWidthM, bool checkDry)
+            {
+                Vector2 ab = b - a;
+                float segLenSq = Mathf.Max(1e-4f, ab.sqrMagnitude);
+                float outerHalf = rutOffsetM + rutHalfWidthM + 1.05f;
+
+                float minX = Mathf.Min(a.x, b.x) - outerHalf - 0.8f;
+                float maxX = Mathf.Max(a.x, b.x) + outerHalf + 0.8f;
+                float minZ = Mathf.Min(a.y, b.y) - outerHalf - 0.8f;
+                float maxZ = Mathf.Max(a.y, b.y) + outerHalf + 0.8f;
+
+                int x0 = Mathf.Max(0, Mathf.FloorToInt((minX + halfW) / mPerPxX));
+                int x1 = Mathf.Min(res - 1, Mathf.CeilToInt((maxX + halfW) / mPerPxX));
+                int y0 = Mathf.Max(0, Mathf.FloorToInt((minZ + halfD) / mPerPxZ));
+                int y1 = Mathf.Min(res - 1, Mathf.CeilToInt((maxZ + halfD) / mPerPxZ));
+
+                for (int py = y0; py <= y1; py++)
+                {
+                    float wz = -halfD + (py + 0.5f) * mPerPxZ;
+                    for (int px = x0; px <= x1; px++)
+                    {
+                        float wx = -halfW + (px + 0.5f) * mPerPxX;
+                        if (checkDry && sampler != null)
+                        {
+                            float ty = sampler.SampleTerrainHeight(wx, wz);
+                            float wy = sampler.SampleWaterSurfaceY(wx, wz);
+                            if (ty < wy + 1.15f) continue;
+                        }
+
+                        Vector2 p = new Vector2(wx, wz);
+                        float t = Mathf.Clamp01(Vector2.Dot(p - a, ab) / segLenSq);
+                        Vector2 closest = a + ab * t;
+                        float wobble = Mathf.Sin(wx * 0.14f + wz * 0.11f) * 0.16f + Mathf.Cos(wx * 0.31f - wz * 0.27f) * 0.08f;
+                        float dist = Mathf.Max(0f, Vector2.Distance(p, closest) + wobble * 0.45f);
+                        if (dist > outerHalf) continue;
+
+                        // Two parallel warm sandy wheel tracks at +-rutOffsetM with a lush green clover/grass center strip (dist < rutOffsetM - rutHalfWidthM)!
+                        float distToRut = Mathf.Abs(dist - rutOffsetM);
+                        float brushBreak = 0.88f + 0.12f * Mathf.Sin(wx * 0.85f - wz * 0.72f);
+                        if (distToRut <= rutHalfWidthM)
+                        {
+                            float crown = 1f - Mathf.SmoothStep(rutHalfWidthM * 0.42f, rutHalfWidthM, distToRut);
+                            Color32 c = Color32.Lerp(colLaneEdge, colLaneSand, crown);
+                            BlendPixel(px, py, c, (0.42f + 0.44f * crown) * brushBreak);
+                        }
+                        else if (dist > rutOffsetM + rutHalfWidthM)
+                        {
+                            float vergeT = (dist - (rutOffsetM + rutHalfWidthM)) / 1.05f;
+                            float sh = (1f - Mathf.SmoothStep(0f, 1f, vergeT)) * 0.28f * brushBreak;
+                            BlendPixel(px, py, colLaneEdge, sh);
+                        }
+                    }
+                }
+            }
+
             // 1. Sandstone cobble courtyards around landmarks
             if (manifest.landmarks != null)
             {
@@ -1013,11 +1070,14 @@ namespace FreeGuy.Editor
                     int rPx = Mathf.CeilToInt(radM / mPerPxX) + 4;
                     for (int y = cy - rPx; y <= cy + rPx; y++)
                     {
+                        float wz = -halfD + (y + 0.5f) * mPerPxZ;
                         for (int x = cx - rPx; x <= cx + rPx; x++)
                         {
-                            float dM = Mathf.Sqrt(Mathf.Pow((x - cx) * mPerPxX, 2f) + Mathf.Pow((y - cy) * mPerPxZ, 2f));
+                            float wx = -halfW + (x + 0.5f) * mPerPxX;
+                            float lobe = Mathf.Sin(wx * 0.26f + wz * 0.19f) * 0.9f + Mathf.Cos(wx * 0.43f - wz * 0.37f) * 0.6f;
+                            float dM = Mathf.Sqrt(Mathf.Pow((x - cx) * mPerPxX, 2f) + Mathf.Pow((y - cy) * mPerPxZ, 2f)) + lobe;
                             if (dM > radM) continue;
-                            float feather = 1f - Mathf.SmoothStep(radM * 0.62f, radM, dM);
+                            float feather = 1f - Mathf.SmoothStep(radM * 0.58f, radM, dM);
                             BlendPixel(x, y, colCobble, feather * 0.88f);
                         }
                     }
@@ -1051,12 +1111,32 @@ namespace FreeGuy.Editor
                 }
             }
 
-            // 2. All 5 road splines (skipping elevated bridge deck spans so riverbed stays clean!)
+            // 1c. Studio Ghibli Two-Track Sandy Country Lanes with Green Clover Center Strip (Ref 7 Kiki)
+            Vector2[][] countryLanePolylines =
+            {
+                // Tày Foothill Terraces meadow country lane
+                new[] { new Vector2(-532f, -318f), new Vector2(-548f, -304f), new Vector2(-564f, -288f), new Vector2(-580f, -273f), new Vector2(-594f, -259f) },
+                // La Cà Quán Café -> Na Hang Camping riverside bluff lane
+                new[] { new Vector2(-544f, -402f), new Vector2(-568f, -424f), new Vector2(-592f, -452f), new Vector2(-612f, -478f) },
+                // South Cây Nêu meadow -> La Cà Quán village lane
+                new[] { new Vector2(-424f, -434f), new Vector2(-452f, -424f), new Vector2(-482f, -412f), new Vector2(-518f, -404f), new Vector2(-544f, -402f) }
+            };
+            for (int lp = 0; lp < countryLanePolylines.Length; lp++)
+            {
+                Vector2[] poly = countryLanePolylines[lp];
+                for (int i = 0; i < poly.Length - 1; i++)
+                {
+                    PaintRuttedCountrySegment(poly[i], poly[i + 1], rutOffsetM: 1.05f, rutHalfWidthM: 0.62f, checkDry: true);
+                }
+            }
+
+            // 2. All 5 road splines (secondary pier_access_road <= 6.2m gets rural two-track treatment; highways stay crisp asphalt!)
             if (manifest.roads != null)
             {
                 foreach (RoadSplineManifest road in manifest.roads)
                 {
                     if (road.knots == null || road.knots.Length < 2) continue;
+                    bool isRuralCountryRoad = road.width_m <= 6.2f;
                     float halfCarriage = road.width_m * 0.5f;
                     float outerHalf = halfCarriage + 2.6f;
 
@@ -1068,6 +1148,12 @@ namespace FreeGuy.Editor
 
                         Vector2 a = new Vector2(k0.x, k0.z);
                         Vector2 b = new Vector2(k1.x, k1.z);
+                        if (isRuralCountryRoad)
+                        {
+                            PaintRuttedCountrySegment(a, b, rutOffsetM: 1.24f, rutHalfWidthM: 0.72f, checkDry: false);
+                            continue;
+                        }
+
                         Vector2 ab = b - a;
                         float segLenSq = Mathf.Max(1e-4f, ab.sqrMagnitude);
 
