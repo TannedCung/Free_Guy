@@ -1,8 +1,8 @@
 # Free Guy Clean-Slate DCC Asset & Animation Authoring Specification
 
-This specification governs all 3D models, materials, armatures, and animations authored in **Blender 4.x** (`tools/dcc_blender/blender_asset_pipeline.py`) or procedurally bootstrapped via `tools/dcc_blender/generate_clean_glb_kit.py` for **Unity 6 LTS (`6000.0.38f1`) Universal Render Pipeline (URP)**.
+This specification governs all 3D models, materials, armatures, and animations authored in **Blender 4.x** (`tools/dcc_blender/blender_asset_pipeline.py`) or procedurally sculpted via `tools/dcc_blender/generate_clean_glb_kit.py` for **1:1 cross-engine reuse across Unity 6 LTS (`6000.0.85f2`) Universal Render Pipeline (URP) and Three.js (`GLTFLoader`)**.
 
-> **Clean-Slate Rule**: Never export raw runtime meshes from `frontend/src/world3d_nahang/`. All Unity prefabs derive from clean topology, clean UVs, and the curated reference photography under `docs/na_hang_ghibli_refs/` (`<= 5` reference photos per hero object).
+> **Clean-Slate & Dual-Engine Mirroring Rule**: Never export raw runtime meshes from `frontend/src/world3d_nahang/`. `generate_clean_glb_kit.py` writes all 23 deterministic `.glb` models, `KazuoOgaPaletteAtlas.png`, and `asset_kit_manifest.json` simultaneously into `unity_client/Assets/_FreeGuy/Art/{Models,Textures}/` and `frontend/public/ghibli-kit/` (both gitignored to prevent binary repository bloat) so Unity 6 URP (`com.unity.cloud.gltfast`) and Three.js (`GLTFLoader`) render the **exact same `.glb` geometry and gouache palette atlas**.
 
 ---
 
@@ -11,30 +11,35 @@ This specification governs all 3D models, materials, armatures, and animations a
 | Property | Requirement |
 |---|---|
 | **Units** | `1.0 unit = 1.0 meter` (`metric`, unit scale `1.0`) |
-| **Forward / Up** | `+Z Forward`, `+Y Up`, `+X Right` in Unity prefab space |
-| **Ground Pivot** | Local origin `(0, 0, 0)` at **ground contact center** (or **waterline** for floating hulls/rafts) |
+| **Forward / Up** | `+Z Forward`, `+Y Up`, `+X Right` in glTF 2.0 right-handed local asset space |
+| **Ground Pivot** | Local origin `(0, 0, 0)` at **ground contact center** (or **waterline / paddy datum** for floating hulls, pond islets, and rice seedlings) |
 | **Architectural Skirt** | All shore/hillside structures (`tay_stilt_house_nha_san`, `powerhouse_220kv`, `gam_river_bridge`, `cultural_craft_pavilion`) MUST extend foundation stilts/piers to `y = -4.5 m` below local `(0, 0, 0)` so buildings never float on 25°–40° Na Hang slopes |
-| **Rock Embed Skirt** | Karst boulders (`karst_limestone_boulder`) extend to `y = -2.0 m` below pivot |
+| **Tree, Pole & Shore Skirts** | `ghibli_weeping_willow` and `ghibli_countryside_utility_pole` extend to `y = -2.5 m`; `karst_limestone_boulder`, `ghibli_slender_cypress`, and `ghibli_flower_pond_islet_and_steps` extend to `y = -2.0 m` below pivot |
 
 ---
 
-## 2. Studio Ghibli / Kazuo Oga Gouache Material Rules
+## 2. Studio Ghibli / Kazuo Oga Gouache Material & Palette Atlas Rules
 
-All static environment, architectural, vehicle, prop, and character surfaces use `FreeGuy/GhibliGouacheLit` (or `FreeGuy/GhibliFoliageInstanced`) paired with `KazuoOgaPaletteAtlas.png`:
+All static environment, architectural, botanical, vehicle, prop, and character surfaces use `FreeGuy/GhibliGouacheLit` (or `FreeGuy/GhibliFoliageInstanced` / Three.js Kazuo Oga gouache shaders) paired with `512 × 512` `KazuoOgaPaletteAtlas.png`:
 
-- **Roughness clamp**: `roughness >= 0.74` (smoothness `<= 0.26`) — zero plastic or chrome highlights on stone, timber, thatch, foliage, or cloth.
+- **Roughness clamp**: `roughness >= 0.74` (smoothness `<= 0.26`) — zero plastic or chrome highlights on stone, timber, thatch, foliage, petals, or cloth.
 - **Metallic clamp**: `metallic <= 0.08` across all non-water surfaces.
-- **Palette Atlas Layout (`4 × 4` UV swatches in `KazuoOgaPaletteAtlas.png`)**:
+- **glTF 2.0 Top-Left `(0, 0)` UV Origin**: `TEXCOORD_0` uses standard glTF 2.0 top-left `(0, 0)` UV coordinates (`flipY = false` in Three.js `GLTFLoader` / `TextureLoader`; automatically converted via `uv.y = 1 - uv.y` on import by Unity `com.unity.cloud.gltfast`).
+- **Primary `4 × 4` Swatch Grid (`128 × 128` px cells in `KazuoOgaPaletteAtlas.png`)**:
   - `(0, 0)` Spring Meadow `#8bc44a` | `(1, 0)` Golden Chartreuse `#a6cf52` | `(2, 0)` Deep Viridian `#348552` | `(3, 0)` Backlit Foliage `#b9e35b`
   - `(0, 1)` Weathered Concrete `#d8d0be` | `(1, 1)` Karst Limestone `#8e938d` | `(2, 1)` Dark Teak Timber `#5e412c` | `(3, 1)` Warm Bamboo `#c7a263`
   - `(0, 2)` Palm Thatch `#b89655` | `(1, 2)` Terracotta Roof `#b85c3e` | `(2, 2)` Industrial Ochre `#d9922e` | `(3, 2)` Oxide Steel `#4d5d6b`
   - `(0, 3)` Tày Indigo Cloth `#293b63` | `(1, 3)` Dao Crimson Trim `#b83232` | `(2, 3)` Warm Skin Tone `#eac09e` | `(3, 3)` Lantern Amber `#ffb65c`
+- **Backward-Compatible `64 × 32` px Botanical & Countryside Sub-Swatches** (tucked into outer strips `y = 480..512` and `x = 256..512, y = 384..416`, preserving 100% of existing `(col + 0.5)/4` cell centers):
+  - `poppy_scarlet` `#e64536` | `cosmos_coral_pink` `#f2889b` | `daylily_orange` `#f08a2b` | `sunflower_gold` `#f5c63c`
+  - `lupine_lavender` `#8974c9` | `blossom_ivory` `#f8faf0` | `sunflower_umber` `#432b1d` | `emerald_rice_blade` `#4aa33e`
+  - `willow_chartreuse` `#b2d856` | `cypress_viridian` `#2b6e44` | `mossy_cobble_ochre` `#a8987a` | `weathered_pole_bark` `#4b382a`
 
 ---
 
-## 3. Reference Photo Lineage (`docs/na_hang_ghibli_refs/`)
+## 3. Reference Photo Lineage (`docs/na_hang_ghibli_refs/` — 23 Shared `.glb` Assets)
 
-| Clean-Slate Asset (`.glb`) | Reference Folder (`<= 5` photos) | Named Articulated Child Nodes | LOD0 / LOD1 / LOD2 Budget |
+| Clean-Slate Asset (`.glb`) | Reference Folder | Named Articulated / Socket Child Nodes | LOD0 / Target Budget |
 |---|---|---|---|
 | `cfrd_dam_spillway.glb` | `docs/na_hang_ghibli_refs/cfrd_dam_spillway/` | `RadialGateArm_0..3` | `4,800 / 1,800 / 600` tris |
 | `powerhouse_220kv.glb` | `docs/na_hang_ghibli_refs/powerhouse_220kv/` | `TransformerBay_0..2`, `GantryTower` | `4,200 / 1,600 / 500` tris |
@@ -48,24 +53,32 @@ All static environment, architectural, vehicle, prop, and character surfaces use
 | `karst_limestone_boulder.glb` | `docs/na_hang_ghibli_refs/_roi_target/` | `BoulderBody` | `480 / 180 / 60` tris |
 | `vehicle_wooden_motorboat.glb` | `docs/na_hang_ghibli_refs/floating_village_boats/` | `Canopy`, `PropellerShaft` | `1,200 / 480 / 160` tris |
 | `vehicle_mountain_scooter.glb` | `docs/na_hang_ghibli_refs/gam_river_bridge/` | `WheelFront`, `WheelRear`, `SteeringFork`, `HeadlightCone` | `1,400 / 560 / 180` tris |
-| `character_ghibli_villager_base.glb` | `docs/na_hang_ghibli_refs/ghibli_tay_dao_characters/` | 24-bone Unity Humanoid (`Hips -> Spine -> Chest -> Neck -> Head` + `Jaw`, `EyeL/R`, bilateral `Shoulder -> UpperArm -> LowerArm -> Hand`, bilateral `UpperLeg -> LowerLeg -> Foot -> Toes`) + `HeadHatSocket`, `FaceGlassesSocket`, `LeftHandPropSocket`, `RightHandPropSocket`, `BackPackSocket` + spring chains | `3,200 / 1,400 / 480` tris |
+| `character_ghibli_villager_base.glb` | `docs/na_hang_ghibli_refs/ghibli_tay_dao_characters/` | 24-bone Unity Humanoid + `HeadHatSocket`, `FaceGlassesSocket`, `LeftHandPropSocket`, `RightHandPropSocket`, `BackPackSocket` + spring chains | `3,200 / 1,400 / 480` tris |
 | `fauna_water_buffalo.glb` | `docs/na_hang_ghibli_refs/nahang_water_buffalo_dog/` | `HeadPivot`, `TailPivot` | `1,400 / 550 / 180` tris |
 | `fauna_mountain_egret.glb` | `docs/na_hang_ghibli_refs/nahang_poultry_egret_fauna/` | `WingLeft`, `WingRight` | `640 / 240 / 80` tris |
+| `ghibli_daylily_clump.glb` | `docs/na_hang_ghibli_refs/ghibli_detail_targets/` (*Ref 2 Totoro*) | `StrapLeafRosette`, `FlowerScapesAndBlooms` | `420–680` tris (`618` tris) |
+| `ghibli_sunflower_cluster.glb` | `docs/na_hang_ghibli_refs/ghibli_detail_targets/` (*Ref 3 Summer Clouds*) | `SunflowerStalksAndLeaves`, `SunflowerHeads` | `520–800` tris (`776` tris) |
+| `ghibli_poppy_cosmos_tapestry.glb` | `docs/na_hang_ghibli_refs/ghibli_detail_targets/` (*Ref 6 Howl & Ref 7 Kiki*) | `MeadowFoliageBase`, `WildflowerCorollas` | `650–950` tris (`948` tris) |
+| `ghibli_weeping_willow.glb` | `docs/na_hang_ghibli_refs/ghibli_detail_targets/` (*Ref 5 Village Creek*) | `GnarledTrunkAndRoots` (`-2.5 m` skirt), `WillowCrownAndCurtains` | `950–1,400` tris (`1,150` tris) |
+| `ghibli_slender_cypress.glb` | `docs/na_hang_ghibli_refs/ghibli_detail_targets/` (*Ref 5 & Ref 7*) | `TrunkSkirt` (`-2.0 m` skirt), `CypressSpireFoliage` | `580–850` tris (`732` tris) |
+| `ghibli_rice_seedling_row.glb` | `docs/na_hang_ghibli_refs/ghibli_detail_targets/` (*Ref 4 Totoro Paddies*) | `SeedlingClumps` (`8` multi-blade `mạ non` clumps, `0.38 m` tall) | `360–520` tris (`448` tris) |
+| `ghibli_countryside_utility_pole.glb` | `docs/na_hang_ghibli_refs/ghibli_detail_targets/` (*Ref 5 Village*) | `CrossArmsAndInsulators`, `WireSocket_0`, `WireSocket_1`, `WireSocket_2` (`-2.5 m` skirt) | `420–620` tris (`586` tris) |
+| `ghibli_flower_pond_islet_and_steps.glb` | `docs/na_hang_ghibli_refs/ghibli_detail_targets/` (*Ref 5, 6, 8, 9*) | `MossyStoneStepsAndCobbles` (`-2.0 m` skirt), `FlowerTurfCushion` | `580–850` tris (`824` tris) |
 
 ---
 
 ## 4. Foliage Normal Transfer & Vertex Color Packing
 
-Every tree/shrub canopy mesh processed by `blender_asset_pipeline.py` or `generate_clean_glb_kit.py` MUST bake:
+Every tree/shrub canopy and botanical blossom/ribbon mesh processed by `blender_asset_pipeline.py` or `generate_clean_glb_kit.py` MUST bake:
 
-1. **Spherized Gouache Normals**:
+1. **Spherized / Upward Gouache Normals**:
    $$\mathbf{n}_{\text{baked}} = \text{normalize}\!\left(0.75 \cdot \frac{\mathbf{p} - \mathbf{c}_{\text{crown}}}{\|\mathbf{p} - \mathbf{c}_{\text{crown}}\|} + 0.25 \cdot (0, 1, 0)\right)$$
-   eliminating harsh polygon card self-shadowing and producing soft Kazuo Oga cloud-like leaf clusters.
+   (or upward-blended two-sided cambered ribbon normals on meadow blades, seedlings, and petals), eliminating harsh polygon card self-shadowing and producing soft Kazuo Oga painted clusters under `Cull Back`.
 2. **`COLOR_0` (`RGBA` float/byte) Vertex Attributes**:
-   - `R`: Interior canopy Ambient Occlusion (`0.35` interior core -> `1.0` outer crown tips)
-   - `G`: Subsurface scattering / backlit chartreuse rim mask (`0.0` trunk -> `1.0` thin outer leaves)
-   - `B`: Per-branch wind phase offset `[0..1]`
-   - `A`: Leaf tip micro-flutter weight (`0.0` rigid trunk/branch -> `1.0` outer leaf tips)
+   - `R`: Interior canopy / ground contact Ambient Occlusion (`0.38` interior core/root -> `1.0` outer crown/petal tips)
+   - `G`: Subsurface scattering (`GhibliFoliageInstanced`) or nocturnal window glow mask (`GhibliGouacheLit` when `_UseVertexColorAlbedo = 0.0` — keep `G = 0.0` on non-emissive cross-engine `.glb` assets!)
+   - `B`: Per-branch / per-clump wind phase offset `[0..1]`
+   - `A`: Leaf/petal tip sway & micro-flutter weight (`0.0` strictly locked at grounded base `y <= 0.0` -> `1.0` at outer petals, rice tips, and cascading willow curtains)
 
 ---
 

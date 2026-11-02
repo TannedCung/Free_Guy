@@ -159,6 +159,7 @@ unity_client/Assets/_FreeGuy/Art/Textures/
 unity_client/Assets/_FreeGuy/GeneratedBundle/
 unity_client/Assets/_FreeGuy/Scenes/
 regions/*/bundle/
+frontend/public/ghibli-kit/
 frontend/public/unity-build/
 frontend/public/unity-addressables/
 

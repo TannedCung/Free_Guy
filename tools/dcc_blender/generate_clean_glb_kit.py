@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import math
+import shutil
 import struct
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -23,6 +24,7 @@ from PIL import Image
 REPO_ROOT = Path(__file__).resolve().parents[2]
 MODELS_DIR = REPO_ROOT / "unity_client" / "Assets" / "_FreeGuy" / "Art" / "Models"
 TEXTURES_DIR = REPO_ROOT / "unity_client" / "Assets" / "_FreeGuy" / "Art" / "Textures"
+WEB_KIT_DIR = REPO_ROOT / "frontend" / "public" / "ghibli-kit"
 
 # 4x4 Kazuo Oga gouache swatch grid (col, row) -> (name, hex)
 PALETTE_SWATCHES: list[tuple[str, str]] = [
@@ -44,12 +46,36 @@ PALETTE_SWATCHES: list[tuple[str, str]] = [
     ("lantern_amber", "#ffb65c"),
 ]
 
+# Mip-safe 64x32 px botanical & countryside sub-swatches tucked into outer strips of row 3
+# (y = 480..512 and x = 256..512, y = 384..416), preserving 100% of existing 4x4 cell centers!
+BOTANICAL_SUB_SWATCHES: list[tuple[str, str, int, int, int, int]] = [
+    ("poppy_scarlet", "#e64536", 0, 480, 64, 512),
+    ("cosmos_coral_pink", "#f2889b", 64, 480, 128, 512),
+    ("daylily_orange", "#f08a2b", 128, 480, 192, 512),
+    ("sunflower_gold", "#f5c63c", 192, 480, 256, 512),
+    ("lupine_lavender", "#8974c9", 256, 480, 320, 512),
+    ("blossom_ivory", "#f8faf0", 320, 480, 384, 512),
+    ("sunflower_umber", "#432b1d", 384, 480, 448, 512),
+    ("emerald_rice_blade", "#4aa33e", 448, 480, 512, 512),
+    ("willow_chartreuse", "#b2d856", 256, 384, 320, 416),
+    ("cypress_viridian", "#2b6e44", 320, 384, 384, 416),
+    ("mossy_cobble_ochre", "#a8987a", 384, 384, 448, 416),
+    ("weathered_pole_bark", "#4b382a", 448, 384, 512, 416),
+]
+
 SWATCH_UV_LOOKUP: dict[str, tuple[float, float]] = {}
+SWATCH_UV_HALF_EXTENT: dict[str, tuple[float, float]] = {}
 for _idx, (_name, _hex) in enumerate(PALETTE_SWATCHES):
     _col = _idx % 4
     _row = _idx // 4
-    # Unity Texture2D puts image row 0 (top) at v = 1.0, so flip V for exact swatch match
-    SWATCH_UV_LOOKUP[_name] = ((_col + 0.5) / 4.0, 1.0 - (_row + 0.5) / 4.0)
+    # Standard glTF 2.0 top-left (0, 0) UV convention: both Three.js GLTFLoader (flipY=false)
+    # and Unity 6 glTFast (uv.y = 1 - uv.y) resolve row 0 (top) at v = 0.125 identically!
+    SWATCH_UV_LOOKUP[_name] = ((_col + 0.5) / 4.0, (_row + 0.5) / 4.0)
+    SWATCH_UV_HALF_EXTENT[_name] = (0.035, 0.035)
+
+for _sub_name, _sub_hex, _x0, _y0, _x1, _y1 in BOTANICAL_SUB_SWATCHES:
+    SWATCH_UV_LOOKUP[_sub_name] = (0.5 * (_x0 + _x1) / 512.0, 0.5 * (_y0 + _y1) / 512.0)
+    SWATCH_UV_HALF_EXTENT[_sub_name] = (0.012, 0.008)
 
 
 def _hex_to_rgb01(hex_str: str) -> tuple[float, float, float]:
@@ -58,7 +84,7 @@ def _hex_to_rgb01(hex_str: str) -> tuple[float, float, float]:
 
 
 def generate_palette_atlas(out_path: Path) -> Path:
-    """Render a 512x512 RGBA8 Kazuo Oga gouache 4x4 swatch atlas with subtle brush grain."""
+    """Render a 512x512 RGBA8 Kazuo Oga gouache 4x4 swatch + floral sub-swatch atlas with brush grain."""
     out_path.parent.mkdir(parents=True, exist_ok=True)
     size = 512
     cell = size // 4
@@ -87,6 +113,13 @@ def generate_palette_atlas(out_path: Path) -> Path:
         img[y0:y1, x0:x1, 1] = np.clip((g0 + patch_grain * 0.9) * 255.0, 0, 255).astype(np.uint8)
         img[y0:y1, x0:x1, 2] = np.clip((b0 - patch_grain * 0.6) * 255.0, 0, 255).astype(np.uint8)
 
+    for _sub_name, hex_code, x0, y0, x1, y1 in BOTANICAL_SUB_SWATCHES:
+        r0, g0, b0 = _hex_to_rgb01(hex_code)
+        patch_grain = grain_variation[y0:y1, x0:x1] * 0.85
+        img[y0:y1, x0:x1, 0] = np.clip((r0 + patch_grain) * 255.0, 0, 255).astype(np.uint8)
+        img[y0:y1, x0:x1, 1] = np.clip((g0 + patch_grain * 0.9) * 255.0, 0, 255).astype(np.uint8)
+        img[y0:y1, x0:x1, 2] = np.clip((b0 - patch_grain * 0.6) * 255.0, 0, 255).astype(np.uint8)
+
     Image.fromarray(img, mode="RGBA").save(out_path)
     return out_path
 
@@ -109,6 +142,7 @@ class MeshPart:
         vcol: tuple[float, float, float, float] = (1.0, 0.0, 0.0, 0.0),
     ) -> None:
         ux, uy = SWATCH_UV_LOOKUP[swatch]
+        hu, hv = SWATCH_UV_HALF_EXTENT[swatch]
         e1 = (p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2])
         e2 = (p3[0] - p0[0], p3[1] - p0[1], p3[2] - p0[2])
         nx = e1[1] * e2[2] - e1[2] * e2[1]
@@ -119,7 +153,7 @@ class MeshPart:
         base = len(self.positions)
         self.positions.extend([p0, p1, p2, p3])
         self.normals.extend([n, n, n, n])
-        self.uvs.extend([(ux - 0.04, uy - 0.04), (ux + 0.04, uy - 0.04), (ux + 0.04, uy + 0.04), (ux - 0.04, uy + 0.04)])
+        self.uvs.extend([(ux - hu, uy - hv), (ux + hu, uy - hv), (ux + hu, uy + hv), (ux - hu, uy + hv)])
         self.colors.extend([vcol, vcol, vcol, vcol])
         self.indices.extend([base, base + 1, base + 2, base, base + 2, base + 3])
 
@@ -226,6 +260,7 @@ class MeshPart:
         if len(profile_ry) < 2 or segments < 3:
             return
         ux, uy = SWATCH_UV_LOOKUP[swatch]
+        hu, hv = SWATCH_UV_HALF_EXTENT[swatch]
         n_rings = len(profile_ry)
         base = len(self.positions)
 
@@ -256,7 +291,7 @@ class MeshPart:
                 nlen = max(1e-6, math.sqrt(nx * nx + ny_w * ny_w + nz * nz))
                 self.positions.append((px, py, pz))
                 self.normals.append((nx / nlen, ny_w / nlen, nz / nlen))
-                self.uvs.append((ux + (u_frac - 0.5) * 0.07, uy + (v_frac - 0.5) * 0.07))
+                self.uvs.append((ux + (u_frac - 0.5) * 2.0 * hu, uy + (v_frac - 0.5) * 2.0 * hv))
                 self.colors.append(vcol)
 
         stride = segments + 1
@@ -319,6 +354,7 @@ class MeshPart:
     ) -> None:
         """Smooth organic Studio Ghibli ellipsoid (with optional cheek fullness & chin taper) with outward CCW normals."""
         ux, uy = SWATCH_UV_LOOKUP[swatch]
+        hu, hv = SWATCH_UV_HALF_EXTENT[swatch]
         base = len(self.positions)
         for r in range(rings + 1):
             v_ang = math.pi * r / rings
@@ -344,7 +380,7 @@ class MeshPart:
                 nlen = max(1e-6, math.sqrt(nx * nx + ny * ny + nz * nz))
                 self.positions.append((px, py, pz))
                 self.normals.append((nx / nlen, ny / nlen, nz / nlen))
-                self.uvs.append((ux + (s / sectors - 0.5) * 0.07, uy + (r / rings - 0.5) * 0.07))
+                self.uvs.append((ux + (s / sectors - 0.5) * 2.0 * hu, uy + (r / rings - 0.5) * 2.0 * hv))
                 self.colors.append(vcol)
 
         stride = sectors + 1
@@ -398,6 +434,24 @@ class MeshPart:
                     else:
                         self.add_quad(p00, p10, p11, p01, use_swatch)
 
+    def _emit_tri_outward(
+        self,
+        i0: int,
+        i1: int,
+        i2: int,
+        ref_out: tuple[float, float, float],
+    ) -> None:
+        p0, p1, p2 = self.positions[i0], self.positions[i1], self.positions[i2]
+        e1 = (p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2])
+        e2 = (p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2])
+        cx = e1[1] * e2[2] - e1[2] * e2[1]
+        cy = e1[2] * e2[0] - e1[0] * e2[2]
+        cz = e1[0] * e2[1] - e1[1] * e2[0]
+        if cx * ref_out[0] + cy * ref_out[1] + cz * ref_out[2] >= 0.0:
+            self.indices.extend([i0, i1, i2])
+        else:
+            self.indices.extend([i0, i2, i1])
+
     def add_crown_ellipsoid(
         self,
         cx: float,
@@ -410,9 +464,15 @@ class MeshPart:
         sectors: int,
         swatch: str,
         wind_phase: float,
+        sss_scale: float = 1.0,
+        crown_center: tuple[float, float, float] | None = None,
+        flutter_min: float = 0.15,
+        flutter_max: float = 1.0,
     ) -> None:
         """Foliage cluster with baked 75% spherized + 25% +Y normals & COLOR_0 [AO, SSS, phase, flutter]."""
         ux, uy = SWATCH_UV_LOOKUP[swatch]
+        hu, hv = SWATCH_UV_HALF_EXTENT[swatch]
+        ccx, ccy, ccz = crown_center if crown_center is not None else (cx, cy, cz)
         base = len(self.positions)
         for r in range(rings + 1):
             v_ang = math.pi * r / rings
@@ -427,17 +487,21 @@ class MeshPart:
                 px = cx + dx * rx * jitter
                 py = cy + dy * ry * jitter
                 pz = cz + dz * rz * jitter
-                # 75% spherized outward + 25% upward (+Y) normal transfer
-                nx = 0.75 * dx
-                ny = 0.75 * dy + 0.25
-                nz = 0.75 * dz
+                # 75% spherized outward from crown centroid + 25% upward (+Y) normal transfer
+                rx_dir = px - ccx
+                ry_dir = py - ccy
+                rz_dir = pz - ccz
+                rlen = max(1e-6, math.sqrt(rx_dir * rx_dir + ry_dir * ry_dir + rz_dir * rz_dir))
+                nx = 0.75 * (rx_dir / rlen)
+                ny = 0.75 * (ry_dir / rlen) + 0.25
+                nz = 0.75 * (rz_dir / rlen)
                 nlen = max(1e-6, math.sqrt(nx * nx + ny * ny + nz * nz))
                 ao = max(0.38, min(1.0, 0.55 + 0.45 * dy))
-                sss = max(0.25, min(1.0, 0.65 + 0.35 * sin_v))
-                flutter = max(0.15, min(1.0, 0.45 + 0.55 * sin_v))
+                sss = max(0.0, min(1.0, (0.65 + 0.35 * sin_v) * sss_scale))
+                flutter = 0.0 if py <= 0.0 else max(flutter_min, min(flutter_max, flutter_min + (flutter_max - flutter_min) * (0.45 + 0.55 * sin_v)))
                 self.positions.append((px, py, pz))
                 self.normals.append((nx / nlen, ny / nlen, nz / nlen))
-                self.uvs.append((ux + (s / sectors - 0.5) * 0.06, uy + (r / rings - 0.5) * 0.06))
+                self.uvs.append((ux + (s / sectors - 0.5) * 2.0 * hu, uy + (r / rings - 0.5) * 2.0 * hv))
                 self.colors.append((ao, sss, wind_phase, flutter))
 
         stride = sectors + 1
@@ -447,7 +511,233 @@ class MeshPart:
                 i1 = i0 + 1
                 i2 = i0 + stride + 1
                 i3 = i0 + stride
-                self.indices.extend([i0, i3, i2, i0, i2, i1])
+                self.indices.extend([i0, i1, i2, i0, i2, i3])
+
+    def add_cambered_blade(
+        self,
+        spine_pts: list[tuple[float, float, float]],
+        half_widths: list[float],
+        side_dir: tuple[float, float, float],
+        swatch: str,
+        wind_phase: float,
+        flutter_start: float = 0.0,
+        flutter_end: float = 0.95,
+        ao_start: float = 0.48,
+        ao_end: float = 0.98,
+        thickness: float = 0.008,
+        up_normal_blend: float = 0.60,
+        crown_center: tuple[float, float, float] | None = None,
+    ) -> None:
+        """Two-sided cambered botanical ribbon/petal/frond tapering to a crisp tip (4*(N-1)-2 tris for N spine_pts)."""
+        n_pts = len(spine_pts)
+        if n_pts < 3 or len(half_widths) != n_pts:
+            return
+        ux, uy = SWATCH_UV_LOOKUP[swatch]
+        hu, hv = SWATCH_UV_HALF_EXTENT[swatch]
+        sx, sy, sz = side_dir
+        slen = max(1e-6, math.sqrt(sx * sx + sy * sy + sz * sz))
+        sx, sy, sz = sx / slen, sy / slen, sz / slen
+
+        def _baked_normal(px: float, py: float, pz: float, face_nx: float, face_ny: float, face_nz: float) -> tuple[float, float, float]:
+            if crown_center is not None:
+                rx_d = px - crown_center[0]
+                ry_d = py - crown_center[1]
+                rz_d = pz - crown_center[2]
+                rl = max(1e-6, math.sqrt(rx_d * rx_d + ry_d * ry_d + rz_d * rz_d))
+                bx = 0.75 * (rx_d / rl)
+                by = 0.75 * (ry_d / rl) + 0.25
+                bz = 0.75 * (rz_d / rl)
+            else:
+                bx = (1.0 - up_normal_blend) * face_nx
+                by = (1.0 - up_normal_blend) * face_ny + up_normal_blend
+                bz = (1.0 - up_normal_blend) * face_nz
+            bl = max(1e-6, math.sqrt(bx * bx + by * by + bz * bz))
+            return (bx / bl, by / bl, bz / bl)
+
+        # Compute spine tangents & local face normal = normalize(side x tangent)
+        face_normals: list[tuple[float, float, float]] = []
+        for idx in range(n_pts):
+            p_prev = spine_pts[max(0, idx - 1)]
+            p_next = spine_pts[min(n_pts - 1, idx + 1)]
+            tx, ty, tz = p_next[0] - p_prev[0], p_next[1] - p_prev[1], p_next[2] - p_prev[2]
+            fnx = sy * tz - sz * ty
+            fny = sz * tx - sx * tz
+            fnz = sx * ty - sy * tx
+            fl = max(1e-6, math.sqrt(fnx * fnx + fny * fny + fnz * fnz))
+            fnx, fny, fnz = fnx / fl, fny / fl, fnz / fl
+            if fny < 0.0:
+                fnx, fny, fnz = -fnx, -fny, -fnz
+            face_normals.append((fnx, fny, fnz))
+
+        for side_sign in (1.0, -1.0):
+            ring_pairs: list[tuple[int, int]] = []
+            for idx in range(n_pts - 1):
+                t = idx / (n_pts - 1)
+                cx, cy, cz = spine_pts[idx]
+                hw = max(0.002, half_widths[idx])
+                fnx, fny, fnz = face_normals[idx]
+                off = side_sign * thickness * 0.5 * (1.0 - 0.65 * t)
+                camber = side_sign * hw * 0.16
+                ao = ao_start + (ao_end - ao_start) * t
+                flut = 0.0 if cy <= 0.005 else (flutter_start + (flutter_end - flutter_start) * (t**1.35))
+                vcol = (ao, 0.0, wind_phase, max(0.0, min(1.0, flut)))
+                n_baked = _baked_normal(cx, cy, cz, fnx * side_sign, fny * side_sign, fnz * side_sign)
+
+                p_left = (
+                    cx - sx * hw + fnx * (off - abs(camber) * 0.35),
+                    cy - sy * hw + fny * (off - abs(camber) * 0.35),
+                    cz - sz * hw + fnz * (off - abs(camber) * 0.35),
+                )
+                p_right = (
+                    cx + sx * hw + fnx * (off - abs(camber) * 0.35),
+                    cy + sy * hw + fny * (off - abs(camber) * 0.35),
+                    cz + sz * hw + fnz * (off - abs(camber) * 0.35),
+                )
+                i_l = len(self.positions)
+                self.positions.extend([p_left, p_right])
+                self.normals.extend([n_baked, n_baked])
+                self.uvs.extend(
+                    [
+                        (ux - hu * 0.8, uy + (t - 0.5) * 1.6 * hv),
+                        (ux + hu * 0.8, uy + (t - 0.5) * 1.6 * hv),
+                    ]
+                )
+                self.colors.extend([vcol, vcol])
+                ring_pairs.append((i_l, i_l + 1))
+
+            # Crisp pointed tip vertex
+            tx_p, ty_p, tz_p = spine_pts[-1]
+            fnx_t, fny_t, fnz_t = face_normals[-1]
+            tip_pos = (
+                tx_p + fnx_t * side_sign * thickness * 0.18,
+                ty_p + fny_t * side_sign * thickness * 0.18,
+                tz_p + fnz_t * side_sign * thickness * 0.18,
+            )
+            tip_flut = 0.0 if ty_p <= 0.005 else flutter_end
+            i_tip = len(self.positions)
+            self.positions.append(tip_pos)
+            self.normals.append(_baked_normal(tx_p, ty_p, tz_p, fnx_t * side_sign, fny_t * side_sign, fnz_t * side_sign))
+            self.uvs.append((ux, uy + 0.8 * hv))
+            self.colors.append((ao_end, 0.0, wind_phase, max(0.0, min(1.0, tip_flut))))
+
+            for seg_i in range(len(ring_pairs) - 1):
+                l0, r0 = ring_pairs[seg_i]
+                l1, r1 = ring_pairs[seg_i + 1]
+                fn = face_normals[seg_i]
+                out_ref = (fn[0] * side_sign, fn[1] * side_sign, fn[2] * side_sign)
+                self._emit_tri_outward(l0, r0, r1, out_ref)
+                self._emit_tri_outward(l0, r1, l1, out_ref)
+
+            l_last, r_last = ring_pairs[-1]
+            fn_end = face_normals[-2]
+            out_end = (fn_end[0] * side_sign, fn_end[1] * side_sign, fn_end[2] * side_sign)
+            self._emit_tri_outward(l_last, r_last, i_tip, out_end)
+
+    def add_curved_tube(
+        self,
+        pts: list[tuple[float, float, float]],
+        radii: list[float],
+        sides: int,
+        swatch: str,
+        wind_phase: float = 0.0,
+        flutter_start: float = 0.0,
+        flutter_end: float = 0.0,
+        ao_start: float = 0.50,
+        ao_end: float = 0.92,
+        rib_amp: float = 0.0,
+        cap_end: bool = False,
+    ) -> None:
+        """Smooth parallel-transported 3D tube along curved spine (2*(len(pts)-1)*sides tris)."""
+        n_rings = len(pts)
+        if n_rings < 2 or len(radii) != n_rings or sides < 3:
+            return
+        ux, uy = SWATCH_UV_LOOKUP[swatch]
+        hu, hv = SWATCH_UV_HALF_EXTENT[swatch]
+
+        tangents: list[tuple[float, float, float]] = []
+        for k in range(n_rings):
+            p_prev = pts[max(0, k - 1)]
+            p_next = pts[min(n_rings - 1, k + 1)]
+            tx, ty, tz = p_next[0] - p_prev[0], p_next[1] - p_prev[1], p_next[2] - p_prev[2]
+            tl = max(1e-6, math.sqrt(tx * tx + ty * ty + tz * tz))
+            tangents.append((tx / tl, ty / tl, tz / tl))
+
+        t0 = tangents[0]
+        ref = (0.0, 1.0, 0.0) if abs(t0[1]) < 0.9 else (1.0, 0.0, 0.0)
+        dot0 = ref[0] * t0[0] + ref[1] * t0[1] + ref[2] * t0[2]
+        nx0, ny0, nz0 = ref[0] - dot0 * t0[0], ref[1] - dot0 * t0[1], ref[2] - dot0 * t0[2]
+        nl0 = max(1e-6, math.sqrt(nx0 * nx0 + ny0 * ny0 + nz0 * nz0))
+        cur_n = (nx0 / nl0, ny0 / nl0, nz0 / nl0)
+
+        ring_bases: list[int] = []
+        for k in range(n_rings):
+            tk = tangents[k]
+            proj = cur_n[0] * tk[0] + cur_n[1] * tk[1] + cur_n[2] * tk[2]
+            nnx, nny, nnz = cur_n[0] - proj * tk[0], cur_n[1] - proj * tk[1], cur_n[2] - proj * tk[2]
+            nnl = max(1e-6, math.sqrt(nnx * nnx + nny * nny + nnz * nnz))
+            cur_n = (nnx / nnl, nny / nnl, nnz / nnl)
+            # B = N x T so radial(a) = cos(a)*N + sin(a)*B has outward normal around +T
+            bx = cur_n[1] * tk[2] - cur_n[2] * tk[1]
+            by = cur_n[2] * tk[0] - cur_n[0] * tk[2]
+            bz = cur_n[0] * tk[1] - cur_n[1] * tk[0]
+
+            v_frac = k / (n_rings - 1)
+            cx, cy, cz = pts[k]
+            rad_base = radii[k]
+            ao = ao_start + (ao_end - ao_start) * v_frac
+            flut = 0.0 if cy <= 0.005 else (flutter_start + (flutter_end - flutter_start) * (v_frac**1.4))
+            vcol = (ao, 0.0, wind_phase, max(0.0, min(1.0, flut)))
+
+            r_start = len(self.positions)
+            ring_bases.append(r_start)
+            for s in range(sides):
+                ang = 2.0 * math.pi * s / sides
+                ca, sa = math.cos(ang), math.sin(ang)
+                rx = ca * cur_n[0] + sa * bx
+                ry = ca * cur_n[1] + sa * by
+                rz = ca * cur_n[2] + sa * bz
+                rad = rad_base * (1.0 + rib_amp * math.cos(ang * sides))
+                px, py, pz = cx + rx * rad, cy + ry * rad, cz + rz * rad
+                # Blend slight +Y softness on botanical stems while keeping crisp cylindrical shading
+                gnx, gny, gnz = 0.85 * rx, 0.85 * ry + 0.15, 0.85 * rz
+                gnl = max(1e-6, math.sqrt(gnx * gnx + gny * gny + gnz * gnz))
+                self.positions.append((px, py, pz))
+                self.normals.append((gnx / gnl, gny / gnl, gnz / gnl))
+                self.uvs.append((ux + (s / sides - 0.5) * 1.6 * hu, uy + (v_frac - 0.5) * 1.6 * hv))
+                self.colors.append(vcol)
+
+        for k in range(n_rings - 1):
+            b0 = ring_bases[k]
+            b1 = ring_bases[k + 1]
+            c_mid = (
+                0.5 * (pts[k][0] + pts[k + 1][0]),
+                0.5 * (pts[k][1] + pts[k + 1][1]),
+                0.5 * (pts[k][2] + pts[k + 1][2]),
+            )
+            for s in range(sides):
+                s_next = (s + 1) % sides
+                i0 = b0 + s
+                i1 = b0 + s_next
+                i2 = b1 + s_next
+                i3 = b1 + s
+                p_avg = self.positions[i0]
+                out_ref = (p_avg[0] - c_mid[0], p_avg[1] - c_mid[1], p_avg[2] - c_mid[2])
+                self._emit_tri_outward(i0, i3, i2, out_ref)
+                self._emit_tri_outward(i0, i2, i1, out_ref)
+
+        if cap_end and radii[-1] > 1e-4:
+            cx_e, cy_e, cz_e = pts[-1]
+            tk_e = tangents[-1]
+            flut_e = 0.0 if cy_e <= 0.005 else flutter_end
+            c_idx = len(self.positions)
+            self.positions.append((cx_e, cy_e, cz_e))
+            self.normals.append(tk_e)
+            self.uvs.append((ux, uy))
+            self.colors.append((ao_end, 0.0, wind_phase, max(0.0, min(1.0, flut_e))))
+            b_last = ring_bases[-1]
+            for s in range(sides):
+                s_next = (s + 1) % sides
+                self._emit_tri_outward(c_idx, b_last + s, b_last + s_next, tk_e)
 
 
 @dataclass
@@ -458,7 +748,11 @@ class GlbNodeSpec:
     children: list["GlbNodeSpec"] = field(default_factory=list)
 
 
-def export_glb(root_nodes: list[GlbNodeSpec], out_path: Path) -> dict[str, Any]:
+def export_glb(
+    root_nodes: list[GlbNodeSpec],
+    out_path: Path,
+    image_uri: str = "../Textures/KazuoOgaPaletteAtlas.png",
+) -> dict[str, Any]:
     """Serialize node tree + meshes into a valid binary glTF 2.0 (.glb) file."""
     out_path.parent.mkdir(parents=True, exist_ok=True)
     bin_blob = bytearray()
@@ -591,7 +885,7 @@ def export_glb(root_nodes: list[GlbNodeSpec], out_path: Path) -> dict[str, Any]:
                 "wrapT": 10497,
             }
         ],
-        "images": [{"uri": "../Textures/KazuoOgaPaletteAtlas.png"}],
+        "images": [{"uri": image_uri}],
         "meshes": meshes_json,
         "accessors": accessors,
         "bufferViews": buffer_views,
@@ -1336,29 +1630,1029 @@ def _build_all_assets() -> list[tuple[str, str, list[GlbNodeSpec]]]:
         )
     )
 
+    assets.extend(_build_shared_ghibli_detail_assets())
+    return assets
+
+
+def _build_shared_ghibli_detail_assets() -> list[tuple[str, str, list[GlbNodeSpec]]]:
+    """Sculpt 8 Studio Ghibli cross-engine shared .glb botanical & countryside kit assets (Ref 1..Ref 9)."""
+    detail_ref = "docs/na_hang_ghibli_refs/ghibli_detail_targets"
+    assets: list[tuple[str, str, list[GlbNodeSpec]]] = []
+
+    # 16. ghibli_daylily_clump.glb (Ref 2 Totoro: arching strap-leaf rosette + 5 slender scapes + 6-petal orange-gold trumpets, ~420-680 tris)
+    daylily_leaves = MeshPart()
+    leaf_swatches = ("emerald_rice_blade", "spring_meadow", "golden_chartreuse")
+    for idx in range(18):
+        ang = (2.0 * math.pi * idx) / 18.0 + 0.14 * math.sin(idx * 1.9)
+        ca, sa = math.cos(ang), math.sin(ang)
+        side = (-sa, 0.0, ca)
+        span = 0.44 + 0.22 * ((idx * 7) % 5) / 4.0
+        peak_h = 0.28 + 0.16 * ((idx * 3) % 4) / 3.0
+        droop_y = 0.08 + 0.10 * ((idx + 2) % 3) / 2.0
+        phase = ((idx * 0.173) % 1.0)
+        daylily_leaves.add_cambered_blade(
+            spine_pts=[
+                (ca * 0.04, -0.05, sa * 0.04),
+                (ca * span * 0.36, peak_h * 0.78, sa * span * 0.36),
+                (ca * span * 0.72, peak_h, sa * span * 0.72),
+                (ca * span, droop_y, sa * span),
+            ],
+            half_widths=[0.022, 0.028, 0.020, 0.004],
+            side_dir=side,
+            swatch=leaf_swatches[idx % 3],
+            wind_phase=phase,
+            flutter_start=0.0,
+            flutter_end=0.82,
+            ao_start=0.45,
+            ao_end=0.96,
+            up_normal_blend=0.62,
+        )
+
+    daylily_blooms = MeshPart()
+    scape_specs = [
+        (0.0, 0.0, 0.08, 0.96, 0.12),
+        (-0.18, 0.10, -0.06, 0.86, 0.34),
+        (0.19, -0.08, 0.12, 0.82, 0.56),
+        (-0.10, -0.17, -0.14, 0.76, 0.74),
+        (0.14, 0.16, 0.15, 0.71, 0.91),
+    ]
+    for s_idx, (bx, bz, lean_x, top_y, phase) in enumerate(scape_specs):
+        lean_z = 0.14 if s_idx % 2 == 0 else -0.11
+        tx = bx + lean_x
+        tz = bz + lean_z
+        daylily_blooms.add_curved_tube(
+            pts=[
+                (bx * 0.4, -0.05, bz * 0.4),
+                (bx * 0.75 + lean_x * 0.25, top_y * 0.36, bz * 0.75 + lean_z * 0.25),
+                (bx + lean_x * 0.68, top_y * 0.72, bz + lean_z * 0.68),
+                (tx, top_y, tz),
+            ],
+            radii=[0.014, 0.011, 0.009, 0.007],
+            sides=5,
+            swatch="emerald_rice_blade",
+            wind_phase=phase,
+            flutter_start=0.0,
+            flutter_end=0.86,
+            ao_start=0.48,
+            ao_end=0.92,
+        )
+        # 6-petal curved trumpet orange-gold daylily corolla + golden throat stamen core
+        bloom_crown = (tx, top_y + 0.02, tz)
+        for p_i in range(6):
+            p_ang = (2.0 * math.pi * p_i) / 6.0 + s_idx * 0.35
+            pca, psa = math.cos(p_ang), math.sin(p_ang)
+            pside = (-psa, 0.0, pca)
+            sw = "daylily_orange" if p_i % 2 == 0 else "sunflower_gold"
+            daylily_blooms.add_cambered_blade(
+                spine_pts=[
+                    (tx + pca * 0.010, top_y - 0.005, tz + psa * 0.010),
+                    (tx + pca * 0.052, top_y + 0.048, tz + psa * 0.052),
+                    (tx + pca * 0.095, top_y + 0.032, tz + psa * 0.095),
+                ],
+                half_widths=[0.012, 0.026, 0.006],
+                side_dir=pside,
+                swatch=sw,
+                wind_phase=phase,
+                flutter_start=0.84,
+                flutter_end=0.98,
+                ao_start=0.78,
+                ao_end=1.0,
+                up_normal_blend=0.55,
+                crown_center=bloom_crown,
+            )
+        daylily_blooms.add_crown_ellipsoid(
+            tx, top_y + 0.028, tz, 0.022, 0.024, 0.022, 2, 3, "sunflower_gold", phase, sss_scale=0.0, flutter_min=0.86, flutter_max=0.96
+        )
+        if s_idx < 3:
+            # Unopened tapered golden-orange daylily bud on side pedicel
+            bud_x = tx + (0.055 if s_idx % 2 == 0 else -0.055)
+            bud_y = top_y - 0.065
+            bud_z = tz + 0.04
+            daylily_blooms.add_crown_ellipsoid(
+                bud_x, bud_y, bud_z, 0.016, 0.042, 0.016, 2, 4, "daylily_orange", phase, sss_scale=0.0, flutter_min=0.78, flutter_max=0.90
+            )
+
+    assets.append(
+        (
+            "ghibli_daylily_clump.glb",
+            detail_ref,
+            [
+                GlbNodeSpec(
+                    name="DaylilyClumpRoot",
+                    children=[
+                        GlbNodeSpec(name="StrapLeafRosette", mesh=daylily_leaves),
+                        GlbNodeSpec(name="FlowerScapesAndBlooms", mesh=daylily_blooms),
+                    ],
+                )
+            ],
+        )
+    )
+
+    # 17. ghibli_sunflower_cluster.glb (Ref 3 Summer Clouds: 4 tall ribbed stalks 1.3m-1.85m + heart leaves + golden heads w/ umber centers, ~520-800 tris)
+    sf_stalks = MeshPart()
+    sf_heads = MeshPart()
+    sunflower_specs = [
+        (0.0, 0.0, 1.84, 0.06, 0.10, 0.14),
+        (-0.28, 0.14, 1.66, -0.05, 0.12, 0.39),
+        (0.26, 0.10, 1.50, 0.08, 0.09, 0.64),
+        (-0.08, -0.24, 1.34, -0.03, 0.11, 0.87),
+    ]
+    for idx, (sx, sz, sh, dx, dz, phase) in enumerate(sunflower_specs):
+        top_x = sx + dx
+        top_z = sz + dz
+        sf_stalks.add_curved_tube(
+            pts=[
+                (sx, -0.10, sz),
+                (sx + dx * 0.25, sh * 0.35, sz + dz * 0.25),
+                (sx + dx * 0.65, sh * 0.72, sz + dz * 0.65),
+                (top_x, sh, top_z),
+            ],
+            radii=[0.028, 0.024, 0.019, 0.015],
+            sides=6,
+            swatch="emerald_rice_blade",
+            wind_phase=phase,
+            flutter_start=0.0,
+            flutter_end=0.78,
+            ao_start=0.46,
+            ao_end=0.90,
+            rib_amp=0.08,
+        )
+        # 3 broad curved cordate (heart-shaped) leaves alternating along each stalk
+        for l_i in range(3):
+            ly = sh * (0.26 + 0.23 * l_i)
+            lx = sx + dx * (0.25 + 0.22 * l_i)
+            lz = sz + dz * (0.25 + 0.22 * l_i)
+            l_ang = idx * 1.4 + l_i * 2.15
+            lca, lsa = math.cos(l_ang), math.sin(l_ang)
+            lside = (-lsa, 0.0, lca)
+            l_len = 0.35 - 0.04 * l_i
+            sf_stalks.add_cambered_blade(
+                spine_pts=[
+                    (lx + lca * 0.018, ly, lz + lsa * 0.018),
+                    (lx + lca * l_len * 0.42, ly + 0.058, lz + lsa * l_len * 0.42),
+                    (lx + lca * l_len * 0.78, ly + 0.022, lz + lsa * l_len * 0.78),
+                    (lx + lca * l_len, ly - 0.055, lz + lsa * l_len),
+                ],
+                half_widths=[0.032, 0.132, 0.092, 0.010],
+                side_dir=lside,
+                swatch="spring_meadow" if l_i % 2 == 0 else "emerald_rice_blade",
+                wind_phase=phase,
+                flutter_start=0.32,
+                flutter_end=0.86,
+                ao_start=0.55,
+                ao_end=0.95,
+                up_normal_blend=0.55,
+            )
+
+        # Tilted sunflower head facing toward +Z/+Y summer sun (pitch ~36 deg)
+        tilt_yaw = (idx - 1.5) * 0.24
+        fx = math.sin(tilt_yaw) * 0.80
+        fy = 0.60
+        fz = math.cos(tilt_yaw) * 0.80
+        fl = math.sqrt(fx * fx + fy * fy + fz * fz)
+        fx, fy, fz = fx / fl, fy / fl, fz / fl
+        # Orthonormal frame (rx_v, ux_v, f_v) on the tilted flower disk plane
+        rx_v = (math.cos(tilt_yaw), 0.0, -math.sin(tilt_yaw))
+        ux_v = (
+            fy * rx_v[2] - fz * rx_v[1],
+            fz * rx_v[0] - fx * rx_v[2],
+            fx * rx_v[1] - fy * rx_v[0],
+        )
+        head_r = 0.165 - 0.012 * idx
+        head_c = (top_x + fx * 0.022, sh + fy * 0.022, top_z + fz * 0.022)
+
+        # Green involucre calyx cup behind head
+        sf_heads.add_curved_tube(
+            pts=[
+                (top_x - fx * 0.025, sh - fy * 0.025, top_z - fz * 0.025),
+                (top_x, sh, top_z),
+                (head_c[0], head_c[1], head_c[2]),
+            ],
+            radii=[0.022, head_r * 0.42, head_r * 0.56],
+            sides=7,
+            swatch="deep_viridian",
+            wind_phase=phase,
+            flutter_start=0.76,
+            flutter_end=0.84,
+            ao_start=0.52,
+            ao_end=0.84,
+        )
+        # Convex dark roasted-umber seed center
+        sf_heads.add_crown_ellipsoid(
+            head_c[0] + fx * 0.014,
+            head_c[1] + fy * 0.014,
+            head_c[2] + fz * 0.014,
+            head_r * 0.52,
+            head_r * 0.46,
+            head_r * 0.52,
+            2,
+            7,
+            "sunflower_umber",
+            phase,
+            sss_scale=0.0,
+            crown_center=head_c,
+            flutter_min=0.82,
+            flutter_max=0.90,
+        )
+        # 12 golden ray petals radiating around tilted disk rim
+        for p_i in range(12):
+            pa = (2.0 * math.pi * p_i) / 12.0
+            pca, psa = math.cos(pa), math.sin(pa)
+            dir_p = (
+                pca * rx_v[0] + psa * ux_v[0],
+                pca * rx_v[1] + psa * ux_v[1],
+                pca * rx_v[2] + psa * ux_v[2],
+            )
+            tan_p = (
+                -psa * rx_v[0] + pca * ux_v[0],
+                -psa * rx_v[1] + pca * ux_v[1],
+                -psa * rx_v[2] + pca * ux_v[2],
+            )
+            r0 = head_r * 0.46
+            r1 = head_r * 0.82
+            r2 = head_r * 1.18
+            sf_heads.add_cambered_blade(
+                spine_pts=[
+                    (head_c[0] + dir_p[0] * r0, head_c[1] + dir_p[1] * r0, head_c[2] + dir_p[2] * r0),
+                    (
+                        head_c[0] + dir_p[0] * r1 + fx * 0.016,
+                        head_c[1] + dir_p[1] * r1 + fy * 0.016,
+                        head_c[2] + dir_p[2] * r1 + fz * 0.016,
+                    ),
+                    (
+                        head_c[0] + dir_p[0] * r2 - fx * 0.010,
+                        head_c[1] + dir_p[1] * r2 - fy * 0.010,
+                        head_c[2] + dir_p[2] * r2 - fz * 0.010,
+                    ),
+                ],
+                half_widths=[0.018, 0.026, 0.005],
+                side_dir=tan_p,
+                swatch="sunflower_gold" if p_i % 3 != 0 else "lantern_amber",
+                wind_phase=phase,
+                flutter_start=0.84,
+                flutter_end=0.99,
+                ao_start=0.82,
+                ao_end=1.0,
+                up_normal_blend=0.42,
+                crown_center=head_c,
+            )
+
+    assets.append(
+        (
+            "ghibli_sunflower_cluster.glb",
+            detail_ref,
+            [
+                GlbNodeSpec(
+                    name="SunflowerClusterRoot",
+                    children=[
+                        GlbNodeSpec(name="SunflowerStalksAndLeaves", mesh=sf_stalks),
+                        GlbNodeSpec(name="SunflowerHeads", mesh=sf_heads),
+                    ],
+                )
+            ],
+        )
+    )
+
+    # 18. ghibli_poppy_cosmos_tapestry.glb (Ref 6 Howl & Ref 7 Kiki: 1.8m multi-species alpine wildflower patch, ~650-950 tris)
+    tap_grass = MeshPart()
+    for g_i in range(16):
+        ga = (2.0 * math.pi * g_i) / 16.0 + 0.25
+        gr = 0.18 + 0.66 * ((g_i * 5) % 8) / 7.0
+        gx, gz = math.cos(ga) * gr, math.sin(ga) * gr
+        b_ang = ga + 0.5 * math.sin(g_i * 2.3)
+        bca, bsa = math.cos(b_ang), math.sin(b_ang)
+        gh = 0.26 + 0.16 * (g_i % 3) / 2.0
+        tap_grass.add_cambered_blade(
+            spine_pts=[
+                (gx, -0.04, gz),
+                (gx + bca * 0.08, gh * 0.65, gz + bsa * 0.08),
+                (gx + bca * 0.18, gh, gz + bsa * 0.18),
+            ],
+            half_widths=[0.018, 0.014, 0.003],
+            side_dir=(-bsa, 0.0, bca),
+            swatch="emerald_rice_blade" if g_i % 2 == 0 else "spring_meadow",
+            wind_phase=(g_i * 0.13) % 1.0,
+            flutter_start=0.0,
+            flutter_end=0.80,
+            ao_start=0.45,
+            ao_end=0.94,
+            up_normal_blend=0.68,
+        )
+
+    tap_flowers = MeshPart()
+
+    def _add_cupped_blossom(
+        fx: float,
+        fz: float,
+        stem_h: float,
+        n_petals: int,
+        petal_len: float,
+        petal_w: float,
+        cup_up: float,
+        petal_swatch: str,
+        center_swatch: str,
+        phase: float,
+    ) -> None:
+        lean_x = 0.05 * math.cos(phase * 6.28)
+        lean_z = 0.05 * math.sin(phase * 6.28)
+        tx, tz = fx + lean_x, fz + lean_z
+        tap_flowers.add_curved_tube(
+            pts=[(fx, -0.04, fz), (tx, stem_h, tz)],
+            radii=[0.008, 0.005],
+            sides=3,
+            swatch="emerald_rice_blade",
+            wind_phase=phase,
+            flutter_start=0.0,
+            flutter_end=0.85,
+        )
+        cc = (tx, stem_h + 0.01, tz)
+        for p_i in range(n_petals):
+            pa = (2.0 * math.pi * p_i) / n_petals + phase * 3.1
+            pca, psa = math.cos(pa), math.sin(pa)
+            tap_flowers.add_cambered_blade(
+                spine_pts=[
+                    (tx + pca * 0.006, stem_h, tz + psa * 0.006),
+                    (tx + pca * petal_len * 0.58, stem_h + cup_up * 0.55, tz + psa * petal_len * 0.58),
+                    (tx + pca * petal_len, stem_h + cup_up, tz + psa * petal_len),
+                ],
+                half_widths=[petal_w * 0.45, petal_w, petal_w * 0.35],
+                side_dir=(-psa, 0.0, pca),
+                swatch=petal_swatch,
+                wind_phase=phase,
+                flutter_start=0.84,
+                flutter_end=0.98,
+                ao_start=0.80,
+                ao_end=1.0,
+                up_normal_blend=0.58,
+                crown_center=cc,
+            )
+        tap_flowers.add_crown_ellipsoid(
+            tx, stem_h + 0.012, tz, 0.016, 0.012, 0.016, 1, 3, center_swatch, phase, sss_scale=0.0, flutter_min=0.85, flutter_max=0.94
+        )
+
+    # 7 Cupped Scarlet-Vermilion Poppies (Ref 6 Howl & Ref 7 Kiki)
+    poppy_coords = [
+        (-0.52, 0.34, 0.46),
+        (0.48, 0.38, 0.49),
+        (-0.14, 0.62, 0.44),
+        (0.68, -0.18, 0.42),
+        (-0.66, -0.26, 0.45),
+        (0.12, -0.56, 0.47),
+        (0.04, 0.08, 0.51),
+    ]
+    for idx, (px, pz, ph) in enumerate(poppy_coords):
+        _add_cupped_blossom(px, pz, ph, 4, 0.112, 0.058, 0.048, "poppy_scarlet", "sunflower_umber", (idx * 0.14) % 1.0)
+
+    # 5 Coral-Rose Cosmos (Ref 1, 6, 7)
+    cosmos_coords = [
+        (-0.34, -0.12, 0.54),
+        (0.34, 0.14, 0.56),
+        (-0.42, 0.58, 0.50),
+        (0.54, -0.52, 0.52),
+        (-0.18, -0.68, 0.48),
+    ]
+    for idx, (cx, cz, ch) in enumerate(cosmos_coords):
+        _add_cupped_blossom(cx, cz, ch, 6, 0.104, 0.035, 0.024, "cosmos_coral_pink", "sunflower_gold", (0.21 + idx * 0.17) % 1.0)
+
+    # 4 Tall Violet-Lavender Lupine Spires (Ref 5 & Ref 6)
+    lupine_coords = [(-0.28, -0.42, 0.72), (0.26, -0.28, 0.76), (-0.62, 0.06, 0.66), (0.58, 0.24, 0.69)]
+    for idx, (lx, lz, lh) in enumerate(lupine_coords):
+        ph_l = (0.33 + idx * 0.19) % 1.0
+        tap_flowers.add_curved_tube(
+            pts=[(lx, -0.04, lz), (lx, lh * 0.46, lz)],
+            radii=[0.012, 0.008],
+            sides=3,
+            swatch="deep_viridian",
+            wind_phase=ph_l,
+            flutter_start=0.0,
+            flutter_end=0.60,
+        )
+        tap_flowers.add_curved_tube(
+            pts=[
+                (lx, lh * 0.42, lz),
+                (lx + 0.008, lh * 0.60, lz),
+                (lx + 0.014, lh * 0.78, lz),
+                (lx + 0.018, lh, lz),
+            ],
+            radii=[0.058, 0.046, 0.032, 0.010],
+            sides=5,
+            swatch="lupine_lavender",
+            wind_phase=ph_l,
+            flutter_start=0.62,
+            flutter_end=0.98,
+            ao_start=0.72,
+            ao_end=1.0,
+            rib_amp=0.18,
+        )
+
+    # 4 Golden Buttercups (Ref 4 & Ref 6)
+    buttercup_coords = [(0.18, 0.44, 0.36), (-0.48, -0.52, 0.34), (0.74, 0.04, 0.35), (-0.06, -0.26, 0.38)]
+    for idx, (bx, bz, bh) in enumerate(buttercup_coords):
+        _add_cupped_blossom(bx, bz, bh, 4, 0.078, 0.040, 0.028, "sunflower_gold", "daylily_orange", (0.47 + idx * 0.21) % 1.0)
+
+    # 3 Lacy White Cow-Parsley Umbels (Ref 1, 2, 6, 7)
+    umbel_coords = [(-0.22, 0.24, 0.60), (0.40, -0.10, 0.63), (0.02, 0.74, 0.57)]
+    for idx, (ux_p, uz_p, uh) in enumerate(umbel_coords):
+        ph_u = (0.11 + idx * 0.29) % 1.0
+        tap_flowers.add_curved_tube(
+            pts=[(ux_p, -0.04, uz_p), (ux_p, uh, uz_p)],
+            radii=[0.009, 0.005],
+            sides=3,
+            swatch="spring_meadow",
+            wind_phase=ph_u,
+            flutter_start=0.0,
+            flutter_end=0.86,
+        )
+        for u_i in range(3):
+            ua = (2.0 * math.pi * u_i) / 3.0 + idx * 0.5
+            uca, usa = math.cos(ua), math.sin(ua)
+            tap_flowers.add_cambered_blade(
+                spine_pts=[
+                    (ux_p, uh, uz_p),
+                    (ux_p + uca * 0.075, uh + 0.032, uz_p + usa * 0.075),
+                    (ux_p + uca * 0.142, uh + 0.020, uz_p + usa * 0.142),
+                ],
+                half_widths=[0.036, 0.068, 0.028],
+                side_dir=(-usa, 0.0, uca),
+                swatch="blossom_ivory",
+                wind_phase=ph_u,
+                flutter_start=0.86,
+                flutter_end=0.99,
+                ao_start=0.86,
+                ao_end=1.0,
+                up_normal_blend=0.72,
+            )
+
+    assets.append(
+        (
+            "ghibli_poppy_cosmos_tapestry.glb",
+            detail_ref,
+            [
+                GlbNodeSpec(
+                    name="PoppyCosmosTapestryRoot",
+                    children=[
+                        GlbNodeSpec(name="MeadowFoliageBase", mesh=tap_grass),
+                        GlbNodeSpec(name="WildflowerCorollas", mesh=tap_flowers),
+                    ],
+                )
+            ],
+        )
+    )
+
+    # 19. ghibli_weeping_willow.glb (Ref 5 Village Creek: gnarled trunk + -2.5m roots + 18 cascading chartreuse frond curtains, ~950-1400 tris)
+    willow_trunk = MeshPart()
+    willow_trunk.add_curved_tube(
+        pts=[
+            (0.0, -2.50, 0.0),
+            (0.02, -0.45, -0.02),
+            (0.08, 0.65, 0.04),
+            (0.22, 2.15, 0.10),
+            (0.14, 3.55, -0.04),
+            (0.04, 4.75, 0.02),
+        ],
+        radii=[0.58, 0.48, 0.39, 0.32, 0.26, 0.19],
+        sides=8,
+        swatch="weathered_pole_bark",
+        flutter_start=0.0,
+        flutter_end=0.0,
+        ao_start=0.42,
+        ao_end=0.78,
+        rib_amp=0.07,
+    )
+    # 4 Flared root buttresses anchored down to y = -2.5m
+    for r_i in range(4):
+        ra = (2.0 * math.pi * r_i) / 4.0 + 0.38
+        rca, rsa = math.cos(ra), math.sin(ra)
+        willow_trunk.add_curved_tube(
+            pts=[
+                (rca * 0.92, -2.50, rsa * 0.92),
+                (rca * 0.56, -0.35, rsa * 0.56),
+                (rca * 0.24, 0.85, rsa * 0.24),
+            ],
+            radii=[0.24, 0.18, 0.10],
+            sides=5,
+            swatch="dark_teak_timber",
+            flutter_start=0.0,
+            flutter_end=0.0,
+            ao_start=0.40,
+            ao_end=0.68,
+        )
+    # 5 Arching upper scaffold boughs
+    for b_i in range(5):
+        ba = (2.0 * math.pi * b_i) / 5.0 + 0.22
+        bca, bsa = math.cos(ba), math.sin(ba)
+        willow_trunk.add_curved_tube(
+            pts=[
+                (0.10, 3.85, 0.0),
+                (bca * 0.95, 5.15, bsa * 0.95),
+                (bca * 1.95, 6.25, bsa * 1.95),
+                (bca * 2.65, 5.85, bsa * 2.65),
+            ],
+            radii=[0.16, 0.12, 0.08, 0.04],
+            sides=5,
+            swatch="weathered_pole_bark",
+            wind_phase=(b_i * 0.2) % 1.0,
+            flutter_start=0.0,
+            flutter_end=0.18,
+            ao_start=0.52,
+            ao_end=0.80,
+        )
+
+    willow_crown = MeshPart()
+    willow_center = (0.0, 5.9, 0.0)
+    dome_puffs = [
+        (0.0, 6.75, 0.0, 2.75, 1.85, 2.65, "willow_chartreuse", 0.12),
+        (-1.55, 6.05, 0.95, 2.05, 1.55, 1.95, "golden_chartreuse", 0.29),
+        (1.62, 6.15, 0.82, 2.00, 1.50, 1.95, "willow_chartreuse", 0.46),
+        (-1.15, 6.10, -1.45, 1.95, 1.48, 1.90, "spring_meadow", 0.63),
+        (1.25, 6.20, -1.35, 2.00, 1.52, 1.92, "backlit_foliage", 0.79),
+        (0.15, 7.35, 0.10, 2.15, 1.35, 2.10, "backlit_foliage", 0.93),
+    ]
+    for px, py, pz, rx, ry, rz, sw, ph in dome_puffs:
+        willow_crown.add_crown_ellipsoid(
+            px, py, pz, rx, ry, rz, 5, 8, sw, ph, sss_scale=0.0, crown_center=willow_center, flutter_min=0.22, flutter_max=0.62
+        )
+
+    # 18 Cascading golden-chartreuse weeping willow frond curtains with high pendulum COLOR_0.a sway weight
+    curtain_swatches = ("willow_chartreuse", "backlit_foliage", "golden_chartreuse", "spring_meadow")
+    for c_i in range(18):
+        ca_ang = (2.0 * math.pi * c_i) / 18.0 + 0.08 * math.sin(c_i * 2.1)
+        cca, csa = math.cos(ca_ang), math.sin(ca_ang)
+        tan_side = (-csa, 0.0, cca)
+        r_attach = 2.48 + 0.52 * ((c_i * 5) % 4) / 3.0
+        y_top = 6.75 + 0.48 * ((c_i * 3) % 3) / 2.0
+        y_tip = 1.15 + 0.85 * ((c_i * 7) % 5) / 4.0
+        ph_c = (c_i * 0.137) % 1.0
+        sw_c = curtain_swatches[c_i % 4]
+        willow_crown.add_cambered_blade(
+            spine_pts=[
+                (cca * (r_attach * 0.82), y_top, csa * (r_attach * 0.82)),
+                (cca * (r_attach * 1.02), y_top - (y_top - y_tip) * 0.25, csa * (r_attach * 1.02)),
+                (cca * (r_attach * 1.08), y_top - (y_top - y_tip) * 0.55, csa * (r_attach * 1.08)),
+                (cca * (r_attach * 1.09), y_top - (y_top - y_tip) * 0.80, csa * (r_attach * 1.09)),
+                (cca * (r_attach * 1.04), y_tip, csa * (r_attach * 1.04)),
+            ],
+            half_widths=[0.26, 0.34, 0.28, 0.17, 0.03],
+            side_dir=tan_side,
+            swatch=sw_c,
+            wind_phase=ph_c,
+            flutter_start=0.28,
+            flutter_end=1.0,
+            ao_start=0.58,
+            ao_end=0.98,
+            thickness=0.018,
+            crown_center=willow_center,
+        )
+        # Secondary inner staggered frond ribbon for lush layered curtain silhouette
+        r_in = r_attach * 0.72
+        willow_crown.add_cambered_blade(
+            spine_pts=[
+                (cca * r_in, y_top - 0.30, csa * r_in),
+                (cca * (r_in * 1.06), 0.5 * (y_top + y_tip), csa * (r_in * 1.06)),
+                (cca * (r_in * 1.03), y_tip + 0.38, csa * (r_in * 1.03)),
+            ],
+            half_widths=[0.20, 0.24, 0.04],
+            side_dir=tan_side,
+            swatch="golden_chartreuse" if c_i % 2 == 0 else "willow_chartreuse",
+            wind_phase=(ph_c + 0.37) % 1.0,
+            flutter_start=0.32,
+            flutter_end=0.98,
+            ao_start=0.46,
+            ao_end=0.92,
+            thickness=0.014,
+            crown_center=willow_center,
+        )
+
+    assets.append(
+        (
+            "ghibli_weeping_willow.glb",
+            detail_ref,
+            [
+                GlbNodeSpec(
+                    name="WeepingWillowRoot",
+                    children=[
+                        GlbNodeSpec(name="GnarledTrunkAndRoots", mesh=willow_trunk),
+                        GlbNodeSpec(name="WillowCrownAndCurtains", mesh=willow_crown),
+                    ],
+                )
+            ],
+        )
+    )
+
+    # 20. ghibli_slender_cypress.glb (Ref 5 & Ref 7: tall tapered highland cypress spire 11.4m tall + -2.0m root skirt, ~580-850 tris)
+    cyp_trunk = MeshPart()
+    cyp_trunk.add_curved_tube(
+        pts=[(0.0, -2.0, 0.0), (0.0, 0.2, 0.0), (0.02, 4.5, 0.0), (0.04, 8.8, 0.02)],
+        radii=[0.34, 0.26, 0.16, 0.06],
+        sides=6,
+        swatch="weathered_pole_bark",
+        flutter_start=0.0,
+        flutter_end=0.35,
+        ao_start=0.42,
+        ao_end=0.72,
+    )
+    cyp_foliage = MeshPart()
+    cypress_tiers = [
+        (0.00, 1.45, 0.00, 1.20, 1.28, 1.18, "cypress_viridian", 0.08, 0.22),
+        (0.04, 2.65, -0.03, 1.28, 1.38, 1.26, "cypress_viridian", 0.16, 0.32),
+        (-0.03, 3.90, 0.04, 1.18, 1.35, 1.16, "deep_viridian", 0.26, 0.44),
+        (0.03, 5.15, 0.02, 1.04, 1.30, 1.02, "cypress_viridian", 0.36, 0.56),
+        (-0.02, 6.35, -0.02, 0.86, 1.22, 0.84, "deep_viridian", 0.48, 0.68),
+        (0.02, 7.50, 0.02, 0.68, 1.15, 0.66, "cypress_viridian", 0.60, 0.78),
+        (0.02, 8.60, -0.01, 0.50, 1.06, 0.48, "deep_viridian", 0.70, 0.86),
+        (0.03, 9.65, 0.01, 0.34, 0.98, 0.33, "cypress_viridian", 0.80, 0.93),
+        (0.04, 10.65, 0.02, 0.19, 0.92, 0.19, "deep_viridian", 0.88, 0.99),
+    ]
+    for idx, (cx, cy, cz, rx, ry, rz, sw, f_min, f_max) in enumerate(cypress_tiers):
+        cyp_foliage.add_crown_ellipsoid(
+            cx,
+            cy,
+            cz,
+            rx,
+            ry,
+            rz,
+            4,
+            8,
+            sw,
+            (idx * 0.14) % 1.0,
+            sss_scale=0.0,
+            crown_center=(0.0, 5.6, 0.0),
+            flutter_min=f_min,
+            flutter_max=f_max,
+        )
+    # 12 Helical upward-sweeping painterly brush-tuft plumes hugging the cypress spire
+    for p_i in range(12):
+        pa = p_i * 2.39996  # golden-angle spiral
+        pca, psa = math.cos(pa), math.sin(pa)
+        t_h = p_i / 11.0
+        base_y = 1.3 + t_h * 8.1
+        rad_h = (1.16 - 0.82 * t_h) * 0.92
+        sun_facing = pca * 0.5 + psa * 0.5 > 0.15
+        cyp_foliage.add_cambered_blade(
+            spine_pts=[
+                (pca * rad_h * 0.72, base_y, psa * rad_h * 0.72),
+                (pca * rad_h * 1.06, base_y + 0.60, psa * rad_h * 1.06),
+                (pca * rad_h * 0.94, base_y + 1.22, psa * rad_h * 0.94),
+                (pca * rad_h * 0.58, base_y + 1.72, psa * rad_h * 0.58),
+            ],
+            half_widths=[0.20, 0.28 * (1.0 - 0.45 * t_h), 0.18 * (1.0 - 0.45 * t_h), 0.03],
+            side_dir=(-psa, 0.0, pca),
+            swatch="spring_meadow" if sun_facing else "deep_viridian",
+            wind_phase=(p_i * 0.19) % 1.0,
+            flutter_start=0.18 + 0.65 * t_h,
+            flutter_end=0.35 + 0.64 * t_h,
+            ao_start=0.52,
+            ao_end=0.96,
+            crown_center=(0.0, 5.6, 0.0),
+        )
+
+    assets.append(
+        (
+            "ghibli_slender_cypress.glb",
+            detail_ref,
+            [
+                GlbNodeSpec(
+                    name="SlenderCypressRoot",
+                    children=[
+                        GlbNodeSpec(name="TrunkSkirt", mesh=cyp_trunk),
+                        GlbNodeSpec(name="CypressSpireFoliage", mesh=cyp_foliage),
+                    ],
+                )
+            ],
+        )
+    )
+
+    # 21. ghibli_rice_seedling_row.glb (Ref 4 Totoro Rice Paddies: row of 8 multi-blade emerald mạ non clumps 0.38m tall, ~360-520 tris)
+    rice_mesh = MeshPart()
+    for clump_i in range(8):
+        cx = -1.26 + clump_i * 0.36 + 0.018 * math.sin(clump_i * 2.7)
+        cz = 0.022 * math.cos(clump_i * 1.9)
+        ph_r = (clump_i * 0.163) % 1.0
+        for b_i in range(5):
+            ba = (2.0 * math.pi * b_i) / 5.0 + clump_i * 0.42
+            bca, bsa = math.cos(ba), math.sin(ba)
+            bh = 0.35 + 0.05 * ((clump_i + b_i) % 3) / 2.0
+            spread = 0.11 + 0.04 * (b_i % 2)
+            rice_mesh.add_cambered_blade(
+                spine_pts=[
+                    (cx + bca * 0.012, -0.09, cz + bsa * 0.012),
+                    (cx + bca * spread * 0.32, bh * 0.45, cz + bsa * spread * 0.32),
+                    (cx + bca * spread * 0.72, bh * 0.88, cz + bsa * spread * 0.72),
+                    (cx + bca * spread, bh, cz + bsa * spread),
+                ],
+                half_widths=[0.014, 0.017, 0.012, 0.002],
+                side_dir=(-bsa, 0.0, bca),
+                swatch="emerald_rice_blade" if (b_i + clump_i) % 3 != 0 else "spring_meadow",
+                wind_phase=ph_r,
+                flutter_start=0.0,
+                flutter_end=0.95,
+                ao_start=0.52,
+                ao_end=0.98,
+                up_normal_blend=0.76,
+            )
+        # Central tender sunlit chartreuse mạ non shoot (~0.38m tall)
+        rice_mesh.add_cambered_blade(
+            spine_pts=[
+                (cx, -0.08, cz),
+                (cx + 0.015, 0.22, cz + 0.010),
+                (cx + 0.032, 0.385, cz + 0.018),
+            ],
+            half_widths=[0.012, 0.014, 0.002],
+            side_dir=(0.0, 0.0, 1.0),
+            swatch="golden_chartreuse",
+            wind_phase=ph_r,
+            flutter_start=0.0,
+            flutter_end=0.98,
+            ao_start=0.62,
+            ao_end=1.0,
+            up_normal_blend=0.80,
+        )
+
+    assets.append(
+        (
+            "ghibli_rice_seedling_row.glb",
+            detail_ref,
+            [
+                GlbNodeSpec(
+                    name="RiceSeedlingRowRoot",
+                    children=[GlbNodeSpec(name="SeedlingClumps", mesh=rice_mesh)],
+                )
+            ],
+        )
+    )
+
+    # 22. ghibli_countryside_utility_pole.glb (Ref 5 Village: 7.8m dark-teak pole, -2.5m embed, dual cross-arms, 6 white ceramic insulators, WireSocket_0..2, ~420-620 tris)
+    pole_shaft = MeshPart()
+    pole_shaft.add_lathe_y(
+        0.0,
+        0.0,
+        [
+            (0.160, -2.50),
+            (0.150, -0.20),
+            (0.144, 0.25),
+            (0.126, 3.20),
+            (0.106, 6.20),
+            (0.094, 7.72),
+            (0.020, 7.80),
+        ],
+        10,
+        "weathered_pole_bark",
+        cap_top=True,
+        vcol=(0.82, 0.0, 0.0, 0.0),
+    )
+    # Stone/concrete ground foundation sleeve + forged iron mounting bands
+    pole_shaft.add_lathe_y(
+        0.0,
+        0.0,
+        [(0.215, -0.45), (0.205, 0.18), (0.158, 0.30)],
+        8,
+        "karst_limestone",
+        vcol=(0.74, 0.0, 0.0, 0.0),
+    )
+    for band_y in (6.32, 7.12):
+        pole_shaft.add_lathe_y(
+            0.0,
+            0.0,
+            [(0.114, band_y - 0.055), (0.114, band_y + 0.055)],
+            8,
+            "oxide_steel",
+            vcol=(0.78, 0.0, 0.0, 0.0),
+        )
+
+    pole_arms = MeshPart()
+    for arm_y, half_span, z_off in ((7.12, 0.88, -0.11), (6.32, 0.76, 0.11)):
+        pole_arms.add_curved_tube(
+            pts=[(-half_span, arm_y, z_off), (half_span, arm_y, z_off)],
+            radii=[0.048, 0.048],
+            sides=6,
+            swatch="dark_teak_timber",
+            ao_start=0.78,
+            ao_end=0.88,
+            cap_end=True,
+        )
+        # Bilateral angled iron V-stay braces
+        for s_sign in (-1.0, 1.0):
+            pole_arms.add_curved_tube(
+                pts=[(s_sign * 0.06, arm_y - 0.44, z_off * 0.5), (s_sign * (half_span * 0.58), arm_y - 0.02, z_off)],
+                radii=[0.016, 0.016],
+                sides=4,
+                swatch="oxide_steel",
+                ao_start=0.68,
+                ao_end=0.82,
+            )
+
+    # 6 Glazed white ceramic double-shed pin insulators across upper & lower cross-arms
+    insulator_coords = [
+        (-0.72, 7.16, -0.11),
+        (0.0, 7.16, -0.11),
+        (0.72, 7.16, -0.11),
+        (-0.60, 6.36, 0.11),
+        (0.0, 6.36, 0.11),
+        (0.60, 6.36, 0.11),
+    ]
+    for ix, iy, iz in insulator_coords:
+        # Steel pin + double-shed glazed porcelain bell
+        pole_arms.add_lathe_y(
+            ix,
+            iz,
+            [
+                (0.014, iy),
+                (0.044, iy + 0.045),
+                (0.024, iy + 0.085),
+                (0.040, iy + 0.125),
+                (0.018, iy + 0.165),
+            ],
+            6,
+            "blossom_ivory",
+            cap_top=True,
+            vcol=(0.96, 0.0, 0.0, 0.0),
+        )
+
+    assets.append(
+        (
+            "ghibli_countryside_utility_pole.glb",
+            detail_ref,
+            [
+                GlbNodeSpec(
+                    name="CountrysideUtilityPoleRoot",
+                    mesh=pole_shaft,
+                    children=[
+                        GlbNodeSpec(name="CrossArmsAndInsulators", mesh=pole_arms),
+                        GlbNodeSpec(name="WireSocket_0", translation=(-0.72, 7.32, 0.0)),
+                        GlbNodeSpec(name="WireSocket_1", translation=(0.72, 7.32, 0.0)),
+                        GlbNodeSpec(name="WireSocket_2", translation=(0.0, 6.52, 0.14)),
+                    ],
+                )
+            ],
+        )
+    )
+
+    # 23. ghibli_flower_pond_islet_and_steps.glb (Ref 5, Ref 6 Howl & Ref 8/9: mossy stone landing steps + river cobbles + flower-crowned turf cushion, -2.0m skirt, ~580-850 tris)
+    pond_stone = MeshPart()
+    # Submerged battered limestone & mossy shoreline plinth down to y = -2.0m
+    pond_stone.add_lathe_y(
+        0.0,
+        -0.12,
+        [(1.38, -2.00), (1.28, -0.65), (1.16, 0.02), (1.02, 0.12)],
+        10,
+        "karst_limestone",
+        scale_x=1.08,
+        scale_z=0.96,
+        cap_top=True,
+        vcol=(0.68, 0.0, 0.0, 0.0),
+    )
+    # 3 Weathered mossy limestone waterfront landing steps descending toward +Z pond/stream edge
+    step_specs = [
+        (0.0, 0.30, -0.46, 0.56, 0.34, "mossy_cobble_ochre"),
+        (0.04, 0.18, 0.04, 0.62, 0.36, "karst_limestone"),
+        (-0.03, 0.06, 0.54, 0.66, 0.38, "mossy_cobble_ochre"),
+    ]
+    for sx, sy, sz, rx_s, rz_s, sw_s in step_specs:
+        pond_stone.add_lathe_y(
+            sx,
+            sz,
+            [(rx_s * 1.04, sy - 0.14), (rx_s, sy + 0.04), (rx_s * 0.90, sy + 0.08)],
+            8,
+            sw_s,
+            scale_x=1.0,
+            scale_z=rz_s / rx_s,
+            cap_top=True,
+            vcol=(0.86, 0.0, 0.0, 0.0),
+        )
+    # 8 Rounded shoreline & shallow stream-bed cobbles (Ref 5, 8, 9)
+    cobble_specs = [
+        (-0.88, 0.08, 0.42, 0.30, 0.19, 0.26, "mossy_cobble_ochre"),
+        (0.86, 0.06, 0.48, 0.28, 0.18, 0.25, "karst_limestone"),
+        (-1.05, 0.14, -0.18, 0.34, 0.22, 0.30, "karst_limestone"),
+        (0.98, 0.15, -0.14, 0.32, 0.21, 0.28, "mossy_cobble_ochre"),
+        (-0.68, 0.02, 0.86, 0.24, 0.14, 0.22, "deep_viridian"),
+        (0.64, 0.01, 0.90, 0.25, 0.15, 0.21, "mossy_cobble_ochre"),
+        (0.18, -0.02, 1.02, 0.22, 0.12, 0.19, "karst_limestone"),
+        (-0.26, -0.01, 0.98, 0.20, 0.11, 0.18, "deep_viridian"),
+    ]
+    for cx, cy, cz, rx, ry, rz, sw_c in cobble_specs:
+        pond_stone.add_sculpted_ellipsoid(cx, cy, cz, rx, ry, rz, 3, 6, sw_c, vcol=(0.82, 0.0, 0.0, 0.0))
+
+    pond_turf = MeshPart()
+    turf_center = (-0.18, 0.20, -0.32)
+    pond_turf.add_crown_ellipsoid(
+        -0.38, 0.24, -0.28, 0.68, 0.22, 0.58, 4, 8, "spring_meadow", 0.18, sss_scale=0.0, crown_center=turf_center, flutter_min=0.0, flutter_max=0.18
+    )
+    pond_turf.add_crown_ellipsoid(
+        0.42, 0.22, -0.34, 0.56, 0.20, 0.50, 3, 7, "golden_chartreuse", 0.52, sss_scale=0.0, crown_center=turf_center, flutter_min=0.0, flutter_max=0.18
+    )
+    # 10 Arching sedge/grass blades hugging the mossy stones
+    for s_i in range(10):
+        sa_ang = (2.0 * math.pi * s_i) / 10.0
+        sca, ssa = math.cos(sa_ang), math.sin(sa_ang)
+        bx, bz = sca * 0.72, -0.22 + ssa * 0.54
+        pond_turf.add_cambered_blade(
+            spine_pts=[
+                (bx, 0.10, bz),
+                (bx + sca * 0.10, 0.32, bz + ssa * 0.10),
+                (bx + sca * 0.20, 0.42, bz + ssa * 0.20),
+            ],
+            half_widths=[0.018, 0.014, 0.003],
+            side_dir=(-ssa, 0.0, sca),
+            swatch="emerald_rice_blade" if s_i % 2 == 0 else "spring_meadow",
+            wind_phase=(s_i * 0.17) % 1.0,
+            flutter_start=0.15,
+            flutter_end=0.86,
+            ao_start=0.55,
+            ao_end=0.96,
+            up_normal_blend=0.68,
+        )
+    # 6 Multi-color Howl pond-islet blossoms crowning the emerald turf cushion
+    islet_flowers = [
+        (-0.54, 0.45, -0.22, "poppy_scarlet", "sunflower_umber"),
+        (-0.20, 0.48, -0.44, "cosmos_coral_pink", "sunflower_gold"),
+        (0.40, 0.44, -0.26, "poppy_scarlet", "sunflower_umber"),
+        (0.56, 0.42, -0.46, "cosmos_coral_pink", "sunflower_gold"),
+        (-0.34, 0.47, -0.02, "sunflower_gold", "daylily_orange"),
+        (0.22, 0.46, -0.10, "blossom_ivory", "sunflower_gold"),
+    ]
+    for f_idx, (fx, fy, fz, p_sw, c_sw) in enumerate(islet_flowers):
+        ph_f = (f_idx * 0.21) % 1.0
+        for p_i in range(4):
+            pa = (2.0 * math.pi * p_i) / 4.0 + f_idx * 0.4
+            pca, psa = math.cos(pa), math.sin(pa)
+            pond_turf.add_cambered_blade(
+                spine_pts=[
+                    (fx + pca * 0.010, fy, fz + psa * 0.010),
+                    (fx + pca * 0.078, fy + 0.036, fz + psa * 0.078),
+                    (fx + pca * 0.138, fy + 0.048, fz + psa * 0.138),
+                ],
+                half_widths=[0.028, 0.062, 0.020],
+                side_dir=(-psa, 0.0, pca),
+                swatch=p_sw,
+                wind_phase=ph_f,
+                flutter_start=0.72,
+                flutter_end=0.96,
+                ao_start=0.84,
+                ao_end=1.0,
+                up_normal_blend=0.66,
+                crown_center=(fx, fy, fz),
+            )
+        pond_turf.add_crown_ellipsoid(
+            fx, fy + 0.028, fz, 0.032, 0.020, 0.032, 1, 3, c_sw, ph_f, sss_scale=0.0, flutter_min=0.78, flutter_max=0.88
+        )
+
+    assets.append(
+        (
+            "ghibli_flower_pond_islet_and_steps.glb",
+            detail_ref,
+            [
+                GlbNodeSpec(
+                    name="FlowerPondIsletAndStepsRoot",
+                    children=[
+                        GlbNodeSpec(name="MossyStoneStepsAndCobbles", mesh=pond_stone),
+                        GlbNodeSpec(name="FlowerTurfCushion", mesh=pond_turf),
+                    ],
+                )
+            ],
+        )
+    )
+
     return assets
 
 
 def main() -> int:
     atlas_path = generate_palette_atlas(TEXTURES_DIR / "KazuoOgaPaletteAtlas.png")
+    WEB_KIT_DIR.mkdir(parents=True, exist_ok=True)
+    web_atlas_path = WEB_KIT_DIR / "KazuoOgaPaletteAtlas.png"
+    shutil.copyfile(atlas_path, web_atlas_path)
+
     records: list[dict[str, Any]] = []
     for filename, ref_dir, roots in _build_all_assets():
-        meta = export_glb(roots, MODELS_DIR / filename)
+        meta = export_glb(
+            roots,
+            MODELS_DIR / filename,
+            image_uri="../Textures/KazuoOgaPaletteAtlas.png",
+        )
+        export_glb(
+            roots,
+            WEB_KIT_DIR / filename,
+            image_uri="KazuoOgaPaletteAtlas.png",
+        )
         meta["reference_photo_dir"] = ref_dir
         records.append(meta)
 
     manifest = {
-        "schema_version": "1.0.0",
+        "schema_version": "1.1.0",
         "palette_atlas": str(atlas_path.relative_to(REPO_ROOT)),
+        "web_kit_dir": str(WEB_KIT_DIR.relative_to(REPO_ROOT)),
         "material_law": {"roughness_min": 0.74, "metallic_max": 0.08},
         "assets": records,
     }
-    manifest_path = MODELS_DIR / "asset_kit_manifest.json"
-    manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    manifest_json = json.dumps(manifest, indent=2)
+    (MODELS_DIR / "asset_kit_manifest.json").write_text(manifest_json, encoding="utf-8")
+    (WEB_KIT_DIR / "asset_kit_manifest.json").write_text(manifest_json, encoding="utf-8")
+
     total_bytes = sum(r["bytes"] for r in records)
     print(
-        f"Generated {len(records)} clean-slate glTF 2.0 (.glb) assets "
-        f"({total_bytes / 1024:.1f} KB total) + KazuoOgaPaletteAtlas.png"
+        f"Generated {len(records)} shared glTF 2.0 (.glb) assets "
+        f"({total_bytes / 1024:.1f} KB per engine) + KazuoOgaPaletteAtlas.png "
+        f"into Unity ({MODELS_DIR.relative_to(REPO_ROOT)}) & Web ({WEB_KIT_DIR.relative_to(REPO_ROOT)})"
     )
     return 0
 
