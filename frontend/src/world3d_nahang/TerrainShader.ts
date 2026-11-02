@@ -66,7 +66,7 @@ const CORE_SEGMENTS_X = 256
 const CORE_SEGMENTS_Z = 224
 const SKIRT_SEGMENTS_PERIMETER = 128
 const SKIRT_SEGMENTS_RADIAL = 128
-const ROAD_CANVAS_RES = 2048
+const ROAD_CANVAS_RES = 4096
 
 const _tmpNormal = new THREE.Vector3()
 const _tmpNormal2 = new THREE.Vector3()
@@ -369,45 +369,234 @@ function paintRoadOverlayCanvas(
     ctx.restore()
   }
 
-  // 2. Warm Sunlit Ochre-Earth Shoulders (`#cfa46e`) for all roads & footpaths
-  for (const road of roads) {
-    const shoulderM = road.shoulderM ?? 2.4
-    const outerFeatherPx = (road.widthM + shoulderM * 3.1) * pxPerMeter
-    const midShoulderPx = (road.widthM + shoulderM * 1.55) * pxPerMeter
+  const isHeavyHydroIndustrialRoad = (road: RoadOverlayPolyline): boolean =>
+    road.style === 'secondary_asphalt' && /powerhouse|switchyard/i.test(road.id)
+
+  const isRuttedCountryLane = (road: RoadOverlayPolyline): boolean =>
+    road.style === 'earth_footpath' ||
+    (road.style === 'secondary_asphalt' && !isHeavyHydroIndustrialRoad(road))
+
+  // Helper: resamples a polyline at ~2.0m intervals with smoothed left-normals and paints
+  // Ref 7 (Kiki's Delivery Service) rutted two-track country lanes:
+  // two warm sandy-ochre wheel/foot tracks (#dfcf9e / #c8b482) separated by a lush central
+  // crown strip of short green clover/grass (#5aa438) and feathered gouache edges!
+  const paintRuttedCountryLane = (road: RoadOverlayPolyline, seedIdx: number): void => {
+    const pts = road.points
+    if (pts.length < 2) return
+
+    interface LaneStation {
+      x: number
+      z: number
+      nx: number
+      nz: number
+      s: number
+    }
+
+    const cum: number[] = [0]
+    for (let i = 1; i < pts.length; i++) {
+      const d = Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1])
+      cum.push(cum[i - 1] + d)
+    }
+    const totalLen = cum[cum.length - 1]
+    if (totalLen < 1.0) return
+
+    const stepM = 2.0
+    const count = Math.max(2, Math.ceil(totalLen / stepM) + 1)
+    const stations: LaneStation[] = []
+    let seg = 0
+    for (let k = 0; k < count; k++) {
+      const s = (k / (count - 1)) * totalLen
+      while (seg < pts.length - 2 && cum[seg + 1] < s) seg++
+      const segLen = Math.max(1e-4, cum[seg + 1] - cum[seg])
+      const t = Math.max(0, Math.min(1, (s - cum[seg]) / segLen))
+      const x = pts[seg][0] + (pts[seg + 1][0] - pts[seg][0]) * t
+      const z = pts[seg][1] + (pts[seg + 1][1] - pts[seg][1]) * t
+      const tx = (pts[seg + 1][0] - pts[seg][0]) / segLen
+      const tz = (pts[seg + 1][1] - pts[seg][1]) / segLen
+      stations.push({ x, z, nx: -tz, nz: tx, s })
+    }
+
+    // Smooth station normals so curved hillside switchbacks never pinch
+    for (let pass = 0; pass < 2; pass++) {
+      for (let k = 1; k < stations.length - 1; k++) {
+        const ax = stations[k - 1].nx + 2.0 * stations[k].nx + stations[k + 1].nx
+        const az = stations[k - 1].nz + 2.0 * stations[k].nz + stations[k + 1].nz
+        const len = Math.max(1e-4, Math.hypot(ax, az))
+        stations[k].nx = ax / len
+        stations[k].nz = az / len
+      }
+    }
+
+    const laneW = Math.max(3.2, road.widthM)
+    const shoulderM = road.shoulderM ?? 1.8
+    const trackSepM = laneW * 0.275
+    const seed = seedIdx * 9.73 + 2.41
+
+    const leftTrack: Array<readonly [number, number]> = []
+    const rightTrack: Array<readonly [number, number]> = []
+    const centerCrown: Array<readonly [number, number]> = []
+
+    for (let k = 0; k < stations.length; k++) {
+      const st = stations[k]
+      const wL = (sampleCpuGouacheFbm(st.s * 0.085 + seed, 1.7) - 0.5) * (laneW * 0.065)
+      const wR = (sampleCpuGouacheFbm(st.s * 0.085 - seed, 6.3) - 0.5) * (laneW * 0.065)
+      const wC =
+        0.5 * (wL + wR) + (sampleCpuGouacheFbm(st.s * 0.14 + seed, 11.1) - 0.5) * (laneW * 0.045)
+
+      leftTrack.push([st.x + st.nx * (trackSepM + wL), st.z + st.nz * (trackSepM + wL)])
+      rightTrack.push([st.x - st.nx * (trackSepM - wR), st.z - st.nz * (trackSepM - wR)])
+      centerCrown.push([st.x + st.nx * wC, st.z + st.nz * wC])
+    }
 
     ctx.save()
-    ctx.strokeStyle = '#d4ab74'
-    ctx.globalAlpha = 0.26
+
+    // A. Feathered gouache outer sandy-clover margin settling into hillside grass
+    ctx.strokeStyle = '#c8b482'
+    ctx.globalAlpha = 0.30
+    ctx.lineWidth = (laneW + shoulderM * 1.45) * pxPerMeter
+    strokeSmoothPolyline(pts)
+
+    ctx.strokeStyle = '#5aa438'
+    ctx.globalAlpha = 0.62
+    ctx.lineWidth = laneW * 1.04 * pxPerMeter
+    strokeSmoothPolyline(pts)
+
+    // B. Two warm sandy-ochre wheel/foot tracks (#c8b482 compacted ochre base + #dfcf9e sunlit sandy track)
+    const outerRutPx = Math.max(2.4, laneW * 0.33 * pxPerMeter)
+    const innerSandPx = Math.max(1.6, laneW * 0.20 * pxPerMeter)
+
+    ctx.strokeStyle = '#c8b482'
+    ctx.globalAlpha = 0.94
+    ctx.lineWidth = outerRutPx
+    strokeSmoothPolyline(leftTrack)
+    strokeSmoothPolyline(rightTrack)
+
+    ctx.strokeStyle = '#dfcf9e'
+    ctx.globalAlpha = 0.96
+    ctx.lineWidth = innerSandPx
+    strokeSmoothPolyline(leftTrack)
+    strokeSmoothPolyline(rightTrack)
+
+    // Hand-painted sandy gouache brush dabs along both wheel tracks for authentic painterly variation
+    for (let k = 0; k < stations.length; k += 2) {
+      const st = stations[k]
+      const fn = sampleCpuGouacheFbm(st.x * 0.19 + seed, st.z * 0.19 - seed)
+      const dabR = Math.max(1.2, laneW * (0.09 + fn * 0.07) * pxPerMeter)
+      ctx.fillStyle = fn > 0.5 ? '#e6d8ab' : '#c8b482'
+      ctx.globalAlpha = 0.42
+      const lx = toCanvasX(leftTrack[k][0])
+      const ly = toCanvasY(leftTrack[k][1])
+      const rx = toCanvasX(rightTrack[k][0])
+      const ry = toCanvasY(rightTrack[k][1])
+      ctx.beginPath()
+      ctx.arc(lx, ly, dabR, 0, Math.PI * 2)
+      ctx.arc(rx, ry, dabR * 0.94, 0, Math.PI * 2)
+      ctx.fill()
+    }
+
+    // C. Lush central crown strip of short green clover/grass (#5aa438) separating the two tracks!
+    ctx.strokeStyle = '#5aa438'
+    ctx.globalAlpha = 0.95
+    ctx.lineWidth = Math.max(2.0, laneW * 0.25 * pxPerMeter)
+    strokeSmoothPolyline(centerCrown)
+
+    ctx.strokeStyle = '#72ba44'
+    ctx.globalAlpha = 0.68
+    ctx.lineWidth = Math.max(1.1, laneW * 0.125 * pxPerMeter)
+    strokeSmoothPolyline(centerCrown)
+
+    // Organic clover tufts nibbling gently across the central crown & outer rut margins (Ref 7 signature!)
+    for (let k = 0; k < stations.length; k++) {
+      const st = stations[k]
+      const nA = sampleCpuGouacheFbm(st.s * 0.31 + seed, 3.9)
+      const nB = sampleCpuGouacheFbm(st.s * 0.27 - seed, 8.2)
+      const cR = Math.max(1.1, laneW * (0.075 + nA * 0.065) * pxPerMeter)
+      const crownJit = (nB - 0.5) * laneW * 0.14
+      const cx = toCanvasX(centerCrown[k][0] + st.nx * crownJit)
+      const cy = toCanvasY(centerCrown[k][1] + st.nz * crownJit)
+      ctx.fillStyle = nA > 0.52 ? '#5aa438' : '#4a9130'
+      ctx.globalAlpha = 0.78
+      ctx.beginPath()
+      ctx.arc(cx, cy, cR, 0, Math.PI * 2)
+      ctx.fill()
+
+      // Feathered outer grass-edge tufts along left & right shoulders
+      const outerOff = laneW * (0.44 + (nB - 0.5) * 0.12)
+      const oxL = toCanvasX(st.x + st.nx * outerOff)
+      const oyL = toCanvasY(st.z + st.nz * outerOff)
+      const oxR = toCanvasX(st.x - st.nx * outerOff)
+      const oyR = toCanvasY(st.z - st.nz * outerOff)
+      ctx.fillStyle = '#5aa438'
+      ctx.globalAlpha = 0.48
+      ctx.beginPath()
+      ctx.arc(oxL, oyL, cR * 0.95, 0, Math.PI * 2)
+      ctx.arc(oxR, oyR, cR * 0.95, 0, Math.PI * 2)
+      ctx.fill()
+    }
+
+    // Soft outer-margin grass cutouts so country lanes dissolve organically into turf
+    ctx.globalCompositeOperation = 'destination-out'
+    for (let k = 0; k < stations.length; k += 2) {
+      const st = stations[k]
+      const fn = sampleCpuGouacheFbm(st.s * 0.23 + seed * 0.7, 14.5)
+      const cutOff = laneW * (0.54 + fn * 0.16)
+      const cutR = Math.max(1.4, laneW * (0.11 + fn * 0.08) * pxPerMeter)
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.52)'
+      ctx.beginPath()
+      ctx.arc(toCanvasX(st.x + st.nx * cutOff), toCanvasY(st.z + st.nz * cutOff), cutR, 0, Math.PI * 2)
+      ctx.arc(toCanvasX(st.x - st.nx * cutOff), toCanvasY(st.z - st.nz * cutOff), cutR, 0, Math.PI * 2)
+      ctx.fill()
+    }
+    ctx.globalCompositeOperation = 'source-over'
+    ctx.restore()
+  }
+
+  // 2. Warm Sandy-Ochre Gouache Trail Margins (`#dfcf9e` / `#c8b482`) for paved highways, cobbles & hydro roads
+  for (const road of roads) {
+    if (isRuttedCountryLane(road)) continue
+    const shoulderM = road.shoulderM ?? 2.4
+    const outerFeatherPx = (road.widthM + shoulderM * 2.8) * pxPerMeter
+    const midShoulderPx = (road.widthM + shoulderM * 1.45) * pxPerMeter
+
+    ctx.save()
+    ctx.strokeStyle = '#dfcf9e'
+    ctx.globalAlpha = 0.28
     ctx.lineWidth = outerFeatherPx
     strokeSmoothPolyline(road.points)
 
-    ctx.strokeStyle = '#c99f6b'
+    ctx.strokeStyle = '#c8b482'
     ctx.globalAlpha = 0.62
     ctx.lineWidth = midShoulderPx
     strokeSmoothPolyline(road.points)
     ctx.restore()
   }
 
-  // 3. Village Earthen Footpaths & Cobble Spurs
+  // 3. Rutted Two-Track Country Lanes (Ref 7 Kiki) on Unpaved & Secondary Village Paths
+  for (let rIdx = 0; rIdx < roads.length; rIdx++) {
+    const road = roads[rIdx]
+    if (!isRuttedCountryLane(road)) continue
+    paintRuttedCountryLane(road, rIdx + 1)
+  }
+
+  // 3B. Dressed Sandstone Cobble Aprons & Dam Crest Corridors
   for (const road of roads) {
-    if (road.style !== 'earth_footpath' && road.style !== 'cobble_apron') continue
+    if (road.style !== 'cobble_apron') continue
     ctx.save()
-    ctx.strokeStyle = road.style === 'cobble_apron' ? KAZUO_OGA_PALETTE.sandstoneCobble : '#bfa67e'
-    ctx.globalAlpha = 0.92
+    ctx.strokeStyle = KAZUO_OGA_PALETTE.sandstoneCobble
+    ctx.globalAlpha = 0.94
     ctx.lineWidth = road.widthM * pxPerMeter
     strokeSmoothPolyline(road.points)
 
-    // Subtle wheel/footpath center wear highlight
-    ctx.strokeStyle = '#cbb692'
-    ctx.globalAlpha = 0.45
-    ctx.lineWidth = road.widthM * 0.45 * pxPerMeter
+    ctx.strokeStyle = '#d4bfa0'
+    ctx.globalAlpha = 0.42
+    ctx.lineWidth = road.widthM * 0.48 * pxPerMeter
     strokeSmoothPolyline(road.points)
     ctx.restore()
   }
 
-  // 4. Weathered Blue-Grey Slate Asphalt (`#4a5058`) on Secondary & QL279 Roads
+  // 4. Weathered Blue-Grey Slate Asphalt (`#4a5058`) on Primary `QL279` & Heavy Hydro Access Roads
   for (const road of roads) {
-    if (road.style !== 'ql279_highway' && road.style !== 'secondary_asphalt') continue
+    if (road.style !== 'ql279_highway' && !isHeavyHydroIndustrialRoad(road)) continue
     ctx.save()
     ctx.strokeStyle = KAZUO_OGA_PALETTE.weatheredAsphalt
     ctx.globalAlpha = 0.98
@@ -422,13 +611,13 @@ function paintRoadOverlayCanvas(
     ctx.restore()
   }
 
-  // 5. Muted Cream Markings (`#e6dfd0`) on Primary `QL279` Corridor
+  // 5. Crisp Muted Cream Markings (`#e6dfd0`) on Primary `QL279` Corridor
   for (const road of roads) {
     if (road.style !== 'ql279_highway') continue
     ctx.save()
     // Soft worn cream edge lines (carved out by inner asphalt pass)
     ctx.strokeStyle = KAZUO_OGA_PALETTE.creamMarking
-    ctx.globalAlpha = 0.62
+    ctx.globalAlpha = 0.64
     ctx.lineWidth = road.widthM * 0.84 * pxPerMeter
     strokeSmoothPolyline(road.points)
 
@@ -439,13 +628,103 @@ function paintRoadOverlayCanvas(
 
     // Dashed muted cream centerline
     ctx.strokeStyle = KAZUO_OGA_PALETTE.creamMarking
-    ctx.globalAlpha = 0.78
+    ctx.globalAlpha = 0.82
     ctx.lineCap = 'butt'
-    ctx.lineWidth = Math.max(1.4, 0.24 * pxPerMeter)
+    ctx.lineWidth = Math.max(1.5, 0.24 * pxPerMeter)
     ctx.setLineDash([5.2 * pxPerMeter, 4.6 * pxPerMeter])
     strokeSmoothPolyline(road.points)
     ctx.restore()
   }
+}
+
+/**
+ * Appends dry-land pastoral village & riverside two-track country footpaths (Ref 7 Kiki)
+ * when callers pass only primary/secondary road corridors (e.g., WorldAssembly.roadOverlays),
+ * validating every waypoint & midpoint strictly clear of reservoir and tailrace water.
+ */
+function augmentWithDryPastoralCountryTrails(
+  terrain: NaHangTerrainAccess,
+  roads: ReadonlyArray<RoadOverlayPolyline>
+): ReadonlyArray<RoadOverlayPolyline> {
+  if (roads.some((r) => r.style === 'earth_footpath')) {
+    return roads
+  }
+
+  const sx = terrain.worldWidthM / 1440.0
+  const sz = terrain.worldDepthM / 1120.0
+  const halfW = terrain.worldWidthM * 0.5 - 12.0
+  const halfD = terrain.worldDepthM * 0.5 - 12.0
+
+  const isDryPoint = (x: number, z: number): boolean => {
+    if (Math.abs(x) > halfW || Math.abs(z) > halfD) return false
+    if (terrain.isReservoirWater(x, z) || terrain.isTailraceWater(x, z)) return false
+    return true
+  }
+
+  const candidates: ReadonlyArray<{
+    id: string
+    widthM: number
+    pts: ReadonlyArray<readonly [number, number]>
+  }> = [
+    {
+      id: 'tay_craft_to_watermill_country_lane',
+      widthM: 3.8,
+      pts: [
+        [-556 * sx, 294 * sz],
+        [-578 * sx, 274 * sz],
+        [-598 * sx, 254 * sz],
+        [-615 * sx, 240 * sz],
+      ],
+    },
+    {
+      id: 'tay_south_meadow_orchard_lane',
+      widthM: 3.6,
+      pts: [
+        [-362 * sx, 338 * sz],
+        [-396 * sx, 348 * sz],
+        [-430 * sx, 355 * sz],
+      ],
+    },
+    {
+      id: 'la_ca_quan_riverside_clover_lane',
+      widthM: 3.5,
+      pts: [
+        [-498 * sx, 296 * sz],
+        [-526 * sx, 314 * sz],
+        [-552 * sx, 332 * sz],
+      ],
+    },
+  ]
+
+  const extras: RoadOverlayPolyline[] = []
+  for (const cand of candidates) {
+    let valid = true
+    for (let i = 0; i < cand.pts.length; i++) {
+      const [px, pz] = cand.pts[i]
+      if (!isDryPoint(px, pz)) {
+        valid = false
+        break
+      }
+      if (i > 0) {
+        const [ax, az] = cand.pts[i - 1]
+        if (!isDryPoint(0.5 * (ax + px), 0.5 * (az + pz))) {
+          valid = false
+          break
+        }
+      }
+    }
+    if (valid) {
+      extras.push({
+        id: cand.id,
+        style: 'earth_footpath',
+        widthM: cand.widthM,
+        shoulderM: 1.5,
+        points: cand.pts,
+      })
+    }
+  }
+
+  return extras.length > 0 ? [...roads, ...extras] : roads
 }
 
 function createRoadOverlayTexture(
@@ -760,7 +1039,7 @@ function createKazuoOgaTerrainMaterial(
     name: isSkirt ? 'NaHangHorizonSkirtGouache' : 'NaHangCoreTerrainGouache',
   })
 
-  mat.customProgramCacheKey = () => `nahang_terrain_kazuo_oga_v3_${isSkirt ? 'skirt' : 'core'}`
+  mat.customProgramCacheKey = () => `nahang_terrain_kazuo_oga_v4_${isSkirt ? 'skirt' : 'core'}`
 
   mat.onBeforeCompile = (shader: THREE.WebGLProgramParametersWithUniforms) => {
     bindSharedGhibliUniforms(shader.uniforms, sharedUniforms)
@@ -790,6 +1069,13 @@ function createKazuoOgaTerrainMaterial(
     shader.uniforms.uKomorebiDappleScale = { value: 0.14 }
     shader.uniforms.uColKomorebiSunlit = { value: new THREE.Color('#e8f28d') }
     shader.uniforms.uColKomorebiShade = { value: new THREE.Color('#2a5d78') }
+    // Ref 6 (Howl's Moving Castle) drifting viridian-cobalt cloud shadows + Ref 7 (Kiki) country lanes
+    shader.uniforms.uColCloudShadowViridian = { value: new THREE.Color('#2c6358') }
+    shader.uniforms.uColCloudShadowCobalt = { value: new THREE.Color('#2d5f8a') }
+    shader.uniforms.uCloudShadowAtten = { value: 0.22 }
+    shader.uniforms.uColCountryTrackSand = { value: new THREE.Color('#dfcf9e') }
+    shader.uniforms.uColCountryTrackOchre = { value: new THREE.Color('#c8b482') }
+    shader.uniforms.uColCountryCloverCrown = { value: new THREE.Color('#5aa438') }
 
     shader.vertexShader = shader.vertexShader
       .replace(
@@ -848,6 +1134,12 @@ function createKazuoOgaTerrainMaterial(
         uniform float uKomorebiDappleScale;
         uniform vec3 uColKomorebiSunlit;
         uniform vec3 uColKomorebiShade;
+        uniform vec3 uColCloudShadowViridian;
+        uniform vec3 uColCloudShadowCobalt;
+        uniform float uCloudShadowAtten;
+        uniform vec3 uColCountryTrackSand;
+        uniform vec3 uColCountryTrackOchre;
+        uniform vec3 uColCountryCloverCrown;
 
         ${GHIBLI_COMMON_GLSL}
         ${GHIBLI_WIND_GLSL}
@@ -872,6 +1164,7 @@ function createKazuoOgaTerrainMaterial(
         float ghibliRoadAlpha = 0.0;
         float ghibliKomorebiSunPool = 0.0;
         float ghibliKomorebiShadePool = 0.0;
+        float ghibliCloudShadowMask = 0.0;
         #include <color_fragment>
         {
           vec3 nW = normalize(vGhibliWorldNormal);
@@ -961,9 +1254,10 @@ function createKazuoOgaTerrainMaterial(
           terrainCol *= 0.93 + 0.15 * fineCanvas;
           terrainCol = clampTerrainGouacheSaturation(terrainCol, 0.62);
 
-          // 4. TRUE-COLOR SEAMLESS TERRAIN-ROAD & ORGANIC BRUSH-DABBED COURTYARD UNION (0.0m):
+          // 4. TRUE-COLOR SEAMLESS TERRAIN-ROAD, KIKI TWO-TRACK COUNTRY LANES & COURTYARDS (0.0m):
           // Sampled AFTER #include <color_fragment> so QL279 keeps exact slate-asphalt (#4a5058) & cream markings,
-          // while partial-alpha courtyard aprons & road shoulders feather organically with grass-tuft gouache dabs!
+          // while secondary/village country lanes display two warm sandy-ochre wheel tracks (#dfcf9e / #c8b482)
+          // separated by a lush central clover/grass crown (#5aa438) and feathered gouache edges!
           if (uSkirtFactor < 0.5) {
             vec2 roadUv = vec2(
               (vGhibliWorldPos.x / uWorldSize.x) + 0.5,
@@ -974,17 +1268,62 @@ function createKazuoOgaTerrainMaterial(
               if (roadSample.a > 0.01) {
                 float roadGrain = (ghibliBrushGrain(vGhibliWorldPos.xz * 0.95) - 0.5) * 0.09;
                 vec3 trueRoadCol = clamp(roadSample.rgb * (1.0 + roadGrain), 0.0, 1.0);
-                // Crisp full-alpha roadbeds (>= 0.88) stay 100% solid; partial-alpha shoulders & courtyards
+
+                // World-space gouache brushwork on Ref 7 sandy-ochre tracks & clover crown (0.0 on QL279 asphalt/dashes!)
+                float warmSandRatio = roadSample.r / max(roadSample.b, 0.01);
+                float sandyTrackMask = smoothstep(1.68, 2.12, warmSandRatio) * smoothstep(0.18, 0.42, roadSample.r);
+                if (sandyTrackMask > 0.01) {
+                  float sandPatch = ghibliFbm2D(vGhibliWorldPos.xz * 1.45 + vec2(3.1, -6.4));
+                  float pebbleTooth = ghibliNoise2D(vGhibliWorldPos.xz * 3.8 + vec2(-5.2, 2.9));
+                  vec3 gouacheRutCol = mix(uColCountryTrackOchre, uColCountryTrackSand, smoothstep(0.30, 0.72, sandPatch));
+                  gouacheRutCol *= 0.94 + 0.13 * pebbleTooth;
+                  trueRoadCol = mix(trueRoadCol, gouacheRutCol, sandyTrackMask * 0.62);
+                }
+
+                float cloverCrownMask =
+                  smoothstep(1.12, 1.42, roadSample.g / max(roadSample.r, 0.01)) *
+                  smoothstep(1.45, 1.95, roadSample.g / max(roadSample.b, 0.01));
+                if (cloverCrownMask > 0.01) {
+                  float cloverTuft = ghibliFbm2D(vGhibliWorldPos.xz * 1.95 + vec2(-8.3, 4.2));
+                  vec3 cloverCol = mix(uColCountryCloverCrown * 0.84, uColCountryCloverCrown * 1.18, smoothstep(0.28, 0.74, cloverTuft));
+                  trueRoadCol = mix(trueRoadCol, cloverCol, cloverCrownMask * 0.68);
+                }
+
+                // Crisp full-alpha roadbeds (>= 0.88) stay 100% solid; partial-alpha shoulders & country-lane margins
                 // dissolve into irregular world-space gouache grass-blade tufts (zero geometric circles!)
                 float edgeTuftNoise =
-                  ghibliFbm2D(vGhibliWorldPos.xz * 0.34 + vec2(4.7, -9.1)) * 0.62 +
-                  ghibliNoise2D(vGhibliWorldPos.xz * 1.55) * 0.38;
+                  ghibliFbm2D(vGhibliWorldPos.xz * 0.38 + vec2(4.7, -9.1)) * 0.60 +
+                  ghibliNoise2D(vGhibliWorldPos.xz * 1.75) * 0.40;
                 float organicAlpha = roadSample.a > 0.88
                   ? roadSample.a
-                  : smoothstep(0.16, 0.86, roadSample.a + (edgeTuftNoise - 0.50) * 0.48) * 0.80;
+                  : smoothstep(0.15, 0.85, roadSample.a + (edgeTuftNoise - 0.50) * 0.50) * 0.84;
                 terrainCol = mix(terrainCol, trueRoadCol, organicAlpha);
-                ghibliRoadAlpha = organicAlpha;
+                ghibliRoadAlpha = organicAlpha * (1.0 - cloverCrownMask * 0.45);
               }
+            }
+          }
+
+          // 4A. DRIFTING HOWL'S MOVING CASTLE CLOUD SHADOWS (Ref 6):
+          // Macro-scale drifting cloud shadow field (worldPos.xz * 0.0042 - uWindDir * uTime * 0.018)
+          // with soft FBM cauliflower edges casting cool viridian-cobalt shadows across sunlit hillsides!
+          float cloudShadowDayGate =
+            smoothstep(0.18, 0.52, uDayFactor) *
+            smoothstep(0.08, 0.24, uSunDirection.y) *
+            (1.0 - smoothstep(0.50, 0.84, uWetness) * 0.80);
+          if (cloudShadowDayGate > 0.005) {
+            vec2 cloudWindDir = normalize(uWindDir + vec2(0.0001));
+            vec2 cloudShadowUv = vGhibliWorldPos.xz * 0.0042 - cloudWindDir * uTime * 0.018;
+            float cloudMacro = ghibliFbm2D(cloudShadowUv);
+            float cloudCauli = ghibliFbm2D(cloudShadowUv * 2.35 + vec2(4.7, -3.1));
+            float cloudField = cloudMacro * 0.72 + cloudCauli * 0.28 + (fineCanvas - 0.5) * 0.05;
+            ghibliCloudShadowMask = smoothstep(0.50, 0.65, cloudField) * cloudShadowDayGate;
+            if (ghibliCloudShadowMask > 0.005) {
+              vec3 coolViridianTurf = mix(terrainCol * 0.88, uColCloudShadowViridian, 0.24);
+              terrainCol = mix(
+                terrainCol,
+                coolViridianTurf,
+                ghibliCloudShadowMask * (1.0 - ghibliRoadAlpha * 0.65) * 0.48
+              );
             }
           }
 
@@ -1007,6 +1346,7 @@ function createKazuoOgaTerrainMaterial(
               meadowSurfaceMask *
               uGustCrestSheenStrength *
               0.52 *
+              (1.0 - ghibliCloudShadowMask * 0.58) *
               smoothstep(0.14, 0.52, uDayFactor) *
               (1.0 - smoothstep(0.55, 0.85, uWetness) * 0.72);
             vec3 sunlitGustTint = mix(terrainCol * 1.16, uColGustCrestSheen, 0.52);
@@ -1040,7 +1380,7 @@ function createKazuoOgaTerrainMaterial(
                 canopyPlaneXZ * (uKomorebiDappleScale * 2.35) - windDrift * 0.78 + vec2(6.1, -3.7)
               );
               float canopyGap = leafOct1 * 0.62 + leafOct2 * 0.38;
-              float sunSpot = smoothstep(0.53, 0.76, canopyGap);
+              float sunSpot = smoothstep(0.53, 0.76, canopyGap) * (1.0 - ghibliCloudShadowMask * 0.55);
               float leafShade = 1.0 - smoothstep(0.28, 0.52, canopyGap);
 
               ghibliKomorebiSunPool = sunSpot * activeGroveMask;
@@ -1097,6 +1437,21 @@ function createKazuoOgaTerrainMaterial(
             0.18,
             0.28
           );
+          // Drifting Howl's Moving Castle cloud shadows (~22% sun attenuation + cool #2c6358 viridian-cobalt lift)
+          if (ghibliCloudShadowMask > 0.002) {
+            float cloudSunAtten = uCloudShadowAtten * ghibliCloudShadowMask;
+            vec3 cloudCoolTint = mix(
+              uColCloudShadowViridian,
+              mix(uColCloudShadowCobalt, uSkyZenithColor, 0.36),
+              0.28
+            );
+            vec3 cloudShadowLift =
+              cloudCoolTint *
+              (vec3(0.036, 0.058, 0.052) + diffuseColor.rgb * 0.58) *
+              ghibliCloudShadowMask *
+              0.24;
+            outgoingLight = outgoingLight * (1.0 - cloudSunAtten) + cloudShadowLift;
+          }
           if (ghibliKomorebiSunPool > 0.002 || ghibliKomorebiShadePool > 0.002) {
             float sunFacing = smoothstep(-0.08, 0.36, dot(normalW, normalize(uSunDirection)));
             vec3 komorebiGlow = mix(uColKomorebiSunlit, uSunColor, 0.48) * ghibliKomorebiSunPool * sunFacing * 0.16;
@@ -1380,7 +1735,7 @@ export function createNaHangTerrainSystem(options: TerrainBuildOptions): Terrain
   sharedUniforms.uRiverBaseY.value = terrain.tailraceWaterY
 
   const defaults = buildDefaultNaHangRoads(terrain.worldWidthM, terrain.worldDepthM)
-  const initialRoads = options.roads ?? defaults.roads
+  const initialRoads = augmentWithDryPastoralCountryTrails(terrain, options.roads ?? defaults.roads)
   const initialCourtyards = options.courtyards ?? defaults.courtyards
 
   const { texture: roadOverlayTexture, canvas: roadCanvas } = createRoadOverlayTexture(
@@ -1476,7 +1831,7 @@ export function createNaHangTerrainSystem(options: TerrainBuildOptions): Terrain
       ROAD_CANVAS_RES,
       terrain.worldWidthM,
       terrain.worldDepthM,
-      roads,
+      augmentWithDryPastoralCountryTrails(terrain, roads),
       courtyards
     )
     roadOverlayTexture.needsUpdate = true

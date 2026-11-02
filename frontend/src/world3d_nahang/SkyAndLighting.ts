@@ -51,6 +51,8 @@ interface DiurnalSpec {
   bounceColor: string
   bounceIntensity: number
   cloudTopTint: string
+  cloudPearlTint: string
+  cloudPeriwinkleTint: string
   cloudUndersideTint: string
   dayFactor: number
   starIntensity: number
@@ -77,16 +79,18 @@ const DIURNAL_SPECS: Record<DiurnalPresetId, DiurnalSpec> = {
     sunDirection: [0.78, 0.31, -0.32],
     sunColor: '#ffc896',
     sunIntensity: 1.88,
-    skyZenith: '#2c62ab',
-    skyMid: '#6ea8de',
+    skyZenith: '#235ba6',
+    skyMid: '#559fd4',
     skyHorizon: '#ffd2b3',
     hemiSky: '#7ab2eb',
     hemiGround: '#3b7362',
     hemiIntensity: 0.94,
     bounceColor: '#5d98de',
     bounceIntensity: 0.56,
-    cloudTopTint: '#ffefe0',
-    cloudUndersideTint: '#8da4d4',
+    cloudTopTint: '#fff0e0',
+    cloudPearlTint: '#edd9dc',
+    cloudPeriwinkleTint: '#9fb0d4',
+    cloudUndersideTint: '#758ab8',
     dayFactor: 0.74,
     starIntensity: 0.12,
     nocturnalGlow: 0.3,
@@ -94,20 +98,23 @@ const DIURNAL_SPECS: Record<DiurnalPresetId, DiurnalSpec> = {
     baseMist: 0.12,
   },
   day: {
-    // Radiant Ghibli summer sky: deep cerulean-cobalt (#2c80d4 -> #5db4f0) grading to creamy-aqua (#d2f0f7)
+    // Rich Studio Ghibli Kazuo Oga poster-color cerulean-turquoise sky (Ref 3 & Ref 7):
+    // #157ec2 zenith -> #2da4cf mid-sky -> #8ad9e2 luminous aqua-cream horizon
     sunDirection: [0.54, 0.72, 0.43],
     sunColor: '#fff3d1',
     sunIntensity: 2.55,
-    skyZenith: '#2172cc',
-    skyMid: '#5db4f0',
-    skyHorizon: '#d2f0f7',
-    hemiSky: '#6ec2f7',
+    skyZenith: '#157ec2',
+    skyMid: '#2da4cf',
+    skyHorizon: '#8ad9e2',
+    hemiSky: '#56c2dc',
     hemiGround: '#3d8768',
     hemiIntensity: 1.08,
-    bounceColor: '#56a6e8',
+    bounceColor: '#36a2cf',
     bounceIntensity: 0.64,
-    cloudTopTint: '#fffdf6',
-    cloudUndersideTint: '#94aee0',
+    cloudTopTint: '#fffef5',
+    cloudPearlTint: '#dfeff3',
+    cloudPeriwinkleTint: '#96b8cf',
+    cloudUndersideTint: '#6f95b2',
     dayFactor: 1.0,
     starIntensity: 0.0,
     nocturnalGlow: 0.0,
@@ -128,7 +135,9 @@ const DIURNAL_SPECS: Record<DiurnalPresetId, DiurnalSpec> = {
     bounceColor: '#4c82db',
     bounceIntensity: 0.72,
     cloudTopTint: '#ffe0ba',
-    cloudUndersideTint: '#7f93c7',
+    cloudPearlTint: '#f0bfa8',
+    cloudPeriwinkleTint: '#8e98c7',
+    cloudUndersideTint: '#6576ab',
     dayFactor: 0.64,
     starIntensity: 0.14,
     nocturnalGlow: 0.5,
@@ -148,8 +157,10 @@ const DIURNAL_SPECS: Record<DiurnalPresetId, DiurnalSpec> = {
     hemiIntensity: 0.58,
     bounceColor: '#31548a',
     bounceIntensity: 0.32,
-    cloudTopTint: '#6482b0',
-    cloudUndersideTint: '#2d426b',
+    cloudTopTint: '#6b88b5',
+    cloudPearlTint: '#516d99',
+    cloudPeriwinkleTint: '#38507a',
+    cloudUndersideTint: '#26395e',
     dayFactor: 0.06,
     starIntensity: 1.0,
     nocturnalGlow: 1.0,
@@ -246,6 +257,8 @@ interface InterpolatedAtmosphereState {
   bounceColor: THREE.Color
   bounceIntensity: number
   cloudTopTint: THREE.Color
+  cloudPearlTint: THREE.Color
+  cloudPeriwinkleTint: THREE.Color
   cloudUndersideTint: THREE.Color
   dayFactor: number
   starIntensity: number
@@ -264,18 +277,20 @@ interface InterpolatedAtmosphereState {
 function createEmptyAtmosphereState(): InterpolatedAtmosphereState {
   return {
     sunDir: new THREE.Vector3(0.54, 0.72, 0.43),
-    sunColor: new THREE.Color('#fff5e0'),
-    sunIntensity: 2.35,
-    skyZenith: new THREE.Color('#2d68b8'),
-    skyMid: new THREE.Color('#6ba6d9'),
-    skyHorizon: new THREE.Color('#cbe2e8'),
-    hemiSky: new THREE.Color('#7fb5e6'),
-    hemiGround: new THREE.Color('#687d4f'),
-    hemiIntensity: 0.92,
-    bounceColor: new THREE.Color('#6d9ad4'),
-    bounceIntensity: 0.42,
-    cloudTopTint: new THREE.Color(KAZUO_OGA_PALETTE.cumulusIvory),
-    cloudUndersideTint: new THREE.Color(KAZUO_OGA_PALETTE.cumulusPeriwinkle),
+    sunColor: new THREE.Color('#fff3d1'),
+    sunIntensity: 2.55,
+    skyZenith: new THREE.Color('#157ec2'),
+    skyMid: new THREE.Color('#2da4cf'),
+    skyHorizon: new THREE.Color('#8ad9e2'),
+    hemiSky: new THREE.Color('#56c2dc'),
+    hemiGround: new THREE.Color('#3d8768'),
+    hemiIntensity: 1.08,
+    bounceColor: new THREE.Color('#36a2cf'),
+    bounceIntensity: 0.64,
+    cloudTopTint: new THREE.Color('#fffef5'),
+    cloudPearlTint: new THREE.Color('#dfeff3'),
+    cloudPeriwinkleTint: new THREE.Color('#96b8cf'),
+    cloudUndersideTint: new THREE.Color('#6f95b2'),
     dayFactor: 1.0,
     starIntensity: 0.0,
     nocturnalGlow: 0.0,
@@ -285,11 +300,11 @@ function createEmptyAtmosphereState(): InterpolatedAtmosphereState {
       GHIBLI_BREEZE_AND_KOMOREBI_SPEC.windField.defaultDirXZ[0],
       GHIBLI_BREEZE_AND_KOMOREBI_SPEC.windField.defaultDirXZ[1]
     ),
-    mistDensity: 0.22,
+    mistDensity: 0.04,
     wetness: 0.0,
     rainIntensity: 0.0,
     rainbowIntensity: 0.0,
-    cloudOpacityScale: 0.9,
+    cloudOpacityScale: 0.92,
     lightningChance: 0.0,
   }
 }
@@ -297,8 +312,10 @@ function createEmptyAtmosphereState(): InterpolatedAtmosphereState {
 const _overcastSlateZenith = new THREE.Color('#4a5f78')
 const _overcastSlateMid = new THREE.Color('#6c8296')
 const _overcastJadeHorizon = new THREE.Color('#9ab0b5')
-const _overcastCloudTop = new THREE.Color('#aebbc9')
-const _overcastCloudBase = new THREE.Color('#5a6b82')
+const _overcastCloudTop = new THREE.Color('#b6c4d1')
+const _overcastCloudPearl = new THREE.Color('#97a9ba')
+const _overcastCloudFold = new THREE.Color('#74879c')
+const _overcastCloudBase = new THREE.Color('#56687e')
 
 function computeTargetAtmosphereState(
   diurnalId: DiurnalPresetId,
@@ -323,12 +340,11 @@ function computeTargetAtmosphereState(
   out.bounceColor.set(d.bounceColor)
   out.bounceIntensity = d.bounceIntensity
 
-  out.cloudTopTint
-    .set(d.cloudTopTint)
-    .lerp(_overcastCloudTop, w.skyOvercastDesat * 0.72 * d.dayFactor)
-  out.cloudUndersideTint
-    .set(d.cloudUndersideTint)
-    .lerp(_overcastCloudBase, w.skyOvercastDesat * 0.72 * d.dayFactor)
+  const cloudDesat = w.skyOvercastDesat * 0.72 * d.dayFactor
+  out.cloudTopTint.set(d.cloudTopTint).lerp(_overcastCloudTop, cloudDesat)
+  out.cloudPearlTint.set(d.cloudPearlTint).lerp(_overcastCloudPearl, cloudDesat)
+  out.cloudPeriwinkleTint.set(d.cloudPeriwinkleTint).lerp(_overcastCloudFold, cloudDesat)
+  out.cloudUndersideTint.set(d.cloudUndersideTint).lerp(_overcastCloudBase, cloudDesat)
 
   out.dayFactor = d.dayFactor * (1.0 - w.skyOvercastDesat * 0.22)
   out.starIntensity = d.starIntensity * (1.0 - w.skyOvercastDesat * 0.92)
@@ -361,6 +377,8 @@ function copyAtmosphereState(
   dst.bounceColor.copy(src.bounceColor)
   dst.bounceIntensity = src.bounceIntensity
   dst.cloudTopTint.copy(src.cloudTopTint)
+  dst.cloudPearlTint.copy(src.cloudPearlTint)
+  dst.cloudPeriwinkleTint.copy(src.cloudPeriwinkleTint)
   dst.cloudUndersideTint.copy(src.cloudUndersideTint)
   dst.dayFactor = src.dayFactor
   dst.starIntensity = src.starIntensity
@@ -395,6 +413,8 @@ function lerpAtmosphereState(
   out.bounceColor.copy(a.bounceColor).lerp(b.bounceColor, s)
   out.bounceIntensity = a.bounceIntensity + (b.bounceIntensity - a.bounceIntensity) * s
   out.cloudTopTint.copy(a.cloudTopTint).lerp(b.cloudTopTint, s)
+  out.cloudPearlTint.copy(a.cloudPearlTint).lerp(b.cloudPearlTint, s)
+  out.cloudPeriwinkleTint.copy(a.cloudPeriwinkleTint).lerp(b.cloudPeriwinkleTint, s)
   out.cloudUndersideTint.copy(a.cloudUndersideTint).lerp(b.cloudUndersideTint, s)
   out.dayFactor = a.dayFactor + (b.dayFactor - a.dayFactor) * s
   out.starIntensity = a.starIntensity + (b.starIntensity - a.starIntensity) * s
@@ -411,128 +431,213 @@ function lerpAtmosphereState(
 }
 
 /**
- * Generates a `512×256` Studio Ghibli / Kazuo Oga flat-bottomed towering cumulus cloud texture.
- * Encodes:
- *  - Alpha: soft flat-bottomed billowing cumulus silhouette
- *  - Red: sunlit upper billow weight (0 = flat lavender-periwinkle underside, 1 = cream-ivory dome top)
- *  - Green: inner fold highlight breakup
+ * Sculpts a `256×256` 3D Z-buffered Kazuo Oga cumulonimbus cloud cathedral texture (Ref 3 & Ref 7).
+ * Uses overlapping 3D spherical cauliflower puffs + flat condensation base cut so every lobe casts
+ * crisp curved cauliflower creases onto interior folds:
+ *  - Red: 3D sunlit cauliflower illumination field [0..1] for 4-band gouache cel-shading
+ *  - Green: interior lobe crease & brush-stroke breakup [0..1]
+ *  - Blue: vertical cathedral tower elevation [0..1]
+ *  - Alpha: crisp gouache poster-color cauliflower silhouette
  */
 function createPainterlyCumulusTexture(variantSeed: number): THREE.Texture {
-  if (typeof document !== 'undefined') {
-    const w = 512
-    const h = 300
-    const canvas = document.createElement('canvas')
-    canvas.width = w
-    canvas.height = h
-    const ctx = canvas.getContext('2d')
-    if (ctx) {
-      ctx.clearRect(0, 0, w, h)
+  const size = 256
+  const total = size * size
+  const zBuf = new Float32Array(total).fill(-999.0)
+  const nxBuf = new Float32Array(total)
+  const nyBuf = new Float32Array(total)
+  const nzBuf = new Float32Array(total)
+  const rimDistBuf = new Float32Array(total)
+  const lobeBiasBuf = new Float32Array(total)
 
-      // Multi-tiered Studio Ghibli summer cumulonimbus billows:
-      // crisp cauliflower gouache domes (#fffdf6) + soft periwinkle-lavender shadow bellies (#94aee0)
-      interface Lobe {
-        x: number
-        y: number
-        r: number
-        topWeight: number
+  interface SpherePuff {
+    cx: number // [0..1] left to right
+    cy: number // [0..1] bottom to top
+    cz: number // depth layer (+ = foreground cauliflower puff)
+    r: number // radius in [0..1] UV space
+    bias: number // intrinsic sunlit crown vs interior fold weight
+  }
+
+  const puffs: SpherePuff[] =
+    variantSeed === 1
+      ? [
+          // Variant 1: Soaring Asymmetric Ref 3 Cumulonimbus Cathedral
+          // Flat atmospheric condensation base tier
+          { cx: 0.17, cy: 0.19, cz: -0.06, r: 0.125, bias: -0.14 },
+          { cx: 0.30, cy: 0.21, cz: 0.02, r: 0.145, bias: -0.10 },
+          { cx: 0.46, cy: 0.22, cz: 0.05, r: 0.165, bias: -0.08 },
+          { cx: 0.63, cy: 0.21, cz: 0.03, r: 0.155, bias: -0.06 },
+          { cx: 0.78, cy: 0.19, cz: -0.02, r: 0.135, bias: -0.09 },
+          { cx: 0.87, cy: 0.16, cz: -0.06, r: 0.095, bias: -0.12 },
+          // Sculpted mid-cathedral periwinkle interior folds & sunlit right flank
+          { cx: 0.26, cy: 0.36, cz: 0.04, r: 0.145, bias: -0.06 },
+          { cx: 0.41, cy: 0.39, cz: 0.12, r: 0.168, bias: -0.02 },
+          { cx: 0.59, cy: 0.38, cz: 0.15, r: 0.162, bias: 0.10 },
+          { cx: 0.73, cy: 0.33, cz: 0.10, r: 0.138, bias: 0.16 },
+          // Foreground lower cauliflower sub-cloud (like Ref 3's lower front billow)
+          { cx: 0.45, cy: 0.29, cz: 0.22, r: 0.122, bias: 0.08 },
+          { cx: 0.57, cy: 0.27, cz: 0.24, r: 0.118, bias: 0.14 },
+          // Upper-mid cauliflower tower shoulders
+          { cx: 0.33, cy: 0.55, cz: 0.06, r: 0.132, bias: 0.04 },
+          { cx: 0.48, cy: 0.58, cz: 0.16, r: 0.156, bias: 0.12 },
+          { cx: 0.64, cy: 0.54, cz: 0.18, r: 0.138, bias: 0.22 },
+          // Towering sunlit cumulonimbus crown & cauliflower buds
+          { cx: 0.40, cy: 0.72, cz: 0.10, r: 0.112, bias: 0.18 },
+          { cx: 0.51, cy: 0.77, cz: 0.19, r: 0.126, bias: 0.28 },
+          { cx: 0.61, cy: 0.70, cz: 0.21, r: 0.108, bias: 0.26 },
+          { cx: 0.49, cy: 0.86, cz: 0.16, r: 0.082, bias: 0.34 },
+          { cx: 0.56, cy: 0.84, cz: 0.22, r: 0.078, bias: 0.36 },
+          { cx: 0.68, cy: 0.64, cz: 0.20, r: 0.084, bias: 0.28 },
+          { cx: 0.79, cy: 0.44, cz: 0.14, r: 0.094, bias: 0.22 },
+        ]
+      : variantSeed === 2
+        ? [
+            // Variant 2: Twin-Turreted Horizon Cumulonimbus Massif (Ref 3 + Ref 7)
+            { cx: 0.15, cy: 0.18, cz: -0.05, r: 0.12, bias: -0.14 },
+            { cx: 0.29, cy: 0.21, cz: 0.03, r: 0.15, bias: -0.10 },
+            { cx: 0.46, cy: 0.22, cz: 0.06, r: 0.16, bias: -0.08 },
+            { cx: 0.64, cy: 0.21, cz: 0.04, r: 0.15, bias: -0.08 },
+            { cx: 0.80, cy: 0.18, cz: -0.03, r: 0.125, bias: -0.11 },
+            { cx: 0.25, cy: 0.36, cz: 0.08, r: 0.135, bias: -0.03 },
+            { cx: 0.39, cy: 0.42, cz: 0.14, r: 0.155, bias: 0.05 },
+            { cx: 0.57, cy: 0.39, cz: 0.13, r: 0.15, bias: 0.08 },
+            { cx: 0.72, cy: 0.35, cz: 0.11, r: 0.132, bias: 0.14 },
+            // Left & central soaring cauliflower turrets
+            { cx: 0.34, cy: 0.59, cz: 0.12, r: 0.128, bias: 0.14 },
+            { cx: 0.45, cy: 0.66, cz: 0.18, r: 0.136, bias: 0.24 },
+            { cx: 0.42, cy: 0.80, cz: 0.17, r: 0.094, bias: 0.34 },
+            { cx: 0.50, cy: 0.77, cz: 0.21, r: 0.088, bias: 0.35 },
+            // Secondary right turret
+            { cx: 0.65, cy: 0.55, cz: 0.16, r: 0.122, bias: 0.20 },
+            { cx: 0.70, cy: 0.67, cz: 0.19, r: 0.092, bias: 0.30 },
+            // Foreground crisp belly florets
+            { cx: 0.49, cy: 0.30, cz: 0.22, r: 0.115, bias: 0.06 },
+            { cx: 0.62, cy: 0.29, cz: 0.23, r: 0.108, bias: 0.12 },
+          ]
+        : [
+            // Variant 3: Ref 7 Kiki Crisp Flat-Bottomed Mid-Sky Cumulus Billow
+            { cx: 0.16, cy: 0.24, cz: -0.02, r: 0.115, bias: -0.10 },
+            { cx: 0.29, cy: 0.26, cz: 0.04, r: 0.142, bias: -0.06 },
+            { cx: 0.46, cy: 0.27, cz: 0.08, r: 0.158, bias: -0.04 },
+            { cx: 0.63, cy: 0.26, cz: 0.06, r: 0.148, bias: -0.02 },
+            { cx: 0.78, cy: 0.24, cz: 0.01, r: 0.122, bias: -0.05 },
+            { cx: 0.26, cy: 0.39, cz: 0.09, r: 0.125, bias: 0.08 },
+            { cx: 0.41, cy: 0.45, cz: 0.15, r: 0.148, bias: 0.16 },
+            { cx: 0.56, cy: 0.48, cz: 0.18, r: 0.152, bias: 0.22 },
+            { cx: 0.70, cy: 0.40, cz: 0.14, r: 0.126, bias: 0.20 },
+            { cx: 0.48, cy: 0.61, cz: 0.17, r: 0.112, bias: 0.30 },
+            { cx: 0.58, cy: 0.63, cz: 0.21, r: 0.106, bias: 0.34 },
+            { cx: 0.53, cy: 0.70, cz: 0.20, r: 0.078, bias: 0.36 },
+          ]
+
+  for (let p = 0; p < puffs.length; p++) {
+    const pf = puffs[p]
+    const minX = Math.max(0, Math.floor((pf.cx - pf.r) * (size - 1)))
+    const maxX = Math.min(size - 1, Math.ceil((pf.cx + pf.r) * (size - 1)))
+    const minY = Math.max(0, Math.floor((1.0 - (pf.cy + pf.r)) * (size - 1)))
+    const maxY = Math.min(size - 1, Math.ceil((1.0 - (pf.cy - pf.r)) * (size - 1)))
+    const invR = 1.0 / pf.r
+
+    for (let py = minY; py <= maxY; py++) {
+      const v = 1.0 - py / (size - 1)
+      const dy = (v - pf.cy) * invR
+      const dy2 = dy * dy
+      if (dy2 >= 1.0) continue
+      const row = py * size
+      for (let px = minX; px <= maxX; px++) {
+        const u = px / (size - 1)
+        const dx = (u - pf.cx) * invR
+        const r2 = dx * dx + dy2
+        if (r2 >= 1.0) continue
+        const dz = Math.sqrt(1.0 - r2)
+        const surfZ = pf.cz + dz * pf.r
+        const idx = row + px
+        if (surfZ > zBuf[idx]) {
+          zBuf[idx] = surfZ
+          nxBuf[idx] = dx
+          nyBuf[idx] = dy
+          nzBuf[idx] = dz
+          rimDistBuf[idx] = 1.0 - Math.sqrt(r2)
+          lobeBiasBuf[idx] = pf.bias
+        }
       }
-      const sA = (variantSeed % 3) * 16 - 14
-      const sB = ((variantSeed + 1) % 3) * 14 - 12
-      const lobes: Lobe[] = [
-        // Wide flat condensation base tier (periwinkle-lavender belly)
-        { x: 92, y: 218, r: 54, topWeight: 0.14 },
-        { x: 152, y: 212, r: 66, topWeight: 0.18 },
-        { x: 224, y: 208, r: 74, topWeight: 0.2 },
-        { x: 298, y: 210, r: 72, topWeight: 0.19 },
-        { x: 368, y: 214, r: 62, topWeight: 0.16 },
-        { x: 422, y: 220, r: 48, topWeight: 0.14 },
-        // Sculpted mid-cloud billow folds
-        { x: 136 + sA, y: 170, r: 62, topWeight: 0.54 },
-        { x: 206 - sB, y: 156, r: 76, topWeight: 0.64 },
-        { x: 286 + sB, y: 158, r: 74, topWeight: 0.62 },
-        { x: 356 - sA, y: 172, r: 58, topWeight: 0.52 },
-        // Upper cauliflower cumulonimbus turret lobes (crisp sunlit ivory-cream)
-        { x: 178 + sB, y: 118, r: 58, topWeight: 0.88 },
-        { x: 244 + sA, y: 98, r: 70, topWeight: 0.96 },
-        { x: 312 - sB, y: 112, r: 62, topWeight: 0.91 },
-        // Crisp sunlit crown cauliflower buds
-        { x: 216 + sA, y: 68, r: 46, topWeight: 1.0 },
-        { x: 268 - sA, y: 64, r: 50, topWeight: 1.0 },
-        { x: 304 + sB * 0.6, y: 82, r: 42, topWeight: 0.97 },
-      ]
-
-      // Pass 1: Crisp-edged gouache lobes (solid interior alpha out to 0.76*r, clean feather 0.76..1.0)
-      for (const lobe of lobes) {
-        const shade = Math.round(45 + lobe.topWeight * 210)
-        const highlight = Math.min(255, shade + 28)
-        const grad = ctx.createRadialGradient(
-          lobe.x - lobe.r * 0.18,
-          lobe.y - lobe.r * 0.24,
-          lobe.r * 0.1,
-          lobe.x,
-          lobe.y,
-          lobe.r
-        )
-        grad.addColorStop(0.0, `rgba(${highlight}, ${shade}, 235, 0.97)`)
-        grad.addColorStop(0.74, `rgba(${shade}, ${Math.max(38, shade - 14)}, 215, 0.92)`)
-        grad.addColorStop(
-          0.91,
-          `rgba(${Math.max(40, shade - 28)}, ${Math.max(36, shade - 28)}, 195, 0.42)`
-        )
-        grad.addColorStop(1.0, 'rgba(50, 58, 175, 0.0)')
-        ctx.fillStyle = grad
-        ctx.beginPath()
-        ctx.arc(lobe.x, lobe.y, lobe.r, 0, Math.PI * 2)
-        ctx.fill()
-      }
-
-      // Pass 2: Flat horizontal condensation base below y = 228 for signature Ghibli cumulus silhouette!
-      ctx.globalCompositeOperation = 'destination-out'
-      const baseCut = ctx.createLinearGradient(0, 224, 0, 266)
-      baseCut.addColorStop(0.0, 'rgba(0, 0, 0, 0.0)')
-      baseCut.addColorStop(0.5, 'rgba(0, 0, 0, 0.82)')
-      baseCut.addColorStop(1.0, 'rgba(0, 0, 0, 1.0)')
-      ctx.fillStyle = baseCut
-      ctx.fillRect(0, 224, w, h - 224)
-      ctx.globalCompositeOperation = 'source-over'
-
-      const tex = new THREE.CanvasTexture(canvas)
-      tex.wrapS = THREE.ClampToEdgeWrapping
-      tex.wrapT = THREE.ClampToEdgeWrapping
-      tex.needsUpdate = true
-      return tex
     }
   }
 
-  // Headless / JSDOM fallback cumulus silhouette
-  const rw = 64
-  const rh = 32
-  const data = new Uint8Array(rw * rh * 4)
-  for (let y = 0; y < rh; y++) {
-    for (let x = 0; x < rw; x++) {
-      const u = x / (rw - 1)
-      const v = 1.0 - y / (rh - 1) // 0 bottom, 1 top
-      const dome = Math.sin(u * Math.PI) * 0.85
-      const inside = v > 0.2 && v < 0.2 + dome * 0.72 ? 1.0 : 0.0
-      const shade = Math.round(Math.min(1.0, (v - 0.2) / 0.65) * 255)
-      const idx = (y * rw + x) * 4
-      data[idx] = shade
-      data[idx + 1] = shade
-      data[idx + 2] = 210
-      data[idx + 3] = Math.round(inside * 220)
+  const data = new Uint8Array(total * 4)
+  const baseCutV = variantSeed === 3 ? 0.19 : 0.125
+  // Upper-right Kazuo Oga sunlight vector on cauliflower domes
+  const lx = 0.48
+  const ly = 0.73
+  const lz = 0.49
+
+  for (let py = 0; py < size; py++) {
+    const v = 1.0 - py / (size - 1)
+    const row = py * size
+    for (let px = 0; px < size; px++) {
+      const idx = row + px
+      const i4 = idx * 4
+      if (zBuf[idx] < -100.0) {
+        data[i4 + 3] = 0
+        continue
+      }
+      const u = px / (size - 1)
+      const brush = sampleCpuGouacheFbm(u * 15.0 + variantSeed * 3.7, v * 15.0 - variantSeed * 2.3)
+      const baseLine = baseCutV + (brush - 0.5) * 0.022
+      if (v < baseLine - 0.028) {
+        data[i4 + 3] = 0
+        continue
+      }
+
+      const baseFade = Math.max(0.0, Math.min(1.0, (v - (baseLine - 0.028)) / 0.036))
+      const edgeCrisp = Math.max(0.0, Math.min(1.0, (rimDistBuf[idx] + (brush - 0.5) * 0.05) / 0.075))
+      const alpha = baseFade * edgeCrisp
+
+      const ndl = nxBuf[idx] * lx + nyBuf[idx] * ly + nzBuf[idx] * lz
+      const towerHeight = Math.max(0.0, Math.min(1.0, (v - baseCutV) / (0.88 - baseCutV)))
+      // Combine 3D cauliflower lobe normal, tower height, intrinsic lobe bias & flat-base grounding
+      let shade =
+        0.38 * Math.max(0.0, Math.min(1.0, ndl * 0.78 + 0.25)) +
+        0.38 * towerHeight +
+        lobeBiasBuf[idx] +
+        (brush - 0.5) * 0.08
+      // Ground flat atmospheric base into Band 4 (#6f95b2)
+      const baseShadow = Math.max(0.0, Math.min(1.0, (v - baseLine) / 0.095))
+      shade = shade * (0.35 + 0.65 * baseShadow)
+      shade = Math.max(0.0, Math.min(1.0, shade))
+
+      const foldDetail = Math.max(0.0, Math.min(1.0, nzBuf[idx] * 0.65 + brush * 0.35))
+
+      data[i4] = Math.round(shade * 255)
+      data[i4 + 1] = Math.round(foldDetail * 255)
+      data[i4 + 2] = Math.round(towerHeight * 255)
+      data[i4 + 3] = Math.round(alpha * 255)
     }
   }
-  const fallback = new THREE.DataTexture(data, rw, rh, THREE.RGBAFormat)
-  fallback.needsUpdate = true
-  return fallback
+
+  const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat)
+  tex.wrapS = THREE.ClampToEdgeWrapping
+  tex.wrapT = THREE.ClampToEdgeWrapping
+  tex.minFilter = THREE.LinearFilter
+  tex.magFilter = THREE.LinearFilter
+  tex.needsUpdate = true
+  return tex
 }
 
 function createSkyDomeMaterial(
   sharedUniforms: GhibliShaderUniforms,
-  skyMidColor: THREE.Color
+  skyMidColor: THREE.Color,
+  cloudTopTint: THREE.Color,
+  cloudPearlTint: THREE.Color,
+  cloudPeriwinkleTint: THREE.Color,
+  cloudUndersideTint: THREE.Color
 ): THREE.ShaderMaterial {
   const uniforms: Record<string, THREE.IUniform> = {
     uSkyMidColor: { value: skyMidColor },
+    uCloudTopTint: { value: cloudTopTint },
+    uCloudPearlTint: { value: cloudPearlTint },
+    uCloudPeriwinkleTint: { value: cloudPeriwinkleTint },
+    uCloudUndersideTint: { value: cloudUndersideTint },
+    uCloudOpacityScale: { value: 0.92 },
     uStarIntensity: { value: 0.0 },
     uRainbowIntensity: { value: 0.0 },
     uLightningFlash: { value: 0.0 },
@@ -544,6 +649,7 @@ function createSkyDomeMaterial(
     uniforms,
     side: THREE.BackSide,
     depthWrite: false,
+    toneMapped: false,
     vertexShader: /* glsl */ `
       varying vec3 vSkyDir;
       void main() {
@@ -559,8 +665,15 @@ function createSkyDomeMaterial(
       uniform vec3 uSkyZenithColor;
       uniform vec3 uSkyMidColor;
       uniform vec3 uSkyHorizonColor;
+      uniform vec3 uCloudTopTint;
+      uniform vec3 uCloudPearlTint;
+      uniform vec3 uCloudPeriwinkleTint;
+      uniform vec3 uCloudUndersideTint;
+      uniform float uCloudOpacityScale;
       uniform float uDayFactor;
       uniform float uTime;
+      uniform float uWindStrength;
+      uniform vec2 uWindDir;
       uniform float uStarIntensity;
       uniform float uRainbowIntensity;
       uniform float uLightningFlash;
@@ -569,6 +682,61 @@ function createSkyDomeMaterial(
         vec2 q = fract(p * vec2(234.34, 435.345));
         q += dot(q, q + 34.23);
         return fract(q.x * q.y);
+      }
+
+      vec2 skyHash22(vec2 p) {
+        vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
+        p3 += dot(p3, p3.yzx + 33.33);
+        return fract((p3.xx + p3.yz) * p3.zy);
+      }
+
+      float skyNoise2D(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        vec2 u = f * f * (3.0 - 2.0 * f);
+        float a = skyHash(i);
+        float b = skyHash(i + vec2(1.0, 0.0));
+        float c = skyHash(i + vec2(0.0, 1.0));
+        float d = skyHash(i + vec2(1.0, 1.0));
+        return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+      }
+
+      float skyFbm3(vec2 p) {
+        float val = 0.0;
+        float amp = 0.52;
+        vec2 q = p;
+        for (int i = 0; i < 3; i++) {
+          val += amp * skyNoise2D(q);
+          q = mat2(0.80, -0.60, 0.60, 0.80) * q * 2.05 + vec2(13.7, 29.3);
+          amp *= 0.5;
+        }
+        return val;
+      }
+
+      // Overlapping cellular sphere-puff evaluator for crisp Kazuo Oga cauliflower lobes:
+      // returns vec3(puffMask, puffNormalX, puffNormalY)
+      vec3 sampleCauliflowerPuff(vec2 p, float radiusScale) {
+        vec2 ip = floor(p);
+        vec2 fp = fract(p);
+        float bestHeight = -1.0;
+        vec2 bestNormal = vec2(0.0, 1.0);
+        for (int j = -1; j <= 1; j++) {
+          for (int i = -1; i <= 1; i++) {
+            vec2 nb = vec2(float(i), float(j));
+            vec2 rnd = skyHash22(ip + nb);
+            vec2 center = nb + 0.5 + (rnd - 0.5) * 0.72;
+            float rad = radiusScale * (0.76 + 0.44 * fract(rnd.x * 7.13 + rnd.y * 3.71));
+            vec2 diff = (fp - center) / max(rad, 0.05);
+            float r2 = dot(diff, diff);
+            float h = 1.0 - r2;
+            if (h > bestHeight) {
+              bestHeight = h;
+              bestNormal = diff;
+            }
+          }
+        }
+        float dome = sqrt(max(0.0, bestHeight));
+        return vec3(dome, bestNormal.x, bestNormal.y);
       }
 
       // Smooth pastel gouache spectral rainbow arc
@@ -584,27 +752,34 @@ function createSkyDomeMaterial(
         return mix(y, r, (t - 0.75) * 4.0);
       }
 
+      // Preserves exact Kazuo Oga poster-color pigments below 0.96 while rolling off bright sun disc smoothly
+      vec3 softPosterSkyRollOff(vec3 col) {
+        vec3 x = max(col, vec3(0.0));
+        vec3 over = max(x - vec3(0.96), vec3(0.0));
+        return min(x, vec3(0.96) + over / (vec3(1.0) + over * 2.2));
+      }
+
       void main() {
         vec3 dir = normalize(vSkyDir);
         float elev = clamp(dir.y, -0.15, 1.0);
 
-        // 1. Multi-band Radiant Ghibli Summer Sky Gouache Gradient:
-        //    creamy-aqua horizon (#d2f0f7) -> summer azure (#5db4f0) -> deep cerulean-cobalt (#2172cc)
-        float lowerMix = smoothstep(-0.02, 0.19, elev);
-        float upperMix = smoothstep(0.14, 0.68, elev);
+        // 1. Studio Ghibli Poster-Color Cerulean-Turquoise Sky Gradient (Ref 3 & Ref 7):
+        //    #8ad9e2 luminous aqua-cream horizon -> #2da4cf cerulean-turquoise mid-sky -> #157ec2 cobalt-cerulean zenith
+        float lowerMix = smoothstep(-0.01, 0.22, elev);
+        float upperMix = smoothstep(0.18, 0.68, elev);
         vec3 skyCol = mix(uSkyHorizonColor, uSkyMidColor, lowerMix);
         skyCol = mix(skyCol, uSkyZenithColor, upperMix);
 
         // 2. Directional Solar Mie Aureole & Crisp-Soft Sun / Moon Disc
         vec3 sunDir = normalize(uSunDirection);
         float sunCos = max(dot(dir, sunDir), 0.0);
-        float mieGlow = pow(sunCos, 5.5) * 0.42 + pow(sunCos, 24.0) * 0.32;
-        float disc = smoothstep(0.9982, 0.9994, sunCos);
-        skyCol += uSunColor * (mieGlow * (0.28 + 0.72 * uDayFactor) + disc * mix(0.85, 1.65, uDayFactor));
+        float mieGlow = pow(sunCos, 6.5) * 0.24 + pow(sunCos, 26.0) * 0.20;
+        float disc = smoothstep(0.9983, 0.9994, sunCos);
+        skyCol += uSunColor * (mieGlow * (0.24 + 0.56 * uDayFactor) + disc * mix(0.85, 1.45, uDayFactor));
 
         // Warm horizon band near sunrise / sunset
-        float horizonGlow = (1.0 - smoothstep(0.0, 0.32, abs(elev))) * pow(sunCos, 2.2) * (1.0 - abs(uDayFactor - 0.62));
-        skyCol += uSunColor * horizonGlow * 0.26;
+        float horizonGlow = (1.0 - smoothstep(0.0, 0.32, abs(elev))) * pow(sunCos, 2.2) * clamp(1.0 - abs(uDayFactor - 0.62) * 2.2, 0.0, 1.0);
+        skyCol += uSunColor * horizonGlow * 0.24;
 
         // 3. Nocturnal Twinkling Stars (visible in upper sky during night / dusk)
         if (uStarIntensity > 0.01 && elev > 0.04) {
@@ -625,7 +800,6 @@ function createSkyDomeMaterial(
         if (uRainbowIntensity > 0.01 && elev > -0.02) {
           vec3 antiSolar = normalize(vec3(-sunDir.x, max(0.08, -sunDir.y + 0.32), -sunDir.z));
           float antiCos = dot(dir, antiSolar);
-          // Primary rainbow forms around cos(42 deg) ~= 0.743
           float bandT = (antiCos - 0.726) / 0.034;
           if (bandT > 0.0 && bandT < 1.0) {
             float bell = sin(bandT * 3.14159265);
@@ -635,11 +809,84 @@ function createSkyDomeMaterial(
           }
         }
 
-        // 5. Distant Monsoon Sheet-Lightning Cloud Illumination
+        // 5. Towering Kazuo Oga Multi-Lobed Cumulonimbus Cloud Cathedrals (Ref 3 & Ref 7):
+        //    Rises dramatically above distant mountain ridges with stepped 4-band gouache cel-shading!
+        if (elev > 0.006 && elev < 0.58) {
+          vec2 windD = normalize(uWindDir + vec2(0.0001));
+          vec2 hDir = dir.xz / max(length(dir.xz), 0.001);
+          vec2 drift = windD * (uTime * 0.0038 * (0.45 + 0.95 * uWindStrength));
+
+          // Seamless 360-degree horizon cathedral envelope (5-6 grand cloud cathedrals + open cerulean bays)
+          float cathedralMass = skyFbm3(hDir * 2.15 - drift);
+          float cathedralSpire = pow(clamp(skyFbm3(hDir * 4.35 + vec2(5.1, -2.8) - drift * 1.25), 0.0, 1.0), 1.35);
+          float lowHorizonBank = skyFbm3(hDir * 6.4 + vec2(-3.2, 8.4) - drift * 0.85);
+
+          float towerTopElev =
+            0.055 +
+            smoothstep(0.36, 0.78, cathedralMass) * 0.26 +
+            smoothstep(0.46, 0.84, cathedralSpire) * 0.21 +
+            smoothstep(0.42, 0.75, lowHorizonBank) * 0.065;
+
+          // Cylindrical coordinates mapped cleanly around the horizon without atan2 seam
+          float arcCoord = dot(hDir, vec2(0.82, -0.57)) * 4.2 + dot(hDir, vec2(0.57, 0.82)) * 2.9;
+          vec2 cauliUv1 = vec2(arcCoord * 1.55, elev * 8.2) - drift * 1.4;
+          vec2 cauliUv2 = vec2(arcCoord * 3.35 + 4.7, elev * 17.5 - 2.3) - drift * 2.1;
+
+          vec3 puffMacro = sampleCauliflowerPuff(cauliUv1, 0.86);
+          vec3 puffFloret = sampleCauliflowerPuff(cauliUv2, 0.78);
+          float brushTooth = skyFbm3(cauliUv2 * 2.8 + vec2(9.1, -4.4)) - 0.5;
+
+          // Sculpt crisp multi-lobed cauliflower cathedral silhouette + flat horizontal condensation base
+          float heightRatio = elev / max(towerTopElev, 0.06);
+          float cauliflowerDensity =
+            (1.0 - heightRatio) * 0.68 +
+            puffMacro.x * 0.44 +
+            puffFloret.x * 0.20 +
+            brushTooth * 0.045;
+          float baseCondensation = smoothstep(0.010, 0.032 + brushTooth * 0.008, elev);
+          float cathedralMask =
+            smoothstep(0.47, 0.52, cauliflowerDensity) *
+            baseCondensation *
+            smoothstep(0.34, 0.54, max(cathedralMass, lowHorizonBank * 0.92));
+
+          if (cathedralMask > 0.01) {
+            // Analytic 3D cauliflower lobe normal + directional sunlight for stepped 4-band Kazuo Oga cel-shading
+            vec2 combN2 = mix(puffMacro.yz, puffFloret.yz, 0.36);
+            float nz = sqrt(max(0.08, 1.0 - clamp(dot(combN2, combN2), 0.0, 0.92)));
+            vec2 sunHoriz = normalize(sunDir.xz + vec2(0.0001));
+            float sunSideAlign = dot(vec2(-hDir.y, hDir.x), sunHoriz);
+            float lobeSun = combN2.x * sunSideAlign * 0.52 + (-combN2.y) * 0.58 + nz * 0.34;
+            float baseGroundWeight = smoothstep(0.014, 0.078, elev);
+            float crownHeightWeight = clamp((elev - 0.03) / max(towerTopElev - 0.02, 0.08), 0.0, 1.0);
+
+            float celField =
+              (0.34 + 0.42 * lobeSun + 0.36 * crownHeightWeight + brushTooth * 0.13) *
+              (0.34 + 0.66 * baseGroundWeight);
+
+            // Stepped 4-band Kazuo Oga gouache cel-shading:
+            // Band 4 (#6f95b2 base) -> Band 3 (#96b8cf periwinkle fold) -> Band 2 (#dfeff3 pearl-aqua) -> Band 1 (#fffef5 sunlit crown)
+            float stepBaseToFold = smoothstep(0.24, 0.29, celField);
+            float stepFoldToPearl = smoothstep(0.49, 0.54, celField);
+            float stepPearlToSun = smoothstep(0.71, 0.76, celField);
+
+            vec3 cloudCol = mix(uCloudUndersideTint, uCloudPeriwinkleTint, stepBaseToFold);
+            cloudCol = mix(cloudCol, uCloudPearlTint, stepFoldToPearl);
+            cloudCol = mix(cloudCol, uCloudTopTint, stepPearlToSun);
+
+            // Subtle warm solar rim on sunlit cauliflower crowns without washing out 4-band steps
+            float sunRim = pow(sunCos, 4.0) * stepPearlToSun * (0.25 + 0.75 * uDayFactor);
+            cloudCol += uSunColor * sunRim * 0.08;
+
+            // Gentle atmospheric horizon grounding at the very lowest 2 degrees
+            cloudCol = mix(mix(uSkyHorizonColor, cloudCol, 0.58), cloudCol, smoothstep(0.008, 0.055, elev));
+            skyCol = mix(skyCol, cloudCol, clamp(cathedralMask * uCloudOpacityScale, 0.0, 0.98));
+          }
+        }
+
+        // 6. Distant Monsoon Sheet-Lightning Cloud Illumination
         skyCol += vec3(0.55, 0.66, 0.85) * uLightningFlash * (0.25 + 0.75 * smoothstep(0.0, 0.5, elev));
 
-        gl_FragColor = vec4(skyCol, 1.0);
-        #include <tonemapping_fragment>
+        gl_FragColor = vec4(softPosterSkyRollOff(skyCol), 1.0);
         #include <colorspace_fragment>
       }
     `,
@@ -650,11 +897,15 @@ function createCumulusCloudMaterial(
   sharedUniforms: GhibliShaderUniforms,
   cloudTexture: THREE.Texture,
   cloudTopTint: THREE.Color,
+  cloudPearlTint: THREE.Color,
+  cloudPeriwinkleTint: THREE.Color,
   cloudUndersideTint: THREE.Color
 ): THREE.ShaderMaterial {
   const uniforms: Record<string, THREE.IUniform> = {
     uCloudMap: { value: cloudTexture },
     uCloudTopTint: { value: cloudTopTint },
+    uCloudPearlTint: { value: cloudPearlTint },
+    uCloudPeriwinkleTint: { value: cloudPeriwinkleTint },
     uCloudUndersideTint: { value: cloudUndersideTint },
     uCloudOpacityScale: { value: 0.92 },
     uLightningFlash: { value: 0.0 },
@@ -666,6 +917,7 @@ function createCumulusCloudMaterial(
     uniforms,
     transparent: true,
     depthWrite: false,
+    toneMapped: false,
     side: THREE.DoubleSide,
     vertexShader: /* glsl */ `
       varying vec2 vUv;
@@ -682,6 +934,8 @@ function createCumulusCloudMaterial(
       varying vec3 vWorldPos;
       uniform sampler2D uCloudMap;
       uniform vec3 uCloudTopTint;
+      uniform vec3 uCloudPearlTint;
+      uniform vec3 uCloudPeriwinkleTint;
       uniform vec3 uCloudUndersideTint;
       uniform float uCloudOpacityScale;
       uniform float uLightningFlash;
@@ -690,31 +944,70 @@ function createCumulusCloudMaterial(
       uniform vec3 uSkyHorizonColor;
       uniform float uDayFactor;
 
+      float cloudHash(vec2 p) {
+        vec2 q = fract(p * vec2(127.1, 311.7));
+        q += dot(q, q + 34.23);
+        return fract(q.x * q.y);
+      }
+
+      float cloudNoise(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        vec2 u = f * f * (3.0 - 2.0 * f);
+        return mix(
+          mix(cloudHash(i), cloudHash(i + vec2(1.0, 0.0)), u.x),
+          mix(cloudHash(i + vec2(0.0, 1.0)), cloudHash(i + vec2(1.0, 1.0)), u.x),
+          u.y
+        );
+      }
+
+      // Directional Kazuo Oga gouache bristle grain for crisp hand-painted cel steps
+      float cumulusBrushGrain(vec2 uv) {
+        vec2 p = vec2(uv.x * 26.0 + uv.y * 5.0, uv.y * 22.0 - uv.x * 4.0);
+        float c = cloudNoise(p);
+        float f = cloudNoise(p * 2.7 + vec2(7.3, -3.9));
+        return mix(c, f, 0.40) - 0.5;
+      }
+
+      vec3 softCloudRollOff(vec3 col) {
+        vec3 x = max(col, vec3(0.0));
+        vec3 over = max(x - vec3(0.97), vec3(0.0));
+        return min(x, vec3(0.97) + over / (vec3(1.0) + over * 2.5));
+      }
+
       void main() {
         vec4 tex = texture2D(uCloudMap, vUv);
-        float alpha = clamp(smoothstep(0.04, 0.68, tex.a) * uCloudOpacityScale, 0.0, 0.98);
-        if (alpha < 0.015) discard;
+        float grain = cumulusBrushGrain(vUv);
 
-        // Crisp 2-tone + sunlit rim Kazuo Oga cumulonimbus gouache shading:
-        // soft periwinkle-lavender belly -> sculpted midtone -> radiant ivory-cream (#fffdf6) cauliflower dome!
-        float domeWeight = smoothstep(0.24, 0.78, tex.r);
-        float crownHighlight = smoothstep(0.72, 0.94, tex.r);
-        vec3 cloudCol = mix(uCloudUndersideTint, uCloudTopTint, domeWeight);
-        cloudCol = mix(cloudCol, uCloudTopTint * 1.06, crownHighlight * 0.65);
+        // Crisp-edged Kazuo Oga cauliflower poster-color silhouette (Ref 3 & Ref 7)
+        float silhouette = tex.a + grain * 0.065;
+        float alpha = clamp(smoothstep(0.38, 0.56, silhouette) * min(1.0, uCloudOpacityScale * 1.06), 0.0, 0.99);
+        if (alpha < 0.02) discard;
 
-        // Warm golden sunlight rim lining
+        // Stepped 4-band Kazuo Oga gouache cel-shading:
+        // #fffef5 sunlit cauliflower tops -> crisp brush-grain step -> #dfeff3 warm pearl-aqua
+        // -> #96b8cf periwinkle interior folds -> #6f95b2 flat atmospheric cloud base
+        float celVal = tex.r + (tex.g - 0.5) * 0.11 + grain * 0.095;
+        float stepBaseToFold = smoothstep(0.22, 0.265, celVal);
+        float stepFoldToPearl = smoothstep(0.46, 0.505, celVal);
+        float stepPearlToSun = smoothstep(0.68, 0.725, celVal);
+
+        vec3 cloudCol = mix(uCloudUndersideTint, uCloudPeriwinkleTint, stepBaseToFold);
+        cloudCol = mix(cloudCol, uCloudPearlTint, stepFoldToPearl);
+        cloudCol = mix(cloudCol, uCloudTopTint, stepPearlToSun);
+
+        // Delicate warm sunlight lining on sunlit crowns
         vec3 viewDir = normalize(vWorldPos - cameraPosition);
-        float sunRim = pow(max(dot(viewDir, normalize(uSunDirection)), 0.0), 3.6);
-        cloudCol += uSunColor * sunRim * (0.10 + 0.22 * domeWeight) * (0.3 + 0.7 * uDayFactor);
-        cloudCol += vec3(0.75, 0.84, 1.0) * uLightningFlash * domeWeight * 0.55;
+        float sunRim = pow(max(dot(viewDir, normalize(uSunDirection)), 0.0), 4.0);
+        cloudCol += uSunColor * sunRim * (0.04 + 0.10 * stepPearlToSun) * (0.3 + 0.7 * uDayFactor);
+        cloudCol += vec3(0.75, 0.84, 1.0) * uLightningFlash * stepFoldToPearl * 0.50;
 
-        // Gentle horizon atmospheric blend while keeping towering cumulonimbus crowns crisp ivory!
+        // Subtle atmospheric horizon tie-in on lowest base while keeping cauliflower crowns razor-crisp
         float dist = length(vWorldPos.xz - cameraPosition.xz);
-        float horizonBlend = smoothstep(1650.0, 3100.0, dist) * 0.26 * (1.0 - crownHighlight * 0.55);
+        float horizonBlend = smoothstep(2100.0, 3400.0, dist) * 0.16 * (1.0 - stepPearlToSun * 0.78);
         cloudCol = mix(cloudCol, uSkyHorizonColor, horizonBlend);
 
-        gl_FragColor = vec4(cloudCol, alpha);
-        #include <tonemapping_fragment>
+        gl_FragColor = vec4(softCloudRollOff(cloudCol), alpha);
         #include <colorspace_fragment>
       }
     `,
@@ -1010,9 +1303,16 @@ export function createNaHangSkyAndLighting(options: SkyAndLightingOptions): SkyA
   skyBounceLight.name = 'NaHangCobaltSkyBounceLight'
   skyBounceLight.castShadow = false
 
-  // 2. Sky Dome
+  // 2. Sky Dome (Cerulean-Turquoise Poster Sky + Distant Towering Cumulonimbus Cathedrals)
   const skyDomeGeom = new THREE.SphereGeometry(3600, 48, 32)
-  const skyDomeMat = createSkyDomeMaterial(sharedUniforms, currentState.skyMid)
+  const skyDomeMat = createSkyDomeMaterial(
+    sharedUniforms,
+    currentState.skyMid,
+    currentState.cloudTopTint,
+    currentState.cloudPearlTint,
+    currentState.cloudPeriwinkleTint,
+    currentState.cloudUndersideTint
+  )
   const skyDomeMesh = new THREE.Mesh(skyDomeGeom, skyDomeMat)
   skyDomeMesh.name = 'NaHangSkyDomeMesh'
   skyDomeMesh.frustumCulled = false
@@ -1020,7 +1320,7 @@ export function createNaHangSkyAndLighting(options: SkyAndLightingOptions): SkyA
   skyDomeMesh.matrixAutoUpdate = false
   skyDomeMesh.updateMatrix()
 
-  // 3. Painterly Flat-Bottomed Multi-Layered Cumulus Clouds (3 textures × 26 horizon/mid-sky billows)
+  // 3. Towering 4-Band Kazuo Oga Cumulonimbus Cloud Cathedrals & Mid-Sky Cumulus Puffs
   const cloudTextures = [
     createPainterlyCumulusTexture(1),
     createPainterlyCumulusTexture(2),
@@ -1031,27 +1331,42 @@ export function createNaHangSkyAndLighting(options: SkyAndLightingOptions): SkyA
       sharedUniforms,
       tex,
       currentState.cloudTopTint,
+      currentState.cloudPearlTint,
+      currentState.cloudPeriwinkleTint,
       currentState.cloudUndersideTint
     )
   )
-  const cloudCardGeom = new THREE.PlaneGeometry(1.0, 0.58)
+  const cloudCardGeom = new THREE.PlaneGeometry(1.0, 1.0)
   const cloudsGroup = new THREE.Group()
   cloudsGroup.name = 'NaHangPainterlyCumulusClouds'
 
   const cloudItems: CloudBillboardItem[] = []
-  const cloudCount = 30
+  const cloudCount = 24
   for (let i = 0; i < cloudCount; i++) {
-    const tier = i % 3 // 0 = grand towering horizon cumulonimbus, 1 = mid-sky billows, 2 = high puffs
-    const angle = (i / cloudCount) * Math.PI * 2.0 + ((i * 17) % 5) * 0.08
+    const tier = i % 3 // 0 & 1 = grand towering horizon cumulonimbus cathedrals, 2 = high Kiki mid-sky puffs
+    const angle = (i / cloudCount) * Math.PI * 2.0 + ((i * 19) % 5) * 0.065
     const radiusM =
-      tier === 0 ? 2220 + (i % 4) * 135 : tier === 1 ? 1560 + (i % 5) * 110 : 1080 + (i % 4) * 95
+      tier === 0
+        ? 2760 + (i % 4) * 115
+        : tier === 1
+          ? 2560 + (i % 4) * 105
+          : 1880 + (i % 4) * 110
     const altitudeM =
-      tier === 0 ? 395 + (i % 3) * 52 : tier === 1 ? 475 + (i % 4) * 46 : 560 + (i % 3) * 38
+      tier === 0
+        ? 445 + (i % 3) * 58
+        : tier === 1
+          ? 415 + (i % 3) * 52
+          : 640 + (i % 3) * 48
     const widthM =
-      tier === 0 ? 960 + (i % 4) * 145 : tier === 1 ? 610 + (i % 3) * 95 : 410 + (i % 3) * 70
-    const heightM = widthM * (0.56 + (i % 3) * 0.05)
+      tier === 0
+        ? 1340 + (i % 4) * 155
+        : tier === 1
+          ? 1120 + (i % 3) * 130
+          : 540 + (i % 3) * 85
+    const heightM =
+      tier === 2 ? widthM * (0.64 + (i % 2) * 0.06) : widthM * (0.88 + (i % 3) * 0.05)
 
-    const mesh = new THREE.Mesh(cloudCardGeom, cloudMaterials[i % cloudMaterials.length])
+    const mesh = new THREE.Mesh(cloudCardGeom, cloudMaterials[tier])
     mesh.scale.set(widthM, heightM, 1.0)
     mesh.renderOrder = -5
     cloudsGroup.add(mesh)
@@ -1061,7 +1376,7 @@ export function createNaHangSkyAndLighting(options: SkyAndLightingOptions): SkyA
       angleRad: angle,
       radiusM,
       altitudeM,
-      angularSpeed: (0.0045 + tier * 0.0022) * (i % 2 === 0 ? 1 : 0.82),
+      angularSpeed: (0.0038 + tier * 0.0018) * (i % 2 === 0 ? 1 : 0.84),
       bobPhase: i * 0.77,
     })
   }
@@ -1124,6 +1439,11 @@ export function createNaHangSkyAndLighting(options: SkyAndLightingOptions): SkyA
 
     // Sky Dome uniforms
     skyDomeMat.uniforms.uSkyMidColor.value.copy(currentState.skyMid)
+    skyDomeMat.uniforms.uCloudTopTint.value.copy(currentState.cloudTopTint)
+    skyDomeMat.uniforms.uCloudPearlTint.value.copy(currentState.cloudPearlTint)
+    skyDomeMat.uniforms.uCloudPeriwinkleTint.value.copy(currentState.cloudPeriwinkleTint)
+    skyDomeMat.uniforms.uCloudUndersideTint.value.copy(currentState.cloudUndersideTint)
+    skyDomeMat.uniforms.uCloudOpacityScale.value = currentState.cloudOpacityScale
     skyDomeMat.uniforms.uStarIntensity.value = currentState.starIntensity
     skyDomeMat.uniforms.uRainbowIntensity.value = currentState.rainbowIntensity
     skyDomeMat.uniforms.uLightningFlash.value = lightningFlash
@@ -1132,6 +1452,8 @@ export function createNaHangSkyAndLighting(options: SkyAndLightingOptions): SkyA
     for (let m = 0; m < cloudMaterials.length; m++) {
       const cm = cloudMaterials[m]
       cm.uniforms.uCloudTopTint.value.copy(currentState.cloudTopTint)
+      cm.uniforms.uCloudPearlTint.value.copy(currentState.cloudPearlTint)
+      cm.uniforms.uCloudPeriwinkleTint.value.copy(currentState.cloudPeriwinkleTint)
       cm.uniforms.uCloudUndersideTint.value.copy(currentState.cloudUndersideTint)
       cm.uniforms.uCloudOpacityScale.value = currentState.cloudOpacityScale
       cm.uniforms.uLightningFlash.value = lightningFlash
@@ -1146,7 +1468,7 @@ export function createNaHangSkyAndLighting(options: SkyAndLightingOptions): SkyA
       const cy = item.altitudeM + Math.sin(timeSec * 0.18 + item.bobPhase) * 4.5
       item.mesh.position.set(cx, cy, cz)
       // Face smoothly inward toward the valley center without per-frame Vector3 allocations
-      item.mesh.rotation.set(0.06, Math.atan2(-cx, -cz), 0.0)
+      item.mesh.rotation.set(0.04, Math.atan2(-cx, -cz), 0.0)
     }
 
     // Rain visibility & focus anchor
