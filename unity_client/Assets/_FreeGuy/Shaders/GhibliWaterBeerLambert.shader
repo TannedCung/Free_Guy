@@ -3,10 +3,10 @@ Shader "FreeGuy/GhibliWaterBeerLambert"
     Properties
     {
         _BathymetryFlow ("Bathymetry (R=Res, G=River) & Flow (B,A)", 2D) = "gray" {}
-        _ShallowColor ("Shallow Turquoise Jade", Color) = (0.322, 0.812, 0.753, 0.88)
-        _MidColor ("Mid River Teal", Color) = (0.141, 0.525, 0.557, 0.95)
-        _DeepColor ("Deep Reservoir Cobalt-Emerald", Color) = (0.086, 0.329, 0.388, 0.98)
-        _FoamColor ("Shoreline Gouache Foam", Color) = (0.957, 0.969, 0.961, 1.0)
+        _ShallowColor ("Shallow Turquoise Jade", Color) = (0.349, 0.796, 0.769, 0.88)
+        _MidColor ("Mid River Teal", Color) = (0.118, 0.533, 0.596, 0.95)
+        _DeepColor ("Deep Reservoir Cobalt-Emerald", Color) = (0.078, 0.325, 0.439, 0.98)
+        _FoamColor ("Shoreline Gouache Foam", Color) = (0.980, 0.992, 0.969, 1.0)
         _WorldBounds ("World Width/Depth/OffsetX/OffsetZ", Vector) = (1440, 1120, -720, -560)
         _IsReservoir ("1=Reservoir (R), 0=Tailrace/River (G)", Float) = 1.0
     }
@@ -86,8 +86,9 @@ Shader "FreeGuy/GhibliWaterBeerLambert"
                 return result;
             }
 
-            // Discrete 4-point Studio Ghibli anime diamond/star sun-glint sparkles
-            float GhibliDiamondSparkle(float2 worldXZ, float cellSize, float timeSec, float seedOffset)
+            // Delicate Kazuo Oga dancing water sun-sparkles (Ref 6 Howl pond):
+            // Crisp, small horizontal/oval warm-ivory wavelet brush-glints (#fffdf2) — never giant blurry Phong blobs!
+            float GhibliOgaDancingSparkle(float2 worldXZ, float2 rippleAxis, float cellSize, float timeSec, float seedOffset)
             {
                 float2 p = worldXZ / cellSize + float2(seedOffset * 13.7, seedOffset * 7.3);
                 float2 ip = floor(p);
@@ -96,19 +97,237 @@ Shader "FreeGuy/GhibliWaterBeerLambert"
                 float h2 = GhibliHash21(ip + float2(21.4, 15.9));
                 float hPhase = GhibliHash21(ip + float2(43.2, 11.5));
 
-                float activeCell = step(0.86, h1);
-                float2 center = float2(0.28, 0.28) + 0.44 * float2(h2, frac(h1 * 7.13));
+                float activeCell = step(0.81, h1);
+                float2 center = float2(0.24, 0.24) + 0.52 * float2(h2, frac(h1 * 7.13));
                 float2 d = fp - center;
-                float ang = (h2 - 0.5) * 0.36;
-                float ca = cos(ang);
-                float sa = sin(ang);
-                float2 rd = float2(d.x * ca - d.y * sa, d.x * sa + d.y * ca);
 
-                float twinkle = pow(max(0.5 + 0.5 * sin(timeSec * (2.3 + 2.0 * h2) + hPhase * 6.28318), 0.0001), 8.0);
-                float starRays = exp(-abs(rd.x) * 26.0 - abs(rd.y) * 5.2)
-                    + exp(-abs(rd.y) * 26.0 - abs(rd.x) * 5.2);
-                float coreDot = exp(-length(rd) * 18.0) * 1.25;
-                return activeCell * twinkle * clamp(starRays * 0.90 + coreDot, 0.0, 2.2);
+                // Orient crisp oval wavelet dab across prevailing ripple/wind crest (like Ref 6 pond glints)
+                float2 ax = normalize(rippleAxis + float2((h2 - 0.5) * 0.26, (frac(h1 * 3.7) - 0.5) * 0.26));
+                float2 ay = float2(-ax.y, ax.x);
+                float2 rd = float2(dot(d, ax), dot(d, ay));
+
+                float osc = 0.5 + 0.5 * sin(timeSec * (2.5 + 2.2 * h2) + hPhase * 6.2831853);
+                float twinkle = pow(max(osc, 0.0001), 7.0);
+
+                // Crisp small oval gouache brush dab (rx ~ 3.0x ry) + tiny star pinpoint
+                float ovalMetric = sqrt(rd.x * rd.x * 0.34 + rd.y * rd.y * 2.95);
+                float crispOvalDab = 1.0 - smoothstep(0.030, 0.078, ovalMetric);
+                float microCross = exp(-abs(rd.x) * 32.0 - abs(rd.y) * 9.5) * 0.55
+                    + exp(-abs(rd.y) * 36.0 - abs(rd.x) * 10.5) * 0.35;
+                return activeCell * twinkle * clamp(crispOvalDab * 1.35 + microCross, 0.0, 1.85);
+            }
+
+            // Crystal-clear shallow pebble-bed & sunlit sandbar refraction (Ref 8 & babbling mountain streams):
+            // Multi-colored rounded river pebbles: warm ochre (#c89d66), muted terracotta (#b56b52),
+            // mossy jade (#4a7d5e), and river slate (#667582) + pale sunlit aqua sandbar pockets (#bee9ee).
+            half3 SampleGhibliSubmergedPebbleBed(float2 refractXZ, float2 sunXZ, float dayF, out float outSandBarMask)
+            {
+                outSandBarMask = 0.0;
+                float edgeDist = 0.0;
+                float cellHash = 0.5;
+                float2 pillowGrad = float2(0.0, 0.0);
+
+                float2 warp = float2(
+                    GhibliNoise2D(refractXZ * 0.55 + float2(3.1, -1.9)) - 0.5,
+                    GhibliNoise2D(refractXZ * 0.55 + float2(-6.4, 4.7)) - 0.5) * 0.16;
+                GhibliCobbleVoronoi(refractXZ * 2.35 + warp, 0.84, edgeDist, cellHash, pillowGrad);
+
+                // Secondary smaller gravel scatter for organic river-bed richness
+                float edgeSmall = 0.0;
+                float hashSmall = 0.5;
+                float2 gradSmall = float2(0.0, 0.0);
+                GhibliCobbleVoronoi(refractXZ * 4.85 - warp * 1.4 + float2(11.3, 5.7), 0.80, edgeSmall, hashSmall, gradSmall);
+
+                half3 colOchre      = GhibliSRGB(0.784, 0.616, 0.400); // #c89d66 warm ochre
+                half3 colTerracotta = GhibliSRGB(0.710, 0.420, 0.322); // #b56b52 muted terracotta
+                half3 colMossJade   = GhibliSRGB(0.290, 0.490, 0.369); // #4a7d5e mossy jade
+                half3 colSlate      = GhibliSRGB(0.400, 0.459, 0.510); // #667582 river slate
+
+                half3 pebbleCol = colOchre;
+                if (cellHash < 0.27)
+                {
+                    pebbleCol = colSlate;
+                }
+                else if (cellHash < 0.53)
+                {
+                    pebbleCol = colOchre;
+                }
+                else if (cellHash < 0.76)
+                {
+                    pebbleCol = colMossJade;
+                }
+                else
+                {
+                    pebbleCol = colTerracotta;
+                }
+
+                // Subtle per-pebble value variation & secondary gravel blend
+                half3 gravelTint = lerp(colSlate, colOchre, (half)hashSmall);
+                float smallStoneMask = smoothstep(0.04, 0.14, edgeSmall) * (1.0 - smoothstep(0.11, 0.22, edgeDist));
+                pebbleCol = lerp(pebbleCol * (half)(0.88 + 0.24 * frac(cellHash * 13.7)), gravelTint, (half)(smallStoneMask * 0.42));
+
+                // Rounded 3D cobble pillow top-light + cool teal-slate crevice mortar
+                float sunPillow = saturate(0.56 - dot(pillowGrad, sunXZ) * 1.25);
+                float mortarMask = smoothstep(0.024, 0.115, edgeDist);
+                half3 creviceCol = GhibliSRGB(0.145, 0.310, 0.355);
+                half3 shadedPebbles = lerp(creviceCol, pebbleCol * (half)(0.74 + 0.46 * sunPillow), (half)mortarMask);
+
+                // Luminous pale-aqua sandbar openings (Ref 8 sunlit stream bed)
+                float sandPatch = smoothstep(0.56, 0.78, GhibliFbm2D(refractXZ * 0.14 + float2(7.3, -4.1)));
+                outSandBarMask = sandPatch;
+                half3 sunlitSandBar = GhibliSRGB(0.745, 0.914, 0.933); // #bee9ee
+                half3 bedCol = lerp(shadedPebbles, sunlitSandBar, (half)(sandPatch * 0.56));
+                return bedCol * (half)lerp(0.32, 1.0, dayF);
+            }
+
+            // Delicate bright-white Y-shaped surface caustic lines (Ref 9 vivid turquoise Koi pond):
+            // Evaluates wave-warped Voronoi tri-junctions (zero derivative instructions -> 100% WebGPU WGSL-safe!).
+            float SampleGhibliWhiteYCaustic(float2 worldXZ, float2 nXZ, float timeSec)
+            {
+                float edgeDist = 0.0;
+                float cellHash = 0.5;
+                float2 pillowGrad = float2(0.0, 0.0);
+
+                float2 shimmer = float2(
+                    sin(timeSec * 0.92 + worldXZ.y * 0.48),
+                    cos(timeSec * 0.79 - worldXZ.x * 0.44)) * 0.16;
+                float2 q = (worldXZ + nXZ * 1.35) * 0.62 + shimmer;
+                float d1 = GhibliCobbleVoronoi(q, 0.78, edgeDist, cellHash, pillowGrad);
+
+                // Voronoi cell borders meet in 120-degree Y-junctions where edgeDist -> 0 and d1 is near vertices
+                float thinEdge = 1.0 - smoothstep(0.012, 0.064, edgeDist);
+                float yCornerFocus = smoothstep(0.14, 0.34, d1);
+                float strokeBreakup = smoothstep(0.34, 0.72, GhibliNoise2D(worldXZ * 0.85 - float2(timeSec * 0.22, -timeSec * 0.18)));
+                return saturate(thinEdge * yCornerFocus * (0.45 + 0.55 * strokeBreakup));
+            }
+
+            // Procedural V-shaped boulder/stepping-stone wakes & stepped riffle ribbons in shallow streams:
+            // Returns x = aerated turquoise halo (#9be0dc), y = crisp gouache whitewater streak (#fafdf7).
+            float2 SampleStreamBoulderVWakes(float2 worldXZ, float2 flowDir, float2 perpDir, float timeSec)
+            {
+                float cellSize = 4.8;
+                float2 flowSpace = float2(dot(worldXZ, perpDir), dot(worldXZ, flowDir));
+                float2 p = flowSpace / cellSize;
+                float2 ip = floor(p);
+                float2 fp = frac(p);
+
+                float turqHalo = 0.0;
+                float whiteCore = 0.0;
+
+                [unroll]
+                for (int j = -1; j <= 0; j++)
+                {
+                    [unroll]
+                    for (int i = -1; i <= 1; i++)
+                    {
+                        float2 nb = float2((float)i, (float)j);
+                        float2 cellId = ip + nb;
+                        float hAct = GhibliHash21(cellId + float2(13.1, 29.7));
+                        if (hAct > 0.66)
+                        {
+                            float hX = GhibliHash21(cellId + float2(5.3, 9.1));
+                            float hY = GhibliHash21(cellId + float2(17.9, 3.7));
+                            float2 boulderLocal = nb + float2(0.25 + 0.50 * hX, 0.20 + 0.45 * hY);
+                            float2 relM = (fp - boulderLocal) * cellSize; // x = across, y = downstream along flow
+
+                            float along = relM.y;
+                            float across = abs(relM.x);
+                            if (along > -0.22 && along < 3.85)
+                            {
+                                float wakeSpread = 0.24 + sqrt(max(0.02, along + 0.24)) * 0.46;
+                                float armDist = abs(across - wakeSpread);
+                                float downstreamFade = (1.0 - smoothstep(1.35, 3.80, along)) * smoothstep(-0.22, 0.08, along);
+                                float rippleScroll = GhibliNoise2D(float2(relM.x * 2.4, along * 2.2 - timeSec * 4.2 + hX * 6.0));
+
+                                float haloArm = (1.0 - smoothstep(0.08, 0.34, armDist)) * downstreamFade;
+                                float centerBoil = (1.0 - smoothstep(0.06, 0.42, length(float2(across * 1.25, along - 0.18)))) * 0.95;
+                                float coreArm = (1.0 - smoothstep(0.02, 0.14, armDist)) * smoothstep(0.36, 0.76, rippleScroll) * downstreamFade;
+
+                                turqHalo = max(turqHalo, clamp(haloArm * 0.85 + centerBoil, 0.0, 1.0));
+                                whiteCore = max(whiteCore, clamp(coreArm + centerBoil * 0.82, 0.0, 1.0));
+                            }
+                        }
+                    }
+                }
+                return float2(turqHalo, whiteCore);
+            }
+
+            // Painterly Kazuo Oga Mirror Sky, 4-Step Cumulonimbus Cloud Billows & Lush Shoreline Canopy Reflection
+            // (Matching Ref 4 Totoro flooded paddies/coves & Ref 6 Howl mirror pond).
+            half3 SampleGhibliMirrorSkyCloudCanopy(
+                float3 posWS,
+                float3 nWS,
+                float3 reflDir,
+                float2 windDir,
+                float depthM,
+                float dayF,
+                float overcast,
+                float mirrorCalm01,
+                out float outCanopyMask)
+            {
+                outCanopyMask = 0.0;
+                half3 skyZen = GhibliResolveSkyZenith();
+                half3 skyHor = GhibliResolveSkyHorizon();
+                half3 skyMid = lerp(GhibliResolveSkyMid(), GhibliSRGB(0.176, 0.643, 0.812), (half)(0.42 * dayF)); // #2da4cf cerulean-turquoise
+
+                float elev01 = saturate(0.22 + max(reflDir.y, 0.0) * 0.78);
+                half3 skyRefl = lerp(skyHor, skyMid, (half)smoothstep(0.0, 0.46, elev01));
+                skyRefl = lerp(skyRefl, skyZen, (half)smoothstep(0.42, 0.96, elev01));
+
+                // Horizontal gouache brush-ripple distortion (high mirror clarity in calm coves/ponds)
+                float rippleDistort = lerp(28.0, 11.5, mirrorCalm01);
+                float2 brushCoord = posWS.xz * float2(0.18, 0.52) + nWS.xz * 4.5;
+                float brushTooth = (GhibliBrushGrain(brushCoord) - 0.5) * lerp(0.12, 0.06, mirrorCalm01);
+
+                // Towering 4-band cel-gouache cumulonimbus cloud billows reflected on the water plane
+                float2 cloudUV = (posWS.xz + nWS.xz * rippleDistort) * 0.0028 - windDir * (_FreeGuyTime * 0.010);
+                float macroDome = GhibliFbm2D(cloudUV * 1.65 + float2(2.3, -1.7));
+                float cauliflower = GhibliFbm4(cloudUV * 3.85 - float2(4.1, 2.9));
+                float cloudField = macroDome * 0.64 + cauliflower * 0.42 + brushTooth;
+
+                float cloudMask = smoothstep(0.49, 0.57, cloudField);
+                if (cloudMask > 0.005)
+                {
+                    float litGrad = cauliflower * 0.58 + macroDome * 0.42 + brushTooth * 0.85;
+                    half3 cBase       = lerp(skyHor * 0.82h, GhibliSRGB(0.435, 0.584, 0.698), (half)dayF); // #6f95b2 flat cloud base
+                    half3 cPeriwinkle = lerp(GhibliResolveCloudUnderside(), GhibliSRGB(0.588, 0.722, 0.812), 0.55h); // #96b8cf interior fold
+                    half3 cPearlAqua  = GhibliSRGB(0.875, 0.937, 0.953); // #dfeff3 warm pearl-aqua
+                    half3 cIvoryCrown = lerp(GhibliResolveCloudTop(), GhibliSRGB(1.000, 0.996, 0.961), 0.5h); // #fffef5 sunlit top
+
+                    half3 celCloud = cBase;
+                    celCloud = lerp(celCloud, cPeriwinkle, (half)smoothstep(0.46, 0.52, litGrad));
+                    celCloud = lerp(celCloud, cPearlAqua,  (half)smoothstep(0.57, 0.63, litGrad));
+                    celCloud = lerp(celCloud, cIvoryCrown, (half)smoothstep(0.67, 0.73, litGrad));
+                    celCloud *= (half)lerp(0.35, 1.0, smoothstep(0.04, 0.78, dayF)) * (half)lerp(1.0, 0.76, overcast);
+
+                    float cloudWeight = cloudMask * lerp(0.36, 0.76, mirrorCalm01) * (1.0 - overcast * 0.45);
+                    skyRefl = lerp(skyRefl, celCloud, (half)cloudWeight);
+                }
+
+                // Lush dark-green shoreline tree-canopy & grassy-bank reflection (Ref 4 Totoro & Ref 6 Howl pond)
+                float canopyNoiseA = GhibliFbm2D(posWS.xz * 0.046 + nWS.xz * 1.85);
+                float canopyNoiseB = GhibliNoise2D(posWS.xz * 0.135 - nWS.xz * 2.4 + float2(9.2, -3.4));
+                float maxCanopyReachM = (1.15 + 3.15 * smoothstep(0.32, 0.78, canopyNoiseA)) * lerp(0.55, 1.18, mirrorCalm01);
+                float rippleEdge = depthM + brushTooth * 2.4 + (canopyNoiseB - 0.5) * 0.65;
+                float canopySil = (1.0 - smoothstep(maxCanopyReachM * 0.58, maxCanopyReachM, rippleEdge))
+                    * smoothstep(0.02, 0.18, depthM);
+
+                outCanopyMask = saturate(canopySil);
+                if (outCanopyMask > 0.005)
+                {
+                    half3 deepCanopyViridian = GhibliSRGB(0.137, 0.318, 0.208); // #235135 dark forest reflection
+                    half3 midCanopyMoss      = GhibliSRGB(0.216, 0.431, 0.259); // #376e42 rich green foliage
+                    half3 sunlitCanopyCrown  = GhibliSRGB(0.345, 0.557, 0.282); // #588e48 sunlit crown edge
+
+                    float crownBand = smoothstep(0.45, 0.78, canopyNoiseB * 0.6 + canopyNoiseA * 0.4 + brushTooth);
+                    half3 canopyCol = lerp(deepCanopyViridian, midCanopyMoss, (half)smoothstep(0.25, 0.62, canopyNoiseA));
+                    canopyCol = lerp(canopyCol, sunlitCanopyCrown, (half)(crownBand * 0.55 * dayF * (1.0 - overcast * 0.65)));
+                    canopyCol *= (half)lerp(0.24, 0.96, smoothstep(0.02, 0.75, dayF));
+
+                    skyRefl = lerp(skyRefl, canopyCol, (half)(outCanopyMask * lerp(0.42, 0.78, mirrorCalm01)));
+                }
+
+                return skyRefl;
             }
 
             // Streamlined Studio Ghibli river carp / cá lăng silhouette with S-curve tail undulation
@@ -221,6 +440,26 @@ Shader "FreeGuy/GhibliWaterBeerLambert"
                 return 1.0 - smoothstep(36.0, 78.0, dRiverCorridor);
             }
 
+            // Sheltered mirror cove / calm pond calmness factor [0..1] (high in coves, bays & quiet banks; lower in rapids)
+            float SampleShelteredMirrorCalmness(float2 posXZ, float isRes, float rapidHotspot)
+            {
+                if (isRes > 0.5)
+                {
+                    float dHaoNam = length(posXZ - float2(-284.85, 263.97));
+                    float dCauCa  = length(posXZ - float2(494.59, -426.49));
+                    float dLangChai = length(posXZ - float2(47.0, 480.0));
+                    float shelteredCove = max(
+                        max(1.0 - smoothstep(35.0, 130.0, dHaoNam), 1.0 - smoothstep(35.0, 130.0, dCauCa)),
+                        1.0 - smoothstep(45.0, 145.0, dLangChai));
+                    return saturate(0.66 + 0.32 * shelteredCove);
+                }
+
+                float dCafe = length(posXZ - float2(-551.6, -405.3));
+                float dMill = length(posXZ - float2(-492.0, -380.0));
+                float riversidePool = max(1.0 - smoothstep(18.0, 68.0, dCafe), 1.0 - smoothstep(18.0, 62.0, dMill));
+                return saturate((0.28 + 0.44 * riversidePool) * (1.0 - saturate(rapidHotspot) * 0.78));
+            }
+
             Varyings vert(Attributes IN)
             {
                 Varyings OUT;
@@ -229,7 +468,7 @@ Shader "FreeGuy/GhibliWaterBeerLambert"
                 float freqScale = lerp(2.1, 1.0, saturate(_IsReservoir));
                 float wave = sin(posWS.x * 0.075 + _FreeGuyTime * 1.45 * freqScale)
                     * cos(posWS.z * 0.068 - _FreeGuyTime * 1.18 * freqScale)
-                    * (0.018 + 0.018 * windStr);
+                    * (0.015 + 0.016 * windStr);
                 posWS.y += wave;
 
                 OUT.positionWS = posWS;
@@ -313,21 +552,24 @@ Shader "FreeGuy/GhibliWaterBeerLambert"
                     (1.0 - smoothstep(16.0, 90.0, dConfluence)) * 0.78 +
                     (1.0 - smoothstep(14.0, 88.0, dBridge)) * 0.68);
 
-                // 1. 3-Stop Beer-Lambert Optical Absorption:
-                //    Shallow turquoise-jade (#52cfc0) -> Mid river teal (#24868e) -> Deep cobalt-emerald (#165463)
-                half3 shallowPigment = GhibliSRGB(0.322, 0.812, 0.753); // #52cfc0
-                half3 midPigment     = GhibliSRGB(0.141, 0.525, 0.557); // #24868e
-                half3 deepPigment    = GhibliSRGB(0.086, 0.329, 0.388); // #165463
+                float mirrorCalm01 = SampleShelteredMirrorCalmness(IN.positionWS.xz, isRes, rapidHotspot);
 
-                // Blend material Color properties (already Linear in Unity) with exact Kazuo Oga reference stops
-                half3 colShallow = lerp(shallowPigment, (half3)_ShallowColor.rgb, 0.5h);
-                half3 colMid     = lerp(midPigment,     (half3)_MidColor.rgb,     0.5h);
-                half3 colDeep    = lerp(deepPigment,    (half3)_DeepColor.rgb,    0.5h);
+                // 1. Vivid Kazuo Oga Beer-Lambert Optical Absorption (Ref 6, Ref 8 & Ref 9):
+                //    Vivid jade-turquoise (#59cbc4) / crystal aqua (#8bd8e8) -> Mid cerulean-teal (#1e8898) -> Deep pond cobalt (#155373)
+                half3 vividTurqPigment = GhibliSRGB(0.349, 0.796, 0.769); // #59cbc4 (Ref 9 vivid turquoise)
+                half3 crystalAquaShoal = GhibliSRGB(0.545, 0.847, 0.910); // #8bd8e8 (Ref 8 sunlit stream clarity)
+                half3 midPigment       = GhibliSRGB(0.118, 0.533, 0.596); // #1e8898
+                half3 deepPigment      = GhibliSRGB(0.082, 0.325, 0.451); // #155373 (Ref 6 deep pond cobalt-emerald)
 
-                float tMid  = saturate(1.0 - exp(-depthM * 0.58));
-                float tDeep = saturate(1.0 - exp(-max(0.0, depthM - 1.35) * 0.28));
+                half3 colShallow = lerp(vividTurqPigment, (half3)_ShallowColor.rgb, 0.35h);
+                colShallow = lerp(colShallow, crystalAquaShoal, (half)(isTail * 0.32));
+                half3 colMid     = lerp(midPigment,       (half3)_MidColor.rgb,     0.35h);
+                half3 colDeep    = lerp(deepPigment,      (half3)_DeepColor.rgb,    0.35h);
+
+                float tMid  = saturate(1.0 - exp(-depthM * 0.62));
+                float tDeep = saturate(1.0 - exp(-max(0.0, depthM - 1.30) * 0.30));
                 half3 dayWaterBody = lerp(colShallow, colMid, (half)tMid);
-                dayWaterBody = lerp(dayWaterBody, colDeep, (half)(tDeep * 0.92));
+                dayWaterBody = lerp(dayWaterBody, colDeep, (half)(tDeep * 0.94));
 
                 // 2. Glitch-Free Dual-Phase Cosine Valve Flow Advection (zero UV stretch or loop snap!)
                 float cycleRate = lerp(0.115, 0.068, isRes);
@@ -356,15 +598,15 @@ Shader "FreeGuy/GhibliWaterBeerLambert"
                     GhibliWaterVoronoi(advXZ0 * 0.105, 1.15 + isTail * 0.9),
                     w0);
 
-                // Hand-painted elongated directional river current ribbons & swirling confluence eddies
-                float alongCoord  = dot(IN.positionWS.xz, analyticFlow);
+                // Hand-painted elongated directional river/stream current ribbons & swirling confluence eddies
+                float alongCoord  = dot(IN.positionWS.xz, flowDir);
                 float acrossCoord = dot(IN.positionWS.xz, perpDir);
-                float ribbonNoiseA = GhibliFbm2D(float2(acrossCoord * 0.30 + (rA - 0.5) * 0.9, alongCoord * 0.022 - _FreeGuyTime * lerp(0.95, 0.14, isRes)));
-                float ribbonNoiseB = GhibliNoise2D(float2(acrossCoord * 0.52 - (rB - 0.5) * 0.7 + 4.3, alongCoord * 0.036 - _FreeGuyTime * lerp(1.32, 0.19, isRes)));
-                float currentRibbon = smoothstep(0.62, 0.86, ribbonNoiseA * 0.62 + ribbonNoiseB * 0.38)
-                    * isTail * smoothstep(0.35, 1.65, depthM) * (0.30 + 0.70 * rapidHotspot);
+                float ribbonNoiseA = GhibliFbm2D(float2(acrossCoord * 0.30 + (rA - 0.5) * 0.9, alongCoord * 0.024 - _FreeGuyTime * lerp(1.05, 0.14, isRes)));
+                float ribbonNoiseB = GhibliNoise2D(float2(acrossCoord * 0.56 - (rB - 0.5) * 0.7 + 4.3, alongCoord * 0.040 - _FreeGuyTime * lerp(1.42, 0.19, isRes)));
+                float currentRibbon = smoothstep(0.58, 0.82, ribbonNoiseA * 0.62 + ribbonNoiseB * 0.38)
+                    * isTail * smoothstep(0.18, 1.45, depthM) * (0.36 + 0.64 * rapidHotspot);
 
-                // Perturbed analytical water normal from dual-phase FBM wavelets
+                // Gentle wind-rippled gouache brush water normal (high mirror smoothness in calm coves/ponds!)
                 float3 nWS;
                 if (quality >= 0.5)
                 {
@@ -377,20 +619,60 @@ Shader "FreeGuy/GhibliWaterBeerLambert"
                         GhibliFbm2D((advXZ1 + float2(0.0, eps)) * 0.082 - windDir * (_FreeGuyTime * 0.12)),
                         GhibliFbm2D((advXZ0 + float2(0.0, eps)) * 0.082 - windDir * (_FreeGuyTime * 0.12)),
                         w0);
-                    float waveAmp = (0.045 + 0.052 * windStr) * (0.72 + 0.45 * isTail + 0.32 * rapidHotspot);
+                    float calmDamp = lerp(1.0, 0.48, mirrorCalm01);
+                    float waveAmp = (0.040 + 0.048 * windStr) * calmDamp * (0.72 + 0.48 * isTail + 0.32 * rapidHotspot);
                     nWS = normalize(float3((rA - rAx) * waveAmp * 8.5, 1.0, (rA - rAz) * waveAmp * 8.5));
                 }
                 else
                 {
-                    nWS = normalize(float3((rA - 0.5) * 0.12, 1.0, (rB - 0.5) * 0.12));
+                    nWS = normalize(float3((rA - 0.5) * 0.09, 1.0, (rB - 0.5) * 0.09));
                 }
 
-                // 3. Diurnal & Magical Studio Ghibli Spirit-River Night Illumination
                 float dayF = GhibliSafeDayFactor();
                 float overcast = saturate(_FreeGuyAtmosphereExtra.z);
                 float nightGlow = 1.0 - smoothstep(0.08, 0.52, dayF);
                 float dayRadiance = lerp(0.58, 1.0, smoothstep(0.0, 0.85, dayF)) * lerp(1.0, 0.68, overcast);
 
+                float3 sunDir = GhibliResolveSunDir();
+                half3 sunCol = GhibliResolveSunColor();
+                float clearSunMask = (1.0 - overcast * 0.85);
+                float camDist = length(_WorldSpaceCameraPos.xyz - IN.positionWS);
+
+                // 2.5 Crystal-Clear Shallow Pebble-Bed Refraction (depth < 1.25m, Ref 8 & mountain/riverside streams!)
+                float shallowPebbleGate = (1.0 - smoothstep(0.58, 1.26, depthM)) * smoothstep(0.02, 0.12, depthM);
+                float pebbleDistFade = 1.0 - smoothstep(58.0, 128.0, camDist);
+                if (quality >= 0.5 && shallowPebbleGate > 0.005 && pebbleDistFade > 0.005)
+                {
+                    float2 refractXZ = IN.positionWS.xz + nWS.xz * (depthM * 0.56) - sunDir.xz * (depthM * 0.24);
+                    float sandBarMask = 0.0;
+                    half3 pebbleBedCol = SampleGhibliSubmergedPebbleBed(refractXZ, sunDir.xz, dayF, sandBarMask);
+
+                    // Tint refracted pebbles through vivid crystal-aqua / jade-turquoise Beer-Lambert water column
+                    half3 waterVeilTint = lerp(vividTurqPigment, crystalAquaShoal, (half)(0.45 + 0.40 * sandBarMask));
+                    float beerTransmittance = exp(-depthM * 1.15) * (0.64 + 0.22 * isTail);
+                    half3 refractedShoal = lerp(dayWaterBody, lerp(pebbleBedCol, pebbleBedCol * waterVeilTint * 1.48h, 0.42h), (half)beerTransmittance);
+                    dayWaterBody = lerp(dayWaterBody, refractedShoal, (half)(shallowPebbleGate * pebbleDistFade * (1.0 - rapidHotspot * 0.65)));
+                }
+
+                // 2.8 Grassy/Flowery Bank Reflection Collar & Crisp Cel Dark-Indigo Canopy Shadow Bands (Ref 4, 6 & 8!)
+                // Grassy/flowery banks cast a rich viridian-ultramarine collar along the shoreline, with crisp cel-indigo
+                // foliage shadow bands (#1e4968) alternating with luminous sunlit aqua openings!
+                float bankCollarBand = (1.0 - smoothstep(0.28, 2.25, depthM)) * smoothstep(0.01, 0.09, depthM);
+                if (bankCollarBand > 0.004)
+                {
+                    float bankCanopyFbm = GhibliFbm2D(IN.positionWS.xz * 0.052 + nWS.xz * 1.4 - float2(2.7, 5.1));
+                    float bankBrush = GhibliBrushGrain(IN.positionWS.xz * 0.28 + flowDir * (_FreeGuyTime * 0.08));
+                    // Crisp cel-stepped overhanging foliage shadow pockets (Ref 8) + soft shoreline viridian collar (Ref 4 & 6)
+                    float celShadowStep = smoothstep(0.49, 0.57, bankCanopyFbm + (bankBrush - 0.5) * 0.14);
+                    half3 viridianBankCollar = GhibliSRGB(0.086, 0.298, 0.255); // #164c41 lush grassy-bank reflection
+                    half3 celIndigoShadow    = GhibliSRGB(0.118, 0.286, 0.408); // #1e4968 crisp Ref 8 cel indigo shadow
+
+                    half3 collarPigment = lerp(viridianBankCollar, celIndigoShadow, (half)(0.46 + 0.42 * celShadowStep));
+                    float collarStrength = bankCollarBand * (0.34 + 0.48 * celShadowStep) * (0.45 + 0.55 * mirrorCalm01) * dayF;
+                    dayWaterBody = lerp(dayWaterBody, collarPigment, (half)clamp(collarStrength, 0.0, 0.68));
+                }
+
+                // 3. Diurnal & Magical Studio Ghibli Spirit-River Night Illumination
                 half3 nightShallow = GhibliSRGB(0.20, 0.66, 0.64);
                 half3 nightMid     = GhibliSRGB(0.09, 0.38, 0.44);
                 half3 nightDeep    = GhibliSRGB(0.04, 0.18, 0.28);
@@ -402,28 +684,23 @@ Shader "FreeGuy/GhibliWaterBeerLambert"
                 // Sunlit shallow Voronoi caustic facets + nocturnal aqua current threads
                 float vorFacet = smoothstep(0.58, 0.86, vor);
                 float shallowCaustic = vorFacet * exp(-depthM * 0.55);
-                waterCol += colShallow * (half)(shallowCaustic * 0.22 * dayF * (1.0 - overcast * 0.6));
+                waterCol += colShallow * (half)(shallowCaustic * 0.20 * dayF * (1.0 - overcast * 0.6));
                 waterCol += GhibliSRGB(0.32, 0.84, 0.80) * (half)(nightGlow * (shallowCaustic * 0.18 + currentRibbon * 0.36));
 
-                // Luminous aqua-mint river current streaks in daylight
-                half3 streamTint = lerp(colShallow, GhibliSRGB(0.76, 0.96, 0.93), 0.34h) * (half)dayRadiance;
-                waterCol = lerp(waterCol, streamTint, (half)clamp(currentRibbon * 0.46 * dayF, 0.0, 0.45));
+                // Luminous aerated turquoise (#9be0dc) river & stream current ribbons in daylight
+                half3 aeratedTurquoise = GhibliSRGB(0.608, 0.878, 0.863); // #9be0dc
+                half3 streamTint = lerp(colShallow, aeratedTurquoise, 0.52h) * (half)dayRadiance;
+                waterCol = lerp(waterCol, streamTint, (half)clamp(currentRibbon * 0.50 * dayF, 0.0, 0.48));
 
-                float3 sunDir = GhibliResolveSunDir();
-                half3 sunCol = GhibliResolveSunColor();
-                float clearSunMask = (1.0 - overcast * 0.85);
-                float camDist = length(_WorldSpaceCameraPos.xyz - IN.positionWS);
-
-                // 3.5 Clear Shallow Cove & Pier Underwater Caustic Dapples + Swimming Dark-Teal Fish Silhouettes
-                //     Strictly gated to clear shallow water (0.4m < depthM < 4.5m) underneath sky Fresnel & foam!
-                float clearShallowBand = smoothstep(0.40, 0.72, depthM) * (1.0 - smoothstep(3.55, 4.50, depthM));
-                float underDistFade = 1.0 - smoothstep(78.0, 142.0, camDist);
+                // 3.5 Clear Shallow Cove & Pier Underwater Caustic Dapples, White Y-Network Caustics (Ref 9) & Fish Silhouettes
+                float clearShallowBand = smoothstep(0.14, 0.48, depthM) * (1.0 - smoothstep(3.45, 4.50, depthM));
+                float underDistFade = 1.0 - smoothstep(78.0, 145.0, camDist);
                 if (quality >= 0.5 && clearShallowBand > 0.004 && underDistFade > 0.004)
                 {
                     float habitatMask = SampleCoveAndPierFishHabitat(IN.positionWS.xz, isRes);
-                    float2 seabedXZ = IN.positionWS.xz - sunDir.xz * (depthM * 0.36) + nWS.xz * (depthM * 0.52);
+                    float2 seabedXZ = IN.positionWS.xz - sunDir.xz * (depthM * 0.34) + nWS.xz * (depthM * 0.52);
 
-                    // Delicate sunlit refracted seabed caustic web & golden-turquoise dapples
+                    // Delicate sunlit refracted seabed caustic web
                     float causA = GhibliWaterVoronoi(seabedXZ * 0.38, 1.32);
                     float causB = GhibliWaterVoronoi(seabedXZ * 0.55 + float2(9.4, -6.1), 1.02);
                     float causticDapple = smoothstep(0.48, 0.78, (causA + causB) * 0.52)
@@ -431,10 +708,23 @@ Shader "FreeGuy/GhibliWaterBeerLambert"
                     half3 causticPigment = lerp(colShallow, sunCol, 0.44h);
                     float causticWeight = clearShallowBand * underDistFade * (0.52 + 0.48 * habitatMask)
                         * (0.14 + 0.86 * dayF) * clearSunMask * (1.0 - rapidHotspot * 0.65);
-                    waterCol += causticPigment * (half)(causticDapple * 0.19 * causticWeight);
+                    waterCol += causticPigment * (half)(causticDapple * 0.18 * causticWeight);
+
+                    // Crisp white Y-shaped surface caustic network (Ref 9 vivid turquoise pond & clear stream margins)
+                    float yCausticFade = (1.0 - smoothstep(38.0, 92.0, camDist)) * (1.0 - smoothstep(2.1, 3.3, depthM));
+                    if (yCausticFade > 0.01)
+                    {
+                        float yLine = SampleGhibliWhiteYCaustic(IN.positionWS.xz, nWS.xz, _FreeGuyTime);
+                        half3 yCausticWhite = lerp(aeratedTurquoise, GhibliSRGB(0.975, 0.996, 0.992), 0.78h);
+                        waterCol = lerp(
+                            waterCol,
+                            yCausticWhite,
+                            (half)clamp(yLine * yCausticFade * clearShallowBand * dayF * clearSunMask * 0.46, 0.0, 0.44));
+                    }
 
                     // Subtle swimming dark-teal fish silhouettes near floating aquaculture coves & riverside piers
-                    float fishEnv = clearShallowBand * underDistFade * habitatMask * (1.0 - rapidHotspot * 0.85);
+                    float fishDepthGate = smoothstep(0.40, 0.72, depthM);
+                    float fishEnv = fishDepthGate * clearShallowBand * underDistFade * habitatMask * (1.0 - rapidHotspot * 0.85);
                     if (fishEnv > 0.01)
                     {
                         float2 rotFishXZ = float2(
@@ -444,68 +734,104 @@ Shader "FreeGuy/GhibliWaterBeerLambert"
                         float fishLayerB = SampleShallowFishSchoolLayer(rotFishXZ, 3.85, 2.7) * 0.85;
                         float fishMask = saturate(max(fishLayerA, fishLayerB)) * fishEnv;
 
-                        half3 deepFishTeal = GhibliSRGB(0.039, 0.196, 0.247); // submerged dark viridian-teal silhouette
+                        half3 deepFishTeal = GhibliSRGB(0.039, 0.196, 0.247);
                         half3 dorsalGlint  = GhibliSRGB(0.098, 0.314, 0.325);
                         half3 fishCol = lerp(deepFishTeal, dorsalGlint, (half)(saturate(causticDapple) * 0.35 * dayF));
-                        float depthVeil = lerp(0.42, 0.24, saturate((depthM - 0.5) / 3.8));
+                        float depthVeil = lerp(0.44, 0.24, saturate((depthM - 0.5) / 3.8));
                         waterCol = lerp(waterCol, fishCol, (half)(fishMask * depthVeil * lerp(0.55, 1.0, dayF)));
                     }
                 }
 
-                // 4. Cerulean Sky & Cumulus Cloud Fresnel Reflection
+                // 4. Mirror Cerulean Sky, 4-Step Cumulonimbus Clouds & Lush Canopy Reflections (Ref 4 & Ref 6)
                 float3 viewDir = normalize(_WorldSpaceCameraPos.xyz - IN.positionWS);
                 float ndv = saturate(dot(nWS, viewDir));
-                float fresnel = 0.028 + 0.972 * pow(max(1.0 - ndv, 0.0001), 4.4);
+                float fresnelBase = lerp(0.032, 0.088, mirrorCalm01);
+                float fresnel = fresnelBase + (1.0 - fresnelBase) * pow(max(1.0 - ndv, 0.0001), lerp(4.5, 3.3, mirrorCalm01));
                 float3 reflDir = reflect(-viewDir, nWS);
 
-                half3 skyZen = GhibliResolveSkyZenith();
-                half3 skyHor = GhibliResolveSkyHorizon();
-                half3 skyRefl = lerp(skyHor, skyZen, (half)saturate(0.30 + max(reflDir.y, 0.0) * 0.64));
+                float canopyReflMask = 0.0;
+                half3 mirrorRefl = SampleGhibliMirrorSkyCloudCanopy(
+                    IN.positionWS,
+                    nWS,
+                    reflDir,
+                    windDir,
+                    depthM,
+                    dayF,
+                    overcast,
+                    mirrorCalm01,
+                    canopyReflMask);
 
-                // Soft reflected cumulus billows across calm reservoir expanses
-                float2 cloudReflUV = (IN.positionWS.xz + nWS.xz * 22.0) * 0.0023 - windDir * (_FreeGuyTime * 0.011);
-                float cloudBillow = smoothstep(0.54, 0.78, GhibliFbm2D(cloudReflUV * 2.1));
-                half3 cloudReflCol = lerp(skyHor, GhibliResolveCloudTop(), (half)(0.65 * dayF));
-                skyRefl = lerp(skyRefl, cloudReflCol, (half)(cloudBillow * lerp(0.18, 0.38, isRes)));
+                float reflStrength = clamp(
+                    (fresnel * lerp(0.44, 0.72, mirrorCalm01) + canopyReflMask * lerp(0.10, 0.26, mirrorCalm01))
+                    * (1.0 - 0.42 * nightGlow),
+                    0.04,
+                    0.66);
+                waterCol = lerp(waterCol, mirrorRefl, (half)reflStrength);
 
-                waterCol = lerp(waterCol, skyRefl, (half)clamp(fresnel * (0.48 - 0.18 * nightGlow), 0.03, 0.42));
-
-                // 5. Crisp Solar Glint + Selective 4-Point Studio Ghibli Anime Diamond Sparkles (HDR -> Bloom!)
+                // 5. Delicate Kazuo Oga Dancing Water Sun-Sparkles (#fffdf2, Ref 6) — ZERO giant blurry Phong blobs!
                 float3 halfVec = normalize(sunDir + viewDir);
                 float ndh = saturate(dot(nWS, halfVec));
 
-                float sunGlint = (pow(max(ndh, 0.0001), 150.0) * 1.15 + pow(max(ndh, 0.0001), 26.0) * 0.12) * clearSunMask;
-                waterCol += sunCol * (half)(sunGlint * (0.12 + 0.88 * dayF));
+                // Tight crisp solar reflection pinpoint ONLY (no wide pow(ndh, 26) specular smudge!)
+                float tightSolarPinpoint = pow(max(ndh, 0.0001), 240.0) * 0.92 * clearSunMask;
+                waterCol += GhibliSRGB(1.0, 0.992, 0.949) * (half)(tightSolarPinpoint * (0.12 + 0.88 * dayF));
 
-                // Moonlit silver-aqua path at night
-                float moonShimmer = pow(max(ndh, 0.0001), 80.0) * 0.55 * nightGlow * clearSunMask;
+                // Moonlit silver-aqua shimmer path at night
+                float moonShimmer = pow(max(ndh, 0.0001), 110.0) * 0.52 * nightGlow * clearSunMask;
                 waterCol += GhibliSRGB(0.52, 0.88, 0.95) * (half)moonShimmer;
 
                 float sparkleRangeFade = (quality < 1.5)
                     ? (1.0 - smoothstep(95.0, 220.0, camDist))
                     : (1.0 - smoothstep(380.0, 1150.0, camDist));
-                float sparkleDistFade = sparkleRangeFade * smoothstep(0.35, 1.25, depthM);
-                if (GhibliEffectiveQuality() >= 0.5 && sparkleDistFade > 0.005)
+                float sparkleDistFade = sparkleRangeFade * smoothstep(0.18, 0.85, depthM);
+                if (quality >= 0.5 && sparkleDistFade > 0.005)
                 {
-                    float sunCorridor = pow(max(ndh, 0.0001), 18.0) * 1.15 + pow(max(ndh, 0.0001), 7.0) * vorFacet * 0.18;
-                    float sparkles = GhibliDiamondSparkle(IN.positionWS.xz + nWS.xz * 2.0, 5.4, _FreeGuyTime, 1.0)
-                        + GhibliDiamondSparkle(IN.positionWS.xz - nWS.xz * 1.6, 8.9, _FreeGuyTime * 0.86, 2.7) * 0.88;
-                    half3 sparkleTint = lerp(GhibliSRGB(0.62, 0.94, 0.98), lerp(GhibliSRGB(1.0, 0.99, 0.92), sunCol, 0.35h), (half)dayF);
-                    waterCol += sparkleTint * (half)(sparkles * sunCorridor * sparkleDistFade * clearSunMask * (0.35 + 0.95 * dayF));
+                    float2 rippleCrestAxis = normalize(float2(-windDir.y, windDir.x) + perpDir * 0.35);
+                    // Sun corridor + ambient sunlit pond wavelet catchlights (like the left pond in Ref 6!)
+                    float sunCorridor = pow(max(ndh, 0.0001), 26.0) * 1.08
+                        + (0.20 + 0.22 * mirrorCalm01) * smoothstep(0.18, 0.65, sunDir.y) * (1.0 - canopyReflMask * 0.65);
+
+                    float sparkles = GhibliOgaDancingSparkle(IN.positionWS.xz + nWS.xz * 1.7, rippleCrestAxis, 3.85, _FreeGuyTime, 1.0)
+                        + GhibliOgaDancingSparkle(IN.positionWS.xz - nWS.xz * 1.3, rippleCrestAxis, 6.40, _FreeGuyTime * 0.88, 2.7) * 0.85;
+
+                    half3 warmIvoryGlint = GhibliSRGB(1.000, 0.992, 0.949); // #fffdf2 exact Ref 6 warm ivory glint
+                    half3 sparkleTint = lerp(GhibliSRGB(0.62, 0.94, 0.98), lerp(warmIvoryGlint, sunCol, 0.22h), (half)dayF);
+                    waterCol += sparkleTint * (half)(sparkles * sunCorridor * sparkleDistFade * clearSunMask * (0.32 + 0.88 * dayF));
                 }
 
-                // 6. Crisp Kazuo Oga White Gouache Shoreline Foam Rings & Rapid Whitewater Streaks
-                float shoreZone = (1.0 - smoothstep(0.05, 1.55, depthM)) * smoothstep(0.0, 0.04, depthM);
-                float brushGrain = GhibliBrushGrain(IN.positionWS.xz * 0.24 + flowDir * (_FreeGuyTime * 0.20));
-                float ringWave = sin(depthM * 12.5 - _FreeGuyTime * 2.25 + (rA - 0.5) * 1.9 + (brushGrain - 0.5) * 1.2);
-                float lapRings = smoothstep(0.40, 0.86, ringWave) * shoreZone * (0.55 + 0.45 * brushGrain);
-                float immediateLip = (1.0 - smoothstep(0.0, 0.30, depthM)) * (0.68 + 0.32 * smoothstep(0.28, 0.76, rB * 0.6 + brushGrain * 0.4));
+                // 6. Thin Bright-White Beaded Shoreline Lace (Ref 8) + Curved Stream Ribbons & Boulder V-Wakes (#62)
+                float brushGrain = GhibliBrushGrain(IN.positionWS.xz * 0.30 + flowDir * (_FreeGuyTime * 0.20));
+                float beadScallop = GhibliNoise2D(IN.positionWS.xz * 0.95 + flowDir * (_FreeGuyTime * 0.35));
 
-                float rapidWhitewater = currentRibbon * (0.08 + 0.68 * rapidHotspot);
-                float stormWhitecaps = smoothstep(0.70, 0.88, (rA + rB) * 0.5) * smoothstep(0.55, 0.95, windStr) * 0.30;
-                float foamFactor = clamp(immediateLip * 0.86 + lapRings * 0.66 + rapidWhitewater + stormWhitecaps, 0.0, 0.94);
+                // Thin, crisp beaded bright-white shoreline foam lace (Ref 8 top-left bank)
+                float immediateLip = (1.0 - smoothstep(0.01, 0.19, depthM))
+                    * smoothstep(0.28, 0.62, beadScallop * 0.65 + brushGrain * 0.35);
+                float shoreZone = (1.0 - smoothstep(0.05, 1.18, depthM)) * smoothstep(0.02, 0.06, depthM);
+                float ringWave = sin(depthM * 15.5 - _FreeGuyTime * 2.15 + (rA - 0.5) * 1.75 + (brushGrain - 0.5) * 1.1);
+                float lapRings = smoothstep(0.56, 0.90, ringWave) * shoreZone * smoothstep(0.32, 0.74, brushGrain);
 
-                half3 dayFoam = (half3)_FoamColor.rgb * (half)lerp(0.68, 1.0, overcast * 0.5);
+                // Shallow stream/riffle boulder V-wakes & curved whitewater streaks (depth < 1.65m in river/streams)
+                float streamWakeBand = isTail * (1.0 - smoothstep(0.85, 1.68, depthM)) * smoothstep(0.06, 0.22, depthM)
+                    * (1.0 - smoothstep(65.0, 140.0, camDist));
+                float2 boulderWake = float2(0.0, 0.0);
+                if (quality >= 0.5 && streamWakeBand > 0.01)
+                {
+                    boulderWake = SampleStreamBoulderVWakes(IN.positionWS.xz, flowDir, perpDir, _FreeGuyTime) * streamWakeBand;
+                }
+
+                // Aerated turquoise (#9be0dc) under-foam halo beneath boulder V-wakes & shoreline lace
+                float turqUnderlay = clamp(boulderWake.x * 0.68 + currentRibbon * 0.35 + immediateLip * 0.28, 0.0, 0.72);
+                waterCol = lerp(waterCol, aeratedTurquoise * (half)dayRadiance, (half)(turqUnderlay * dayF * 0.52));
+
+                float rapidWhitewater = smoothstep(0.32, 0.74, currentRibbon) * (0.14 + 0.68 * rapidHotspot);
+                float stormWhitecaps = smoothstep(0.72, 0.89, (rA + rB) * 0.5) * smoothstep(0.55, 0.95, windStr) * 0.28;
+                float foamFactor = clamp(
+                    immediateLip * 0.92 + lapRings * 0.56 + boulderWake.y * 0.88 + rapidWhitewater + stormWhitecaps,
+                    0.0,
+                    0.95);
+
+                half3 crispGouacheWhite = lerp((half3)_FoamColor.rgb, GhibliSRGB(0.980, 0.992, 0.969), 0.65h); // #fafdf7
+                half3 dayFoam = crispGouacheWhite * (half)lerp(0.72, 1.0, overcast * 0.45);
                 half3 nightFoam = GhibliSRGB(0.42, 0.78, 0.82);
                 half3 foamRadiance = lerp(nightFoam, dayFoam, (half)smoothstep(0.06, 0.68, dayF));
                 waterCol = lerp(waterCol, foamRadiance, (half)foamFactor);
@@ -514,12 +840,16 @@ Shader "FreeGuy/GhibliWaterBeerLambert"
                 waterCol = ApplyGhibliAerialPerspective(waterCol, IN.positionWS);
                 if (outBlend > 0.01)
                 {
+                    half3 skyHor = GhibliResolveSkyHorizon();
                     float farWaterFade = smoothstep(680.0, 1480.0, max(abs(IN.positionWS.x), abs(IN.positionWS.z)));
                     waterCol = lerp(waterCol, skyHor, (half)(farWaterFade * 0.88));
                 }
 
                 // Smooth shoreline feather right at signedDepthM -> 0m (zero jagged stair-step aliasing!)
-                half alpha = (half)clamp(smoothstep(-0.04, 0.26, signedDepthM) * lerp(0.80, 0.98, saturate(depthM * 0.48)) + foamFactor * 0.45, 0.0, 0.98);
+                half alpha = (half)clamp(
+                    smoothstep(-0.04, 0.24, signedDepthM) * lerp(0.82, 0.98, saturate(depthM * 0.52)) + foamFactor * 0.48,
+                    0.0,
+                    0.98);
                 return half4(waterCol, alpha);
             }
             ENDHLSL
