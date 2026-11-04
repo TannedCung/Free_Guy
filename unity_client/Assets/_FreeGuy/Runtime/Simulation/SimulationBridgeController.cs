@@ -270,6 +270,8 @@ namespace FreeGuy.Simulation
         [SerializeField] private PlayerAvatarController playerController = null;
         [SerializeField] private WebSpatialAudioDirector audioDirector = null;
         [SerializeField] private CoupledWorkshopController coupledWorkshop = null;
+        [SerializeField] private SharedGhibliDetailDirector sharedDetailDirector = null;
+        [SerializeField] private GhibliVividPondKoiDirector vividPondKoiDirector = null;
 
         private WorldVectorsManifest _manifest;
         private WorldHeightSampler _heightSampler;
@@ -332,6 +334,10 @@ namespace FreeGuy.Simulation
             if (biomeRenderer != null)
             {
                 biomeRenderer.SetQualityLevel(level);
+            }
+            if (sharedDetailDirector != null)
+            {
+                sharedDetailDirector.SetQualityLevel(level);
             }
 
             UniversalRenderPipelineAsset urpAsset =
@@ -469,6 +475,14 @@ namespace FreeGuy.Simulation
             if (biomeRenderer != null && scatterDensityTexture != null)
             {
                 biomeRenderer.BuildChunksFromScatterMap(scatterDensityTexture, _heightSampler, _manifest);
+            }
+            if (sharedDetailDirector != null)
+            {
+                sharedDetailDirector.BuildFromManifest(_heightSampler);
+            }
+            if (vividPondKoiDirector != null)
+            {
+                vividPondKoiDirector.Initialize(null, _heightSampler);
             }
             if (cameraDirector != null)
             {

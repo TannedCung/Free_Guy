@@ -16,6 +16,14 @@ import { createNaHangForestsAndMeadows } from './ForestsAndMeadows'
 import { createGhibliSunbeams, type GhibliSunbeamsSystem } from './GhibliSunbeams'
 import { GHIBLI_BREEZE_AND_KOMOREBI_SPEC } from './GhibliBreezeKomorebiSpec'
 import {
+  createSharedGhibliDetailKit,
+  type SharedGhibliDetailKitSystem,
+} from './SharedGhibliDetailKit'
+import {
+  createGhibliVividPondsAndKoi,
+  type GhibliVividPondsSystem,
+} from './GhibliVividPondsAndKoi'
+import {
   createNaHangSkyAndLighting,
   type SkyAndLightingSystem,
 } from './SkyAndLighting'
@@ -171,6 +179,11 @@ export interface NaHangDebugTelemetry {
   readonly diurnal: DiurnalPresetId
   readonly weather: NaHangWeatherId
   readonly sharedSpecVersion: string
+  readonly detailBotanicalCount: number
+  readonly detailTotalCount: number
+  readonly detailGlbHydrated: boolean
+  readonly vividPondCount: number
+  readonly koiCount: number
 }
 
 declare global {
@@ -482,6 +495,8 @@ interface RuntimeController {
   setDevDebug: (enabled: boolean) => void
   skySys: SkyAndLightingSystem
   sunbeamsSys: GhibliSunbeamsSystem
+  detailKitSys: SharedGhibliDetailKitSystem
+  vividPondsSys: GhibliVividPondsSystem
   assemblySys: WorldAssemblySystem
   collisionSys: WorldCollisionAndSurfaceSystem
   interactiveSys: InteractiveWorldEffectsSystem
@@ -1103,6 +1118,22 @@ export function World3DCanvas({
       optics: GHIBLI_BREEZE_AND_KOMOREBI_SPEC.komorebi,
     })
     scene.add(sunbeamsSys.group)
+
+    // 5B. Cross-Engine Shared .glb Botanical & Countryside Micro-Detail Scatter (23 .glb kit + catenary wires)
+    const detailKitSys = createSharedGhibliDetailKit({
+      terrain: terrainAccess,
+      sharedUniforms,
+      qualityTier: initTier,
+    })
+    scene.add(detailKitSys.group)
+
+    // 5C. Vivid Turquoise Koi Ponds & Clear Weir-Stream Pools (Kohaku Koi + crisp offset floor shadows)
+    const vividPondsSys = createGhibliVividPondsAndKoi({
+      terrain: sunbeamTerrainSource,
+      sharedUniforms,
+      initialQualityTier: initTier,
+    })
+    scene.add(vividPondsSys.group)
 
     // 5B. Zero-GC 2.5D Surface-Height & 16m Spatial-Hash Capsule Collision Engine
     //     Fuses exact rendered `terrainSys.sampleRenderedHeight`, road/dam deckSpans, 27 `walkableDecks`, 296 `placedColliders` + forest trunks!
@@ -1859,6 +1890,8 @@ export function World3DCanvas({
       skySys.applyQualityTier(tier)
       foliageSys.applyQualityTier?.(tier)
       sunbeamsSys.applyQualityTier(tier)
+      detailKitSys.applyQualityTier(tier)
+      vividPondsSys.applyQualityTier(tier)
 
       const allowDynamicActorShadows = tier === 'high'
       recordAndSetGroupShadows(avatarSys.group, allowDynamicActorShadows)
@@ -1874,6 +1907,8 @@ export function World3DCanvas({
       assemblySys.update(dt, absTimeSec, camera.position)
       foliageSys.update(dt, absTimeSec, camera.position)
       sunbeamsSys.update(dt, absTimeSec, camera.position)
+      detailKitSys.update(dt, absTimeSec)
+      vividPondsSys.update(dt, absTimeSec, camera.position)
       kineticSys.update(dt, absTimeSec, camera.position)
       avatarSys.update(
         dt,
@@ -1932,6 +1967,8 @@ export function World3DCanvas({
       const showDetail = mode !== 'terrain_blockout'
       foliageSys.group.visible = showDetail
       sunbeamsSys.group.visible = showDetail
+      detailKitSys.group.visible = showDetail
+      vividPondsSys.group.visible = showDetail
       assemblySys.group.visible = showDetail
       kineticSys.group.visible = showDetail
       avatarSys.group.visible = showDetail
@@ -2299,8 +2336,37 @@ export function World3DCanvas({
       get sharedSpecVersion() {
         return GHIBLI_BREEZE_AND_KOMOREBI_SPEC.schemaVersion
       },
+      get detailBotanicalCount() {
+        return detailKitSys.getActiveCounts().botanicalActive
+      },
+      get detailTotalCount() {
+        return detailKitSys.getActiveCounts().totalActive
+      },
+      get detailGlbHydrated() {
+        return detailKitSys.isGlbHydrated()
+      },
+      get vividPondCount() {
+        return vividPondsSys.pondCount
+      },
+      get koiCount() {
+        return vividPondsSys.activeKoiCount
+      },
     }
-    window.__naHangMapReady = true
+    let effectDisposed = false
+    if (isCaptureMode) {
+      window.__naHangMapReady = false
+      void Promise.race([
+        detailKitSys.readyPromise,
+        new Promise<void>((resolve) => setTimeout(resolve, 2500)),
+      ]).finally(() => {
+        if (effectDisposed) return
+        stepSimulation(0, simElapsedSec)
+        renderer.render(scene, camera)
+        window.__naHangMapReady = true
+      })
+    } else {
+      window.__naHangMapReady = true
+    }
 
     ctrlRef.current = {
       flyToPreset,
@@ -2332,6 +2398,8 @@ export function World3DCanvas({
       },
       skySys,
       sunbeamsSys,
+      detailKitSys,
+      vividPondsSys,
       assemblySys,
       collisionSys,
       interactiveSys,
@@ -2951,6 +3019,7 @@ export function World3DCanvas({
     rafId = requestAnimationFrame(animate)
 
     return () => {
+      effectDisposed = true
       cancelAnimationFrame(rafId)
       renderer.domElement.removeEventListener('pointerdown', onPointerDown)
       renderer.domElement.removeEventListener('pointermove', onPointerMove)
@@ -2990,6 +3059,8 @@ export function World3DCanvas({
       avatarSys.dispose()
       kineticSys.dispose()
       assemblySys.dispose()
+      vividPondsSys.dispose()
+      detailKitSys.dispose()
       sunbeamsSys.dispose()
       foliageSys.dispose()
       waterSys.dispose()

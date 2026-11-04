@@ -106,6 +106,22 @@ namespace FreeGuy.Editor
             ConfigureDataMapTexture(roadOverlayAssetPath, linearData: false, readable: false, TextureImporterCompression.CompressedHQ);
             ConfigureNoiseLutTexture(noiseLutAssetPath);
 
+            EnsureAssetFolder("Assets/_FreeGuy/Resources");
+            string repoRootDir = Path.GetFullPath(Path.Combine(projectRoot, ".."));
+            string detailPlacementsAssetPath = "Assets/_FreeGuy/Resources/ghibli_detail_placements.json";
+            string vividPondsAssetPath = "Assets/_FreeGuy/Resources/ghibli_vivid_ponds.json";
+            CopyIfExists(
+                Path.Combine(repoRootDir, "frontend/src/world3d_nahang/data/ghibli_detail_placements.json"),
+                Path.Combine(projectRoot, detailPlacementsAssetPath));
+            CopyIfExists(
+                Path.Combine(repoRootDir, "frontend/src/world3d_nahang/data/ghibli_vivid_ponds.json"),
+                Path.Combine(projectRoot, vividPondsAssetPath));
+            AssetDatabase.Refresh();
+
+            string paletteAtlasAssetPath = "Assets/_FreeGuy/Art/Textures/KazuoOgaPaletteAtlas.png";
+            ConfigurePaletteAtlasTexture(paletteAtlasAssetPath);
+            Texture2D paletteAtlasTex = AssetDatabase.LoadAssetAtPath<Texture2D>(paletteAtlasAssetPath);
+
             // 4. Shared Studio Ghibli URP Materials (saved as assets so WebGL never strips shaders!)
             Material gouacheArchMat = CreateAndSaveMaterial(
                 $"{GeneratedDir}/Mat_GhibliGouacheArch.mat",
@@ -249,6 +265,56 @@ namespace FreeGuy.Editor
                 $"{GeneratedDir}/Mat_SunlitPollen.mat",
                 "FreeGuy/GhibliKomorebiShaft",
                 InstancedBiomeRenderer.ConfigureSunlitPollenMaterial);
+
+            Material sharedGlbGouacheMat = CreateAndSaveMaterial(
+                $"{GeneratedDir}/Mat_SharedGlbGouache.mat",
+                "FreeGuy/GhibliGouacheLit",
+                m => SharedGhibliDetailDirector.ConfigureSharedGlbMaterial(m, paletteAtlasTex, doubleSided: false));
+
+            Material sharedGlbWireMat = CreateAndSaveMaterial(
+                $"{GeneratedDir}/Mat_SharedGlbCatenaryWire.mat",
+                "FreeGuy/GhibliGouacheLit",
+                m =>
+                {
+                    m.enableInstancing = false;
+                    m.SetFloat("_UseVertexColorAlbedo", 1.0f);
+                    m.SetFloat("_Roughness", 0.86f);
+                    m.SetFloat("_Metallic", 0.04f);
+                });
+
+            Material vividPondBedMat = CreateAndSaveMaterial(
+                $"{GeneratedDir}/Mat_VividPondBed.mat",
+                "FreeGuy/GhibliGouacheLit",
+                GhibliVividPondKoiDirector.ConfigurePondBedMaterial);
+
+            Material vividPondPropsMat = CreateAndSaveMaterial(
+                $"{GeneratedDir}/Mat_VividPondProps.mat",
+                "FreeGuy/GhibliGouacheLit",
+                m =>
+                {
+                    GhibliVividPondKoiDirector.ConfigurePondGouacheInstancedMaterial(m);
+                    m.enableInstancing = false;
+                });
+
+            Material vividPondKoiMat = CreateAndSaveMaterial(
+                $"{GeneratedDir}/Mat_VividPondKoi.mat",
+                "FreeGuy/GhibliGouacheLit",
+                GhibliVividPondKoiDirector.ConfigurePondGouacheInstancedMaterial);
+
+            Material vividPondShadowMat = CreateAndSaveMaterial(
+                $"{GeneratedDir}/Mat_VividPondShadow.mat",
+                "FreeGuy/GhibliFoliageInstanced",
+                GhibliVividPondKoiDirector.ConfigurePondShadowMaterial);
+
+            Material vividPondEelgrassMat = CreateAndSaveMaterial(
+                $"{GeneratedDir}/Mat_VividPondEelgrass.mat",
+                "FreeGuy/GhibliFoliageInstanced",
+                GhibliVividPondKoiDirector.ConfigurePondEelgrassMaterial);
+
+            Material vividPondCausticMat = CreateAndSaveMaterial(
+                $"{GeneratedDir}/Mat_VividPondCaustic.mat",
+                "FreeGuy/GhibliFoliageInstanced",
+                GhibliVividPondKoiDirector.ConfigurePondCausticMaterial);
 
             // 5. Construct NaHangWorld.unity Scene
             Scene scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
@@ -528,6 +594,15 @@ namespace FreeGuy.Editor
             Mesh sunlitPollenMesh  = SaveGeneratedMesh(InstancedBiomeRenderer.BuildSunlitPollenMoteMesh(),     "SunlitPollenMote_Mesh");
             Mesh scooterMesh       = SaveGeneratedMesh(NaHangLandmarkSynthesizer.BuildScooterWithRiderMesh(),  "ScooterWithRider_Mesh");
 
+            Mesh poppyTapestryGlbMesh = LoadAndBakeImportedGlbMesh("Assets/_FreeGuy/Art/Models/ghibli_poppy_cosmos_tapestry.glb", "SharedGlb_PoppyCosmosTapestry_Mesh");
+            Mesh daylilyClumpGlbMesh  = LoadAndBakeImportedGlbMesh("Assets/_FreeGuy/Art/Models/ghibli_daylily_clump.glb", "SharedGlb_DaylilyClump_Mesh");
+            Mesh sunflowerGlbMesh     = LoadAndBakeImportedGlbMesh("Assets/_FreeGuy/Art/Models/ghibli_sunflower_cluster.glb", "SharedGlb_SunflowerCluster_Mesh");
+            Mesh weepingWillowGlbMesh = LoadAndBakeImportedGlbMesh("Assets/_FreeGuy/Art/Models/ghibli_weeping_willow.glb", "SharedGlb_WeepingWillow_Mesh");
+            Mesh slenderCypressGlbMesh = LoadAndBakeImportedGlbMesh("Assets/_FreeGuy/Art/Models/ghibli_slender_cypress.glb", "SharedGlb_SlenderCypress_Mesh");
+            Mesh riceSeedlingGlbMesh  = LoadAndBakeImportedGlbMesh("Assets/_FreeGuy/Art/Models/ghibli_rice_seedling_row.glb", "SharedGlb_RiceSeedlingRow_Mesh");
+            Mesh utilityPoleGlbMesh   = LoadAndBakeImportedGlbMesh("Assets/_FreeGuy/Art/Models/ghibli_countryside_utility_pole.glb", "SharedGlb_CountrysideUtilityPole_Mesh");
+            Mesh flowerPondIsletGlbMesh = LoadAndBakeImportedGlbMesh("Assets/_FreeGuy/Art/Models/ghibli_flower_pond_islet_and_steps.glb", "SharedGlb_FlowerPondIsletSteps_Mesh");
+
             GameObject scooterPrefab  = SaveMeshPrefab("CorridorScooter.prefab", scooterMesh, gouacheArchMat);
             GameObject boatPrefab     = SaveMeshPrefab("CorridorTourCruiser.prefab", cruiserMesh, gouacheArchMat);
             GameObject villagerPrefab = BuildAndSaveVillagerHumanoidPrefab(gouacheArchMat);
@@ -541,6 +616,8 @@ namespace FreeGuy.Editor
             FaunaHabitatController fauna = bridgeGo.AddComponent<FaunaHabitatController>();
             KineticCorridorSystem corridors = bridgeGo.AddComponent<KineticCorridorSystem>();
             InstancedBiomeRenderer biome = bridgeGo.AddComponent<InstancedBiomeRenderer>();
+            SharedGhibliDetailDirector sharedDetail = bridgeGo.AddComponent<SharedGhibliDetailDirector>();
+            GhibliVividPondKoiDirector vividPonds = bridgeGo.AddComponent<GhibliVividPondKoiDirector>();
             FreeGuyCameraDirector camDir = bridgeGo.AddComponent<FreeGuyCameraDirector>();
             PlayerAvatarController player = bridgeGo.AddComponent<PlayerAvatarController>();
             WebSpatialAudioDirector audio = bridgeGo.AddComponent<WebSpatialAudioDirector>();
@@ -598,6 +675,46 @@ namespace FreeGuy.Editor
             biomeSo.FindProperty("sunlitPollenMaterial").objectReferenceValue = sunlitPollenMat;
             biomeSo.ApplyModifiedPropertiesWithoutUndo();
 
+            TextAsset vectorsTextAsset = AssetDatabase.LoadAssetAtPath<TextAsset>(vectorsAssetPath);
+            TextAsset coreRawTextAsset = AssetDatabase.LoadAssetAtPath<TextAsset>(coreRawAssetPath);
+            TextAsset detailPlacementsTextAsset = AssetDatabase.LoadAssetAtPath<TextAsset>(detailPlacementsAssetPath);
+            TextAsset vividPondsTextAsset = AssetDatabase.LoadAssetAtPath<TextAsset>(vividPondsAssetPath);
+
+            SerializedObject sharedDetailSo = new SerializedObject(sharedDetail);
+            sharedDetailSo.FindProperty("placementsJsonAsset").objectReferenceValue = detailPlacementsTextAsset;
+            sharedDetailSo.FindProperty("worldVectorsJsonAsset").objectReferenceValue = vectorsTextAsset;
+            sharedDetailSo.FindProperty("terrainCoreRawAsset").objectReferenceValue = coreRawTextAsset;
+            sharedDetailSo.FindProperty("poppyCosmosTapestryMesh").objectReferenceValue = poppyTapestryGlbMesh;
+            sharedDetailSo.FindProperty("poppyCosmosTapestryMaterial").objectReferenceValue = sharedGlbGouacheMat;
+            sharedDetailSo.FindProperty("daylilyClumpMesh").objectReferenceValue = daylilyClumpGlbMesh;
+            sharedDetailSo.FindProperty("daylilyClumpMaterial").objectReferenceValue = sharedGlbGouacheMat;
+            sharedDetailSo.FindProperty("sunflowerClusterMesh").objectReferenceValue = sunflowerGlbMesh;
+            sharedDetailSo.FindProperty("sunflowerClusterMaterial").objectReferenceValue = sharedGlbGouacheMat;
+            sharedDetailSo.FindProperty("weepingWillowMesh").objectReferenceValue = weepingWillowGlbMesh;
+            sharedDetailSo.FindProperty("weepingWillowMaterial").objectReferenceValue = sharedGlbGouacheMat;
+            sharedDetailSo.FindProperty("slenderCypressMesh").objectReferenceValue = slenderCypressGlbMesh;
+            sharedDetailSo.FindProperty("slenderCypressMaterial").objectReferenceValue = sharedGlbGouacheMat;
+            sharedDetailSo.FindProperty("riceSeedlingRowMesh").objectReferenceValue = riceSeedlingGlbMesh;
+            sharedDetailSo.FindProperty("riceSeedlingRowMaterial").objectReferenceValue = sharedGlbGouacheMat;
+            sharedDetailSo.FindProperty("countrysideUtilityPoleMesh").objectReferenceValue = utilityPoleGlbMesh;
+            sharedDetailSo.FindProperty("countrysideUtilityPoleMaterial").objectReferenceValue = sharedGlbGouacheMat;
+            sharedDetailSo.FindProperty("flowerPondIsletStepsMesh").objectReferenceValue = flowerPondIsletGlbMesh;
+            sharedDetailSo.FindProperty("flowerPondIsletStepsMaterial").objectReferenceValue = sharedGlbGouacheMat;
+            sharedDetailSo.FindProperty("catenaryWireMaterial").objectReferenceValue = sharedGlbWireMat;
+            sharedDetailSo.ApplyModifiedPropertiesWithoutUndo();
+
+            vividPonds.ConfigureAssets(
+                vividPondsTextAsset,
+                vectorsTextAsset,
+                coreRawTextAsset,
+                vividPondBedMat,
+                vividPondPropsMat,
+                vividPondKoiMat,
+                vividPondShadowMat,
+                vividPondEelgrassMat,
+                vividPondCausticMat);
+            EditorUtility.SetDirty(vividPonds);
+
             SerializedObject dynSo = new SerializedObject(dynAnim);
             AssignTransformArray(dynSo.FindProperty("waterwheelRotors"), waterwheelRotors);
             AssignTransformArray(dynSo.FindProperty("floatingStructures"), floatingTransforms);
@@ -629,6 +746,8 @@ namespace FreeGuy.Editor
             bridgeSo.FindProperty("playerController").objectReferenceValue = player;
             bridgeSo.FindProperty("audioDirector").objectReferenceValue = audio;
             bridgeSo.FindProperty("coupledWorkshop").objectReferenceValue = workshop;
+            bridgeSo.FindProperty("sharedDetailDirector").objectReferenceValue = sharedDetail;
+            bridgeSo.FindProperty("vividPondKoiDirector").objectReferenceValue = vividPonds;
             bridgeSo.ApplyModifiedPropertiesWithoutUndo();
 
             EditorSceneManager.SaveScene(scene, DefaultScenePath);
@@ -1395,6 +1514,73 @@ namespace FreeGuy.Editor
             importer.isReadable = readable;
             importer.wrapMode = TextureWrapMode.Clamp;
             importer.textureCompression = compression;
+            importer.SaveAndReimport();
+        }
+
+        private static Mesh LoadAndBakeImportedGlbMesh(string glbAssetPath, string savedMeshName)
+        {
+            GameObject rootGo = AssetDatabase.LoadAssetAtPath<GameObject>(glbAssetPath);
+            if (rootGo != null)
+            {
+                MeshFilter[] filters = rootGo.GetComponentsInChildren<MeshFilter>(includeInactive: true);
+                if (filters != null && filters.Length > 0)
+                {
+                    Matrix4x4 rootWorldToLocal = rootGo.transform.worldToLocalMatrix;
+                    List<CombineInstance> combines = new List<CombineInstance>(filters.Length);
+                    int totalVerts = 0;
+                    for (int i = 0; i < filters.Length; i++)
+                    {
+                        Mesh sub = filters[i].sharedMesh;
+                        if (sub == null) continue;
+                        totalVerts += sub.vertexCount;
+                        combines.Add(new CombineInstance
+                        {
+                            mesh = sub,
+                            transform = rootWorldToLocal * filters[i].transform.localToWorldMatrix
+                        });
+                    }
+
+                    if (combines.Count > 0)
+                    {
+                        Mesh baked = new Mesh { name = savedMeshName };
+                        if (totalVerts > 65000)
+                        {
+                            baked.indexFormat = IndexFormat.UInt32;
+                        }
+                        baked.CombineMeshes(combines.ToArray(), mergeSubMeshes: true, useMatrices: true);
+                        baked.RecalculateBounds();
+                        return SaveGeneratedMesh(baked, savedMeshName);
+                    }
+                }
+            }
+
+            UnityEngine.Object[] allSubAssets = AssetDatabase.LoadAllAssetsAtPath(glbAssetPath);
+            for (int i = 0; i < allSubAssets.Length; i++)
+            {
+                if (allSubAssets[i] is Mesh directMesh && directMesh.vertexCount > 0)
+                {
+                    Mesh copy = UnityEngine.Object.Instantiate(directMesh);
+                    copy.name = savedMeshName;
+                    copy.RecalculateBounds();
+                    return SaveGeneratedMesh(copy, savedMeshName);
+                }
+            }
+
+            Debug.LogWarning($"[FreeGuyRegionImporter] Could not extract Mesh from {glbAssetPath}; runtime fallback will be used.");
+            return null;
+        }
+
+        private static void ConfigurePaletteAtlasTexture(string assetPath)
+        {
+            TextureImporter importer = AssetImporter.GetAtPath(assetPath) as TextureImporter;
+            if (importer == null) return;
+            importer.sRGBTexture = true;
+            importer.isReadable = false;
+            importer.mipmapEnabled = true;
+            importer.alphaIsTransparency = false;
+            importer.wrapMode = TextureWrapMode.Clamp;
+            importer.filterMode = FilterMode.Bilinear;
+            importer.textureCompression = TextureImporterCompression.Uncompressed;
             importer.SaveAndReimport();
         }
 
