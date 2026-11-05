@@ -1537,6 +1537,7 @@ export function createGhibliVividPondsAndKoi(
     side: THREE.DoubleSide,
     fog: false,
     vertexShader: /* glsl */ `
+      uniform float uPondTime;
       attribute vec3 color;
       attribute vec4 aEelgrassMeta;
       varying vec3 vColor;
@@ -1637,6 +1638,7 @@ export function createGhibliVividPondsAndKoi(
     side: THREE.DoubleSide,
     fog: false,
     vertexShader: /* glsl */ `
+      uniform float uPondTime;
       attribute vec4 aCausticMeta;
       varying float vArmT;
       varying float vPulse;
@@ -1663,7 +1665,7 @@ export function createGhibliVividPondsAndKoi(
         float tipFade = 1.0 - smoothstep(0.55, 1.0, vArmT);
         float alpha = clamp(tipFade * vPulse * dayGate * 0.56, 0.0, 1.0);
         if (alpha < 0.01) discard;
-        gl_FragColor = vec4(uColCaustic * alpha, alpha);
+        gl_FragColor = vec4(uColCaustic, alpha);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }

@@ -82,7 +82,16 @@ describe('GhibliVividPondsAndKoi — Studio Ghibli Ref 8 & Ref 9 Vivid Koi Ponds
     expect(sys.koiMesh.count).toBe(expectedFishTotal)
     expect(sys.shadowMesh.count).toBe(expectedFishTotal)
 
-    // Verify zero accidental JS `Math.` leakage inside any custom GLSL ShaderMaterial
+    // Verify zero accidental JS `Math.` leakage & explicit `uPondTime` declarations across custom GLSL ShaderMaterials
+    expect((sys.eelgrassMesh.material as THREE.ShaderMaterial).vertexShader).toContain(
+      'uniform float uPondTime;'
+    )
+    expect((sys.causticMesh.material as THREE.ShaderMaterial).vertexShader).toContain(
+      'uniform float uPondTime;'
+    )
+    expect((sys.causticMesh.material as THREE.ShaderMaterial).fragmentShader).toContain(
+      'gl_FragColor = vec4(uColCaustic, alpha);'
+    )
     sys.group.traverse((obj) => {
       if (obj instanceof THREE.Mesh && obj.material instanceof THREE.ShaderMaterial) {
         expect(obj.material.vertexShader).not.toContain('Math.')
