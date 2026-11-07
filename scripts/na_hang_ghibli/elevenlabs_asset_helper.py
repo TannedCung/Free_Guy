@@ -115,7 +115,7 @@ def paced_elevenlabs_post(url: str, payload: dict[str, Any], api_key: str, min_g
             method="POST",
         )
         try:
-            with urllib.request.urlopen(req, timeout=150) as resp:
+            with urllib.request.urlopen(req, timeout=300) as resp:
                 data = resp.read()
                 if len(data) < 512:
                     raise RuntimeError(f"Unexpectedly small response ({len(data)} bytes)")
@@ -228,14 +228,14 @@ def master_to_ogg(raw_mp3: Path, dst_ogg: Path, kind: str) -> dict[str, Any]:
             str(tmp_ogg),
         ]
     elif kind == "bgm_track":
-        fade_in_d = min(1.2, dur * 0.08)
-        fade_out_d = min(2.4, dur * 0.10)
+        fade_in_d = min(2.0, dur * 0.06)
+        fade_out_d = min(3.2, dur * 0.08)
         fade_out_st = max(fade_in_d + 0.5, dur - fade_out_d)
         af = (
             f"aresample=48000,"
             f"loudnorm=I=-16:TP=-1.5:LRA=11,"
-            f"afade=t=in:st=0:d={fade_in_d:.3f},"
-            f"afade=t=out:st={fade_out_st:.3f}:d={fade_out_d:.3f}"
+            f"afade=t=in:st=0:d={fade_in_d:.3f}:curve=qsin,"
+            f"afade=t=out:st={fade_out_st:.3f}:d={fade_out_d:.3f}:curve=qsin"
         )
         cmd = [
             "ffmpeg",
@@ -253,7 +253,7 @@ def master_to_ogg(raw_mp3: Path, dst_ogg: Path, kind: str) -> dict[str, Any]:
             "-c:a",
             "libvorbis",
             "-q:a",
-            "6",
+            "5",
             str(tmp_ogg),
         ]
     else:
@@ -300,8 +300,15 @@ def process_spec(spec_path: Path, force: bool = False) -> list[dict[str, Any]]:
         dst_ogg = OUT_ROOT / subdir / f"{asset_id}.ogg"
 
         expected_ch = 2 if kind == "bgm_track" else 1
+        min_expected_dur = float(item.get("min_duration_sec", float(item.get("duration_sec", 1.0)) * 0.72))
         existing = probe_audio(dst_ogg)
-        if existing and not force and existing["channels"] == expected_ch and existing["sampleRate"] == 48000:
+        if (
+            existing
+            and not force
+            and existing["channels"] == expected_ch
+            and existing["sampleRate"] == 48000
+            and existing["durationSec"] >= min_expected_dur
+        ):
             print(
                 f"[{domain} {idx}/{len(items)}] CACHED {asset_id} ({existing['durationSec']}s, {existing['channels']}ch)",
                 flush=True,
@@ -319,9 +326,9 @@ def process_spec(spec_path: Path, force: bool = False) -> list[dict[str, Any]]:
             )
             continue
 
-        print(f"[{domain} {idx}/{len(items)}] GENERATING {asset_id} ({kind}, {item['duration_sec']}s)...", flush=True)
+        print(f"[{domain} {idx}/{len(items)}] GENERATING {asset_id} ({kind}, target ~{item['duration_sec']}s)...", flush=True)
         if kind in ("sfx_loop", "sfx_oneshot"):
-            payload = {
+            payload: dict[str, Any] = {
                 "text": item["prompt"],
                 "duration_seconds": float(item["duration_sec"]),
                 "prompt_influence": float(item.get("prompt_influence", 0.55)),
@@ -335,16 +342,21 @@ def process_spec(spec_path: Path, force: bool = False) -> list[dict[str, Any]]:
                 min_gap_sec=0.85,
             )
         elif kind == "bgm_track":
-            payload = {
-                "prompt": item["prompt"],
-                "music_length_ms": int(round(float(item["duration_sec"]) * 1000)),
-                "force_instrumental": bool(item.get("force_instrumental", True)),
-            }
+            if "composition_plan" in item:
+                payload = {
+                    "composition_plan": item["composition_plan"],
+                }
+            else:
+                payload = {
+                    "prompt": item["prompt"],
+                    "music_length_ms": int(round(float(item["duration_sec"]) * 1000)),
+                    "force_instrumental": bool(item.get("force_instrumental", True)),
+                }
             raw_bytes = paced_elevenlabs_post(
                 "https://api.elevenlabs.io/v1/music",
                 payload,
                 api_key,
-                min_gap_sec=1.6,
+                min_gap_sec=2.0,
             )
         else:
             raise ValueError(f"Unknown kind: {kind}")

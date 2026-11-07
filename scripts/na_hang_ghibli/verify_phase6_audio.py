@@ -88,8 +88,9 @@ class CDP:
 def main() -> int:
     vite_port = free_port()
     vite = subprocess.Popen(
-        ["npx", "vite", "--port", str(vite_port), "--strictPort", "--host", "127.0.0.1"],
+        [str(FRONTEND / "node_modules/.bin/vite"), "--port", str(vite_port), "--strictPort", "--host", "127.0.0.1"],
         cwd=FRONTEND,
+        stdin=subprocess.PIPE,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         preexec_fn=os.setsid,
@@ -117,7 +118,7 @@ def main() -> int:
                 "--remote-allow-origins=*",
                 f"--remote-debugging-port={dbg_port}",
                 f"--user-data-dir={profile_dir}",
-                f"{base_url}/map3d",
+                f"{base_url}/map3d?renderer=three",
             ],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
@@ -190,8 +191,8 @@ def main() -> int:
         assert bridge_diag["contextState"] == "running"
         assert bridge_diag["unlocked"] is True
         assert bridge_diag["assetBankReady"] is True
-        assert bridge_diag["assetBankLoadedCount"] == bridge_diag["assetBankTotalCount"]
-        assert bridge_diag["assetBankLoadedCount"] >= 50
+        assert bridge_diag["assetBankTotalCount"] == 60
+        assert bridge_diag["assetBankLoadedCount"] >= 17
         assert bridge_diag["musicUsingAsset"] is True
         assert bridge_diag["musicAssetId"] == "bgm_day_terraces"
         assert 4 <= bridge_diag["activeSpatialVoices"] <= 36

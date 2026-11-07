@@ -4,37 +4,1026 @@
     {
       "id": "bgm_dawn_mist",
       "kind": "bgm_track",
-      "duration_sec": 42.0,
+      "duration_sec": 210.0,
+      "min_duration_sec": 185.0,
       "force_instrumental": true,
-      "prompt": "Intimate F Lydian pastoral chamber miniature at 74 BPM evoking mist rising over an emerald mountain gorge at dawn; warm felt upright piano playing open ninth and quartal voicings with gentle rubato, delicate breathy Vietnamese bamboo transverse flute melody, soft plucked three-string hollow gourd lute harmonics, crystalline celesta dewdrops, and lyrical solo cello sustain; purely instrumental acoustic chamber score, warm natural wooden hall."
+      "composition_plan": {
+        "positive_global_styles": [
+          "purely instrumental acoustic pastoral chamber film score",
+          "Northern Vietnam highland folk and chamber fusion",
+          "F Lydian and D pentatonic harmony",
+          "72 BPM continuous gentle flowing motion",
+          "warm upright felt piano flowing ninth arpeggios",
+          "Vietnamese plucked three-string hollow gourd lute dan tinh",
+          "breathy highland bamboo transverse flute sao truc",
+          "sustained singing solo cello and warm chamber string quartet pad",
+          "crystalline celesta",
+          "warm natural timber concert hall acoustics"
+        ],
+        "negative_global_styles": [
+          "vocals",
+          "singing",
+          "lyrics",
+          "spoken word",
+          "synthesizers",
+          "electronic beats",
+          "rock drums",
+          "heavy percussion",
+          "electric guitar",
+          "dead silence",
+          "long silent pauses",
+          "dropouts",
+          "abrupt ending"
+        ],
+        "sections": [
+          {
+            "section_name": "Cyclic Intro - Morning Mist Arpeggios",
+            "duration_ms": 32000,
+            "positive_local_styles": [
+              "F Lydian 72 BPM continuous gentle flowing pulse",
+              "flowing warm upright felt piano open fifths and major ninth arpeggios",
+              "soft sustained warm solo cello and violin harmonic pad",
+              "crystalline celesta dewdrops and delicate plucked three-string hollow gourd lute dan tinh phrases"
+            ],
+            "negative_local_styles": [
+              "vocals",
+              "singing",
+              "lyrics",
+              "synthesizers",
+              "rock drums",
+              "loud brass",
+              "dead silence",
+              "long silent pauses",
+              "dropouts"
+            ],
+            "lines": []
+          },
+          {
+            "section_name": "First Theme - Bamboo Flute Over Gorge",
+            "duration_ms": 38000,
+            "positive_local_styles": [
+              "F Lydian 72 BPM",
+              "breathy highland bamboo transverse flute sao truc lyrical rising melody",
+              "continuous warm upright felt piano add9 and quartal arpeggios",
+              "sustained warm solo cello harmonic cushion and gentle plucked gourd lute dan tinh counter-phrases"
+            ],
+            "negative_local_styles": [
+              "vocals",
+              "singing",
+              "lyrics",
+              "synthesizers",
+              "rock drums",
+              "dead silence",
+              "long silent pauses",
+              "dropouts"
+            ],
+            "lines": []
+          },
+          {
+            "section_name": "Pastoral Blooming - Cello and Gourd Lute Dialogue",
+            "duration_ms": 38000,
+            "positive_local_styles": [
+              "F Lydian and D pentatonic 72 BPM",
+              "warm singing solo cello countermelody",
+              "conversational call and response between plucked gourd lute dan tinh with pentatonic grace-note slides and bamboo flute sao truc",
+              "continuous legato chamber string quartet cushion and flowing felt piano"
+            ],
+            "negative_local_styles": [
+              "vocals",
+              "singing",
+              "lyrics",
+              "synthesizers",
+              "rock drums",
+              "dead silence",
+              "long silent pauses",
+              "dropouts"
+            ],
+            "lines": []
+          },
+          {
+            "section_name": "Intimate Chamber Interlude - Flowing Mist Arpeggios",
+            "duration_ms": 34000,
+            "positive_local_styles": [
+              "F Lydian 72 BPM tender continuous chamber flow",
+              "continuous gentle flowing upright felt piano ninth and sixth arpeggios",
+              "sustained warm solo cello and violin harmonic pad",
+              "delicate lyrical three-string hollow gourd lute dan tinh phrases and soft bamboo flute sao truc echoes"
+            ],
+            "negative_local_styles": [
+              "vocals",
+              "singing",
+              "lyrics",
+              "synthesizers",
+              "rock drums",
+              "dense orchestration",
+              "dead silence",
+              "long silent pauses",
+              "dropouts"
+            ],
+            "lines": []
+          },
+          {
+            "section_name": "Sunrise Arch - Luminous Chamber Ensemble",
+            "duration_ms": 36000,
+            "positive_local_styles": [
+              "F Lydian major seventh sharp-eleven voicings 72 BPM",
+              "soaring highland bamboo transverse flute sao truc with natural delayed vibrato",
+              "warm legato chamber string quartet swell",
+              "lush continuous upright felt piano rolled arpeggios and tender gourd lute dan tinh filigree"
+            ],
+            "negative_local_styles": [
+              "vocals",
+              "singing",
+              "lyrics",
+              "synthesizers",
+              "rock drums",
+              "dead silence",
+              "long silent pauses",
+              "dropouts"
+            ],
+            "lines": []
+          },
+          {
+            "section_name": "Cyclic Return Outro - Morning Mist Arpeggios",
+            "duration_ms": 32000,
+            "positive_local_styles": [
+              "F Lydian 72 BPM returning to exact opening continuous gentle flowing texture",
+              "flowing warm upright felt piano open fifths and major ninth arpeggios",
+              "soft sustained warm solo cello and violin harmonic pad",
+              "crystalline celesta dewdrops and delicate plucked three-string hollow gourd lute dan tinh resolving smoothly"
+            ],
+            "negative_local_styles": [
+              "vocals",
+              "singing",
+              "lyrics",
+              "synthesizers",
+              "rock drums",
+              "dead silence",
+              "long silent pauses",
+              "dropouts",
+              "abrupt ending"
+            ],
+            "lines": []
+          }
+        ]
+      }
     },
     {
       "id": "bgm_day_terraces",
       "kind": "bgm_track",
-      "duration_sec": 45.0,
+      "duration_sec": 240.0,
+      "min_duration_sec": 185.0,
       "force_instrumental": true,
-      "prompt": "Warm sunlit pastoral chamber piece in G major add9 and pentatonic harmony at 88 BPM evoking peaceful green mountain terraces and a clear emerald river valley; buoyant felt upright piano voicings, cheerful plucked Vietnamese three-string gourd lute melody with graceful pentatonic ornaments, airy bamboo transverse flute phrases, and warm legato and pizzicato string quartet accompaniment; purely instrumental acoustic chamber score."
+      "composition_plan": {
+        "positive_global_styles": [
+          "purely instrumental sunlit pastoral acoustic chamber score",
+          "Northern Vietnam highland folk and warm chamber music fusion",
+          "G Lydian and G major add9 with E pentatonic color",
+          "86 BPM buoyant graceful walking tempo",
+          "warm upright felt piano",
+          "Vietnamese plucked three-string hollow gourd lute dan tinh",
+          "airy highland bamboo transverse flute sao truc",
+          "warm legato and pizzicato string quartet with solo cello"
+        ],
+        "negative_global_styles": [
+          "vocals",
+          "singing",
+          "lyrics",
+          "spoken word",
+          "synthesizers",
+          "electronic beats",
+          "rock drums",
+          "electric guitar",
+          "abrupt ending"
+        ],
+        "sections": [
+          {
+            "section_name": "Cyclic Intro - Sunlit Terrace Ostinato",
+            "duration_ms": 32000,
+            "positive_local_styles": [
+              "G major add9 and E pentatonic 86 BPM",
+              "gentle rhythmic plucked three-string hollow gourd lute dan tinh ostinato",
+              "warm upright felt piano open fifths and add9 chords",
+              "peaceful sunlit mountain morning mood"
+            ],
+            "negative_local_styles": [
+              "vocals",
+              "singing",
+              "lyrics",
+              "synthesizers",
+              "rock drums"
+            ],
+            "lines": []
+          },
+          {
+            "section_name": "Main Pastoral Theme - Felt Piano and Gourd Lute",
+            "duration_ms": 36000,
+            "positive_local_styles": [
+              "G major add9 86 BPM",
+              "uplifting lyrical upright felt piano right-hand theme",
+              "cheerful Vietnamese three-string gourd lute dan tinh trading sunlit pentatonic grace-note slides",
+              "light warm pizzicato cello bass"
+            ],
+            "negative_local_styles": [
+              "vocals",
+              "singing",
+              "lyrics",
+              "synthesizers",
+              "rock drums"
+            ],
+            "lines": []
+          },
+          {
+            "section_name": "Highland Soaring - Bamboo Flute Over Emerald Water",
+            "duration_ms": 38000,
+            "positive_local_styles": [
+              "G Lydian and C major seventh sharp-eleven 86 BPM",
+              "airy highland bamboo transverse flute sao truc soaring melody",
+              "warm legato chamber string quartet harmony",
+              "buoyant felt upright piano and gourd lute dan tinh accompaniment"
+            ],
+            "negative_local_styles": [
+              "vocals",
+              "singing",
+              "lyrics",
+              "synthesizers",
+              "rock drums"
+            ],
+            "lines": []
+          },
+          {
+            "section_name": "Breathing Interlude - Courtyards in Quiet Breeze",
+            "duration_ms": 32000,
+            "positive_local_styles": [
+              "G major 6/9 gentle rubato",
+              "spacious airy chamber interlude with open pauses",
+              "intimate sparse solo upright felt piano voicings",
+              "delicate quiet plucks on three-string hollow gourd lute dan tinh"
+            ],
+            "negative_local_styles": [
+              "vocals",
+              "singing",
+              "lyrics",
+              "synthesizers",
+              "rock drums",
+              "dense tutti"
+            ],
+            "lines": []
+          },
+          {
+            "section_name": "Playful Folk Variation - Dan Tinh and Pizzicato Strings",
+            "duration_ms": 36000,
+            "positive_local_styles": [
+              "E pentatonic and G major add9 86 BPM",
+              "expressive solo three-string gourd lute dan tinh folk-inspired variation",
+              "subtle gentle shimmer of ceremonial brass jingle rings xoc nhac",
+              "playful pizzicato string quartet and bamboo flute sao truc echoes"
+            ],
+            "negative_local_styles": [
+              "vocals",
+              "singing",
+              "lyrics",
+              "synthesizers",
+              "rock drums"
+            ],
+            "lines": []
+          },
+          {
+            "section_name": "Radiant Valley Recapitulation",
+            "duration_ms": 34000,
+            "positive_local_styles": [
+              "G Lydian and C major ninth 86 BPM",
+              "warm chamber ensemble blossoming",
+              "upright felt piano and lyrical solo cello countermelody",
+              "soaring bamboo transverse flute sao truc and weaving gourd lute dan tinh"
+            ],
+            "negative_local_styles": [
+              "vocals",
+              "singing",
+              "lyrics",
+              "synthesizers",
+              "rock drums"
+            ],
+            "lines": []
+          },
+          {
+            "section_name": "Cyclic Return Outro - Sunlit Terrace Ostinato",
+            "duration_ms": 32000,
+            "positive_local_styles": [
+              "G major add9 and E pentatonic 86 BPM returning to exact opening sparse texture",
+              "gentle rhythmic plucked three-string hollow gourd lute dan tinh ostinato",
+              "warm upright felt piano open fifths and add9 chords settling softly"
+            ],
+            "negative_local_styles": [
+              "vocals",
+              "singing",
+              "lyrics",
+              "synthesizers",
+              "rock drums",
+              "abrupt ending"
+            ],
+            "lines": []
+          }
+        ]
+      }
+    },
+    {
+      "id": "bgm_day_river_breeze",
+      "kind": "bgm_track",
+      "duration_sec": 210.0,
+      "min_duration_sec": 185.0,
+      "force_instrumental": true,
+      "composition_plan": {
+        "positive_global_styles": [
+          "purely instrumental pastoral acoustic chamber score",
+          "Vietnamese highland folk instruments with lush chamber strings and piano",
+          "D major 6/9 and G pentatonic harmony",
+          "80 BPM flowing river breeze tempo",
+          "warm upright felt piano",
+          "Vietnamese plucked three-string hollow gourd lute dan tinh",
+          "breathy transverse bamboo flute sao truc",
+          "singing solo cello, chamber strings, and soft celesta"
+        ],
+        "negative_global_styles": [
+          "vocals",
+          "singing",
+          "lyrics",
+          "spoken word",
+          "synthesizers",
+          "electronic beats",
+          "rock drums",
+          "electric guitar",
+          "abrupt ending"
+        ],
+        "sections": [
+          {
+            "section_name": "Cyclic Intro - Ripples on Emerald Current",
+            "duration_ms": 32000,
+            "positive_local_styles": [
+              "D major 6/9 and G pentatonic 80 BPM",
+              "flowing upright felt piano arpeggiated sixths and ninths",
+              "delicate plucked three-string hollow gourd lute dan tinh harmonics"
+            ],
+            "negative_local_styles": [
+              "vocals",
+              "singing",
+              "lyrics",
+              "synthesizers",
+              "rock drums"
+            ],
+            "lines": []
+          },
+          {
+            "section_name": "River Breeze Theme - Bamboo Flute and Felt Piano",
+            "duration_ms": 38000,
+            "positive_local_styles": [
+              "D major 6/9 80 BPM",
+              "graceful breathy highland transverse bamboo flute sao truc melody",
+              "warm upright felt piano accompaniment and gentle gourd lute dan tinh plucks"
+            ],
+            "negative_local_styles": [
+              "vocals",
+              "singing",
+              "lyrics",
+              "synthesizers",
+              "rock drums"
+            ],
+            "lines": []
+          },
+          {
+            "section_name": "Cove Reflections - Solo Cello and Dan Tinh Duet",
+            "duration_ms": 36000,
+            "positive_local_styles": [
+              "G major ninth and B minor seventh 80 BPM",
+              "warm lyrical solo cello singing countermelody",
+              "expressive Vietnamese three-string gourd lute dan tinh pentatonic grace slides and soft chamber strings"
+            ],
+            "negative_local_styles": [
+              "vocals",
+              "singing",
+              "lyrics",
+              "synthesizers",
+              "rock drums"
+            ],
+            "lines": []
+          },
+          {
+            "section_name": "Breathing Interlude - Sunlit Water Droplets",
+            "duration_ms": 34000,
+            "positive_local_styles": [
+              "D major add9 spacious rubato",
+              "airy quiet chamber stillness with generous breathing pauses",
+              "sparse high upright felt piano droplets, soft celesta bell glints, and quiet solo gourd lute dan tinh"
+            ],
+            "negative_local_styles": [
+              "vocals",
+              "singing",
+              "lyrics",
+              "synthesizers",
+              "rock drums",
+              "dense ensemble"
+            ],
+            "lines": []
+          },
+          {
+            "section_name": "Wind Through Bamboo Groves - Chamber Tutti",
+            "duration_ms": 38000,
+            "positive_local_styles": [
+              "D Lydian and G major 6/9 80 BPM",
+              "uplifting chamber bloom uniting transverse bamboo flute sao truc and singing upright felt piano",
+              "warm legato string quartet and buoyant gourd lute dan tinh ostinato"
+            ],
+            "negative_local_styles": [
+              "vocals",
+              "singing",
+              "lyrics",
+              "synthesizers",
+              "rock drums"
+            ],
+            "lines": []
+          },
+          {
+            "section_name": "Cyclic Return Outro - Ripples on Emerald Current",
+            "duration_ms": 32000,
+            "positive_local_styles": [
+              "D major 6/9 and G pentatonic 80 BPM returning to exact opening gentle register",
+              "flowing upright felt piano arpeggiated sixths and ninths",
+              "delicate plucked three-string hollow gourd lute dan tinh harmonics fading gracefully"
+            ],
+            "negative_local_styles": [
+              "vocals",
+              "singing",
+              "lyrics",
+              "synthesizers",
+              "rock drums",
+              "abrupt ending"
+            ],
+            "lines": []
+          }
+        ]
+      }
     },
     {
       "id": "bgm_sunset_hearth",
       "kind": "bgm_track",
-      "duration_sec": 45.0,
+      "duration_sec": 220.0,
+      "min_duration_sec": 185.0,
       "force_instrumental": true,
-      "prompt": "Nostalgic golden-hour acoustic chamber ballad in E-flat major seventh and A-flat Lydian at 72 BPM evoking amber sunset light over mountain stilt houses and calm river reflections; singing expressive solo cello lead with warm vibrato, tender felt upright piano arpeggios, gentle bamboo transverse flute countermelody, and soft plucked three-string gourd lute; purely instrumental acoustic chamber score."
+      "composition_plan": {
+        "positive_global_styles": [
+          "purely instrumental nostalgic golden-hour acoustic chamber ballad",
+          "Vietnamese highland folk instruments blended with lyrical chamber strings and piano",
+          "E-flat major seventh and A-flat Lydian harmony with C minor ninth warmth",
+          "70 BPM tender expressive rubato",
+          "singing solo cello",
+          "warm upright felt piano",
+          "Vietnamese plucked three-string hollow gourd lute dan tinh",
+          "gentle highland bamboo transverse flute sao truc",
+          "warm chamber string quartet"
+        ],
+        "negative_global_styles": [
+          "vocals",
+          "singing",
+          "lyrics",
+          "spoken word",
+          "synthesizers",
+          "electronic beats",
+          "rock drums",
+          "electric guitar",
+          "abrupt ending"
+        ],
+        "sections": [
+          {
+            "section_name": "Cyclic Intro - Amber Light on Stilt Roofs",
+            "duration_ms": 34000,
+            "positive_local_styles": [
+              "E-flat major seventh add9 70 BPM",
+              "warm rolled upright felt piano chords",
+              "tender sparse plucks of Vietnamese three-string hollow gourd lute dan tinh"
+            ],
+            "negative_local_styles": [
+              "vocals",
+              "singing",
+              "lyrics",
+              "synthesizers",
+              "rock drums"
+            ],
+            "lines": []
+          },
+          {
+            "section_name": "Golden Cove Cantabile - Solo Cello Lead",
+            "duration_ms": 40000,
+            "positive_local_styles": [
+              "E-flat major ninth and C minor ninth 70 BPM",
+              "deeply nostalgic singing solo cello melody with warm vibrato",
+              "flowing upright felt piano arpeggios and gentle gourd lute dan tinh harmonic responses"
+            ],
+            "negative_local_styles": [
+              "vocals",
+              "singing",
+              "lyrics",
+              "synthesizers",
+              "rock drums"
+            ],
+            "lines": []
+          },
+          {
+            "section_name": "Lydian Horizon - Bamboo Flute and Strings",
+            "duration_ms": 38000,
+            "positive_local_styles": [
+              "A-flat Lydian major seventh sharp-eleven 70 BPM",
+              "tender breathy highland bamboo transverse flute sao truc countermelody",
+              "warm chamber string quartet swell, upright felt piano, and lyrical gourd lute dan tinh phrases"
+            ],
+            "negative_local_styles": [
+              "vocals",
+              "singing",
+              "lyrics",
+              "synthesizers",
+              "rock drums"
+            ],
+            "lines": []
+          },
+          {
+            "section_name": "Breathing Interlude - Hearth Smoke and Evening Stillness",
+            "duration_ms": 34000,
+            "positive_local_styles": [
+              "E-flat major 6/9 slow intimate rubato",
+              "peaceful open breathing pauses in sparse chamber texture",
+              "whisper-soft solo upright felt piano voicings and delicate solo gourd lute dan tinh pentatonic slides"
+            ],
+            "negative_local_styles": [
+              "vocals",
+              "singing",
+              "lyrics",
+              "synthesizers",
+              "rock drums",
+              "heavy strings"
+            ],
+            "lines": []
+          },
+          {
+            "section_name": "Lantern Reflections - Cello Piano and Dan Tinh",
+            "duration_ms": 40000,
+            "positive_local_styles": [
+              "A-flat Lydian resolving to E-flat major ninth 70 BPM",
+              "heartfelt chamber arch with singing solo cello and upright felt piano right-hand melody",
+              "soft bamboo flute sao truc dusk sigh and warm three-string gourd lute dan tinh cadence"
+            ],
+            "negative_local_styles": [
+              "vocals",
+              "singing",
+              "lyrics",
+              "synthesizers",
+              "rock drums"
+            ],
+            "lines": []
+          },
+          {
+            "section_name": "Cyclic Return Outro - Amber Light on Stilt Roofs",
+            "duration_ms": 34000,
+            "positive_local_styles": [
+              "E-flat major seventh add9 70 BPM returning to exact opening sparse texture",
+              "warm rolled upright felt piano chords",
+              "tender sparse plucks of three-string hollow gourd lute dan tinh fading gently"
+            ],
+            "negative_local_styles": [
+              "vocals",
+              "singing",
+              "lyrics",
+              "synthesizers",
+              "rock drums",
+              "abrupt ending"
+            ],
+            "lines": []
+          }
+        ]
+      }
     },
     {
       "id": "bgm_night_starlight",
       "kind": "bgm_track",
-      "duration_sec": 42.0,
+      "duration_sec": 210.0,
+      "min_duration_sec": 185.0,
       "force_instrumental": true,
-      "prompt": "Serene nocturnal mountain valley lullaby in D-flat major ninth and B-flat pentatonic at 60 BPM under clear starlight; sparse delicate high felt upright piano notes with generous rubato breathing space, soft crystalline celesta bell harmonics, whisper-gentle plucked three-string gourd lute, and warm muted solo cello harmonic sustain; purely instrumental acoustic nocturne."
+      "composition_plan": {
+        "positive_global_styles": [
+          "purely instrumental serene nocturnal acoustic chamber lullaby",
+          "Northern Vietnam highland gourd lute and bamboo flute with intimate nocturne piano",
+          "D-flat major ninth and B-flat pentatonic harmony",
+          "58 BPM slow tranquil rubato",
+          "whisper-soft upright felt piano",
+          "crystalline celesta bell harmonics",
+          "gentle plucked three-string hollow gourd lute dan tinh",
+          "hushed highland bamboo transverse flute sao truc and warm muted solo cello"
+        ],
+        "negative_global_styles": [
+          "vocals",
+          "singing",
+          "lyrics",
+          "spoken word",
+          "synthesizers",
+          "electronic beats",
+          "rock drums",
+          "heavy percussion",
+          "electric guitar",
+          "loud climax",
+          "abrupt ending"
+        ],
+        "sections": [
+          {
+            "section_name": "Cyclic Intro - First Stars Over Calm Reservoir",
+            "duration_ms": 34000,
+            "positive_local_styles": [
+              "D-flat major ninth and B-flat pentatonic 58 BPM",
+              "whisper-soft high upright felt piano harmonics",
+              "sparse crystalline celesta star droplets and gentle solo three-string gourd lute dan tinh plucks"
+            ],
+            "negative_local_styles": [
+              "vocals",
+              "singing",
+              "lyrics",
+              "synthesizers",
+              "rock drums"
+            ],
+            "lines": []
+          },
+          {
+            "section_name": "Nocturne Lullaby - Felt Piano and Gourd Lute",
+            "duration_ms": 36000,
+            "positive_local_styles": [
+              "D-flat major ninth 58 BPM",
+              "intimate velvety upright felt piano nocturne melody",
+              "quiet lullaby responses on plucked Vietnamese three-string hollow gourd lute dan tinh with soft pentatonic slides"
+            ],
+            "negative_local_styles": [
+              "vocals",
+              "singing",
+              "lyrics",
+              "synthesizers",
+              "rock drums"
+            ],
+            "lines": []
+          },
+          {
+            "section_name": "Moonlit Mist - Hushed Bamboo Flute and Muted Cello",
+            "duration_ms": 36000,
+            "positive_local_styles": [
+              "G-flat major ninth sharp-eleven and B-flat minor eleventh 58 BPM",
+              "hushed breathy highland transverse bamboo flute sao truc night phrase",
+              "warm muted solo cello harmonic sustain and soft upright felt piano chords"
+            ],
+            "negative_local_styles": [
+              "vocals",
+              "singing",
+              "lyrics",
+              "synthesizers",
+              "rock drums"
+            ],
+            "lines": []
+          },
+          {
+            "section_name": "Breathing Interlude - Fireflies on Still Water",
+            "duration_ms": 36000,
+            "positive_local_styles": [
+              "D-flat major 6/9 ultra-sparse rubato",
+              "wide tranquil nocturnal silence between delicate notes",
+              "single crystalline celesta bell harmonics, whisper-quiet felt piano notes, and soft gourd lute dan tinh harmonics"
+            ],
+            "negative_local_styles": [
+              "vocals",
+              "singing",
+              "lyrics",
+              "synthesizers",
+              "rock drums",
+              "dense chords"
+            ],
+            "lines": []
+          },
+          {
+            "section_name": "Cradle Song of the Valley",
+            "duration_ms": 34000,
+            "positive_local_styles": [
+              "B-flat pentatonic and D-flat major ninth 58 BPM",
+              "tender chamber lullaby with pianissimo muted string quartet halo",
+              "upright felt piano, warm solo cello, and intimate three-string gourd lute dan tinh melody"
+            ],
+            "negative_local_styles": [
+              "vocals",
+              "singing",
+              "lyrics",
+              "synthesizers",
+              "rock drums"
+            ],
+            "lines": []
+          },
+          {
+            "section_name": "Cyclic Return Outro - First Stars Over Calm Reservoir",
+            "duration_ms": 34000,
+            "positive_local_styles": [
+              "D-flat major ninth and B-flat pentatonic 58 BPM returning to exact opening sparse texture",
+              "whisper-soft upright felt piano harmonics and sparse celesta starlight",
+              "quiet three-string hollow gourd lute dan tinh plucks fading into calm night"
+            ],
+            "negative_local_styles": [
+              "vocals",
+              "singing",
+              "lyrics",
+              "synthesizers",
+              "rock drums",
+              "abrupt ending"
+            ],
+            "lines": []
+          }
+        ]
+      }
     },
     {
       "id": "bgm_hat_then_dan_tinh",
       "kind": "bgm_track",
-      "duration_sec": 45.0,
+      "duration_sec": 240.0,
+      "min_duration_sec": 185.0,
       "force_instrumental": true,
-      "prompt": "Traditional Northern Vietnam highland Tay folk chamber instrumental in pentatonic mode at 84 BPM; expressive plucked three-string hollow gourd lute playing lyrical melodic phrases with delicate upward pentatonic grace-note slides, subtle gentle rhythmic pulse of ceremonial brass jingle rings, airy mountain bamboo transverse flute responses, and warm acoustic chamber string drone; purely instrumental acoustic folk chamber recording."
+      "composition_plan": {
+        "positive_global_styles": [
+          "purely instrumental Northern Vietnam Tay highland folk and pastoral chamber score",
+          "G pentatonic mode harmonized with lush G major add9 and C Lydian chamber chords",
+          "82 BPM graceful flowing highland folk-chamber pulse",
+          "featured Vietnamese plucked three-string hollow gourd lute dan tinh with pentatonic grace-note slides",
+          "subtle gentle ceremonial brass jingle rings xoc nhac",
+          "breathy highland bamboo transverse flute sao truc",
+          "warm upright felt piano and singing chamber string quartet with solo cello"
+        ],
+        "negative_global_styles": [
+          "vocals",
+          "singing",
+          "lyrics",
+          "spoken word",
+          "synthesizers",
+          "electronic beats",
+          "rock drums",
+          "electric guitar",
+          "abrupt ending"
+        ],
+        "sections": [
+          {
+            "section_name": "Cyclic Intro - Sacred Gourd Lute Prelude",
+            "duration_ms": 32000,
+            "positive_local_styles": [
+              "G pentatonic with warm G major add9 harmony 82 BPM",
+              "expressive Vietnamese three-string hollow gourd lute dan tinh traditional pentatonic motif with upward grace-note slides",
+              "subtle gentle ceremonial brass jingle rings xoc nhac pulse and soft upright felt piano open fifths"
+            ],
+            "negative_local_styles": [
+              "vocals",
+              "singing",
+              "lyrics",
+              "synthesizers",
+              "rock drums"
+            ],
+            "lines": []
+          },
+          {
+            "section_name": "Path Over Emerald Lake - Dan Tinh and Felt Piano",
+            "duration_ms": 36000,
+            "positive_local_styles": [
+              "G pentatonic and C major ninth 82 BPM",
+              "lyrical three-string hollow gourd lute dan tinh lead melody",
+              "warm pastoral upright felt piano add9 voicings and delicate brass jingle rings xoc nhac rhythm"
+            ],
+            "negative_local_styles": [
+              "vocals",
+              "singing",
+              "lyrics",
+              "synthesizers",
+              "rock drums"
+            ],
+            "lines": []
+          },
+          {
+            "section_name": "Mountain Dialogue - Sao Truc and Dan Tinh Canon",
+            "duration_ms": 36000,
+            "positive_local_styles": [
+              "G pentatonic and E minor ninth 82 BPM",
+              "joyful call-and-response canon between breathy highland transverse bamboo flute sao truc and plucked gourd lute dan tinh",
+              "warm legato chamber strings and felt upright piano"
+            ],
+            "negative_local_styles": [
+              "vocals",
+              "singing",
+              "lyrics",
+              "synthesizers",
+              "rock drums"
+            ],
+            "lines": []
+          },
+          {
+            "section_name": "Breathing Interlude - Quiet Gourd Lute Meditation",
+            "duration_ms": 32000,
+            "positive_local_styles": [
+              "G major 6/9 pentatonic gentle rubato",
+              "serene spacious chamber interlude with natural open breathing pauses",
+              "intimate solo three-string hollow gourd lute dan tinh harmonics and whisper-soft upright felt piano droplets"
+            ],
+            "negative_local_styles": [
+              "vocals",
+              "singing",
+              "lyrics",
+              "synthesizers",
+              "rock drums",
+              "percussion"
+            ],
+            "lines": []
+          },
+          {
+            "section_name": "Highland Courtyard Cadence - Cello Strings and Lute",
+            "duration_ms": 36000,
+            "positive_local_styles": [
+              "C Lydian and G major add9 82 BPM",
+              "warm solo cello countermelody and chamber string quartet cradling nimble gourd lute dan tinh ornaments",
+              "gentle brass jingle rings xoc nhac shimmer and upright felt piano"
+            ],
+            "negative_local_styles": [
+              "vocals",
+              "singing",
+              "lyrics",
+              "synthesizers",
+              "rock drums"
+            ],
+            "lines": []
+          },
+          {
+            "section_name": "Celebration of the Valley - Full Acoustic Ensemble",
+            "duration_ms": 36000,
+            "positive_local_styles": [
+              "G pentatonic and D thirteenth suspended resolving to G major 6/9 82 BPM",
+              "radiant pastoral folk-chamber harmony weaving soaring bamboo flute sao truc and expressive gourd lute dan tinh",
+              "warm upright felt piano arpeggios and singing chamber strings"
+            ],
+            "negative_local_styles": [
+              "vocals",
+              "singing",
+              "lyrics",
+              "synthesizers",
+              "rock drums"
+            ],
+            "lines": []
+          },
+          {
+            "section_name": "Cyclic Return Outro - Sacred Gourd Lute Prelude",
+            "duration_ms": 32000,
+            "positive_local_styles": [
+              "G pentatonic with warm G major add9 harmony 82 BPM returning to exact opening sparse register",
+              "expressive three-string hollow gourd lute dan tinh motif and subtle brass jingle rings xoc nhac",
+              "soft upright felt piano open fifths settling gently"
+            ],
+            "negative_local_styles": [
+              "vocals",
+              "singing",
+              "lyrics",
+              "synthesizers",
+              "rock drums",
+              "abrupt ending"
+            ],
+            "lines": []
+          }
+        ]
+      }
+    },
+    {
+      "id": "bgm_hat_then_moon_dance",
+      "kind": "bgm_track",
+      "duration_sec": 210.0,
+      "min_duration_sec": 185.0,
+      "force_instrumental": true,
+      "composition_plan": {
+        "positive_global_styles": [
+          "purely instrumental Northern Vietnam Tay folk and lyrical pastoral chamber score",
+          "F major ninth and D pentatonic with B-flat Lydian warmth",
+          "78 BPM graceful highland lantern dance tempo",
+          "Vietnamese plucked three-string hollow gourd lute dan tinh",
+          "subtle ceremonial brass jingle rings xoc nhac",
+          "airy highland bamboo transverse flute sao truc",
+          "warm upright felt piano, celesta, solo cello, and chamber strings"
+        ],
+        "negative_global_styles": [
+          "vocals",
+          "singing",
+          "lyrics",
+          "spoken word",
+          "synthesizers",
+          "electronic beats",
+          "rock drums",
+          "electric guitar",
+          "abrupt ending"
+        ],
+        "sections": [
+          {
+            "section_name": "Cyclic Intro - Lanterns on Stilt Verandas",
+            "duration_ms": 32000,
+            "positive_local_styles": [
+              "F major ninth and D pentatonic 78 BPM",
+              "graceful plucked three-string hollow gourd lute dan tinh pentatonic lilt",
+              "subtle brass jingle rings xoc nhac shimmer, soft celesta glints, and warm upright felt piano fifths"
+            ],
+            "negative_local_styles": [
+              "vocals",
+              "singing",
+              "lyrics",
+              "synthesizers",
+              "rock drums"
+            ],
+            "lines": []
+          },
+          {
+            "section_name": "Moon Dance Theme - Dan Tinh and Bamboo Flute",
+            "duration_ms": 38000,
+            "positive_local_styles": [
+              "D pentatonic and F major add9 78 BPM",
+              "flowing highland dance melody shared between three-string gourd lute dan tinh with expressive slides and bamboo flute sao truc",
+              "warm upright felt piano accompaniment"
+            ],
+            "negative_local_styles": [
+              "vocals",
+              "singing",
+              "lyrics",
+              "synthesizers",
+              "rock drums"
+            ],
+            "lines": []
+          },
+          {
+            "section_name": "Pastoral Warmth - Solo Cello and Chamber Strings",
+            "duration_ms": 36000,
+            "positive_local_styles": [
+              "B-flat Lydian major seventh sharp-eleven and F major 6/9 78 BPM",
+              "lyrical solo cello and warm chamber string quartet cushion",
+              "tender upright felt piano voicings and nimble gourd lute dan tinh countermelody"
+            ],
+            "negative_local_styles": [
+              "vocals",
+              "singing",
+              "lyrics",
+              "synthesizers",
+              "rock drums"
+            ],
+            "lines": []
+          },
+          {
+            "section_name": "Breathing Interlude - Night Breeze Through Bamboo",
+            "duration_ms": 34000,
+            "positive_local_styles": [
+              "F major ninth spacious rubato",
+              "peaceful open breathing space in delicate chamber texture",
+              "sparse upright felt piano chords, soft celesta harmonics, and quiet solo gourd lute dan tinh plucks"
+            ],
+            "negative_local_styles": [
+              "vocals",
+              "singing",
+              "lyrics",
+              "synthesizers",
+              "rock drums",
+              "percussion"
+            ],
+            "lines": []
+          },
+          {
+            "section_name": "Luminous Highland Finale - Folk and Chamber Fusion",
+            "duration_ms": 38000,
+            "positive_local_styles": [
+              "D pentatonic and F Lydian 78 BPM",
+              "heartwarming chamber blossom uniting transverse bamboo flute sao truc and singing gourd lute dan tinh",
+              "subtle brass jingle rings xoc nhac, warm upright felt piano arpeggios, and chamber strings"
+            ],
+            "negative_local_styles": [
+              "vocals",
+              "singing",
+              "lyrics",
+              "synthesizers",
+              "rock drums"
+            ],
+            "lines": []
+          },
+          {
+            "section_name": "Cyclic Return Outro - Lanterns on Stilt Verandas",
+            "duration_ms": 32000,
+            "positive_local_styles": [
+              "F major ninth and D pentatonic 78 BPM returning to exact opening sparse register",
+              "plucked three-string hollow gourd lute dan tinh and subtle brass jingle rings xoc nhac",
+              "warm upright felt piano fifths and soft celesta glints fading smoothly"
+            ],
+            "negative_local_styles": [
+              "vocals",
+              "singing",
+              "lyrics",
+              "synthesizers",
+              "rock drums",
+              "abrupt ending"
+            ],
+            "lines": []
+          }
+        ]
+      }
     }
   ]
 }
