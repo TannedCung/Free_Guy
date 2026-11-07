@@ -11,8 +11,8 @@
       "codec": "vorbis",
       "sampleRate": 48000,
       "channels": 2,
-      "durationSec": 42.1,
-      "bytes": 790553
+      "durationSec": 210.0,
+      "bytes": 3777070
     },
     {
       "id": "bgm_day_terraces",
@@ -24,8 +24,21 @@
       "codec": "vorbis",
       "sampleRate": 48000,
       "channels": 2,
-      "durationSec": 45.1,
-      "bytes": 829172
+      "durationSec": 240.0,
+      "bytes": 4230155
+    },
+    {
+      "id": "bgm_day_river_breeze",
+      "domain": "music",
+      "kind": "bgm_track",
+      "url": "/assets/na_hang_audio/bgm/bgm_day_river_breeze.ogg",
+      "loop": false,
+      "spatial": false,
+      "codec": "vorbis",
+      "sampleRate": 48000,
+      "channels": 2,
+      "durationSec": 210.0,
+      "bytes": 3782595
     },
     {
       "id": "bgm_sunset_hearth",
@@ -37,8 +50,8 @@
       "codec": "vorbis",
       "sampleRate": 48000,
       "channels": 2,
-      "durationSec": 45.1,
-      "bytes": 820839
+      "durationSec": 220.0,
+      "bytes": 4000754
     },
     {
       "id": "bgm_night_starlight",
@@ -50,8 +63,8 @@
       "codec": "vorbis",
       "sampleRate": 48000,
       "channels": 2,
-      "durationSec": 42.1,
-      "bytes": 748728
+      "durationSec": 210.0,
+      "bytes": 3314696
     },
     {
       "id": "bgm_hat_then_dan_tinh",
@@ -63,8 +76,21 @@
       "codec": "vorbis",
       "sampleRate": 48000,
       "channels": 2,
-      "durationSec": 45.1,
-      "bytes": 823283
+      "durationSec": 240.0,
+      "bytes": 4354915
+    },
+    {
+      "id": "bgm_hat_then_moon_dance",
+      "domain": "music",
+      "kind": "bgm_track",
+      "url": "/assets/na_hang_audio/bgm/bgm_hat_then_moon_dance.ogg",
+      "loop": false,
+      "spatial": false,
+      "codec": "vorbis",
+      "sampleRate": 48000,
+      "channels": 2,
+      "durationSec": 210.0,
+      "bytes": 3671556
     }
   ]
 }

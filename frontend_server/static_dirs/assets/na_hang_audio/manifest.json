@@ -1,7 +1,7 @@
 {
   "version": 1,
   "format": "ogg_vorbis_48khz",
-  "totalAssets": 53,
+  "totalAssets": 60,
   "assets": [
     {
       "id": "bird_hoami_01",
@@ -312,8 +312,8 @@
       "codec": "vorbis",
       "sampleRate": 48000,
       "channels": 2,
-      "durationSec": 42.1,
-      "bytes": 790553
+      "durationSec": 210.0,
+      "bytes": 3777070
     },
     {
       "id": "bgm_day_terraces",
@@ -325,8 +325,21 @@
       "codec": "vorbis",
       "sampleRate": 48000,
       "channels": 2,
-      "durationSec": 45.1,
-      "bytes": 829172
+      "durationSec": 240.0,
+      "bytes": 4230155
+    },
+    {
+      "id": "bgm_day_river_breeze",
+      "domain": "music",
+      "kind": "bgm_track",
+      "url": "/assets/na_hang_audio/bgm/bgm_day_river_breeze.ogg",
+      "loop": false,
+      "spatial": false,
+      "codec": "vorbis",
+      "sampleRate": 48000,
+      "channels": 2,
+      "durationSec": 210.0,
+      "bytes": 3782595
     },
     {
       "id": "bgm_sunset_hearth",
@@ -338,8 +351,8 @@
       "codec": "vorbis",
       "sampleRate": 48000,
       "channels": 2,
-      "durationSec": 45.1,
-      "bytes": 820839
+      "durationSec": 220.0,
+      "bytes": 4000754
     },
     {
       "id": "bgm_night_starlight",
@@ -351,8 +364,8 @@
       "codec": "vorbis",
       "sampleRate": 48000,
       "channels": 2,
-      "durationSec": 42.1,
-      "bytes": 748728
+      "durationSec": 210.0,
+      "bytes": 3314696
     },
     {
       "id": "bgm_hat_then_dan_tinh",
@@ -364,8 +377,86 @@
       "codec": "vorbis",
       "sampleRate": 48000,
       "channels": 2,
-      "durationSec": 45.1,
-      "bytes": 823283
+      "durationSec": 240.0,
+      "bytes": 4354915
+    },
+    {
+      "id": "bgm_hat_then_moon_dance",
+      "domain": "music",
+      "kind": "bgm_track",
+      "url": "/assets/na_hang_audio/bgm/bgm_hat_then_moon_dance.ogg",
+      "loop": false,
+      "spatial": false,
+      "codec": "vorbis",
+      "sampleRate": 48000,
+      "channels": 2,
+      "durationSec": 210.0,
+      "bytes": 3671556
+    },
+    {
+      "id": "bgm_dawn_bamboo_dew",
+      "domain": "music_extended_diurnal",
+      "kind": "bgm_track",
+      "url": "/assets/na_hang_audio/bgm/bgm_dawn_bamboo_dew.ogg",
+      "loop": false,
+      "spatial": false,
+      "codec": "vorbis",
+      "sampleRate": 48000,
+      "channels": 2,
+      "durationSec": 210.0,
+      "bytes": 3740816
+    },
+    {
+      "id": "bgm_sunset_golden_boats",
+      "domain": "music_extended_diurnal",
+      "kind": "bgm_track",
+      "url": "/assets/na_hang_audio/bgm/bgm_sunset_golden_boats.ogg",
+      "loop": false,
+      "spatial": false,
+      "codec": "vorbis",
+      "sampleRate": 48000,
+      "channels": 2,
+      "durationSec": 220.0,
+      "bytes": 3955475
+    },
+    {
+      "id": "bgm_night_firefly_cove",
+      "domain": "music_extended_diurnal",
+      "kind": "bgm_track",
+      "url": "/assets/na_hang_audio/bgm/bgm_night_firefly_cove.ogg",
+      "loop": false,
+      "spatial": false,
+      "codec": "vorbis",
+      "sampleRate": 48000,
+      "channels": 2,
+      "durationSec": 210.0,
+      "bytes": 3297468
+    },
+    {
+      "id": "bgm_day_shan_tuyet_clouds",
+      "domain": "music_tay_pastoral",
+      "kind": "bgm_track",
+      "url": "/assets/na_hang_audio/bgm/bgm_day_shan_tuyet_clouds.ogg",
+      "loop": false,
+      "spatial": false,
+      "codec": "vorbis",
+      "sampleRate": 48000,
+      "channels": 2,
+      "durationSec": 240.0,
+      "bytes": 4145679
+    },
+    {
+      "id": "bgm_hat_then_brocade_loom",
+      "domain": "music_tay_pastoral",
+      "kind": "bgm_track",
+      "url": "/assets/na_hang_audio/bgm/bgm_hat_then_brocade_loom.ogg",
+      "loop": false,
+      "spatial": false,
+      "codec": "vorbis",
+      "sampleRate": 48000,
+      "channels": 2,
+      "durationSec": 240.0,
+      "bytes": 4276314
     },
     {
       "id": "boat_diesel_loop",
