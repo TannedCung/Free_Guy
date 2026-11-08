@@ -658,18 +658,29 @@ namespace FreeGuy.Characters
             {
                 case "tay_cham_indigo_tunic":
                 case "shan_tea_harvester_tunic":
-                    // Silver Kiềng cổ neck torque + 5 asymmetric right-underarm brass buttons (cúc đồng) + Xà tích hip chain
-                    AddPart(_socketPartsScratch, GetTorusMesh(), new Vector3(0f, 0.242f, 0.010f), new Vector3(10f, 0f, 0f), new Vector3(0.078f, 0.022f, 0.078f), silver);
-                    AddPart(_socketPartsScratch, GetSphereMesh(), new Vector3(-0.024f, 0.236f, 0.082f), Vector3.zero, new Vector3(0.016f, 0.016f, 0.016f), silver);
-                    AddPart(_socketPartsScratch, GetSphereMesh(), new Vector3(0.024f, 0.236f, 0.082f), Vector3.zero, new Vector3(0.016f, 0.016f, 0.016f), silver);
-                    for (int b = 0; b < 4; b++)
+                    // Silver Kiềng cổ neck torque + sculpted indigo-selvedge frog loops & 5 brass button toggles (cúc đồng) + Xà tích hip chain
+                    Color selvedgeBlue = new Color(0.58f, 0.69f, 0.84f);
+                    AddPart(_socketPartsScratch, GetTorusMesh(), new Vector3(0f, 0.244f, 0.012f), new Vector3(10f, 0f, 0f), new Vector3(0.078f, 0.022f, 0.078f), silver);
+                    AddPart(_socketPartsScratch, GetSphereMesh(), new Vector3(-0.024f, 0.238f, 0.082f), Vector3.zero, new Vector3(0.015f, 0.015f, 0.015f), silver);
+                    AddPart(_socketPartsScratch, GetSphereMesh(), new Vector3(0.024f, 0.238f, 0.082f), Vector3.zero, new Vector3(0.015f, 0.015f, 0.015f), silver);
+
+                    Vector3[] tayTogglePts =
                     {
-                        float t = b / 3f;
-                        Vector3 bPos = Vector3.Lerp(new Vector3(0.016f, 0.224f, 0.092f), new Vector3(0.118f, 0.095f, 0.094f), t);
-                        AddPart(_socketPartsScratch, GetSphereMesh(), bPos, Vector3.zero, new Vector3(0.013f, 0.013f, 0.010f), brass);
+                        new Vector3(0.016f, 0.246f, 0.074f),
+                        new Vector3(0.052f, 0.212f, 0.106f),
+                        new Vector3(0.090f, 0.170f, 0.111f),
+                        new Vector3(0.122f, 0.120f, 0.106f),
+                        new Vector3(0.137f, 0.064f, 0.091f)
+                    };
+                    for (int b = 0; b < tayTogglePts.Length; b++)
+                    {
+                        Vector3 tp = tayTogglePts[b];
+                        // Woven indigo-selvedge cloth frog loop (khuyết áo năm thân) + gleaming spherical brass button toggle (cúc đồng)
+                        AddPart(_socketPartsScratch, GetCylinderMesh(), tp + new Vector3(-0.006f, 0.001f, -0.001f), new Vector3(0f, 18f - b * 12f, 84f), new Vector3(0.0045f, 0.024f, 0.0045f), selvedgeBlue);
+                        AddPart(_socketPartsScratch, GetSphereMesh(), tp + new Vector3(0.002f, 0f, 0.003f), Vector3.zero, new Vector3(0.0135f, 0.0135f, 0.0115f), brass);
                     }
-                    AddPart(_socketPartsScratch, GetCylinderMesh(), new Vector3(0.138f, -0.075f, 0.032f), new Vector3(0f, 0f, -10f), new Vector3(0.008f, 0.175f, 0.008f), silver);
-                    AddPart(_socketPartsScratch, GetLatheConeMesh(), new Vector3(0.152f, -0.165f, 0.036f), Vector3.zero, new Vector3(0.020f, 0.036f, 0.014f), silver);
+                    AddPart(_socketPartsScratch, GetCylinderMesh(), new Vector3(0.142f, -0.078f, 0.032f), new Vector3(0f, 0f, -10f), new Vector3(0.008f, 0.175f, 0.008f), silver);
+                    AddPart(_socketPartsScratch, GetLatheConeMesh(), new Vector3(0.156f, -0.168f, 0.036f), Vector3.zero, new Vector3(0.020f, 0.036f, 0.014f), silver);
                     break;
 
                 case "dao_do_ceremonial_tunic":
@@ -1506,7 +1517,7 @@ namespace FreeGuy.Characters
                         }
                         norms.Add(n);
 
-                        uvs.Add(hasUV ? srcUVs[v] : Vector2.zero);
+                        uvs.Add(hasUV ? new Vector2(srcUVs[v].x + 2.0f, srcUVs[v].y) : new Vector2(2.0f, 0.0f));
 
                         Color srcSrgb = hasCol ? (Color)srcCols[v] : Color.white;
                         byte srcA = hasCol ? srcCols[v].a : (byte)255;

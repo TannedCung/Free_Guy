@@ -650,23 +650,47 @@ namespace FreeGuy.World
                 AddBox(P( hx + 0.025f, beadH * 0.5f, 0f), new Vector3(0.05f, beadH, depthZ + 0.08f), carvedFasciaBead, q);
                 AddBox(P(-hx - 0.025f, beadH * 0.5f, 0f), new Vector3(0.05f, beadH, depthZ + 0.08f), carvedFasciaBead, q);
 
-                Color32 rafterCol = ScaleRgb(ridgeTrimColor, 1.24f);
-                int rafterCountX = Mathf.Clamp(Mathf.RoundToInt(widthX / 0.92f), 4, 16);
-                float pitchDegZ = Mathf.Atan2(ridgeHeight, Mathf.Max(0.4f, hz)) * Mathf.Rad2Deg * 0.55f;
-                for (int i = 0; i < rafterCountX; i++)
+                Color32 rafterCol = Hex("#c7ac73");
+                Color32 purlinCol = Hex("#98ab58");
+                Color32 endCutCol = ScaleRgb(rafterCol, 1.15f);
+
+                // Transverse bamboo purlins (mè tre) running beneath the 4 overhanging eaves
+                foreach (float inset in new[] { 0.12f, 0.34f })
                 {
-                    float tx = (rafterCountX == 1) ? 0f : Mathf.Lerp(-hx + 0.38f, hx - 0.38f, i / (float)(rafterCountX - 1));
-                    AddBox(P(tx, -0.035f,  hz - 0.24f), new Vector3(0.065f, 0.075f, 0.58f), rafterCol, q * Quaternion.Euler( pitchDegZ, 0f, 0f));
-                    AddBox(P(tx, -0.035f, -hz + 0.24f), new Vector3(0.065f, 0.075f, 0.58f), rafterCol, q * Quaternion.Euler(-pitchDegZ, 0f, 0f));
+                    float yPurlin = -0.045f - inset * 0.05f;
+                    AddCylinderY(P(-hx + 0.16f, yPurlin,  hz - inset), widthX - 0.32f, 0.026f, 0.026f, 5, purlinCol, q * Quaternion.Euler(0f, 0f, -90f));
+                    AddCylinderY(P(-hx + 0.16f, yPurlin, -hz + inset), widthX - 0.32f, 0.026f, 0.026f, 5, purlinCol, q * Quaternion.Euler(0f, 0f, -90f));
+                    AddCylinderY(P( hx - inset, yPurlin, -hz + 0.16f), depthZ - 0.32f, 0.026f, 0.026f, 5, purlinCol, q * Quaternion.Euler(90f, 0f, 0f));
+                    AddCylinderY(P(-hx + inset, yPurlin, -hz + 0.16f), depthZ - 0.32f, 0.026f, 0.026f, 5, purlinCol, q * Quaternion.Euler(90f, 0f, 0f));
                 }
 
-                int rafterCountZ = Mathf.Clamp(Mathf.RoundToInt(depthZ / 1.05f), 3, 10);
-                float pitchDegX = Mathf.Atan2(ridgeHeight, Mathf.Max(0.4f, hx - rx)) * Mathf.Rad2Deg * 0.45f;
+                // Exposed round bamboo rafter tails (rui tre) projecting cleanly past the eave fascia
+                int rafterCountX = Mathf.Clamp(Mathf.RoundToInt(widthX / 0.78f), 5, 18);
+                float slopeZ = ridgeHeight / Mathf.Max(0.45f, hz);
+                for (int i = 0; i < rafterCountX; i++)
+                {
+                    float tx = (rafterCountX == 1) ? 0f : Mathf.Lerp(-hx + 0.34f, hx - 0.34f, i / (float)(rafterCountX - 1));
+                    Vector3 fIn  = P(tx,  0.14f * slopeZ,  hz - 0.56f);
+                    Vector3 fOut = P(tx, -0.095f,          hz + 0.15f);
+                    AddTubeAlongPolyline(new[] { fIn, fOut }, 0.036f, 0.032f, 5, rafterCol, endCutCol, capEnds: true);
+
+                    Vector3 bIn  = P(tx,  0.14f * slopeZ, -hz + 0.56f);
+                    Vector3 bOut = P(tx, -0.095f,         -hz - 0.15f);
+                    AddTubeAlongPolyline(new[] { bIn, bOut }, 0.036f, 0.032f, 5, rafterCol, endCutCol, capEnds: true);
+                }
+
+                int rafterCountZ = Mathf.Clamp(Mathf.RoundToInt(depthZ / 0.88f), 4, 12);
+                float slopeX = ridgeHeight / Mathf.Max(0.45f, hx - rx);
                 for (int j = 0; j < rafterCountZ; j++)
                 {
-                    float tz = (rafterCountZ == 1) ? 0f : Mathf.Lerp(-hz + 0.42f, hz - 0.42f, j / (float)(rafterCountZ - 1));
-                    AddBox(P( hx - 0.24f, -0.035f, tz), new Vector3(0.56f, 0.075f, 0.065f), rafterCol, q * Quaternion.Euler(0f, 0f, -pitchDegX));
-                    AddBox(P(-hx + 0.24f, -0.035f, tz), new Vector3(0.56f, 0.075f, 0.065f), rafterCol, q * Quaternion.Euler(0f, 0f,  pitchDegX));
+                    float tz = (rafterCountZ == 1) ? 0f : Mathf.Lerp(-hz + 0.38f, hz - 0.38f, j / (float)(rafterCountZ - 1));
+                    Vector3 rIn  = P( hx - 0.54f,  0.12f * slopeX, tz);
+                    Vector3 rOut = P( hx + 0.14f, -0.095f,         tz);
+                    AddTubeAlongPolyline(new[] { rIn, rOut }, 0.035f, 0.031f, 5, rafterCol, endCutCol, capEnds: true);
+
+                    Vector3 lIn  = P(-hx + 0.54f,  0.12f * slopeX, tz);
+                    Vector3 lOut = P(-hx - 0.14f, -0.095f,         tz);
+                    AddTubeAlongPolyline(new[] { lIn, lOut }, 0.035f, 0.031f, 5, rafterCol, endCutCol, capEnds: true);
                 }
             }
         }
@@ -1318,6 +1342,158 @@ namespace FreeGuy.World
                     _tris.Add(i0); _tris.Add(i2); _tris.Add(i3);
                 }
             }
+        }
+
+        /// <summary>
+        /// Watertight Kazuo Oga smooth ellipsoid/sphere preserving exact Color32 alpha (nightGlow for spherical festoon bulbs
+        /// and lanterns, or opaque 255 for garlic bulbs, brass tacks, fishing bobbers, and water droplets).
+        /// </summary>
+        public void AddGouacheSphere(
+            Vector3 center,
+            Vector3 radii,
+            int rings,
+            int sectors,
+            Color32 bottomCol,
+            Color32 topCol,
+            Quaternion? rot = null,
+            Vector2 uvMeta = default)
+        {
+            rings = Mathf.Max(4, rings);
+            sectors = Mathf.Max(6, sectors);
+            Quaternion q = rot ?? Quaternion.identity;
+            int baseIdx = _verts.Count;
+
+            for (int r = 0; r <= rings; r++)
+            {
+                float vFrac = r / (float)rings;
+                float vAng = Mathf.PI * vFrac;
+                float sinV = Mathf.Sin(vAng);
+                float cosV = Mathf.Cos(vAng);
+                Color32 ringCol = Color32.Lerp(bottomCol, topCol, Mathf.Clamp01(cosV * 0.5f + 0.5f));
+
+                for (int s = 0; s <= sectors; s++)
+                {
+                    float uAng = Mathf.PI * 2f * s / sectors;
+                    float cu = Mathf.Cos(uAng);
+                    float su = Mathf.Sin(uAng);
+                    Vector3 unit = new Vector3(sinV * cu, cosV, sinV * su);
+                    Vector3 localPos = new Vector3(unit.x * radii.x, unit.y * radii.y, unit.z * radii.z);
+                    Vector3 localNorm = new Vector3(
+                        unit.x / Mathf.Max(1e-4f, radii.x),
+                        unit.y / Mathf.Max(1e-4f, radii.y),
+                        unit.z / Mathf.Max(1e-4f, radii.z)).normalized;
+
+                    _verts.Add(center + q * localPos);
+                    _norms.Add((q * localNorm).normalized);
+                    _uvs.Add(uvMeta);
+                    _cols.Add(ringCol);
+                }
+            }
+
+            int stride = sectors + 1;
+            for (int r = 0; r < rings; r++)
+            {
+                for (int s = 0; s < sectors; s++)
+                {
+                    int i0 = baseIdx + r * stride + s;
+                    int i1 = i0 + 1;
+                    int i2 = i0 + stride + 1;
+                    int i3 = i0 + stride;
+                    if (r > 0)
+                    {
+                        _tris.Add(i0); _tris.Add(i1); _tris.Add(i2);
+                    }
+                    if (r < rings - 1)
+                    {
+                        _tris.Add(i0); _tris.Add(i2); _tris.Add(i3);
+                    }
+                }
+            }
+        }
+
+        /// <summary>
+        /// Framed Tày phên nứa diagonal herringbone split-bamboo wall trim panel (facing local +Z, or double-sided).
+        /// </summary>
+        public void AddPhenNuaWeavePanel(
+            Vector3 center,
+            float widthX,
+            float heightY,
+            Color32 bambooLight,
+            Color32 bambooDark,
+            Color32 frameTimber,
+            Quaternion? rot = null,
+            bool doubleSided = false)
+        {
+            if (widthX <= 0.12f || heightY <= 0.12f) return;
+            Quaternion q = rot ?? Quaternion.identity;
+            Vector3 P(float x, float y, float z) => center + q * new Vector3(x, y, z);
+
+            float hx = widthX * 0.5f;
+            float hy = heightY * 0.5f;
+            const float frameT = 0.045f;
+            const float frameD = 0.048f;
+
+            // Perimeter timber bay framing trim + horizontal mid-rail batten
+            AddBox(P(0f,  hy - frameT * 0.5f, 0f), new Vector3(widthX, frameT, frameD), frameTimber, q);
+            AddBox(P(0f, -hy + frameT * 0.5f, 0f), new Vector3(widthX, frameT, frameD), frameTimber, q);
+            AddBox(P(-hx + frameT * 0.5f, 0f, 0f), new Vector3(frameT, heightY, frameD), frameTimber, q);
+            AddBox(P( hx - frameT * 0.5f, 0f, 0f), new Vector3(frameT, heightY, frameD), frameTimber, q);
+            AddBox(P(0f, 0f, 0.004f), new Vector3(widthX - frameT, 0.036f, frameD * 0.88f), frameTimber, q);
+
+            // Diagonal herringbone split-bamboo battens (nan nứa đan chéo chữ nhân)
+            float innerW = Mathf.Max(0.08f, widthX - frameT * 2.2f);
+            float innerH = Mathf.Max(0.08f, heightY - frameT * 2.2f);
+            int cols = Mathf.Clamp(Mathf.RoundToInt(innerW / 0.34f), 2, 10);
+            float cellW = innerW / cols;
+            float rowH = innerH * 0.46f;
+            float zSides = doubleSided ? 2f : 1f;
+
+            for (int side = 0; side < (int)zSides; side++)
+            {
+                float zOff = (side == 0) ? 0.016f : -0.016f;
+                for (int r = 0; r < 2; r++)
+                {
+                    float yMid = (r == 0) ? -innerH * 0.25f : innerH * 0.25f;
+                    for (int c = 0; c < cols; c++)
+                    {
+                        float xMid = -innerW * 0.5f + (c + 0.5f) * cellW;
+                        bool zig = ((c + r) & 1) == 0;
+                        float angDeg = zig ? 38f : -38f;
+                        float stripLen = Mathf.Min(cellW, rowH) * 1.12f;
+                        Color32 stripCol = zig ? bambooLight : bambooDark;
+                        AddBox(
+                            P(xMid, yMid, zOff),
+                            new Vector3(0.034f, stripLen, 0.016f),
+                            stripCol,
+                            q * Quaternion.Euler(0f, 0f, angDeg));
+                    }
+                }
+            }
+        }
+
+        /// <summary>
+        /// Traditional 8-pointed Tày geometric brocade sun-diamond star motif (hoa văn mặt trời 8 cánh)
+        /// oriented with outward face along faceRot * Vector3.forward.
+        /// </summary>
+        public void AddTayEightPointStarMedallion(
+            Vector3 center,
+            Quaternion faceRot,
+            float radius,
+            float depth,
+            Color32 starPrimary,
+            Color32 starSecondary,
+            Color32 coreCol)
+        {
+            if (radius <= 0.01f) return;
+            Vector3 outN = faceRot * Vector3.forward;
+            float sq = radius * 1.38f;
+            float innerSq = radius * 0.72f;
+            float coreSq = radius * 0.34f;
+
+            AddBox(center, new Vector3(sq, sq, depth), starPrimary, faceRot);
+            AddBox(center + outN * (depth * 0.16f), new Vector3(sq, sq, depth), starSecondary, faceRot * Quaternion.Euler(0f, 0f, 45f));
+            AddBox(center + outN * (depth * 0.34f), new Vector3(innerSq, innerSq, depth), coreCol, faceRot * Quaternion.Euler(0f, 0f, 45f));
+            AddBox(center + outN * (depth * 0.50f), new Vector3(coreSq, coreSq, depth), starPrimary, faceRot);
         }
 
         public Mesh ToMesh(string meshName)

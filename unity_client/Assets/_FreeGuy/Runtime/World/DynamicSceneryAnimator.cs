@@ -4,12 +4,13 @@ using UnityEngine;
 namespace FreeGuy.World
 {
     /// <summary>
-    /// Zero-GC runtime animator for Na Hang's coupled ambient world mechanics:
+    /// Zero-GC runtime animator for Na Hang's coupled ambient world &amp; spillway mechanics:
     /// 1. Inertial Tày bamboo waterwheels (Cọn Nước) driven by Sông Gâm current via stateful torque integration:
     ///    dOmega/dt = (tauFlow - damping * omega - tauLoad) / inertia, theta += omega * dt (NEVER Time.time * speed!)
-    /// 2. Multi-harmonic wave heave &amp; gentle roll on floating fish-cage villages &amp; moored Hào Nam cruisers
-    /// 3. Billowing plunge-pool Ghibli mist puffs rising from the ski-jump flip-bucket splashdown
-    /// 4. Majestic drifting 3D Kazuo Oga cumulus cloud ring
+    /// 2. Articulated NW 4-Bay Spillway Tainter radial gates gently modulating/opening around their trunnion pin axes
+    /// 3. Multi-harmonic wave heave &amp; gentle roll on floating fish-cage villages &amp; moored Hào Nam cruisers
+    /// 4. 48-puff multi-tier billowing waterfall vapor plume rising in the sunlit plunge pool clear of the NW bluff
+    /// 5. Majestic drifting 3D Kazuo Oga cumulus cloud ring
     /// </summary>
     public sealed class DynamicSceneryAnimator : MonoBehaviour
     {
@@ -18,16 +19,22 @@ namespace FreeGuy.World
         private const float WheelViscousDamping = 58.0f;
         private const float BucketLiftLoadTorqueNm = 2.6f;
         private const float BearingFrictionTorqueNm = 1.8f;
+        private const float MaxTainterGateOpenDeg = 18.5f;
 
         [SerializeField] private Transform[] waterwheelRotors = Array.Empty<Transform>();
+        [SerializeField] private Transform[] tainterGatePivots = Array.Empty<Transform>();
         [SerializeField] private Transform[] floatingStructures = Array.Empty<Transform>();
         [SerializeField] private Transform[] mistPuffs = Array.Empty<Transform>();
         [SerializeField] private Transform cloudRingRoot = null;
-        [SerializeField] private Vector3 plungePoolOrigin = new Vector3(-182.0f, 43.2f, 22.0f);
+        [SerializeField] private Vector3 plungePoolOrigin = new Vector3(-176.0f, 44.5f, 42.0f);
+        [SerializeField] [Range(0f, 1f)] private float baseGateOpening01 = 0.38f;
 
         private Quaternion[] _wheelBaseLocalRot = Array.Empty<Quaternion>();
+        private Quaternion[] _gateBaseLocalRot = Array.Empty<Quaternion>();
         private Vector3[] _floatingBasePos = Array.Empty<Vector3>();
         private Quaternion[] _floatingBaseRot = Array.Empty<Quaternion>();
+        private Camera _cachedMainCam;
+        private int _camLookupCounter;
 
         // Stateful rotational kinematics (rad/s & integrated angle in radians; warm-started at ~3.6 RPM = 0.377 rad/s)
         private float _wheelOmegaRadS = 0.377f;
@@ -35,19 +42,60 @@ namespace FreeGuy.World
         private float _flowFactor = 0.85f;
         private float _smoothedRiverFlow = 0.85f;
 
+        // Stateful damped Tainter gate hoist opening [0..1] + integrated governor phase (rad)
+        private float _targetGateOpening01 = 0.38f;
+        private float _smoothedGateOpening01 = 0.38f;
+        private float _gateGovernorPhaseRad;
+        private bool _gateTargetOverridden;
+
         public float RiverFlowFactor => _flowFactor;
         public float WaterwheelOmegaRadS => _wheelOmegaRadS;
         public float WaterwheelRpm => _wheelOmegaRadS * (60.0f / (Mathf.PI * 2.0f));
         public float WaterwheelAngleRad => _wheelAngleRad;
+        public float TainterGateOpening01 => _smoothedGateOpening01;
+
+        public Vector3 PlungePoolOrigin
+        {
+            get => plungePoolOrigin;
+            set => plungePoolOrigin = value;
+        }
 
         public void SetRiverFlowFactor(float factor)
         {
             _flowFactor = Mathf.Clamp(factor, 0f, 2f);
+            if (!_gateTargetOverridden)
+            {
+                _targetGateOpening01 = Mathf.Clamp01(baseGateOpening01 * (0.35f + 0.76f * Mathf.Clamp01(_flowFactor)));
+            }
+        }
+
+        public void SetTainterGateOpening(float opening01)
+        {
+            _gateTargetOverridden = true;
+            _targetGateOpening01 = Mathf.Clamp01(opening01);
+        }
+
+        public void ConfigureSpillwayRig(Transform[] gatePivots, Transform[] plumePuffs, Vector3 plumeOrigin)
+        {
+            if (gatePivots != null)
+            {
+                tainterGatePivots = gatePivots;
+                CacheTainterGateBaselines();
+            }
+            if (plumePuffs != null)
+            {
+                mistPuffs = plumePuffs;
+            }
+            plungePoolOrigin = plumeOrigin;
         }
 
         private void Start()
         {
+            _targetGateOpening01 = Mathf.Clamp01(baseGateOpening01);
+            _smoothedGateOpening01 = _targetGateOpening01;
+            _cachedMainCam = Camera.main;
             CacheWaterwheelBaselines();
+            CacheTainterGateBaselines();
             CacheFloatingBaselines();
         }
 
@@ -65,6 +113,23 @@ namespace FreeGuy.World
             {
                 Transform tr = waterwheelRotors[i];
                 _wheelBaseLocalRot[i] = tr != null ? tr.localRotation : Quaternion.identity;
+            }
+        }
+
+        private void CacheTainterGateBaselines()
+        {
+            if (tainterGatePivots == null || tainterGatePivots.Length == 0)
+            {
+                _gateBaseLocalRot = Array.Empty<Quaternion>();
+                return;
+            }
+
+            int n = tainterGatePivots.Length;
+            _gateBaseLocalRot = new Quaternion[n];
+            for (int i = 0; i < n; i++)
+            {
+                Transform tr = tainterGatePivots[i];
+                _gateBaseLocalRot[i] = tr != null ? tr.localRotation : Quaternion.identity;
             }
         }
 
@@ -97,7 +162,8 @@ namespace FreeGuy.World
         }
 
         /// <summary>
-        /// Advances all inertial waterwheels, floating coves, spillway mist &amp; cumulus drift with zero GC allocations.
+        /// Advances all inertial waterwheels, articulated Tainter radial gates, floating coves,
+        /// 48-puff multi-tier waterfall vapor plume &amp; cumulus drift with strictly 0 B GC allocations.
         /// </summary>
         public void StepAnimator(float rawDt, float elapsedSec)
         {
@@ -153,7 +219,41 @@ namespace FreeGuy.World
                 }
             }
 
-            // 2. Floating cove & moored tour cruiser gentle wave heave + subtle roll/pitch
+            // 2. Articulated NW 4-Bay Spillway Tainter Radial Gates rotating around local +X trunnion pin axis
+            float gateAlpha = 1.0f - Mathf.Exp(-1.6f * dt);
+            if (!_gateTargetOverridden)
+            {
+                _targetGateOpening01 = Mathf.Clamp01(baseGateOpening01 * (0.35f + 0.76f * Mathf.Clamp01(_smoothedRiverFlow)));
+            }
+            _smoothedGateOpening01 += (_targetGateOpening01 - _smoothedGateOpening01) * gateAlpha;
+            _gateGovernorPhaseRad += dt * (0.32f + 0.24f * Mathf.Clamp01(_smoothedRiverFlow));
+            if (_gateGovernorPhaseRad > Mathf.PI * 200f)
+            {
+                _gateGovernorPhaseRad -= Mathf.PI * 200f;
+            }
+
+            if (tainterGatePivots != null && tainterGatePivots.Length > 0)
+            {
+                if (_gateBaseLocalRot.Length != tainterGatePivots.Length)
+                {
+                    CacheTainterGateBaselines();
+                }
+
+                float meanOpenDeg = _smoothedGateOpening01 * MaxTainterGateOpenDeg;
+                float modAmpDeg = 1.85f * Mathf.Clamp01(_smoothedGateOpening01 * 2.2f);
+                for (int i = 0; i < tainterGatePivots.Length; i++)
+                {
+                    Transform gate = tainterGatePivots[i];
+                    if (gate == null) continue;
+
+                    // Gentle phased spillway gate hoist modulation (+X lifts upstream -Z curved skinplate upward)
+                    float bayWave = Mathf.Sin(_gateGovernorPhaseRad + i * 0.92f) * modAmpDeg;
+                    float openDeg = Mathf.Clamp(meanOpenDeg + bayWave, 0f, MaxTainterGateOpenDeg + 3.0f);
+                    gate.localRotation = _gateBaseLocalRot[i] * Quaternion.Euler(openDeg, 0f, 0f);
+                }
+            }
+
+            // 3. Floating cove & moored tour cruiser gentle wave heave + subtle roll/pitch
             if (floatingStructures != null && floatingStructures.Length > 0)
             {
                 if (_floatingBasePos.Length != floatingStructures.Length)
@@ -177,19 +277,23 @@ namespace FreeGuy.World
                 }
             }
 
-            // 3. Plunge-pool billowing spray & mist plume drifting down the tailrace gorge
-            if (mistPuffs != null)
+            // 4. Multi-tier 48-puff billowing waterfall vapor plume out in the sunlit plunge pool
+            if (mistPuffs != null && mistPuffs.Length > 0)
             {
-                bool updateMist = true;
-                Camera cam = Camera.main;
-                if (cam != null)
+                if (_cachedMainCam == null && (++_camLookupCounter & 63) == 0)
                 {
-                    float distSq = (plungePoolOrigin - cam.transform.position).sqrMagnitude;
-                    if (distSq > 440f * 440f)
+                    _cachedMainCam = Camera.main;
+                }
+
+                bool updateMist = true;
+                if (_cachedMainCam != null)
+                {
+                    float distSq = (plungePoolOrigin - _cachedMainCam.transform.position).sqrMagnitude;
+                    if (distSq > 960f * 960f)
                     {
                         updateMist = false;
                     }
-                    else if (distSq > 220f * 220f && (Time.frameCount % 3) != 0)
+                    else if (distSq > 460f * 460f && (Time.frameCount % 3) != 0)
                     {
                         updateMist = false;
                     }
@@ -198,28 +302,28 @@ namespace FreeGuy.World
                 if (updateMist)
                 {
                     int count = mistPuffs.Length;
+                    float flowVigor = Mathf.Clamp(0.45f + 0.55f * _smoothedRiverFlow, 0.25f, 1.35f);
                     for (int i = 0; i < count; i++)
                     {
                         Transform puff = mistPuffs[i];
                         if (puff == null) continue;
 
-                        float life = (elapsedSec * 0.24f + i / (float)Mathf.Max(1, count)) % 1.0f;
-                        float spreadAngle = i * 2.399963f; // Golden-angle spiral
-                        float rad = 3.2f + life * 11.5f;
-                        float x = plungePoolOrigin.x + Mathf.Cos(spreadAngle) * rad - life * 6.0f;
-                        float z = plungePoolOrigin.z + Mathf.Sin(spreadAngle) * rad - life * 14.0f;
-                        float y = plungePoolOrigin.y + 0.6f + life * 14.0f;
-
-                        float envelope = Mathf.Sin(life * Mathf.PI);
-                        float sx = Mathf.Max(0.06f, envelope * (0.85f + (i % 4) * 0.18f));
-                        float sy = sx * 0.72f;
-                        puff.position = new Vector3(x, y, z);
-                        puff.localScale = new Vector3(sx, sy, sx);
+                        HydroAndCivilDetailSynthesizer.EvaluateMistPuffTransform(
+                            i,
+                            count,
+                            elapsedSec,
+                            flowVigor,
+                            plungePoolOrigin,
+                            out Vector3 pPos,
+                            out Quaternion pRot,
+                            out Vector3 pScale);
+                        puff.SetPositionAndRotation(pPos, pRot);
+                        puff.localScale = pScale;
                     }
                 }
             }
 
-            // 4. Slow horizon 3D cumulus cloud drift
+            // 5. Slow horizon 3D cumulus cloud drift
             if (cloudRingRoot != null)
             {
                 cloudRingRoot.Rotate(0f, 0.28f * dt, 0f, Space.World);

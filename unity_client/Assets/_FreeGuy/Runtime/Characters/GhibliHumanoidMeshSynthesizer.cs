@@ -74,6 +74,8 @@ namespace FreeGuy.Characters
         private static readonly Color32 EyePupilCore = new Color32(18, 14, 16, 255);
         private static readonly Color32 EyeCatchlightWhite = new Color32(255, 255, 255, 255);
         private static readonly Color32 EyeLashEspresso = new Color32(34, 24, 22, 255);
+        private static readonly Color32 EyeCreaseWarm = new Color32(138, 92, 78, 255);
+        private static readonly Color32 TintToggleBud = new Color32(255, 246, 214, 254);
         private static readonly Color32 StandaloneSkinPeach = new Color32(245, 204, 172, 255);
         private static readonly Color32 StandaloneHairEspresso = new Color32(32, 27, 24, 255);
 
@@ -121,26 +123,26 @@ namespace FreeGuy.Characters
             Mesh hairMesh = SaveIfProvided(BuildGhibliHairAndBrowsMesh(), "HumanoidHairBrows_Mesh");
 
             Mesh uArmMesh = SaveIfProvided(
-                BuildLimbSegmentMesh("HumanoidUpperArm_Mesh", 0.23f, 0.058f, 0.053f, 0.045f, 0.95f, flaredCuff: false),
+                BuildLimbSegmentMesh("HumanoidUpperArm_Mesh", 0.23f, 0.064f, 0.056f, 0.052f, 0.96f, flaredCuff: false, baseColor: null, overlapJointCuff: true),
                 "HumanoidUpperArm_Mesh");
             Mesh lArmMesh = SaveIfProvided(
-                BuildLimbSegmentMesh("HumanoidLowerArm_Mesh", 0.21f, 0.045f, 0.045f, 0.054f, 0.96f, flaredCuff: true),
+                BuildLimbSegmentMesh("HumanoidLowerArm_Mesh", 0.21f, 0.047f, 0.048f, 0.058f, 0.96f, flaredCuff: true, baseColor: null, overlapJointCuff: false),
                 "HumanoidLowerArm_Mesh");
             Mesh handLMesh = SaveIfProvided(BuildHandMesh(isLeft: true), "HumanoidHandL_Mesh");
             Mesh handRMesh = SaveIfProvided(BuildHandMesh(isLeft: false), "HumanoidHandR_Mesh");
 
             Mesh hemFrontMesh = SaveIfProvided(BuildTunicSkirtHemMesh(isFront: true), "HumanoidTunicHemFront_Mesh");
             Mesh hemBackMesh = SaveIfProvided(BuildTunicSkirtHemMesh(isFront: false), "HumanoidTunicHemBack_Mesh");
-            Mesh sash0Mesh = SaveIfProvided(BuildRibbonTailMesh("HumanoidSashTail0_Mesh", 0.145f, 0.056f, 0.046f), "HumanoidSashTail0_Mesh");
-            Mesh sash1Mesh = SaveIfProvided(BuildRibbonTailMesh("HumanoidSashTail1_Mesh", 0.145f, 0.046f, 0.034f), "HumanoidSashTail1_Mesh");
-            Mesh scarf0Mesh = SaveIfProvided(BuildRibbonTailMesh("HumanoidScarfTail0_Mesh", 0.135f, 0.050f, 0.042f), "HumanoidScarfTail0_Mesh");
-            Mesh scarf1Mesh = SaveIfProvided(BuildRibbonTailMesh("HumanoidScarfTail1_Mesh", 0.135f, 0.042f, 0.030f), "HumanoidScarfTail1_Mesh");
+            Mesh sash0Mesh = SaveIfProvided(BuildRibbonTailMesh("HumanoidSashTail0_Mesh", 0.145f, 0.062f, 0.050f, isTerminalTip: false), "HumanoidSashTail0_Mesh");
+            Mesh sash1Mesh = SaveIfProvided(BuildRibbonTailMesh("HumanoidSashTail1_Mesh", 0.155f, 0.050f, 0.032f, isTerminalTip: true), "HumanoidSashTail1_Mesh");
+            Mesh scarf0Mesh = SaveIfProvided(BuildRibbonTailMesh("HumanoidScarfTail0_Mesh", 0.135f, 0.056f, 0.045f, isTerminalTip: false), "HumanoidScarfTail0_Mesh");
+            Mesh scarf1Mesh = SaveIfProvided(BuildRibbonTailMesh("HumanoidScarfTail1_Mesh", 0.145f, 0.045f, 0.028f, isTerminalTip: true), "HumanoidScarfTail1_Mesh");
 
             Mesh uLegMesh = SaveIfProvided(
-                BuildLimbSegmentMesh("HumanoidUpperLeg_Mesh", 0.39f, 0.074f, 0.068f, 0.056f, 0.96f, flaredCuff: false),
+                BuildLimbSegmentMesh("HumanoidUpperLeg_Mesh", 0.39f, 0.080f, 0.071f, 0.061f, 0.96f, flaredCuff: false, baseColor: null, overlapJointCuff: true),
                 "HumanoidUpperLeg_Mesh");
             Mesh lLegMesh = SaveIfProvided(
-                BuildLimbSegmentMesh("HumanoidLowerLeg_Mesh", 0.385f, 0.056f, 0.060f, 0.063f, 0.96f, flaredCuff: true),
+                BuildLimbSegmentMesh("HumanoidLowerLeg_Mesh", 0.385f, 0.056f, 0.061f, 0.065f, 0.96f, flaredCuff: true, baseColor: null, overlapJointCuff: false),
                 "HumanoidLowerLeg_Mesh");
             Mesh shoeLMesh = SaveIfProvided(BuildShoeMesh(isLeft: true), "HumanoidShoeL_Mesh");
             Mesh shoeRMesh = SaveIfProvided(BuildShoeMesh(isLeft: false), "HumanoidShoeR_Mesh");
@@ -360,76 +362,165 @@ namespace FreeGuy.Characters
 
         public static Mesh BuildPelvisHipsMesh()
         {
-            OrganicSculptBuffer buf = new OrganicSculptBuffer(256);
+            OrganicSculptBuffer buf = new OrganicSculptBuffer(384);
+            // Continuous draped Áo chàm hip-to-waist yoke (matched r = 0.142f, scaleZ = 0.74f -> zero waist ball seam!)
             Vector2[] profile =
             {
-                new Vector2(0.001f, -0.072f),
-                new Vector2(0.092f, -0.058f),
-                new Vector2(0.132f, -0.018f),
-                new Vector2(0.138f,  0.025f),
-                new Vector2(0.134f,  0.062f),
-                new Vector2(0.096f,  0.078f),
-                new Vector2(0.001f,  0.084f)
+                new Vector2(0.001f, -0.078f),
+                new Vector2(0.106f, -0.064f),
+                new Vector2(0.138f, -0.022f),
+                new Vector2(0.144f,  0.026f),
+                new Vector2(0.142f,  0.068f),
+                new Vector2(0.139f,  0.094f),
+                new Vector2(0.001f,  0.100f)
             };
-            buf.AppendEllipticalLatheY(Vector3.zero, profile, 14, scaleZ: 0.72f, TintSoftShade, TintPure);
-            // Sculpted woven Tày/Dao waist sash band wrapping around upper pelvis
+            buf.AppendEllipticalLatheY(Vector3.zero, profile, 16, scaleZ: 0.74f, TintSoftShade, TintPure);
+
+            // Sculpted multi-fold woven Tày/Dao waist sash (thắt lưng thổ cẩm) + gathered side-back knot at SashTail_0
             Vector2[] sashBand =
             {
-                new Vector2(0.136f, 0.026f),
-                new Vector2(0.143f, 0.044f),
-                new Vector2(0.141f, 0.064f),
-                new Vector2(0.133f, 0.072f)
+                new Vector2(0.142f, 0.028f),
+                new Vector2(0.149f, 0.044f),
+                new Vector2(0.150f, 0.066f),
+                new Vector2(0.148f, 0.082f),
+                new Vector2(0.140f, 0.092f)
             };
-            buf.AppendEllipticalLatheY(Vector3.zero, sashBand, 14, scaleZ: 0.73f, TintSelvedge, TintWarmLift);
+            buf.AppendEllipticalLatheY(Vector3.zero, sashBand, 16, scaleZ: 0.745f, TintSelvedge, TintWarmLift);
+            buf.AppendRotatedEllipsoid(
+                new Vector3(0.114f, 0.062f, -0.084f),
+                new Vector3(0.028f, 0.024f, 0.022f),
+                Quaternion.Euler(8f, 34f, -12f),
+                6,
+                10,
+                TintWarmLift,
+                TintSelvedge);
             return buf.ToMesh("HumanoidHips_Mesh");
         }
 
         public static Mesh BuildTorsoTunicMesh()
         {
-            OrganicSculptBuffer buf = new OrganicSculptBuffer(256);
-            // Smooth continuous waist-to-ribcage transition (eliminates segmented mannequin waist seam)
+            OrganicSculptBuffer buf = new OrganicSculptBuffer(320);
+            // Continuous draped Áo chàm waist-to-ribcage tunic overlap bridging Hips -> Spine -> Chest seamlessly!
             Vector2[] profile =
             {
-                new Vector2(0.001f, -0.036f),
-                new Vector2(0.122f, -0.020f),
-                new Vector2(0.136f,  0.012f),
-                new Vector2(0.131f,  0.085f),
-                new Vector2(0.138f,  0.178f),
-                new Vector2(0.134f,  0.205f),
-                new Vector2(0.001f,  0.214f)
+                new Vector2(0.001f, -0.074f),
+                new Vector2(0.140f, -0.062f),
+                new Vector2(0.143f, -0.018f),
+                new Vector2(0.138f,  0.036f),
+                new Vector2(0.136f,  0.095f),
+                new Vector2(0.141f,  0.178f),
+                new Vector2(0.139f,  0.208f),
+                new Vector2(0.001f,  0.216f)
             };
-            buf.AppendEllipticalLatheY(Vector3.zero, profile, 16, scaleZ: 0.73f, TintSoftShade, TintPure);
+            buf.AppendEllipticalLatheY(Vector3.zero, profile, 16, scaleZ: 0.74f, TintSoftShade, TintPure);
             return buf.ToMesh("HumanoidSpine_Mesh");
         }
 
         public static Mesh BuildChestMesh()
         {
-            OrganicSculptBuffer buf = new OrganicSculptBuffer(384);
-            // Warm, cozy rounded Miyazaki ribcage & shoulders + snug Áo chàm mandarin stand collar
+            OrganicSculptBuffer buf = new OrganicSculptBuffer(768);
+            // Continuous lower tunic overlap (-0.068m) + cozy rounded Miyazaki ribcage & shoulders
             Vector2[] profile =
             {
-                new Vector2(0.001f, -0.038f),
-                new Vector2(0.133f, -0.020f),
-                new Vector2(0.142f,  0.032f),
-                new Vector2(0.160f,  0.125f),
-                new Vector2(0.168f,  0.195f),
-                new Vector2(0.140f,  0.234f),
-                new Vector2(0.072f,  0.248f),
-                new Vector2(0.068f,  0.272f),
-                new Vector2(0.056f,  0.276f),
-                new Vector2(0.001f,  0.274f)
+                new Vector2(0.001f, -0.068f),
+                new Vector2(0.139f, -0.054f),
+                new Vector2(0.142f, -0.012f),
+                new Vector2(0.146f,  0.042f),
+                new Vector2(0.162f,  0.128f),
+                new Vector2(0.172f,  0.196f),
+                new Vector2(0.146f,  0.234f),
+                new Vector2(0.076f,  0.248f),
+                new Vector2(0.066f,  0.256f),
+                new Vector2(0.001f,  0.258f)
             };
-            buf.AppendEllipticalLatheY(Vector3.zero, profile, 16, scaleZ: 0.74f, TintSoftShade, TintWarmLift);
+            buf.AppendEllipticalLatheY(Vector3.zero, profile, 18, scaleZ: 0.74f, TintSoftShade, TintWarmLift);
 
-            // Authentic Tày 5-panel diagonal right-underarm placket trim ridge (áo năm thân)
-            Vector3[] placket =
+            // 1. Bilateral rounded draped shoulder caps (kimono/Áo chàm deltoid sleeve heads) eliminating shoulder ball seams!
+            for (int side = -1; side <= 1; side += 2)
             {
-                new Vector3(0.006f, 0.256f, 0.054f),
-                new Vector3(0.058f, 0.204f, 0.102f),
-                new Vector3(0.110f, 0.125f, 0.100f),
-                new Vector3(0.128f, 0.035f, 0.075f)
+                Quaternion capRot = Quaternion.Euler(0f, 0f, -side * 34f);
+                buf.AppendRotatedEllipsoid(
+                    new Vector3(side * 0.156f, 0.206f, 0f),
+                    new Vector3(0.066f, 0.062f, 0.064f),
+                    capRot,
+                    8,
+                    14,
+                    TintWarmLift,
+                    TintSoftShade);
+
+                // Subtle tailored armhole selvedge welt stitch around draped sleeve head
+                Vector3[] armholeWelt = new Vector3[7];
+                for (int k = 0; k < 7; k++)
+                {
+                    float a = (k / 6f) * Mathf.PI * 1.35f - Mathf.PI * 0.675f;
+                    armholeWelt[k] = new Vector3(
+                        side * (0.146f + Mathf.Abs(Mathf.Cos(a)) * 0.012f),
+                        0.204f + Mathf.Cos(a) * 0.056f,
+                        Mathf.Sin(a) * 0.058f);
+                }
+                buf.AppendSmoothTube(armholeWelt, 0.0036f, 0.0032f, 5, TintSelvedge, TintSelvedge);
+            }
+
+            // 2. Sculpted V-notched mandarin stand collar (cổ đứng áo chàm) with pale indigo-selvedge piping
+            const int collarSegs = 14;
+            Vector3[] collarArc = new Vector3[collarSegs];
+            for (int i = 0; i < collarSegs; i++)
+            {
+                float t = i / (float)(collarSegs - 1);
+                // Sweep from right front V-notch (+18 deg from +Z) around back to left front V-notch (-18 deg from +Z)
+                float ang = Mathf.Lerp(Mathf.PI * 0.40f, -Mathf.PI * 1.40f, t);
+                float cx = Mathf.Cos(ang) * 0.069f;
+                float cz = Mathf.Sin(ang) * 0.063f;
+                float cy = 0.262f - (1f - Mathf.Abs(t - 0.5f) * 2f) * 0.003f;
+                collarArc[i] = new Vector3(cx, cy, cz);
+            }
+            buf.AppendEllipticalTube(collarArc, new Vector2(0.0065f, 0.0155f), new Vector2(0.0065f, 0.0155f), 8, TintSelvedge, TintWarmLift);
+
+            // Left inner throat crossover lapel selvedge fold
+            Vector3[] leftInnerLapel =
+            {
+                new Vector3(-0.022f, 0.258f, 0.058f),
+                new Vector3(-0.004f, 0.236f, 0.078f),
+                new Vector3( 0.016f, 0.214f, 0.092f)
             };
-            buf.AppendSmoothTube(placket, 0.0055f, 0.0045f, 5, TintSelvedge, TintSelvedge);
+            buf.AppendEllipticalTube(leftInnerLapel, new Vector2(0.0095f, 0.0042f), new Vector2(0.0075f, 0.0035f), 6, TintSelvedge, TintPure);
+
+            // 3. Sculpted 3D diagonal crossover indigo-selvedge collar lapel (nẹp chéo áo năm thân) & 5 brass button toggles!
+            Vector3[] rightLapelBand =
+            {
+                new Vector3(0.010f, 0.258f, 0.060f),
+                new Vector3(0.044f, 0.228f, 0.096f),
+                new Vector3(0.084f, 0.186f, 0.108f),
+                new Vector3(0.118f, 0.132f, 0.104f),
+                new Vector3(0.136f, 0.068f, 0.090f),
+                new Vector3(0.140f, 0.004f, 0.074f)
+            };
+            buf.AppendEllipticalTube(rightLapelBand, new Vector2(0.0135f, 0.0048f), new Vector2(0.0105f, 0.0040f), 8, TintSelvedge, TintSelvedge);
+
+            // Crisp pale selvedge piping edge + 5 horizontal cloth frog-loops (khuyết áo) & spherical button toggle buds
+            Vector3[] togglePositions =
+            {
+                new Vector3(0.016f, 0.246f, 0.072f),
+                new Vector3(0.052f, 0.212f, 0.104f),
+                new Vector3(0.090f, 0.170f, 0.109f),
+                new Vector3(0.122f, 0.120f, 0.104f),
+                new Vector3(0.137f, 0.064f, 0.089f)
+            };
+            for (int b = 0; b < togglePositions.Length; b++)
+            {
+                Vector3 tp = togglePositions[b];
+                Vector3 loopIn = tp + new Vector3(-0.014f, 0.002f, 0.002f);
+                Vector3 loopOut = tp + new Vector3(0.012f, -0.002f, -0.002f);
+                buf.AppendSmoothTube(new[] { loopIn, tp, loopOut }, 0.0026f, 0.0024f, 5, TintSelvedge, TintSelvedge);
+                buf.AppendRoundedEllipsoid(
+                    tp + new Vector3(0.002f, 0f, 0.0035f),
+                    new Vector3(0.0056f, 0.0056f, 0.0048f),
+                    5,
+                    8,
+                    TintToggleBud,
+                    TintToggleBud);
+            }
+
             return buf.ToMesh("HumanoidChest_Mesh");
         }
 
@@ -451,37 +542,43 @@ namespace FreeGuy.Characters
         }
 
         /// <summary>
-        /// Builds a curved, side-slit Tày/Dao Áo chàm skirt panel (for TunicHemFront / TunicHemBack)
-        /// that wraps naturally around the hips with gentle flare and selvedge hem trim.
+        /// Builds a wide-wrapping (~164 deg), continuous draped Tày/Dao Áo chàm skirt panel
+        /// (for TunicHemFront / TunicHemBack) tucked cleanly into the waist sash to conceal hip-to-thigh joints
+        /// while preserving authentic highland side slits and 3D selvedge cloth thickness.
         /// </summary>
         public static Mesh BuildTunicSkirtHemMesh(bool isFront)
         {
-            OrganicSculptBuffer buf = new OrganicSculptBuffer(256);
+            OrganicSculptBuffer buf = new OrganicSculptBuffer(384);
             float signZ = isFront ? 1f : -1f;
-            const int cols = 8;
-            const int rows = 5;
-            const float dropH = 0.29f;
-            const float thickness = 0.015f;
+            const int cols = 10;
+            const int rows = 6;
+            const float topY = 0.038f;
+            const float dropH = 0.312f;
+            const float thickness = 0.014f;
 
-            // Curved shell surface wrapping ~112 degrees around front or rear hip arc
+            // Curved shell surface wrapping ~164 degrees around front or rear hip arc with soft vertical cloth pleat wave
             int frontBase = buf.VertexCount;
             for (int r = 0; r <= rows; r++)
             {
-                float v = r / (float)rows; // 0 top waist -> 1 bottom selvedge
-                float y = 0.012f - v * dropH;
-                float flare = 1.0f + v * 0.22f + v * v * 0.08f;
-                float zKick = signZ * (v * v * 0.022f);
-                Color32 rowCol = v > 0.84f ? TintSelvedge : Color32.Lerp(TintPure, TintSoftShade, v * 0.35f);
+                float v = r / (float)rows; // 0 tucked waist yoke -> 1 bottom selvedge
+                float y = topY - v * dropH;
+                float flare = 1.0f + v * 0.24f + v * v * 0.10f;
+                float zKick = signZ * (v * v * 0.026f);
 
                 for (int c = 0; c <= cols; c++)
                 {
                     float u = (c / (float)cols) * 2f - 1f; // -1..+1
-                    float ang = u * 0.96f;
-                    float px = Mathf.Sin(ang) * 0.142f * flare;
-                    // TunicHem bone is already offset at z = +/-0.088f from Hips
-                    float pz = signZ * ((Mathf.Cos(ang) - 1f) * 0.068f * flare) + zKick;
-                    Vector3 nOut = new Vector3(Mathf.Sin(ang) * 0.65f, 0.12f, signZ * Mathf.Cos(ang)).normalized;
-                    buf.AddVertex(new Vector3(px, y, pz + signZ * thickness * 0.5f), nOut, new Vector2((u + 1f) * 0.5f, 1f - v), rowCol);
+                    bool isBorder = (v > 0.85f) || (Mathf.Abs(u) > 0.88f && v > 0.18f);
+                    Color32 vertCol = isBorder ? TintSelvedge : Color32.Lerp(TintPure, TintSoftShade, v * 0.34f);
+
+                    float ang = u * 1.42f; // +/-81.4 deg wrap -> covers lateral hip joints cleanly!
+                    float pleatWave = Mathf.Sin(u * Mathf.PI * 2.5f) * 0.0045f * v;
+                    float px = Mathf.Sin(ang) * (0.145f * flare + pleatWave);
+                    // TunicHem bone is offset at z = +/-0.088f from Hips
+                    float pz = signZ * ((Mathf.Cos(ang) * (0.106f * flare + pleatWave)) - 0.088f) + zKick;
+                    Vector3 nOut = new Vector3(Mathf.Sin(ang) * 0.78f, 0.14f, signZ * Mathf.Cos(ang)).normalized;
+                    Vector3 thickOff = new Vector3(Mathf.Sin(ang), 0f, signZ * Mathf.Cos(ang)).normalized * (thickness * 0.5f);
+                    buf.AddVertex(new Vector3(px, y, pz) + thickOff, nOut, new Vector2((u + 1f) * 0.5f, 1f - v), vertCol);
                 }
             }
 
@@ -489,19 +586,20 @@ namespace FreeGuy.Characters
             for (int r = 0; r <= rows; r++)
             {
                 float v = r / (float)rows;
-                float y = 0.012f - v * dropH;
-                float flare = 1.0f + v * 0.22f + v * v * 0.08f;
-                float zKick = signZ * (v * v * 0.022f);
-                Color32 rowCol = TintSoftShade;
+                float y = topY - v * dropH;
+                float flare = 1.0f + v * 0.24f + v * v * 0.10f;
+                float zKick = signZ * (v * v * 0.026f);
 
                 for (int c = 0; c <= cols; c++)
                 {
                     float u = (c / (float)cols) * 2f - 1f;
-                    float ang = u * 0.96f;
-                    float px = Mathf.Sin(ang) * 0.142f * flare;
-                    float pz = signZ * ((Mathf.Cos(ang) - 1f) * 0.068f * flare) + zKick;
-                    Vector3 nIn = new Vector3(-Mathf.Sin(ang) * 0.65f, -0.05f, -signZ * Mathf.Cos(ang)).normalized;
-                    buf.AddVertex(new Vector3(px, y, pz - signZ * thickness * 0.5f), nIn, new Vector2((u + 1f) * 0.5f, 1f - v), rowCol);
+                    float ang = u * 1.42f;
+                    float pleatWave = Mathf.Sin(u * Mathf.PI * 2.5f) * 0.0045f * v;
+                    float px = Mathf.Sin(ang) * (0.145f * flare + pleatWave);
+                    float pz = signZ * ((Mathf.Cos(ang) * (0.106f * flare + pleatWave)) - 0.088f) + zKick;
+                    Vector3 nIn = new Vector3(-Mathf.Sin(ang) * 0.78f, -0.05f, -signZ * Mathf.Cos(ang)).normalized;
+                    Vector3 thickOff = new Vector3(Mathf.Sin(ang), 0f, signZ * Mathf.Cos(ang)).normalized * (thickness * 0.5f);
+                    buf.AddVertex(new Vector3(px, y, pz) - thickOff, nIn, new Vector2((u + 1f) * 0.5f, 1f - v), TintSoftShade);
                 }
             }
 
@@ -514,7 +612,9 @@ namespace FreeGuy.Characters
                     int b = a + 1;
                     int d = a + stride;
                     int e = d + 1;
-                    Vector3 outHint = new Vector3(0f, 0f, signZ);
+                    float uMid = ((c + 0.5f) / cols) * 2f - 1f;
+                    float angMid = uMid * 1.42f;
+                    Vector3 outHint = new Vector3(Mathf.Sin(angMid), 0.08f, signZ * Mathf.Cos(angMid));
                     buf.AddOrientedTri(a, b, e, outHint);
                     buf.AddOrientedTri(a, e, d, outHint);
 
@@ -527,7 +627,7 @@ namespace FreeGuy.Characters
                 }
             }
 
-            // Stitch bottom & side selvedge rims so cloth panel has clean 3D thickness from every angle
+            // Stitch bottom hem & both side-slit selvedge rims for clean 3D cloth thickness from every camera angle
             for (int c = 0; c < cols; c++)
             {
                 int f0 = frontBase + rows * stride + c;
@@ -537,13 +637,30 @@ namespace FreeGuy.Characters
                 buf.AddOrientedTri(f0, f1, b1, Vector3.down);
                 buf.AddOrientedTri(f0, b1, b0, Vector3.down);
             }
+            for (int r = 0; r < rows; r++)
+            {
+                int fl0 = frontBase + r * stride;
+                int fl1 = fl0 + stride;
+                int bl0 = backBase + r * stride;
+                int bl1 = bl0 + stride;
+                buf.AddOrientedTri(fl0, fl1, bl1, Vector3.left);
+                buf.AddOrientedTri(fl0, bl1, bl0, Vector3.left);
+
+                int fr0 = frontBase + r * stride + cols;
+                int fr1 = fr0 + stride;
+                int br0 = backBase + r * stride + cols;
+                int br1 = br0 + stride;
+                buf.AddOrientedTri(fr0, br1, fr1, Vector3.right);
+                buf.AddOrientedTri(fr0, br0, br1, Vector3.right);
+            }
 
             return buf.ToMesh(isFront ? "HumanoidTunicHemFront_Mesh" : "HumanoidTunicHemBack_Mesh");
         }
 
         /// <summary>
         /// Builds an organic capsule-lathe limb segment extending downward from (0, 0, 0) to (0, -length, 0)
-        /// with a rounded proximal joint ball (preventing shoulder/elbow/knee gaps) and optional flared cuff.
+        /// with a rounded proximal joint dome, optional overlapping elbow/knee sleeve drape (<paramref name="overlapJointCuff"/>),
+        /// or folded highland wrist/ankle cuff (<paramref name="flaredCuff"/>) eliminating wooden-mannequin ball seams.
         /// </summary>
         public static Mesh BuildLimbSegmentMesh(
             string meshName,
@@ -553,27 +670,64 @@ namespace FreeGuy.Characters
             float rDistal,
             float scaleZ = 0.94f,
             bool flaredCuff = false,
-            Color32? baseColor = null)
+            Color32? baseColor = null,
+            bool overlapJointCuff = false)
         {
-            OrganicSculptBuffer buf = new OrganicSculptBuffer(256);
+            OrganicSculptBuffer buf = new OrganicSculptBuffer(320);
             Color32 mainCol = baseColor ?? TintPure;
             Color32 shadeCol = baseColor.HasValue ? ScaleColor(baseColor.Value, 0.90f) : TintSoftShade;
-            Color32 cuffCol = baseColor.HasValue ? ScaleColor(baseColor.Value, 1.04f) : TintSelvedge;
+            Color32 cuffCol = baseColor.HasValue ? ScaleColor(baseColor.Value, 1.05f) : TintSelvedge;
 
-            float endR = flaredCuff ? rDistal * 1.12f : rDistal;
-            Vector2[] profile = flaredCuff
-                ? new[]
+            if (flaredCuff)
+            {
+                // Flared Áo chàm / Quần chàm wrist or ankle cuff with folded selvedge rim & recessed inner sleeve opening
+                float endR = rDistal * 1.15f;
+                Vector2[] profile =
                 {
-                    new Vector2(0.001f, -length - rDistal * 0.14f),
-                    new Vector2(endR * 0.84f, -length - rDistal * 0.06f),
-                    new Vector2(endR, -length + 0.006f),
-                    new Vector2(rDistal * 0.98f, -length * 0.78f),
-                    new Vector2(rBelly, -length * 0.44f),
+                    new Vector2(0.001f, -length + 0.012f),
+                    new Vector2(rDistal * 0.62f, -length + 0.008f),
+                    new Vector2(endR * 0.92f, -length - rDistal * 0.08f),
+                    new Vector2(endR, -length + 0.004f),
+                    new Vector2(endR * 0.98f, -length + 0.022f),
+                    new Vector2(rDistal * 0.98f, -length * 0.74f),
+                    new Vector2(rBelly, -length * 0.42f),
                     new Vector2(rProximal, 0.0f),
-                    new Vector2(rProximal * 0.76f, rProximal * 0.36f),
-                    new Vector2(0.001f, rProximal * 0.54f)
-                }
-                : new[]
+                    new Vector2(rProximal * 0.80f, rProximal * 0.42f),
+                    new Vector2(0.001f, rProximal * 0.64f)
+                };
+                buf.AppendEllipticalLatheY(Vector3.zero, profile, 14, scaleZ, shadeCol, mainCol);
+
+                // Crisp folded selvedge cuff band at distal sleeve/trouser edge
+                Vector2[] cuffTrim =
+                {
+                    new Vector2(endR * 0.96f, -length - rDistal * 0.06f),
+                    new Vector2(endR * 1.025f, -length + 0.006f),
+                    new Vector2(endR * 0.99f, -length + 0.026f)
+                };
+                buf.AppendEllipticalLatheY(Vector3.zero, cuffTrim, 14, scaleZ, cuffCol, cuffCol);
+            }
+            else if (overlapJointCuff)
+            {
+                // Upper sleeve / upper trouser drape overlapping cleanly over the elbow/knee pivot (-length - 0.018m)
+                float cuffBellR = rDistal * 1.08f;
+                Vector2[] profile =
+                {
+                    new Vector2(0.001f, -length - rDistal * 0.34f),
+                    new Vector2(rDistal * 0.82f, -length - rDistal * 0.32f),
+                    new Vector2(cuffBellR, -length - 0.012f),
+                    new Vector2(cuffBellR * 0.99f, -length + 0.014f),
+                    new Vector2((rBelly + rDistal) * 0.52f, -length * 0.70f),
+                    new Vector2(rBelly, -length * 0.40f),
+                    new Vector2(rProximal, 0.0f),
+                    new Vector2(rProximal * 0.84f, rProximal * 0.46f),
+                    new Vector2(rProximal * 0.48f, rProximal * 0.72f),
+                    new Vector2(0.001f, rProximal * 0.82f)
+                };
+                buf.AppendEllipticalLatheY(Vector3.zero, profile, 14, scaleZ, shadeCol, mainCol);
+            }
+            else
+            {
+                Vector2[] profile =
                 {
                     new Vector2(0.001f, -length - rDistal * 0.30f),
                     new Vector2(rDistal * 0.74f, -length - rDistal * 0.20f),
@@ -581,11 +735,12 @@ namespace FreeGuy.Characters
                     new Vector2((rBelly + rDistal) * 0.51f, -length * 0.72f),
                     new Vector2(rBelly, -length * 0.42f),
                     new Vector2(rProximal, 0.0f),
-                    new Vector2(rProximal * 0.76f, rProximal * 0.36f),
-                    new Vector2(0.001f, rProximal * 0.54f)
+                    new Vector2(rProximal * 0.78f, rProximal * 0.40f),
+                    new Vector2(0.001f, rProximal * 0.58f)
                 };
+                buf.AppendEllipticalLatheY(Vector3.zero, profile, 14, scaleZ, shadeCol, mainCol);
+            }
 
-            buf.AppendEllipticalLatheY(Vector3.zero, profile, 13, scaleZ, flaredCuff ? cuffCol : shadeCol, mainCol);
             return buf.ToMesh(string.IsNullOrEmpty(meshName) ? "HumanoidLimb_Mesh" : meshName);
         }
 
@@ -699,22 +854,133 @@ namespace FreeGuy.Characters
             return buf.ToMesh(isLeft ? "HumanoidShoeL_Mesh" : "HumanoidShoeR_Mesh");
         }
 
-        public static Mesh BuildRibbonTailMesh(string meshName, float length, float widthTop, float widthBottom)
+        /// <summary>
+        /// Builds a supple, double-sided S-curved fluttering cloth ribbon for HeadscarfTail and SashTail
+        /// (replacing stiff cylinder rods with thin cambered woven cloth, brocade end-bands &amp; swallowtail fringe).
+        /// </summary>
+        public static Mesh BuildRibbonTailMesh(
+            string meshName,
+            float length,
+            float widthTop,
+            float widthBottom,
+            bool isTerminalTip = false)
         {
-            OrganicSculptBuffer buf = new OrganicSculptBuffer(96);
-            Vector3[] spine =
+            OrganicSculptBuffer buf = new OrganicSculptBuffer(256);
+            const int cols = 4;
+            const int rows = 8;
+            const float thickness = 0.0042f;
+            float topOverlapY = 0.014f;
+
+            void EvalRibbonPoint(float uNorm, float v, out Vector3 centerPt, out Vector3 surfNormal)
             {
-                new Vector3(0f, 0.005f, 0f),
-                new Vector3(0f, -length * 0.48f, -0.006f),
-                new Vector3(0f, -length, -0.014f)
-            };
-            buf.AppendEllipticalTube(
-                spine,
-                new Vector2(widthTop * 0.5f, 0.007f),
-                new Vector2(widthBottom * 0.5f, 0.005f),
-                8,
-                TintWarmLift,
-                TintSelvedge);
+                float u = uNorm * 2f - 1f; // -1..+1 across cloth width
+                float taperCurve = isTerminalTip
+                    ? Mathf.Lerp(1f, widthBottom / Mathf.Max(0.008f, widthTop), Mathf.Pow(v, 0.85f))
+                    : Mathf.Lerp(1f, widthBottom / Mathf.Max(0.008f, widthTop), v);
+                // Slight natural pinch right at the knot (v = 0) before billowing into soft woven cloth
+                float knotPinch = (!isTerminalTip && v < 0.18f) ? Mathf.Lerp(0.76f, 1.0f, v / 0.18f) : 1.0f;
+                float halfW = widthTop * 0.5f * taperCurve * knotPinch;
+
+                // Swallowtail V-notch fringe at distal ribbon tip
+                float swallowDrop = (isTerminalTip && v > 0.82f)
+                    ? ((v - 0.82f) / 0.18f) * (Mathf.Abs(u) * 0.018f - 0.006f)
+                    : 0f;
+                float y = Mathf.Lerp(topOverlapY, -length, v) - swallowDrop;
+
+                // Graceful Studio Ghibli S-curve cloth billow + subtle lateral breeze twist
+                float sWaveZ = isTerminalTip
+                    ? (-0.018f * v - 0.011f * Mathf.Sin(v * Mathf.PI * 1.35f))
+                    : (-0.012f * v + 0.008f * Mathf.Sin(v * Mathf.PI * 1.25f));
+                float camberZ = (1f - u * u) * 0.0032f;
+                float swayX = (isTerminalTip ? Mathf.Sin(v * Mathf.PI * 1.1f) * 0.006f : 0f) + u * halfW;
+                float twistZ = u * Mathf.Sin(v * Mathf.PI) * 0.0035f;
+
+                centerPt = new Vector3(swayX, y, sWaveZ - camberZ + twistZ);
+                surfNormal = new Vector3(-u * 0.18f, -0.14f, -1f).normalized; // outward dorsal (-Z) cloth normal
+            }
+
+            int dorsalBase = buf.VertexCount;
+            for (int r = 0; r <= rows; r++)
+            {
+                float v = r / (float)rows;
+                bool brocadeStripe = isTerminalTip && ((v > 0.72f && v < 0.80f) || v > 0.90f);
+                Color32 rowCol = brocadeStripe
+                    ? TintSelvedge
+                    : Color32.Lerp(TintWarmLift, TintPure, v * 0.6f);
+
+                for (int c = 0; c <= cols; c++)
+                {
+                    float uNorm = c / (float)cols;
+                    bool edgeTrim = c == 0 || c == cols;
+                    Color32 col = edgeTrim ? Color32.Lerp(rowCol, TintSelvedge, 0.55f) : rowCol;
+                    EvalRibbonPoint(uNorm, v, out Vector3 pt, out Vector3 nBack);
+                    buf.AddVertex(pt + nBack * (thickness * 0.5f), nBack, new Vector2(uNorm, 1f - v), col);
+                }
+            }
+
+            int ventralBase = buf.VertexCount;
+            for (int r = 0; r <= rows; r++)
+            {
+                float v = r / (float)rows;
+                bool brocadeStripe = isTerminalTip && ((v > 0.72f && v < 0.80f) || v > 0.90f);
+                Color32 rowCol = brocadeStripe ? TintSelvedge : TintSoftShade;
+
+                for (int c = 0; c <= cols; c++)
+                {
+                    float uNorm = c / (float)cols;
+                    EvalRibbonPoint(uNorm, v, out Vector3 pt, out Vector3 nBack);
+                    buf.AddVertex(pt - nBack * (thickness * 0.5f), -nBack, new Vector2(uNorm, 1f - v), rowCol);
+                }
+            }
+
+            int stride = cols + 1;
+            for (int r = 0; r < rows; r++)
+            {
+                for (int c = 0; c < cols; c++)
+                {
+                    int a = dorsalBase + r * stride + c;
+                    int b = a + 1;
+                    int d = a + stride;
+                    int e = d + 1;
+                    buf.AddOrientedTri(a, b, e, Vector3.back);
+                    buf.AddOrientedTri(a, e, d, Vector3.back);
+
+                    int va = ventralBase + r * stride + c;
+                    int vb = va + 1;
+                    int vd = va + stride;
+                    int ve = vd + 1;
+                    buf.AddOrientedTri(va, ve, vb, Vector3.forward);
+                    buf.AddOrientedTri(va, vd, ve, Vector3.forward);
+                }
+            }
+
+            // Stitch side & distal ribbon selvedges so the thin cloth reads cleanly from profile angles
+            for (int r = 0; r < rows; r++)
+            {
+                int dl0 = dorsalBase + r * stride;
+                int dl1 = dl0 + stride;
+                int vl0 = ventralBase + r * stride;
+                int vl1 = vl0 + stride;
+                buf.AddOrientedTri(dl0, dl1, vl1, Vector3.left);
+                buf.AddOrientedTri(dl0, vl1, vl0, Vector3.left);
+
+                int dr0 = dorsalBase + r * stride + cols;
+                int dr1 = dr0 + stride;
+                int vr0 = ventralBase + r * stride + cols;
+                int vr1 = vr0 + stride;
+                buf.AddOrientedTri(dr0, vr1, dr1, Vector3.right);
+                buf.AddOrientedTri(dr0, vr0, vr1, Vector3.right);
+            }
+            for (int c = 0; c < cols; c++)
+            {
+                int d0 = dorsalBase + rows * stride + c;
+                int d1 = d0 + 1;
+                int v0 = ventralBase + rows * stride + c;
+                int v1 = v0 + 1;
+                buf.AddOrientedTri(d0, d1, v1, Vector3.down);
+                buf.AddOrientedTri(d0, v1, v0, Vector3.down);
+            }
+
             return buf.ToMesh(meshName);
         }
 
@@ -935,17 +1201,53 @@ namespace FreeGuy.Characters
                 EyeCatchlightWhite,
                 EyeCatchlightWhite);
 
-            // 5. Curved dark upper eyelash & crease framing top of sclera/iris
-            Vector3[] lashPts = new Vector3[5];
-            for (int i = 0; i < 5; i++)
+            // 5. Expressive Miyazaki crescent upper eyelid lash arc + upturned outer lash wing & warm crease
+            const int lashStations = 9;
+            Vector3[] lashPts = new Vector3[lashStations];
+            for (int i = 0; i < lashStations; i++)
             {
-                float t = (i / 4f) * 2f - 1f; // -1..+1
-                float lx = t * 0.0178f;
-                float ly = 0.0174f - (t * t) * 0.0074f - (side * t) * 0.0014f;
-                float lz = 0.0052f - (t * t) * 0.0026f;
+                float u = i / (float)(lashStations - 1);
+                float t = u * 2f - 1f; // -1..+1 along X
+                // Medial (-side) tear-duct corner -> full upper crescent crown -> upturned lateral (+side) wing
+                float isOuter = side * t; // -1 medial .. +1 lateral
+                float lx = t * 0.0186f + (isOuter > 0.65f ? side * (isOuter - 0.65f) * 0.0058f : 0f);
+                float wingLift = isOuter > 0.55f ? Mathf.Pow((isOuter - 0.55f) / 0.45f, 1.5f) * 0.0046f : 0f;
+                float ly = 0.0180f - (t * t) * 0.0086f - isOuter * 0.0012f + wingLift;
+                float lz = 0.0056f - (t * t) * 0.0030f;
                 lashPts[i] = P(new Vector3(lx, ly, lz));
             }
-            buf.AppendSmoothTube(lashPts, 0.0025f, 0.0020f, 6, EyeLashEspresso, EyeLashEspresso);
+            buf.AppendEllipticalTube(
+                lashPts,
+                new Vector2(0.0034f, 0.0024f),
+                new Vector2(0.0028f, 0.0020f),
+                8,
+                EyeLashEspresso,
+                EyeLashEspresso);
+
+            // Subtle warm upper eyelid fold crease arched gently above the upper lash line
+            Vector3[] creasePts = new Vector3[7];
+            for (int i = 0; i < 7; i++)
+            {
+                float t = (i / 6f) * 1.76f - 0.88f;
+                float lx = t * 0.0176f;
+                float ly = 0.0222f - (t * t) * 0.0070f - (side * t) * 0.0010f;
+                float lz = 0.0044f - (t * t) * 0.0024f;
+                creasePts[i] = P(new Vector3(lx, ly, lz));
+            }
+            buf.AppendSmoothTube(creasePts, 0.0014f, 0.0012f, 5, EyeCreaseWarm, EyeCreaseWarm);
+
+            // Delicate lower-outer lash accent cradling the bottom-lateral iris rim
+            Vector3[] lowerOuterLash = new Vector3[4];
+            for (int i = 0; i < 4; i++)
+            {
+                float u = i / 3f; // 0 mid-lower -> 1 outer corner
+                float lx = side * Mathf.Lerp(0.002f, 0.0168f, u);
+                float tNorm = lx / 0.0178f;
+                float ly = -0.0168f + (tNorm * tNorm) * 0.0068f;
+                float lz = 0.0046f - (tNorm * tNorm) * 0.0022f;
+                lowerOuterLash[i] = P(new Vector3(lx, ly, lz));
+            }
+            buf.AppendSmoothTube(lowerOuterLash, 0.0014f, 0.0011f, 5, EyeCreaseWarm, EyeLashEspresso);
         }
 
         private static void AppendLowerJawLip(OrganicSculptBuffer buf, Vector3 headToLocalOffset, Color32 lipCol)
@@ -1121,7 +1423,9 @@ namespace FreeGuy.Characters
             {
                 _verts.Add(pos);
                 _norms.Add(normal.sqrMagnitude > 1e-8f ? normal.normalized : Vector3.up);
-                _uvs.Add(uv);
+                // Offset UV.x into [2..3] domain so GhibliGouacheLit preserves smooth character portraits/eyes
+                // while applying close-up riprap & bamboo-weave grain exclusively to architectural surfaces.
+                _uvs.Add(new Vector2(uv.x + 2.0f, uv.y));
                 _cols.Add(col);
             }
 
