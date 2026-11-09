@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using FreeGuy.Gameplay;
+using FreeGuy.Simulation;
 using UnityEngine;
 using UnityEngine.Rendering;
 
@@ -31,6 +33,10 @@ namespace FreeGuy.World
         private static readonly int IdWetness = Shader.PropertyToID("_FreeGuyWetness");
         private static readonly int IdSunDir = Shader.PropertyToID("_FreeGuySunDir");
         private static readonly int IdAtmosphereExtra = Shader.PropertyToID("_FreeGuyAtmosphereExtra");
+        private static readonly int IdInteractorPos = Shader.PropertyToID("_FreeGuyInteractorPos");
+        private static readonly int IdInteractorExtra0 = Shader.PropertyToID("_FreeGuyInteractorExtra0");
+        private static readonly int IdInteractorExtra1 = Shader.PropertyToID("_FreeGuyInteractorExtra1");
+        private static readonly int IdInteractorExtra2 = Shader.PropertyToID("_FreeGuyInteractorExtra2");
 
         private struct InstancedSubBatch
         {
@@ -65,6 +71,7 @@ namespace FreeGuy.World
             public bool WildflowerVisible;
             public bool BananaFernVisible;
 
+            public InstancedSubBatch[] GrassLod0Batches = Array.Empty<InstancedSubBatch>();
             public InstancedSubBatch[] FireflyBatches = Array.Empty<InstancedSubBatch>();
             public InstancedSubBatch[] KomorebiShaftBatches = Array.Empty<InstancedSubBatch>();
             public InstancedSubBatch[] SunlitPollenBatches = Array.Empty<InstancedSubBatch>();
@@ -81,6 +88,7 @@ namespace FreeGuy.World
 
             public readonly List<Matrix4x4> BroadleafMatrices = new List<Matrix4x4>(128);
             public readonly List<Vector4> BroadleafColors = new List<Vector4>(128);
+            public readonly List<byte> BroadleafVariants = new List<byte>(128);
 
             public readonly List<Matrix4x4> HoaBanMatrices = new List<Matrix4x4>(16);
             public readonly List<Vector4> HoaBanColors = new List<Vector4>(16);
@@ -90,6 +98,7 @@ namespace FreeGuy.World
 
             public readonly List<Matrix4x4> KarstMatrices = new List<Matrix4x4>(32);
             public readonly List<Vector4> KarstColors = new List<Vector4>(32);
+            public readonly List<byte> KarstVariants = new List<byte>(32);
 
             public readonly List<Matrix4x4> GrassMatrices = new List<Matrix4x4>(512);
             public readonly List<Vector4> GrassColors = new List<Vector4>(512);
@@ -214,8 +223,8 @@ namespace FreeGuy.World
         [SerializeField] private Material sunlitPollenMaterial;
 
         [SerializeField] private float maxTreeCullDistanceM = 1650.0f;
-        [SerializeField] private float maxGrassCullDistanceM = 580.0f;
-        [SerializeField] private float maxWildflowerCullDistanceM = 420.0f;
+        [SerializeField] private float maxGrassCullDistanceM = 230.0f;
+        [SerializeField] private float maxWildflowerCullDistanceM = 210.0f;
         [SerializeField] private float maxBananaFernCullDistanceM = 620.0f;
         [SerializeField] private float maxFireflyCullDistanceM = 250.0f;
         [SerializeField] private float maxKomorebiCullDistanceM = 460.0f;
@@ -230,15 +239,26 @@ namespace FreeGuy.World
         private Vector2[] _customHeroGrovesXZ;
         private float _shadowTreeDistM = 210.0f;
         private float _lodSplitDistM = 190.0f;
+        private float _grassLod0DistM = 52.0f;
         private readonly List<BiomeChunk> _chunks = new List<BiomeChunk>(64);
         private readonly List<Mesh> _bakedChunkMeshes = new List<Mesh>(256);
         private readonly List<Material> _bakedChunkMaterials = new List<Material>(8);
         private readonly Plane[] _frustumPlanes = new Plane[6];
 
+        private Mesh[] _broadleafVariantMeshes;
+        private Mesh[] _broadleafLod1VariantMeshes;
+        private Mesh[] _karstVariantMeshes;
         private Mesh _broadleafLod1Mesh;
         private Mesh _hoaBanLod1Mesh;
         private Mesh _bambooLod1Mesh;
         private Mesh _karstLod1Mesh;
+
+        private PlayerAvatarController _cachedPlayerAvatar;
+        private SimulationAgentManager _cachedAgentManager;
+        private bool _interactorRefsProbed;
+        private bool _hasManualInteractorOverride;
+        private Vector4 _manualInteractorVec;
+        private Mesh _grassLod1Mesh;
 
         private Material _broadleafBakedMat;
         private Material _hoaBanBakedMat;
@@ -336,30 +356,33 @@ namespace FreeGuy.World
                 maxPollenCullDistanceM = 0.0f;
                 _shadowTreeDistM = 0.0f;
                 _lodSplitDistM = 115.0f;
+                _grassLod0DistM = 0.0f;
             }
             else if (level == 1)
             {
                 maxTreeCullDistanceM = 1350.0f;
-                maxGrassCullDistanceM = 320.0f;
-                maxWildflowerCullDistanceM = 180.0f;
+                maxGrassCullDistanceM = 165.0f;
+                maxWildflowerCullDistanceM = 145.0f;
                 maxBananaFernCullDistanceM = 360.0f;
                 maxFireflyCullDistanceM = 200.0f;
                 maxKomorebiCullDistanceM = 340.0f;
                 maxPollenCullDistanceM = 125.0f;
                 _shadowTreeDistM = 210.0f;
                 _lodSplitDistM = 190.0f;
+                _grassLod0DistM = 38.0f;
             }
             else
             {
                 maxTreeCullDistanceM = 1650.0f;
-                maxGrassCullDistanceM = 580.0f;
-                maxWildflowerCullDistanceM = 420.0f;
+                maxGrassCullDistanceM = 230.0f;
+                maxWildflowerCullDistanceM = 210.0f;
                 maxBananaFernCullDistanceM = 620.0f;
                 maxFireflyCullDistanceM = 250.0f;
                 maxKomorebiCullDistanceM = 460.0f;
                 maxPollenCullDistanceM = 175.0f;
                 _shadowTreeDistM = 520.0f;
                 _lodSplitDistM = 260.0f;
+                _grassLod0DistM = 52.0f;
             }
         }
 
@@ -464,6 +487,21 @@ namespace FreeGuy.World
             m.renderQueue = (int)RenderQueue.Transparent + 14;
         }
 
+        public void SetInteractorPosition(Vector3 worldPos, float partingRadiusM = 1.80f)
+        {
+            _hasManualInteractorOverride = partingRadiusM > 0.05f;
+            _manualInteractorVec = _hasManualInteractorOverride
+                ? new Vector4(worldPos.x, worldPos.y, worldPos.z, partingRadiusM)
+                : Vector4.zero;
+            Shader.SetGlobalVector(IdInteractorPos, _manualInteractorVec);
+        }
+
+        public void ClearInteractorOverride()
+        {
+            _hasManualInteractorOverride = false;
+            _manualInteractorVec = Vector4.zero;
+        }
+
         private void EnsureMeshesAndMaterials()
         {
             Shader foliageShader = Shader.Find("FreeGuy/GhibliFoliageInstanced");
@@ -473,10 +511,39 @@ namespace FreeGuy.World
             }
             Shader komorebiShader = Shader.Find("FreeGuy/GhibliKomorebiShaft");
 
-            if (broadleafMesh == null)     broadleafMesh     = NaHangLandmarkSynthesizer.BuildBroadleafTreeMesh(0, floweringHoaBan: false);
-            if (hoaBanMesh == null)        hoaBanMesh        = NaHangLandmarkSynthesizer.BuildBroadleafTreeMesh(3, floweringHoaBan: true);
+            if (_broadleafVariantMeshes == null || _broadleafVariantMeshes.Length < 3 || _broadleafVariantMeshes[0] == null)
+            {
+                DestroyVariantMeshArray(ref _broadleafVariantMeshes);
+                _broadleafVariantMeshes = new[]
+                {
+                    BuildBroadleafTreeVariantMesh(0), // Wide spreading Chò chỉ umbrella canopy (9x14)
+                    BuildBroadleafTreeVariantMesh(1), // 3-Tiered Sau sau highland canopy (9x14)
+                    BuildBroadleafTreeVariantMesh(2)  // Plush rounded highland dome canopy (9x14)
+                };
+            }
+            if (broadleafMesh == null || !broadleafMesh.name.StartsWith("GhibliBroadleaf9x14", StringComparison.Ordinal))
+            {
+                broadleafMesh = _broadleafVariantMeshes[0];
+            }
+            if (hoaBanMesh == null || hoaBanMesh.name != "GhibliHoaBan9x14_Mesh")
+            {
+                hoaBanMesh = BuildHoaBanSmoothTreeMesh();
+            }
             if (bambooMesh == null)        bambooMesh        = NaHangLandmarkSynthesizer.BuildBambooAndTeaClumpMesh();
-            if (karstMesh == null)         karstMesh         = NaHangLandmarkSynthesizer.BuildMossyKarstBoulderMesh();
+
+            if (_karstVariantMeshes == null || _karstVariantMeshes.Length < 2 || _karstVariantMeshes[0] == null)
+            {
+                DestroyVariantMeshArray(ref _karstVariantMeshes);
+                _karstVariantMeshes = new[]
+                {
+                    BuildSteppedKarstOutcropMesh(0), // Stepped horizontal limestone cliff stratum shelf
+                    BuildSteppedKarstOutcropMesh(1)  // Angular fractured cliff-toe talus & bank buttress
+                };
+            }
+            if (karstMesh == null || !karstMesh.name.StartsWith("SteppedKarstOutcrop", StringComparison.Ordinal))
+            {
+                karstMesh = _karstVariantMeshes[0];
+            }
             if (grassTuftMesh == null || grassTuftMesh.name != "FeatheryGhibliGrass_Mesh")
             {
                 grassTuftMesh = BuildGrassBladeClusterMesh();
@@ -598,10 +665,29 @@ namespace FreeGuy.World
                 ConfigureSunlitPollenMaterial(sunlitPollenMaterial);
             }
 
-            if (_broadleafLod1Mesh == null) _broadleafLod1Mesh = NaHangLandmarkSynthesizer.BuildBroadleafTreeLod1Mesh(floweringHoaBan: false);
-            if (_hoaBanLod1Mesh == null)    _hoaBanLod1Mesh    = NaHangLandmarkSynthesizer.BuildBroadleafTreeLod1Mesh(floweringHoaBan: true);
+            if (_broadleafLod1VariantMeshes == null || _broadleafLod1VariantMeshes.Length < 3 || _broadleafLod1VariantMeshes[0] == null)
+            {
+                DestroyVariantMeshArray(ref _broadleafLod1VariantMeshes);
+                _broadleafLod1VariantMeshes = new[]
+                {
+                    BuildBroadleafTreeLod1SmoothMesh(0, floweringHoaBan: false),
+                    BuildBroadleafTreeLod1SmoothMesh(1, floweringHoaBan: false),
+                    BuildBroadleafTreeLod1SmoothMesh(2, floweringHoaBan: false)
+                };
+            }
+            _broadleafLod1Mesh = _broadleafLod1VariantMeshes[0];
+            if (_hoaBanLod1Mesh == null || _hoaBanLod1Mesh.name != "GhibliHoaBanLod1_Mesh")
+            {
+                DestroyUnityObject(_hoaBanLod1Mesh);
+                _hoaBanLod1Mesh = BuildBroadleafTreeLod1SmoothMesh(2, floweringHoaBan: true);
+            }
             if (_bambooLod1Mesh == null)    _bambooLod1Mesh    = NaHangLandmarkSynthesizer.BuildBambooClumpLod1Mesh();
-            if (_karstLod1Mesh == null)     _karstLod1Mesh     = NaHangLandmarkSynthesizer.BuildMossyKarstBoulderLod1Mesh();
+            if (_karstLod1Mesh == null || _karstLod1Mesh.name != "SteppedKarstOutcropLod1_Mesh")
+            {
+                DestroyUnityObject(_karstLod1Mesh);
+                _karstLod1Mesh = BuildSteppedKarstOutcropLod1Mesh();
+            }
+            if (_grassLod1Mesh == null)     _grassLod1Mesh     = BuildGrassBladeLod1ClusterMesh();
 
             DestroyBakedChunkMaterials();
             _broadleafBakedMat  = CloneBakedChunkMaterial(broadleafMaterial);
@@ -662,18 +748,41 @@ namespace FreeGuy.World
             _bakedChunkMeshes.Clear();
         }
 
+        private static void DestroyVariantMeshArray(ref Mesh[] arr)
+        {
+            if (arr == null) return;
+            for (int i = 0; i < arr.Length; i++)
+            {
+                DestroyUnityObject(arr[i]);
+            }
+            arr = null;
+        }
+
+        private void OnDisable()
+        {
+            Shader.SetGlobalVector(IdInteractorPos, Vector4.zero);
+            Shader.SetGlobalVector(IdInteractorExtra0, Vector4.zero);
+            Shader.SetGlobalVector(IdInteractorExtra1, Vector4.zero);
+            Shader.SetGlobalVector(IdInteractorExtra2, Vector4.zero);
+        }
+
         private void OnDestroy()
         {
+            OnDisable();
             DestroyChunkHierarchy();
             DestroyBakedChunkMaterials();
-            DestroyUnityObject(_broadleafLod1Mesh);
+            DestroyVariantMeshArray(ref _broadleafVariantMeshes);
+            DestroyVariantMeshArray(ref _broadleafLod1VariantMeshes);
+            DestroyVariantMeshArray(ref _karstVariantMeshes);
+            _broadleafLod1Mesh = null;
             DestroyUnityObject(_hoaBanLod1Mesh);
             DestroyUnityObject(_bambooLod1Mesh);
             DestroyUnityObject(_karstLod1Mesh);
-            _broadleafLod1Mesh = null;
+            DestroyUnityObject(_grassLod1Mesh);
             _hoaBanLod1Mesh = null;
             _bambooLod1Mesh = null;
             _karstLod1Mesh = null;
+            _grassLod1Mesh = null;
         }
 
         private static void DestroyUnityObject(UnityEngine.Object obj)
@@ -897,26 +1006,42 @@ namespace FreeGuy.World
                     continue;
                 }
 
-                // (c) Lush Interlocking Tropical Broadleaf Canopy Groves (Chò chỉ / Nghiến / Sau sau)
+                // (c) Lush Interlocking Tropical Broadleaf Canopy Groves:
+                //     3 distinct 9x14 crown-normal-baked Ghibli silhouettes (0 = wide Chò chỉ, 1 = tiered Sau sau, 2 = rounded dome)
                 if (placedBroadleaf < maxBroadleafCount &&
                     density.r > 0.20f &&
                     forestSignal > 0.24f &&
                     h1 < Mathf.Min(0.96f, forestSignal * 1.38f))
                 {
+                    byte treeVariant;
+                    if (h3 > 0.88f || (marginBand > 0.28f && (idx % 3 == 1)))
+                    {
+                        treeVariant = 1; // 3-tiered Sau sau highland silhouette
+                    }
+                    else if (groveMacro > 0.52f ? (h2 < 0.56f) : (idx % 3 == 0))
+                    {
+                        treeVariant = 0; // Wide spreading Chò chỉ umbrella canopy
+                    }
+                    else
+                    {
+                        treeVariant = 2; // Plush rounded highland botanical dome
+                    }
+
                     float scXZ = 1.02f + Mathf.Min(0.82f, (forestSignal - 0.20f) * 0.55f + h2 * 0.48f);
-                    float scY = scXZ * (0.90f + h3 * 0.22f);
+                    float scY = scXZ * ((treeVariant == 1) ? (0.96f + h3 * 0.22f) : (0.90f + h3 * 0.20f));
                     ChunkAccumulator chunk = GetChunkAt(px, pz);
                     chunk.BroadleafMatrices.Add(Matrix4x4.TRS(new Vector3(px, y, pz), rot, new Vector3(scXZ, scY, scXZ)));
                     chunk.BroadleafColors.Add(ComputeBroadleafTintLinear(h1, h2, h3, marginBand, y - waterY));
-                    chunk.ExpandY(y - 1.0f, y + 11.2f * scY);
+                    chunk.BroadleafVariants.Add(treeVariant);
+                    chunk.ExpandY(y - 1.1f, y + 11.4f * scY);
                     placedBroadleaf++;
                     canopyCrowns.Add(new CanopyCrownCandidate
                     {
                         X = px,
                         GroundY = y,
-                        CrownY = y + 7.1f * scY,
+                        CrownY = y + ((treeVariant == 1) ? 7.5f : 7.0f) * scY,
                         Z = pz,
-                        CrownRadiusM = 3.25f * scXZ,
+                        CrownRadiusM = ((treeVariant == 0) ? 3.45f : 3.10f) * scXZ,
                         Kind = 0,
                         PriorityScore = ComputeKomorebiCrownPriority(px, pz, marginBand, 0, h2, activeHeroGroves),
                         Seed = h3
@@ -925,10 +1050,11 @@ namespace FreeGuy.World
             }
 
             // =========================================================================
-            // Pass 2: Steep-Cliff & Shoreline Mossy Karst Boulders via Halton(5, 7)
+            // Pass 2: Stepped Angular Karst Cliff Stratum & Cliff-Toe Talus Outcrops
+            //         Yaw-aligned to slope contours (Atan2(-n.z, n.x)) & tucked into cliffs!
             // =========================================================================
-            const int karstCandidates = 9500;
-            const int maxKarstCount = 820;
+            const int karstCandidates = 11500;
+            const int maxKarstCount = 760;
             int placedKarst = 0;
 
             for (int idx = 1; idx <= karstCandidates && placedKarst < maxKarstCount; idx++)
@@ -949,7 +1075,7 @@ namespace FreeGuy.World
                 Color centerScatter = scatterMap.GetPixelBilinear(u, v);
                 bool isRockyShore = aboveWater >= -0.10f && aboveWater <= 2.35f;
 
-                // Keep roads, dam embankment, spillway, sightlines & landmark courtyards 100% clear of boulders
+                // Keep roads, dam embankment, spillway, sightlines & landmark courtyards 100% clear of outcrops
                 if (IsBlockedByExclusions(px, pz, isTree: true, y >= heightSampler.ReservoirWaterY + 2.0f, roadSegments, landmarkCircles, exclusionBoxes))
                 {
                     continue;
@@ -960,33 +1086,62 @@ namespace FreeGuy.World
                 }
 
                 Vector3 n = heightSampler.SampleTerrainNormal(px, pz);
-                bool steepKarstCliff = n.y >= 0.20f && n.y < 0.56f && aboveWater > 0.5f;
-                bool karstOutcrop = centerScatter.a > 0.28f && n.y < 0.82f;
-                bool rockyBankLedge = isRockyShore && n.y >= 0.35f && n.y < 0.86f;
+                float horizSlopeLen = Mathf.Sqrt(n.x * n.x + n.z * n.z);
+                if (horizSlopeLen < 0.24f)
+                {
+                    // Reject flat meadows & gentle rolling lawns (prevents floating meadow pebbles!)
+                    continue;
+                }
 
-                if (!steepKarstCliff && !karstOutcrop && !rockyBankLedge)
+                bool steepKarstCliff = n.y >= 0.18f && n.y < 0.62f && aboveWater > 0.45f;
+                bool cliffToeTalus = false;
+                if (!steepKarstCliff && n.y >= 0.54f && n.y < 0.78f && aboveWater > 0.45f)
+                {
+                    // Only place talus blocks directly at the geological toe of an upslope cliff face
+                    float upX = Mathf.Clamp(px - (n.x / horizSlopeLen) * 13.5f, -marginX, marginX);
+                    float upZ = Mathf.Clamp(pz - (n.z / horizSlopeLen) * 13.5f, -marginZ, marginZ);
+                    Vector3 upN = heightSampler.SampleTerrainNormal(upX, upZ);
+                    float upY = heightSampler.SampleTerrainHeight(upX, upZ);
+                    cliffToeTalus = (upN.y < 0.58f && (upY - y) > 6.5f) || (centerScatter.a > 0.34f && n.y < 0.68f);
+                }
+                bool rockyBankLedge = isRockyShore && n.y >= 0.30f && n.y < 0.72f;
+
+                if (!steepKarstCliff && !cliffToeTalus && !rockyBankLedge)
                 {
                     continue;
                 }
 
                 float h1 = Hash11(idx * 29 + 701);
                 float h2 = Hash11(idx * 43 + 211);
-                float keepProb = steepKarstCliff ? 0.42f : (karstOutcrop ? centerScatter.a * 0.68f : 0.24f);
+                float keepProb = steepKarstCliff ? 0.52f : (cliffToeTalus ? 0.44f : 0.30f);
                 if (h1 > keepProb)
                 {
                     continue;
                 }
 
-                float scXZ = 0.85f + h2 * 1.25f;
-                float scY = scXZ * (0.72f + h1 * 0.48f);
-                Quaternion rot = Quaternion.Euler((h2 - 0.5f) * 14f, h1 * 360f, (h1 - 0.5f) * 14f);
-                float sinkY = steepKarstCliff ? -0.45f : -0.20f;
+                float scXZ = 0.88f + h2 * 1.18f;
+                float scY = scXZ * (0.78f + h1 * 0.44f);
+                // Align long stratum shelf (local Z) along terrain contour & projection (local +X) outward downslope!
+                float contourYawDeg = Mathf.Atan2(-n.z, n.x) * Mathf.Rad2Deg + (h2 - 0.5f) * 13.0f;
+                Quaternion rot = Quaternion.Euler((h1 - 0.5f) * 5.0f, contourYawDeg, (h2 - 0.5f) * 4.5f);
 
-                ChunkAccumulator chunk = GetChunkAt(px, pz);
-                chunk.KarstMatrices.Add(Matrix4x4.TRS(new Vector3(px, y + sinkY, pz), rot, new Vector3(scXZ, scY, scXZ)));
-                float shade = 0.88f + h2 * 0.22f;
-                chunk.KarstColors.Add(new Vector4(shade, shade * 1.01f, shade * 0.98f, 1.0f));
-                chunk.ExpandY(y - 2.2f, y + 4.5f * scY);
+                float tuckM = steepKarstCliff ? (0.68f * scXZ) : (cliffToeTalus ? (0.44f * scXZ) : (0.34f * scXZ));
+                float placeX = px - (n.x / horizSlopeLen) * tuckM;
+                float placeZ = pz - (n.z / horizSlopeLen) * tuckM;
+                if (IsBlockedByExclusions(placeX, placeZ, isTree: true, y >= heightSampler.ReservoirWaterY + 2.0f, roadSegments, landmarkCircles, exclusionBoxes))
+                {
+                    continue;
+                }
+
+                float sinkY = steepKarstCliff ? -0.36f : -0.22f;
+                byte karstVar = (steepKarstCliff || (rockyBankLedge && h1 > 0.42f)) ? (byte)0 : (byte)1;
+
+                ChunkAccumulator chunk = GetChunkAt(placeX, placeZ);
+                chunk.KarstMatrices.Add(Matrix4x4.TRS(new Vector3(placeX, y + sinkY, placeZ), rot, new Vector3(scXZ, scY, scXZ)));
+                float shade = 0.90f + h2 * 0.20f;
+                chunk.KarstColors.Add(new Vector4(shade, shade * 1.01f, shade * 0.99f, 1.0f));
+                chunk.KarstVariants.Add(karstVar);
+                chunk.ExpandY(y - 4.9f * scY, y + 3.4f * scY);
                 placedKarst++;
             }
 
@@ -1487,21 +1642,22 @@ namespace FreeGuy.World
                     WildflowerVisible = false,
                     BananaFernVisible = false,
 
-                    BroadleafLod0 = BakeChunkLayerRenderer(chunkRoot.transform, $"Chunk{chunkIdx}_Broadleaf_LOD0", broadleafMesh, _broadleafBakedMat, acc.BroadleafMatrices, acc.BroadleafColors, castShadows: true),
+                    BroadleafLod0 = BakeMultiVariantChunkLayerRenderer(chunkRoot.transform, $"Chunk{chunkIdx}_Broadleaf_LOD0", _broadleafVariantMeshes, _broadleafBakedMat, acc.BroadleafMatrices, acc.BroadleafColors, acc.BroadleafVariants, castShadows: true),
                     HoaBanLod0 = BakeChunkLayerRenderer(chunkRoot.transform, $"Chunk{chunkIdx}_HoaBan_LOD0", hoaBanMesh, _hoaBanBakedMat, acc.HoaBanMatrices, acc.HoaBanColors, castShadows: true),
                     BambooLod0 = BakeChunkLayerRenderer(chunkRoot.transform, $"Chunk{chunkIdx}_Bamboo_LOD0", bambooMesh, _bambooBakedMat, acc.BambooMatrices, acc.BambooColors, castShadows: true),
-                    KarstLod0 = BakeChunkLayerRenderer(chunkRoot.transform, $"Chunk{chunkIdx}_Karst_LOD0", karstMesh, _karstBakedMat, acc.KarstMatrices, acc.KarstColors, castShadows: true),
+                    KarstLod0 = BakeMultiVariantChunkLayerRenderer(chunkRoot.transform, $"Chunk{chunkIdx}_Karst_LOD0", _karstVariantMeshes, _karstBakedMat, acc.KarstMatrices, acc.KarstColors, acc.KarstVariants, castShadows: true),
 
-                    BroadleafLod1 = BakeChunkLayerRenderer(chunkRoot.transform, $"Chunk{chunkIdx}_Broadleaf_LOD1", _broadleafLod1Mesh, _broadleafBakedMat, acc.BroadleafMatrices, acc.BroadleafColors, castShadows: false),
+                    BroadleafLod1 = BakeMultiVariantChunkLayerRenderer(chunkRoot.transform, $"Chunk{chunkIdx}_Broadleaf_LOD1", _broadleafLod1VariantMeshes, _broadleafBakedMat, acc.BroadleafMatrices, acc.BroadleafColors, acc.BroadleafVariants, castShadows: false),
                     HoaBanLod1 = BakeChunkLayerRenderer(chunkRoot.transform, $"Chunk{chunkIdx}_HoaBan_LOD1", _hoaBanLod1Mesh, _hoaBanBakedMat, acc.HoaBanMatrices, acc.HoaBanColors, castShadows: false),
                     BambooLod1 = BakeChunkLayerRenderer(chunkRoot.transform, $"Chunk{chunkIdx}_Bamboo_LOD1", _bambooLod1Mesh, _bambooBakedMat, acc.BambooMatrices, acc.BambooColors, castShadows: false),
                     KarstLod1 = BakeChunkLayerRenderer(chunkRoot.transform, $"Chunk{chunkIdx}_Karst_LOD1", _karstLod1Mesh, _karstBakedMat, acc.KarstMatrices, acc.KarstColors, castShadows: false),
 
-                    GrassDetail = BakeChunkLayerRenderer(chunkRoot.transform, $"Chunk{chunkIdx}_Grass", grassTuftMesh, _grassBakedMat, acc.GrassMatrices, acc.GrassColors, castShadows: false),
+                    GrassDetail = BakeChunkLayerRenderer(chunkRoot.transform, $"Chunk{chunkIdx}_Grass_LOD1", _grassLod1Mesh, _grassBakedMat, acc.GrassMatrices, acc.GrassColors, castShadows: false),
                     WildflowerDetail = BakeChunkLayerRenderer(chunkRoot.transform, $"Chunk{chunkIdx}_Wildflower", wildflowerMesh, _wildflowerBakedMat, acc.WildflowerMatrices, acc.WildflowerColors, castShadows: false),
                     BananaPalmDetail = BakeChunkLayerRenderer(chunkRoot.transform, $"Chunk{chunkIdx}_BananaPalm", bananaPalmMesh, _bananaBakedMat, acc.BananaPalmMatrices, acc.BananaPalmColors, castShadows: false),
                     RiverbankFernDetail = BakeChunkLayerRenderer(chunkRoot.transform, $"Chunk{chunkIdx}_RiverbankFern", riverbankFernMesh, _fernBakedMat, acc.RiverbankFernMatrices, acc.RiverbankFernColors, castShadows: false),
 
+                    GrassLod0Batches = BuildSubBatches(acc.GrassMatrices, acc.GrassColors),
                     FireflyBatches = BuildSubBatches(acc.FireflyMatrices, acc.FireflyColors),
                     KomorebiShaftBatches = BuildSubBatches(acc.KomorebiShaftMatrices, acc.KomorebiShaftColors),
                     SunlitPollenBatches = BuildSubBatches(acc.SunlitPollenMatrices, acc.SunlitPollenColors)
@@ -1517,6 +1673,157 @@ namespace FreeGuy.World
                 TotalInstanceCount += chunkTotal;
                 chunkIdx++;
             }
+        }
+
+        private struct MeshBakeSourceData
+        {
+            public Vector3[] Verts;
+            public Vector3[] Norms;
+            public Vector2[] Uvs;
+            public Color32[] Colors;
+            public int[] Tris;
+            public bool HasNorms;
+            public bool HasUvs;
+            public bool HasColors;
+        }
+
+        private MeshRenderer BakeMultiVariantChunkLayerRenderer(
+            Transform parent,
+            string layerName,
+            Mesh[] variantMeshes,
+            Material bakedMat,
+            List<Matrix4x4> matrices,
+            List<Vector4> colors,
+            List<byte> variants,
+            bool castShadows)
+        {
+            if (variantMeshes == null || variantMeshes.Length == 0 || bakedMat == null || matrices == null || matrices.Count == 0)
+            {
+                return null;
+            }
+
+            int varCount = variantMeshes.Length;
+            MeshBakeSourceData[] srcList = new MeshBakeSourceData[varCount];
+            for (int mIdx = 0; mIdx < varCount; mIdx++)
+            {
+                Mesh vm = variantMeshes[mIdx] != null ? variantMeshes[mIdx] : variantMeshes[0];
+                if (vm == null || !vm.isReadable)
+                {
+                    return null;
+                }
+                Vector3[] v = vm.vertices;
+                Vector3[] n = vm.normals;
+                Vector2[] uv = vm.uv;
+                Color32[] col = vm.colors32;
+                int[] tris = vm.triangles;
+                if (v.Length == 0 || tris.Length == 0)
+                {
+                    return null;
+                }
+                srcList[mIdx] = new MeshBakeSourceData
+                {
+                    Verts = v,
+                    Norms = n,
+                    Uvs = uv,
+                    Colors = col,
+                    Tris = tris,
+                    HasNorms = n != null && n.Length == v.Length,
+                    HasUvs = uv != null && uv.Length == v.Length,
+                    HasColors = col != null && col.Length == v.Length
+                };
+            }
+
+            int instCount = matrices.Count;
+            int totalVerts = 0;
+            int totalIndices = 0;
+            for (int k = 0; k < instCount; k++)
+            {
+                int vIdx = (variants != null && k < variants.Count) ? (variants[k] % varCount) : (k % varCount);
+                totalVerts += srcList[vIdx].Verts.Length;
+                totalIndices += srcList[vIdx].Tris.Length;
+            }
+            if (totalVerts == 0 || totalIndices == 0)
+            {
+                return null;
+            }
+
+            Vector3[] outVerts = new Vector3[totalVerts];
+            Vector3[] outNorms = new Vector3[totalVerts];
+            Vector2[] outUv0 = new Vector2[totalVerts];
+            Vector4[] outUv1 = new Vector4[totalVerts];
+            Vector3[] outUv2 = new Vector3[totalVerts];
+            Color32[] outColors = new Color32[totalVerts];
+            int[] outTris = new int[totalIndices];
+            Color32 whiteColor = new Color32(255, 255, 255, 255);
+
+            int vOut = 0;
+            int tOut = 0;
+            for (int k = 0; k < instCount; k++)
+            {
+                int varIdx = (variants != null && k < variants.Count) ? (variants[k] % varCount) : (k % varCount);
+                MeshBakeSourceData src = srcList[varIdx];
+                Matrix4x4 mat = matrices[k];
+                Matrix4x4 invTrans = mat.inverse.transpose;
+                Vector3 origin = new Vector3(mat.m03, mat.m13, mat.m23);
+                Vector4 c = (colors != null && k < colors.Count) ? colors[k] : Vector4.one;
+                Vector3 tintRgb = new Vector3(c.x, c.y, c.z);
+
+                int baseVert = vOut;
+                int vLen = src.Verts.Length;
+                for (int v = 0; v < vLen; v++)
+                {
+                    Vector3 posWS = mat.MultiplyPoint3x4(src.Verts[v]);
+                    Vector3 normWS = src.HasNorms ? invTrans.MultiplyVector(src.Norms[v]) : Vector3.up;
+                    if (normWS.sqrMagnitude > 1e-8f)
+                    {
+                        normWS.Normalize();
+                    }
+                    else
+                    {
+                        normWS = Vector3.up;
+                    }
+
+                    outVerts[vOut] = posWS;
+                    outNorms[vOut] = normWS;
+                    outUv0[vOut] = src.HasUvs ? src.Uvs[v] : Vector2.zero;
+                    outUv1[vOut] = new Vector4(origin.x, origin.z, posWS.y - origin.y, origin.y);
+                    outUv2[vOut] = tintRgb;
+                    outColors[vOut] = src.HasColors ? src.Colors[v] : whiteColor;
+                    vOut++;
+                }
+
+                int tLen = src.Tris.Length;
+                for (int t = 0; t < tLen; t++)
+                {
+                    outTris[tOut++] = baseVert + src.Tris[t];
+                }
+            }
+
+            Mesh bakedMesh = new Mesh { name = layerName + "_Mesh" };
+            if (totalVerts > 65000)
+            {
+                bakedMesh.indexFormat = IndexFormat.UInt32;
+            }
+            bakedMesh.SetVertices(outVerts);
+            bakedMesh.SetNormals(outNorms);
+            bakedMesh.SetUVs(0, outUv0);
+            bakedMesh.SetUVs(1, outUv1);
+            bakedMesh.SetUVs(2, outUv2);
+            bakedMesh.SetColors(outColors);
+            bakedMesh.SetTriangles(outTris, 0, calculateBounds: true);
+            bakedMesh.UploadMeshData(markNoLongerReadable: Application.isPlaying);
+            _bakedChunkMeshes.Add(bakedMesh);
+
+            GameObject go = new GameObject(layerName);
+            go.transform.SetParent(parent, worldPositionStays: false);
+            go.AddComponent<MeshFilter>().sharedMesh = bakedMesh;
+            MeshRenderer mr = go.AddComponent<MeshRenderer>();
+            mr.sharedMaterial = bakedMat;
+            mr.shadowCastingMode = castShadows ? ShadowCastingMode.On : ShadowCastingMode.Off;
+            mr.receiveShadows = true;
+            mr.motionVectorGenerationMode = MotionVectorGenerationMode.ForceNoMotion;
+            mr.enabled = false;
+            return mr;
         }
 
         private MeshRenderer BakeChunkLayerRenderer(
@@ -1876,16 +2183,138 @@ namespace FreeGuy.World
             return batches;
         }
 
+        private void UpdateFoliageInteractorGlobals(Camera cam, Vector3 camPos)
+        {
+            if (!_interactorRefsProbed)
+            {
+                _interactorRefsProbed = true;
+                if (cam != null)
+                {
+                    _cachedPlayerAvatar = cam.GetComponent<PlayerAvatarController>();
+                }
+                if (_cachedPlayerAvatar == null)
+                {
+                    _cachedPlayerAvatar = FindFirstObjectByType<PlayerAvatarController>();
+                }
+                _cachedAgentManager = FindFirstObjectByType<SimulationAgentManager>();
+            }
+
+            Vector4 primary = _hasManualInteractorOverride ? _manualInteractorVec : Vector4.zero;
+            Transform primaryTransform = null;
+
+            if (primary.w <= 0.05f && _cachedAgentManager != null)
+            {
+                if (_cachedPlayerAvatar != null && _cachedPlayerAvatar.HasControlledAvatar)
+                {
+                    primaryTransform = _cachedAgentManager.TryGetAgentTransform(_cachedPlayerAvatar.ControlledPersonaId);
+                    if (primaryTransform != null)
+                    {
+                        Vector3 p = primaryTransform.position;
+                        primary = new Vector4(p.x, p.y, p.z, 1.85f);
+                    }
+                }
+
+                if (primary.w <= 0.05f && !string.IsNullOrEmpty(_cachedAgentManager.SelectedPersonaId))
+                {
+                    primaryTransform = _cachedAgentManager.TryGetAgentTransform(_cachedAgentManager.SelectedPersonaId);
+                    if (primaryTransform != null)
+                    {
+                        Vector3 p = primaryTransform.position;
+                        primary = new Vector4(p.x, p.y, p.z, 1.80f);
+                    }
+                }
+            }
+
+            Vector4 extra0 = Vector4.zero;
+            Vector4 extra1 = Vector4.zero;
+            Vector4 extra2 = Vector4.zero;
+
+            if (_cachedAgentManager != null)
+            {
+                IReadOnlyList<SimulationAgentManager.VillagerEntity> agents = _cachedAgentManager.Agents;
+                int agentCount = agents.Count;
+                float bestSq0 = 7225f; // 85m max grass-parting interest radius around camera
+                float bestSq1 = 7225f;
+                float bestSq2 = 7225f;
+                float bestPrimarySq = 7225f;
+
+                for (int i = 0; i < agentCount; i++)
+                {
+                    SimulationAgentManager.VillagerEntity ent = agents[i];
+                    Transform tr = ent != null ? ent.RootTransform : null;
+                    if (tr == null || tr == primaryTransform)
+                    {
+                        continue;
+                    }
+
+                    Vector3 vp = tr.position;
+                    float dSq = (vp - camPos).sqrMagnitude;
+                    if (dSq >= 7225f)
+                    {
+                        continue;
+                    }
+
+                    if (primary.w <= 0.05f && dSq < bestPrimarySq)
+                    {
+                        // Demote previous primary into extra slots if we find an even closer foreground villager
+                        if (primaryTransform != null)
+                        {
+                            Vector3 prevP = primaryTransform.position;
+                            float prevSq = bestPrimarySq;
+                            if (prevSq < bestSq0)
+                            {
+                                bestSq2 = bestSq1; extra2 = extra1;
+                                bestSq1 = bestSq0; extra1 = extra0;
+                                bestSq0 = prevSq; extra0 = new Vector4(prevP.x, prevP.y, prevP.z, 1.65f);
+                            }
+                        }
+                        bestPrimarySq = dSq;
+                        primaryTransform = tr;
+                        primary = new Vector4(vp.x, vp.y, vp.z, 1.75f);
+                        continue;
+                    }
+
+                    Vector4 cand = new Vector4(vp.x, vp.y, vp.z, 1.65f);
+                    if (dSq < bestSq0)
+                    {
+                        bestSq2 = bestSq1; extra2 = extra1;
+                        bestSq1 = bestSq0; extra1 = extra0;
+                        bestSq0 = dSq; extra0 = cand;
+                    }
+                    else if (dSq < bestSq1)
+                    {
+                        bestSq2 = bestSq1; extra2 = extra1;
+                        bestSq1 = dSq; extra1 = cand;
+                    }
+                    else if (dSq < bestSq2)
+                    {
+                        bestSq2 = dSq; extra2 = cand;
+                    }
+                }
+            }
+
+            Shader.SetGlobalVector(IdInteractorPos, primary);
+            Shader.SetGlobalVector(IdInteractorExtra0, extra0);
+            Shader.SetGlobalVector(IdInteractorExtra1, extra1);
+            Shader.SetGlobalVector(IdInteractorExtra2, extra2);
+        }
+
         private void LateUpdate()
         {
             Camera cam = Camera.main;
-            if (cam == null || _chunks.Count == 0)
+            if (cam == null)
+            {
+                return;
+            }
+
+            Vector3 camPos = cam.transform.position;
+            UpdateFoliageInteractorGlobals(cam, camPos);
+            if (_chunks.Count == 0)
             {
                 return;
             }
 
             GeometryUtility.CalculateFrustumPlanes(cam, _frustumPlanes);
-            Vector3 camPos = cam.transform.position;
             float maxTreeSq = maxTreeCullDistanceM * maxTreeCullDistanceM;
             float lodSplitSq = _lodSplitDistM * _lodSplitDistM;
             float shadowTreeDist = Mathf.Min(maxTreeCullDistanceM, _shadowTreeDistM);
@@ -1895,6 +2324,7 @@ namespace FreeGuy.World
             bool drawWildflowers = maxWildflowerCullDistanceM > 0.0f;
             bool drawBananaFern = maxBananaFernCullDistanceM > 0.0f;
             bool drawFirefliesRange = maxFireflyCullDistanceM > 0.0f;
+            float grassLod0Sq = _grassLod0DistM * _grassLod0DistM;
             float maxGrassSq = maxGrassCullDistanceM * maxGrassCullDistanceM;
             float maxWildflowerSq = maxWildflowerCullDistanceM * maxWildflowerCullDistanceM;
             float maxBananaFernSq = maxBananaFernCullDistanceM * maxBananaFernCullDistanceM;
@@ -1926,7 +2356,8 @@ namespace FreeGuy.World
 
                 bool wantLod0 = inRangeAndFrustum && (distSq <= lodSplitSq);
                 bool wantLod1 = inRangeAndFrustum && (distSq > lodSplitSq);
-                bool wantGrass = inRangeAndFrustum && drawGrass && (distSq <= maxGrassSq);
+                bool wantGrassLod0 = inRangeAndFrustum && drawGrass && (_grassLod0DistM > 0.0f) && (distSq <= grassLod0Sq);
+                bool wantGrass = inRangeAndFrustum && drawGrass && !wantGrassLod0 && (distSq <= maxGrassSq);
                 bool wantWildflower = inRangeAndFrustum && drawWildflowers && (distSq <= maxWildflowerSq);
                 bool wantBananaFern = inRangeAndFrustum && drawBananaFern && (distSq <= maxBananaFernSq);
 
@@ -1983,6 +2414,11 @@ namespace FreeGuy.World
                     continue;
                 }
 
+                if (wantGrassLod0)
+                {
+                    DrawBatchArray(grassTuftMesh, grassTuftMaterial, chunk.GrassLod0Batches, ShadowCastingMode.Off);
+                }
+
                 if (drawKomorebi && distSq <= maxKomorebiSq)
                 {
                     DrawBatchArray(komorebiShaftMesh, komorebiShaftMaterial, chunk.KomorebiShaftBatches, ShadowCastingMode.Off);
@@ -2030,8 +2466,537 @@ namespace FreeGuy.World
         }
 
         // =========================================================================
-        // Procedural Studio Ghibli Botanical & Firefly Mesh Synthesizers
+        // Procedural Studio Ghibli Botanical, Stepped Karst & Firefly Synthesizers
         // =========================================================================
+
+        private static void AppendTaperedTreeLimb(
+            GhibliMeshBuilder b,
+            Vector3 start,
+            Vector3 end,
+            float rStart,
+            float rEnd,
+            int segments,
+            Color32 col)
+        {
+            Vector3 delta = end - start;
+            float len = delta.magnitude;
+            if (len < 0.04f)
+            {
+                return;
+            }
+            Quaternion rot = Quaternion.FromToRotation(Vector3.up, delta / len);
+            b.AddCylinderY(start, len, rStart, rEnd, segments, col, rot);
+        }
+
+        /// <summary>
+        /// Synthesizes 3 distinct 9x14 crown-normal-baked Studio Ghibli broadleaf canopy silhouettes:
+        /// - variant 0: Wide-spreading Chò chỉ umbrella canopy (flared buttress roots + broad horizontal crown)
+        /// - variant 1: 3-tiered Sau sau highland canopy (tall slender trunk + 3 distinct sunlit Kazuo Oga shelves)
+        /// - variant 2: Plush rounded highland Nghiến / botanical cauliflower dome (forked trunk + billowing dome)
+        /// </summary>
+        public static Mesh BuildBroadleafTreeVariantMesh(int variant)
+        {
+            int v = ((variant % 3) + 3) % 3;
+            GhibliMeshBuilder b = new GhibliMeshBuilder();
+
+            Color32 barkDark  = GhibliMeshBuilder.Hex("#473528");
+            Color32 barkWarm  = GhibliMeshBuilder.Hex("#654c39");
+            Color32 colShadow = GhibliMeshBuilder.Hex("#2b723a");
+            Color32 colDeep   = GhibliMeshBuilder.Hex("#36863a");
+            Color32 colMid    = GhibliMeshBuilder.Hex("#469a3d");
+            Color32 colLush   = GhibliMeshBuilder.Hex("#56ac41");
+            Color32 colSunlit = GhibliMeshBuilder.Hex("#6bc046");
+
+            const int rings = 9;
+            const int sectors = 14;
+
+            if (v == 0)
+            {
+                // Variant 0: Wide-spreading Chò chỉ umbrella tree
+                Vector2[] trunkProfile =
+                {
+                    new Vector2(0.58f, -1.10f),
+                    new Vector2(0.46f, -0.15f),
+                    new Vector2(0.35f,  0.85f),
+                    new Vector2(0.28f,  2.55f),
+                    new Vector2(0.22f,  4.45f),
+                    new Vector2(0.11f,  5.35f)
+                };
+                b.AddLatheY(Vector3.zero, trunkProfile, 8, barkDark, barkWarm, null, Vector2.zero);
+
+                // 4 tropical buttress root fins anchoring into mountain slopes
+                for (int rf = 0; rf < 4; rf++)
+                {
+                    float az = rf * Mathf.PI * 0.5f + 0.38f;
+                    Vector3 dir = new Vector3(Mathf.Cos(az), 0f, Mathf.Sin(az));
+                    AppendTaperedTreeLimb(
+                        b,
+                        dir * 0.62f + new Vector3(0f, -1.05f, 0f),
+                        dir * 0.18f + new Vector3(0f, 1.05f, 0f),
+                        0.18f,
+                        0.09f,
+                        5,
+                        barkDark);
+                }
+
+                // 4 wide-reaching boughs supporting the horizontal umbrella canopy
+                AppendTaperedTreeLimb(b, new Vector3(0f, 4.10f, 0f), new Vector3( 1.95f, 5.95f,  0.55f), 0.18f, 0.08f, 6, barkWarm);
+                AppendTaperedTreeLimb(b, new Vector3(0f, 4.15f, 0f), new Vector3(-1.88f, 5.85f,  0.72f), 0.17f, 0.08f, 6, barkWarm);
+                AppendTaperedTreeLimb(b, new Vector3(0f, 4.25f, 0f), new Vector3( 0.62f, 6.05f, -1.85f), 0.16f, 0.08f, 6, barkWarm);
+                AppendTaperedTreeLimb(b, new Vector3(0f, 4.05f, 0f), new Vector3(-0.78f, 5.75f, -1.72f), 0.16f, 0.08f, 6, barkWarm);
+
+                Vector3 crownOrigin = new Vector3(0f, 6.35f, 0f);
+                b.AddOrganicFoliagePuff(new Vector3( 0.00f, 7.28f,  0.00f), crownOrigin, new Vector3(2.42f, 1.82f, 2.34f), rings, sectors, colLush,   0.12f, 1.1f);
+                b.AddOrganicFoliagePuff(new Vector3( 2.02f, 6.36f,  0.58f), crownOrigin, new Vector3(1.88f, 1.38f, 1.76f), rings, sectors, colMid,    0.29f, 2.3f);
+                b.AddOrganicFoliagePuff(new Vector3(-1.96f, 6.26f,  0.76f), crownOrigin, new Vector3(1.84f, 1.36f, 1.74f), rings, sectors, colMid,    0.46f, 3.7f);
+                b.AddOrganicFoliagePuff(new Vector3( 0.68f, 6.44f, -1.92f), crownOrigin, new Vector3(1.80f, 1.35f, 1.76f), rings, sectors, colDeep,   0.61f, 5.1f);
+                b.AddOrganicFoliagePuff(new Vector3(-0.88f, 6.14f, -1.78f), crownOrigin, new Vector3(1.76f, 1.30f, 1.68f), rings, sectors, colDeep,   0.75f, 6.4f);
+                b.AddOrganicFoliagePuff(new Vector3( 0.22f, 6.52f,  1.88f), crownOrigin, new Vector3(1.78f, 1.34f, 1.72f), rings, sectors, colLush,   0.88f, 7.9f);
+                b.AddOrganicFoliagePuff(new Vector3( 0.34f, 8.16f, -0.20f), crownOrigin, new Vector3(1.72f, 1.30f, 1.64f), rings, sectors, colSunlit, 0.34f, 9.2f);
+                b.AddOrganicFoliagePuff(new Vector3(-0.16f, 5.42f,  0.18f), crownOrigin, new Vector3(2.10f, 1.12f, 2.04f), rings, sectors, colShadow, 0.53f, 4.4f);
+
+                return b.ToMesh("GhibliBroadleaf9x14_ChoChi_Mesh");
+            }
+
+            if (v == 1)
+            {
+                // Variant 1: Tall 3-tiered Sau sau highland canopy
+                Vector2[] trunkProfile =
+                {
+                    new Vector2(0.48f, -1.10f),
+                    new Vector2(0.36f, -0.10f),
+                    new Vector2(0.28f,  1.20f),
+                    new Vector2(0.22f,  3.60f),
+                    new Vector2(0.16f,  6.20f),
+                    new Vector2(0.08f,  8.15f)
+                };
+                b.AddLatheY(Vector3.zero, trunkProfile, 8, barkDark, barkWarm, Quaternion.Euler(1.5f, 0f, -1.2f), Vector2.zero);
+
+                // Ascending lateral branches for lower & middle tiers
+                AppendTaperedTreeLimb(b, new Vector3(0f, 3.65f, 0f), new Vector3( 1.48f, 4.65f,  0.42f), 0.14f, 0.06f, 5, barkWarm);
+                AppendTaperedTreeLimb(b, new Vector3(0f, 3.75f, 0f), new Vector3(-1.38f, 4.72f,  0.65f), 0.14f, 0.06f, 5, barkWarm);
+                AppendTaperedTreeLimb(b, new Vector3(0f, 3.80f, 0f), new Vector3(-0.12f, 4.78f, -1.45f), 0.13f, 0.06f, 5, barkWarm);
+                AppendTaperedTreeLimb(b, new Vector3(0f, 5.85f, 0f), new Vector3( 1.05f, 6.78f, -0.45f), 0.11f, 0.05f, 5, barkWarm);
+                AppendTaperedTreeLimb(b, new Vector3(0f, 5.95f, 0f), new Vector3(-0.98f, 6.85f,  0.52f), 0.11f, 0.05f, 5, barkWarm);
+
+                // Tier 1: Wide lower skirt shelf
+                Vector3 tier1Origin = new Vector3(0f, 4.55f, 0f);
+                b.AddOrganicFoliagePuff(new Vector3( 1.24f, 4.86f,  0.38f), tier1Origin, new Vector3(1.86f, 1.14f, 1.76f), rings, sectors, colDeep,   0.18f, 1.7f);
+                b.AddOrganicFoliagePuff(new Vector3(-1.18f, 4.92f,  0.58f), tier1Origin, new Vector3(1.82f, 1.12f, 1.74f), rings, sectors, colMid,    0.37f, 3.1f);
+                b.AddOrganicFoliagePuff(new Vector3(-0.08f, 4.96f, -1.22f), tier1Origin, new Vector3(1.80f, 1.12f, 1.72f), rings, sectors, colShadow, 0.54f, 4.8f);
+
+                // Tier 2: Mid-elevation highland shelf
+                Vector3 tier2Origin = new Vector3(0f, 6.72f, 0f);
+                b.AddOrganicFoliagePuff(new Vector3( 0.86f, 7.02f, -0.36f), tier2Origin, new Vector3(1.58f, 1.10f, 1.52f), rings, sectors, colMid,    0.26f, 6.2f);
+                b.AddOrganicFoliagePuff(new Vector3(-0.84f, 7.08f,  0.46f), tier2Origin, new Vector3(1.54f, 1.08f, 1.48f), rings, sectors, colLush,   0.63f, 7.5f);
+                b.AddOrganicFoliagePuff(new Vector3( 0.06f, 7.18f,  0.68f), tier2Origin, new Vector3(1.46f, 1.06f, 1.42f), rings, sectors, colLush,   0.79f, 8.9f);
+
+                // Tier 3: Sunlit apical crown turret
+                Vector3 tier3Origin = new Vector3(0f, 8.65f, 0f);
+                b.AddOrganicFoliagePuff(new Vector3( 0.10f, 8.85f, -0.08f), tier3Origin, new Vector3(1.38f, 1.18f, 1.34f), rings, sectors, colLush,   0.42f, 2.6f);
+                b.AddOrganicFoliagePuff(new Vector3(-0.06f, 9.58f,  0.06f), tier3Origin, new Vector3(1.02f, 1.02f, 0.98f), rings, sectors, colSunlit, 0.88f, 5.9f);
+
+                return b.ToMesh("GhibliBroadleaf9x14_SauSau_Mesh");
+            }
+
+            // Variant 2: Plush rounded highland Nghiến / botanical cauliflower dome
+            Vector2[] roundedTrunk =
+            {
+                new Vector2(0.52f, -1.10f),
+                new Vector2(0.40f, -0.10f),
+                new Vector2(0.31f,  1.15f),
+                new Vector2(0.25f,  3.15f),
+                new Vector2(0.16f,  4.35f)
+            };
+            b.AddLatheY(Vector3.zero, roundedTrunk, 8, barkDark, barkWarm, null, Vector2.zero);
+            AppendTaperedTreeLimb(b, new Vector3(0f, 3.05f, 0f), new Vector3(-0.96f, 5.55f,  0.44f), 0.20f, 0.09f, 6, barkWarm);
+            AppendTaperedTreeLimb(b, new Vector3(0f, 3.15f, 0f), new Vector3( 0.94f, 5.75f, -0.38f), 0.19f, 0.09f, 6, barkWarm);
+            AppendTaperedTreeLimb(b, new Vector3(0f, 3.45f, 0f), new Vector3( 0.18f, 5.65f,  0.98f), 0.16f, 0.08f, 6, barkWarm);
+
+            Vector3 domeOrigin = new Vector3(0f, 6.25f, 0f);
+            b.AddOrganicFoliagePuff(new Vector3( 0.00f, 6.95f,  0.00f), domeOrigin, new Vector3(2.12f, 2.05f, 2.08f), rings, sectors, colLush,   0.15f, 1.4f);
+            b.AddOrganicFoliagePuff(new Vector3(-1.26f, 6.18f,  0.54f), domeOrigin, new Vector3(1.68f, 1.62f, 1.64f), rings, sectors, colMid,    0.33f, 2.9f);
+            b.AddOrganicFoliagePuff(new Vector3( 1.24f, 6.32f, -0.46f), domeOrigin, new Vector3(1.70f, 1.64f, 1.66f), rings, sectors, colMid,    0.51f, 4.3f);
+            b.AddOrganicFoliagePuff(new Vector3( 0.24f, 6.24f,  1.28f), domeOrigin, new Vector3(1.64f, 1.56f, 1.62f), rings, sectors, colLush,   0.67f, 5.8f);
+            b.AddOrganicFoliagePuff(new Vector3(-0.22f, 6.08f, -1.26f), domeOrigin, new Vector3(1.62f, 1.52f, 1.58f), rings, sectors, colDeep,   0.82f, 7.1f);
+            b.AddOrganicFoliagePuff(new Vector3( 0.18f, 8.08f,  0.12f), domeOrigin, new Vector3(1.52f, 1.44f, 1.48f), rings, sectors, colSunlit, 0.44f, 8.6f);
+            b.AddOrganicFoliagePuff(new Vector3( 0.00f, 5.18f,  0.04f), domeOrigin, new Vector3(1.84f, 1.18f, 1.80f), domeOrigin.y > 0f ? rings : 9, sectors, colShadow, 0.91f, 3.5f);
+
+            return b.ToMesh("GhibliBroadleaf9x14_Rounded_Mesh");
+        }
+
+        /// <summary>
+        /// Synthesizes a smooth 9x14 crown-normal-baked Northwest Vietnam Hoa Ban (Bauhinia variegata)
+        /// rounded flowering highland tree with pale warm bark, forked boughs, blush-ivory &amp; orchid-pink
+        /// blossom puffs, and fresh spring leaf accents.
+        /// </summary>
+        public static Mesh BuildHoaBanSmoothTreeMesh()
+        {
+            GhibliMeshBuilder b = new GhibliMeshBuilder();
+            Color32 barkBase   = GhibliMeshBuilder.Hex("#5d4c42");
+            Color32 barkLight  = GhibliMeshBuilder.Hex("#837063");
+            Color32 petalIvory = GhibliMeshBuilder.Hex("#fdeff5");
+            Color32 petalBlush = GhibliMeshBuilder.Hex("#f5d4e2");
+            Color32 petalMauve = GhibliMeshBuilder.Hex("#e5b8cf");
+            Color32 springLeaf = GhibliMeshBuilder.Hex("#74b649");
+
+            const int rings = 9;
+            const int sectors = 14;
+
+            Vector2[] trunkProfile =
+            {
+                new Vector2(0.46f, -1.05f),
+                new Vector2(0.35f, -0.10f),
+                new Vector2(0.27f,  1.10f),
+                new Vector2(0.21f,  2.95f),
+                new Vector2(0.14f,  4.25f)
+            };
+            b.AddLatheY(Vector3.zero, trunkProfile, 8, barkBase, barkLight, Quaternion.Euler(2.0f, 0f, 1.5f), Vector2.zero);
+
+            AppendTaperedTreeLimb(b, new Vector3(0f, 2.85f, 0f), new Vector3( 1.38f, 5.35f,  0.48f), 0.16f, 0.07f, 6, barkLight);
+            AppendTaperedTreeLimb(b, new Vector3(0f, 2.95f, 0f), new Vector3(-1.32f, 5.25f,  0.56f), 0.16f, 0.07f, 6, barkLight);
+            AppendTaperedTreeLimb(b, new Vector3(0f, 3.15f, 0f), new Vector3( 0.12f, 5.45f, -1.34f), 0.15f, 0.07f, 6, barkLight);
+
+            Vector3 crownOrigin = new Vector3(0f, 6.15f, 0f);
+            b.AddOrganicFoliagePuff(new Vector3( 0.00f, 6.86f,  0.00f), crownOrigin, new Vector3(2.08f, 1.88f, 2.02f), rings, sectors, petalBlush, 0.14f, 1.9f);
+            b.AddOrganicFoliagePuff(new Vector3( 1.44f, 6.08f,  0.52f), crownOrigin, new Vector3(1.62f, 1.44f, 1.56f), rings, sectors, petalIvory, 0.31f, 3.4f);
+            b.AddOrganicFoliagePuff(new Vector3(-1.38f, 5.98f,  0.60f), crownOrigin, new Vector3(1.60f, 1.42f, 1.54f), rings, sectors, petalBlush, 0.48f, 4.9f);
+            b.AddOrganicFoliagePuff(new Vector3( 0.16f, 6.12f, -1.42f), crownOrigin, new Vector3(1.58f, 1.40f, 1.54f), rings, sectors, petalMauve, 0.64f, 6.3f);
+            b.AddOrganicFoliagePuff(new Vector3(-0.18f, 6.18f,  1.36f), crownOrigin, new Vector3(1.56f, 1.38f, 1.50f), rings, sectors, petalBlush, 0.78f, 7.8f);
+            b.AddOrganicFoliagePuff(new Vector3( 0.20f, 7.88f, -0.12f), crownOrigin, new Vector3(1.48f, 1.32f, 1.44f), rings, sectors, petalIvory, 0.39f, 9.1f);
+            b.AddOrganicFoliagePuff(new Vector3(-0.56f, 5.18f, -0.34f), crownOrigin, new Vector3(1.42f, 1.06f, 1.38f), rings, sectors, springLeaf, 0.86f, 2.7f);
+            b.AddOrganicFoliagePuff(new Vector3( 0.64f, 5.22f,  0.42f), crownOrigin, new Vector3(1.38f, 1.04f, 1.34f), rings, sectors, petalMauve, 0.93f, 5.2f);
+
+            return b.ToMesh("GhibliHoaBan9x14_Mesh");
+        }
+
+        /// <summary>
+        /// Compact 6x10 crown-normal-baked LOD1 silhouettes matched 1:1 to the 3 LOD0 broadleaf variants &amp; Hoa Ban.
+        /// </summary>
+        public static Mesh BuildBroadleafTreeLod1SmoothMesh(int variant, bool floweringHoaBan = false)
+        {
+            int v = ((variant % 3) + 3) % 3;
+            GhibliMeshBuilder b = new GhibliMeshBuilder();
+
+            Color32 barkCol = floweringHoaBan ? GhibliMeshBuilder.Hex("#6d5a4e") : GhibliMeshBuilder.Hex("#564030");
+            Color32 colLow  = floweringHoaBan ? GhibliMeshBuilder.Hex("#e5b8cf") : GhibliMeshBuilder.Hex("#327e3a");
+            Color32 colMid  = floweringHoaBan ? GhibliMeshBuilder.Hex("#f5d4e2") : GhibliMeshBuilder.Hex("#499d3e");
+            Color32 colTop  = floweringHoaBan ? GhibliMeshBuilder.Hex("#fdeff5") : GhibliMeshBuilder.Hex("#68bd45");
+
+            const int rings = 6;
+            const int sectors = 10;
+
+            b.AddCylinderY(new Vector3(0f, -0.95f, 0f), (v == 1 && !floweringHoaBan) ? 7.6f : 5.8f, 0.42f, 0.14f, 6, barkCol);
+
+            if (floweringHoaBan)
+            {
+                Vector3 c = new Vector3(0f, 6.15f, 0f);
+                b.AddOrganicFoliagePuff(new Vector3( 0.00f, 6.65f,  0.00f), c, new Vector3(2.38f, 1.95f, 2.32f), rings, sectors, colMid, 0.22f, 1.9f);
+                b.AddOrganicFoliagePuff(new Vector3( 1.15f, 6.05f,  0.42f), c, new Vector3(1.72f, 1.45f, 1.66f), rings, sectors, colLow, 0.54f, 4.1f);
+                b.AddOrganicFoliagePuff(new Vector3(-1.08f, 6.10f, -0.38f), c, new Vector3(1.70f, 1.44f, 1.64f), rings, sectors, colMid, 0.76f, 6.3f);
+                b.AddOrganicFoliagePuff(new Vector3( 0.14f, 7.75f, -0.08f), c, new Vector3(1.56f, 1.32f, 1.52f), rings, sectors, colTop, 0.38f, 8.5f);
+                return b.ToMesh("GhibliHoaBanLod1_Mesh");
+            }
+
+            if (v == 0)
+            {
+                Vector3 c = new Vector3(0f, 6.35f, 0f);
+                b.AddOrganicFoliagePuff(new Vector3( 0.00f, 6.95f,  0.00f), c, new Vector3(2.85f, 1.88f, 2.75f), rings, sectors, colMid, 0.20f, 1.2f);
+                b.AddOrganicFoliagePuff(new Vector3( 1.55f, 6.28f,  0.48f), c, new Vector3(1.92f, 1.38f, 1.82f), rings, sectors, colLow, 0.52f, 3.6f);
+                b.AddOrganicFoliagePuff(new Vector3(-1.52f, 6.24f, -0.44f), c, new Vector3(1.90f, 1.36f, 1.80f), rings, sectors, colLow, 0.74f, 5.9f);
+                b.AddOrganicFoliagePuff(new Vector3( 0.24f, 8.05f, -0.15f), c, new Vector3(1.78f, 1.32f, 1.72f), rings, sectors, colTop, 0.38f, 8.1f);
+                return b.ToMesh("GhibliBroadleafLod1_ChoChi_Mesh");
+            }
+
+            if (v == 1)
+            {
+                b.AddOrganicFoliagePuff(new Vector3(0.00f, 4.88f, 0.00f), new Vector3(0f, 4.55f, 0f), new Vector3(2.48f, 1.22f, 2.40f), rings, sectors, colLow, 0.24f, 2.1f);
+                b.AddOrganicFoliagePuff(new Vector3(0.04f, 7.05f, 0.02f), new Vector3(0f, 6.72f, 0f), new Vector3(1.98f, 1.16f, 1.92f), rings, sectors, colMid, 0.58f, 5.4f);
+                b.AddOrganicFoliagePuff(new Vector3(0.00f, 9.05f, 0.00f), new Vector3(0f, 8.65f, 0f), new Vector3(1.42f, 1.26f, 1.38f), rings, sectors, colTop, 0.84f, 7.9f);
+                return b.ToMesh("GhibliBroadleafLod1_SauSau_Mesh");
+            }
+
+            Vector3 dc = new Vector3(0f, 6.25f, 0f);
+            b.AddOrganicFoliagePuff(new Vector3( 0.00f, 6.75f,  0.00f), dc, new Vector3(2.42f, 2.12f, 2.38f), rings, sectors, colMid, 0.25f, 1.8f);
+            b.AddOrganicFoliagePuff(new Vector3(-0.98f, 6.08f,  0.44f), dc, new Vector3(1.72f, 1.56f, 1.68f), rings, sectors, colLow, 0.58f, 4.7f);
+            b.AddOrganicFoliagePuff(new Vector3( 0.96f, 6.22f, -0.38f), dc, new Vector3(1.74f, 1.58f, 1.70f), rings, sectors, colMid, 0.77f, 6.9f);
+            b.AddOrganicFoliagePuff(new Vector3( 0.14f, 7.96f,  0.08f), dc, new Vector3(1.56f, 1.42f, 1.52f), rings, sectors, colTop, 0.42f, 8.8f);
+            return b.ToMesh("GhibliBroadleafLod1_Rounded_Mesh");
+        }
+
+        private static Color32 WithStoneAO(Color32 c, byte ao)
+        {
+            return new Color32(c.r, c.g, c.b, ao);
+        }
+
+        /// <summary>
+        /// Appends an angular, chiseled, stepped horizontal limestone stratum block with crisp dihedral
+        /// vertical cleavage faces, horizontal bedding-seam shadow ledges, flat-bench moss patches,
+        /// and a deep battered skirt (yBot = -4.85m) so steep Na Hang gorge outcrops never float.
+        /// Local Z aligns along the slope contour; Local +X projects outward downslope; Local -X anchors into the cliff.
+        /// </summary>
+        private static void AppendSteppedKarstStratumBlock(
+            GhibliMeshBuilder b,
+            Vector3 centerOffset,
+            float halfProjX,
+            float halfContourZ,
+            float ySkirtBot,
+            float ySeamMid,
+            float yTopBench,
+            float skirtFlare,
+            float yawTiltDeg,
+            float mossCoverage01,
+            float seed)
+        {
+            Color32 colDeepSlate   = WithStoneAO(GhibliMeshBuilder.Hex("#4c545b"), 162);
+            Color32 colMidKarst    = WithStoneAO(GhibliMeshBuilder.Hex("#6d757c"), 212);
+            Color32 colSunlitKarst = WithStoneAO(GhibliMeshBuilder.Hex("#8e9496"), 242);
+            Color32 colBuffBand    = WithStoneAO(GhibliMeshBuilder.Hex("#a9a293"), 246);
+            Color32 colBenchStone  = WithStoneAO(GhibliMeshBuilder.Hex("#999c98"), 248);
+            Color32 colBenchMoss   = WithStoneAO(GhibliMeshBuilder.Hex("#587e45"), 238);
+            Color32 colLushMoss    = WithStoneAO(GhibliMeshBuilder.Hex("#6a924d"), 246);
+
+            // 8-corner chiseled angular polygon in local (X = outward cliff projection, Z = contour span)
+            const int corners = 8;
+            Quaternion qYaw = Quaternion.Euler(0f, yawTiltDeg, 0f);
+            Vector2[] basePoly =
+            {
+                new Vector2( 1.00f, -0.28f), // sharp downslope prow
+                new Vector2( 0.86f,  0.54f), // chiseled front-right facet
+                new Vector2( 0.22f,  0.98f), // right contour shoulder
+                new Vector2(-0.74f,  0.92f), // upslope right anchor
+                new Vector2(-1.00f,  0.30f), // upslope cliff back
+                new Vector2(-0.96f, -0.44f), // upslope left anchor
+                new Vector2(-0.28f, -1.00f), // left contour shoulder
+                new Vector2( 0.68f, -0.82f)  // chiseled front-left facet
+            };
+
+            Vector3[] botRing = new Vector3[corners];
+            Vector3[] midInRing = new Vector3[corners];
+            Vector3[] midOutRing = new Vector3[corners];
+            Vector3[] topRing = new Vector3[corners];
+
+            for (int i = 0; i < corners; i++)
+            {
+                float jitterR = 0.88f + 0.22f * Mathf.Sin(i * 2.37f + seed * 5.1f);
+                float px = basePoly[i].x * halfProjX * jitterR;
+                float pz = basePoly[i].y * halfContourZ * (0.90f + 0.18f * Mathf.Cos(i * 1.91f + seed * 3.7f));
+                Vector3 localXZ = qYaw * new Vector3(px, 0f, pz);
+
+                // Quantized stepped horizontal bedding ledge (~8cm subtle undulation, never spherical!)
+                float benchJitter = 0.05f * Mathf.Sin(i * 1.7f + seed * 4.3f);
+                topRing[i]    = centerOffset + new Vector3(localXZ.x * 0.90f, yTopBench + benchJitter, localXZ.z * 0.92f);
+                midOutRing[i] = centerOffset + new Vector3(localXZ.x * 1.02f, ySeamMid + benchJitter * 0.6f, localXZ.z * 1.01f);
+                midInRing[i]  = centerOffset + new Vector3(localXZ.x * 0.95f, ySeamMid + 0.09f + benchJitter * 0.6f, localXZ.z * 0.96f);
+                botRing[i]    = centerOffset + new Vector3(localXZ.x * skirtFlare, ySkirtBot, localXZ.z * skirtFlare);
+            }
+
+            Vector2 uvZero = Vector2.zero;
+            for (int i = 0; i < corners; i++)
+            {
+                int next = (i + 1) % corners;
+                Vector3 midEdge = 0.5f * (midOutRing[i] + midOutRing[next]) - centerOffset;
+                Vector3 outDir = new Vector3(midEdge.x, 0.08f, midEdge.z);
+                if (outDir.sqrMagnitude < 1e-5f) outDir = Vector3.right;
+                outDir.Normalize();
+
+                bool warmCalciteFace = ((i + Mathf.RoundToInt(seed * 3f)) % 3) == 0;
+                Color32 upperWallTop = warmCalciteFace ? colBuffBand : colSunlitKarst;
+                Color32 lowerWallTop = warmCalciteFace ? colSunlitKarst : colMidKarst;
+
+                // Lower battered cliff skirt -> mid horizontal bedding ledge
+                b.AddRibbonQuad(
+                    botRing[i], botRing[next], midOutRing[next], midOutRing[i],
+                    colDeepSlate, colDeepSlate, lowerWallTop, lowerWallTop,
+                    uvZero, uvZero, uvZero, uvZero,
+                    outDir);
+
+                // Narrow stepped horizontal bedding-seam shelf (creates crisp geological stratum line!)
+                b.AddRibbonQuad(
+                    midOutRing[i], midOutRing[next], midInRing[next], midInRing[i],
+                    lowerWallTop, lowerWallTop, colDeepSlate, colDeepSlate,
+                    uvZero, uvZero, uvZero, uvZero,
+                    Vector3.up);
+
+                // Upper vertical chiseled cleavage face -> flat stratum bench brow
+                b.AddRibbonQuad(
+                    midInRing[i], midInRing[next], topRing[next], topRing[i],
+                    colDeepSlate, colDeepSlate, upperWallTop, upperWallTop,
+                    uvZero, uvZero, uvZero, uvZero,
+                    outDir);
+            }
+
+            // Flat horizontal stepped bedding top bench (patchy olive karst moss ONLY on horizontal shelf, never a beret!)
+            Vector3 topCenter = centerOffset + new Vector3(-halfProjX * 0.14f, yTopBench + 0.06f, 0f);
+            Color32 centerCol = mossCoverage01 > 0.25f
+                ? Color32.Lerp(colBenchStone, colLushMoss, Mathf.Clamp01(mossCoverage01 * 0.85f))
+                : colBenchStone;
+
+            for (int i = 0; i < corners; i++)
+            {
+                int next = (i + 1) % corners;
+                // Keep outer chiseled rock brow crisp stone; let moss settle organically toward upslope (-X) shelf pockets
+                float upslopeBias0 = Mathf.Clamp01((-basePoly[i].x + 0.35f) * 0.72f) * mossCoverage01;
+                float upslopeBias1 = Mathf.Clamp01((-basePoly[next].x + 0.35f) * 0.72f) * mossCoverage01;
+                Color32 rimCol0 = upslopeBias0 > 0.28f ? Color32.Lerp(colBenchStone, colBenchMoss, upslopeBias0) : colBenchStone;
+                Color32 rimCol1 = upslopeBias1 > 0.28f ? Color32.Lerp(colBenchStone, colBenchMoss, upslopeBias1) : colBenchStone;
+
+                b.AddShadedTri(
+                    topCenter, topRing[i], topRing[next],
+                    centerCol, rimCol0, rimCol1,
+                    uvZero, uvZero, uvZero,
+                    Vector3.up);
+            }
+        }
+
+        /// <summary>
+        /// Synthesizes stepped angular Devonian-Carboniferous Na Hang karst limestone cliff &amp; talus outcrops
+        /// (contour-wide along local Z ~3.8m, projecting downslope along local +X ~2.2m, battered skirt to -4.85m).
+        /// Replaces smooth ellipsoid "grey pebble wearing a green beret" domes with chiseled geological strata!
+        /// </summary>
+        public static Mesh BuildSteppedKarstOutcropMesh(int variant = 0)
+        {
+            GhibliMeshBuilder b = new GhibliMeshBuilder();
+            int v = ((variant % 2) + 2) % 2;
+
+            if (v == 0)
+            {
+                // Variant 0: Contour-hugging 3-stepped horizontal limestone cliff stratum shelf (~3.9m wide x 2.3m deep)
+                AppendSteppedKarstStratumBlock(
+                    b,
+                    centerOffset: new Vector3(0.18f, 0f, -0.06f),
+                    halfProjX: 1.18f,
+                    halfContourZ: 1.94f,
+                    ySkirtBot: -4.85f,
+                    ySeamMid: -0.12f,
+                    yTopBench: 0.76f,
+                    skirtFlare: 1.30f,
+                    yawTiltDeg: 3.5f,
+                    mossCoverage01: 0.58f,
+                    seed: 1.3f);
+
+                // Stepped middle stratum ledge recessed upslope (-X)
+                AppendSteppedKarstStratumBlock(
+                    b,
+                    centerOffset: new Vector3(-0.26f, 0f, -0.22f),
+                    halfProjX: 0.88f,
+                    halfContourZ: 1.42f,
+                    ySkirtBot: -3.20f,
+                    ySeamMid: 0.72f,
+                    yTopBench: 1.56f,
+                    skirtFlare: 1.18f,
+                    yawTiltDeg: -6.0f,
+                    mossCoverage01: 0.66f,
+                    seed: 2.9f);
+
+                // Upper angular cuesta crown block tucked against the upslope cliff face
+                AppendSteppedKarstStratumBlock(
+                    b,
+                    centerOffset: new Vector3(-0.58f, 0f, 0.28f),
+                    halfProjX: 0.64f,
+                    halfContourZ: 0.96f,
+                    ySkirtBot: -1.80f,
+                    ySeamMid: 1.48f,
+                    yTopBench: 2.26f,
+                    skirtFlare: 1.14f,
+                    yawTiltDeg: 9.0f,
+                    mossCoverage01: 0.45f,
+                    seed: 4.7f);
+
+                // Flanking lateral contour spur block (+Z)
+                AppendSteppedKarstStratumBlock(
+                    b,
+                    centerOffset: new Vector3(-0.08f, 0f, 1.24f),
+                    halfProjX: 0.76f,
+                    halfContourZ: 0.86f,
+                    ySkirtBot: -3.60f,
+                    ySeamMid: 0.36f,
+                    yTopBench: 1.18f,
+                    skirtFlare: 1.22f,
+                    yawTiltDeg: -12.5f,
+                    mossCoverage01: 0.52f,
+                    seed: 6.1f);
+
+                return b.ToMesh("SteppedKarstOutcrop_Stratum_Mesh");
+            }
+
+            // Variant 1: Interlocking angular fractured cliff-toe talus & rocky shoreline buttress
+            AppendSteppedKarstStratumBlock(
+                b,
+                centerOffset: new Vector3(-0.18f, 0f, -0.14f),
+                halfProjX: 1.06f,
+                halfContourZ: 1.56f,
+                ySkirtBot: -4.85f,
+                ySeamMid: 0.28f,
+                yTopBench: 1.42f,
+                skirtFlare: 1.28f,
+                yawTiltDeg: -8.5f,
+                mossCoverage01: 0.48f,
+                seed: 3.1f);
+
+            AppendSteppedKarstStratumBlock(
+                b,
+                centerOffset: new Vector3(0.46f, 0f, 0.58f),
+                halfProjX: 0.84f,
+                halfContourZ: 1.12f,
+                ySkirtBot: -4.10f,
+                ySeamMid: -0.18f,
+                yTopBench: 0.68f,
+                skirtFlare: 1.24f,
+                yawTiltDeg: 14.0f,
+                mossCoverage01: 0.36f,
+                seed: 5.4f);
+
+            AppendSteppedKarstStratumBlock(
+                b,
+                centerOffset: new Vector3(-0.48f, 0f, 0.82f),
+                halfProjX: 0.68f,
+                halfContourZ: 0.92f,
+                ySkirtBot: -2.90f,
+                ySeamMid: 0.88f,
+                yTopBench: 1.88f,
+                skirtFlare: 1.16f,
+                yawTiltDeg: 19.5f,
+                mossCoverage01: 0.55f,
+                seed: 7.8f);
+
+            return b.ToMesh("SteppedKarstOutcrop_Talus_Mesh");
+        }
+
+        /// <summary>
+        /// Compact stepped angular karst LOD1 mesh preserving the contour-wide stepped limestone silhouette &amp; -4.85m skirt.
+        /// </summary>
+        public static Mesh BuildSteppedKarstOutcropLod1Mesh()
+        {
+            GhibliMeshBuilder b = new GhibliMeshBuilder();
+            AppendSteppedKarstStratumBlock(
+                b,
+                centerOffset: new Vector3(0.10f, 0f, 0f),
+                halfProjX: 1.16f,
+                halfContourZ: 1.88f,
+                ySkirtBot: -4.85f,
+                ySeamMid: 0.05f,
+                yTopBench: 0.92f,
+                skirtFlare: 1.28f,
+                yawTiltDeg: 3.0f,
+                mossCoverage01: 0.52f,
+                seed: 1.3f);
+
+            AppendSteppedKarstStratumBlock(
+                b,
+                centerOffset: new Vector3(-0.36f, 0f, 0.08f),
+                halfProjX: 0.80f,
+                halfContourZ: 1.28f,
+                ySkirtBot: -2.60f,
+                ySeamMid: 0.88f,
+                yTopBench: 1.86f,
+                skirtFlare: 1.16f,
+                yawTiltDeg: -7.0f,
+                mossCoverage01: 0.58f,
+                seed: 3.7f);
+
+            return b.ToMesh("SteppedKarstOutcropLod1_Mesh");
+        }
 
         /// <summary>
         /// Synthesizes an 8-blossom Studio Ghibli lacy wildflower cluster (8 slender arched stems 0.48m-0.78m tall +
@@ -2399,6 +3364,90 @@ namespace FreeGuy.World
             }
 
             Mesh m = new Mesh { name = "FeatheryGhibliGrass_Mesh" };
+            m.SetVertices(verts);
+            m.SetNormals(norms);
+            m.SetUVs(0, uvs);
+            m.SetColors(cols);
+            m.SetTriangles(tris, 0, calculateBounds: true);
+            return m;
+        }
+
+        /// <summary>
+        /// Midground LOD1 broad painterly gouache grass clump (`3` wide `~10.4cm` blades × `2` segments =
+        /// `15` verts, `9` tris per tuft — `7x` fewer verts and `8.3x` fewer tris than LOD0) so baked
+        /// midground biome chunks avoid WASM heap bloat and sub-pixel quad overshading beyond `_grassLod0DistM`.
+        /// </summary>
+        public static Mesh BuildGrassBladeLod1ClusterMesh()
+        {
+            const int bladeCount = 3;
+            List<Vector3> verts = new List<Vector3>(bladeCount * 5);
+            List<Vector3> norms = new List<Vector3>(bladeCount * 5);
+            List<Vector2> uvs   = new List<Vector2>(bladeCount * 5);
+            List<Color32> cols  = new List<Color32>(bladeCount * 5);
+            List<int> tris      = new List<int>(bladeCount * 9);
+
+            Color32 colRoot = GhibliMeshBuilder.Hex("#356f30");
+            Color32 colMid  = GhibliMeshBuilder.Hex("#68b041");
+            Color32 colTip  = GhibliMeshBuilder.Hex("#b4e362");
+
+            colRoot.a = 192;
+            colMid.a  = 236;
+            colTip.a  = 255;
+
+            for (int bIdx = 0; bIdx < bladeCount; bIdx++)
+            {
+                float az = (bIdx / (float)bladeCount) * Mathf.PI * 2.0f + 0.37f;
+                float baseR = 0.06f + (bIdx / (float)Mathf.Max(1, bladeCount - 1)) * 0.16f;
+                float bladeH = 0.56f + bIdx * 0.14f;
+                float baseHalfW = 0.052f;
+                float archOut = 0.18f;
+                float phase = (bIdx + 1) / (float)(bladeCount + 1);
+
+                Vector3 dir = new Vector3(Mathf.Cos(az), 0f, Mathf.Sin(az));
+                Vector3 perp = new Vector3(-dir.z, 0f, dir.x);
+                Vector3 bladeNorm = new Vector3(dir.x * 0.08f, 0.994f, dir.z * 0.08f).normalized;
+
+                int startV = verts.Count;
+
+                for (int j = 0; j < 2; j++)
+                {
+                    float t = j / 2.0f;
+                    float reach = baseR + t * 0.075f + t * t * archOut;
+                    float y = -0.025f + Mathf.Sin(t * Mathf.PI * 0.56f) * bladeH - t * t * 0.035f;
+                    float halfW = baseHalfW * (1.0f - Mathf.Pow(t, 1.18f) * 0.72f);
+
+                    Color32 c = (j == 0) ? colRoot : colMid;
+                    Vector2 uv = new Vector2(0.02f + t * 0.92f, phase);
+
+                    Vector3 center = dir * reach + new Vector3(0f, y, 0f);
+                    verts.Add(center - perp * halfW);
+                    verts.Add(center + perp * halfW);
+                    norms.Add(bladeNorm);
+                    norms.Add(bladeNorm);
+                    uvs.Add(uv);
+                    uvs.Add(uv);
+                    cols.Add(c);
+                    cols.Add(c);
+                }
+
+                float tipReach = baseR + 0.075f + archOut;
+                float tipY = -0.025f + Mathf.Sin(Mathf.PI * 0.56f) * bladeH - 0.035f;
+                verts.Add(dir * tipReach + new Vector3(0f, tipY, 0f));
+                norms.Add(bladeNorm);
+                uvs.Add(new Vector2(0.98f, phase));
+                cols.Add(colTip);
+
+                int v0 = startV;
+                int v1 = v0 + 1;
+                int v2 = v0 + 2;
+                int v3 = v0 + 3;
+                int tipIdx = v0 + 4;
+                tris.Add(v0); tris.Add(v2); tris.Add(v1);
+                tris.Add(v1); tris.Add(v2); tris.Add(v3);
+                tris.Add(v2); tris.Add(tipIdx); tris.Add(v3);
+            }
+
+            Mesh m = new Mesh { name = "FeatheryGhibliGrassLod1_Mesh" };
             m.SetVertices(verts);
             m.SetNormals(norms);
             m.SetUVs(0, uvs);

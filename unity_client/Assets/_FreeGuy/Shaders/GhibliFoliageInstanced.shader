@@ -53,6 +53,46 @@ Shader "FreeGuy/GhibliFoliageInstanced"
         #define GHIBLI_GET_BASE_COLOR() _BaseColor
         #endif
 
+        // Tactile character & villager meadow parting globals (xyz = worldPos, w = partingRadiusM; <= 0.05 = inactive)
+        float4 _FreeGuyInteractorPos;
+        float4 _FreeGuyInteractorExtra0;
+        float4 _FreeGuyInteractorExtra1;
+        float4 _FreeGuyInteractorExtra2;
+
+        void AccumulateGhibliInteractorParting(
+            float4 interactor,
+            float2 sampleXZ,
+            float instOriginY,
+            inout float2 sumPushXZ,
+            inout float maxPart01)
+        {
+            float radius = interactor.w;
+            if (radius <= 0.05)
+            {
+                return;
+            }
+
+            float2 deltaXZ = sampleXZ - interactor.xz;
+            float distSq = dot(deltaXZ, deltaXZ);
+            if (distSq >= radius * radius)
+            {
+                return;
+            }
+
+            float vertGate = 1.0 - smoothstep(1.15, 3.10, abs(instOriginY - interactor.y));
+            if (vertGate <= 0.001)
+            {
+                return;
+            }
+
+            float dist = sqrt(max(distSq, 0.0004));
+            float2 outDir = deltaXZ / dist;
+            float radial = 1.0 - smoothstep(0.14, radius, dist);
+            float cushion = radial * radial * (3.0 - 2.0 * radial) * vertGate;
+            sumPushXZ += outDir * cushion;
+            maxPart01 = max(maxPart01, cushion);
+        }
+
         float EvaluateFireflyDiurnalGate()
         {
             float dayF = GhibliSafeDayFactor();
@@ -70,10 +110,14 @@ Shader "FreeGuy/GhibliFoliageInstanced"
             float2 metaUV,
             float4 pivotHeight,
             out float outBladeSpan01,
-            out float outGustCrest01)
+            out float outGustCrest01,
+            out float2 outPartDirXZ,
+            out float outPartAmount01)
         {
             outBladeSpan01 = 0.0;
             outGustCrest01 = 0.0;
+            outPartDirXZ = float2(0.0, 0.0);
+            outPartAmount01 = 0.0;
 
             float3 posWS = TransformObjectToWorld(positionOS);
             float flutterWeight = saturate(metaUV.x);
@@ -83,7 +127,7 @@ Shader "FreeGuy/GhibliFoliageInstanced"
             }
 
             float3 instOriginWS = (_UseBakedChunkPivot > 0.5)
-                ? float3(pivotHeight.x, 0.0, pivotHeight.y)
+                ? float3(pivotHeight.x, posWS.y - pivotHeight.z, pivotHeight.y)
                 : TransformObjectToWorld(float3(0.0, 0.0, 0.0));
             float localY = (_UseBakedChunkPivot > 0.5) ? pivotHeight.z : positionOS.y;
             float2 windDir = GhibliResolveWindDir();
@@ -93,7 +137,7 @@ Shader "FreeGuy/GhibliFoliageInstanced"
 
             // Ground Ribbon Grass, Wildflowers & Riverbank Ferns ("The Wind Rises" wind-combed sea of grass):
             // Roots (localY <= 0 / base UV) stay 100% locked at 0.00m while upper blades comb downwind with
-            // steady prevailing lean (~0.28m) + cohesive traveling gust wave bow (+0.46m) + arc foreshortening!
+            // steady prevailing lean (~0.28m) + cohesive traveling gust wave bow (+0.46m) + tactile character parting!
             if (_IsGroundFoliage > 0.5 || _IsWildflower > 0.5)
             {
                 float rootGate = smoothstep(0.0, 0.035, max(0.0, localY));
@@ -125,9 +169,34 @@ Shader "FreeGuy/GhibliFoliageInstanced"
 
                 float alongDisp = steadyLean + (gust * _SwayAmplitude * 1.08 + bladeFlutter) * quadBend;
                 float2 horizDisp = windDir * alongDisp + crossDir * (latSway * quadBend);
-                posWS.xz += horizDisp;
-                // Circular-arc vertical foreshortening so wind-combed blades curve gracefully instead of stretching
-                posWS.y -= length(horizDisp) * 0.26 * span01;
+
+                // Tactile Studio Ghibli meadow parting around _FreeGuyInteractorPos (+ up to 3 nearby villagers)
+                float2 sampleXZ = lerp(instOriginWS.xz, posWS.xz, 0.35);
+                float2 sumPushXZ = float2(0.0, 0.0);
+                float maxPart01 = 0.0;
+                AccumulateGhibliInteractorParting(_FreeGuyInteractorPos, sampleXZ, instOriginWS.y, sumPushXZ, maxPart01);
+                AccumulateGhibliInteractorParting(_FreeGuyInteractorExtra0, sampleXZ, instOriginWS.y, sumPushXZ, maxPart01);
+                AccumulateGhibliInteractorParting(_FreeGuyInteractorExtra1, sampleXZ, instOriginWS.y, sumPushXZ, maxPart01);
+                AccumulateGhibliInteractorParting(_FreeGuyInteractorExtra2, sampleXZ, instOriginWS.y, sumPushXZ, maxPart01);
+
+                float partFalloff = 0.0;
+                float2 partDispXZ = float2(0.0, 0.0);
+                if (maxPart01 > 0.001)
+                {
+                    float pushLen = length(sumPushXZ);
+                    float2 pushDir = (pushLen > 0.0001) ? (sumPushXZ / pushLen) : windDir;
+                    float clampedPart = min(max(pushLen, maxPart01), 1.12);
+                    float partBend = span01 * (0.36 + 0.64 * span01);
+                    horizDisp *= lerp(1.0, 0.42, saturate(clampedPart));
+                    partDispXZ = pushDir * (clampedPart * 0.68 * partBend);
+                    partFalloff = clampedPart * 0.27 * partBend;
+                    outPartDirXZ = pushDir;
+                    outPartAmount01 = saturate(clampedPart);
+                }
+
+                posWS.xz += horizDisp + partDispXZ;
+                // Circular-arc vertical foreshortening so wind-combed & parted blades curve gracefully instead of stretching
+                posWS.y -= (length(horizDisp) * 0.26 + partFalloff) * span01;
                 return posWS;
             }
 
@@ -165,7 +234,17 @@ Shader "FreeGuy/GhibliFoliageInstanced"
         {
             float dummySpan;
             float dummyCrest;
-            return ApplyGhibliCoherentFoliageWindEx(positionOS, normalOS, metaUV, pivotHeight, dummySpan, dummyCrest);
+            float2 dummyPartDir;
+            float dummyPartAmt;
+            return ApplyGhibliCoherentFoliageWindEx(
+                positionOS,
+                normalOS,
+                metaUV,
+                pivotHeight,
+                dummySpan,
+                dummyCrest,
+                dummyPartDir,
+                dummyPartAmt);
         }
         ENDHLSL
 
@@ -201,7 +280,7 @@ Shader "FreeGuy/GhibliFoliageInstanced"
                 float3 positionWS : TEXCOORD0;
                 float3 normalWS   : TEXCOORD1;
                 float2 metaUV     : TEXCOORD2;
-                float2 windMeta   : TEXCOORD3; // x = bladeSpan01, y = gustCrest01
+                float3 windMeta   : TEXCOORD3; // x = bladeSpan01, y = gustCrest01, z = partAmount01
                 float3 bakedTint  : TEXCOORD4;
                 float4 vcol       : COLOR;
                 UNITY_VERTEX_INPUT_INSTANCE_ID
@@ -223,7 +302,7 @@ Shader "FreeGuy/GhibliFoliageInstanced"
                         OUT.positionCS = float4(0.0, 0.0, 0.0, 0.0);
                         OUT.normalWS = float3(0.0, 0.0, 0.0);
                         OUT.metaUV = float2(0.0, 0.0);
-                        OUT.windMeta = float2(0.0, 0.0);
+                        OUT.windMeta = float3(0.0, 0.0, 0.0);
                         OUT.bakedTint = float3(1.0, 1.0, 1.0);
                         OUT.vcol = float4(0.0, 0.0, 0.0, 0.0);
                         return OUT;
@@ -256,7 +335,7 @@ Shader "FreeGuy/GhibliFoliageInstanced"
                     OUT.positionCS = (distFade > 0.002) ? TransformWorldToHClip(billWS) : float4(0.0, 0.0, 0.0, 0.0);
                     OUT.normalWS = float3(pulse, fireflyVis * distFade, seed);
                     OUT.metaUV = IN.uv;
-                    OUT.windMeta = float2(0.0, 0.0);
+                    OUT.windMeta = float3(0.0, 0.0, 0.0);
                     OUT.bakedTint = float3(1.0, 1.0, 1.0);
                     OUT.vcol = IN.color;
                     return OUT;
@@ -264,7 +343,17 @@ Shader "FreeGuy/GhibliFoliageInstanced"
 
                 float bladeSpan01;
                 float gustCrest01;
-                float3 posWS = ApplyGhibliCoherentFoliageWindEx(IN.positionOS.xyz, IN.normalOS, IN.uv, IN.pivotHeight, bladeSpan01, gustCrest01);
+                float2 partDirXZ;
+                float partAmount01;
+                float3 posWS = ApplyGhibliCoherentFoliageWindEx(
+                    IN.positionOS.xyz,
+                    IN.normalOS,
+                    IN.uv,
+                    IN.pivotHeight,
+                    bladeSpan01,
+                    gustCrest01,
+                    partDirXZ,
+                    partAmount01);
                 float3 normWS = TransformObjectToWorldNormal(IN.normalOS);
                 if (_IsGroundFoliage > 0.5 || _IsWildflower > 0.5)
                 {
@@ -273,13 +362,18 @@ Shader "FreeGuy/GhibliFoliageInstanced"
                     float2 wDir = GhibliResolveWindDir();
                     float3 combedNormal = normalize(float3(-wDir.x * 0.24, 0.97, -wDir.y * 0.24));
                     normWS = normalize(lerp(transferredUp, combedNormal, (0.18 + 0.42 * gustCrest01) * bladeSpan01));
+                    if (partAmount01 > 0.005)
+                    {
+                        float3 partedNormal = normalize(float3(partDirXZ.x * 0.38, 0.925, partDirXZ.y * 0.38));
+                        normWS = normalize(lerp(normWS, partedNormal, partAmount01 * bladeSpan01 * 0.72));
+                    }
                 }
 
                 OUT.positionWS = posWS;
                 OUT.positionCS = TransformWorldToHClip(posWS);
                 OUT.normalWS = normWS;
                 OUT.metaUV = IN.uv;
-                OUT.windMeta = float2(bladeSpan01, gustCrest01);
+                OUT.windMeta = float3(bladeSpan01, gustCrest01, partAmount01);
                 OUT.bakedTint = IN.bakedTint;
                 OUT.vcol = IN.color;
                 return OUT;
@@ -315,6 +409,7 @@ Shader "FreeGuy/GhibliFoliageInstanced"
                 float rimWeight = saturate(IN.metaUV.x);
                 float bladeSpan01 = saturate(IN.windMeta.x);
                 float gustCrest01 = saturate(IN.windMeta.y);
+                float partAmount01 = saturate(IN.windMeta.z);
                 bool isGroundFoliage = (_IsGroundFoliage > 0.5) || (_IsWildflower > 0.5);
                 float3 nWS = normalize(IN.normalWS);
 
@@ -402,7 +497,7 @@ Shader "FreeGuy/GhibliFoliageInstanced"
                     crestPigment = lerp(crestPigment, GhibliSRGB(0.985, 0.865, 0.445), (half)(goldenMaskG * 0.38));
 
                     float tipWeight = smoothstep(0.14, 0.92, bladeSpan01);
-                    float crestSheen = gustCrest01 * tipWeight * 0.44 * sunVisGrass * lerp(0.36, 1.0, effShadowG);
+                    float crestSheen = max(gustCrest01 * 0.44, partAmount01 * 0.28) * tipWeight * sunVisGrass * lerp(0.36, 1.0, effShadowG);
                     litGrass = lerp(litGrass, max(litGrass, crestPigment * (half)lerp(0.58, 1.04, dayFG)), (half)crestSheen);
 
                     float3 viewDirG = normalize(_WorldSpaceCameraPos.xyz - IN.positionWS);
