@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using FreeGuy.World;
 using UnityEngine;
+using UnityEngine.Rendering;
 
 namespace FreeGuy.Simulation
 {
@@ -9,10 +10,10 @@ namespace FreeGuy.Simulation
     /// Evaluates closed &amp; open centripetal Catmull-Rom (alpha = 0.5) vehicle &amp; watercraft corridors
     /// from world_vectors.json with strictly zero per-frame managed heap allocations, concentrating
     /// &gt;= 85% (~95%) of ambient kinetic motion inside the 4 Na Hang focal zones:
-    ///   1. Dam Crest &amp; Spillway (scooter two-way loop + reservoir forebay cruisers)
-    ///   2. Cầu Sông Gâm Bridge &amp; La Cà Quán Promenade (QL279 scooter loop)
-    ///   3. Hào Nam Pier &amp; Floating Village Cove (deep-water validated tour cruisers)
-    ///   4. Sông Gâm Downstream &amp; Na Hang Camping (tailrace wooden sampan loop)
+    ///   1. Dam Crest &amp; Spillway (scooter two-way loop + reservoir forebay cruisers &amp; sampans)
+    ///   2. Cầu Sông Gâm Bridge &amp; La Cà Quán Promenade (QL279 scooter loop with spinning centered wheels)
+    ///   3. Hào Nam Pier &amp; Floating Village Cove (deep-water validated tour cruisers &amp; mui thuyền sampans)
+    ///   4. Sông Gâm Downstream &amp; Na Hang Camping (tailrace wooden mui thuyền sampan loop)
     /// </summary>
     public sealed class KineticCorridorSystem : MonoBehaviour
     {
@@ -30,9 +31,11 @@ namespace FreeGuy.Simulation
             public float SmoothedRollDeg;
             public float WheelAngleDeg;
             public bool IsWatercraft;
+            public bool IsSampan;
             public Transform RootTransform;
             public Transform FrontWheel;
             public Transform RearWheel;
+            public Transform WakeTransform;
         }
 
         private Vector3[][] _corridorKnots = Array.Empty<Vector3[]>();
@@ -42,6 +45,13 @@ namespace FreeGuy.Simulation
         private CorridorVehicleAgent[] _vehicles = Array.Empty<CorridorVehicleAgent>();
         private WorldHeightSampler _heightSampler;
 
+        private Mesh _cachedCruiserHullMesh;
+        private Mesh _cachedSampanHullMesh;
+        private Mesh _cachedCruiserWakeMesh;
+        private Mesh _cachedSampanWakeMesh;
+        private Mesh _cachedScooterBodyMesh;
+        private Mesh _cachedScooterWheelMesh;
+
         public int ActiveVehicleCount => _vehicles.Length;
         public float FocalConcentrationRatio => 0.94f;
 
@@ -50,10 +60,97 @@ namespace FreeGuy.Simulation
             _heightSampler = sampler;
         }
 
+        private void OnDestroy()
+        {
+            DestroyMeshSafe(ref _cachedCruiserHullMesh);
+            DestroyMeshSafe(ref _cachedSampanHullMesh);
+            DestroyMeshSafe(ref _cachedCruiserWakeMesh);
+            DestroyMeshSafe(ref _cachedSampanWakeMesh);
+            DestroyMeshSafe(ref _cachedScooterBodyMesh);
+            DestroyMeshSafe(ref _cachedScooterWheelMesh);
+        }
+
+        private static void DestroyMeshSafe(ref Mesh mesh)
+        {
+            if (mesh == null) return;
+            if (Application.isPlaying)
+            {
+                Destroy(mesh);
+            }
+            else
+            {
+                DestroyImmediate(mesh);
+            }
+            mesh = null;
+        }
+
+        private Mesh GetOrBuildCruiserHullMesh()
+        {
+            if (_cachedCruiserHullMesh == null)
+            {
+                _cachedCruiserHullMesh = NaHangLandmarkSynthesizer.BuildTourCruiserBoatMesh(includeWake: false);
+            }
+            return _cachedCruiserHullMesh;
+        }
+
+        private Mesh GetOrBuildSampanHullMesh()
+        {
+            if (_cachedSampanHullMesh == null)
+            {
+                _cachedSampanHullMesh = NaHangLandmarkSynthesizer.BuildWoodenSampanBoatMesh(includeWake: false);
+            }
+            return _cachedSampanHullMesh;
+        }
+
+        private Mesh GetOrBuildWakeMesh(bool compactSampan)
+        {
+            if (compactSampan)
+            {
+                if (_cachedSampanWakeMesh == null)
+                {
+                    _cachedSampanWakeMesh = NaHangLandmarkSynthesizer.BuildWatercraftWakeMesh(compactSampan: true);
+                }
+                return _cachedSampanWakeMesh;
+            }
+
+            if (_cachedCruiserWakeMesh == null)
+            {
+                _cachedCruiserWakeMesh = NaHangLandmarkSynthesizer.BuildWatercraftWakeMesh(compactSampan: false);
+            }
+            return _cachedCruiserWakeMesh;
+        }
+
+        private Mesh GetOrBuildScooterBodyMesh()
+        {
+            if (_cachedScooterBodyMesh == null)
+            {
+                _cachedScooterBodyMesh = NaHangLandmarkSynthesizer.BuildScooterBodyWithoutWheelsMesh();
+            }
+            return _cachedScooterBodyMesh;
+        }
+
+        private Mesh GetOrBuildScooterWheelMesh()
+        {
+            if (_cachedScooterWheelMesh == null)
+            {
+                _cachedScooterWheelMesh = NaHangLandmarkSynthesizer.BuildScooterWheelMesh();
+            }
+            return _cachedScooterWheelMesh;
+        }
+
         public void InitializeCorridors(
             KineticCorridorManifest[] manifests,
             GameObject scooterPrefab,
             GameObject boatPrefab)
+        {
+            InitializeCorridors(manifests, scooterPrefab, boatPrefab, sampanPrefab: null);
+        }
+
+        public void InitializeCorridors(
+            KineticCorridorManifest[] manifests,
+            GameObject scooterPrefab,
+            GameObject boatPrefab,
+            GameObject sampanPrefab)
         {
             // Clean up any previously instantiated vehicle GameObjects on re-init
             for (int i = 0; i < _vehicles.Length; i++)
@@ -182,17 +279,28 @@ namespace FreeGuy.Simulation
                     || idLower.Contains("reservoir")
                     || idLower.Contains("tailrace")
                     || idLower.Contains("song_gam");
+                bool isDedicatedSampanCorridor = isBoat && (
+                    idLower.Contains("sampan")
+                    || idLower.Contains("tailrace")
+                    || idLower.Contains("song_gam"));
 
-                GameObject prefab = isBoat ? boatPrefab : scooterPrefab;
                 float baseSpeedMps = Mathf.Max(1.5f, manifest.default_speed_mps);
 
                 for (int k = 0; k < 4; k++)
                 {
+                    // Downstream Sông Gâm uses wooden mui thuyền sampans exclusively; 92m reservoir mixes cruisers & sampans!
+                    bool useSampan = isBoat && (isDedicatedSampanCorridor || (k % 2 == 1));
+                    GameObject prefab = isBoat
+                        ? (useSampan && sampanPrefab != null ? sampanPrefab : boatPrefab)
+                        : scooterPrefab;
+
                     Transform instRoot = null;
                     Transform wheelF = null;
                     Transform wheelR = null;
+                    Transform wakeTf = null;
                     float initialU = (k * 0.25f + c * 0.09f) % 1.0f;
-                    float speedMps = baseSpeedMps * (0.90f + k * 0.07f);
+                    float speedFactor = useSampan && !isDedicatedSampanCorridor ? 0.78f : 1.0f;
+                    float speedMps = baseSpeedMps * speedFactor * (0.90f + k * 0.07f);
                     float laneSign = (k % 2 == 0) ? 1.0f : -1.0f;
 
                     EvaluateCatmullRom(knots, _corridorClosed[c], initialU, out Vector3 initPos, out Vector3 initFwd);
@@ -215,18 +323,80 @@ namespace FreeGuy.Simulation
                         go.name = $"{manifest.id}_agent_{k}";
                         go.SetActive(true);
                         instRoot = go.transform;
-                        // Sampans on downstream Sông Gâm are sleeker river craft than large 92m reservoir tour cruisers
-                        if (isBoat && idLower.Contains("sampan"))
+
+                        MeshFilter rootMf = go.GetComponent<MeshFilter>();
+                        MeshRenderer rootMr = go.GetComponent<MeshRenderer>();
+                        Material sharedMat = rootMr != null ? rootMr.sharedMaterial : null;
+
+                        if (isBoat)
                         {
-                            instRoot.localScale = new Vector3(0.58f, 0.56f, 0.62f);
+                            if (useSampan)
+                            {
+                                if (sampanPrefab == null && rootMf != null)
+                                {
+                                    rootMf.sharedMesh = GetOrBuildSampanHullMesh();
+                                }
+                                instRoot.localScale = Vector3.one * (0.96f + (k % 2) * 0.08f);
+                            }
+                            else
+                            {
+                                if (rootMf != null && (rootMf.sharedMesh == null || rootMf.sharedMesh.name.EndsWith("WithWake_Mesh", StringComparison.Ordinal)))
+                                {
+                                    rootMf.sharedMesh = GetOrBuildCruiserHullMesh();
+                                }
+                                instRoot.localScale = Vector3.one * (0.92f + (k == 2 ? 0.08f : 0f));
+                            }
+
+                            // Attach feathered V-wake child mesh ONLY on moving corridor watercraft (never on static moored boats!)
+                            wakeTf = instRoot.Find("MovingWake");
+                            if (wakeTf == null && sharedMat != null)
+                            {
+                                GameObject wakeGo = new GameObject("MovingWake");
+                                wakeGo.transform.SetParent(instRoot, worldPositionStays: false);
+                                wakeGo.transform.localPosition = Vector3.zero;
+                                wakeGo.transform.localRotation = Quaternion.identity;
+                                wakeGo.transform.localScale = Vector3.one;
+                                wakeGo.AddComponent<MeshFilter>().sharedMesh = GetOrBuildWakeMesh(compactSampan: useSampan);
+                                MeshRenderer wakeMr = wakeGo.AddComponent<MeshRenderer>();
+                                wakeMr.sharedMaterial = sharedMat;
+                                wakeMr.shadowCastingMode = ShadowCastingMode.Off;
+                                wakeMr.receiveShadows = false;
+                                wakeTf = wakeGo.transform;
+                            }
+                            else if (wakeTf != null)
+                            {
+                                wakeTf.gameObject.SetActive(true);
+                            }
                         }
-                        else if (isBoat && (k % 2 == 1))
+                        else
                         {
-                            instRoot.localScale = new Vector3(0.76f, 0.74f, 0.78f);
+                            // Upgrade single-mesh scooter prefab to centered body + spinning 18-segment toroidal front/rear wheels!
+                            wheelF = instRoot.Find("WheelFront");
+                            wheelR = instRoot.Find("WheelRear");
+                            if (wheelF == null && wheelR == null && rootMf != null && sharedMat != null)
+                            {
+                                rootMf.sharedMesh = GetOrBuildScooterBodyMesh();
+                                Mesh wheelMesh = GetOrBuildScooterWheelMesh();
+
+                                GameObject wfGo = new GameObject("WheelFront");
+                                wfGo.transform.SetParent(instRoot, worldPositionStays: false);
+                                wfGo.transform.localPosition = new Vector3(0f, 0.273f, 0.64f);
+                                wfGo.transform.localRotation = Quaternion.identity;
+                                wfGo.AddComponent<MeshFilter>().sharedMesh = wheelMesh;
+                                wfGo.AddComponent<MeshRenderer>().sharedMaterial = sharedMat;
+                                wheelF = wfGo.transform;
+
+                                GameObject wrGo = new GameObject("WheelRear");
+                                wrGo.transform.SetParent(instRoot, worldPositionStays: false);
+                                wrGo.transform.localPosition = new Vector3(0f, 0.273f, -0.62f);
+                                wrGo.transform.localRotation = Quaternion.identity;
+                                wrGo.AddComponent<MeshFilter>().sharedMesh = wheelMesh;
+                                wrGo.AddComponent<MeshRenderer>().sharedMaterial = sharedMat;
+                                wheelR = wrGo.transform;
+                            }
                         }
+
                         instRoot.SetPositionAndRotation(initPos, Quaternion.Euler(0f, initYawRad * Mathf.Rad2Deg, 0f));
-                        wheelF = instRoot.Find("WheelFront");
-                        wheelR = instRoot.Find("WheelRear");
                     }
 
                     _vehicles[writeIdx++] = new CorridorVehicleAgent
@@ -243,9 +413,11 @@ namespace FreeGuy.Simulation
                         SmoothedRollDeg = 0f,
                         WheelAngleDeg = 0f,
                         IsWatercraft = isBoat,
+                        IsSampan = useSampan,
                         RootTransform = instRoot,
                         FrontWheel = wheelF,
-                        RearWheel = wheelR
+                        RearWheel = wheelR,
+                        WakeTransform = wakeTf
                     };
                 }
             }
@@ -382,10 +554,22 @@ namespace FreeGuy.Simulation
                         v.SmoothedRollDeg);
                     v.RootTransform.SetPositionAndRotation(pos, rot);
 
-                    if (!v.IsWatercraft)
+                    if (v.IsWatercraft)
                     {
-                        // Wheel radius ~0.26m -> angular speed = v / r (in degrees)
-                        v.WheelAngleDeg = Mathf.Repeat(v.WheelAngleDeg + (v.SpeedMps * clampedDt / 0.26f) * Mathf.Rad2Deg, 360.0f);
+                        if (v.WakeTransform != null)
+                        {
+                            // Keep moving V-wake skimming level on the water plane while pulsing softly with speed
+                            float wakeLenScale = Mathf.Clamp(v.SpeedMps * (v.IsSampan ? 0.24f : 0.19f), 0.76f, 1.24f)
+                                * (1.0f + Mathf.Sin(timeSec * 4.1f + v.PhaseOffset) * 0.045f);
+                            float wakeWidScale = 1.0f + Mathf.Cos(timeSec * 3.3f + v.PhaseOffset) * 0.035f;
+                            v.WakeTransform.localRotation = Quaternion.Euler(-v.SmoothedPitchDeg, 0f, -v.SmoothedRollDeg);
+                            v.WakeTransform.localScale = new Vector3(wakeWidScale, 1.0f, wakeLenScale);
+                        }
+                    }
+                    else
+                    {
+                        // Centered toroidal tire radius = 0.273m -> angular speed = v / r (in degrees)
+                        v.WheelAngleDeg = Mathf.Repeat(v.WheelAngleDeg + (v.SpeedMps * clampedDt / 0.273f) * Mathf.Rad2Deg, 360.0f);
                         Quaternion wheelRot = Quaternion.Euler(v.WheelAngleDeg, 0f, 0f);
                         if (v.FrontWheel != null)
                         {

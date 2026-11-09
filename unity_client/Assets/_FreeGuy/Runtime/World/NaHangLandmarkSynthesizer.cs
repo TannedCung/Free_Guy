@@ -3459,10 +3459,18 @@ namespace FreeGuy.World
                 }
 
                 // Cantilevered warm-timber viewing deck + cross-braced wooden railings overlooking Sông Gâm
+                // (leaving a clean 2.10m riverside pier stair gate at x = [3.55 .. 5.65] on z = 6.15!)
                 const float deckY = 0.82f;
                 b.AddBox(P(0f, deckY, 0.2f), new Vector3(15.2f, 0.26f, 12.2f), ColWarmTimber, rot);
-                b.AddBox(P(0f, deckY + 0.92f, 6.15f), new Vector3(15.2f, 0.10f, 0.12f), ColWarmTimber, rot);
-                b.AddBox(P(0f, deckY + 0.48f, 6.15f), new Vector3(15.0f, 0.68f, 0.08f), ColBambooWall, rot);
+                b.AddBox(P(-2.025f, deckY + 0.92f, 6.15f), new Vector3(11.15f, 0.10f, 0.12f), ColWarmTimber, rot);
+                b.AddBox(P(-2.025f, deckY + 0.48f, 6.15f), new Vector3(11.05f, 0.68f, 0.08f), ColBambooWall, rot);
+                b.AddBox(P( 6.625f, deckY + 0.92f, 6.15f), new Vector3( 1.95f, 0.10f, 0.12f), ColWarmTimber, rot);
+                b.AddBox(P( 6.625f, deckY + 0.48f, 6.15f), new Vector3( 1.88f, 0.68f, 0.08f), ColBambooWall, rot);
+                foreach (float gateX in new[] { 3.55f, 5.65f })
+                {
+                    b.AddBox(P(gateX, deckY + 0.64f, 6.15f), new Vector3(0.18f, 1.18f, 0.18f), ColDarkTimber, rot);
+                    b.AddGouacheSphere(P(gateX, deckY + 1.32f, 6.15f), new Vector3(0.11f, 0.13f, 0.11f), 5, 8, ColLanternBulb, ColFestoonBulb, rot);
+                }
                 foreach (float side in new[] { -7.5f, 7.5f })
                 {
                     b.AddBox(P(side, deckY + 0.92f, 0.8f), new Vector3(0.12f, 0.10f, 10.6f), ColWarmTimber, rot);
@@ -3487,11 +3495,11 @@ namespace FreeGuy.World
                 b.AddCylinderY(P( 2.25f, deckY + 2.78f, 0.95f), 0.36f, 0.16f, 0.18f, 8, ColLanternBulb, rot);
 
                 // 4 Octagonal Cream & Terracotta Canvas Parasols over Round Wooden Café Tables + 3 Stools Each
-                float[] tableXs = { -5.1f, -1.7f, 1.7f, 5.1f };
+                float[] tableXs = { -5.1f, -1.7f, 1.5f, 5.8f };
                 for (int i = 0; i < tableXs.Length; i++)
                 {
                     float tx = tableXs[i];
-                    float tz = (i == 1 || i == 2) ? 3.85f : 3.35f;
+                    float tz = (i == 1 || i == 2) ? 3.85f : (i == 3 ? 2.75f : 3.35f);
                     b.AddCylinderY(P(tx, deckY + 0.76f, tz), 0.08f, 0.72f, 0.72f, 10, ColWarmTimber, rot);
                     b.AddCylinderY(P(tx, deckY + 0.12f, tz), 2.48f, 0.05f, 0.05f, 6, ColDarkTimber, rot);
                     b.AddCylinderY(P(tx, deckY + 2.22f, tz), 0.58f, 1.56f, 0.08f, 8, (i % 2 == 0) ? ColBoatCream : ColTerracotta, rot);
@@ -3502,16 +3510,94 @@ namespace FreeGuy.World
                     }
                 }
 
-                // Lush riverfront planter boxes + 3 Catenary Festoon Lantern Strings with Glowing Nocturnal Bulbs!
+                // Descending Timber Riverside Pier Steps & 42.0m Sông Gâm Boat Landing Stage!
+                float waterLocalY = Mathf.Clamp(42.0f - pos.y, -7.5f, -1.8f);
+                float pierDeckY = waterLocalY + 0.36f;
+                const float stairX = 4.60f;
+                // Upper stair threshold platform cantilevered off the café deck
+                b.AddBox(P(stairX, deckY - 0.03f, 6.64f), new Vector3(2.24f, 0.22f, 0.96f), ColWarmTimber, rot);
+                foreach (float sx in new[] { -0.96f, 0.96f })
+                {
+                    // Twin heavy inclined dark-timber stair stringers & sloped handrails descending to the 42m river landing
+                    b.AddTubeAlongPolyline(
+                        new[] { P(stairX + sx, deckY - 0.12f, 6.85f), P(stairX + sx, pierDeckY - 0.08f, 14.95f) },
+                        0.095f, 0.088f, 6, ColDarkTimber, ColDarkTimber);
+                    b.AddTubeAlongPolyline(
+                        new[] { P(stairX + sx, deckY + 0.92f, 6.22f), P(stairX + sx, deckY + 0.92f, 6.85f), P(stairX + sx, pierDeckY + 0.92f, 14.95f) },
+                        0.048f, 0.045f, 5, ColWarmTimber, ColWarmTimber);
+                    b.AddTubeAlongPolyline(
+                        new[] { P(stairX + sx, deckY + 0.48f, 6.85f), P(stairX + sx, pierDeckY + 0.48f, 14.95f) },
+                        0.032f, 0.030f, 5, ColBambooWall, ColBambooWall);
+
+                    // Intermediate riverbank timber support bents plunging deep into the bank/bed
+                    foreach (float bt in new[] { 0.34f, 0.68f })
+                    {
+                        float by = Mathf.Lerp(deckY - 0.14f, pierDeckY - 0.08f, bt);
+                        float bz = Mathf.Lerp(6.85f, 14.95f, bt);
+                        float pileBottomY = waterLocalY - 4.6f;
+                        b.AddCylinderY(P(stairX + sx, pileBottomY, bz), by - pileBottomY, 0.12f, 0.105f, 6, ColDarkTimber, rot);
+                    }
+                }
+                const int riverStepCount = 18;
+                for (int st = 0; st < riverStepCount; st++)
+                {
+                    float u = (st + 0.5f) / riverStepCount;
+                    float ty = Mathf.Lerp(deckY - 0.08f, pierDeckY + 0.08f, u);
+                    float tz = Mathf.Lerp(6.95f, 14.88f, u);
+                    b.AddBox(P(stairX, ty, tz), new Vector3(1.96f, 0.10f, 0.46f), (st % 2 == 0) ? ColWarmTimber : ColBambooWall, rot);
+                    if (st % 2 == 0)
+                    {
+                        b.AddBox(P(stairX - 0.96f, ty + 0.46f, tz), new Vector3(0.055f, 0.90f, 0.055f), ColDarkTimber, rot);
+                        b.AddBox(P(stairX + 0.96f, ty + 0.46f, tz), new Vector3(0.055f, 0.90f, 0.055f), ColDarkTimber, rot);
+                    }
+                }
+
+                // 42.0m Riverfront Timber Landing Pier Stage (3.8m x 3.5m) on 6 deep river pilings + bollards, fenders & lanterns
+                float riverPileBotY = waterLocalY - 4.6f;
+                foreach (float px in new[] { stairX - 1.72f, stairX, stairX + 1.72f })
+                {
+                    foreach (float pz in new[] { 15.10f, 18.05f })
+                    {
+                        b.AddCylinderY(P(px, riverPileBotY, pz), pierDeckY + 0.12f - riverPileBotY, 0.135f, 0.115f, 6, ColDarkTimber, rot);
+                    }
+                }
+                b.AddBox(P(stairX, pierDeckY - 0.12f, 16.58f), new Vector3(3.84f, 0.14f, 3.52f), ColDarkTimber, rot);
+                b.AddBox(P(stairX, pierDeckY, 16.58f), new Vector3(3.76f, 0.14f, 3.44f), ColWarmTimber, rot);
+                foreach (float sideOff in new[] { -1.80f, 1.80f })
+                {
+                    b.AddBox(P(stairX + sideOff, pierDeckY + 0.90f, 16.40f), new Vector3(0.09f, 0.08f, 3.05f), ColWarmTimber, rot);
+                    b.AddBox(P(stairX + sideOff, pierDeckY + 0.46f, 16.40f), new Vector3(0.06f, 0.06f, 3.05f), ColBambooJade, rot);
+                    b.AddCylinderY(P(stairX + sideOff, pierDeckY + 0.06f, 17.95f), 2.55f, 0.065f, 0.052f, 6, ColDarkTimber, rot);
+                    b.AddCylinderY(P(stairX + sideOff, pierDeckY + 2.32f, 17.95f), 0.32f, 0.15f, 0.15f, 8, ColLanternBulb, rot);
+                    b.AddCylinderY(P(stairX + sideOff, pierDeckY + 2.62f, 17.95f), 0.12f, 0.22f, 0.02f, 8, ColPalmThatch, rot);
+                }
+                // Cast-iron mooring bollards, coiled hemp hawser, rescue lifebuoy & 3 waterline rubber tire fenders
+                foreach (float bxOff in new[] { -1.18f, 1.18f })
+                {
+                    b.AddBox(P(stairX + bxOff, pierDeckY + 0.10f, 18.08f), new Vector3(0.32f, 0.07f, 0.20f), ColSteelDark, rot);
+                    b.AddCylinderY(P(stairX + bxOff, pierDeckY + 0.13f, 18.08f), 0.20f, 0.055f, 0.068f, 7, ColSteelDark, rot);
+                }
+                for (int c = 0; c < 3; c++)
+                {
+                    b.AddTorusRing(P(stairX - 0.72f, pierDeckY + 0.09f + c * 0.03f, 17.65f), 0.21f - c * 0.04f, 0.024f, 9, 5, ColRattanCord, rot);
+                }
+                AppendRescueLifebuoy(b, P(stairX - 1.88f, pierDeckY + 0.62f, 16.8f), rot * Quaternion.Euler(0f, 0f, 90f), 0.27f, 0.072f);
+                foreach (float fxOff in new[] { -1.25f, 0.0f, 1.25f })
+                {
+                    AppendRubberTireFender(b, P(stairX + fxOff, waterLocalY + 0.22f, 18.36f), rot * Quaternion.Euler(90f, 0f, 0f), lanyardLenM: 0.28f);
+                }
+
+                // Lush riverfront planter boxes + Catenary Festoon Lantern Strings with Spherical Glowing Nocturnal Bulbs!
                 foreach (float bx in new[] { -6.8f, 0f, 6.8f })
                 {
                     b.AddBox(P(bx, deckY + 0.38f, 5.65f), new Vector3(1.25f, 0.52f, 0.68f), ColTerracottaDark, rot);
                     b.AddOrganicFoliagePuff(P(bx, deckY + 0.85f, 5.65f), P(bx, deckY, 5.65f), new Vector3(0.68f, 0.45f, 0.48f), 4, 6, ColMeadowCrown, 0.2f, bx);
                     b.AddCylinderY(P(bx, deckY + 0.12f, 5.85f), 3.75f, 0.06f, 0.05f, 6, ColBambooJade, rot);
                 }
-                AppendFestoonLanternString(b, P(-6.8f, deckY + 3.8f, 5.85f), P(0f, deckY + 3.85f, 5.85f), 0.52f, 6);
-                AppendFestoonLanternString(b, P(0f, deckY + 3.85f, 5.85f), P(6.8f, deckY + 3.8f, 5.85f), 0.52f, 6);
-                AppendFestoonLanternString(b, P(-4.8f, deckY + 3.1f, -0.8f), P(-6.8f, deckY + 3.8f, 5.85f), 0.42f, 5);
+                AppendFestoonLanternString(b, P(-6.8f, deckY + 3.8f, 5.85f), P(0f, deckY + 3.85f, 5.85f), 0.52f, 7);
+                AppendFestoonLanternString(b, P(0f, deckY + 3.85f, 5.85f), P(6.8f, deckY + 3.8f, 5.85f), 0.52f, 7);
+                AppendFestoonLanternString(b, P(-4.8f, deckY + 3.1f, -0.8f), P(-6.8f, deckY + 3.8f, 5.85f), 0.42f, 6);
+                AppendFestoonLanternString(b, P(6.8f, deckY + 3.8f, 5.85f), P(stairX + 1.80f, pierDeckY + 2.52f, 17.95f), 0.58f, 8);
             }
 
             if (camp != null)
@@ -3521,7 +3607,54 @@ namespace FreeGuy.World
                 Vector3 cPos = camp.Position + new Vector3(5.5f, 0f, -3.5f);
                 Vector3 CP(float x, float y, float z) => cPos + cRot * new Vector3(x, y, z);
 
-                // 2 Warm Sandstone-Linen Canvas Bell Tents + 1 Terracotta A-Frame Glamping Cabin on Stilt Platforms
+                // 1. Lashed Golden-Bamboo Entry Pergola Arch + 3D 'NA HANG CAMPING' Relief Signboard!
+                const float archZ = -6.20f;
+                foreach (float side in new[] { -1f, 1f })
+                {
+                    float ax = side * 2.30f;
+                    // Carved stone footing collar + river-cobble fern planter at pergola column base
+                    b.AddLatheY(CP(ax, -0.06f, archZ), StonePadProfile, 8, ColRiprapStone, ColBuffLimestone, cRot);
+                    b.AddBox(CP(ax, -1.85f, archZ), new Vector3(0.92f, 3.80f, 0.86f), ColRiprapDark, cRot);
+                    b.AddOrganicFoliagePuff(CP(ax + side * 0.34f, 0.28f, archZ), CP(ax, 0f, archZ), new Vector3(0.46f, 0.32f, 0.42f), 4, 6, ColMeadowCrown, 0.14f, side * 3.1f);
+
+                    // Triple-culm golden-jade bamboo column bundle + rattan lashings
+                    foreach ((float ox, float oz) in new[] { (-0.09f, -0.06f), (0.09f, -0.06f), (0.00f, 0.09f) })
+                    {
+                        b.AddCylinderY(CP(ax + ox, -4.5f, archZ + oz), 8.28f, 0.082f, 0.068f, 6, (ox < 0f) ? ColBambooWall : ColBambooJade, cRot);
+                    }
+                    foreach (float ly in new[] { 0.55f, 1.85f, 3.25f })
+                    {
+                        b.AddTorusRing(CP(ax, ly, archZ), 0.165f, 0.024f, 9, 5, ColRattanCord, cRot);
+                    }
+
+                    // Curved bamboo knee braces supporting upper lintel + hanging woven-bamboo lantern
+                    b.AddTubeAlongPolyline(
+                        new[] { CP(ax - side * 0.08f, 2.32f, archZ), CP(ax - side * 0.48f, 3.02f, archZ), CP(ax - side * 1.02f, 3.44f, archZ) },
+                        0.056f, 0.048f, 5, ColBambooWall, ColBambooJade);
+                    b.AddCylinderY(CP(ax - side * 0.38f, 2.74f, archZ), 0.28f, 0.13f, 0.14f, 8, ColLanternBulb, cRot);
+                    b.AddCylinderY(CP(ax - side * 0.38f, 3.02f, archZ), 0.10f, 0.20f, 0.02f, 8, ColPalmThatch, cRot);
+                }
+                // Twin bamboo arch cross-lintels, 9 transverse pergola bamboo rafters & pitched palm-thatch rain hood
+                b.AddCylinderY(CP(-2.95f, 3.44f, archZ - 0.12f), 5.90f, 0.075f, 0.075f, 6, ColBambooJade, cRot * Quaternion.Euler(0f, 0f, -90f));
+                b.AddCylinderY(CP(-2.95f, 3.44f, archZ + 0.12f), 5.90f, 0.075f, 0.075f, 6, ColBambooJade, cRot * Quaternion.Euler(0f, 0f, -90f));
+                b.AddCylinderY(CP(-3.10f, 3.74f, archZ), 6.20f, 0.082f, 0.082f, 6, ColBambooWall, cRot * Quaternion.Euler(0f, 0f, -90f));
+                for (int r = -4; r <= 4; r++)
+                {
+                    float rx = r * 0.62f;
+                    b.AddCylinderY(CP(rx, 3.58f, archZ - 0.76f), 1.52f, 0.038f, 0.036f, 5, ColBambooWall, cRot * Quaternion.Euler(90f, 0f, 0f));
+                }
+                b.AddHippedRoof(CP(0f, 3.80f, archZ), 5.75f, 0.64f, 1.48f, 0.56f, ColPalmThatch, ColDarkTimber, cRot);
+
+                // Double-sided wooden signboard suspended in the pergola arch with 3D 'NA HANG CAMPING' relief lettering!
+                b.AddCylinderY(CP(-1.42f, 3.32f, archZ), 0.38f, 0.018f, 0.018f, 5, ColSteelDark, cRot);
+                b.AddCylinderY(CP( 1.42f, 3.32f, archZ), 0.38f, 0.018f, 0.018f, 5, ColSteelDark, cRot);
+                b.AddBox(CP(0f, 3.04f, archZ), new Vector3(4.06f, 0.72f, 0.14f), ColDarkTimber, cRot);
+                b.AddBox(CP(0f, 3.04f, archZ - 0.06f), new Vector3(3.78f, 0.52f, 0.04f), ColCreamMarking, cRot);
+                b.AddBox(CP(0f, 3.04f, archZ + 0.06f), new Vector3(3.78f, 0.52f, 0.04f), ColCreamMarking, cRot);
+                AppendSignboardReliefText(b, CP(0f, 3.03f, archZ - 0.08f), cRot * Quaternion.Euler(0f, 180f, 0f), "NA HANG CAMPING", 3.48f, 0.28f, 0.040f, ColTerracottaDark);
+                AppendSignboardReliefText(b, CP(0f, 3.03f, archZ + 0.08f), cRot, "NA HANG CAMPING", 3.48f, 0.28f, 0.040f, ColTerracottaDark);
+
+                // 2. 2 Warm Sandstone-Linen Canvas Bell Tents + 1 Terracotta A-Frame Glamping Cabin on Stilt Platforms
                 Color32 colTentLinen = GhibliMeshBuilder.Hex("#cbb58b");
                 Color32 colTentWall  = GhibliMeshBuilder.Hex("#baa278");
                 float[] tentXs = { -8.8f, 0f, 8.8f };
@@ -3553,28 +3686,71 @@ namespace FreeGuy.World
                     }
                 }
 
-                // Riverside Cobble Campfire Circle + Driftwood Log Benches + Glowing Ember Flame!
+                // 3. Riverside Cobble Campfire Circle + Crackling Split-Log Ember Core + Driftwood Log Benches!
                 Vector3 fireCenter = CP(0f, 0.02f, 6.6f);
-                for (int c = 0; c < 10; c++)
+                for (int c = 0; c < 12; c++)
                 {
-                    float a = c * Mathf.PI * 2f / 10f;
-                    b.AddCylinderY(fireCenter + new Vector3(Mathf.Cos(a) * 1.05f, -0.25f, Mathf.Sin(a) * 1.05f), 0.48f, 0.26f, 0.22f, 6, ColRiprapStone);
+                    float a = c * Mathf.PI * 2f / 12f;
+                    Color32 cobbleCol = (c % 3 == 0) ? ColMossStone : ((c % 2 == 0) ? ColRiprapStone : ColBuffLimestone);
+                    b.AddCylinderY(fireCenter + new Vector3(Mathf.Cos(a) * 1.08f, -0.26f, Mathf.Sin(a) * 1.08f), 0.48f, 0.25f, 0.21f, 7, cobbleCol);
                 }
-                b.AddCylinderY(fireCenter + Vector3.up * 0.08f, 0.65f, 0.72f, 0.12f, 8, ColCampfireEmber, cRot);
+                // Ash hearth bed + multi-lobe incandescent coal mound (nightGlow 253..254)
+                b.AddCylinderY(fireCenter - Vector3.up * 0.10f, 0.16f, 0.88f, 0.82f, 10, ColSluiceVoid, cRot);
+                b.AddGouacheSphere(fireCenter + Vector3.up * 0.08f, new Vector3(0.56f, 0.18f, 0.54f), 5, 9, ColHearthCoalCore, ColHearthGoldCoal, cRot);
+                b.AddGouacheSphere(fireCenter + cRot * new Vector3(-0.18f, 0.13f, 0.14f), new Vector3(0.28f, 0.14f, 0.26f), 4, 7, ColCampfireEmber, ColHearthGoldCoal, cRot);
+                b.AddGouacheSphere(fireCenter + cRot * new Vector3( 0.20f, 0.12f, -0.12f), new Vector3(0.26f, 0.13f, 0.25f), 4, 7, ColCampfireEmber, ColHearthGoldCoal, cRot);
+
+                // 6 Radially Stacked Split Hardwood Campfire Logs with Glowing Inner Char Faces
+                for (int sl = 0; sl < 6; sl++)
+                {
+                    float la = sl * Mathf.PI * 2f / 6f + 0.22f;
+                    Quaternion logYaw = cRot * Quaternion.Euler(0f, la * Mathf.Rad2Deg, 0f);
+                    float tiltDeg = (sl % 2 == 0) ? 26f : 34f;
+                    Quaternion logRot = logYaw * Quaternion.Euler(-tiltDeg, 0f, 0f);
+                    Vector3 logMid = fireCenter + logYaw * new Vector3(0f, 0.22f, -0.38f);
+                    // Outer dark bark half-log + warm split heartwood face + glowing inner ember tip
+                    b.AddBox(logMid, new Vector3(0.16f, 0.11f, 0.92f), ColDarkTimber, logRot);
+                    b.AddBox(logMid + logRot * new Vector3(0f, 0.042f, 0.02f), new Vector3(0.14f, 0.036f, 0.88f), ColWarmTimber, logRot);
+                    b.AddBox(logMid + logRot * new Vector3(0f, 0.035f, 0.30f), new Vector3(0.13f, 0.048f, 0.32f), (sl % 2 == 0) ? ColHearthCoalCore : ColHearthGoldCoal, logRot);
+                }
+                // Multi-tongued crackling gouache flames & rising ember sparks + wrought-iron camp kettle tripod
+                b.AddCylinderY(fireCenter + Vector3.up * 0.14f, 0.68f, 0.38f, 0.04f, 8, ColCampfireEmber, cRot);
+                b.AddCylinderY(fireCenter + cRot * new Vector3(-0.14f, 0.16f, 0.08f), 0.54f, 0.24f, 0.03f, 7, ColHearthGoldCoal, cRot * Quaternion.Euler(8f, 0f, -10f));
+                b.AddCylinderY(fireCenter + cRot * new Vector3( 0.15f, 0.16f, -0.09f), 0.50f, 0.22f, 0.03f, 7, ColHearthCoalCore, cRot * Quaternion.Euler(-9f, 0f, 11f));
+                b.AddGouacheSphere(fireCenter + cRot * new Vector3(-0.08f, 0.92f, 0.05f), new Vector3(0.045f, 0.065f, 0.045f), 4, 6, ColCampfireEmber, ColHearthGoldCoal);
+                b.AddGouacheSphere(fireCenter + cRot * new Vector3( 0.11f, 1.08f, -0.06f), new Vector3(0.035f, 0.052f, 0.035f), 4, 6, ColCampfireEmber, ColHearthGoldCoal);
+                for (int tr = 0; tr < 3; tr++)
+                {
+                    float ta = tr * Mathf.PI * 2f / 3f + 0.45f;
+                    Vector3 foot = fireCenter + cRot * new Vector3(Mathf.Cos(ta) * 1.18f, -0.35f, Mathf.Sin(ta) * 1.18f);
+                    b.AddTubeAlongPolyline(new[] { foot, fireCenter + Vector3.up * 1.56f }, 0.024f, 0.018f, 5, ColSteelDark, ColSteelDark);
+                }
+                b.AddCylinderY(fireCenter + Vector3.up * 0.98f, 0.56f, 0.010f, 0.010f, 4, ColSteelDark);
+                b.AddGouacheSphere(fireCenter + Vector3.up * 0.92f, new Vector3(0.16f, 0.13f, 0.16f), 5, 8, ColCastIronWok, ColSteelDark);
+
                 for (int lg = 0; lg < 3; lg++)
                 {
                     float la = (lg - 1) * 1.05f;
                     Vector3 benchPos = fireCenter + cRot * new Vector3(Mathf.Sin(la) * 2.55f, 0.22f, -Mathf.Cos(la) * 2.55f);
                     b.AddBox(benchPos, new Vector3(1.75f, 0.36f, 0.42f), ColWarmTimber, cRot * Quaternion.Euler(0f, -la * Mathf.Rad2Deg, 0f));
                 }
-                AppendFestoonLanternString(b, CP(-8.8f, 3.4f, 0.4f), CP(0f, 3.4f, -1.4f), 0.48f, 6);
-                AppendFestoonLanternString(b, CP(0f, 3.4f, -1.4f), CP(8.8f, 3.4f, 0.4f), 0.48f, 6);
+
+                // Bamboo festoon poles flanking campfire + warm-glowing spherical festoon bulb strings across camp!
+                foreach (float px in new[] { -4.2f, 4.2f })
+                {
+                    b.AddCylinderY(CP(px, -3.2f, 5.8f), 6.65f, 0.065f, 0.052f, 6, ColBambooJade, cRot);
+                }
+                AppendFestoonLanternString(b, CP(-2.25f, 3.46f, archZ), CP(-8.8f, 3.4f, 0.4f), 0.54f, 7);
+                AppendFestoonLanternString(b, CP( 2.25f, 3.46f, archZ), CP( 8.8f, 3.4f, 0.4f), 0.54f, 7);
+                AppendFestoonLanternString(b, CP(-8.8f, 3.4f, 0.4f), CP(0f, 3.4f, -1.4f), 0.48f, 7);
+                AppendFestoonLanternString(b, CP(0f, 3.4f, -1.4f), CP(8.8f, 3.4f, 0.4f), 0.48f, 7);
+                AppendFestoonLanternString(b, CP(-4.2f, 3.38f, 5.8f), CP(4.2f, 3.38f, 5.8f), 0.52f, 7);
             }
 
             if (includeWaterwheelTrestles)
             {
                 // 3 Stationary Tày Cọn Nước Waterwheel Boulder-Crib Piers, Dark-Teak A-Frame Trestles,
-                // Limestone Footing Collars & Elevated Máng Nước Bamboo Irrigation Flumes!
+                // Limestone Footing Collars, Shoreward-Raked Bamboo Struts & Glistening Water-Pour Flumes!
                 var wheelPlacements = GetSongGamWaterwheelPlacements(42.0f);
                 for (int w = 0; w < wheelPlacements.Length; w++)
                 {
@@ -3585,13 +3761,22 @@ namespace FreeGuy.World
 
         private static void AppendFestoonLanternString(GhibliMeshBuilder b, Vector3 start, Vector3 end, float sagM, int bulbCount)
         {
-            b.AddCatenaryWire(start, end, sagM, 0.035f, 8, ColDarkTimber);
+            b.AddCatenaryWire(start, end, sagM, 0.032f, 8, ColDarkTimber);
             for (int i = 1; i <= bulbCount; i++)
             {
                 float t = i / (float)(bulbCount + 1);
-                Vector3 p = Vector3.Lerp(start, end, t);
-                p.y -= 4f * sagM * t * (1f - t) + 0.14f;
-                b.AddBox(p, new Vector3(0.20f, 0.24f, 0.20f), ColLanternBulb);
+                Vector3 cordAttach = Vector3.Lerp(start, end, t);
+                cordAttach.y -= 4f * sagM * t * (1f - t);
+                // Weatherproof bronze drop cord + socket cap + spherical warm-glowing glass festoon bulb (nightGlow 246..249 >= 245!)
+                b.AddCylinderY(cordAttach - Vector3.up * 0.085f, 0.085f, 0.014f, 0.014f, 5, ColSteelDark);
+                b.AddCylinderY(cordAttach - Vector3.up * 0.125f, 0.048f, 0.040f, 0.032f, 6, ColSteelDark);
+                b.AddGouacheSphere(
+                    cordAttach - Vector3.up * 0.215f,
+                    new Vector3(0.098f, 0.118f, 0.098f),
+                    rings: 5,
+                    sectors: 8,
+                    bottomCol: ColFestoonBulb,
+                    topCol: ColLanternBulb);
             }
         }
 
@@ -3637,33 +3822,74 @@ namespace FreeGuy.World
                 b.AddBox(WP(0f, -3.72f, tz), new Vector3(2.15f, 0.22f, 0.24f), ColDarkTimber, rot);
             }
 
-            // 2. Shoreward Dark-Teak Flume Gantry Posts (at x = +0.88m, clear of r = 3.4m rotor rims at x = +-0.36m!)
+            // 2. Shoreward Dark-Teak Flume Gantry Posts + Shoreward-Raked Bamboo Bank Struts Bracing into +X Riverbank!
             foreach (float gz in new[] { -0.82f, 0.96f })
             {
                 b.AddCylinderY(WP(0.88f, -2.25f, gz), radiusM + 2.65f, 0.085f, 0.072f, 6, ColDarkTimber, rot);
                 b.AddTorusRing(WP(0.88f, radiusM - 0.28f, gz), 0.095f, 0.024f, 8, 5, ColRattanCord, rot);
+
+                // Primary upper & secondary mid-height shoreward-raked golden-bamboo bank struts plunging deep into the +X bank
+                b.AddTubeAlongPolyline(
+                    new[] { WP(0.90f, radiusM - 0.22f, gz), WP(2.85f, 0.42f, gz * 1.08f), WP(4.85f, -6.4f, gz * 1.18f) },
+                    0.078f, 0.062f, 6, ColBambooJade, ColBambooWall);
+                b.AddTubeAlongPolyline(
+                    new[] { WP(0.90f, 0.95f, gz), WP(3.55f, -5.8f, gz * 1.10f) },
+                    0.068f, 0.056f, 5, ColBambooWall, ColDarkTimber);
+                b.AddTorusRing(WP(0.92f, 0.95f, gz), 0.092f, 0.022f, 8, 5, ColRattanCord, rot);
             }
+            // Diagonal bamboo cross-sway tie uniting the shoreward-raked bank struts
+            b.AddTubeAlongPolyline(
+                new[] { WP(2.35f, 1.12f, -0.86f), WP(2.85f, -0.45f, 1.04f) },
+                0.048f, 0.045f, 5, ColBambooWall, ColBambooJade);
+            b.AddTubeAlongPolyline(
+                new[] { WP(2.35f, 1.12f,  1.02f), WP(2.85f, -0.45f, -0.88f) },
+                0.048f, 0.045f, 5, ColBambooWall, ColBambooJade);
             b.AddBox(WP(0.88f, radiusM + 0.26f, 0.07f), new Vector3(0.12f, 0.12f, 2.10f), ColDarkTimber, rot);
 
-            // 3. Elevated Split-Bamboo Header Receiving Trough (máng hứng nước) Catching Water at Top of Cọn Nước!
+            // 3. Elevated Split-Bamboo Header Receiving Trough (máng hứng nước) + Glistening Cascading Water-Pour Arcs!
             float headerY = radiusM - 0.30f;
             b.AddBox(WP(0.66f, headerY, 0.08f), new Vector3(0.36f, 0.12f, 2.04f), ColBambooJade, rot);
             b.AddBox(WP(0.50f, headerY + 0.10f, 0.08f), new Vector3(0.06f, 0.18f, 2.04f), ColBambooWall, rot);
             b.AddBox(WP(0.82f, headerY + 0.12f, 0.08f), new Vector3(0.06f, 0.22f, 2.04f), ColBambooWall, rot);
             b.AddBox(WP(0.66f, headerY + 0.10f, -0.92f), new Vector3(0.36f, 0.18f, 0.06f), ColBambooJade, rot);
             b.AddBox(WP(0.66f, headerY + 0.10f,  1.08f), new Vector3(0.36f, 0.18f, 0.06f), ColBambooJade, rot);
-            // Brimming turquoise river water caught inside the bamboo header trough + delicate splash pour ribbon from apex!
             b.AddBox(WP(0.66f, headerY + 0.09f, 0.08f), new Vector3(0.24f, 0.05f, 1.88f), ColJadeStream, rot);
+
+            // 5 Parabolic 3D Cascading Water-Pour Arcs + Sparkling Droplets & Splash Foam Cushions from Apex Ống Bương Tubes!
+            Color32 colFoamCrest = GhibliMeshBuilder.Hex("#f4fefe");
+            float[] pourDegs = { -22f, -10f, 2f, 13f, 24f };
+            for (int pa = 0; pa < pourDegs.Length; pa++)
+            {
+                float aRad = pourDegs[pa] * Mathf.Deg2Rad;
+                float mouthY = Mathf.Cos(aRad) * (radiusM - 0.04f) + 0.06f;
+                float mouthZ = Mathf.Sin(aRad) * (radiusM - 0.04f) * 0.56f + 0.08f;
+                float catchZ = Mathf.Clamp(mouthZ + 0.04f, -0.78f, 0.92f);
+                Vector3 pStart = WP(0.34f, mouthY, mouthZ);
+                Vector3 pEnd   = WP(0.66f, headerY + 0.11f, catchZ);
+                Vector3[] arcPts = new Vector3[5];
+                for (int s = 0; s < 5; s++)
+                {
+                    float u = s / 4f;
+                    Vector3 lin = Vector3.Lerp(pStart, pEnd, u);
+                    lin.y += Mathf.Sin(u * Mathf.PI) * 0.14f;
+                    arcPts[s] = lin;
+                }
+                b.AddTubeAlongPolyline(arcPts, 0.036f, 0.050f, 6, colFoamCrest, ColJadeStream);
+                // Frothy white-turquoise splash foam cushion & sunlit water droplets where each stream strikes the bamboo trough
+                b.AddGouacheSphere(pEnd + Vector3.up * 0.02f, new Vector3(0.085f, 0.042f, 0.095f), 4, 7, ColJadeStream, colFoamCrest, rot);
+                b.AddGouacheSphere(arcPts[2] + rot * new Vector3(0.03f, 0.05f, (pa % 2 == 0 ? 0.04f : -0.04f)), new Vector3(0.026f, 0.030f, 0.026f), 4, 6, ColJadeStream, colFoamCrest);
+            }
+            // Broad shimmering water curtain veil uniting the central apex pour
             b.AddRibbonQuad(
-                WP(0.42f, radiusM + 0.02f, -0.25f), WP(0.42f, radiusM + 0.02f, 0.42f),
-                WP(0.62f, headerY + 0.10f,  0.40f), WP(0.62f, headerY + 0.10f, -0.22f),
-                GhibliMeshBuilder.Hex("#eafafa"), GhibliMeshBuilder.Hex("#eafafa"), ColJadeStream, ColJadeStream,
+                WP(0.36f, radiusM + 0.02f, -0.34f), WP(0.36f, radiusM + 0.02f, 0.50f),
+                WP(0.65f, headerY + 0.11f,  0.48f), WP(0.65f, headerY + 0.11f, -0.30f),
+                colFoamCrest, colFoamCrest, ColJadeStream, ColJadeStream,
                 Vector2.zero, Vector2.right, Vector2.one, Vector2.up, rot * new Vector3(0.7f, 0.7f, 0f).normalized);
 
-            // 4. Two-Stage Sloped Shoreward Split-Bamboo Irrigation Aqueduct Flume (máng nước dẫn ruộng) + Grounded Bents!
+            // 4. Two-Stage Sloped Shoreward Split-Bamboo Irrigation Aqueduct Flume (máng nước dẫn ruộng) + Shoreward-Raked Bents!
             Vector3 f1Start = WP(0.80f, headerY - 0.02f, 0.16f);
             Vector3 f1End   = WP(4.32f, headerY - 0.66f, 0.34f);
-            Vector3 f2Start = WP(4.24f, headerY - 0.82f, 0.34f);
+            Vector3 f2Start = WP(4.24f, headerY - 0.86f, 0.34f);
             Vector3 f2End   = WP(7.78f, headerY - 1.44f, 0.52f);
 
             void AddBambooOpenFlumeSpan(Vector3 a, Vector3 bEnd)
@@ -3685,10 +3911,18 @@ namespace FreeGuy.World
 
             AddBambooOpenFlumeSpan(f1Start, f1End);
             AddBambooOpenFlumeSpan(f2Start, f2End);
-            // Water cascade drop between Stage 1 spout and Stage 2 flume!
-            b.AddCylinderY(f2Start + Vector3.up * 0.02f, 0.18f, 0.065f, 0.055f, 6, ColJadeStream, rot);
+            // Parabolic cascading water-pour arc & foam cushion between Stage 1 spout and Stage 2 flume!
+            b.AddTubeAlongPolyline(
+                new[]
+                {
+                    f1End + rot * new Vector3(-0.04f, 0.05f, 0f),
+                    Vector3.Lerp(f1End, f2Start, 0.5f) + rot * new Vector3(0.08f, 0.06f, 0f),
+                    f2Start + rot * new Vector3(0.10f, 0.05f, 0f)
+                },
+                0.044f, 0.052f, 6, colFoamCrest, ColJadeStream);
+            b.AddGouacheSphere(f2Start + rot * new Vector3(0.10f, 0.07f, 0f), new Vector3(0.08f, 0.04f, 0.08f), 4, 7, ColJadeStream, colFoamCrest, rot);
 
-            // 2 Cross-Braced Dark-Timber & Bamboo X-Trestle Bents plunging -9.5m straight into the riverbank (zero concrete blocks!)
+            // 2 Cross-Braced Shoreward-Raked Bamboo & Dark-Timber X-Trestle Bents plunging -9.5m into the riverbank!
             (float bx, float topY, float bz)[] flumeBents =
             {
                 (3.95f, headerY - 0.60f, 0.32f),
@@ -3696,13 +3930,15 @@ namespace FreeGuy.World
             };
             foreach (var fb in flumeBents)
             {
-                b.AddTubeAlongPolyline(new[] { WP(fb.bx, -9.5f, fb.bz - 0.48f), WP(fb.bx, fb.topY + 0.16f, fb.bz + 0.14f) }, 0.085f, 0.062f, 6, ColDarkTimber, ColBambooJade);
-                b.AddTubeAlongPolyline(new[] { WP(fb.bx, -9.5f, fb.bz + 0.48f), WP(fb.bx, fb.topY + 0.16f, fb.bz - 0.14f) }, 0.085f, 0.062f, 6, ColDarkTimber, ColBambooJade);
-                b.AddBox(WP(fb.bx, fb.topY - 0.85f, fb.bz), new Vector3(0.07f, 0.07f, 0.56f), ColBambooWall, rot);
+                b.AddTubeAlongPolyline(new[] { WP(fb.bx + 0.85f, -9.5f, fb.bz - 0.52f), WP(fb.bx, fb.topY + 0.16f, fb.bz + 0.14f) }, 0.085f, 0.062f, 6, ColDarkTimber, ColBambooJade);
+                b.AddTubeAlongPolyline(new[] { WP(fb.bx + 0.85f, -9.5f, fb.bz + 0.52f), WP(fb.bx, fb.topY + 0.16f, fb.bz - 0.14f) }, 0.085f, 0.062f, 6, ColDarkTimber, ColBambooJade);
+                // Shoreward-raked bamboo diagonal raker brace anchoring bent into +X bank
+                b.AddTubeAlongPolyline(new[] { WP(fb.bx + 2.15f, -9.5f, fb.bz), WP(fb.bx + 0.04f, fb.topY - 0.08f, fb.bz) }, 0.072f, 0.056f, 5, ColBambooWall, ColBambooJade);
+                b.AddBox(WP(fb.bx + 0.18f, fb.topY - 0.85f, fb.bz), new Vector3(0.07f, 0.07f, 0.62f), ColBambooWall, rot);
                 b.AddTorusRing(WP(fb.bx, fb.topY - 0.06f, fb.bz), 0.12f, 0.024f, 8, 5, ColRattanCord, rot * Quaternion.Euler(0f, 0f, 90f));
             }
 
-            // Slim 0.88m Warm-Timber & Bamboo Shoreline Receiving Crib Basin (bể gỗ chia nước) on 4 deep -9.5m timber posts!
+            // Slim 0.88m Warm-Timber & Bamboo Shoreline Receiving Crib Basin (bể gỗ chia nước) on 4 deep -9.5m timber posts + pour arc!
             float cribTopY = headerY - 1.46f;
             foreach (float cx in new[] { -0.36f, 0.36f })
             {
@@ -3719,6 +3955,10 @@ namespace FreeGuy.World
             b.AddBox(WP(7.92f, cribTopY + 0.13f, 0.54f - 0.40f), new Vector3(0.90f, 0.05f, 0.09f), ColBambooJade, rot);
             b.AddBox(WP(7.92f, cribTopY + 0.13f, 0.54f + 0.40f), new Vector3(0.90f, 0.05f, 0.09f), ColBambooJade, rot);
             b.AddBox(WP(7.92f, cribTopY + 0.02f, 0.54f), new Vector3(0.72f, 0.06f, 0.72f), ColJadeStream, rot);
+            b.AddTubeAlongPolyline(
+                new[] { f2End + rot * new Vector3(-0.04f, 0.05f, 0f), WP(7.92f, cribTopY + 0.05f, 0.54f) },
+                0.042f, 0.055f, 6, colFoamCrest, ColJadeStream);
+            b.AddGouacheSphere(WP(7.92f, cribTopY + 0.06f, 0.54f), new Vector3(0.11f, 0.04f, 0.11f), 4, 7, ColJadeStream, colFoamCrest, rot);
 
             // Hanging woven-bamboo riverside lantern with conical rain hat on apex gantry!
             Vector3 lanternPos = WP(0.88f, radiusM + 0.08f, 1.18f);
@@ -3972,7 +4212,552 @@ namespace FreeGuy.World
             return b.ToMesh("FloatingFishVillage_Mesh");
         }
 
+        public static (
+            Vector3 worldPos,
+            Quaternion rotation,
+            Vector3 mooredCruiserPos,
+            Quaternion mooredCruiserRot,
+            Vector3 mooredSampanPos,
+            Quaternion mooredSampanRot) GetHaoNamTouristPierPlacement(float reservoirWaterY = 92.0f)
+        {
+            // DEM & bathymetry verified shoreline straddle for Hào Nam Pier (+Z points NE into 92.0m reservoir water;
+            // z = -8..-2m sits on 95.2..92.2m dry bank while z = 0..+16m floats over 1.8..3.1m deep reservoir water!)
+            Vector3 pierPos = new Vector3(-259.11f, reservoirWaterY, 291.93f);
+            Quaternion pierRot = Quaternion.Euler(0f, 33.4f, 0f);
+            Vector3 cruiserPos = pierPos + pierRot * new Vector3(-2.40f, 0f, 10.65f);
+            Quaternion cruiserRot = pierRot * Quaternion.Euler(0f, 90f, 0f);
+            Vector3 sampanPos = pierPos + pierRot * new Vector3(9.85f, 0f, 6.20f);
+            Quaternion sampanRot = pierRot * Quaternion.Euler(0f, 12f, 0f);
+            return (pierPos, pierRot, cruiserPos, cruiserRot, sampanPos, sampanRot);
+        }
+
+        public static Mesh BuildHaoNamTouristPierMesh(float shorePlazaHeightM = 2.45f)
+        {
+            GhibliMeshBuilder b = new GhibliMeshBuilder();
+
+            // Local frame: y = 0.00m is 92.0m reservoir water surface; -Z is upland shore bank; +Z extends out into reservoir water!
+            // 1. Deep -6.0m Grounded Concrete Shore Slipway, Stepped Bank Entry & Anti-Slip Grooved Boat Ramp
+            b.AddFrustumBox(
+                new Vector3(0f, -6.0f, -5.2f),
+                new Vector2(9.4f, 6.8f),
+                new Vector2(8.8f, 6.2f),
+                6.0f + shorePlazaHeightM,
+                ColConcreteWaterline,
+                ColConcreteSunlit);
+
+            // 4-step stone/concrete shore entry stairs rising from plaza (z = -7.2m) to upland bank (z = -8.6m, y = +3.25m)
+            for (int st = 0; st < 4; st++)
+            {
+                float sy = shorePlazaHeightM + (st + 1) * 0.20f;
+                float sz = -7.38f - st * 0.34f;
+                b.AddFrustumBox(
+                    new Vector3(0f, -6.0f, sz),
+                    new Vector2(8.2f, 0.42f),
+                    new Vector2(7.8f, 0.38f),
+                    6.0f + sy,
+                    ColRiprapDark,
+                    ColConcreteIvory);
+            }
+            // Plaza paving border & warm buff flagstones
+            b.AddBox(new Vector3(0f, shorePlazaHeightM + 0.04f, -5.2f), new Vector3(8.6f, 0.10f, 4.1f), ColConcreteIvory);
+
+            // Sloped concrete slipway wedge descending from plaza (z = -3.15m, y = shorePlazaHeightM) into water (z = +1.45m, y = -0.36m)
+            const int rampSlices = 10;
+            for (int rs = 0; rs < rampSlices; rs++)
+            {
+                float u0 = rs / (float)rampSlices;
+                float u1 = (rs + 1) / (float)rampSlices;
+                float um = (u0 + u1) * 0.5f;
+                float zMid = Mathf.Lerp(-3.15f, 1.45f, um);
+                float yTop = Mathf.Lerp(shorePlazaHeightM, -0.36f, um);
+                float segD = (4.60f / rampSlices) + 0.04f;
+                Color32 topCol = yTop > 0.18f ? ColConcreteSunlit : ColConcreteWaterline;
+                b.AddFrustumBox(
+                    new Vector3(0f, -6.0f, zMid),
+                    new Vector2(8.6f, segD + 0.12f),
+                    new Vector2(8.0f, segD),
+                    Mathf.Max(0.4f, yTop + 6.0f),
+                    ColConcreteWaterline,
+                    topCol);
+
+                // Transverse anti-slip concrete traction rib + side pedestrian steps along slipway edges
+                float slopeDeg = Mathf.Atan2(shorePlazaHeightM + 0.36f, 4.60f) * Mathf.Rad2Deg;
+                b.AddBox(new Vector3(0f, yTop + 0.03f, zMid), new Vector3(5.6f, 0.05f, 0.10f), ColConcreteWeathered, Quaternion.Euler(slopeDeg, 0f, 0f));
+                foreach (float side in new[] { -1f, 1f })
+                {
+                    b.AddBox(new Vector3(side * 3.55f, yTop + 0.08f, zMid), new Vector3(0.86f, 0.14f, segD * 0.94f), ColBuffLimestone);
+                    b.AddBox(new Vector3(side * 3.96f, yTop + 0.18f, zMid), new Vector3(0.16f, 0.14f, segD), (rs % 2 == 0) ? ColGantryYellow : ColConcreteIvory);
+                }
+            }
+
+            // 2. Battered Stone Riprap Wing-Walls (x = +-4.75m, plunging to -6.0m) + Pierhead Stone Bollards & Post Lanterns!
+            foreach (float side in new[] { -1f, 1f })
+            {
+                float wx = side * 4.65f;
+                b.AddFrustumBox(
+                    new Vector3(wx, -6.0f, -5.1f),
+                    new Vector2(1.55f, 6.9f),
+                    new Vector2(0.92f, 6.2f),
+                    6.0f + shorePlazaHeightM + 0.62f,
+                    ColRiprapDark,
+                    ColRiprapStone);
+                b.AddBox(new Vector3(wx, shorePlazaHeightM + 0.66f, -5.1f), new Vector3(1.02f, 0.12f, 6.25f), ColBuffLimestone);
+
+                // Sloped waterside stone wing-wall flanking the slipway down to z = +1.25m
+                b.AddFrustumBox(
+                    new Vector3(wx, -6.0f, -0.85f),
+                    new Vector2(1.50f, 4.5f),
+                    new Vector2(0.88f, 4.1f),
+                    6.0f + 1.28f,
+                    ColRiprapDark,
+                    ColMossStone);
+                b.AddBox(new Vector3(wx, 1.32f, -0.85f), new Vector3(0.96f, 0.12f, 4.15f), ColBuffLimestone);
+
+                // Waterside stone pierhead bollard + iron mooring ring + glowing harbor post lantern
+                b.AddBox(new Vector3(wx, 1.62f, 0.98f), new Vector3(0.68f, 0.62f, 0.68f), ColBuffLimestone);
+                b.AddTorusRing(new Vector3(wx - side * 0.36f, 0.92f, 0.98f), 0.13f, 0.026f, 9, 5, ColSteelDark, Quaternion.Euler(0f, 90f, 0f));
+                b.AddCylinderY(new Vector3(wx, 1.92f, 0.98f), 0.92f, 0.055f, 0.045f, 6, ColSteelDark);
+                b.AddGouacheSphere(new Vector3(wx, 2.94f, 0.98f), new Vector3(0.14f, 0.16f, 0.14f), 5, 8, ColLanternBulb, ColFestoonBulb);
+                b.AddCylinderY(new Vector3(wx, 3.08f, 0.98f), 0.11f, 0.21f, 0.02f, 8, ColTerracottaDark);
+            }
+
+            // 3. Shoreline Ticket Kiosk Pavilion (6-column open Tày-Ghibli timber & terracotta hipped roof at z = -5.25m)
+            float ky = shorePlazaHeightM + 0.08f;
+            foreach (float px in new[] { -3.15f, -1.15f, 1.15f, 3.15f })
+            {
+                foreach (float pz in new[] { -6.75f, -3.75f })
+                {
+                    if (Mathf.Abs(px) < 2.0f && pz > -4.5f) continue; // Keep central boarding aisle wide open!
+                    b.AddLatheY(new Vector3(px, ky, pz), StonePadProfile, 8, ColRiprapStone, ColBuffLimestone);
+                    b.AddCylinderY(new Vector3(px, ky + 0.14f, pz), 2.76f, 0.125f, 0.110f, 7, ColDarkTimber);
+                }
+            }
+            // Ticket counter booth on -X wing with warm amber clerk window, wooden counter ledge & route map board
+            b.AddBox(new Vector3(-2.15f, ky + 0.56f, -5.25f), new Vector3(1.92f, 1.04f, 2.55f), ColWarmTimber);
+            b.AddBox(new Vector3(-2.15f, ky + 1.56f, -5.25f), new Vector3(1.82f, 1.02f, 2.42f), ColBambooWall);
+            b.AddBox(new Vector3(-1.21f, ky + 1.54f, -5.25f), new Vector3(0.10f, 0.72f, 1.38f), ColAmberWindow);
+            b.AddBox(new Vector3(-1.12f, ky + 1.08f, -5.25f), new Vector3(0.32f, 0.07f, 1.72f), ColDarkTimber);
+
+            // Slatted timber passenger bench + covered safety-orange life-jacket rack (6 sculpted vests!) on +X wing
+            b.AddBox(new Vector3(2.18f, ky + 0.44f, -6.25f), new Vector3(1.86f, 0.08f, 0.52f), ColWarmTimber);
+            b.AddBox(new Vector3(2.18f, ky + 0.78f, -6.48f), new Vector3(1.86f, 0.32f, 0.08f), ColDarkTimber);
+            b.AddCylinderY(new Vector3(1.32f, ky + 0.06f, -4.35f), 1.68f, 0.035f, 0.035f, 6, ColSteelGalv);
+            b.AddCylinderY(new Vector3(3.04f, ky + 0.06f, -4.35f), 1.68f, 0.035f, 0.035f, 6, ColSteelGalv);
+            b.AddCylinderY(new Vector3(1.30f, ky + 1.58f, -4.35f), 1.76f, 0.028f, 0.028f, 6, ColSteelGalv, Quaternion.Euler(0f, 0f, -90f));
+            b.AddBox(new Vector3(2.18f, ky + 1.76f, -4.35f), new Vector3(1.96f, 0.07f, 0.58f), ColPalmThatch);
+            for (int lj = 0; lj < 6; lj++)
+            {
+                float vx = 1.52f + lj * 0.26f;
+                b.AddBox(new Vector3(vx, ky + 1.26f, -4.35f), new Vector3(0.16f, 0.44f, 0.28f), ColLifebuoyOrange);
+                b.AddBox(new Vector3(vx, ky + 1.28f, -4.35f), new Vector3(0.17f, 0.06f, 0.29f), ColCreamMarking);
+            }
+
+            // Hipped terracotta kiosk roof (with exposed bamboo rafters!) + upland-facing 'BẾN THUYỀN HÀO NAM' sign
+            b.AddHippedRoof(new Vector3(0f, ky + 2.86f, -5.25f), 7.65f, 1.78f, 4.35f, 0.56f, ColTerracotta, ColDarkTimber);
+            b.AddBox(new Vector3(0f, ky + 2.94f, -7.48f), new Vector3(3.92f, 0.62f, 0.12f), ColTayIndigo);
+            b.AddBox(new Vector3(0f, ky + 2.94f, -7.55f), new Vector3(3.66f, 0.44f, 0.04f), ColCreamMarking);
+            AppendSignboardReliefText(
+                b,
+                new Vector3(0f, ky + 2.93f, -7.57f),
+                Quaternion.Euler(0f, 180f, 0f),
+                "BẾN THUYỀN HÀO NAM",
+                3.42f,
+                0.22f,
+                0.034f,
+                ColTayIndigo);
+
+            // 4. Hinged Steel-and-Timber Articulated Gangplank (z = +0.18m shore hinge -> z = +4.12m pontoon roller)
+            const float pontoonDeckY = 0.38f;
+            Vector3 gpStart = new Vector3(0f, 0.66f, 0.18f);
+            Vector3 gpEnd   = new Vector3(0f, pontoonDeckY + 0.08f, 4.12f);
+            Vector3 gpDelta = gpEnd - gpStart;
+            float gpLen = gpDelta.magnitude;
+            Quaternion gpRot = Quaternion.LookRotation(gpDelta.normalized, Vector3.up);
+            Vector3 gpMid = (gpStart + gpEnd) * 0.5f;
+
+            // Shore concrete hinge pedestal + twin galvanized hinge knuckles + pontoon steel roller drum
+            b.AddBox(new Vector3(0f, 0.54f, 0.10f), new Vector3(2.24f, 0.24f, 0.46f), ColConcreteIvory);
+            foreach (float hx in new[] { -0.78f, 0.78f })
+            {
+                b.AddCylinderY(new Vector3(hx - 0.12f, 0.66f, 0.18f), 0.24f, 0.085f, 0.085f, 8, ColSteelDark, Quaternion.Euler(0f, 0f, -90f));
+                b.AddBox(gpMid + gpRot * new Vector3(hx, -0.04f, 0f), new Vector3(0.09f, 0.14f, gpLen), ColSteelGalv, gpRot);
+                b.AddTubeAlongPolyline(
+                    new[] { gpStart + new Vector3(hx, 0.92f, 0f), gpEnd + new Vector3(hx, 0.92f, 0f) },
+                    0.032f, 0.032f, 6, ColSteelGalv, ColSteelGalv);
+                b.AddTubeAlongPolyline(
+                    new[] { gpStart + new Vector3(hx, 0.48f, 0f), gpEnd + new Vector3(hx, 0.48f, 0f) },
+                    0.022f, 0.022f, 5, ColSteelGalv, ColSteelGalv);
+                for (int gp = 0; gp <= 4; gp++)
+                {
+                    Vector3 stBase = Vector3.Lerp(gpStart, gpEnd, gp / 4f) + new Vector3(hx, 0.02f, 0f);
+                    b.AddCylinderY(stBase, 0.92f, 0.026f, 0.026f, 5, ColSteelGalv);
+                }
+            }
+            b.AddCylinderY(new Vector3(-0.92f, pontoonDeckY + 0.05f, 4.12f), 1.84f, 0.065f, 0.065f, 8, ColSteelDark, Quaternion.Euler(0f, 0f, -90f));
+            b.AddBox(gpMid + gpRot * new Vector3(0f, 0.03f, 0f), new Vector3(1.72f, 0.07f, gpLen), ColWarmTimber, gpRot);
+            for (int cl = 1; cl < 9; cl++)
+            {
+                Vector3 cp = Vector3.Lerp(gpStart, gpEnd, cl / 9f) + new Vector3(0f, 0.075f, 0f);
+                b.AddBox(cp, new Vector3(1.62f, 0.035f, 0.065f), ColDarkTimber, gpRot);
+            }
+
+            // 5. 16.0m Floating Tourist Landing Pontoon (widthX = 16.0m, depthZ = 4.6m, centered at z = +6.20m, deckY = +0.38m)
+            const float ponZ = 6.20f;
+            b.AddBox(new Vector3(0f, pontoonDeckY - 0.11f, ponZ), new Vector3(15.90f, 0.12f, 4.46f), ColSteelGalv);
+            b.AddBox(new Vector3(0f, pontoonDeckY, ponZ), new Vector3(16.00f, 0.14f, 4.60f), ColWarmTimber);
+            b.AddBox(new Vector3(0f, pontoonDeckY + 0.04f, ponZ + 2.24f), new Vector3(16.04f, 0.10f, 0.16f), ColGantryYellow);
+
+            // 24 Moulded Blue HDPE Pontoon Floats (3 rows x 8 barrels) strapped beneath galvanized stringers
+            for (int bx = 0; bx < 8; bx++)
+            {
+                float fx = -6.80f + bx * 1.94f;
+                foreach (float fz in new[] { ponZ - 1.65f, ponZ, ponZ + 1.65f })
+                {
+                    b.AddCylinderY(new Vector3(fx - 0.58f, 0.02f, fz), 1.16f, 0.33f, 0.33f, 9, ColPontoonBlue, Quaternion.Euler(0f, 0f, -90f));
+                    b.AddTorusRing(new Vector3(fx - 0.28f, 0.02f, fz), 0.336f, 0.020f, 9, 5, ColSteelDark, Quaternion.Euler(0f, 0f, 90f));
+                    b.AddTorusRing(new Vector3(fx + 0.28f, 0.02f, fz), 0.336f, 0.020f, 9, 5, ColSteelDark, Quaternion.Euler(0f, 0f, 90f));
+                }
+            }
+
+            // Shore-side (-Z) safety guardrails leaving central gangplank gate + 6 twin-horn bollards + coiled hawsers
+            foreach (float side in new[] { -1f, 1f })
+            {
+                b.AddBox(new Vector3(side * 4.55f, pontoonDeckY + 0.88f, ponZ - 2.18f), new Vector3(6.60f, 0.065f, 0.065f), ColSteelGalv);
+                b.AddBox(new Vector3(side * 4.55f, pontoonDeckY + 0.46f, ponZ - 2.18f), new Vector3(6.60f, 0.045f, 0.045f), ColSteelGalv);
+                for (int sp = 0; sp < 4; sp++)
+                {
+                    float sx = side * (1.35f + sp * 2.12f);
+                    b.AddCylinderY(new Vector3(sx, pontoonDeckY + 0.06f, ponZ - 2.18f), 0.86f, 0.032f, 0.032f, 6, ColSteelGalv);
+                }
+            }
+            foreach (float bolX in new[] { -7.1f, -3.6f, 0.0f, 3.6f, 7.1f })
+            {
+                b.AddBox(new Vector3(bolX, pontoonDeckY + 0.10f, ponZ + 2.02f), new Vector3(0.42f, 0.08f, 0.22f), ColSteelDark);
+                b.AddCylinderY(new Vector3(bolX - 0.12f, pontoonDeckY + 0.14f, ponZ + 2.02f), 0.22f, 0.045f, 0.056f, 7, ColSteelDark);
+                b.AddCylinderY(new Vector3(bolX + 0.12f, pontoonDeckY + 0.14f, ponZ + 2.02f), 0.22f, 0.045f, 0.056f, 7, ColSteelDark);
+            }
+            for (int c = 0; c < 3; c++)
+            {
+                b.AddTorusRing(new Vector3(-6.35f, pontoonDeckY + 0.09f + c * 0.032f, ponZ + 1.52f), 0.24f - c * 0.045f, 0.026f, 9, 5, ColRattanCord);
+                b.AddTorusRing(new Vector3( 6.35f, pontoonDeckY + 0.09f + c * 0.032f, ponZ + 1.52f), 0.24f - c * 0.045f, 0.026f, 9, 5, ColRattanCord);
+            }
+
+            // 10 Toroidal Rubber Tire Gunwale Fenders along +Z & +-X docking faces + 4 Safety-Orange Rescue Lifebuoys
+            foreach (float fx in new[] { -6.5f, -3.9f, -1.3f, 1.3f, 3.9f, 6.5f })
+            {
+                AppendRubberTireFender(b, new Vector3(fx, 0.20f, ponZ + 2.38f), Quaternion.Euler(90f, 0f, 0f), lanyardLenM: 0.30f);
+            }
+            foreach (float side in new[] { -1f, 1f })
+            {
+                foreach (float fz in new[] { ponZ - 1.15f, ponZ + 1.15f })
+                {
+                    AppendRubberTireFender(b, new Vector3(side * 8.08f, 0.20f, fz), Quaternion.Euler(0f, 0f, 90f), lanyardLenM: 0.30f);
+                }
+                AppendRescueLifebuoy(b, new Vector3(side * 5.65f, pontoonDeckY + 0.56f, ponZ - 2.26f), Quaternion.Euler(90f, 0f, 0f), 0.29f, 0.078f);
+            }
+
+            // 4 Corner Timber Harbor Light Masts, Spherical Festoon Bulb Strings & Waterside 'BẾN THUYỀN HÀO NAM' Portal Sign!
+            foreach (float lx in new[] { -7.55f, 7.55f })
+            {
+                foreach (float lz in new[] { ponZ - 2.05f, ponZ + 1.85f })
+                {
+                    b.AddCylinderY(new Vector3(lx, pontoonDeckY + 0.06f, lz), 2.95f, 0.065f, 0.052f, 6, ColDarkTimber);
+                    b.AddGouacheSphere(new Vector3(lx, pontoonDeckY + 3.06f, lz), new Vector3(0.13f, 0.15f, 0.13f), 5, 8, ColLanternBulb, ColFestoonBulb);
+                    b.AddCylinderY(new Vector3(lx, pontoonDeckY + 3.20f, lz), 0.11f, 0.22f, 0.02f, 8, ColTerracottaDark);
+                }
+            }
+            // Central pontoon welcome portal arch + double-sided 'BẾN THUYỀN HÀO NAM' 3D relief signboard!
+            foreach (float px in new[] { -2.45f, 2.45f })
+            {
+                b.AddCylinderY(new Vector3(px, pontoonDeckY + 0.06f, ponZ + 1.45f), 3.35f, 0.095f, 0.082f, 7, ColDarkTimber);
+            }
+            b.AddHippedRoof(new Vector3(0f, pontoonDeckY + 3.38f, ponZ + 1.45f), 5.85f, 0.68f, 1.32f, 0.55f, ColTerracotta, ColDarkTimber);
+            b.AddBox(new Vector3(0f, pontoonDeckY + 2.92f, ponZ + 1.45f), new Vector3(4.56f, 0.72f, 0.14f), ColTayIndigo);
+            b.AddBox(new Vector3(0f, pontoonDeckY + 2.92f, ponZ + 1.52f), new Vector3(4.28f, 0.52f, 0.04f), ColCreamMarking);
+            b.AddBox(new Vector3(0f, pontoonDeckY + 2.92f, ponZ + 1.38f), new Vector3(4.28f, 0.52f, 0.04f), ColCreamMarking);
+            AppendSignboardReliefText(b, new Vector3(0f, pontoonDeckY + 2.91f, ponZ + 1.54f), Quaternion.identity, "BẾN THUYỀN HÀO NAM", 3.96f, 0.25f, 0.038f, ColTayIndigo);
+            AppendSignboardReliefText(b, new Vector3(0f, pontoonDeckY + 2.91f, ponZ + 1.36f), Quaternion.Euler(0f, 180f, 0f), "BẾN THUYỀN HÀO NAM", 3.96f, 0.25f, 0.038f, ColTayIndigo);
+
+            AppendFestoonLanternString(b, new Vector3(-7.55f, pontoonDeckY + 2.92f, ponZ + 1.85f), new Vector3(-2.45f, pontoonDeckY + 3.12f, ponZ + 1.45f), 0.38f, 5);
+            AppendFestoonLanternString(b, new Vector3( 2.45f, pontoonDeckY + 3.12f, ponZ + 1.45f), new Vector3( 7.55f, pontoonDeckY + 2.92f, ponZ + 1.85f), 0.38f, 5);
+
+            return b.ToMesh("HaoNamTouristPier_Mesh");
+        }
+
+        public static (Vector3 worldPos, Quaternion rotation) GetDiemCauCaAnglingJettyPlacement(float reservoirWaterY = 92.0f)
+        {
+            // DEM & bathymetry verified SE reservoir shoreline straddle (+Z cantilevers out over 4.2..5.1m deep water;
+            // z = -8..-2m anchors cleanly onto the 95.27m shoreline bench!)
+            return (new Vector3(521.35f, reservoirWaterY, -434.74f), Quaternion.Euler(0f, 103.0f, 0f));
+        }
+
+        private static readonly Vector2[] WovenFishCreelProfile =
+        {
+            new Vector2(0.01f, 0.00f),
+            new Vector2(0.14f, 0.00f),
+            new Vector2(0.21f, 0.14f),
+            new Vector2(0.19f, 0.28f),
+            new Vector2(0.09f, 0.38f),
+            new Vector2(0.12f, 0.45f),
+            new Vector2(0.01f, 0.45f)
+        };
+
+        public static Mesh BuildDiemCauCaAnglingJettyMesh(float shoreRiseM = 3.32f)
+        {
+            GhibliMeshBuilder b = new GhibliMeshBuilder();
+
+            // Local frame: y = 0.00m is 92.0m reservoir water surface; -Z is upland shore bench; +Z cantilevers over deep water!
+            // 1. Grounded Mossy-Limestone Shore Abutment (-5.5m skirt) + Lashed Bamboo Entry Arch ('ĐIỂM CÂU CÁ')
+            b.AddFrustumBox(
+                new Vector3(0f, -5.5f, -7.2f),
+                new Vector2(3.6f, 2.5f),
+                new Vector2(2.8f, 1.9f),
+                5.5f + shoreRiseM,
+                ColRiprapDark,
+                ColMossStone);
+            b.AddBox(new Vector3(0f, shoreRiseM + 0.04f, -7.2f), new Vector3(2.86f, 0.10f, 1.94f), ColBuffLimestone);
+            foreach (float side in new[] { -1f, 1f })
+            {
+                b.AddCylinderY(new Vector3(side * 1.18f, -4.5f, -6.55f), 4.5f + shoreRiseM + 2.85f, 0.075f, 0.062f, 6, ColBambooJade);
+                b.AddTorusRing(new Vector3(side * 1.18f, shoreRiseM + 2.48f, -6.55f), 0.085f, 0.020f, 8, 4, ColRattanCord);
+            }
+            b.AddCylinderY(new Vector3(-1.46f, shoreRiseM + 2.66f, -6.55f), 2.92f, 0.068f, 0.068f, 6, ColBambooWall, Quaternion.Euler(0f, 0f, -90f));
+            b.AddHippedRoof(new Vector3(0f, shoreRiseM + 2.74f, -6.55f), 3.15f, 0.48f, 0.92f, 0.54f, ColPalmThatch, ColDarkTimber);
+            b.AddBox(new Vector3(0f, shoreRiseM + 2.28f, -6.55f), new Vector3(2.12f, 0.48f, 0.10f), ColDarkTimber);
+            b.AddBox(new Vector3(0f, shoreRiseM + 2.28f, -6.61f), new Vector3(1.94f, 0.34f, 0.03f), ColCreamMarking);
+            b.AddBox(new Vector3(0f, shoreRiseM + 2.28f, -6.49f), new Vector3(1.94f, 0.34f, 0.03f), ColCreamMarking);
+            AppendSignboardReliefText(b, new Vector3(0f, shoreRiseM + 2.27f, -6.62f), Quaternion.Euler(0f, 180f, 0f), "ĐIỂM CÂU CÁ", 1.76f, 0.19f, 0.028f, ColTerracottaDark);
+            AppendSignboardReliefText(b, new Vector3(0f, shoreRiseM + 2.27f, -6.48f), Quaternion.identity, "ĐIỂM CÂU CÁ", 1.76f, 0.19f, 0.028f, ColTerracottaDark);
+            AppendHangingNomCaFishTrap(b, new Vector3(0.95f, shoreRiseM + 2.44f, -6.55f), cordLenM: 0.18f);
+
+            // 2. Sloped Lashed-Bamboo Shore-to-Water Boardwalk (z = -6.35m, y = shoreRiseM -> z = -0.80m, y = +0.88m)
+            const float pavDeckY = 0.88f;
+            Vector3 bwStart = new Vector3(0f, shoreRiseM, -6.35f);
+            Vector3 bwEnd   = new Vector3(0f, pavDeckY,   -0.80f);
+            foreach (float sx in new[] { -0.84f, 0.84f })
+            {
+                b.AddTubeAlongPolyline(new[] { bwStart + new Vector3(sx, -0.06f, 0f), bwEnd + new Vector3(sx, -0.06f, 0f) }, 0.072f, 0.068f, 6, ColBambooJade, ColBambooWall);
+                b.AddTubeAlongPolyline(new[] { bwStart + new Vector3(sx,  0.86f, 0f), bwEnd + new Vector3(sx,  0.86f, 0f) }, 0.042f, 0.040f, 5, ColBambooJade, ColBambooJade);
+                for (int bp = 0; bp <= 3; bp++)
+                {
+                    Vector3 postTop = Vector3.Lerp(bwStart, bwEnd, bp / 3f) + new Vector3(sx, 0f, 0f);
+                    b.AddCylinderY(new Vector3(postTop.x, -6.2f, postTop.z), postTop.y + 6.2f + 0.92f, 0.075f, 0.058f, 6, ColDarkTimber);
+                    b.AddTorusRing(postTop, 0.088f, 0.020f, 8, 4, ColRattanCord);
+                }
+            }
+            const int bwSlats = 22;
+            for (int sl = 0; sl < bwSlats; sl++)
+            {
+                Vector3 sp = Vector3.Lerp(bwStart, bwEnd, (sl + 0.5f) / bwSlats);
+                b.AddCylinderY(sp + new Vector3(-0.94f, 0.02f, 0f), 1.88f, 0.042f, 0.042f, 5, (sl % 2 == 0) ? ColBambooWall : ColBambooJade, Quaternion.Euler(0f, 0f, -90f));
+            }
+
+            // 3. Over-Water Bamboo & Mái Cọ Palm-Thatch Angling Shelter Pavilion (z = -0.80..+3.60m, y = +0.88m, -6.2m lakebed pilings)
+            const float pavZ = 1.40f;
+            foreach (float px in new[] { -2.05f, 0f, 2.05f })
+            {
+                foreach (float pz in new[] { -0.65f, 1.40f, 3.45f })
+                {
+                    if (Mathf.Abs(px) < 0.1f && Mathf.Abs(pz - 1.40f) > 0.5f) continue;
+                    bool corner = Mathf.Abs(px) > 1.5f && Mathf.Abs(pz - 1.40f) > 1.5f;
+                    float topH = corner ? (pavDeckY + 2.52f) : (pavDeckY + 0.04f);
+                    b.AddCylinderY(new Vector3(px, -6.2f, pz), topH + 6.2f, 0.105f, 0.085f, 6, ColDarkTimber);
+                }
+            }
+            b.AddBox(new Vector3(0f, pavDeckY - 0.06f, pavZ), new Vector3(4.45f, 0.12f, 4.45f), ColDarkTimber);
+            for (int dp = 0; dp < 18; dp++)
+            {
+                float dz = -0.76f + dp * 0.25f;
+                b.AddCylinderY(new Vector3(-2.18f, pavDeckY + 0.03f, dz), 4.36f, 0.042f, 0.042f, 5, (dp % 2 == 0) ? ColBambooWall : ColBambooJade, Quaternion.Euler(0f, 0f, -90f));
+            }
+            foreach (float side in new[] { -2.12f, 2.12f })
+            {
+                b.AddBox(new Vector3(side, pavDeckY + 0.72f, pavZ), new Vector3(0.065f, 0.065f, 4.25f), ColBambooJade);
+                b.AddBox(new Vector3(side, pavDeckY + 0.38f, pavZ), new Vector3(0.048f, 0.048f, 4.25f), ColBambooWall);
+            }
+            // Layered mái cọ palm-thatch hipped shelter roof + sedge mat, low tea table, kettle & glowing bamboo lantern
+            b.AddHippedRoof(new Vector3(0f, pavDeckY + 2.48f, pavZ), 5.25f, 1.56f, 5.25f, 0.52f, ColPalmThatch, ColDarkTimber);
+            b.AddHippedRoof(new Vector3(0f, pavDeckY + 3.02f, pavZ), 3.65f, 1.12f, 3.65f, 0.58f, ColPalmThatchDark, ColDarkTimber);
+            b.AddCheckeredSedgeMat(new Vector3(-0.65f, pavDeckY + 0.06f, pavZ), 2.15f, 1.65f, 6, 4, ColSedgeLight, ColSedgeDark, ColDaoCrimson);
+            b.AddBox(new Vector3(-0.65f, pavDeckY + 0.28f, pavZ), new Vector3(0.92f, 0.06f, 0.56f), ColWarmTimber);
+            b.AddCylinderY(new Vector3(-0.55f, pavDeckY + 0.31f, pavZ), 0.12f, 0.065f, 0.048f, 7, ColEarthenJar);
+            b.AddCylinderY(new Vector3(-0.78f, pavDeckY + 0.31f, pavZ + 0.12f), 0.048f, 0.028f, 0.025f, 6, ColCeladonCup);
+            b.AddCylinderY(new Vector3( 0.00f, pavDeckY + 2.12f, pavZ), 0.32f, 0.14f, 0.15f, 8, ColLanternBulb);
+
+            // 4. Cantilevered T-Head Bamboo Fishing Boardwalk (z = +3.55..+10.40m, y = +0.52m, T-head widthX = 7.60m!)
+            const float jetY = 0.52f;
+            // 3 bamboo steps down from shelter pavilion (+0.88m) onto low-freeboard cantilevered angling deck (+0.52m)
+            for (int js = 0; js < 3; js++)
+            {
+                b.AddBox(new Vector3(0f, pavDeckY - (js + 1) * 0.11f, 3.68f + js * 0.28f), new Vector3(1.86f, 0.08f, 0.30f), ColWarmTimber);
+            }
+            // Neck boardwalk (z = +4.35..+7.85m, width = 2.05m) + wide cantilevered T-head deck (z = +7.85..+10.45m, width = 7.60m)
+            foreach (float pz in new[] { 4.8f, 6.8f })
+            {
+                foreach (float px in new[] { -0.88f, 0.88f })
+                {
+                    b.AddCylinderY(new Vector3(px, -6.2f, pz), jetY + 6.26f, 0.085f, 0.072f, 6, ColDarkTimber);
+                }
+            }
+            foreach (float tx in new[] { -2.45f, 0f, 2.45f })
+            {
+                b.AddCylinderY(new Vector3(tx, -6.2f, 8.35f), jetY + 6.26f, 0.095f, 0.080f, 6, ColDarkTimber);
+                // Diagonal cantilevered bamboo raker struts thrusting forward (+Z) & outward (+-X) under the T-head overhang!
+                b.AddTubeAlongPolyline(
+                    new[] { new Vector3(tx, -0.85f, 8.35f), new Vector3(tx * 1.38f, jetY - 0.05f, 10.28f) },
+                    0.068f, 0.055f, 5, ColBambooJade, ColBambooWall);
+            }
+            b.AddBox(new Vector3(0f, jetY - 0.06f, 6.10f), new Vector3(1.96f, 0.10f, 3.60f), ColBambooJade);
+            for (int ns = 0; ns < 14; ns++)
+            {
+                b.AddCylinderY(new Vector3(-1.02f, jetY + 0.02f, 4.38f + ns * 0.25f), 2.04f, 0.038f, 0.038f, 5, (ns % 2 == 0) ? ColBambooWall : ColBambooJade, Quaternion.Euler(0f, 0f, -90f));
+            }
+            b.AddBox(new Vector3(0f, jetY - 0.06f, 9.15f), new Vector3(7.48f, 0.11f, 2.52f), ColDarkTimber);
+            for (int ts = 0; ts < 11; ts++)
+            {
+                b.AddCylinderY(new Vector3(-3.80f, jetY + 0.02f, 7.92f + ts * 0.24f), 7.60f, 0.040f, 0.040f, 5, (ts % 2 == 0) ? ColBambooWall : ColBambooJade, Quaternion.Euler(0f, 0f, -90f));
+            }
+            // Low bamboo rod-rest front rail (y = jetY + 0.42m) along z = +10.32m + rattan lashings
+            foreach (float rx in new[] { -3.62f, -1.25f, 1.25f, 3.62f })
+            {
+                b.AddCylinderY(new Vector3(rx, jetY + 0.02f, 10.30f), 0.48f, 0.038f, 0.035f, 5, ColDarkTimber);
+                b.AddTorusRing(new Vector3(rx, jetY + 0.42f, 10.30f), 0.052f, 0.014f, 7, 4, ColRattanCord);
+            }
+            b.AddCylinderY(new Vector3(-3.72f, jetY + 0.42f, 10.30f), 7.44f, 0.036f, 0.036f, 6, ColBambooJade, Quaternion.Euler(0f, 0f, -90f));
+
+            // 5. 2 Conical Layered Palm-Thatch Shade Umbrellas, Bamboo Stools, 3 Woven Fish Creels & 4 Arched Bamboo Fishing Rods!
+            foreach (float ux in new[] { -2.35f, 2.35f })
+            {
+                Vector3 uBase = new Vector3(ux, jetY + 0.04f, 9.05f);
+                b.AddCylinderY(uBase, 2.38f, 0.048f, 0.040f, 6, ColBambooJade);
+                b.AddCylinderY(uBase + Vector3.up * 1.88f, 0.52f, 1.48f, 0.14f, 10, ColPalmThatch);
+                b.AddCylinderY(uBase + Vector3.up * 2.14f, 0.36f, 0.96f, 0.04f, 10, ColPalmThatchDark);
+                for (int rb = 0; rb < 8; rb++)
+                {
+                    float ra = rb * Mathf.PI * 2f / 8f;
+                    b.AddTubeAlongPolyline(
+                        new[]
+                        {
+                            uBase + new Vector3(0f, 2.24f, 0f),
+                            uBase + new Vector3(Mathf.Cos(ra) * 1.52f, 1.84f, Mathf.Sin(ra) * 1.52f)
+                        },
+                        0.018f, 0.014f, 4, ColBambooWall, ColBambooWall);
+                }
+                // Low bamboo angling stool + ceramic bait bowl beside each umbrella
+                b.AddCylinderY(uBase + new Vector3(0.46f, 0f, 0.36f), 0.34f, 0.19f, 0.21f, 8, ColWarmTimber);
+                b.AddTorusRing(uBase + new Vector3(0.46f, 0.34f, 0.36f), 0.19f, 0.020f, 8, 4, ColSedgeDark);
+                b.AddWovenBambooTray(uBase + new Vector3(-0.42f, 0.02f, 0.44f), 0.22f, 0.055f, 9, ColSedgeLight, ColSedgeDark, ColRattanCord);
+            }
+
+            // 3 Woven Bamboo Fish Creels (giỏ cá): 2 on bamboo deck + 1 tethered half-submerged in the emerald reservoir water!
+            Vector3[] deckCreels =
+            {
+                new Vector3(-1.58f, jetY + 0.04f, 9.65f),
+                new Vector3( 1.62f, jetY + 0.04f, 9.58f)
+            };
+            for (int cr = 0; cr < deckCreels.Length; cr++)
+            {
+                b.AddLatheY(deckCreels[cr], WovenFishCreelProfile, 9, ColSedgeDark, ColSedgeLight);
+                b.AddTorusRing(deckCreels[cr] + Vector3.up * 0.38f, 0.095f, 0.016f, 8, 4, ColRattanCord);
+            }
+            // Live-keep fish creel suspended in the y = 0.0m water on a taut rattan tether cord!
+            Vector3 waterCreelPos = new Vector3(3.98f, -0.18f, 8.95f);
+            b.AddLatheY(waterCreelPos, WovenFishCreelProfile, 9, ColSedgeDark, ColSedgeLight);
+            b.AddTorusRing(waterCreelPos + Vector3.up * 0.38f, 0.095f, 0.016f, 8, 4, ColDaoCrimson);
+            b.AddTubeAlongPolyline(new[] { new Vector3(3.62f, jetY + 0.38f, 9.85f), waterCreelPos + Vector3.up * 0.44f }, 0.010f, 0.010f, 4, ColRattanCord, ColRattanCord);
+
+            // 4 Arched Spline-Curved Bamboo Fishing Rods (cần câu trúc) + Taut Lines + Red/Ivory Bobbers on y = +0.02m Water!
+            (float buttX, float buttZ, float yawDeg, float lenM)[] rodSpecs =
+            {
+                (-3.05f, 10.12f, -18f, 3.85f),
+                (-0.92f, 10.15f,  -5f, 4.15f),
+                ( 1.08f, 10.15f,   7f, 3.95f),
+                ( 3.12f, 10.10f,  20f, 3.70f)
+            };
+            for (int r = 0; r < rodSpecs.Length; r++)
+            {
+                var rs = rodSpecs[r];
+                Quaternion rYaw = Quaternion.Euler(0f, rs.yawDeg, 0f);
+                Vector3 butt = new Vector3(rs.buttX, jetY + 0.16f, rs.buttZ);
+                // Socketed bamboo rod-holder tube lashed to the front rail
+                b.AddCylinderY(butt - new Vector3(0f, 0.08f, 0f), 0.38f, 0.036f, 0.038f, 6, ColBambooWall, rYaw * Quaternion.Euler(46f, 0f, 0f));
+
+                // 6-segment parabolic arched bamboo rod flexing gracefully toward the water under line tension
+                Vector3[] rodPts = new Vector3[6];
+                for (int s = 0; s < 6; s++)
+                {
+                    float u = s / 5f;
+                    float fwd = u * rs.lenM;
+                    float archLift = u * 1.92f - u * u * 0.96f;
+                    rodPts[s] = butt + rYaw * new Vector3(0f, archLift, fwd);
+                }
+                b.AddTubeAlongPolyline(rodPts, 0.024f, 0.006f, 5, ColBambooJade, ColSedgeLight);
+
+                // Taut fine monofilament/silk line dropping from rod tip to red-and-ivory spherical bobber float + water ripple!
+                Vector3 tip = rodPts[5];
+                Vector3 bobber = new Vector3(tip.x, 0.022f, tip.z + 0.14f);
+                b.AddTubeAlongPolyline(new[] { tip, bobber + Vector3.up * 0.04f }, 0.0045f, 0.0040f, 4, ColCreamMarking, ColCreamMarking);
+                b.AddGouacheSphere(bobber, new Vector3(0.036f, 0.052f, 0.036f), 4, 7, ColGarlicIvory, ColChiliBright);
+                b.AddTorusRing(new Vector3(bobber.x, 0.012f, bobber.z), 0.16f, 0.009f, 10, 4, ColJadeStream);
+            }
+
+            return b.ToMesh("DiemCauCaAnglingJetty_Mesh");
+        }
+
+        private static void AppendWatercraftWakeGeometry(GhibliMeshBuilder b, bool compactSampan)
+        {
+            Color32 wakeWhite = GhibliMeshBuilder.Hex("#f5fcfc");
+            Color32 wakeSoft  = GhibliMeshBuilder.Hex("#cdeef0");
+
+            if (compactSampan)
+            {
+                // Sleek feathered river sampan bow/stern V-wake & central oar/stern swirl foam trail
+                b.AddRibbonQuad(
+                    new Vector3(-0.62f, 0.04f, -3.2f), new Vector3(-0.34f, 0.04f, -3.2f),
+                    new Vector3(-1.48f, 0.02f, -8.8f), new Vector3(-1.74f, 0.02f, -8.8f),
+                    wakeWhite, wakeWhite, wakeSoft, wakeSoft, Vector2.zero, Vector2.right, Vector2.one, Vector2.up, Vector3.up);
+                b.AddRibbonQuad(
+                    new Vector3(0.34f, 0.04f, -3.2f), new Vector3(0.62f, 0.04f, -3.2f),
+                    new Vector3(1.74f, 0.02f, -8.8f), new Vector3(1.48f, 0.02f, -8.8f),
+                    wakeWhite, wakeWhite, wakeSoft, wakeSoft, Vector2.zero, Vector2.right, Vector2.one, Vector2.up, Vector3.up);
+                b.AddRibbonQuad(
+                    new Vector3(-0.22f, 0.035f, -4.1f), new Vector3(0.22f, 0.035f, -4.1f),
+                    new Vector3( 0.12f, 0.020f, -7.6f), new Vector3(-0.12f, 0.020f, -7.6f),
+                    wakeWhite, wakeWhite, wakeSoft, wakeSoft, Vector2.zero, Vector2.right, Vector2.one, Vector2.up, Vector3.up);
+            }
+            else
+            {
+                // Full tour-cruiser twin V-wake arms + central propeller-wash foam ribbon
+                b.AddRibbonQuad(
+                    new Vector3(-1.25f, 0.05f, -6.6f), new Vector3(-0.82f, 0.05f, -6.6f),
+                    new Vector3(-2.75f, 0.03f, -15.2f), new Vector3(-3.05f, 0.03f, -15.2f),
+                    wakeWhite, wakeWhite, wakeSoft, wakeSoft, Vector2.zero, Vector2.right, Vector2.one, Vector2.up, Vector3.up);
+                b.AddRibbonQuad(
+                    new Vector3(0.82f, 0.05f, -6.6f), new Vector3(1.25f, 0.05f, -6.6f),
+                    new Vector3(3.05f, 0.03f, -15.2f), new Vector3(2.75f, 0.03f, -15.2f),
+                    wakeWhite, wakeWhite, wakeSoft, wakeSoft, Vector2.zero, Vector2.right, Vector2.one, Vector2.up, Vector3.up);
+                b.AddRibbonQuad(
+                    new Vector3(-0.52f, 0.045f, -8.4f), new Vector3(0.52f, 0.045f, -8.4f),
+                    new Vector3( 0.28f, 0.025f, -14.2f), new Vector3(-0.28f, 0.025f, -14.2f),
+                    wakeWhite, wakeWhite, wakeSoft, wakeSoft, Vector2.zero, Vector2.right, Vector2.one, Vector2.up, Vector3.up);
+            }
+        }
+
+        public static Mesh BuildWatercraftWakeMesh(bool compactSampan = false)
+        {
+            GhibliMeshBuilder b = new GhibliMeshBuilder();
+            AppendWatercraftWakeGeometry(b, compactSampan);
+            return b.ToMesh(compactSampan ? "SampanMovingWake_Mesh" : "CruiserMovingWake_Mesh");
+        }
+
         public static Mesh BuildTourCruiserBoatMesh()
+        {
+            // Default to wake-free hull so static moored cruisers at piers & floating villages have ZERO baked white wake quads!
+            // Moving corridor cruisers receive their wake via KineticCorridorSystem's 'MovingWake' child mesh (or includeWake: true).
+            return BuildTourCruiserBoatMesh(includeWake: false);
+        }
+
+        public static Mesh BuildTourCruiserBoatMesh(bool includeWake)
         {
             GhibliMeshBuilder b = new GhibliMeshBuilder();
 
@@ -4099,7 +4884,7 @@ namespace FreeGuy.World
             AppendHangingNomCaFishTrap(b, new Vector3(-1.46f, 2.36f, -7.05f), cordLenM: 0.16f);
             AppendHangingNomCaFishTrap(b, new Vector3( 1.46f, 2.36f, -7.05f), cordLenM: 0.16f);
 
-            // 4. Forward Mast Flying 3-Segment Wavy Red Vietnamese National Flag with Golden Star + Stern Lantern + Feathered V-Wake!
+            // 4. Forward Mast Flying 3-Segment Wavy Red Vietnamese National Flag with Golden Star + Stern Lantern
             b.AddCylinderY(new Vector3(0f, 2.35f, 4.5f), 1.92f, 0.042f, 0.032f, 6, ColSteelGalv);
             b.AddBox(new Vector3(0.00f, 3.88f, 4.28f), new Vector3(0.045f, 0.58f, 0.34f), ColDaoCrimson, Quaternion.Euler(0f,  5f, 0f));
             b.AddBox(new Vector3(0.03f, 3.88f, 3.98f), new Vector3(0.045f, 0.58f, 0.34f), ColDaoCrimson, Quaternion.Euler(0f, 14f, 0f));
@@ -4107,38 +4892,223 @@ namespace FreeGuy.World
             b.AddBox(new Vector3(0.03f, 3.88f, 4.02f), new Vector3(0.068f, 0.19f, 0.19f), ColTurmericGold, Quaternion.Euler(45f, 11f, 0f));
             b.AddCylinderY(new Vector3(0f, 2.52f, -7.45f), 0.28f, 0.13f, 0.13f, 8, ColLanternBulb);
 
-            Color32 wakeWhite = GhibliMeshBuilder.Hex("#f4fbfb");
-            Color32 wakeSoft  = GhibliMeshBuilder.Hex("#cdeef0");
-            b.AddRibbonQuad(
-                new Vector3(-1.25f, 0.05f, -6.6f), new Vector3(-0.82f, 0.05f, -6.6f),
-                new Vector3(-2.75f, 0.03f, -15.2f), new Vector3(-3.05f, 0.03f, -15.2f),
-                wakeWhite, wakeWhite, wakeSoft, wakeSoft, Vector2.zero, Vector2.right, Vector2.one, Vector2.up, Vector3.up);
-            b.AddRibbonQuad(
-                new Vector3(0.82f, 0.05f, -6.6f), new Vector3(1.25f, 0.05f, -6.6f),
-                new Vector3(3.05f, 0.03f, -15.2f), new Vector3(2.75f, 0.03f, -15.2f),
-                wakeWhite, wakeWhite, wakeSoft, wakeSoft, Vector2.zero, Vector2.right, Vector2.one, Vector2.up, Vector3.up);
+            if (includeWake)
+            {
+                AppendWatercraftWakeGeometry(b, compactSampan: false);
+            }
 
-            return b.ToMesh("NaHangTourCruiser_Mesh");
+            return b.ToMesh(includeWake ? "NaHangTourCruiserWithWake_Mesh" : "NaHangTourCruiser_Mesh");
         }
 
-        public static Mesh BuildScooterWithRiderMesh()
+        public static Mesh BuildWoodenSampanBoatMesh()
+        {
+            return BuildWoodenSampanBoatMesh(includeWake: false);
+        }
+
+        public static Mesh BuildWoodenSampanBoatMesh(bool includeWake)
         {
             GhibliMeshBuilder b = new GhibliMeshBuilder();
 
-            // Front & rear tires + rims
-            b.AddCylinderY(new Vector3(-0.07f, 0.27f,  0.64f), 0.14f, 0.27f, 0.27f, 10, ColSteelDark, Quaternion.Euler(0f, 0f, -90f));
-            b.AddCylinderY(new Vector3(-0.07f, 0.27f, -0.62f), 0.14f, 0.27f, 0.27f, 10, ColSteelDark, Quaternion.Euler(0f, 0f, -90f));
-            b.AddCylinderY(new Vector3(-0.08f, 0.27f,  0.64f), 0.16f, 0.15f, 0.15f, 8, ColSteelGalv, Quaternion.Euler(0f, 0f, -90f));
-            b.AddCylinderY(new Vector3(-0.08f, 0.27f, -0.62f), 0.16f, 0.15f, 0.15f, 8, ColSteelGalv, Quaternion.Euler(0f, 0f, -90f));
+            // 1. 6-Station Lofted Tày Dark-Teak & Warm-Cedar River Sampan Hull (~8.8m long x 1.78m beam, upturned bow & stern)
+            (float z, float hbGunwale, float hbChine, float keelY, float chineY, float gunwaleY)[] sampanSpec =
+            {
+                (-4.25f, 0.26f, 0.14f,  0.04f,  0.18f, 0.64f),
+                (-2.85f, 0.72f, 0.54f, -0.26f, -0.06f, 0.48f),
+                (-0.40f, 0.89f, 0.70f, -0.32f, -0.08f, 0.44f),
+                ( 1.65f, 0.82f, 0.62f, -0.28f, -0.06f, 0.48f),
+                ( 3.25f, 0.48f, 0.28f, -0.16f,  0.02f, 0.62f),
+                ( 4.48f, 0.06f, 0.03f,  0.16f,  0.34f, 0.82f)
+            };
 
-            // Sculpted scooter body chassis, front leg-shield fairing, dual seat, handlebars & glowing amber headlamp
-            b.AddFrustumBox(new Vector3(0f, 0.34f, -0.22f), new Vector2(0.42f, 1.05f), new Vector2(0.36f, 0.92f), 0.42f, ColOxideRedGate, ColDaoCrimson);
-            b.AddBox(new Vector3(0f, 0.64f, 0.48f), new Vector3(0.46f, 0.56f, 0.22f), ColCreamMarking, Quaternion.Euler(-16f, 0f, 0f));
-            b.AddBox(new Vector3(0f, 0.46f, 0.66f), new Vector3(0.24f, 0.14f, 0.36f), ColOxideRedGate, Quaternion.Euler(18f, 0f, 0f));
+            Vector3[][] hullRings = new Vector3[sampanSpec.Length][];
+            Color32[] hullCols = new Color32[sampanSpec.Length];
+            for (int s = 0; s < sampanSpec.Length; s++)
+            {
+                var st = sampanSpec[s];
+                float midY = (st.gunwaleY + st.chineY) * 0.52f;
+                hullRings[s] = new[]
+                {
+                    new Vector3(-st.hbGunwale,         st.gunwaleY, st.z),
+                    new Vector3(-st.hbGunwale * 0.92f, midY,        st.z),
+                    new Vector3(-st.hbChine,           st.chineY,   st.z),
+                    new Vector3( 0f,                   st.keelY,    st.z),
+                    new Vector3( st.hbChine,           st.chineY,   st.z),
+                    new Vector3( st.hbGunwale * 0.92f, midY,        st.z),
+                    new Vector3( st.hbGunwale,         st.gunwaleY, st.z)
+                };
+                hullCols[s] = (s == 0 || s == sampanSpec.Length - 1) ? ColDarkTimber : ColWarmTimber;
+            }
+            b.AddLoftedCrossSections(hullRings, hullCols, capStart: true, capEnd: true);
+
+            // Teal waterline stripe, dark-teak gunwale wales, internal slatted floor duckboards & 4 transverse thwarts!
+            b.AddBox(new Vector3(0f, 0.03f, -0.15f), new Vector3(1.52f, 0.14f, 6.20f), ColBoatTeal);
+            foreach (float side in new[] { -1f, 1f })
+            {
+                b.AddTubeAlongPolyline(
+                    new[]
+                    {
+                        new Vector3(side * 0.25f, 0.64f, -4.20f),
+                        new Vector3(side * 0.74f, 0.49f, -2.80f),
+                        new Vector3(side * 0.90f, 0.45f, -0.40f),
+                        new Vector3(side * 0.83f, 0.49f,  1.65f),
+                        new Vector3(side * 0.49f, 0.62f,  3.25f),
+                        new Vector3(side * 0.06f, 0.82f,  4.45f)
+                    },
+                    0.038f, 0.032f, 5, ColDarkTimber, ColDarkTimber);
+            }
+            b.AddBox(new Vector3(0f, 0.14f, -0.25f), new Vector3(1.22f, 0.05f, 5.45f), ColBambooWall);
+            foreach (float tz in new[] { -2.45f, -1.35f, 1.25f, 2.45f })
+            {
+                float tw = Mathf.Abs(tz) > 2.0f ? 1.28f : 1.56f;
+                b.AddBox(new Vector3(0f, 0.36f, tz), new Vector3(tw, 0.055f, 0.28f), ColWarmTimber);
+            }
+
+            // Carved upturned bow stempost, coiled mooring rope & glowing bamboo bow lantern!
+            b.AddBox(new Vector3(0f, 0.88f, 4.38f), new Vector3(0.11f, 0.26f, 0.18f), ColDaoCrimson, Quaternion.Euler(-24f, 0f, 0f));
+            for (int c = 0; c < 3; c++)
+            {
+                b.AddTorusRing(new Vector3(0f, 0.41f + c * 0.024f, 2.55f), 0.16f - c * 0.03f, 0.020f, 8, 4, ColRattanCord);
+            }
+            b.AddTubeAlongPolyline(new[] { new Vector3(0f, 0.62f, 3.35f), new Vector3(0f, 1.22f, 3.88f) }, 0.026f, 0.020f, 5, ColBambooJade, ColBambooWall);
+            b.AddCylinderY(new Vector3(0f, 0.94f, 3.88f), 0.24f, 0.095f, 0.105f, 7, ColLanternBulb);
+            b.AddCylinderY(new Vector3(0f, 1.18f, 3.88f), 0.08f, 0.15f, 0.02f, 7, ColPalmThatch);
+
+            // 2. Arched Woven-Mat Mui Thuyền Canopy (z = -1.65m .. +1.35m) with 6 Curved Golden-Bamboo Hoop Ribs!
+            const int archPanels = 8;
+            const float canopyZ0 = -1.65f;
+            const float canopyZ1 =  1.35f;
+            const float archHalfSpanX = 0.86f;
+            const float archBaseY = 0.45f;
+            const float archRiseY = 1.06f;
+
+            for (int p = 0; p < archPanels; p++)
+            {
+                float a0 = Mathf.PI * p / archPanels;
+                float a1 = Mathf.PI * (p + 1) / archPanels;
+                float x0 = -Mathf.Cos(a0) * archHalfSpanX;
+                float y0 = archBaseY + Mathf.Sin(a0) * archRiseY;
+                float x1 = -Mathf.Cos(a1) * archHalfSpanX;
+                float y1 = archBaseY + Mathf.Sin(a1) * archRiseY;
+                Vector3 outDir = new Vector3(-Mathf.Cos((a0 + a1) * 0.5f), Mathf.Sin((a0 + a1) * 0.5f), 0f).normalized;
+
+                // Alternating woven phên nứa / sedge-mat bands along Z for authentic mui thuyền texture
+                for (int zb = 0; zb < 5; zb++)
+                {
+                    float za = Mathf.Lerp(canopyZ0, canopyZ1, zb / 5f);
+                    float zbEnd = Mathf.Lerp(canopyZ0, canopyZ1, (zb + 1) / 5f);
+                    Color32 matCol = ((p + zb) % 2 == 0) ? ColSedgeLight : ColSedgeDark;
+                    Color32 underCol = GhibliMeshBuilder.ScaleRgb(ColBambooWall, 0.82f);
+                    b.AddQuad(new Vector3(x0, y0, za), new Vector3(x0, y0, zbEnd), new Vector3(x1, y1, zbEnd), new Vector3(x1, y1, za), matCol, outDir);
+                    b.AddQuad(new Vector3(x0, y0 - 0.018f, za), new Vector3(x1, y1 - 0.018f, za), new Vector3(x1, y1 - 0.018f, zbEnd), new Vector3(x0, y0 - 0.018f, zbEnd), underCol, -outDir);
+                }
+            }
+            for (int hr = 0; hr < 6; hr++)
+            {
+                float hz = Mathf.Lerp(canopyZ0, canopyZ1, hr / 5f);
+                Vector3[] hoopPts = new Vector3[9];
+                for (int s = 0; s <= 8; s++)
+                {
+                    float a = Mathf.PI * s / 8f;
+                    hoopPts[s] = new Vector3(-Mathf.Cos(a) * (archHalfSpanX + 0.025f), archBaseY + Mathf.Sin(a) * (archRiseY + 0.025f), hz);
+                }
+                b.AddTubeAlongPolyline(hoopPts, 0.028f, 0.028f, 5, (hr == 0 || hr == 5) ? ColBambooJade : ColRattanCord, ColBambooJade);
+            }
+            b.AddCylinderY(new Vector3(0f, archBaseY + archRiseY + 0.03f, canopyZ0 - 0.06f), canopyZ1 - canopyZ0 + 0.12f, 0.026f, 0.026f, 5, ColBambooJade, Quaternion.Euler(90f, 0f, 0f));
+
+            // 3. Twin Wooden Sweep Oars (mái chèo gỗ) on Thole Pins + Starboard Bamboo Punting Pole (sào tre) + Fish Creels!
+            foreach (float side in new[] { -1f, 1f })
+            {
+                Vector3 pinPos = new Vector3(side * 0.80f, 0.50f, -1.95f);
+                b.AddCylinderY(pinPos - Vector3.up * 0.06f, 0.22f, 0.024f, 0.020f, 5, ColDarkTimber);
+                b.AddTorusRing(pinPos + Vector3.up * 0.08f, 0.042f, 0.012f, 7, 4, ColRattanCord);
+
+                Vector3 handleIn = new Vector3(side * 0.24f, 0.86f, -2.28f);
+                Vector3 shaftOut = new Vector3(side * 1.92f, 0.10f, -1.35f);
+                Vector3 bladeTip = new Vector3(side * 2.42f, 0.02f, -1.12f);
+                b.AddTubeAlongPolyline(new[] { handleIn, pinPos + Vector3.up * 0.07f, shaftOut }, 0.026f, 0.020f, 5, ColWarmTimber, ColDarkTimber);
+                Quaternion bladeRot = Quaternion.LookRotation((bladeTip - shaftOut).normalized, Vector3.up);
+                b.AddBox((shaftOut + bladeTip) * 0.5f, new Vector3(0.16f, 0.028f, 0.62f), ColWarmTimber, bladeRot);
+            }
+            // 4.2m Golden-bamboo punting pole resting along starboard gunwale + woven fish creel & nơm cá trap on foredeck
+            b.AddCylinderY(new Vector3(0.72f, 0.52f, -1.80f), 4.25f, 0.026f, 0.020f, 5, ColBambooJade, Quaternion.Euler(88f, 4f, 0f));
+            b.AddLatheY(new Vector3(-0.28f, 0.17f, 1.82f), WovenFishCreelProfile, 8, ColSedgeDark, ColSedgeLight);
+            AppendHangingNomCaFishTrap(b, new Vector3(0.28f, 0.92f, 1.38f), cordLenM: 0.04f);
+
+            // 4. Seated Tày Boatman in Chàm Indigo Tunic & Conical Nón Lá Palm Hat + Fluttering Crimson Stern Pennant!
+            Vector3 bm = new Vector3(0f, 0.38f, -2.42f);
+            b.AddBox(bm + new Vector3(0f, 0.34f, 0f), new Vector3(0.34f, 0.50f, 0.22f), ColTayIndigo, Quaternion.Euler(-8f, 0f, 0f));
+            b.AddTubeAlongPolyline(new[] { bm + new Vector3(-0.18f, 0.50f, 0f), new Vector3(-0.24f, 0.86f, -2.28f) }, 0.048f, 0.040f, 5, ColTayIndigo, ColBuffLimestone);
+            b.AddTubeAlongPolyline(new[] { bm + new Vector3( 0.18f, 0.50f, 0f), new Vector3( 0.24f, 0.86f, -2.28f) }, 0.048f, 0.040f, 5, ColTayIndigo, ColBuffLimestone);
+            b.AddCylinderY(bm + new Vector3(0f, 0.60f, 0.02f), 0.20f, 0.10f, 0.095f, 7, GhibliMeshBuilder.Hex("#eac09e"));
+            b.AddCylinderY(bm + new Vector3(0f, 0.73f, 0.02f), 0.22f, 0.34f, 0.02f, 10, ColPalmThatch);
+
+            b.AddTubeAlongPolyline(new[] { new Vector3(0f, 0.58f, -3.95f), new Vector3(0f, 1.72f, -4.25f) }, 0.022f, 0.015f, 5, ColBambooJade, ColBambooWall);
+            b.AddTri(new Vector3(0f, 1.68f, -4.24f), new Vector3(0f, 1.42f, -4.20f), new Vector3(0.04f, 1.54f, -4.78f), ColDaoCrimson, Vector3.right);
+            b.AddTri(new Vector3(0f, 1.68f, -4.24f), new Vector3(0.04f, 1.54f, -4.78f), new Vector3(0f, 1.42f, -4.20f), ColDaoCrimson, Vector3.left);
+
+            if (includeWake)
+            {
+                AppendWatercraftWakeGeometry(b, compactSampan: true);
+            }
+
+            return b.ToMesh(includeWake ? "NaHangWoodenSampanWithWake_Mesh" : "NaHangWoodenSampan_Mesh");
+        }
+
+        private static void AppendScooterWheelGeometry(GhibliMeshBuilder b, Vector3 wheelCenter)
+        {
+            // Watertight 18-segment rounded toroidal rubber tire (outer radius = 0.205 + 0.068 = 0.273m) strictly centered at x = wheelCenter.x!
+            Quaternion wheelPlaneRot = Quaternion.Euler(0f, 0f, 90f);
+            b.AddTorusRing(wheelCenter, majorRadius: 0.205f, tubeRadius: 0.068f, majorSegments: 18, tubeSegments: 10, ColRubberTire, wheelPlaneRot);
+            b.AddTorusRing(wheelCenter, majorRadius: 0.140f, tubeRadius: 0.022f, majorSegments: 16, tubeSegments: 6, ColSteelGalv, wheelPlaneRot);
+
+            // Double-capped symmetric alloy wheel hub + brake disc (watertight from BOTH +X and -X!)
+            b.AddCylinderY(wheelCenter, 0.056f, 0.052f, 0.046f, 10, ColSteelGalv, Quaternion.Euler(0f, 0f, -90f));
+            b.AddCylinderY(wheelCenter, 0.056f, 0.052f, 0.046f, 10, ColSteelGalv, Quaternion.Euler(0f, 0f,  90f));
+            b.AddCylinderY(wheelCenter + new Vector3(0.036f, 0f, 0f), 0.012f, 0.105f, 0.105f, 12, ColSteelDark, Quaternion.Euler(0f, 0f, -90f));
+
+            // 5 Radial cast-alloy spokes around the X axle so wheel rotation is crisp and visible
+            for (int sp = 0; sp < 5; sp++)
+            {
+                float a = sp * Mathf.PI * 2f / 5f;
+                Vector3 tip = wheelCenter + new Vector3(0f, Mathf.Cos(a) * 0.142f, Mathf.Sin(a) * 0.142f);
+                b.AddTubeAlongPolyline(new[] { wheelCenter, tip }, 0.016f, 0.013f, 4, ColSteelGalv, ColCreamMarking);
+            }
+        }
+
+        private static void AppendScooterBodyAndRiderGeometry(GhibliMeshBuilder b)
+        {
+            // Strictly symmetric x = 0.000f chassis, twin front fork legs, mudguard, rear shocks, exhaust, basket & villager rider!
+            b.AddFrustumBox(new Vector3(0f, 0.34f, -0.22f), new Vector2(0.40f, 1.04f), new Vector2(0.35f, 0.90f), 0.42f, ColOxideRedGate, ColDaoCrimson);
+            b.AddBox(new Vector3(0f, 0.64f, 0.48f), new Vector3(0.44f, 0.56f, 0.20f), ColCreamMarking, Quaternion.Euler(-16f, 0f, 0f));
+            b.AddBox(new Vector3(0f, 0.49f, 0.64f), new Vector3(0.20f, 0.10f, 0.34f), ColOxideRedGate, Quaternion.Euler(18f, 0f, 0f));
+
+            // Twin telescopic front fork tubes straddling the centered (0, 0.273, 0.64) front wheel + rear swingarm/shocks
+            foreach (float fx in new[] { -0.086f, 0.086f })
+            {
+                b.AddTubeAlongPolyline(
+                    new[] { new Vector3(fx, 0.94f, 0.44f), new Vector3(fx, 0.273f, 0.64f) },
+                    0.022f, 0.018f, 5, ColSteelGalv, ColSteelDark);
+                b.AddTubeAlongPolyline(
+                    new[] { new Vector3(fx, 0.56f, -0.44f), new Vector3(fx, 0.273f, -0.62f) },
+                    0.020f, 0.018f, 5, ColSteelDark, ColSteelGalv);
+            }
+            // Side exhaust muffler on +X + dual padded seat + rear woven bamboo market basket
+            b.AddCylinderY(new Vector3(0.145f, 0.30f, -0.70f), 0.52f, 0.042f, 0.036f, 7, ColSteelGalv, Quaternion.Euler(-82f, 0f, 0f));
             b.AddBox(new Vector3(0f, 0.80f, -0.24f), new Vector3(0.34f, 0.14f, 0.78f), ColDarkTimber);
-            b.AddBox(new Vector3(0f, 0.98f, 0.42f), new Vector3(0.68f, 0.06f, 0.06f), ColSteelDark);
-            b.AddBox(new Vector3(0f, 0.96f, 0.52f), new Vector3(0.22f, 0.18f, 0.16f), ColLanternBulb);
-            b.AddBox(new Vector3(0f, 0.72f, -0.74f), new Vector3(0.16f, 0.12f, 0.08f), ColDaoCrimson);
+            b.AddCylinderY(new Vector3(0f, 0.78f, -0.78f), 0.22f, 0.14f, 0.17f, 8, ColSedgeLight);
+            b.AddTorusRing(new Vector3(0f, 1.00f, -0.78f), 0.17f, 0.016f, 8, 4, ColRattanCord);
+
+            // Handlebars, rubber grips, twin chrome mirrors, spherical warm headlamp & ruby tail lamp
+            b.AddCylinderY(new Vector3(-0.34f, 0.98f, 0.42f), 0.68f, 0.022f, 0.022f, 6, ColSteelGalv, Quaternion.Euler(0f, 0f, -90f));
+            foreach (float side in new[] { -1f, 1f })
+            {
+                b.AddCylinderY(new Vector3(side * 0.26f, 0.98f, 0.42f), 0.11f, 0.028f, 0.028f, 6, ColRubberTire, Quaternion.Euler(0f, 0f, side < 0f ? -90f : 90f));
+                b.AddTubeAlongPolyline(new[] { new Vector3(side * 0.24f, 0.99f, 0.42f), new Vector3(side * 0.31f, 1.14f, 0.44f) }, 0.009f, 0.008f, 4, ColSteelGalv, ColSteelGalv);
+                b.AddGouacheSphere(new Vector3(side * 0.32f, 1.15f, 0.44f), new Vector3(0.042f, 0.032f, 0.016f), 4, 6, ColSteelGalv, ColCreamMarking);
+            }
+            b.AddBox(new Vector3(0f, 0.96f, 0.48f), new Vector3(0.20f, 0.16f, 0.12f), ColCreamMarking);
+            b.AddGouacheSphere(new Vector3(0f, 0.96f, 0.55f), new Vector3(0.082f, 0.082f, 0.045f), 5, 8, ColLanternBulb, ColFestoonBulb);
+            b.AddGouacheSphere(new Vector3(0f, 0.72f, -0.72f), new Vector3(0.068f, 0.048f, 0.035f), 4, 7, ColDaoCrimson, ColChiliBright);
 
             // Seated Villager Rider in Tày Chàm Indigo Jacket, Trousers, Arms & Conical Nón Lá Palm Hat!
             b.AddBox(new Vector3(0f, 1.16f, -0.14f), new Vector3(0.36f, 0.56f, 0.24f), ColTayIndigo, Quaternion.Euler(10f, 0f, 0f));
@@ -4146,9 +5116,30 @@ namespace FreeGuy.World
             b.AddBox(new Vector3( 0.14f, 0.66f, 0.08f), new Vector3(0.12f, 0.44f, 0.16f), ColSteelDark, Quaternion.Euler(-28f, 0f, 0f));
             b.AddTubeAlongPolyline(new[] { new Vector3(-0.19f, 1.32f, -0.10f), new Vector3(-0.26f, 1.00f, 0.40f) }, 0.055f, 0.045f, 5, ColTayIndigo, ColBuffLimestone);
             b.AddTubeAlongPolyline(new[] { new Vector3( 0.19f, 1.32f, -0.10f), new Vector3( 0.26f, 1.00f, 0.40f) }, 0.055f, 0.045f, 5, ColTayIndigo, ColBuffLimestone);
-            b.AddCylinderY(new Vector3(0f, 1.44f, -0.08f), 0.22f, 0.11f, 0.10f, 7, GhibliMeshBuilder.Hex("#eac09e"));
-            b.AddCylinderY(new Vector3(0f, 1.58f, -0.08f), 0.24f, 0.36f, 0.02f, 10, ColPalmThatch);
+            b.AddGouacheSphere(new Vector3(0f, 1.52f, -0.08f), new Vector3(0.105f, 0.118f, 0.105f), 5, 8, GhibliMeshBuilder.Hex("#dfa882"), GhibliMeshBuilder.Hex("#eac09e"));
+            b.AddCylinderY(new Vector3(0f, 1.58f, -0.08f), 0.24f, 0.36f, 0.02f, 12, ColPalmThatch);
+        }
 
+        public static Mesh BuildScooterWheelMesh()
+        {
+            GhibliMeshBuilder b = new GhibliMeshBuilder();
+            AppendScooterWheelGeometry(b, Vector3.zero);
+            return b.ToMesh("ScooterWheel_Mesh");
+        }
+
+        public static Mesh BuildScooterBodyWithoutWheelsMesh()
+        {
+            GhibliMeshBuilder b = new GhibliMeshBuilder();
+            AppendScooterBodyAndRiderGeometry(b);
+            return b.ToMesh("ScooterBodyWithRider_Mesh");
+        }
+
+        public static Mesh BuildScooterWithRiderMesh()
+        {
+            GhibliMeshBuilder b = new GhibliMeshBuilder();
+            AppendScooterWheelGeometry(b, new Vector3(0f, 0.273f,  0.64f));
+            AppendScooterWheelGeometry(b, new Vector3(0f, 0.273f, -0.62f));
+            AppendScooterBodyAndRiderGeometry(b);
             return b.ToMesh("ScooterWithRider_Mesh");
         }
 
@@ -4219,8 +5210,9 @@ namespace FreeGuy.World
                 Quaternion tubeRot = spokeRot * Quaternion.Euler(70f, 0f, 22f);
                 Vector3 tubeBase = tubeCenter - tubeRot * new Vector3(0f, 0.40f, 0f);
                 b.AddCylinderY(tubeBase, 0.80f, 0.064f, 0.068f, 7, ColBambooJade, tubeRot);
-                // Dark hollow open pouring mouth at tube tip + rattan lashing ring
-                b.AddCylinderY(tubeBase + tubeRot * new Vector3(0f, 0.785f, 0f), 0.025f, 0.052f, 0.052f, 7, ColDarkTimber, tubeRot);
+                // Glistening jade-turquoise river water brimming inside the pouring mouth + rattan lashing ring
+                b.AddCylinderY(tubeBase + tubeRot * new Vector3(0f, 0.780f, 0f), 0.026f, 0.052f, 0.052f, 7, ColJadeStream, tubeRot);
+                b.AddTorusRing(tubeBase + tubeRot * new Vector3(0f, 0.795f, 0f), 0.058f, 0.009f, 7, 4, ColDarkTimber, tubeRot);
                 b.AddTorusRing(tubeCenter, 0.072f, 0.015f, 7, 4, ColRattanCord, tubeRot);
             }
 
