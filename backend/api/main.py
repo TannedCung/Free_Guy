@@ -49,8 +49,82 @@ app.add_middleware(
 )
 
 shared_world = SpatialWorld3D()
-engine = SimulationEngine(map_refresh_interval_s=300.0, time_scale=1.0, world=shared_world)
+engine = SimulationEngine(
+    map_refresh_interval_s=300.0,
+    time_scale=1.0,
+    world=shared_world.clone_for_simulation(),
+)
 _engines_by_sim_id: Dict[str, SimulationEngine] = {"default": engine}
+
+
+class _SimStreamHub:
+    """
+    Runs a single 1 Hz async ticker per active SimulationEngine and fans out
+    one serialized WorldSyncFrame JSON payload to all subscribed WebSocket tabs.
+    Prevents N connected tabs from running the simulation N times too fast!
+    """
+
+    def __init__(self, sim_engine: SimulationEngine) -> None:
+        self.sim_engine = sim_engine
+        self.subscribers: set[asyncio.Queue[Dict[str, Any]]] = set()
+        self.ticker_task: Optional[asyncio.Task[None]] = None
+
+    @staticmethod
+    def push_latest(
+        q: asyncio.Queue[Dict[str, Any]],
+        payload: Dict[str, Any],
+    ) -> None:
+        if q.full():
+            try:
+                q.get_nowait()
+            except asyncio.QueueEmpty:
+                pass
+        try:
+            q.put_nowait(payload)
+        except asyncio.QueueFull:
+            pass
+
+    def broadcast(self, payload: Dict[str, Any]) -> None:
+        for q in tuple(self.subscribers):
+            self.push_latest(q, payload)
+
+    async def _run_ticker(self) -> None:
+        try:
+            while self.subscribers:
+                frame = await self.sim_engine.tick(
+                    real_dt_seconds=1.0, force_global_sync=False
+                )
+                self.broadcast(frame.model_dump(mode="json"))
+                await asyncio.sleep(1.0)
+        except asyncio.CancelledError:
+            pass
+
+    def subscribe(self) -> asyncio.Queue[Dict[str, Any]]:
+        q: asyncio.Queue[Dict[str, Any]] = asyncio.Queue(maxsize=2)
+        self.subscribers.add(q)
+        if self.ticker_task is None or self.ticker_task.done():
+            self.ticker_task = asyncio.create_task(self._run_ticker())
+        return q
+
+    async def unsubscribe(self, q: asyncio.Queue[Dict[str, Any]]) -> None:
+        self.subscribers.discard(q)
+        if not self.subscribers and self.ticker_task is not None:
+            task = self.ticker_task
+            self.ticker_task = None
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+
+_hubs_by_engine_id: Dict[int, _SimStreamHub] = {}
+
+
+def _get_sim_hub(sim_engine: SimulationEngine) -> _SimStreamHub:
+    key = id(sim_engine)
+    hub = _hubs_by_engine_id.get(key)
+    if hub is None or hub.sim_engine is not sim_engine:
+        hub = _SimStreamHub(sim_engine)
+        _hubs_by_engine_id[key] = hub
+    return hub
 
 
 def get_or_create_sim_engine(sim_id: str) -> SimulationEngine:
@@ -58,7 +132,9 @@ def get_or_create_sim_engine(sim_id: str) -> SimulationEngine:
     inst = _engines_by_sim_id.get(key)
     if inst is None:
         inst = SimulationEngine(
-            map_refresh_interval_s=300.0, time_scale=1.0, world=shared_world
+            map_refresh_interval_s=300.0,
+            time_scale=1.0,
+            world=shared_world.clone_for_simulation(),
         )
         _engines_by_sim_id[key] = inst
     return inst
@@ -304,48 +380,65 @@ async def multi_simulation_websocket(
 async def _serve_sim_websocket(ws: WebSocket, sim_engine: SimulationEngine) -> None:
     await ws.accept()
     await sim_engine.ensure_initialized()
+    hub = _get_sim_hub(sim_engine)
+    queue = hub.subscribe()
 
     async def _recv_client_commands() -> None:
-        while True:
-            raw = await ws.receive_text()
-            try:
-                msg = json.loads(raw)
-            except json.JSONDecodeError:
-                continue
-            mtype = msg.get("type")
-            if mtype == "player_override":
-                sim_engine.apply_player_pose(
-                    persona_id=str(msg.get("persona_id", "explorer")),
-                    x=float(msg.get("x", 0.0)),
-                    z=float(msg.get("z", 0.0)),
-                    facing_yaw=(
-                        float(msg["facing_yaw"])
-                        if msg.get("facing_yaw") is not None
-                        else None
-                    ),
-                    is_controlled=bool(msg.get("is_controlled", True)),
-                    display_name=msg.get("display_name"),
-                )
-            elif mtype == "weather_update":
-                w_val = msg.get("weather")
-                d_val = msg.get("diurnal_phase")
-                sim_engine.update_environment(
-                    weather=WeatherCondition(w_val) if w_val else None,
-                    diurnal_phase=DiurnalPhase(d_val) if d_val else None,
-                    time_of_day_hours=(
-                        float(msg["time_of_day_hours"])
-                        if msg.get("time_of_day_hours") is not None
-                        else None
-                    ),
-                )
+        try:
+            while True:
+                raw = await ws.receive_text()
+                try:
+                    msg = json.loads(raw)
+                except json.JSONDecodeError:
+                    continue
+                mtype = msg.get("type")
+                if mtype == "player_override":
+                    frame = sim_engine.apply_player_pose(
+                        persona_id=str(msg.get("persona_id", "explorer")),
+                        x=float(msg.get("x", 0.0)),
+                        z=float(msg.get("z", 0.0)),
+                        facing_yaw=(
+                            float(msg["facing_yaw"])
+                            if msg.get("facing_yaw") is not None
+                            else None
+                        ),
+                        is_controlled=bool(msg.get("is_controlled", True)),
+                        display_name=msg.get("display_name"),
+                    )
+                    _SimStreamHub.push_latest(queue, frame.model_dump(mode="json"))
+                elif mtype == "weather_update":
+                    w_val = msg.get("weather")
+                    d_val = msg.get("diurnal_phase")
+                    frame = sim_engine.update_environment(
+                        weather=WeatherCondition(w_val) if w_val else None,
+                        diurnal_phase=DiurnalPhase(d_val) if d_val else None,
+                        time_of_day_hours=(
+                            float(msg["time_of_day_hours"])
+                            if msg.get("time_of_day_hours") is not None
+                            else None
+                        ),
+                    )
+                    _SimStreamHub.push_latest(queue, frame.model_dump(mode="json"))
+        except WebSocketDisconnect:
+            return
 
     recv_task = asyncio.create_task(_recv_client_commands())
     try:
-        while True:
-            frame = await sim_engine.tick(real_dt_seconds=1.0, force_global_sync=False)
-            await ws.send_json(frame.model_dump(mode="json"))
-            await asyncio.sleep(1.0)
+        while not recv_task.done():
+            get_task = asyncio.create_task(queue.get())
+            done, _ = await asyncio.wait(
+                {get_task, recv_task},
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+            if get_task in done:
+                await ws.send_json(get_task.result())
+            else:
+                get_task.cancel()
+                await asyncio.gather(get_task, return_exceptions=True)
+                break
     except WebSocketDisconnect:
         pass
     finally:
         recv_task.cancel()
+        await asyncio.gather(recv_task, return_exceptions=True)
+        await hub.unsubscribe(queue)

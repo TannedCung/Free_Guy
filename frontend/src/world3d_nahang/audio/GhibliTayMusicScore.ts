@@ -2836,12 +2836,27 @@ export function createGhibliTayMusicScore(
     pauseTimer: ReturnType<typeof setTimeout> | null
   }
 
-  const canStreamMediaElementBgm =
-    Boolean(assetBank) &&
-    typeof window !== 'undefined' &&
-    typeof Audio === 'function' &&
-    typeof ctx.createMediaElementSource === 'function' &&
-    !/jsdom/i.test(typeof navigator !== 'undefined' ? navigator.userAgent || '' : '')
+  let streamDisabledByError = false
+  const canStreamMediaElementBgm = (() => {
+    if (
+      !assetBank ||
+      typeof window === 'undefined' ||
+      typeof Audio !== 'function' ||
+      typeof ctx.createMediaElementSource !== 'function' ||
+      /jsdom/i.test(typeof navigator !== 'undefined' ? navigator.userAgent || '' : '')
+    ) {
+      return false
+    }
+    try {
+      const probe = new Audio()
+      if (typeof probe.canPlayType === 'function') {
+        return Boolean(probe.canPlayType('audio/ogg; codecs="vorbis"') || probe.canPlayType('audio/ogg'))
+      }
+    } catch {
+      return false
+    }
+    return true
+  })()
 
   const streamDecks: [StreamDeckSlot | null, StreamDeckSlot | null] = [null, null]
   let activeStreamSlot: 0 | 1 = 1
@@ -2859,6 +2874,14 @@ export function createGhibliTayMusicScore(
   let activeAssetTitle = SUITE_BGM_PLAYLISTS.day[0].title
   const subscribedAssetIds = new Set<string>()
 
+  const fallbackFromStreamingToSynth = (now: number): void => {
+    if (streamDisabledByError) return
+    streamDisabledByError = true
+    stopAllAssetDecksAt(now)
+    const target = resolveTargetSuite(lastObservedDiurnal)
+    beginCue(target, now + 0.04, true, MODE_SWITCH_FADE_IN_SEC)
+  }
+
   const getOrCreateStreamDeck = (slotIdx: 0 | 1): StreamDeckSlot => {
     const existing = streamDecks[slotIdx]
     if (existing) {
@@ -2869,8 +2892,13 @@ export function createGhibliTayMusicScore(
       return existing
     }
     const el = new Audio()
-    el.preload = 'auto'
+    el.preload = 'metadata'
     el.loop = false
+    el.onerror = () => {
+      if (el.error) {
+        fallbackFromStreamingToSynth(Math.max(ctx.currentTime || 0, lastKnownAudioTime))
+      }
+    }
     const mediaNode = ctx.createMediaElementSource(el)
     const gainNode = ctx.createGain()
     gainNode.gain.value = 0.0001
@@ -2945,7 +2973,12 @@ export function createGhibliTayMusicScore(
 
     if (ctx.state === 'running') {
       lastStreamPlayRetryTime = startAt
-      void deck.el.play().catch(() => {})
+      void deck.el.play().catch((err: unknown) => {
+        const errName = (err as { name?: string } | null)?.name
+        if (deck.el.error || errName === 'NotSupportedError') {
+          fallbackFromStreamingToSynth(Math.max(ctx.currentTime || 0, lastKnownAudioTime))
+        }
+      })
     }
 
     activeStreamSlot = nextSlot
@@ -3225,7 +3258,7 @@ export function createGhibliTayMusicScore(
       synthParam.setValueAtTime(0.0001, startAt)
       launchDeck(resolved.buffer, resolved.movement, resolved.cursor, startAt, 0)
       ensureAssetReadySubscriptions(suiteId)
-    } else if (canStreamMediaElementBgm) {
+    } else if (!streamDisabledByError && canStreamMediaElementBgm) {
       synthParam.setValueAtTime(0.0001, startAt)
       const playlist = SUITE_BGM_PLAYLISTS[suiteId]
       const idx = ((preferredCursor % playlist.length) + playlist.length) % playlist.length
@@ -3396,9 +3429,20 @@ export function createGhibliTayMusicScore(
     if (activeTrackUsingAsset) {
       if (activeTrackIsStreaming && activeStreamDeck) {
         const el = activeStreamDeck.el
-        if (el.paused && !el.ended && ctx.state === 'running' && now - lastStreamPlayRetryTime > 1.0) {
+        if (
+          el.paused &&
+          !el.ended &&
+          !streamDisabledByError &&
+          ctx.state === 'running' &&
+          now - lastStreamPlayRetryTime > 1.0
+        ) {
           lastStreamPlayRetryTime = now
-          void el.play().catch(() => {})
+          void el.play().catch((err: unknown) => {
+            const errName = (err as { name?: string } | null)?.name
+            if (el.error || errName === 'NotSupportedError') {
+              fallbackFromStreamingToSynth(now)
+            }
+          })
         }
         const elDur = Number.isFinite(el.duration) && el.duration > 5 ? el.duration : 210
         const elCur = el.currentTime || 0

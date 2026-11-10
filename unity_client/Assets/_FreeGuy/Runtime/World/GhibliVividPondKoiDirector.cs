@@ -243,6 +243,7 @@ namespace FreeGuy.World
         private int _appliedQualityLevel = -1;
         private float _swimClockSec;
         private bool _initialized;
+        private bool _anyPondInCameraRange = true;
 
         public int PondCount => _pondRuntimes.Length;
         public int TotalKoiCount => _totalKoiCount;
@@ -723,6 +724,26 @@ namespace FreeGuy.World
             return true;
         }
 
+        private bool CheckAnyPondWithinCameraRange(Camera cam)
+        {
+            if (cam == null || _pondRuntimes.Length == 0) return true;
+            float maxDist = _appliedQualityLevel <= 0 ? 115.0f : (_appliedQualityLevel == 1 ? 165.0f : 215.0f);
+            Vector3 camPos = cam.transform.position;
+            for (int p = 0; p < _pondRuntimes.Length; p++)
+            {
+                ref PondRuntimeData pr = ref _pondRuntimes[p];
+                float dx = camPos.x - pr.CenterUnityXZ.x;
+                float dz = camPos.z - pr.CenterUnityXZ.y;
+                float radius = Mathf.Max(pr.RadiusXZ.x, pr.RadiusXZ.y);
+                float edgeDist = Mathf.Max(0.0f, Mathf.Sqrt(dx * dx + dz * dz) - radius);
+                if (edgeDist <= maxDist)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
         private void Update()
         {
             if (!_initialized) return;
@@ -731,12 +752,16 @@ namespace FreeGuy.World
             {
                 ApplyQualityLevel(shaderQ);
             }
-            StepSimulation(Time.deltaTime, Time.time);
+            _anyPondInCameraRange = CheckAnyPondWithinCameraRange(Camera.main);
+            if (_anyPondInCameraRange)
+            {
+                StepSimulation(Time.deltaTime, Time.time);
+            }
         }
 
         private void LateUpdate()
         {
-            if (!_initialized) return;
+            if (!_initialized || !_anyPondInCameraRange) return;
             SubmitInstancedBatches();
         }
 

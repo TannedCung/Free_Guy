@@ -1005,13 +1005,13 @@ export default function UnityWorldHost({
         const instance = await window.createUnityInstance(
           canvasRef.current,
           {
-            dataUrl: `${UNITY_BUILD_BASE_URL}/FreeGuyWeb.data.unityweb?v=2.7.0`,
-            frameworkUrl: `${UNITY_BUILD_BASE_URL}/FreeGuyWeb.framework.js.unityweb?v=2.7.0`,
-            codeUrl: `${UNITY_BUILD_BASE_URL}/FreeGuyWeb.wasm.unityweb?v=2.7.0`,
+            dataUrl: `${UNITY_BUILD_BASE_URL}/FreeGuyWeb.data.unityweb?v=2.8.0`,
+            frameworkUrl: `${UNITY_BUILD_BASE_URL}/FreeGuyWeb.framework.js.unityweb?v=2.8.0`,
+            codeUrl: `${UNITY_BUILD_BASE_URL}/FreeGuyWeb.wasm.unityweb?v=2.8.0`,
             streamingAssetsUrl: UNITY_ADDRESSABLES_URL,
             companyName: 'FreeGuy',
             productName: 'NaHangGhibliWorld',
-            productVersion: '2.7.0',
+            productVersion: '2.8.0',
             devicePixelRatio: computeTargetPixelRatio(
               qualityTierRef.current,
               isCaptureModeRef.current,

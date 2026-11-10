@@ -30,11 +30,37 @@ interface ManifestJsonShape {
 
 const DEFAULT_MANIFEST_URL = '/assets/na_hang_audio/manifest.json'
 const DECODE_CONCURRENCY = 3
+let _cachedSupportsOggStream: boolean | null = null
+
+export function canPlayOggVorbisInBrowser(): boolean {
+  if (_cachedSupportsOggStream !== null) return _cachedSupportsOggStream
+  if (typeof window === 'undefined' || typeof Audio === 'undefined') {
+    _cachedSupportsOggStream = false
+    return false
+  }
+  const ua = typeof navigator !== 'undefined' ? navigator.userAgent || '' : ''
+  if (/jsdom/i.test(ua)) {
+    _cachedSupportsOggStream = false
+    return false
+  }
+  try {
+    const probe = new Audio()
+    if (typeof probe.canPlayType === 'function') {
+      const vorbisSupport = probe.canPlayType('audio/ogg; codecs="vorbis"')
+      const oggSupport = probe.canPlayType('audio/ogg')
+      _cachedSupportsOggStream = Boolean(vorbisSupport || oggSupport)
+      return _cachedSupportsOggStream
+    }
+  } catch {
+    _cachedSupportsOggStream = false
+    return false
+  }
+  _cachedSupportsOggStream = true
+  return true
+}
 
 function supportsStreamingMediaElementBgm(): boolean {
-  if (typeof window === 'undefined' || typeof Audio === 'undefined') return false
-  const ua = typeof navigator !== 'undefined' ? navigator.userAgent || '' : ''
-  return !/jsdom/i.test(ua)
+  return canPlayOggVorbisInBrowser()
 }
 
 // Module-level HTTP byte cache so StrictMode remounts & pre-gesture warm-fetches never re-download .ogg bytes

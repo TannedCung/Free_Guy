@@ -1947,8 +1947,10 @@ export function createGhibliVividPondsAndKoi(
   for (let i = 0; i < totalKoiCount; i++) activeSlotIndices[i] = i
 
   const weirUniformTime = (weirFoamMesh.material as THREE.ShaderMaterial).uniforms.uPondTime
+  let currentTier: VividPondQualityTier = 'high'
 
   function applyQualityTier(tier: VividPondQualityTier): void {
+    currentTier = tier
     const scale =
       tier === 'high'
         ? manifest.qualityScaling.highScale
@@ -1997,8 +1999,7 @@ export function createGhibliVividPondsAndKoi(
 
   let swimClockSec = 0.0
 
-  function update(dt: number, timeSec: number, _cameraPos?: THREE.Vector3): void {
-    void _cameraPos
+  function update(dt: number, timeSec: number, cameraPos?: THREE.Vector3): void {
     const clampedDt = dt > 0.0 ? (dt < 0.1 ? dt : 0.1) : 0.0
     swimClockSec = timeSec > 0.0 ? timeSec : swimClockSec + clampedDt
 
@@ -2009,6 +2010,27 @@ export function createGhibliVividPondsAndKoi(
     causticUniforms.uPondTime.value = swimClockSec
     weirUniformTime.value = swimClockSec
 
+    if (cameraPos) {
+      const maxPondDist =
+        currentTier === 'fast' ? 115.0 : currentTier === 'balanced' ? 165.0 : 215.0
+      let minPondEdgeDist = Infinity
+      for (let i = 0; i < ponds.length; i++) {
+        const p = ponds[i]
+        const dist =
+          Math.hypot(cameraPos.x - p.centerXZ[0], cameraPos.z - p.centerXZ[1]) -
+          Math.max(p.radiusXZ[0], p.radiusXZ[1])
+        const edgeDist = dist > 0.0 ? dist : 0.0
+        if (edgeDist < minPondEdgeDist) minPondEdgeDist = edgeDist
+      }
+      if (minPondEdgeDist > maxPondDist) {
+        koiMesh.visible = false
+        shadowMesh.visible = false
+        causticMesh.visible = false
+        eelgrassMesh.visible = false
+        return
+      }
+    }
+
     _sunDirScratch.copy(sharedUniforms.uSunDirection.value)
     if (_sunDirScratch.lengthSq() < 1e-6) {
       _sunDirScratch.set(0.54, 0.72, 0.43)
@@ -2016,6 +2038,8 @@ export function createGhibliVividPondsAndKoi(
     _sunDirScratch.normalize()
 
     const dayFactor = clamp01(sharedUniforms.uDayFactor.value)
+    koiMesh.visible = activeKoiCount > 0
+    eelgrassMesh.visible = eelgrassMesh.count > 0
     shadowMesh.visible = dayFactor > 0.08 && activeKoiCount > 0
     causticMesh.visible = dayFactor > 0.12 && causticMesh.count > 0
 

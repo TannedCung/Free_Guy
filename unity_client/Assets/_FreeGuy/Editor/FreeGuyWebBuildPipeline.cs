@@ -35,7 +35,7 @@ namespace FreeGuy.Editor
             PlayerSettings.SetGraphicsAPIs(BuildTarget.WebGL, webApis.ToArray());
 
             // 3. Configure Brotli compression, decompression fallback, splash suppression, and URP runtime physics primitives
-            PlayerSettings.bundleVersion = "2.7.0";
+            PlayerSettings.bundleVersion = "2.8.0";
             PlayerSettings.colorSpace = ColorSpace.Linear;
             PlayerSettings.stripEngineCode = false;
             PlayerSettings.SplashScreen.show = false;

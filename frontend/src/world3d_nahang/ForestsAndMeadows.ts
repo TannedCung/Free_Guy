@@ -1001,6 +1001,80 @@ function buildRibbonGrassTuftGeometry(): THREE.BufferGeometry {
 }
 
 /**
+ * Midground LOD1 broad gouache grass clump (`3` wide `~9.6cm` blades × `2` segments = `15` verts, `9` tris)
+ * used beyond the `LOD0` close-up ring so hillsides eliminate `<1px` sub-pixel quad overshading while keeping
+ * seamless wind wave motion, FBM flower tips, and ground-normal continuity.
+ */
+function buildRibbonGrassTuftLod1Geometry(): THREE.BufferGeometry {
+  const cfg = getWindRisesMeadowConfig().blade
+  const positions: number[] = []
+  const normals: number[] = []
+  const uvs: number[] = []
+  const bladeMeta: number[] = []
+  const indices: number[] = []
+
+  const bladeCount = 3
+  const segs = 2
+  const heightSpan = Math.max(0.1, cfg.bladeHeightMaxM - cfg.bladeHeightMinM)
+
+  for (let b = 0; b < bladeCount; b++) {
+    const az = (b / bladeCount) * Math.PI * 2.0 + 0.37
+    const radialOffset = 0.06 + (b / Math.max(1, bladeCount - 1)) * 0.16
+    const hHash = (((b * 41 + 7) % 15) + 0.5) / 15
+    const bladeH = cfg.bladeHeightMinM + hHash * heightSpan
+    const bladeW = cfg.bladeBaseWidthM * 3.2 * (0.94 + (b % 3) * 0.06)
+    const gracefulCurve = 0.16
+
+    const dirX = Math.cos(az)
+    const dirZ = Math.sin(az)
+    const perpX = -dirZ
+    const perpZ = dirX
+    const startV = positions.length / 3
+    const bHash = (((b * 7 + 3) % bladeCount) + 0.5) / bladeCount
+
+    for (let j = 0; j < segs; j++) {
+      const t = j / segs
+      const reach = radialOffset + t * t * gracefulCurve
+      const y = t * bladeH * (1.0 - t * 0.07)
+      const halfW = bladeW * 0.5 * (1.0 - Math.pow(t, 1.18) * 0.72)
+
+      for (let side = -1; side <= 1; side += 2) {
+        const px = dirX * reach + perpX * (side * halfW)
+        const pz = dirZ * reach + perpZ * (side * halfW)
+        positions.push(px, y, pz)
+        normals.push(0, 1, 0)
+        uvs.push(side < 0 ? 0 : 1, t)
+        bladeMeta.push(t, bHash)
+      }
+    }
+
+    const tipReach = radialOffset + gracefulCurve
+    const tipY = bladeH * 0.93
+    const tipIdx = positions.length / 3
+    positions.push(dirX * tipReach, tipY, dirZ * tipReach)
+    normals.push(0, 1, 0)
+    uvs.push(0.5, 1.0)
+    bladeMeta.push(1.0, bHash)
+
+    for (let j = 0; j < segs - 1; j++) {
+      const a = startV + j * 2
+      indices.push(a, a + 1, a + 2, a + 1, a + 3, a + 2)
+    }
+    const lastPair = startV + (segs - 1) * 2
+    indices.push(lastPair, lastPair + 1, tipIdx)
+  }
+
+  const geom = new THREE.BufferGeometry()
+  geom.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+  geom.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3))
+  geom.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2))
+  geom.setAttribute('aBladeMeta', new THREE.Float32BufferAttribute(bladeMeta, 2))
+  geom.setIndex(indices)
+  geom.computeBoundingSphere()
+  return geom
+}
+
+/**
  * Builds an airy, lacy 3D Studio Ghibli wildflower panicle (*The Wind Rises* hilltop blossoms):
  *  - 5 slender curved stem-leaves (`~2.4cm` wide) rooted strictly at `y = 0.00m` (`aFlowerMeta = [t, hash, 0.0]`)
  *  - 7 delicate tilted 4-petal gouache florets (`0.54m–0.84m` height) angled outward/upward across 360°
@@ -1828,13 +1902,14 @@ function createRibbonGrassMaterial(
           bladeCol = mix(bladeCol, sunlitTip, smoothstep(0.54, 0.98, h) * 0.68);
 
           // Wind-combed FBM wildflower drift washes (#f8faf0 white crests + #f29b8e/#eb867a salmon-coral swaths)
-          if (uIsFernShrub < 0.5) {
+          // Early-out skips both LUT fetches on ~95% of grass pixels outside blade tip/drift selection!
+          if (uIsFernShrub < 0.5 && vBladeMeta.y >= 0.80 && h > 0.76) {
             vec2 wDirF = normalize(uWindDir + vec2(0.0001, 0.0));
             float alongW = dot(vWorldAnchorXZ, wDirF);
             float acrossW = vWorldAnchorXZ.x * (-wDirF.y) + vWorldAnchorXZ.y * wDirF.x;
             float crestSwath = ghibliFbm2D(vec2(alongW * (uDriftFreqXZ.x * 0.86) + 3.7, acrossW * (uDriftFreqXZ.y * 0.86) - 6.2));
             float salmonSwath = ghibliFbm2D(vec2(alongW * uDriftFreqXZ.x - 8.4, acrossW * uDriftFreqXZ.y + 4.9));
-            float bladeSel = step(0.80, vBladeMeta.y) * smoothstep(0.76, 0.99, h);
+            float bladeSel = smoothstep(0.76, 0.99, h);
 
             float whiteMask = smoothstep(0.58, 0.74, crestSwath) * bladeSel;
             float salmonMask = smoothstep(0.57, 0.73, salmonSwath) * (1.0 - whiteMask * 0.75) * bladeSel;
@@ -2721,6 +2796,74 @@ function buildSpatialChunkedInstancedLayer(
   return primaryMesh!
 }
 
+const MEADOW_CHUNK_SIZE_M = 180
+type MeadowChunkKind = 'grass' | 'wildflower' | 'fern'
+
+interface MeadowChunkRecord {
+  mesh: THREE.InstancedMesh
+  kind: MeadowChunkKind
+  baseCount: number
+  lod0Geom: THREE.BufferGeometry
+  lod1Geom?: THREE.BufferGeometry
+  minX: number
+  maxX: number
+  minY: number
+  maxY: number
+  minZ: number
+  maxZ: number
+}
+
+function buildMeadowChunkedLayer(
+  lod0Geom: THREE.BufferGeometry,
+  mat: THREE.Material,
+  items: ReadonlyArray<InstanceTransformColor>,
+  baseName: string,
+  kind: MeadowChunkKind,
+  group: THREE.Group,
+  meadowChunkRecords: MeadowChunkRecord[],
+  lod1Geom?: THREE.BufferGeometry
+): void {
+  if (items.length === 0) return
+
+  const buckets = new Map<string, { cx: number; cz: number; list: InstanceTransformColor[] }>()
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i]
+    const cx = Math.floor(it.x / MEADOW_CHUNK_SIZE_M)
+    const cz = Math.floor(it.z / MEADOW_CHUNK_SIZE_M)
+    const key = `${cx}:${cz}`
+    let bucket = buckets.get(key)
+    if (!bucket) {
+      bucket = { cx, cz, list: [] }
+      buckets.set(key, bucket)
+    }
+    bucket.list.push(it)
+  }
+
+  buckets.forEach((bucket) => {
+    const permutedBucket = permuteForUniformTierScaling(bucket.list)
+    const chunkName = `${baseName}_c${bucket.cx}_${bucket.cz}`
+    const mesh = populateInstancedMesh(lod0Geom, mat, permutedBucket, chunkName, false)
+    // Stay hidden until cameraPos arrives so unit tests reading unculled global meshes remain exact
+    mesh.visible = false
+    group.add(mesh)
+
+    const bb = mesh.boundingBox
+    meadowChunkRecords.push({
+      mesh,
+      kind,
+      baseCount: permutedBucket.length,
+      lod0Geom,
+      lod1Geom,
+      minX: bb ? bb.min.x : bucket.cx * MEADOW_CHUNK_SIZE_M,
+      maxX: bb ? bb.max.x : (bucket.cx + 1) * MEADOW_CHUNK_SIZE_M,
+      minY: bb ? bb.min.y : 0,
+      maxY: bb ? bb.max.y : 200,
+      minZ: bb ? bb.min.z : bucket.cz * MEADOW_CHUNK_SIZE_M,
+      maxZ: bb ? bb.max.z : (bucket.cz + 1) * MEADOW_CHUNK_SIZE_M,
+    })
+  })
+}
+
 /**
  * Builds the Studio Ghibli / Kazuo Oga Na Hang Forests, Bamboo Groves, Banana Palms,
  * Flowering *Hoa Ban* / *Muồng Hoàng Yến* Accents, Ground-Matched Ribbon Grass Meadows,
@@ -3406,6 +3549,7 @@ export function createNaHangForestsAndMeadows(
   const bambooLeafCrownLod1 = buildBambooLeafCrownLod1Geometry()
   const { stemGeometry, frondCrownGeometry } = buildBananaPalmGeometries()
   const grassGeom = buildRibbonGrassTuftGeometry()
+  const grassGeomLod1 = buildRibbonGrassTuftLod1Geometry()
   const wildflowerGeom = buildGhibliWildflowerTuftGeometry()
   const fernGeom = buildMeadowFernRosetteGeometry()
 
@@ -3583,6 +3727,37 @@ export function createNaHangForestsAndMeadows(
   )
   group.add(meadowFernMesh)
 
+  // 180m × 180m 2-Ring spatial meadow chunks (LOD0 15-blade close-up <= 52m, LOD1 3-blade midground, > 215m culled)
+  const meadowChunkRecords: MeadowChunkRecord[] = []
+  buildMeadowChunkedLayer(
+    grassGeom,
+    grassMaterial,
+    grassList,
+    'NaHangMeadowGrassChunk',
+    'grass',
+    group,
+    meadowChunkRecords,
+    grassGeomLod1
+  )
+  buildMeadowChunkedLayer(
+    wildflowerGeom,
+    wildflowerMaterial,
+    wildflowerList,
+    'NaHangMeadowWildflowerChunk',
+    'wildflower',
+    group,
+    meadowChunkRecords
+  )
+  buildMeadowChunkedLayer(
+    fernGeom,
+    fernMaterial,
+    fernList,
+    'NaHangMeadowFernChunk',
+    'fern',
+    group,
+    meadowChunkRecords
+  )
+
   const baseGrassCount = grassList.length
   const baseWildflowerCount = wildflowerList.length
   const baseFernCount = fernList.length
@@ -3602,18 +3777,26 @@ export function createNaHangForestsAndMeadows(
       qualityTier === 'high' ? 1.0 : qualityTier === 'balanced' ? ms.balancedScale : ms.fastScale
     grassMeadowMesh.count =
       baseGrassCount === 0 ? 0 : Math.max(1, Math.round(baseGrassCount * tierScale))
-    grassMeadowMesh.visible = grassMeadowMesh.count > 0
-
     meadowWildflowerMesh.count =
       baseWildflowerCount === 0 ? 0 : Math.max(1, Math.round(baseWildflowerCount * tierScale))
-    meadowWildflowerMesh.visible = meadowWildflowerMesh.count > 0
-
     meadowFernMesh.count =
       baseFernCount === 0 ? 0 : Math.max(1, Math.round(baseFernCount * tierScale))
-    meadowFernMesh.visible = meadowFernMesh.count > 0
+
+    if (!hasCameraPos) {
+      grassMeadowMesh.visible = grassMeadowMesh.count > 0
+      meadowWildflowerMesh.visible = meadowWildflowerMesh.count > 0
+      meadowFernMesh.visible = meadowFernMesh.count > 0
+    } else {
+      grassMeadowMesh.visible = false
+      meadowWildflowerMesh.visible = false
+      meadowFernMesh.visible = false
+    }
   }
 
   const syncChunksToCamera = (): void => {
+    const ms = GHIBLI_BREEZE_AND_KOMOREBI_SPEC.meadowScatter
+    const tierScale =
+      qualityTier === 'high' ? 1.0 : qualityTier === 'balanced' ? ms.balancedScale : ms.fastScale
     const isFast = qualityTier === 'fast'
     const isBalanced = qualityTier === 'balanced'
     const treeCullSq = isFast ? 920 * 920 : isBalanced ? 1350 * 1350 : 1750 * 1750
@@ -3621,6 +3804,70 @@ export function createNaHangForestsAndMeadows(
     const lodSplitSq = isFast ? 115 * 115 : isBalanced ? 190 * 190 : 260 * 260
     const canopyShadowSq = isBalanced ? 210 * 210 : 460 * 460
     const trunkShadowSq = isBalanced ? 140 * 140 : 460 * 460
+
+    const grassLod0Sq = isFast ? -1 : isBalanced ? 38 * 38 : 52 * 52
+    const grassMaxSq = isFast ? 88 * 88 : isBalanced ? 155 * 155 : 215 * 215
+    const wildflowerMaxSq = isFast ? 75 * 75 : isBalanced ? 135 * 135 : 195 * 195
+    const fernMaxSq = isFast ? 105 * 105 : isBalanced ? 170 * 170 : 240 * 240
+
+    if (!hasCameraPos) {
+      grassMeadowMesh.visible = grassMeadowMesh.count > 0
+      meadowWildflowerMesh.visible = meadowWildflowerMesh.count > 0
+      meadowFernMesh.visible = meadowFernMesh.count > 0
+      for (let i = 0; i < meadowChunkRecords.length; i++) {
+        meadowChunkRecords[i].mesh.visible = false
+      }
+    } else {
+      grassMeadowMesh.visible = false
+      meadowWildflowerMesh.visible = false
+      meadowFernMesh.visible = false
+      for (let i = 0; i < meadowChunkRecords.length; i++) {
+        const rec = meadowChunkRecords[i]
+        if (rec.baseCount === 0) {
+          rec.mesh.visible = false
+          continue
+        }
+
+        let dx = 0
+        if (camX < rec.minX) dx = rec.minX - camX
+        else if (camX > rec.maxX) dx = camX - rec.maxX
+
+        let dy = 0
+        if (camY < rec.minY) dy = rec.minY - camY
+        else if (camY > rec.maxY) dy = camY - rec.maxY
+
+        let dz = 0
+        if (camZ < rec.minZ) dz = rec.minZ - camZ
+        else if (camZ > rec.maxZ) dz = camZ - rec.maxZ
+
+        const distSq = dx * dx + dy * dy + dz * dz
+        if (rec.kind === 'grass') {
+          if (distSq > grassMaxSq) {
+            rec.mesh.visible = false
+          } else if (distSq <= grassLod0Sq) {
+            if (rec.mesh.geometry !== rec.lod0Geom) {
+              rec.mesh.geometry = rec.lod0Geom
+            }
+            rec.mesh.count = Math.max(1, Math.round(rec.baseCount * tierScale))
+            rec.mesh.visible = true
+          } else {
+            const targetGeom = rec.lod1Geom ?? rec.lod0Geom
+            if (rec.mesh.geometry !== targetGeom) {
+              rec.mesh.geometry = targetGeom
+            }
+            rec.mesh.count = Math.max(1, Math.round(rec.baseCount * tierScale * 0.8))
+            rec.mesh.visible = true
+          }
+        } else {
+          const maxSq = rec.kind === 'wildflower' ? wildflowerMaxSq : fernMaxSq
+          const visible = distSq <= maxSq
+          rec.mesh.visible = visible
+          if (visible) {
+            rec.mesh.count = Math.max(1, Math.round(rec.baseCount * tierScale))
+          }
+        }
+      }
+    }
 
     for (let i = 0; i < chunkRecords.length; i++) {
       const rec = chunkRecords[i]
@@ -3700,6 +3947,9 @@ export function createNaHangForestsAndMeadows(
     for (let i = 0; i < chunkRecords.length; i++) {
       chunkRecords[i].mesh.dispose()
     }
+    for (let i = 0; i < meadowChunkRecords.length; i++) {
+      meadowChunkRecords[i].mesh.dispose()
+    }
     grassMeadowMesh.dispose()
     meadowWildflowerMesh.dispose()
     meadowFernMesh.dispose()
@@ -3719,6 +3969,7 @@ export function createNaHangForestsAndMeadows(
     stemGeometry.dispose()
     frondCrownGeometry.dispose()
     grassGeom.dispose()
+    grassGeomLod1.dispose()
     wildflowerGeom.dispose()
     fernGeom.dispose()
 

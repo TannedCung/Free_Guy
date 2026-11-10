@@ -223,6 +223,30 @@ class SpatialWorld3D:
         self._load_manifest_graph_and_landmarks()
         self._load_ecological_zones()
 
+    def clone_for_simulation(self) -> SpatialWorld3D:
+        """
+        Creates a lightweight per-simulation view sharing read-only GIS terrain,
+        landmarks, and nav-graph data while isolating mutable ecological fauna state.
+        """
+        clone = SpatialWorld3D.__new__(SpatialWorld3D)
+        clone.vectors_path = self.vectors_path
+        clone.bundle_dir = self.bundle_dir
+        clone.manifest = self.manifest
+        clone.world_width_m = self.world_width_m
+        clone.world_depth_m = self.world_depth_m
+        clone.half_w = self.half_w
+        clone.half_d = self.half_d
+        clone.heightmap_res = self.heightmap_res
+        clone.projector = self.projector
+        clone.heights_m = self.heights_m
+        clone.landmarks = self.landmarks
+        clone.nav_nodes = self.nav_nodes
+        clone.nav_adj = self.nav_adj
+        clone.ecological_zones = []
+        clone._eco_elapsed_s = 0.0
+        clone._load_ecological_zones()
+        return clone
+
     def resolve_landmark_id(self, landmark_id: str) -> str:
         return self.landmarks.resolve_id(landmark_id)
 

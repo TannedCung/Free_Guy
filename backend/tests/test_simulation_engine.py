@@ -185,3 +185,49 @@ def test_fastapi_v2_multi_simulation_and_websocket_unity_bridge() -> None:
         ws_frame = ws.receive_json()
         assert ws_frame["frame_id"] >= 1
         assert len(ws_frame["personas"]) >= 9
+
+
+def test_multi_sim_world_isolation_and_nonblocking_llm() -> None:
+    from backend.api.main import get_or_create_sim_engine
+    from backend.persona.cognition.llm_client import StructuredLLMClient
+    from pydantic import BaseModel
+    import time
+
+    eng_a = get_or_create_sim_engine("iso_sim_a")
+    eng_b = get_or_create_sim_engine("iso_sim_b")
+    assert eng_a.world is not eng_b.world
+    assert eng_a.world.heights_m is eng_b.world.heights_m
+    assert eng_a.world.ecological_zones[0] is not eng_b.world.ecological_zones[0]
+
+    eng_a.world.advance_ecological_zones(dt_seconds=12.0)
+    assert (
+        eng_a.world.ecological_zones[0].current_x
+        != eng_b.world.ecological_zones[0].current_x
+    )
+
+    class _DummyOut(BaseModel):
+        ok: bool
+
+    async def _run_concurrent() -> None:
+        client = StructuredLLMClient(api_key="test-key", base_url="http://127.0.0.1:9")
+        # Blocking sleep inside _post_completion_sync must not block concurrent asyncio tasks
+        def _slow_sync(_payload: bytes) -> str:
+            time.sleep(0.06)
+            return '{"ok": true}'
+
+        client._post_completion_sync = _slow_sync  # type: ignore[method-assign]
+        t0 = time.perf_counter()
+        results = await asyncio.gather(
+            *(
+                client.complete_structured(
+                    "sys", "usr", _DummyOut, lambda: _DummyOut(ok=False)
+                )
+                for _ in range(4)
+            )
+        )
+        elapsed = time.perf_counter() - t0
+        assert all(r.ok for r in results)
+        # 4 sequential 60ms calls would take >= 0.24s; threadpool runs them in ~0.06-0.12s
+        assert elapsed < 0.20
+
+    asyncio.run(_run_concurrent())

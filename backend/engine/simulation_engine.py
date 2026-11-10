@@ -208,10 +208,18 @@ class SimulationEngine:
             self.recent_retrievals = self.recent_retrievals[-24:]
 
             # 5. Trigger inter-persona conversation when two agents are within 34m on the 3D map
+            # Collect non-overlapping eligible pairs first so independent dialogues run concurrently!
             agents_list = list(self.personas.values())
+            busy_ids = set()
+            pending_pairs = []
             for i in range(len(agents_list)):
+                a = agents_list[i]
+                if a.identity.persona_id in busy_ids:
+                    continue
                 for j in range(i + 1, len(agents_list)):
-                    a, b = agents_list[i], agents_list[j]
+                    b = agents_list[j]
+                    if b.identity.persona_id in busy_ids:
+                        continue
                     dist = math.hypot(
                         a.scratch.current_x - b.scratch.current_x,
                         a.scratch.current_z - b.scratch.current_z,
@@ -226,9 +234,18 @@ class SimulationEngine:
                             last_chat is None
                             or (sim_now - last_chat).total_seconds() >= 90.0
                         ):
-                            turn = await a.converse_with(b, now=sim_now)
-                            self._dialogue_cooldowns[pair_key] = sim_now
-                            self.recent_dialogues.append(turn)
+                            busy_ids.add(a.identity.persona_id)
+                            busy_ids.add(b.identity.persona_id)
+                            pending_pairs.append((pair_key, a, b))
+                            break
+
+            if pending_pairs:
+                turns = await asyncio.gather(
+                    *(a.converse_with(b, now=sim_now) for _, a, b in pending_pairs)
+                )
+                for (pair_key, _, _), turn in zip(pending_pairs, turns):
+                    self._dialogue_cooldowns[pair_key] = sim_now
+                    self.recent_dialogues.append(turn)
 
             self.recent_dialogues = self.recent_dialogues[-16:]
             self.frame_id += 1

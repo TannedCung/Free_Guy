@@ -572,7 +572,10 @@ function createKomorebiShaftMaterial(
 
         float coarseGap = texture2D(uNoiseLut, gapUvCoarse).g;
         float fineGap = texture2D(uNoiseLut, gapUvFine).r;
-        float brushTooth = texture2D(uNoiseLut, vec2(vUv.x * 4.2, vUv.y * 1.9) + windScroll * 0.025).b;
+        float brushTooth =
+          vCamDist < 140.0
+            ? texture2D(uNoiseLut, vec2(vUv.x * 4.2, vUv.y * 1.9) + windScroll * 0.025).b
+            : 0.5;
 
         float leafShutter = smoothstep(0.26, 0.76, coarseGap * 0.62 + fineGap * 0.38);
         float painterlyStreaks = (0.38 + 0.62 * leafShutter) * (0.86 + 0.24 * brushTooth);
@@ -627,6 +630,13 @@ function buildSunlitForestPollen(
   const positions = new Float32Array(allocCount * 3)
   const moteMeta = new Float32Array(allocCount * 4) // [phase, speed, driftSpanM, sizeScale]
 
+  let minX = Infinity
+  let minY = Infinity
+  let minZ = Infinity
+  let maxX = -Infinity
+  let maxY = -Infinity
+  let maxZ = -Infinity
+
   const anchorLen = selectedAnchors.length
   for (let i = 0; i < allocCount; i++) {
     if (anchorLen === 0 || i >= safeCount) {
@@ -646,6 +656,13 @@ function buildSunlitForestPollen(
     const maxFloatH = Math.max(2.6, Math.min(7.2, anchor.y - groundY - 0.6))
     const py = groundY + 1.05 + h3 * maxFloatH
 
+    if (px < minX) minX = px
+    if (px > maxX) maxX = px
+    if (py < minY) minY = py
+    if (py > maxY) maxY = py
+    if (pz < minZ) minZ = pz
+    if (pz > maxZ) maxZ = pz
+
     const i3 = i * 3
     positions[i3] = px
     positions[i3 + 1] = py
@@ -662,7 +679,15 @@ function buildSunlitForestPollen(
   geom.setAttribute('position', new THREE.BufferAttribute(positions, 3))
   geom.setAttribute('aPollenMeta', new THREE.BufferAttribute(moteMeta, 4))
   geom.setDrawRange(0, safeCount)
-  geom.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 75, 0), 1600)
+  if (safeCount > 0 && anchorLen > 0 && Number.isFinite(minX)) {
+    const cx = 0.5 * (minX + maxX)
+    const cy = 0.5 * (minY + maxY)
+    const cz = 0.5 * (minZ + maxZ)
+    const halfDiag = 0.5 * Math.hypot(maxX - minX, maxY - minY, maxZ - minZ)
+    geom.boundingSphere = new THREE.Sphere(new THREE.Vector3(cx, cy, cz), halfDiag + 14.0)
+  } else {
+    geom.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 75, 0), 1600)
+  }
 
   const uniforms: Record<string, THREE.IUniform> = {
     uKomorebiTime: { value: 0.0 },
@@ -757,7 +782,7 @@ function buildSunlitForestPollen(
 
   const points = new THREE.Points(geom, material)
   points.name = 'NaHangKomorebiPollenPoints'
-  points.frustumCulled = false
+  points.frustumCulled = safeCount > 0 && anchorLen > 0
   points.renderOrder = 6
 
   return { points, material, totalCount: safeCount }
@@ -836,9 +861,17 @@ export function createGhibliSunbeams(options: GhibliSunbeamsOptions): GhibliSunb
   shaftMesh.name = 'NaHangKomorebiSunbeamShaftMesh'
   shaftMesh.castShadow = false
   shaftMesh.receiveShadow = false
-  shaftMesh.frustumCulled = false
+  shaftMesh.frustumCulled = totalShaftCount > 0
   shaftMesh.matrixAutoUpdate = false
   shaftMesh.renderOrder = 5
+
+  const anchorXZ = new Float32Array(totalShaftCount * 2)
+  let minShaftX = Infinity
+  let minShaftY = Infinity
+  let minShaftZ = Infinity
+  let maxShaftX = -Infinity
+  let maxShaftY = -Infinity
+  let maxShaftZ = -Infinity
 
   // Subtle botanical tint inflections per canopy species (warm cream, Hoa Ban blush-ivory, bamboo jade-gold)
   const colBroadleafTint = new THREE.Color('#fffbe8')
@@ -870,6 +903,15 @@ export function createGhibliSunbeams(options: GhibliSunbeamsOptions): GhibliSunb
     const shaftRadiusXZ = Math.max(1.85, Math.min(5.6, a.crownRadiusM * (0.48 + 0.16 * fbm)))
     const yaw = hash11(i * 2.71 + 11.3) * Math.PI * 2.0
 
+    anchorXZ[i * 2] = a.x
+    anchorXZ[i * 2 + 1] = a.z
+    if (a.x < minShaftX) minShaftX = a.x
+    if (a.x > maxShaftX) maxShaftX = a.x
+    if (minLocalGround < minShaftY) minShaftY = minLocalGround
+    if (canopyOriginY > maxShaftY) maxShaftY = canopyOriginY
+    if (a.z < minShaftZ) minShaftZ = a.z
+    if (a.z > maxShaftZ) maxShaftZ = a.z
+
     _tmpPos.set(a.x, canopyOriginY, a.z)
     _tmpEuler.set(0, 0, 0)
     _tmpQuat.setFromEuler(_tmpEuler)
@@ -897,6 +939,13 @@ export function createGhibliSunbeams(options: GhibliSunbeamsOptions): GhibliSunb
   shaftMesh.instanceMatrix.needsUpdate = true
   if (shaftMesh.instanceColor) shaftMesh.instanceColor.needsUpdate = true
   ;(shaftGeom.attributes.aShaftMeta as THREE.InstancedBufferAttribute).needsUpdate = true
+  if (totalShaftCount > 0 && Number.isFinite(minShaftX)) {
+    const cx = 0.5 * (minShaftX + maxShaftX)
+    const cy = 0.5 * (minShaftY + maxShaftY)
+    const cz = 0.5 * (minShaftZ + maxShaftZ)
+    const halfDiag = 0.5 * Math.hypot(maxShaftX - minShaftX, maxShaftY - minShaftY, maxShaftZ - minShaftZ)
+    shaftGeom.boundingSphere = new THREE.Sphere(new THREE.Vector3(cx, cy, cz), halfDiag + 55.0)
+  }
   shaftMesh.updateMatrix()
 
   const {
@@ -936,9 +985,21 @@ export function createGhibliSunbeams(options: GhibliSunbeamsOptions): GhibliSunb
 
     shaftMat.uniforms.uKomorebiTime.value = timeSec
     shaftMat.uniforms.uSunbeamVisibility.value = currentShaftVisibility
+    let minAnchorDistSq = 0.0
     if (cameraPos) {
       ;(shaftMat.uniforms.uObserverPos.value as THREE.Vector3).copy(cameraPos)
       shaftMat.uniforms.uHasObserverOverride.value = 1.0
+      if (activeTierShaftCount > 0) {
+        minAnchorDistSq = Infinity
+        const cx = cameraPos.x
+        const cz = cameraPos.z
+        for (let i = 0; i < activeTierShaftCount; i++) {
+          const dx = cx - anchorXZ[i * 2]
+          const dz = cz - anchorXZ[i * 2 + 1]
+          const dSq = dx * dx + dz * dz
+          if (dSq < minAnchorDistSq) minAnchorDistSq = dSq
+        }
+      }
     } else {
       shaftMat.uniforms.uHasObserverOverride.value = 0.0
     }
@@ -946,8 +1007,11 @@ export function createGhibliSunbeams(options: GhibliSunbeamsOptions): GhibliSunb
     pollenMat.uniforms.uKomorebiTime.value = timeSec
     pollenMat.uniforms.uPollenVisibility.value = currentPollenVisibility
 
-    shaftMesh.visible = activeTierShaftCount > 0 && currentShaftVisibility > 0.002
-    pollenPoints.visible = activeTierPollenCount > 0 && currentPollenVisibility > 0.002
+    const shaftInRange = !cameraPos || minAnchorDistSq <= 630.0 * 630.0
+    const pollenInRange = !cameraPos || minAnchorDistSq <= 195.0 * 195.0
+    shaftMesh.visible = activeTierShaftCount > 0 && currentShaftVisibility > 0.002 && shaftInRange
+    pollenPoints.visible =
+      activeTierPollenCount > 0 && currentPollenVisibility > 0.002 && pollenInRange
   }
 
   const applyQualityTier = (tier: 'fast' | 'balanced' | 'high'): void => {
