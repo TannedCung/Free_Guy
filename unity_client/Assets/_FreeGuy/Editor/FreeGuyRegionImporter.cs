@@ -89,11 +89,15 @@ namespace FreeGuy.Editor
             Vector2[] damCrestXZ = WorldVectorsManifest.ParsePolyline2D(jsonText, "dam_crest_polyline_xz");
             Vector2[] dividingMoleXZ = WorldVectorsManifest.ParsePolyline2D(jsonText, "dividing_mole_polygon_xz");
 
+            // Write GeneratedBundle/world_vectors.json with Wave-4 close-up inspection presets appended
+            // (preserving regions/na_hang/bundle/world_vectors.json untouched at 6 presets for EditMode tests)
+            File.WriteAllText(Path.Combine(projectRoot, vectorsAssetPath), BuildAugmentedWorldVectorsJson(jsonText));
+
             byte[] coreRawBytes = File.ReadAllBytes(coreRawPath);
             byte[] skirtRawBytes = File.Exists(skirtRawPath) ? File.ReadAllBytes(skirtRawPath) : null;
             WorldHeightSampler sampler = new WorldHeightSampler(coreRawBytes, manifest);
 
-            // 3. Bake 2048x2048 anti-aliased Road, Rutted Country Lane, Lane Marking & Courtyard Overlay PNG + 256x256 seamless Noise LUT
+            // 3. Bake 2048x2048 C1 Catmull-Rom Road, Rutted Country Lane, Lane Marking & Courtyard Overlay PNG + 256x256 seamless Noise LUT
             string roadOverlayAssetPath = $"{GeneratedDir}/road_courtyard_overlay.png";
             BakeRoadAndCourtyardOverlayPng(manifest, sampler, Path.Combine(projectRoot, roadOverlayAssetPath));
 
@@ -103,7 +107,13 @@ namespace FreeGuy.Editor
             UnityEngine.Object.DestroyImmediate(noiseLutTmp);
 
             AssetDatabase.Refresh();
-            ConfigureDataMapTexture(roadOverlayAssetPath, linearData: false, readable: false, TextureImporterCompression.CompressedHQ);
+            ConfigureDataMapTexture(
+                roadOverlayAssetPath,
+                linearData: false,
+                readable: false,
+                TextureImporterCompression.CompressedHQ,
+                maxTextureSize: 2048,
+                anisoLevel: 8);
             ConfigureNoiseLutTexture(noiseLutAssetPath);
 
             EnsureAssetFolder("Assets/_FreeGuy/Resources");
@@ -177,7 +187,7 @@ namespace FreeGuy.Editor
                 "FreeGuy/GhibliSpillwayFoam",
                 m =>
                 {
-                    m.SetFloat("_ScrollSpeed", 3.5f);
+                    m.SetFloat("_ScrollSpeed", 3.8f);
                     m.SetFloat("_IsMistPuff", 0.0f);
                 });
 
@@ -188,6 +198,19 @@ namespace FreeGuy.Editor
                 {
                     m.SetFloat("_ScrollSpeed", 1.2f);
                     m.SetFloat("_IsMistPuff", 1.0f);
+                    m.SetFloat("_SunRainbowHint", 0.44f);
+                    m.SetFloat("_MistOpacity", 0.32f);
+                });
+
+            Material craftSteamMat = CreateAndSaveMaterial(
+                $"{GeneratedDir}/Mat_GhibliCraftSteam.mat",
+                "FreeGuy/GhibliSpillwayFoam",
+                m =>
+                {
+                    m.SetFloat("_ScrollSpeed", 0.85f);
+                    m.SetFloat("_IsMistPuff", 1.0f);
+                    m.SetFloat("_SunRainbowHint", 0.0f);
+                    m.SetFloat("_MistOpacity", 0.62f);
                 });
 
             Material foliageBroadleafMat = CreateAndSaveMaterial(
@@ -381,15 +404,36 @@ namespace FreeGuy.Editor
                 "DoglegCFRDDam_Mesh");
             SpawnStaticMeshObject("CFRD_Dam_Embankment", damMesh, gouacheArchMat, landmarksRoot.transform, addCollider: true);
 
+            Mesh damAccentsMesh = SaveGeneratedMesh(
+                HydroAndCivilDetailSynthesizer.BuildDamAndCrestAccentsMesh(manifest, damCrestXZ, sampler),
+                "DamAndCrestAccents_Mesh");
+            SpawnStaticMeshObject("CFRD_Dam_Abutments_Gantry_And_Planters", damAccentsMesh, gouacheArchMat, landmarksRoot.transform, addCollider: true);
+
             NaHangLandmarkSynthesizer.BuildSpillwayMeshes(
                 manifest.spillway,
                 manifest.hydraulics,
                 out Mesh spillwayConcMesh,
                 out Mesh spillwayWhitewaterMesh);
+            HydroAndCivilDetailSynthesizer.StripBakedTainterGatesFromHeadworksMesh(spillwayConcMesh);
             SaveGeneratedMesh(spillwayConcMesh, "NWSpillwayHeadworks_Mesh");
             SaveGeneratedMesh(spillwayWhitewaterMesh, "SpillwayWhitewater_Mesh");
             SpawnStaticMeshObject("NW_Spillway_Headworks_And_Chute", spillwayConcMesh, gouacheArchMat, landmarksRoot.transform, addCollider: true);
             SpawnStaticMeshObject("Spillway_Aerated_Whitewater_Jet", spillwayWhitewaterMesh, spillwayFoamMat, hydrologyRoot.transform, addCollider: false, castShadows: false);
+
+            // 4 Articulated Oxide-Red Tainter Radial Spillway Gates rotating around true trunnion pin axes
+            List<Transform> tainterGatePivots = new List<Transform>(4);
+            var gatePlacements = HydroAndCivilDetailSynthesizer.GetSpillwayTainterGatePlacements(manifest.spillway, manifest.hydraulics);
+            float clearBayWidthM = gatePlacements.Length > 0 ? gatePlacements[0].clearBayWidthM : 18.375f;
+            float gateRadiusM = gatePlacements.Length > 0 ? gatePlacements[0].gateRadiusM : 9.25f;
+            Mesh tainterGateMesh = SaveGeneratedMesh(
+                HydroAndCivilDetailSynthesizer.BuildArticulatedTainterGateMesh(clearBayWidthM, gateRadiusM),
+                "ArticulatedTainterGate_Mesh");
+            for (int g = 0; g < gatePlacements.Length; g++)
+            {
+                GameObject gateGo = SpawnStaticMeshObject($"SpillwayTainterGate_{g}", tainterGateMesh, gouacheArchMat, landmarksRoot.transform, addCollider: false);
+                gateGo.transform.SetPositionAndRotation(gatePlacements[g].trunnionWorldPos, gatePlacements[g].trunnionWorldRot);
+                tainterGatePivots.Add(gateGo.transform);
+            }
 
             Mesh moleMesh = SaveGeneratedMesh(NaHangLandmarkSynthesizer.BuildDividingMoleMesh(dividingMoleXZ), "DividingMole_Mesh");
             SpawnStaticMeshObject("Downstream_Dividing_Mole", moleMesh, gouacheArchMat, landmarksRoot.transform, addCollider: true);
@@ -410,6 +454,13 @@ namespace FreeGuy.Editor
                 Mesh phGridMesh = SaveGeneratedMesh(phRawMesh, "PowerhouseAnd220kVGrid_Mesh");
                 SpawnStaticMeshObject("EVN_Powerhouse_And_220kV_Grid", phGridMesh, gouacheArchMat, landmarksRoot.transform, addCollider: true);
             }
+            if (subLm != null || phLm != null)
+            {
+                Mesh switchyardMicroMesh = SaveGeneratedMesh(
+                    HydroAndCivilDetailSynthesizer.BuildSwitchyardMicroDetailsMesh(subLm, phLm, sampler),
+                    "SwitchyardMicroDetails_Mesh");
+                SpawnStaticMeshObject("Switchyard_220kV_MicroDetails", switchyardMicroMesh, gouacheArchMat, landmarksRoot.transform, addCollider: false);
+            }
 
             // Riverside Tày Watermill Sawmill & Cam-Drop Trip-Hammer Forge Compound (with [C] Cutaway Roof/Shutters)
             TayWatermillForgeRig millRig = TayWatermillForgeSynthesizer.BuildWatermillForgeCompound(
@@ -426,9 +477,18 @@ namespace FreeGuy.Editor
                     NaHangLandmarkSynthesizer.BuildGamRiverBridgeMesh(manifest.roads, bridgeLm, manifest.hydraulics.tailrace_water_y),
                     "GamRiverBridge_Mesh");
                 SpawnStaticMeshObject("Gam_River_Highway_Bridge", bridgeMesh, gouacheArchMat, landmarksRoot.transform, addCollider: true);
+
+                Mesh bridgeAccentsMesh = SaveGeneratedMesh(
+                    HydroAndCivilDetailSynthesizer.BuildBridgeApproachRampsAndAccentsMesh(
+                        manifest.roads,
+                        bridgeLm,
+                        manifest.hydraulics.tailrace_water_y,
+                        sampler),
+                    "GamBridgeApproachAndAccents_Mesh");
+                SpawnStaticMeshObject("Gam_River_Bridge_Approach_Ramps_And_Stairs", bridgeAccentsMesh, gouacheArchMat, landmarksRoot.transform, addCollider: true);
             }
 
-            // Vernacular Tày Stilt Homesteads, Riverside Café, Glamping & Scenic Viewpoint merged batch
+            // Vernacular Tày Stilt Homesteads, Riverside Café, Glamping & True 8-Column Octagonal Scenic Overlook Pavilions
             GhibliMeshBuilder vernacularBatch = new GhibliMeshBuilder();
             int stiltIdx = 0;
             if (manifest.landmarks != null)
@@ -457,15 +517,14 @@ namespace FreeGuy.Editor
                         }
                         stiltIdx++;
                     }
-                    else if (lm.id == "se_dam_viewpoint" || lm.id == "diem_cau_ca_fishing_spot" || lm.id == "forested_eastern_island")
+                    else if (lm.id == "se_dam_viewpoint" || lm.id == "forested_eastern_island")
                     {
-                        float roofScale = lm.id == "forested_eastern_island" ? 0.82f : 1.0f;
-                        vernacularBatch.AddCylinderY(lm.Position - Vector3.up * 4.2f, 4.5f, 6.2f * roofScale, 6.6f * roofScale, 8, GhibliMeshBuilder.Hex("#c8b694"));
-                        vernacularBatch.AddHippedRoof(lm.Position + Vector3.up * (3.2f * roofScale), 6.4f * roofScale, 2.15f * roofScale, 6.4f * roofScale, 0.28f, GhibliMeshBuilder.Hex("#bd563e"), GhibliMeshBuilder.Hex("#4f3624"), lm.Rotation);
-                        foreach (float px in new[] { -2.2f * roofScale, 2.2f * roofScale })
-                            foreach (float pz in new[] { -2.2f * roofScale, 2.2f * roofScale })
-                                vernacularBatch.AddCylinderY(lm.Position + lm.Rotation * new Vector3(px, -1.6f, pz), 4.85f * roofScale, 0.16f, 0.14f, 6, GhibliMeshBuilder.Hex("#4f3624"));
-                        vernacularBatch.AddBox(lm.Position + Vector3.up * (2.85f * roofScale), new Vector3(0.26f, 0.34f, 0.26f), GhibliMeshBuilder.Hex("#ffd580", nightGlow: 244), lm.Rotation);
+                        float octScale = lm.id == "forested_eastern_island" ? 0.80f : 1.0f;
+                        HydroAndCivilDetailSynthesizer.AppendOctagonalOverlookPavilion(
+                            vernacularBatch,
+                            lm.Position,
+                            lm.Rotation,
+                            scale: octScale);
                     }
                 }
             }
@@ -476,23 +535,40 @@ namespace FreeGuy.Editor
             Mesh vernacularMesh = SaveGeneratedMesh(vernacularBatch.ToMesh("VernacularVillagesAndCafe_Mesh"), "VernacularVillagesAndCafe_Mesh");
             SpawnStaticMeshObject("Tay_Vernacular_Villages_And_Riverside_Cafe", vernacularMesh, gouacheArchMat, landmarksRoot.transform, addCollider: true);
 
-            // Floating Aquaculture Villages, Hào Nam Pier & Moored Tour Cruisers
+            // Rising Gouache Steam Wisps over Rượu Men Lá Copper Stills & Shan Tuyết Tea-Roasting Wok
+            Mesh craftSteamMesh = SaveGeneratedMesh(NaHangLandmarkSynthesizer.BuildCraftSteamWispClusterMesh(), "CraftSteamWispCluster_Mesh");
+            GameObject steamRoot = new GameObject("CraftCourtyardSteamWisps");
+            steamRoot.transform.SetParent(landmarksRoot.transform, worldPositionStays: false);
+            var steamPlacements = NaHangLandmarkSynthesizer.GetCraftSteamWispPlacements(66.20f);
+            for (int sw = 0; sw < steamPlacements.Length; sw++)
+            {
+                GameObject sGo = SpawnStaticMeshObject(steamPlacements[sw].id, craftSteamMesh, craftSteamMat, steamRoot.transform, addCollider: false, castShadows: false);
+                sGo.transform.SetPositionAndRotation(steamPlacements[sw].worldPos, steamPlacements[sw].rotation);
+                sGo.transform.localScale = steamPlacements[sw].scale;
+            }
+
+            // Floating Aquaculture Villages, Dedicated Hào Nam Tourist Pier, Dedicated Điểm Câu Cá Angling Jetties & Wake-Free Watercraft
             List<Transform> floatingTransforms = new List<Transform>();
+            float reservoirY = manifest.hydraulics.reservoir_water_y;
             Mesh floatingMeshA = SaveGeneratedMesh(NaHangLandmarkSynthesizer.BuildFloatingVillageMesh(includeSecondWing: true), "FloatingVillageA_Mesh");
             Mesh floatingMeshB = SaveGeneratedMesh(NaHangLandmarkSynthesizer.BuildFloatingVillageMesh(includeSecondWing: false), "FloatingVillageB_Mesh");
-            Mesh cruiserMesh = SaveGeneratedMesh(NaHangLandmarkSynthesizer.BuildTourCruiserBoatMesh(), "NaHangTourCruiser_Mesh");
-            foreach (string floatId in new[] { "lang_chai_floating_village", "be_ca_fish_cages", "hao_nam_pier" })
+            Mesh haoNamPierMesh = SaveGeneratedMesh(NaHangLandmarkSynthesizer.BuildHaoNamTouristPierMesh(), "HaoNamTouristPier_Mesh");
+            Mesh diemCauCaMesh = SaveGeneratedMesh(NaHangLandmarkSynthesizer.BuildDiemCauCaAnglingJettyMesh(), "DiemCauCaAnglingJetty_Mesh");
+            Mesh coveAnglingMesh = SaveGeneratedMesh(NaHangLandmarkSynthesizer.BuildDiemCauCaAnglingJettyMesh(shoreRiseM: 2.50f), "HaoNamCoveAnglingJetty_Mesh");
+            Mesh cruiserMesh = SaveGeneratedMesh(NaHangLandmarkSynthesizer.BuildTourCruiserBoatMesh(includeWake: false), "NaHangTourCruiser_Mesh");
+            Mesh sampanMesh = SaveGeneratedMesh(NaHangLandmarkSynthesizer.BuildWoodenSampanBoatMesh(includeWake: false), "WoodenSampanBoat_Mesh");
+
+            foreach (string floatId in new[] { "lang_chai_floating_village", "be_ca_fish_cages" })
             {
                 LandmarkAnchorManifest flm = FindLandmark(manifest, floatId);
                 if (flm == null) continue;
                 Mesh compoundMesh = floatId == "be_ca_fish_cages" ? floatingMeshB : floatingMeshA;
-                Vector3 waterAnchor = new Vector3(flm.x, manifest.hydraulics.reservoir_water_y, flm.z);
+                Vector3 waterAnchor = new Vector3(flm.x, reservoirY, flm.z);
                 if (floatId == "lang_chai_floating_village")
                 {
-                    // Seat out in open jade cove water clear of the SW shoreline bluff for Preset floating_village_cove
                     waterAnchor += new Vector3(-16.0f, 0f, 26.0f);
                 }
-                else if (floatId == "be_ca_fish_cages")
+                else
                 {
                     waterAnchor += new Vector3(4.0f, 0f, -14.0f);
                 }
@@ -500,16 +576,50 @@ namespace FreeGuy.Editor
                 fGo.transform.SetPositionAndRotation(waterAnchor, flm.Rotation);
                 floatingTransforms.Add(fGo.transform);
 
-                // Moored Hào Nam tour cruiser beside Hào Nam Pier & Làng Chài waterfront compounds
-                if (floatId == "hao_nam_pier")
+                if (floatId == "lang_chai_floating_village")
                 {
-                    GameObject boatGo = SpawnStaticMeshObject($"{floatId}_Cruiser", cruiserMesh, gouacheArchMat, landmarksRoot.transform, addCollider: false);
-                    boatGo.transform.SetPositionAndRotation(
-                        waterAnchor + flm.Rotation * new Vector3(14.5f, 0f, 3.8f),
-                        flm.Rotation * Quaternion.Euler(0f, 15f, 0f));
-                    floatingTransforms.Add(boatGo.transform);
+                    GameObject lcSampan = SpawnStaticMeshObject($"{floatId}_Sampan", sampanMesh, gouacheArchMat, landmarksRoot.transform, addCollider: false);
+                    lcSampan.transform.SetPositionAndRotation(
+                        waterAnchor + flm.Rotation * new Vector3(11.8f, 0f, -4.6f),
+                        flm.Rotation * Quaternion.Euler(0f, -24f, 0f));
+                    floatingTransforms.Add(lcSampan.transform);
                 }
             }
+
+            // Dedicated Hào Nam Tourist Pier (-6m concrete slipway, stone wing-walls, ticket kiosk, gangplank & pontoon)
+            var haoNamPlacement = NaHangLandmarkSynthesizer.GetHaoNamTouristPierPlacement(reservoirY);
+            GameObject haoNamGo = SpawnStaticMeshObject("hao_nam_pier", haoNamPierMesh, gouacheArchMat, landmarksRoot.transform, addCollider: true);
+            haoNamGo.transform.SetPositionAndRotation(haoNamPlacement.worldPos, haoNamPlacement.rotation);
+
+            GameObject mooredCruiserGo = SpawnStaticMeshObject("hao_nam_pier_Cruiser", cruiserMesh, gouacheArchMat, landmarksRoot.transform, addCollider: false);
+            mooredCruiserGo.transform.SetPositionAndRotation(haoNamPlacement.mooredCruiserPos, haoNamPlacement.mooredCruiserRot);
+            floatingTransforms.Add(mooredCruiserGo.transform);
+
+            GameObject mooredSampanGo = SpawnStaticMeshObject("hao_nam_pier_Sampan", sampanMesh, gouacheArchMat, landmarksRoot.transform, addCollider: false);
+            mooredSampanGo.transform.SetPositionAndRotation(haoNamPlacement.mooredSampanPos, haoNamPlacement.mooredSampanRot);
+            floatingTransforms.Add(mooredSampanGo.transform);
+
+            // Dedicated Điểm Câu Cá Bamboo Angling Jetty at primary SE cove landmark + Hào Nam Cove companion angling jetty
+            var diemCauCaPlacement = NaHangLandmarkSynthesizer.GetDiemCauCaAnglingJettyPlacement(reservoirY);
+            GameObject diemCauCaGo = SpawnStaticMeshObject("diem_cau_ca_fishing_spot", diemCauCaMesh, gouacheArchMat, landmarksRoot.transform, addCollider: true);
+            diemCauCaGo.transform.SetPositionAndRotation(diemCauCaPlacement.worldPos, diemCauCaPlacement.rotation);
+
+            GameObject dccSampanGo = SpawnStaticMeshObject("diem_cau_ca_Sampan", sampanMesh, gouacheArchMat, landmarksRoot.transform, addCollider: false);
+            dccSampanGo.transform.SetPositionAndRotation(
+                diemCauCaPlacement.worldPos + diemCauCaPlacement.rotation * new Vector3(6.2f, 0f, 9.5f),
+                diemCauCaPlacement.rotation * Quaternion.Euler(0f, -32f, 0f));
+            floatingTransforms.Add(dccSampanGo.transform);
+
+            Vector3 coveAnglingPos = new Vector3(-235.11f, reservoirY, 273.93f);
+            Quaternion coveAnglingRot = Quaternion.Euler(0f, 33.4f, 0f);
+            GameObject coveAnglingGo = SpawnStaticMeshObject("hao_nam_cove_angling_jetty", coveAnglingMesh, gouacheArchMat, landmarksRoot.transform, addCollider: true);
+            coveAnglingGo.transform.SetPositionAndRotation(coveAnglingPos, coveAnglingRot);
+
+            GameObject coveSampanGo = SpawnStaticMeshObject("hao_nam_cove_Sampan", sampanMesh, gouacheArchMat, landmarksRoot.transform, addCollider: false);
+            coveSampanGo.transform.SetPositionAndRotation(
+                coveAnglingPos + coveAnglingRot * new Vector3(-5.8f, 0f, 8.6f),
+                coveAnglingRot * Quaternion.Euler(0f, 64f, 0f));
+            floatingTransforms.Add(coveSampanGo.transform);
 
             // 3 Rotating Tày Bamboo Waterwheels (Cọn Nước) synced 1:1 with Stationary A-Frame Trestles & Flumes along Sông Gâm
             List<Transform> waterwheelRotors = new List<Transform>();
@@ -522,16 +632,32 @@ namespace FreeGuy.Editor
                 waterwheelRotors.Add(wRotor.transform);
             }
 
-            // 32 Billowing Plunge-Pool Spray Mist Puffs + 28 Sculpted 3D Cumulus Cloud Clusters
-            Mesh mistPuffMesh = SaveGeneratedMesh(NaHangLandmarkSynthesizer.BuildMistPuffMesh(), "SpillwayMistPuff_Mesh");
+            // 48-Puff Multi-Tier Billowing Waterfall Vapor Plume in Sunlit Plunge Pool (-176, 44.5, 42) + 28 Cumulus Cloud Clusters
+            Mesh[] mistPuffVariants =
+            {
+                SaveGeneratedMesh(HydroAndCivilDetailSynthesizer.BuildBillowingMistPuffMesh(0), "SpillwayBillowingMistPuff_0_Mesh"),
+                SaveGeneratedMesh(HydroAndCivilDetailSynthesizer.BuildBillowingMistPuffMesh(1), "SpillwayBillowingMistPuff_1_Mesh"),
+                SaveGeneratedMesh(HydroAndCivilDetailSynthesizer.BuildBillowingMistPuffMesh(2), "SpillwayBillowingMistPuff_2_Mesh")
+            };
             GameObject mistRoot = new GameObject("SpillwayMistPlume");
             mistRoot.transform.SetParent(hydrologyRoot.transform);
-            Transform[] mistPuffs = new Transform[32];
-            Vector3 plungeCenter = new Vector3(-182.0f, manifest.hydraulics.tailrace_water_y + 1.2f, 22.0f);
+            Transform[] mistPuffs = new Transform[HydroAndCivilDetailSynthesizer.DefaultMistPlumePuffCount];
+            Vector3 plungeCenter = HydroAndCivilDetailSynthesizer.DefaultPlungePlumeOrigin;
             for (int m = 0; m < mistPuffs.Length; m++)
             {
-                GameObject pGo = SpawnStaticMeshObject($"MistPuff_{m}", mistPuffMesh, spillwayMistMat, mistRoot.transform, addCollider: false, castShadows: false);
-                pGo.transform.position = plungeCenter + new Vector3((m % 5 - 2) * 3.2f, (m % 4) * 2.2f, (m / 5 - 3) * 3.2f);
+                Mesh puffMesh = mistPuffVariants[m % mistPuffVariants.Length];
+                GameObject pGo = SpawnStaticMeshObject($"MistPuff_{m}", puffMesh, spillwayMistMat, mistRoot.transform, addCollider: false, castShadows: false);
+                HydroAndCivilDetailSynthesizer.EvaluateMistPuffTransform(
+                    m,
+                    mistPuffs.Length,
+                    0f,
+                    0.95f,
+                    plungeCenter,
+                    out Vector3 mPos,
+                    out Quaternion mRot,
+                    out Vector3 mScale);
+                pGo.transform.SetPositionAndRotation(mPos, mRot);
+                pGo.transform.localScale = mScale;
                 mistPuffs[m] = pGo.transform;
             }
 
@@ -581,10 +707,10 @@ namespace FreeGuy.Editor
             cloudMr.motionVectorGenerationMode = MotionVectorGenerationMode.ForceNoMotion;
 
             // 9. Save Botanical Meshes & Vehicle/Villager/Fauna Prefabs for GPU Instancing & Runtime Corridors
-            Mesh broadleafMesh     = SaveGeneratedMesh(NaHangLandmarkSynthesizer.BuildBroadleafTreeMesh(0, floweringHoaBan: false), "BroadleafTree_0_Mesh");
-            Mesh hoaBanMesh        = SaveGeneratedMesh(NaHangLandmarkSynthesizer.BuildBroadleafTreeMesh(3, floweringHoaBan: true),  "HoaBanTree_Mesh");
-            Mesh bambooMesh        = SaveGeneratedMesh(NaHangLandmarkSynthesizer.BuildBambooAndTeaClumpMesh(), "BambooGrove_Mesh");
-            Mesh karstMesh         = SaveGeneratedMesh(NaHangLandmarkSynthesizer.BuildMossyKarstBoulderMesh(), "MossyKarstBoulder_Mesh");
+            Mesh broadleafMesh     = SaveGeneratedMesh(InstancedBiomeRenderer.BuildBroadleafTreeVariantMesh(0), "GhibliBroadleaf9x14_0_Mesh");
+            Mesh hoaBanMesh        = SaveGeneratedMesh(InstancedBiomeRenderer.BuildHoaBanSmoothTreeMesh(),      "GhibliHoaBan9x14_Mesh");
+            Mesh bambooMesh        = SaveGeneratedMesh(NaHangLandmarkSynthesizer.BuildBambooAndTeaClumpMesh(),  "BambooGrove_Mesh");
+            Mesh karstMesh         = SaveGeneratedMesh(InstancedBiomeRenderer.BuildSteppedKarstOutcropMesh(0),  "SteppedKarstOutcrop_0_Mesh");
             Mesh grassMesh         = SaveGeneratedMesh(InstancedBiomeRenderer.BuildGrassBladeClusterMesh(), "FeatheryGhibliGrass_Mesh");
             Mesh wildflowerMesh    = SaveGeneratedMesh(InstancedBiomeRenderer.BuildWildflowerClusterMesh(),    "WildflowerCluster_Mesh");
             Mesh bananaPalmMesh    = SaveGeneratedMesh(InstancedBiomeRenderer.BuildBananaPalmClusterMesh(),    "BananaPalmCluster_Mesh");
@@ -605,6 +731,7 @@ namespace FreeGuy.Editor
 
             GameObject scooterPrefab  = SaveMeshPrefab("CorridorScooter.prefab", scooterMesh, gouacheArchMat);
             GameObject boatPrefab     = SaveMeshPrefab("CorridorTourCruiser.prefab", cruiserMesh, gouacheArchMat);
+            SaveMeshPrefab("CorridorWoodenSampan.prefab", sampanMesh, gouacheArchMat);
             GameObject villagerPrefab = BuildAndSaveVillagerHumanoidPrefab(gouacheArchMat);
             GameObject buffaloPrefab  = BuildAndSaveFaunaPrefab("WaterBuffalo.prefab", isEgret: false, gouacheArchMat);
             GameObject egretPrefab    = BuildAndSaveFaunaPrefab("MountainEgret.prefab", isEgret: true, gouacheArchMat);
@@ -632,8 +759,9 @@ namespace FreeGuy.Editor
             workshop.BindRigs(millRig, phCutawayRig, dynAnim);
             EditorUtility.SetDirty(workshop);
 
-            // Push initial shader globals right into scene render state
+            // Push initial shader globals right into scene render state (including grass-parting interactor seed)
             atmos.ApplyPresets("day", "clear");
+            Shader.SetGlobalVector("_FreeGuyInteractorPos", new Vector4(-596.0f, 66.5f, -252.0f, 1.85f));
 
             SerializedObject atmosSo = new SerializedObject(atmos);
             atmosSo.FindProperty("directionalSunLight").objectReferenceValue = sunLight;
@@ -717,6 +845,7 @@ namespace FreeGuy.Editor
 
             SerializedObject dynSo = new SerializedObject(dynAnim);
             AssignTransformArray(dynSo.FindProperty("waterwheelRotors"), waterwheelRotors);
+            AssignTransformArray(dynSo.FindProperty("tainterGatePivots"), tainterGatePivots);
             AssignTransformArray(dynSo.FindProperty("floatingStructures"), floatingTransforms);
             AssignTransformArray(dynSo.FindProperty("mistPuffs"), new List<Transform>(mistPuffs));
             dynSo.FindProperty("cloudRingRoot").objectReferenceValue = cloudRingRoot.transform;
@@ -869,9 +998,9 @@ namespace FreeGuy.Editor
                             if (hasPh)
                             {
                                 Vector3 lp = invPhRot * (new Vector3(wx, phPos.y, wz) - phPos);
-                                if (lp.x >= -36.5f && lp.x <= 47.5f && lp.z >= -19.5f && lp.z <= 16.5f)
+                                if (lp.x >= -38.5f && lp.x <= 49.5f && lp.z >= -21.5f && lp.z <= 18.5f)
                                 {
-                                    wy = Mathf.Min(wy, phPos.y - 1.25f);
+                                    wy = Mathf.Min(wy, phPos.y - 4.50f);
                                 }
                             }
 
@@ -1203,7 +1332,7 @@ namespace FreeGuy.Editor
                 }
             }
 
-            // 1b. Warm sandstone cobble surrounds around the 5 Foothill Craft Courtyard pavilions & Watermill Sawmill
+            // 1b. Warm sandstone cobble surrounds around the 5 Foothill Craft Courtyard pavilions, Watermill Sawmill, Hào Nam Shore Plaza & SE Dam Overlook
             (float wx, float wz, float radM)[] craftCobblePads =
             {
                 (-609.0f, -261.5f, 8.2f),
@@ -1211,7 +1340,9 @@ namespace FreeGuy.Editor
                 (-581.0f, -243.5f, 8.2f),
                 (-608.5f, -244.0f, 7.5f),
                 (-601.5f, -253.5f, 7.5f),
-                (-489.5f, -384.5f, 8.5f)
+                (-489.5f, -384.5f, 8.5f),
+                (-263.5f,  285.5f, 9.8f),
+                ( 418.4f, -249.0f, 10.5f)
             };
             foreach (var pad in craftCobblePads)
             {
@@ -1230,7 +1361,7 @@ namespace FreeGuy.Editor
                 }
             }
 
-            // 1c. Studio Ghibli Two-Track Sandy Country Lanes with Green Clover Center Strip (Ref 7 Kiki)
+            // 1c. Studio Ghibli Two-Track Sandy Country Lanes with Green Clover Center Strip (C1 Catmull-Rom resampled!)
             Vector2[][] countryLanePolylines =
             {
                 // Tày Foothill Terraces meadow country lane
@@ -1243,13 +1374,25 @@ namespace FreeGuy.Editor
             for (int lp = 0; lp < countryLanePolylines.Length; lp++)
             {
                 Vector2[] poly = countryLanePolylines[lp];
+                const int laneSubSteps = 6;
                 for (int i = 0; i < poly.Length - 1; i++)
                 {
-                    PaintRuttedCountrySegment(poly[i], poly[i + 1], rutOffsetM: 1.05f, rutHalfWidthM: 0.62f, checkDry: true);
+                    Vector2 p0 = poly[Mathf.Max(0, i - 1)];
+                    Vector2 p1 = poly[i];
+                    Vector2 p2 = poly[i + 1];
+                    Vector2 p3 = poly[Mathf.Min(poly.Length - 1, i + 2)];
+                    if (i == 0) p0 = p1 + (p1 - p2);
+                    if (i == poly.Length - 2) p3 = p2 + (p2 - p1);
+                    for (int s = 0; s < laneSubSteps; s++)
+                    {
+                        Vector2 sa = EvaluateCentripetalCatmullRom2D(p0, p1, p2, p3, s / (float)laneSubSteps);
+                        Vector2 sb = EvaluateCentripetalCatmullRom2D(p0, p1, p2, p3, (s + 1) / (float)laneSubSteps);
+                        PaintRuttedCountrySegment(sa, sb, rutOffsetM: 1.05f, rutHalfWidthM: 0.62f, checkDry: true);
+                    }
                 }
             }
 
-            // 2. All 5 road splines (secondary pier_access_road <= 6.2m gets rural two-track treatment; highways stay crisp asphalt!)
+            // 2. All 5 road splines — 2048x2048 C1 Centripetal Catmull-Rom / Bezier Resampled Ribbons with Crisp Cream Center Dashes!
             if (manifest.roads != null)
             {
                 foreach (RoadSplineManifest road in manifest.roads)
@@ -1259,56 +1402,157 @@ namespace FreeGuy.Editor
                     float halfCarriage = road.width_m * 0.5f;
                     float outerHalf = halfCarriage + 2.6f;
 
-                    for (int i = 0; i < road.knots.Length - 1; i++)
+                    int nKnots = road.knots.Length;
+                    const int c1SubSteps = 8;
+                    List<(Vector2 a, Vector2 b, float st0, float st1)> c1Segments = new List<(Vector2, Vector2, float, float)>(nKnots * c1SubSteps);
+                    float runningStationM = road.knots[0].station_m;
+
+                    for (int i = 0; i < nKnots - 1; i++)
                     {
                         SplineKnot3D k0 = road.knots[i];
                         SplineKnot3D k1 = road.knots[i + 1];
-                        if (k0.on_deck && k1.on_deck) continue;
 
-                        Vector2 a = new Vector2(k0.x, k0.z);
-                        Vector2 b = new Vector2(k1.x, k1.z);
-                        if (isRuralCountryRoad)
+                        Vector2 p1 = new Vector2(k0.x, k0.z);
+                        Vector2 p2 = new Vector2(k1.x, k1.z);
+                        Vector2 p0 = i > 0 ? new Vector2(road.knots[i - 1].x, road.knots[i - 1].z) : (p1 + (p1 - p2));
+                        Vector2 p3 = (i + 2 < nKnots) ? new Vector2(road.knots[i + 2].x, road.knots[i + 2].z) : (p2 + (p2 - p1));
+
+                        bool skipDeckSpan = k0.on_deck && k1.on_deck;
+                        for (int s = 0; s < c1SubSteps; s++)
                         {
-                            PaintRuttedCountrySegment(a, b, rutOffsetM: 1.24f, rutHalfWidthM: 0.72f, checkDry: false);
-                            continue;
-                        }
-
-                        Vector2 ab = b - a;
-                        float segLenSq = Mathf.Max(1e-4f, ab.sqrMagnitude);
-
-                        float minX = Mathf.Min(a.x, b.x) - outerHalf - 1f;
-                        float maxX = Mathf.Max(a.x, b.x) + outerHalf + 1f;
-                        float minZ = Mathf.Min(a.y, b.y) - outerHalf - 1f;
-                        float maxZ = Mathf.Max(a.y, b.y) + outerHalf + 1f;
-
-                        int x0 = Mathf.Max(0, Mathf.FloorToInt((minX + halfW) / mPerPxX));
-                        int x1 = Mathf.Min(res - 1, Mathf.CeilToInt((maxX + halfW) / mPerPxX));
-                        int y0 = Mathf.Max(0, Mathf.FloorToInt((minZ + halfD) / mPerPxZ));
-                        int y1 = Mathf.Min(res - 1, Mathf.CeilToInt((maxZ + halfD) / mPerPxZ));
-
-                        for (int py = y0; py <= y1; py++)
-                        {
-                            float wz = -halfD + (py + 0.5f) * mPerPxZ;
-                            for (int px = x0; px <= x1; px++)
+                            float u0 = s / (float)c1SubSteps;
+                            float u1 = (s + 1) / (float)c1SubSteps;
+                            Vector2 sa = EvaluateCentripetalCatmullRom2D(p0, p1, p2, p3, u0);
+                            Vector2 sb = EvaluateCentripetalCatmullRom2D(p0, p1, p2, p3, u1);
+                            float segLen = Vector2.Distance(sa, sb);
+                            float nextStationM = runningStationM + segLen;
+                            if (!skipDeckSpan && segLen > 1e-3f)
                             {
-                                float wx = -halfW + (px + 0.5f) * mPerPxX;
-                                Vector2 p = new Vector2(wx, wz);
-                                float t = Mathf.Clamp01(Vector2.Dot(p - a, ab) / segLenSq);
-                                Vector2 closest = a + ab * t;
-                                float dist = Vector2.Distance(p, closest);
-                                if (dist > outerHalf) continue;
-
-                                if (dist <= halfCarriage)
+                                if (isRuralCountryRoad)
                                 {
-                                    float station = Mathf.Lerp(k0.station_m, k1.station_m, t);
-                                    bool centerDash = road.width_m >= 6.5f && dist < 0.22f && (station % 11.0f) < 5.5f;
-                                    BlendPixel(px, py, centerDash ? colCream : colAsphalt, 0.96f);
+                                    PaintRuttedCountrySegment(sa, sb, rutOffsetM: 1.24f, rutHalfWidthM: 0.72f, checkDry: false);
                                 }
                                 else
                                 {
-                                    float sh = 1f - Mathf.SmoothStep(halfCarriage, outerHalf, dist);
-                                    BlendPixel(px, py, colShoulder, sh * 0.85f);
+                                    c1Segments.Add((sa, sb, runningStationM, nextStationM));
                                 }
+                            }
+                            runningStationM = nextStationM;
+                        }
+                    }
+
+                    if (c1Segments.Count == 0) continue;
+
+                    // Compute global AABB per road & evaluate exact minimum distance to the C1-smoothed spline (zero overlap seams at sub-knots!)
+                    float rMinX = float.MaxValue, rMaxX = float.MinValue;
+                    float rMinZ = float.MaxValue, rMaxZ = float.MinValue;
+                    for (int s = 0; s < c1Segments.Count; s++)
+                    {
+                        var seg = c1Segments[s];
+                        rMinX = Mathf.Min(rMinX, Mathf.Min(seg.a.x, seg.b.x));
+                        rMaxX = Mathf.Max(rMaxX, Mathf.Max(seg.a.x, seg.b.x));
+                        rMinZ = Mathf.Min(rMinZ, Mathf.Min(seg.a.y, seg.b.y));
+                        rMaxZ = Mathf.Max(rMaxZ, Mathf.Max(seg.a.y, seg.b.y));
+                    }
+
+                    // Spatial bucket along Z rows for fast exact C1 distance evaluation
+                    int gx0 = Mathf.Max(0, Mathf.FloorToInt((rMinX - outerHalf - 1.2f + halfW) / mPerPxX));
+                    int gx1 = Mathf.Min(res - 1, Mathf.CeilToInt((rMaxX + outerHalf + 1.2f + halfW) / mPerPxX));
+                    int gy0 = Mathf.Max(0, Mathf.FloorToInt((rMinZ - outerHalf - 1.2f + halfD) / mPerPxZ));
+                    int gy1 = Mathf.Min(res - 1, Mathf.CeilToInt((rMaxZ + outerHalf + 1.2f + halfD) / mPerPxZ));
+
+                    for (int py = gy0; py <= gy1; py++)
+                    {
+                        float wz = -halfD + (py + 0.5f) * mPerPxZ;
+                        // Filter active C1 sub-segments within Z band of row py
+                        int rowMinPx = gx1 + 1;
+                        int rowMaxPx = gx0 - 1;
+                        List<int> rowSegs = new List<int>(16);
+                        for (int s = 0; s < c1Segments.Count; s++)
+                        {
+                            var seg = c1Segments[s];
+                            float sMinZ = Mathf.Min(seg.a.y, seg.b.y) - outerHalf - 0.8f;
+                            float sMaxZ = Mathf.Max(seg.a.y, seg.b.y) + outerHalf + 0.8f;
+                            if (wz < sMinZ || wz > sMaxZ) continue;
+                            rowSegs.Add(s);
+                            int sx0 = Mathf.FloorToInt((Mathf.Min(seg.a.x, seg.b.x) - outerHalf - 0.8f + halfW) / mPerPxX);
+                            int sx1 = Mathf.CeilToInt((Mathf.Max(seg.a.x, seg.b.x) + outerHalf + 0.8f + halfW) / mPerPxX);
+                            if (sx0 < rowMinPx) rowMinPx = sx0;
+                            if (sx1 > rowMaxPx) rowMaxPx = sx1;
+                        }
+                        if (rowSegs.Count == 0) continue;
+
+                        rowMinPx = Mathf.Max(gx0, rowMinPx);
+                        rowMaxPx = Mathf.Min(gx1, rowMaxPx);
+
+                        for (int px = rowMinPx; px <= rowMaxPx; px++)
+                        {
+                            float wx = -halfW + (px + 0.5f) * mPerPxX;
+                            Vector2 p = new Vector2(wx, wz);
+
+                            float bestDistSq = (outerHalf + 0.8f) * (outerHalf + 0.8f);
+                            float bestStation = 0f;
+                            bool hit = false;
+
+                            for (int k = 0; k < rowSegs.Count; k++)
+                            {
+                                var seg = c1Segments[rowSegs[k]];
+                                Vector2 ab = seg.b - seg.a;
+                                float lenSq = Mathf.Max(1e-5f, ab.sqrMagnitude);
+                                float t = Mathf.Clamp01(Vector2.Dot(p - seg.a, ab) / lenSq);
+                                Vector2 closest = seg.a + ab * t;
+                                float dSq = (p - closest).sqrMagnitude;
+                                if (dSq < bestDistSq)
+                                {
+                                    bestDistSq = dSq;
+                                    bestStation = Mathf.Lerp(seg.st0, seg.st1, t);
+                                    hit = true;
+                                }
+                            }
+
+                            if (!hit) continue;
+                            float dist = Mathf.Sqrt(bestDistSq);
+                            if (dist > outerHalf) continue;
+
+                            if (dist <= halfCarriage + 0.35f)
+                            {
+                                // Anti-aliased shoulder-to-carriageway blend + crisp anti-aliased cream center dashes & edge stripes!
+                                float asphEdge = 1f - Mathf.SmoothStep(halfCarriage - 0.35f, halfCarriage + 0.35f, dist);
+                                float shBase = 1f - Mathf.SmoothStep(halfCarriage, outerHalf, dist);
+                                if (shBase > 0.01f && asphEdge < 0.99f)
+                                {
+                                    BlendPixel(px, py, colShoulder, shBase * 0.85f);
+                                }
+
+                                Color32 surfaceCol = colAsphalt;
+                                if (road.width_m >= 6.5f)
+                                {
+                                    // Crisp anti-aliased cream center dashes (11m period, 5.6m mark)
+                                    float cyc = bestStation - Mathf.Floor(bestStation / 11.0f) * 11.0f;
+                                    float dashAlong = (1f - Mathf.SmoothStep(5.15f, 5.75f, cyc)) * Mathf.SmoothStep(0.0f, 0.45f, cyc);
+                                    float dashAcross = 1f - Mathf.SmoothStep(0.16f, 0.38f, dist);
+                                    float dashMask = dashAlong * dashAcross;
+
+                                    // Subtle cream outer carriageway edge lines on >= 7.0m arterial highways
+                                    float edgeMask = 0f;
+                                    if (road.width_m >= 7.0f)
+                                    {
+                                        float dEdge = Mathf.Abs(dist - (halfCarriage - 0.48f));
+                                        edgeMask = (1f - Mathf.SmoothStep(0.10f, 0.30f, dEdge)) * 0.72f;
+                                    }
+
+                                    float creamBlend = Mathf.Clamp01(Mathf.Max(dashMask, edgeMask));
+                                    if (creamBlend > 0.01f)
+                                    {
+                                        surfaceCol = Color32.Lerp(colAsphalt, colCream, creamBlend);
+                                    }
+                                }
+                                BlendPixel(px, py, surfaceCol, 0.97f * asphEdge);
+                            }
+                            else
+                            {
+                                float sh = 1f - Mathf.SmoothStep(halfCarriage, outerHalf, dist);
+                                BlendPixel(px, py, colShoulder, sh * 0.85f);
                             }
                         }
                     }
@@ -1502,17 +1746,69 @@ namespace FreeGuy.Editor
             if (File.Exists(src)) File.Copy(src, dst, overwrite: true);
         }
 
+        private static Vector2 EvaluateCentripetalCatmullRom2D(Vector2 p0, Vector2 p1, Vector2 p2, Vector2 p3, float u)
+        {
+            const float alpha = 0.5f;
+            float t0 = 0f;
+            float t1 = t0 + Mathf.Pow(Mathf.Max(1e-4f, (p1 - p0).sqrMagnitude), 0.5f * alpha);
+            float t2 = t1 + Mathf.Pow(Mathf.Max(1e-4f, (p2 - p1).sqrMagnitude), 0.5f * alpha);
+            float t3 = t2 + Mathf.Pow(Mathf.Max(1e-4f, (p3 - p2).sqrMagnitude), 0.5f * alpha);
+
+            float t = Mathf.Lerp(t1, t2, Mathf.Clamp01(u));
+            Vector2 a1 = ((t1 - t) / Mathf.Max(1e-5f, t1 - t0)) * p0 + ((t - t0) / Mathf.Max(1e-5f, t1 - t0)) * p1;
+            Vector2 a2 = ((t2 - t) / Mathf.Max(1e-5f, t2 - t1)) * p1 + ((t - t1) / Mathf.Max(1e-5f, t2 - t1)) * p2;
+            Vector2 a3 = ((t3 - t) / Mathf.Max(1e-5f, t3 - t2)) * p2 + ((t - t2) / Mathf.Max(1e-5f, t3 - t2)) * p3;
+
+            Vector2 b1 = ((t2 - t) / Mathf.Max(1e-5f, t2 - t0)) * a1 + ((t - t0) / Mathf.Max(1e-5f, t2 - t0)) * a2;
+            Vector2 b2 = ((t3 - t) / Mathf.Max(1e-5f, t3 - t1)) * a2 + ((t - t1) / Mathf.Max(1e-5f, t3 - t1)) * a3;
+
+            return ((t2 - t) / Mathf.Max(1e-5f, t2 - t1)) * b1 + ((t - t1) / Mathf.Max(1e-5f, t2 - t1)) * b2;
+        }
+
+        private static string BuildAugmentedWorldVectorsJson(string rawJson)
+        {
+            const string anchor = "\"id\": \"tay_foothill_terraces\"";
+            int idIdx = rawJson.IndexOf(anchor, StringComparison.Ordinal);
+            if (idIdx < 0)
+            {
+                idIdx = rawJson.IndexOf("\"tay_foothill_terraces\"", StringComparison.Ordinal);
+            }
+            if (idIdx < 0) return rawJson;
+
+            int objEnd = rawJson.IndexOf('}', idIdx);
+            if (objEnd < 0) return rawJson;
+
+            const string extraPresetsJson =
+                ",\n" +
+                "    {\"id\": \"closeup_spillway_plume\", \"key_label\": \"\", \"short_label\": \"Spillway Plume\", \"pos_xyz\": [-232.0, 74.5, -18.0], \"target_xyz\": [-146.0, 68.5, 92.0]},\n" +
+                "    {\"id\": \"closeup_tay_house_shan_tea\", \"key_label\": \"\", \"short_label\": \"Tay House & Tea\", \"pos_xyz\": [-575.2, 70.2, -254.2], \"target_xyz\": [-592.5, 68.5, -238.0]},\n" +
+                "    {\"id\": \"closeup_hao_nam_pier\", \"key_label\": \"\", \"short_label\": \"Hao Nam Pier\", \"pos_xyz\": [-222.5, 99.2, 312.5], \"target_xyz\": [-249.5, 93.4, 291.5]},\n" +
+                "    {\"id\": \"closeup_bridge_approach\", \"key_label\": \"\", \"short_label\": \"Bridge & Cafe Steps\", \"pos_xyz\": [-546.5, 53.6, -374.5], \"target_xyz\": [-612.0, 46.8, -424.0]},\n" +
+                "    {\"id\": \"closeup_buffalo_egret\", \"key_label\": \"\", \"short_label\": \"Buffalo & Egret\", \"pos_xyz\": [-556.5, 69.1, -283.5], \"target_xyz\": [-569.5, 67.1, -272.5]},\n" +
+                "    {\"id\": \"closeup_grass_bees\", \"key_label\": \"\", \"short_label\": \"Meadow Bees & Parting\", \"pos_xyz\": [-588.8, 69.05, -257.2], \"target_xyz\": [-597.0, 66.85, -248.8]}";
+
+            return rawJson.Substring(0, objEnd + 1) + extraPresetsJson + rawJson.Substring(objEnd + 1);
+        }
+
         private static void ConfigureDataMapTexture(
             string assetPath,
             bool linearData,
             bool readable,
-            TextureImporterCompression compression = TextureImporterCompression.Uncompressed)
+            TextureImporterCompression compression = TextureImporterCompression.Uncompressed,
+            int maxTextureSize = 2048,
+            int anisoLevel = 1)
         {
             TextureImporter importer = AssetImporter.GetAtPath(assetPath) as TextureImporter;
             if (importer == null) return;
             importer.sRGBTexture = !linearData;
             importer.isReadable = readable;
             importer.wrapMode = TextureWrapMode.Clamp;
+            importer.maxTextureSize = maxTextureSize;
+            if (anisoLevel > 1)
+            {
+                importer.filterMode = FilterMode.Trilinear;
+                importer.anisoLevel = anisoLevel;
+            }
             importer.textureCompression = compression;
             importer.SaveAndReimport();
         }
