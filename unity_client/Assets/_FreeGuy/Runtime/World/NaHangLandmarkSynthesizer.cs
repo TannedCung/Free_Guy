@@ -1930,7 +1930,7 @@ namespace FreeGuy.World
                     b.AddBox(P(-2.25f + lx, 2.54f, 4.25f + lz), new Vector3(0.055f, 0.20f, 0.055f), ColDarkTimber, rot);
                 }
             }
-            b.AddWovenBambooTray(P(-2.25f, 2.695f, 4.25f), 0.24f, 0.024f, 10, ColSedgeLight, ColBambooWall, ColRattanCord, rot);
+            b.AddWovenBambooTray(P(-2.25f, 2.695f, 4.25f), 0.24f, 0.024f, 8, ColSedgeLight, ColBambooWall, ColRattanCord, rot);
             // Lathe-sculpted clay teapot (ấm trà đất nung) with curved spout, arched rattan handle & lid knob + 4 celadon cups + tea caddy
             Vector2[] teapotProf =
             {
@@ -2039,7 +2039,7 @@ namespace FreeGuy.World
                 // Layered 3-course mái cọ palm-frond thatch tiers + shaggy golden-ochre eave frond fringes!
                 b.AddHippedRoof(P(0f, 5.62f, 0.85f), 11.2f, 2.52f, 8.9f, 0.59f, ColPalmThatchDark, ColDarkTimber, rot);
                 b.AddHippedRoof(P(0f, 6.28f, 0.85f), 8.6f, 1.92f, 6.8f, 0.68f, GhibliMeshBuilder.ScaleRgb(ColPalmThatch, 1.06f), ColDarkTimber, rot);
-                const int frondScallops = 22;
+                const int frondScallops = 14;
                 for (int fs = 0; fs < frondScallops; fs++)
                 {
                     float fx = Mathf.Lerp(-6.55f, 6.55f, fs / (float)(frondScallops - 1));
@@ -2051,12 +2051,12 @@ namespace FreeGuy.World
             else
             {
                 // Semicircular yin-yang terracotta ridge barrel tiles (ngói bò nóc) + 4 hip-rib barrel courses + eave drip-tile scallops (ngói diềm âm dương)!
-                const int ridgeTileCount = 19;
+                const int ridgeTileCount = 13;
                 for (int rt = 0; rt < ridgeTileCount; rt++)
                 {
                     float rxTile = Mathf.Lerp(-3.48f, 3.48f, rt / (float)(ridgeTileCount - 1));
                     Color32 rtCol = (rt % 2 == 0) ? ColTerracotta : GhibliMeshBuilder.ScaleRgb(ColTerracotta, 1.12f);
-                    b.AddCylinderY(P(rxTile - 0.16f, 8.32f, 0.85f), 0.32f, 0.14f, 0.13f, 7, rtCol, rot * Quaternion.Euler(0f, 0f, -90f));
+                    b.AddCylinderY(P(rxTile - 0.16f, 8.32f, 0.85f), 0.32f, 0.14f, 0.13f, 5, rtCol, rot * Quaternion.Euler(0f, 0f, -90f));
                 }
                 (Vector3 hipBot, Vector3 hipTop)[] hipRuns =
                 {
@@ -2069,13 +2069,13 @@ namespace FreeGuy.World
                 {
                     Vector3 hSpan = hipTop - hipBot;
                     Quaternion hRot = Quaternion.LookRotation(hSpan.normalized, Vector3.up) * Quaternion.Euler(90f, 0f, 0f);
-                    for (int ht = 0; ht < 10; ht++)
+                    for (int ht = 0; ht < 7; ht++)
                     {
-                        Vector3 hp = Vector3.Lerp(hipBot, hipTop, (ht + 0.5f) / 10f);
-                        b.AddCylinderY(hp, 0.54f, 0.095f, 0.088f, 6, (ht % 2 == 0) ? ColTerracottaDark : ColTerracotta, hRot);
+                        Vector3 hp = Vector3.Lerp(hipBot, hipTop, (ht + 0.5f) / 7f);
+                        b.AddCylinderY(hp, 0.54f, 0.095f, 0.088f, 5, (ht % 2 == 0) ? ColTerracottaDark : ColTerracotta, hRot);
                     }
                 }
-                const int eaveTileCountX = 28;
+                const int eaveTileCountX = 18;
                 for (int et = 0; et < eaveTileCountX; et++)
                 {
                     float ex = Mathf.Lerp(-6.62f, 6.62f, et / (float)(eaveTileCountX - 1));
@@ -2083,10 +2083,10 @@ namespace FreeGuy.World
                     float rad = yangCap ? 0.082f : 0.068f;
                     float yOff = yangCap ? 4.98f : 4.91f;
                     Color32 tc = yangCap ? ColTerracotta : ColTerracottaDark;
-                    b.AddCylinderY(P(ex, yOff,  6.18f), 0.24f, rad, rad * 0.92f, 6, tc, rot * Quaternion.Euler(108f, 0f, 0f));
-                    b.AddCylinderY(P(ex, yOff, -4.48f), 0.24f, rad, rad * 0.92f, 6, tc, rot * Quaternion.Euler(-108f, 0f, 0f));
+                    b.AddCylinderY(P(ex, yOff,  6.18f), 0.24f, rad, rad * 0.92f, 5, tc, rot * Quaternion.Euler(108f, 0f, 0f));
+                    b.AddCylinderY(P(ex, yOff, -4.48f), 0.24f, rad, rad * 0.92f, 5, tc, rot * Quaternion.Euler(-108f, 0f, 0f));
                 }
-                const int eaveTileCountZ = 20;
+                const int eaveTileCountZ = 12;
                 for (int ez = 0; ez < eaveTileCountZ; ez++)
                 {
                     float tz = Mathf.Lerp(-4.35f, 6.05f, ez / (float)(eaveTileCountZ - 1));
@@ -2094,8 +2094,8 @@ namespace FreeGuy.World
                     float rad = yangCap ? 0.080f : 0.066f;
                     float yOff = yangCap ? 4.98f : 4.91f;
                     Color32 tc = yangCap ? ColTerracotta : ColTerracottaDark;
-                    b.AddCylinderY(P( 6.72f, yOff, tz), 0.24f, rad, rad * 0.92f, 6, tc, rot * Quaternion.Euler(0f, 0f, -108f));
-                    b.AddCylinderY(P(-6.72f, yOff, tz), 0.24f, rad, rad * 0.92f, 6, tc, rot * Quaternion.Euler(0f, 0f,  108f));
+                    b.AddCylinderY(P( 6.72f, yOff, tz), 0.24f, rad, rad * 0.92f, 5, tc, rot * Quaternion.Euler(0f, 0f, -108f));
+                    b.AddCylinderY(P(-6.72f, yOff, tz), 0.24f, rad, rad * 0.92f, 5, tc, rot * Quaternion.Euler(0f, 0f,  108f));
                 }
             }
             foreach (float rx in new[] { -3.55f, 3.55f })
@@ -2144,9 +2144,9 @@ namespace FreeGuy.World
                 AppendHangingChiliBundle(b, P(chx, 4.70f, 5.22f), rot, seed: chx);
             }
             // 3 Woven Mẹt Tre winnowing trays hung on veranda posts
-            b.AddWovenBambooTray(P(-4.72f, 3.82f, 5.14f), 0.38f, 0.045f, 12, ColSedgeLight, ColBambooWall, ColRattanCord, rot * Quaternion.Euler(86f, 0f, 0f));
-            b.AddWovenBambooTray(P(-4.12f, 3.58f, 5.14f), 0.30f, 0.040f, 10, ColBambooWall, ColSedgeDark, ColRattanCord, rot * Quaternion.Euler(86f, 0f, 0f));
-            b.AddWovenBambooTray(P( 1.72f, 3.76f, 5.14f), 0.34f, 0.042f, 12, ColSedgeLight, ColBambooWall, ColRattanCord, rot * Quaternion.Euler(86f, 0f, 0f));
+            b.AddWovenBambooTray(P(-4.72f, 3.82f, 5.14f), 0.38f, 0.045f, 8, ColSedgeLight, ColBambooWall, ColRattanCord, rot * Quaternion.Euler(86f, 0f, 0f));
+            b.AddWovenBambooTray(P(-4.12f, 3.58f, 5.14f), 0.30f, 0.040f, 8, ColBambooWall, ColSedgeDark, ColRattanCord, rot * Quaternion.Euler(86f, 0f, 0f));
+            b.AddWovenBambooTray(P( 1.72f, 3.76f, 5.14f), 0.34f, 0.042f, 8, ColSedgeLight, ColBambooWall, ColRattanCord, rot * Quaternion.Euler(86f, 0f, 0f));
 
             AppendHangingBambooLantern(b, P(-4.95f, 4.78f, 5.20f), rot, 1.0f);
             AppendHangingBambooLantern(b, P( 3.25f, 4.78f, 5.20f), rot, 1.0f);
@@ -2208,33 +2208,33 @@ namespace FreeGuy.World
         private static void AppendHangingGarlicBraid(GhibliMeshBuilder b, Vector3 topAnchor, Quaternion rot, float seed)
         {
             Vector3 P(float x, float y, float z) => topAnchor + rot * new Vector3(x, y, z);
-            // Braided dry straw stem + 8 plump clustered ivory-cream highland garlic bulbs (chùm tỏi trắng)!
-            b.AddTubeAlongPolyline(new[] { P(0f, 0f, 0f), P(0.01f, -0.32f, 0.01f), P(-0.01f, -0.64f, 0f) }, 0.022f, 0.015f, 5, ColDryCornHusk, ColSedgeDark);
-            for (int g = 0; g < 8; g++)
+            // Braided dry straw stem + 5 plump clustered ivory-cream highland garlic bulbs (chùm tỏi trắng)!
+            b.AddTubeAlongPolyline(new[] { P(0f, 0f, 0f), P(0.01f, -0.32f, 0.01f), P(-0.01f, -0.64f, 0f) }, 0.022f, 0.015f, 4, ColDryCornHusk, ColSedgeDark);
+            for (int g = 0; g < 5; g++)
             {
-                float t = g / 7f;
+                float t = g / 4f;
                 float ang = g * 2.15f + seed;
                 float yBulb = Mathf.Lerp(-0.22f, -0.62f, t);
                 float rOff = 0.046f + (g % 2) * 0.014f;
                 Vector3 bulbPos = P(Mathf.Cos(ang) * rOff, yBulb, Mathf.Sin(ang) * rOff);
-                b.AddGouacheSphere(bulbPos, new Vector3(0.046f, 0.038f, 0.046f), 4, 7, ColDryCornHusk, ColGarlicIvory, rot);
+                b.AddGouacheSphere(bulbPos, new Vector3(0.046f, 0.038f, 0.046f), 3, 5, ColDryCornHusk, ColGarlicIvory, rot);
             }
         }
 
         private static void AppendHangingChiliBundle(GhibliMeshBuilder b, Vector3 topAnchor, Quaternion rot, float seed)
         {
             Vector3 P(float x, float y, float z) => topAnchor + rot * new Vector3(x, y, z);
-            // Rattan cord + jade calyx knot + 10 vibrant crimson sun-dried chili peppers (chùm ớt chỉ thiên đỏ)!
+            // Rattan cord + jade calyx knot + 6 vibrant crimson sun-dried chili peppers (chùm ớt chỉ thiên đỏ)!
             b.AddCylinderY(P(0f, -0.22f, 0f), 0.22f, 0.012f, 0.012f, 4, ColRattanCord, rot);
-            b.AddGouacheSphere(P(0f, -0.24f, 0f), new Vector3(0.052f, 0.036f, 0.052f), 4, 6, ColMossStone, ColBambooJade, rot);
-            for (int p = 0; p < 10; p++)
+            b.AddGouacheSphere(P(0f, -0.24f, 0f), new Vector3(0.052f, 0.036f, 0.052f), 3, 5, ColMossStone, ColBambooJade, rot);
+            for (int p = 0; p < 6; p++)
             {
-                float ang = (p / 10f) * Mathf.PI * 2f + seed * 0.6f;
+                float ang = (p / 6f) * Mathf.PI * 2f + seed * 0.6f;
                 float tierY = -0.30f - (p % 3) * 0.11f;
                 float rad = 0.045f + (p % 2) * 0.020f;
                 Quaternion podRot = rot * Quaternion.Euler(162f + Mathf.Sin(ang) * 18f, 0f, -Mathf.Cos(ang) * 18f);
                 Color32 podCol = (p % 3 == 0) ? ColDaoCrimson : ColChiliBright;
-                b.AddCylinderY(P(Mathf.Cos(ang) * rad, tierY, Mathf.Sin(ang) * rad), 0.16f, 0.022f, 0.004f, 5, podCol, podRot);
+                b.AddCylinderY(P(Mathf.Cos(ang) * rad, tierY, Mathf.Sin(ang) * rad), 0.16f, 0.022f, 0.004f, 4, podCol, podRot);
             }
         }
 
@@ -2245,17 +2245,17 @@ namespace FreeGuy.World
             const float coopH = 0.62f;
 
             // Grounded rattan base hoop + 3 horizontal woven bamboo belly hoops + top carry handle ring (lồng nhốt gà đan tre)
-            b.AddCylinderY(P(0f, -0.18f, 0f), 0.20f, baseR * 1.03f, baseR, 12, ColBuffLimestone, rot);
-            float[] hoopHeights = { 0.03f, 0.22f, 0.41f, 0.56f };
-            float[] hoopRadii   = { baseR, baseR * 0.94f, baseR * 0.76f, baseR * 0.44f };
+            b.AddCylinderY(P(0f, -0.18f, 0f), 0.20f, baseR * 1.03f, baseR, 8, ColBuffLimestone, rot);
+            float[] hoopHeights = { 0.03f, 0.25f, 0.48f };
+            float[] hoopRadii   = { baseR, baseR * 0.88f, baseR * 0.56f };
             for (int h = 0; h < hoopHeights.Length; h++)
             {
-                b.AddTorusRing(P(0f, hoopHeights[h], 0f), hoopRadii[h], 0.018f, 12, 4, (h % 2 == 0) ? ColRattanCord : ColBambooJade, rot);
+                b.AddTorusRing(P(0f, hoopHeights[h], 0f), hoopRadii[h], 0.018f, 8, 3, (h % 2 == 0) ? ColRattanCord : ColBambooJade, rot);
             }
-            b.AddTorusRing(P(0f, coopH + 0.02f, 0f), 0.12f, 0.016f, 8, 4, ColRattanCord, rot);
+            b.AddTorusRing(P(0f, coopH + 0.02f, 0f), 0.12f, 0.016f, 6, 3, ColRattanCord, rot);
 
-            // 12 Arched split-bamboo meridian ribs forming the classic open-lattice Vietnamese bell-dome chicken coop!
-            const int ribCount = 12;
+            // 8 Arched split-bamboo meridian ribs forming the classic open-lattice Vietnamese bell-dome chicken coop!
+            const int ribCount = 8;
             for (int r = 0; r < ribCount; r++)
             {
                 float ang = (r / (float)ribCount) * Mathf.PI * 2f;
@@ -2269,12 +2269,12 @@ namespace FreeGuy.World
                         P(ca * baseR * 0.66f, 0.48f, sa * baseR * 0.66f),
                         P(ca * 0.11f, coopH + 0.02f, sa * 0.11f)
                     },
-                    0.014f, 0.011f, 4, ColBambooWall, ColSedgeLight);
+                    0.014f, 0.011f, 3, ColBambooWall, ColSedgeLight);
             }
             // Small sliding bamboo coop door frame on +Z front + woven bamboo grain dish + 2 pecking village hens (gà bản)!
             b.AddBox(P(0f, 0.18f, baseR * 0.95f), new Vector3(0.24f, 0.26f, 0.035f), ColWarmTimber, rot);
             b.AddWovenBambooTray(P(0.68f, 0.01f, 0.36f), 0.20f, 0.032f, 8, ColSedgeLight, ColBambooWall, ColRattanCord, rot);
-            b.AddCylinderY(P(0.68f, 0.022f, 0.36f), 0.024f, 0.13f, 0.08f, 7, ColMaizeGold, rot);
+            b.AddCylinderY(P(0.68f, 0.022f, 0.36f), 0.024f, 0.13f, 0.08f, 6, ColMaizeGold, rot);
 
             (Vector3 henPos, float henYaw, Color32 plumage)[] hens =
             {
@@ -2284,8 +2284,8 @@ namespace FreeGuy.World
             foreach (var (henPos, henYaw, plumage) in hens)
             {
                 Quaternion hRot = rot * Quaternion.Euler(0f, henYaw, 0f);
-                b.AddGouacheSphere(henPos + Vector3.up * 0.13f, new Vector3(0.085f, 0.075f, 0.115f), 4, 7, ColDarkTimber, plumage, hRot);
-                b.AddGouacheSphere(henPos + hRot * new Vector3(0f, 0.21f, 0.09f), new Vector3(0.045f, 0.045f, 0.048f), 4, 6, plumage, plumage, hRot);
+                b.AddGouacheSphere(henPos + Vector3.up * 0.13f, new Vector3(0.085f, 0.075f, 0.115f), 3, 5, ColDarkTimber, plumage, hRot);
+                b.AddGouacheSphere(henPos + hRot * new Vector3(0f, 0.21f, 0.09f), new Vector3(0.045f, 0.045f, 0.048f), 3, 5, plumage, plumage, hRot);
                 b.AddBox(henPos + hRot * new Vector3(0f, 0.26f, 0.09f), new Vector3(0.014f, 0.032f, 0.042f), ColChiliBright, hRot);
                 b.AddCylinderY(henPos + hRot * new Vector3(0f, 0.20f, 0.13f), 0.035f, 0.014f, 0.002f, 4, ColTurmericGold, hRot * Quaternion.Euler(90f, 0f, 0f));
                 b.AddBox(henPos + hRot * new Vector3(0f, 0.18f, -0.11f), new Vector3(0.035f, 0.08f, 0.07f), ColDarkTimber, hRot * Quaternion.Euler(-28f, 0f, 0f));
@@ -2295,17 +2295,17 @@ namespace FreeGuy.World
         private static void AppendHangingMaizeBundle(GhibliMeshBuilder b, Vector3 topAnchor, Quaternion rot, float seed)
         {
             Vector3 P(float x, float y, float z) => topAnchor + rot * new Vector3(x, y, z);
-            // Rattan cord + splayed dry corn-husk crown (lá bi ngô khô) + 6 clustered golden/amber maize cobs!
+            // Rattan cord + splayed dry corn-husk crown (lá bi ngô khô) + 4 clustered golden/amber maize cobs!
             b.AddCylinderY(P(0f, -0.24f, 0f), 0.26f, 0.014f, 0.014f, 4, ColRattanCord, rot);
-            b.AddCylinderY(P(0f, -0.36f, 0f), 0.18f, 0.15f, 0.03f, 7, ColDryCornHusk, rot);
-            for (int c = 0; c < 6; c++)
+            b.AddCylinderY(P(0f, -0.36f, 0f), 0.18f, 0.15f, 0.03f, 6, ColDryCornHusk, rot);
+            for (int c = 0; c < 4; c++)
             {
-                float ang = (c / 6f) * Mathf.PI * 2f + seed * 0.45f;
+                float ang = (c / 4f) * Mathf.PI * 2f + seed * 0.45f;
                 float ringR = (c % 2 == 0) ? 0.075f : 0.095f;
                 float dropY = (c % 2 == 0) ? -0.62f : -0.69f;
                 Color32 cobCol = (c % 3 == 0) ? ColMaizeDeep : ColMaizeGold;
                 Quaternion cobRot = rot * Quaternion.Euler(Mathf.Sin(ang) * 16f, 0f, -Mathf.Cos(ang) * 16f);
-                b.AddCylinderY(P(Mathf.Cos(ang) * ringR, dropY, Mathf.Sin(ang) * ringR), 0.32f, 0.038f, 0.052f, 6, cobCol, cobRot);
+                b.AddCylinderY(P(Mathf.Cos(ang) * ringR, dropY, Mathf.Sin(ang) * ringR), 0.32f, 0.038f, 0.052f, 5, cobCol, cobRot);
             }
         }
 
@@ -2321,6 +2321,8 @@ namespace FreeGuy.World
 
         private static void AppendSplitFirewoodCrib(GhibliMeshBuilder b, Vector3 origin, Quaternion rot, int rows, int colsPerRow, float logLenM)
         {
+            rows = Mathf.Min(rows, 3);
+            colsPerRow = Mathf.Min(colsPerRow, 4);
             Vector3 P(float x, float y, float z) => origin + rot * new Vector3(x, y, z);
             float cribHalfW = colsPerRow * 0.072f + 0.08f;
             float cribH = rows * 0.115f + 0.24f;
@@ -2339,7 +2341,7 @@ namespace FreeGuy.World
                 {
                     float xLog = -((cnt - 1) * 0.132f) * 0.5f + c * 0.132f;
                     Color32 logCol = ((r + c) % 2 == 0) ? ColWarmTimber : ColDarkTimber;
-                    b.AddCylinderY(P(xLog, yLog, -logLenM * 0.5f), logLenM, 0.058f, 0.054f, 6, logCol, rot * Quaternion.Euler(90f, 0f, 0f));
+                    b.AddCylinderY(P(xLog, yLog, -logLenM * 0.5f), logLenM, 0.058f, 0.054f, 5, logCol, rot * Quaternion.Euler(90f, 0f, 0f));
                 }
             }
         }
@@ -4466,20 +4468,20 @@ namespace FreeGuy.World
                     b.AddCylinderY(new Vector3(lx, pontoonDeckY + 3.20f, lz), 0.11f, 0.22f, 0.02f, 8, ColTerracottaDark);
                 }
             }
-            // Central pontoon welcome portal arch + double-sided 'BẾN THUYỀN HÀO NAM' 3D relief signboard!
+            // Central pontoon welcome portal arch + double-sided 'BẾN THUYỀN HÀO NAM' 3D relief signboard (elevated clear above cruiser flag mast!)
             foreach (float px in new[] { -2.45f, 2.45f })
             {
-                b.AddCylinderY(new Vector3(px, pontoonDeckY + 0.06f, ponZ + 1.45f), 3.35f, 0.095f, 0.082f, 7, ColDarkTimber);
+                b.AddCylinderY(new Vector3(px, pontoonDeckY + 0.06f, ponZ + 0.95f), 4.24f, 0.095f, 0.082f, 7, ColDarkTimber);
             }
-            b.AddHippedRoof(new Vector3(0f, pontoonDeckY + 3.38f, ponZ + 1.45f), 5.85f, 0.68f, 1.32f, 0.55f, ColTerracotta, ColDarkTimber);
-            b.AddBox(new Vector3(0f, pontoonDeckY + 2.92f, ponZ + 1.45f), new Vector3(4.56f, 0.72f, 0.14f), ColTayIndigo);
-            b.AddBox(new Vector3(0f, pontoonDeckY + 2.92f, ponZ + 1.52f), new Vector3(4.28f, 0.52f, 0.04f), ColCreamMarking);
-            b.AddBox(new Vector3(0f, pontoonDeckY + 2.92f, ponZ + 1.38f), new Vector3(4.28f, 0.52f, 0.04f), ColCreamMarking);
-            AppendSignboardReliefText(b, new Vector3(0f, pontoonDeckY + 2.91f, ponZ + 1.54f), Quaternion.identity, "BẾN THUYỀN HÀO NAM", 3.96f, 0.25f, 0.038f, ColTayIndigo);
-            AppendSignboardReliefText(b, new Vector3(0f, pontoonDeckY + 2.91f, ponZ + 1.36f), Quaternion.Euler(0f, 180f, 0f), "BẾN THUYỀN HÀO NAM", 3.96f, 0.25f, 0.038f, ColTayIndigo);
+            b.AddHippedRoof(new Vector3(0f, pontoonDeckY + 4.28f, ponZ + 0.95f), 5.85f, 0.68f, 1.32f, 0.55f, ColTerracotta, ColDarkTimber);
+            b.AddBox(new Vector3(0f, pontoonDeckY + 3.82f, ponZ + 0.95f), new Vector3(4.56f, 0.72f, 0.14f), ColTayIndigo);
+            b.AddBox(new Vector3(0f, pontoonDeckY + 3.82f, ponZ + 1.02f), new Vector3(4.28f, 0.52f, 0.04f), ColCreamMarking);
+            b.AddBox(new Vector3(0f, pontoonDeckY + 3.82f, ponZ + 0.88f), new Vector3(4.28f, 0.52f, 0.04f), ColCreamMarking);
+            AppendSignboardReliefText(b, new Vector3(0f, pontoonDeckY + 3.81f, ponZ + 1.04f), Quaternion.identity, "BẾN THUYỀN HÀO NAM", 3.96f, 0.25f, 0.038f, ColTayIndigo);
+            AppendSignboardReliefText(b, new Vector3(0f, pontoonDeckY + 3.81f, ponZ + 0.86f), Quaternion.Euler(0f, 180f, 0f), "BẾN THUYỀN HÀO NAM", 3.96f, 0.25f, 0.038f, ColTayIndigo);
 
-            AppendFestoonLanternString(b, new Vector3(-7.55f, pontoonDeckY + 2.92f, ponZ + 1.85f), new Vector3(-2.45f, pontoonDeckY + 3.12f, ponZ + 1.45f), 0.38f, 5);
-            AppendFestoonLanternString(b, new Vector3( 2.45f, pontoonDeckY + 3.12f, ponZ + 1.45f), new Vector3( 7.55f, pontoonDeckY + 2.92f, ponZ + 1.85f), 0.38f, 5);
+            AppendFestoonLanternString(b, new Vector3(-7.55f, pontoonDeckY + 2.92f, ponZ + 1.85f), new Vector3(-2.45f, pontoonDeckY + 3.85f, ponZ + 0.95f), 0.38f, 5);
+            AppendFestoonLanternString(b, new Vector3( 2.45f, pontoonDeckY + 3.85f, ponZ + 0.95f), new Vector3( 7.55f, pontoonDeckY + 2.92f, ponZ + 1.85f), 0.38f, 5);
 
             return b.ToMesh("HaoNamTouristPier_Mesh");
         }
@@ -4695,10 +4697,10 @@ namespace FreeGuy.World
 
                 // Taut fine monofilament/silk line dropping from rod tip to red-and-ivory spherical bobber float + water ripple!
                 Vector3 tip = rodPts[5];
-                Vector3 bobber = new Vector3(tip.x, 0.022f, tip.z + 0.14f);
-                b.AddTubeAlongPolyline(new[] { tip, bobber + Vector3.up * 0.04f }, 0.0045f, 0.0040f, 4, ColCreamMarking, ColCreamMarking);
-                b.AddGouacheSphere(bobber, new Vector3(0.036f, 0.052f, 0.036f), 4, 7, ColGarlicIvory, ColChiliBright);
-                b.AddTorusRing(new Vector3(bobber.x, 0.012f, bobber.z), 0.16f, 0.009f, 10, 4, ColJadeStream);
+                Vector3 bobber = new Vector3(tip.x, 0.025f, tip.z + 0.14f);
+                b.AddTubeAlongPolyline(new[] { tip, bobber + Vector3.up * 0.055f }, 0.0050f, 0.0045f, 4, ColCreamMarking, ColCreamMarking);
+                b.AddGouacheSphere(bobber, new Vector3(0.048f, 0.068f, 0.048f), 4, 7, ColGarlicIvory, ColChiliBright);
+                b.AddTorusRing(new Vector3(bobber.x, 0.012f, bobber.z), 0.18f, 0.010f, 10, 4, ColJadeStream);
             }
 
             return b.ToMesh("DiemCauCaAnglingJetty_Mesh");
@@ -5531,15 +5533,11 @@ namespace FreeGuy.World
             Vector3 center = new Vector3(0f, 10f, 0f);
             float s = seed * 1.37f;
 
-            // Towering Miyazaki / Kazuo Oga cumulus cloud bank: broad flat periwinkle anvil base + 7 velvety ivory turrets (rings:10, sectors:16!)
-            b.AddGouacheCloudPuff(new Vector3(  0f, -8f,   0f), center, new Vector3(84f, 20f, 44f), 10, 16, creamMid,   periwinkleBase, s + 1.1f);
-            b.AddGouacheCloudPuff(new Vector3(-48f, -2f,   6f), center, new Vector3(46f, 22f, 32f), 10, 16, ivoryCrown, periwinkleBase, s + 2.3f);
-            b.AddGouacheCloudPuff(new Vector3( 48f, -1f,  -5f), center, new Vector3(48f, 23f, 33f), 10, 16, ivoryCrown, periwinkleBase, s + 3.7f);
-            b.AddGouacheCloudPuff(new Vector3(-28f, 12f,   5f), center, new Vector3(46f, 30f, 34f), 10, 16, ivoryCrown, periwinkleBase, s + 5.1f);
-            b.AddGouacheCloudPuff(new Vector3( 26f, 15f,  -4f), center, new Vector3(50f, 34f, 35f), 10, 16, ivoryCrown, periwinkleBase, s + 6.9f);
-            b.AddGouacheCloudPuff(new Vector3( -4f, 26f,   2f), center, new Vector3(44f, 33f, 32f), 10, 16, ivoryCrown, creamMid,       s + 8.4f);
-            b.AddGouacheCloudPuff(new Vector3( 14f, 29f,   3f), center, new Vector3(34f, 26f, 26f), 10, 16, ivoryCrown, creamMid,       s + 9.8f);
-            b.AddGouacheCloudPuff(new Vector3(-16f,  6f, -16f), center, new Vector3(38f, 22f, 26f), 10, 16, ivoryCrown, periwinkleBase, s + 11.2f);
+            // Lightweight low-poly billowing horizon cumulus silhouette with smooth vertex normals (sky cathedral shader carries detail!)
+            b.AddGouacheCloudPuff(new Vector3(  0f, -6f,   0f), center, new Vector3(84f, 20f, 42f), 4, 6, creamMid,   periwinkleBase, s + 1.1f);
+            b.AddGouacheCloudPuff(new Vector3(-36f,  8f,   4f), center, new Vector3(48f, 26f, 32f), 4, 6, ivoryCrown, periwinkleBase, s + 5.1f);
+            b.AddGouacheCloudPuff(new Vector3( 34f, 10f,  -4f), center, new Vector3(50f, 30f, 34f), 4, 6, ivoryCrown, periwinkleBase, s + 6.9f);
+            b.AddGouacheCloudPuff(new Vector3(  2f, 24f,   2f), center, new Vector3(44f, 32f, 30f), 4, 6, ivoryCrown, creamMid,       s + 8.4f);
 
             return b.ToMesh($"CumulusCloud_{seed}_Mesh");
         }

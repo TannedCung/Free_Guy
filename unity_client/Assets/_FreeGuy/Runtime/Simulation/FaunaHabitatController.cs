@@ -109,6 +109,7 @@ namespace FreeGuy.Simulation
             public float SpeedMps;
             public float BaseAltitudeOffsetM;
             public FaunaMemberState[] Members;
+            public bool IsSubtreeVisible = true;
         }
 
         private static readonly int IdDayFactor = Shader.PropertyToID("_FreeGuyDayFactor");
@@ -154,12 +155,18 @@ namespace FreeGuy.Simulation
         private WorldHeightSampler _heightSampler;
         private Material _cachedRuntimeMat;
         private bool _supplementalZonesSpawned;
+        private int _qualityLevel = 1;
 
         public int HabitatCount => _flockList.Count;
 
         public void SetHeightSampler(WorldHeightSampler sampler)
         {
             _heightSampler = sampler;
+        }
+
+        public void SetQualityLevel(int level)
+        {
+            _qualityLevel = Mathf.Clamp(level, 0, 2);
         }
 
         public void SyncEcologicalZones(EcologicalZoneManifest[] zones)
@@ -271,10 +278,10 @@ namespace FreeGuy.Simulation
                 prefab_key = "Fauna_WaterBuffalo",
                 count = 2,
                 center_x = -568.0f,
-                center_y = 65.4f,
+                center_y = 66.2f,
                 center_z = -274.0f,
-                patrol_radius_m = 9.5f,
-                speed_m_per_s = 1.6f
+                patrol_radius_m = 4.2f,
+                speed_m_per_s = 1.05f
             });
 
             // 4. Playful Bắc Hà Highland Spitz Village Dogs patrolling Tày Foothill Courtyard lawn margin
@@ -684,13 +691,16 @@ namespace FreeGuy.Simulation
             bool hasCam = cam != null;
             Vector3 camPos = hasCam ? cam.transform.position : Vector3.zero;
             int frameCount = Time.frameCount;
-            const float farThrottleSq = 175f * 175f;
-            const float cullDistSq = 380f * 380f;
-            const float beeCullDistSq = 125f * 125f;
+            const float farThrottleSq = 155f * 155f;
+            float cullDistM = _qualityLevel <= 0 ? 125f : (_qualityLevel == 1 ? 210f : 360f);
+            float cullDistSq = cullDistM * cullDistM;
+            float beeCullDistSq = _qualityLevel <= 0 ? 75f * 75f : 125f * 125f;
 
             for (int i = 0; i < _flockList.Count; i++)
             {
                 HabitatFlockRuntime flock = _flockList[i];
+                FaunaMemberState[] members = flock.Members;
+                int count = members.Length;
                 float stepDt = dt;
                 if (hasCam)
                 {
@@ -698,7 +708,29 @@ namespace FreeGuy.Simulation
                     float maxSq = flock.Behavior == FaunaBehaviorKind.BuzzingHoneybee ? beeCullDistSq : cullDistSq;
                     if (distSq > maxSq)
                     {
+                        if (flock.IsSubtreeVisible)
+                        {
+                            flock.IsSubtreeVisible = false;
+                            for (int m = 0; m < count; m++)
+                            {
+                                if (members[m].Root != null)
+                                {
+                                    members[m].Root.gameObject.SetActive(false);
+                                }
+                            }
+                        }
                         continue;
+                    }
+                    if (!flock.IsSubtreeVisible)
+                    {
+                        flock.IsSubtreeVisible = true;
+                        for (int m = 0; m < count; m++)
+                        {
+                            if (members[m].Root != null)
+                            {
+                                members[m].Root.gameObject.SetActive(true);
+                            }
+                        }
                     }
                     if (distSq > farThrottleSq)
                     {
@@ -709,9 +741,6 @@ namespace FreeGuy.Simulation
                         stepDt = Mathf.Min(0.12f, dt * 3f);
                     }
                 }
-
-                FaunaMemberState[] members = flock.Members;
-                int count = members.Length;
 
                 for (int m = 0; m < count; m++)
                 {
@@ -1391,7 +1420,17 @@ namespace FreeGuy.Simulation
             {
                 return FaunaBehaviorKind.FlutteringButterfly;
             }
-            if (hay.Contains("carp") || hay.Contains("fish") || hay.Contains("cá "))
+            // Check terrestrial quadrupeds BEFORE bird/egret/fish branches so "Water Buffalo ... & Cattle Egret" stays terrestrial!
+            if (hay.Contains("buffalo") || hay.Contains("trâu") ||
+                hay.Contains("deer") || hay.Contains("hươu") ||
+                hay.Contains("horse") || hay.Contains("ngựa") ||
+                hay.Contains("goat") || hay.Contains("dê") ||
+                hay.Contains("monkey") || hay.Contains("voọc") ||
+                hay.Contains("dog") || hay.Contains("chó"))
+            {
+                return FaunaBehaviorKind.GrazingTerrestrial;
+            }
+            if ((hay.Contains("carp") || hay.Contains("fish") || hay.Contains("cá ")) && !hay.Contains("kingfisher"))
             {
                 return FaunaBehaviorKind.AquaticFishSchool;
             }

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using FreeGuy.Gameplay;
 using FreeGuy.Simulation;
 using UnityEngine;
@@ -360,16 +361,16 @@ namespace FreeGuy.World
             }
             else if (level == 1)
             {
-                maxTreeCullDistanceM = 1350.0f;
-                maxGrassCullDistanceM = 165.0f;
-                maxWildflowerCullDistanceM = 145.0f;
-                maxBananaFernCullDistanceM = 360.0f;
-                maxFireflyCullDistanceM = 200.0f;
-                maxKomorebiCullDistanceM = 340.0f;
-                maxPollenCullDistanceM = 125.0f;
-                _shadowTreeDistM = 210.0f;
-                _lodSplitDistM = 190.0f;
-                _grassLod0DistM = 38.0f;
+                maxTreeCullDistanceM = 1080.0f;
+                maxGrassCullDistanceM = 135.0f;
+                maxWildflowerCullDistanceM = 115.0f;
+                maxBananaFernCullDistanceM = 240.0f;
+                maxFireflyCullDistanceM = 160.0f;
+                maxKomorebiCullDistanceM = 250.0f;
+                maxPollenCullDistanceM = 95.0f;
+                _shadowTreeDistM = 135.0f;
+                _lodSplitDistM = 145.0f;
+                _grassLod0DistM = 32.0f;
             }
             else
             {
@@ -494,6 +495,44 @@ namespace FreeGuy.World
                 ? new Vector4(worldPos.x, worldPos.y, worldPos.z, partingRadiusM)
                 : Vector4.zero;
             Shader.SetGlobalVector(IdInteractorPos, _manualInteractorVec);
+        }
+
+        public void SetInteractorPositionCsv(string xyzRadiusCsv)
+        {
+            if (string.IsNullOrWhiteSpace(xyzRadiusCsv))
+            {
+                ClearInteractorOverride();
+                return;
+            }
+
+            string trimmed = xyzRadiusCsv.Trim();
+            if (string.Equals(trimmed, "clear", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(trimmed, "off", StringComparison.OrdinalIgnoreCase))
+            {
+                ClearInteractorOverride();
+                return;
+            }
+
+            string[] parts = trimmed.Split(',');
+            if (parts.Length < 3)
+            {
+                return;
+            }
+
+            if (!float.TryParse(parts[0].Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out float x) ||
+                !float.TryParse(parts[1].Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out float y) ||
+                !float.TryParse(parts[2].Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out float z))
+            {
+                return;
+            }
+
+            float radius = 1.85f;
+            if (parts.Length >= 4)
+            {
+                float.TryParse(parts[3].Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out radius);
+            }
+
+            SetInteractorPosition(new Vector3(x, y, z), radius);
         }
 
         public void ClearInteractorOverride()

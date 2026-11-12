@@ -578,13 +578,13 @@ namespace FreeGuy.Characters
                     break;
 
                 case "khan_cham_tay":
-                    // Pleated deep-indigo Tày Khăn chàm headscarf + pale-indigo selvedge fold + silver Trâm bạc hairpin
-                    AddPart(_socketPartsScratch, GetSphereMesh(), new Vector3(0f, -0.010f, -0.014f), new Vector3(-8f, 0f, 4f), new Vector3(0.258f, 0.132f, 0.264f), indigo);
-                    AddPart(_socketPartsScratch, GetTorusMesh(), new Vector3(0f, -0.028f, 0.002f), new Vector3(8f, 0f, -5f), new Vector3(0.124f, 0.058f, 0.126f), indigo);
-                    AddPart(_socketPartsScratch, GetTorusMesh(), new Vector3(0.004f, -0.008f, 0.006f), new Vector3(-6f, 12f, 7f), new Vector3(0.122f, 0.048f, 0.124f), indigoLight);
-                    AddPart(_socketPartsScratch, GetSphereMesh(), new Vector3(0f, -0.058f, -0.125f), Vector3.zero, new Vector3(0.076f, 0.054f, 0.054f), indigo);
-                    AddPart(_socketPartsScratch, GetCylinderMesh(), new Vector3(0.084f, -0.030f, -0.094f), new Vector3(14f, -18f, 68f), new Vector3(0.009f, 0.132f, 0.009f), silver);
-                    AddPart(_socketPartsScratch, GetSphereMesh(), new Vector3(0.140f, -0.006f, -0.076f), Vector3.zero, new Vector3(0.020f, 0.020f, 0.020f), silver);
+                    // Pleated deep-indigo Tày Khăn chàm headscarf seated level across crown/brow (<= 4 deg gentle tilt) + pale-indigo selvedge fold + silver Trâm bạc hairpin
+                    AddPart(_socketPartsScratch, GetSphereMesh(), new Vector3(0f, -0.024f, 0.004f), new Vector3(3.5f, 0f, 1.5f), new Vector3(0.264f, 0.128f, 0.270f), indigo);
+                    AddPart(_socketPartsScratch, GetTorusMesh(), new Vector3(0f, -0.044f, 0.010f), new Vector3(4f, 0f, -2f), new Vector3(0.126f, 0.056f, 0.130f), indigo);
+                    AddPart(_socketPartsScratch, GetTorusMesh(), new Vector3(0.002f, -0.026f, 0.012f), new Vector3(2f, 8f, 3f), new Vector3(0.124f, 0.046f, 0.128f), indigoLight);
+                    AddPart(_socketPartsScratch, GetSphereMesh(), new Vector3(0f, -0.064f, -0.122f), Vector3.zero, new Vector3(0.076f, 0.054f, 0.054f), indigo);
+                    AddPart(_socketPartsScratch, GetCylinderMesh(), new Vector3(0.084f, -0.036f, -0.090f), new Vector3(8f, -18f, 68f), new Vector3(0.009f, 0.132f, 0.009f), silver);
+                    AddPart(_socketPartsScratch, GetSphereMesh(), new Vector3(0.140f, -0.012f, -0.072f), Vector3.zero, new Vector3(0.020f, 0.020f, 0.020f), silver);
                     break;
 
                 case "conical_non_la":
