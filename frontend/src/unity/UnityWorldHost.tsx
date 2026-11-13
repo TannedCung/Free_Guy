@@ -1005,13 +1005,13 @@ export default function UnityWorldHost({
         const instance = await window.createUnityInstance(
           canvasRef.current,
           {
-            dataUrl: `${UNITY_BUILD_BASE_URL}/FreeGuyWeb.data.unityweb?v=2.8.0`,
-            frameworkUrl: `${UNITY_BUILD_BASE_URL}/FreeGuyWeb.framework.js.unityweb?v=2.8.0`,
-            codeUrl: `${UNITY_BUILD_BASE_URL}/FreeGuyWeb.wasm.unityweb?v=2.8.0`,
+            dataUrl: `${UNITY_BUILD_BASE_URL}/FreeGuyWeb.data.unityweb?v=2.9.0`,
+            frameworkUrl: `${UNITY_BUILD_BASE_URL}/FreeGuyWeb.framework.js.unityweb?v=2.9.0`,
+            codeUrl: `${UNITY_BUILD_BASE_URL}/FreeGuyWeb.wasm.unityweb?v=2.9.0`,
             streamingAssetsUrl: UNITY_ADDRESSABLES_URL,
             companyName: 'FreeGuy',
             productName: 'NaHangGhibliWorld',
-            productVersion: '2.8.0',
+            productVersion: '2.9.0',
             devicePixelRatio: computeTargetPixelRatio(
               qualityTierRef.current,
               isCaptureModeRef.current,
@@ -1902,7 +1902,7 @@ export default function UnityWorldHost({
           {simDrawerOpen && (
             <div
               data-testid="unity-sim-drawer"
-              className="pointer-events-auto absolute top-[138px] left-3 z-10 flex w-76 flex-col gap-1.5 rounded-xl border-[1.5px] border-[#8c6d46]/85 bg-[#f7f0dc]/96 p-2.5 text-[10px] text-[#23333d] shadow-[0_8px_24px_rgba(18,28,34,0.42)]"
+              className="pointer-events-auto absolute top-[168px] left-3 z-10 flex w-76 flex-col gap-1.5 rounded-xl border-[1.5px] border-[#8c6d46]/85 bg-[#f7f0dc]/96 p-2.5 text-[10px] text-[#23333d] shadow-[0_8px_24px_rgba(18,28,34,0.42)]"
             >
               <div className="flex items-center justify-between border-b border-[#8c6d46]/30 pb-1">
                 <div>
