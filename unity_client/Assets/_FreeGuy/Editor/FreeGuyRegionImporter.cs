@@ -123,9 +123,12 @@ namespace FreeGuy.Editor
             CopyIfExists(
                 Path.Combine(repoRootDir, "frontend/src/world3d_nahang/data/ghibli_detail_placements.json"),
                 Path.Combine(projectRoot, detailPlacementsAssetPath));
-            CopyIfExists(
-                Path.Combine(repoRootDir, "frontend/src/world3d_nahang/data/ghibli_vivid_ponds.json"),
-                Path.Combine(projectRoot, vividPondsAssetPath));
+            string vividPondsSrcPath = Path.Combine(repoRootDir, "frontend/src/world3d_nahang/data/ghibli_vivid_ponds.json");
+            if (File.Exists(vividPondsSrcPath))
+            {
+                string vividPondsJson = StripOpenReservoirShoalFromVividPondsJson(File.ReadAllText(vividPondsSrcPath));
+                File.WriteAllText(Path.Combine(projectRoot, vividPondsAssetPath), vividPondsJson);
+            }
             AssetDatabase.Refresh();
 
             string paletteAtlasAssetPath = "Assets/_FreeGuy/Art/Textures/KazuoOgaPaletteAtlas.png";
@@ -198,8 +201,8 @@ namespace FreeGuy.Editor
                 {
                     m.SetFloat("_ScrollSpeed", 1.2f);
                     m.SetFloat("_IsMistPuff", 1.0f);
-                    m.SetFloat("_SunRainbowHint", 0.44f);
-                    m.SetFloat("_MistOpacity", 0.32f);
+                    m.SetFloat("_SunRainbowHint", 0.46f);
+                    m.SetFloat("_MistOpacity", 0.58f);
                 });
 
             Material craftSteamMat = CreateAndSaveMaterial(
@@ -210,7 +213,7 @@ namespace FreeGuy.Editor
                     m.SetFloat("_ScrollSpeed", 0.85f);
                     m.SetFloat("_IsMistPuff", 1.0f);
                     m.SetFloat("_SunRainbowHint", 0.0f);
-                    m.SetFloat("_MistOpacity", 0.62f);
+                    m.SetFloat("_MistOpacity", 0.65f);
                 });
 
             Material foliageBroadleafMat = CreateAndSaveMaterial(
@@ -380,7 +383,7 @@ namespace FreeGuy.Editor
 
             CreateGlobalGhibliPostProcessVolume();
 
-            // 6. Welded 4x4 Core Terrain Meshes (513x513) + Seamless 257x257 Horizon Mountain Skirt
+            // 6. Welded 4x4 Core Terrain Meshes (257x257 stride-2 valley grid) + Seamless Downsampled Horizon Mountain Skirt
             GameObject terrainRoot = new GameObject("TerrainAndHorizonSkirt");
             BuildCoreTerrainMeshTiles(sampler, coreTerrainMat, terrainRoot.transform, FindLandmark(manifest, "powerhouse"));
             if (skirtRawBytes != null && skirtRawBytes.Length >= manifest.meta.skirt_heightmap_res * manifest.meta.skirt_heightmap_res * 2)
@@ -388,7 +391,7 @@ namespace FreeGuy.Editor
                 Mesh skirtMesh = SaveGeneratedMesh(
                     BuildSeamlessSkirtMesh(manifest, skirtRawBytes, sampler),
                     "NaHangHorizonSkirt_Mesh");
-                SpawnStaticMeshObject("NaHangHorizonMountainSkirt", skirtMesh, skirtTerrainMat, terrainRoot.transform, addCollider: false);
+                SpawnStaticMeshObject("NaHangHorizonMountainSkirt", skirtMesh, skirtTerrainMat, terrainRoot.transform, addCollider: false, castShadows: false);
             }
 
             // 7. Physically Bounded Reservoir (92.0m) & Tailrace/Sông Gâm (42.0m) Water Meshes
@@ -459,7 +462,7 @@ namespace FreeGuy.Editor
                 Mesh switchyardMicroMesh = SaveGeneratedMesh(
                     HydroAndCivilDetailSynthesizer.BuildSwitchyardMicroDetailsMesh(subLm, phLm, sampler),
                     "SwitchyardMicroDetails_Mesh");
-                SpawnStaticMeshObject("Switchyard_220kV_MicroDetails", switchyardMicroMesh, gouacheArchMat, landmarksRoot.transform, addCollider: false);
+                SpawnStaticMeshObject("Switchyard_220kV_MicroDetails", switchyardMicroMesh, gouacheArchMat, landmarksRoot.transform, addCollider: false, castShadows: false);
             }
 
             // Riverside Tày Watermill Sawmill & Cam-Drop Trip-Hammer Forge Compound (with [C] Cutaway Roof/Shutters)
@@ -489,7 +492,9 @@ namespace FreeGuy.Editor
             }
 
             // Vernacular Tày Stilt Homesteads, Riverside Café, Glamping & True 8-Column Octagonal Scenic Overlook Pavilions
-            GhibliMeshBuilder vernacularBatch = new GhibliMeshBuilder();
+            // Split into per-cluster colliderless meshes so URP frustum-culls distant villages instead of shading 298K tris globally!
+            GameObject vernacularRoot = new GameObject("Tay_Vernacular_Villages_And_Riverside_Cafe");
+            vernacularRoot.transform.SetParent(landmarksRoot.transform, worldPositionStays: false);
             int stiltIdx = 0;
             if (manifest.landmarks != null)
             {
@@ -499,7 +504,8 @@ namespace FreeGuy.Editor
                     {
                         bool isFoothillCraftCluster = lm.id == "tay_homestead_west_1" || lm.id == "tay_homestead_west_2";
                         bool useClayTileRoof = isFoothillCraftCluster || (stiltIdx % 2 == 1);
-                        NaHangLandmarkSynthesizer.AppendTayStiltHomestead(vernacularBatch, lm.Position, lm.Rotation, clayTileRoof: useClayTileRoof);
+                        GhibliMeshBuilder clusterBatch = new GhibliMeshBuilder();
+                        NaHangLandmarkSynthesizer.AppendTayStiltHomestead(clusterBatch, lm.Position, lm.Rotation, clayTileRoof: useClayTileRoof);
 
                         // Add a companion secondary barn/pavilion nearby for outer homesteads (west_1/west_2 already have the 4-pavilion Craft Courtyard!)
                         if (!isFoothillCraftCluster)
@@ -509,33 +515,50 @@ namespace FreeGuy.Editor
                             if (barnPos.y > sampler.SampleWaterSurfaceY(barnPos.x, barnPos.z) + 1.2f)
                             {
                                 NaHangLandmarkSynthesizer.AppendTayStiltHomestead(
-                                    vernacularBatch,
+                                    clusterBatch,
                                     barnPos,
                                     lm.Rotation * Quaternion.Euler(0f, 24f, 0f),
                                     clayTileRoof: false);
                             }
                         }
+                        string clusterMeshName = $"Vernacular_{lm.id}_Mesh";
+                        Mesh clusterMesh = SaveGeneratedMesh(clusterBatch.ToMesh(clusterMeshName), clusterMeshName);
+                        SpawnStaticMeshObject($"TayHomestead_{lm.id}", clusterMesh, gouacheArchMat, vernacularRoot.transform, addCollider: false);
                         stiltIdx++;
                     }
                     else if (lm.id == "se_dam_viewpoint" || lm.id == "forested_eastern_island")
                     {
+                        GhibliMeshBuilder ovBatch = new GhibliMeshBuilder();
                         float octScale = lm.id == "forested_eastern_island" ? 0.80f : 1.0f;
                         HydroAndCivilDetailSynthesizer.AppendOctagonalOverlookPavilion(
-                            vernacularBatch,
+                            ovBatch,
                             lm.Position,
                             lm.Rotation,
                             scale: octScale);
+                        string ovMeshName = $"Vernacular_{lm.id}_Mesh";
+                        Mesh ovMesh = SaveGeneratedMesh(ovBatch.ToMesh(ovMeshName), ovMeshName);
+                        SpawnStaticMeshObject($"OverlookPavilion_{lm.id}", ovMesh, gouacheArchMat, vernacularRoot.transform, addCollider: false);
                     }
                 }
             }
-            NaHangLandmarkSynthesizer.AppendRiversideCafeAndCamping(
-                vernacularBatch,
-                FindLandmark(manifest, "la_ca_quan_cafe"),
-                FindLandmark(manifest, "na_hang_camping"));
-            Mesh vernacularMesh = SaveGeneratedMesh(vernacularBatch.ToMesh("VernacularVillagesAndCafe_Mesh"), "VernacularVillagesAndCafe_Mesh");
-            SpawnStaticMeshObject("Tay_Vernacular_Villages_And_Riverside_Cafe", vernacularMesh, gouacheArchMat, landmarksRoot.transform, addCollider: true);
+            LandmarkAnchorManifest cafeLm = FindLandmark(manifest, "la_ca_quan_cafe");
+            if (cafeLm != null)
+            {
+                GhibliMeshBuilder cafeBatch = new GhibliMeshBuilder();
+                NaHangLandmarkSynthesizer.AppendRiversideCafeAndCamping(cafeBatch, cafeLm, null);
+                Mesh cafeMesh = SaveGeneratedMesh(cafeBatch.ToMesh("Vernacular_RiversideCafe_Mesh"), "Vernacular_RiversideCafe_Mesh");
+                SpawnStaticMeshObject("RiversideCafe_LaCaQuan", cafeMesh, gouacheArchMat, vernacularRoot.transform, addCollider: false);
+            }
+            LandmarkAnchorManifest campLm = FindLandmark(manifest, "na_hang_camping");
+            if (campLm != null)
+            {
+                GhibliMeshBuilder campBatch = new GhibliMeshBuilder();
+                NaHangLandmarkSynthesizer.AppendRiversideCafeAndCamping(campBatch, null, campLm);
+                Mesh campMesh = SaveGeneratedMesh(campBatch.ToMesh("Vernacular_NaHangCamping_Mesh"), "Vernacular_NaHangCamping_Mesh");
+                SpawnStaticMeshObject("NaHangCamping_Glamping", campMesh, gouacheArchMat, vernacularRoot.transform, addCollider: false);
+            }
 
-            // Rising Gouache Steam Wisps over Rượu Men Lá Copper Stills & Shan Tuyết Tea-Roasting Wok
+            // Rising Gouache Steam Wisps over Rượu Men Lá Copper Stills & Shan Tuyết Tea-Roasting Wok (layered twin wisps!)
             Mesh craftSteamMesh = SaveGeneratedMesh(NaHangLandmarkSynthesizer.BuildCraftSteamWispClusterMesh(), "CraftSteamWispCluster_Mesh");
             GameObject steamRoot = new GameObject("CraftCourtyardSteamWisps");
             steamRoot.transform.SetParent(landmarksRoot.transform, worldPositionStays: false);
@@ -544,7 +567,13 @@ namespace FreeGuy.Editor
             {
                 GameObject sGo = SpawnStaticMeshObject(steamPlacements[sw].id, craftSteamMesh, craftSteamMat, steamRoot.transform, addCollider: false, castShadows: false);
                 sGo.transform.SetPositionAndRotation(steamPlacements[sw].worldPos, steamPlacements[sw].rotation);
-                sGo.transform.localScale = steamPlacements[sw].scale;
+                sGo.transform.localScale = steamPlacements[sw].scale * 1.48f;
+
+                GameObject sUpperGo = SpawnStaticMeshObject($"{steamPlacements[sw].id}_upper", craftSteamMesh, craftSteamMat, steamRoot.transform, addCollider: false, castShadows: false);
+                sUpperGo.transform.SetPositionAndRotation(
+                    steamPlacements[sw].worldPos + new Vector3(0.08f, 0.72f, -0.06f),
+                    steamPlacements[sw].rotation * Quaternion.Euler(0f, 118f, 0f));
+                sUpperGo.transform.localScale = Vector3.Scale(steamPlacements[sw].scale, new Vector3(1.85f, 1.55f, 1.85f));
             }
 
             // Floating Aquaculture Villages, Dedicated Hào Nam Tourist Pier, Dedicated Điểm Câu Cá Angling Jetties & Wake-Free Watercraft
@@ -668,12 +697,12 @@ namespace FreeGuy.Editor
                 NaHangLandmarkSynthesizer.BuildCumulusCloudClusterMesh(2),
                 NaHangLandmarkSynthesizer.BuildCumulusCloudClusterMesh(3)
             };
-            CombineInstance[] cloudCombines = new CombineInstance[28];
+            CombineInstance[] cloudCombines = new CombineInstance[12];
             int totalCloudVerts = 0;
-            for (int cl = 0; cl < 28; cl++)
+            for (int cl = 0; cl < 12; cl++)
             {
-                float ang = cl * Mathf.PI * 2f / 28f;
-                float rad = 1650f + (cl % 3) * 260f;
+                float ang = cl * Mathf.PI * 2f / 12f;
+                float rad = 1680f + (cl % 3) * 240f;
                 float cy = 360f + (cl % 4) * 48f;
                 Vector3 cPos = new Vector3(Mathf.Cos(ang) * rad, cy, Mathf.Sin(ang) * rad);
                 Mesh variant = cloudVariants[cl % 3];
@@ -684,7 +713,7 @@ namespace FreeGuy.Editor
                     transform = Matrix4x4.TRS(
                         cPos,
                         Quaternion.LookRotation((-cPos).normalized, Vector3.up),
-                        Vector3.one * (1.15f + (cl % 3) * 0.35f))
+                        Vector3.one * (1.25f + (cl % 3) * 0.35f))
                 };
             }
             Mesh combinedCloudMesh = new Mesh { name = "CumulusCloudRing_Mesh" };
@@ -966,7 +995,7 @@ namespace FreeGuy.Editor
         {
             const int tilesX = 4;
             const int tilesZ = 4;
-            const int vertsPerTile = 129; // 4 * 128 + 1 = 513 exact heightmap samples!
+            const int vertsPerTile = 65; // 4 * 64 + 1 = 257 stride-2 samples matching Three.js with 0.00m seams!
             float halfW = sampler.WorldWidthM * 0.5f;
             float halfD = sampler.WorldDepthM * 0.5f;
             bool hasPh = powerhouseLm != null;
@@ -987,11 +1016,11 @@ namespace FreeGuy.Editor
 
                     for (int rz = 0; rz < vertsPerTile; rz++)
                     {
-                        float gz = (startSampleZ + rz) / 512.0f;
+                        float gz = ((startSampleZ + rz) * 2) / 512.0f;
                         float wz = -halfD + gz * sampler.WorldDepthM;
                         for (int cx = 0; cx < vertsPerTile; cx++)
                         {
-                            float gx = (startSampleX + cx) / 512.0f;
+                            float gx = ((startSampleX + cx) * 2) / 512.0f;
                             float wx = -halfW + gx * sampler.WorldWidthM;
                             float wy = sampler.SampleTerrainHeight(wx, wz);
 
@@ -1032,7 +1061,7 @@ namespace FreeGuy.Editor
                     tileMesh.SetColors(cols);
                     tileMesh.SetTriangles(tris, 0, calculateBounds: true);
                     SaveGeneratedMesh(tileMesh, tileMesh.name);
-                    SpawnStaticMeshObject($"CoreTerrainTile_{tx}_{tz}", tileMesh, mat, parent, addCollider: true);
+                    SpawnStaticMeshObject($"CoreTerrainTile_{tx}_{tz}", tileMesh, mat, parent, addCollider: true, castShadows: false);
                 }
             }
         }
@@ -1043,6 +1072,9 @@ namespace FreeGuy.Editor
             ushort[] samples = new ushort[res * res];
             Buffer.BlockCopy(skirtRawBytes, 0, samples, 0, res * res * 2);
 
+            int step = res >= 384 ? 3 : (res >= 200 ? 2 : 1);
+            int outRes = (res - 1) / step + 1;
+
             float skirtW = manifest.meta.skirt_world_width_m;
             float skirtD = manifest.meta.skirt_world_depth_m;
             float halfSkirtW = skirtW * 0.5f;
@@ -1052,16 +1084,18 @@ namespace FreeGuy.Editor
             float minElev = manifest.meta.skirt_elev_min_m;
             float spanElev = Mathf.Max(1f, manifest.meta.skirt_elev_max_m - minElev);
 
-            Vector3[] verts = new Vector3[res * res];
-            for (int r = 0; r < res; r++)
+            Vector3[] verts = new Vector3[outRes * outRes];
+            for (int r = 0; r < outRes; r++)
             {
-                float v = r / (float)(res - 1);
+                int srcR = Mathf.Min(res - 1, r * step);
+                float v = srcR / (float)(res - 1);
                 float wz = -halfSkirtD + v * skirtD;
-                for (int c = 0; c < res; c++)
+                for (int c = 0; c < outRes; c++)
                 {
-                    float u = c / (float)(res - 1);
+                    int srcC = Mathf.Min(res - 1, c * step);
+                    float u = srcC / (float)(res - 1);
                     float wx = -halfSkirtW + u * skirtW;
-                    float skirtY = minElev + (samples[r * res + c] / 65535.0f) * spanElev;
+                    float skirtY = minElev + (samples[srcR * res + srcC] / 65535.0f) * spanElev;
 
                     // Seamless collar blend into core terrain perimeter (0.0m horizon seam!)
                     float dxCore = Mathf.Max(0f, Mathf.Abs(wx) - halfCoreW);
@@ -1072,39 +1106,40 @@ namespace FreeGuy.Editor
                         Mathf.Clamp(wx, -halfCoreW, halfCoreW),
                         Mathf.Clamp(wz, -halfCoreD, halfCoreD));
                     float wy = Mathf.Lerp(coreEdgeY - 0.6f, skirtY, blendToSkirt);
-                    verts[r * res + c] = new Vector3(wx, wy, wz);
+                    verts[r * outRes + c] = new Vector3(wx, wy, wz);
                 }
             }
 
-            Vector3[] norms = new Vector3[res * res];
-            Color32[] cols  = new Color32[res * res];
-            for (int r = 0; r < res; r++)
+            Vector3[] norms = new Vector3[outRes * outRes];
+            Color32[] cols  = new Color32[outRes * outRes];
+            float normalScaleY = 26f * step;
+            for (int r = 0; r < outRes; r++)
             {
-                int rD = Mathf.Max(0, r - 1), rU = Mathf.Min(res - 1, r + 1);
-                for (int c = 0; c < res; c++)
+                int rD = Mathf.Max(0, r - 1), rU = Mathf.Min(outRes - 1, r + 1);
+                for (int c = 0; c < outRes; c++)
                 {
-                    int cL = Mathf.Max(0, c - 1), cR = Mathf.Min(res - 1, c + 1);
-                    float hL = verts[r * res + cL].y, hR = verts[r * res + cR].y;
-                    float hD = verts[rD * res + c].y, hU = verts[rU * res + c].y;
-                    norms[r * res + c] = new Vector3(hL - hR, 26f, hD - hU).normalized;
-                    cols[r * res + c] = new Color32(255, 255, 255, 255);
+                    int cL = Mathf.Max(0, c - 1), cR = Mathf.Min(outRes - 1, c + 1);
+                    float hL = verts[r * outRes + cL].y, hR = verts[r * outRes + cR].y;
+                    float hD = verts[rD * outRes + c].y, hU = verts[rU * outRes + c].y;
+                    norms[r * outRes + c] = new Vector3(hL - hR, normalScaleY, hD - hU).normalized;
+                    cols[r * outRes + c] = new Color32(255, 255, 255, 255);
                 }
             }
 
-            List<int> tris = new List<int>((res - 1) * (res - 1) * 6);
-            for (int r = 0; r < res - 1; r++)
+            List<int> tris = new List<int>((outRes - 1) * (outRes - 1) * 6);
+            for (int r = 0; r < outRes - 1; r++)
             {
-                for (int c = 0; c < res - 1; c++)
+                for (int c = 0; c < outRes - 1; c++)
                 {
-                    int i00 = r * res + c;
-                    Vector3 center = (verts[i00] + verts[i00 + res + 1]) * 0.5f;
+                    int i00 = r * outRes + c;
+                    Vector3 center = (verts[i00] + verts[i00 + outRes + 1]) * 0.5f;
                     // Cut out interior well inside core [-720..720, -560..560] to prevent overlap
                     if (Mathf.Abs(center.x) < halfCoreW - 18f && Mathf.Abs(center.z) < halfCoreD - 18f)
                     {
                         continue;
                     }
                     int i10 = i00 + 1;
-                    int i01 = i00 + res;
+                    int i01 = i00 + outRes;
                     int i11 = i01 + 1;
                     tris.Add(i00); tris.Add(i01); tris.Add(i11);
                     tris.Add(i00); tris.Add(i11); tris.Add(i10);
@@ -1780,14 +1815,45 @@ namespace FreeGuy.Editor
 
             const string extraPresetsJson =
                 ",\n" +
-                "    {\"id\": \"closeup_spillway_plume\", \"key_label\": \"\", \"short_label\": \"Spillway Plume\", \"pos_xyz\": [-232.0, 74.5, -18.0], \"target_xyz\": [-146.0, 68.5, 92.0]},\n" +
+                "    {\"id\": \"closeup_spillway_plume\", \"key_label\": \"\", \"short_label\": \"Spillway Plume\", \"pos_xyz\": [-198.0, 66.5, -26.0], \"target_xyz\": [-144.0, 63.5, 84.0]},\n" +
                 "    {\"id\": \"closeup_tay_house_shan_tea\", \"key_label\": \"\", \"short_label\": \"Tay House & Tea\", \"pos_xyz\": [-575.2, 70.2, -254.2], \"target_xyz\": [-592.5, 68.5, -238.0]},\n" +
                 "    {\"id\": \"closeup_hao_nam_pier\", \"key_label\": \"\", \"short_label\": \"Hao Nam Pier\", \"pos_xyz\": [-222.5, 99.2, 312.5], \"target_xyz\": [-249.5, 93.4, 291.5]},\n" +
                 "    {\"id\": \"closeup_bridge_approach\", \"key_label\": \"\", \"short_label\": \"Bridge & Cafe Steps\", \"pos_xyz\": [-546.5, 53.6, -374.5], \"target_xyz\": [-612.0, 46.8, -424.0]},\n" +
-                "    {\"id\": \"closeup_buffalo_egret\", \"key_label\": \"\", \"short_label\": \"Buffalo & Egret\", \"pos_xyz\": [-556.5, 69.1, -283.5], \"target_xyz\": [-569.5, 67.1, -272.5]},\n" +
-                "    {\"id\": \"closeup_grass_bees\", \"key_label\": \"\", \"short_label\": \"Meadow Bees & Parting\", \"pos_xyz\": [-588.8, 69.05, -257.2], \"target_xyz\": [-597.0, 66.85, -248.8]}";
+                "    {\"id\": \"closeup_buffalo_egret\", \"key_label\": \"\", \"short_label\": \"Buffalo & Egret\", \"pos_xyz\": [-560.2, 68.75, -279.8], \"target_xyz\": [-568.2, 66.95, -273.8]},\n" +
+                "    {\"id\": \"closeup_grass_bees\", \"key_label\": \"\", \"short_label\": \"Meadow Bees & Parting\", \"pos_xyz\": [-587.6, 68.85, -255.8], \"target_xyz\": [-595.6, 66.70, -250.2]}";
 
             return rawJson.Substring(0, objEnd + 1) + extraPresetsJson + rawJson.Substring(objEnd + 1);
+        }
+
+        private static string StripOpenReservoirShoalFromVividPondsJson(string rawJson)
+        {
+            const string shoalKey = "\"id\": \"hao_nam_crystal_cove_shoal\"";
+            int keyIdx = rawJson.IndexOf(shoalKey, StringComparison.Ordinal);
+            if (keyIdx < 0) return rawJson;
+
+            // Walk backward to the ',' preceding the hao_nam_crystal_cove_shoal object in "ponds": [...]
+            int objStart = rawJson.LastIndexOf('{', keyIdx);
+            if (objStart < 0) return rawJson;
+            int commaBefore = rawJson.LastIndexOf(',', objStart);
+            if (commaBefore < 0) return rawJson;
+
+            int depth = 0;
+            int objEnd = -1;
+            for (int i = objStart; i < rawJson.Length; i++)
+            {
+                if (rawJson[i] == '{') depth++;
+                else if (rawJson[i] == '}')
+                {
+                    depth--;
+                    if (depth == 0)
+                    {
+                        objEnd = i;
+                        break;
+                    }
+                }
+            }
+            if (objEnd < 0) return rawJson;
+            return rawJson.Substring(0, commaBefore) + rawJson.Substring(objEnd + 1);
         }
 
         private static void ConfigureDataMapTexture(
