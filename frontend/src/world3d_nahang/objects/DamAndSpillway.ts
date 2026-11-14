@@ -574,6 +574,7 @@ function makeCanvas2D(
   height: number
 ): { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D } | null {
   if (typeof document === 'undefined') return null
+  if (typeof navigator !== 'undefined' && /jsdom/i.test(navigator.userAgent)) return null
   const canvas = document.createElement('canvas')
   canvas.width = width
   canvas.height = height
@@ -1260,18 +1261,30 @@ function buildPass1Blockout(
   chuteGroup.add(cutoffWall)
 
   // Left (NW) and Right (SE) tall battered concrete Spillway Training Walls (`tường biên dốc nước`)
+  // with sloped downstream plunge-wing & Dividing-Mole tie-in aprons (`ref_02.jpg`, `ref_05.jpg`)
   const wallWallThick = 6.6
-  const wallProfileZY: Array<[number, number]> = []
-  for (const z of zSamples) {
-    const invY = sampleSpillwayChuteInvertY(z, dims)
-    const wallRise = THREE.MathUtils.lerp(14.5, 6.8, THREE.MathUtils.clamp((z + 4) / 96, 0, 1))
-    wallProfileZY.push([z, Math.min(dims.crestHeightM, invY + wallRise)])
-  }
-  wallProfileZY.push([dims.flipBucketLipZ + 0.8, dims.flipBucketLipY + 6.4])
-  wallProfileZY.push([dims.flipBucketLipZ + 0.8, dims.skirtBottomY])
-  wallProfileZY.push([-18.0, dims.skirtBottomY])
-
   for (const side of [-1, 1] as const) {
+    const wallProfileZY: Array<[number, number]> = []
+    for (const z of zSamples) {
+      const invY = sampleSpillwayChuteInvertY(z, dims)
+      const wallRise = THREE.MathUtils.lerp(14.5, 6.0, THREE.MathUtils.clamp((z + 4) / 96, 0, 1))
+      wallProfileZY.push([z, Math.min(dims.crestHeightM, invY + wallRise)])
+    }
+    if (side < 0) {
+      // NW left training wall steps down cleanly along left plunge-pool bank without crossing jet
+      wallProfileZY.push([dims.flipBucketLipZ + 1.2, dims.flipBucketLipY + 5.6])
+      wallProfileZY.push([dims.flipBucketLipZ + 18.0, 4.4])
+      wallProfileZY.push([dims.flipBucketLipZ + 34.0, 2.6])
+      wallProfileZY.push([dims.flipBucketLipZ + 34.0, dims.skirtBottomY])
+    } else {
+      // SE right training wall ties smoothly down onto the flat 5.5m (47.5m world Y) Dividing Mole crown
+      wallProfileZY.push([dims.flipBucketLipZ + 1.2, dims.flipBucketLipY + 5.6])
+      wallProfileZY.push([dims.flipBucketLipZ + 16.5, 5.55])
+      wallProfileZY.push([dims.flipBucketLipZ + 22.0, 5.5])
+      wallProfileZY.push([dims.flipBucketLipZ + 22.0, dims.skirtBottomY])
+    }
+    wallProfileZY.push([-18.0, dims.skirtBottomY])
+
     const xInner = dims.chuteCenterX + side * (dims.chuteClearWidthM * 0.5)
     const xOuter = xInner + side * wallWallThick
     const wx0 = Math.min(xInner, xOuter)
@@ -1308,14 +1321,14 @@ function buildPass1Blockout(
   const moleGroup = new THREE.Group()
   moleGroup.name = 'dividingMoleAndPlungeRevetment'
 
-  // Asymmetric wedge-shaped Downstream Dividing Mole (`ref_05.jpg` & `user_roi_map.jpg`)
+  // Asymmetric wedge-shaped Downstream Dividing Mole (`ref_05.jpg` & `user_roi_map.jpg` — flat ~5.5m crown)
   const moleConfigs = [
-    { z: 86, xLeft: dims.spillwayX1 - 3.5, xRight: dims.spillwayX1 + 18, topY: 9.0 },
-    { z: 112, xLeft: dims.spillwayX1 - 3.0, xRight: dims.spillwayX1 + 29, topY: 8.4 },
-    { z: 148, xLeft: dims.spillwayX1 - 2.5, xRight: dims.spillwayX1 + 40, topY: 7.8 },
-    { z: 184, xLeft: dims.spillwayX1 - 2.0, xRight: dims.spillwayX1 + 35, topY: 7.0 },
-    { z: 218, xLeft: dims.spillwayX1 + 1.5, xRight: dims.spillwayX1 + 22, topY: 6.0 },
-    { z: 238, xLeft: dims.spillwayX1 + 7.5, xRight: dims.spillwayX1 + 15.5, topY: 4.8 },
+    { z: 86, xLeft: dims.spillwayX1 - 3.5, xRight: dims.spillwayX1 + 18, topY: 5.8 },
+    { z: 112, xLeft: dims.spillwayX1 - 3.0, xRight: dims.spillwayX1 + 29, topY: 5.6 },
+    { z: 148, xLeft: dims.spillwayX1 - 2.5, xRight: dims.spillwayX1 + 40, topY: 5.5 },
+    { z: 184, xLeft: dims.spillwayX1 - 2.0, xRight: dims.spillwayX1 + 35, topY: 5.4 },
+    { z: 218, xLeft: dims.spillwayX1 + 1.5, xRight: dims.spillwayX1 + 22, topY: 5.1 },
+    { z: 238, xLeft: dims.spillwayX1 + 7.5, xRight: dims.spillwayX1 + 15.5, topY: 4.5 },
   ]
 
   const moleStations: LoftStation[] = moleConfigs.map((cfg) => ({

@@ -824,12 +824,13 @@ export function World3DCanvas({
       let h = world.getTerrainHeight(x, z)
 
       // 1. Recess DEM strictly INSIDE the NW concrete ski-jump spillway chute (`latCh <= 39.8m`),
-      //    AND smoothly grade BOTH outer chute flanks (`latCh = 39.2..62.0m`) to hug the outer concrete
-      //    training walls with zero trench drop!
+      //    and cap overhanging outer chute flanks (`latCh = 39.2..62.0m`) WITHOUT ever lifting
+      //    `wallShoulderY` into a ridge at the chute toe or Dividing Mole neck!
       const rxCh = x - weirPt[0]
       const rzCh = z - weirPt[1]
       const sCh = rxCh * uxCh + rzCh * uzCh
-      const latCh = Math.abs(-rxCh * uzCh + rzCh * uxCh)
+      const seLatCh = rxCh * uzCh - rzCh * uxCh
+      const latCh = Math.abs(seLatCh)
       const maxChuteReach = Math.max(lenCh + 14.0, 138.0)
       if (sCh > -6.0 && sCh < maxChuteReach && latCh < 62.0) {
         let chuteFloorTarget = 80.0
@@ -837,13 +838,13 @@ export function World3DCanvas({
           chuteFloorTarget = 80.0
         } else if (sCh <= 56.0) {
           chuteFloorTarget = THREE.MathUtils.lerp(80.0, 48.0, (sCh - 8.0) / 48.0)
-        } else if (sCh <= 100.0) {
-          chuteFloorTarget = 46.2
+        } else if (sCh <= 84.0) {
+          chuteFloorTarget = 45.8
         } else {
           chuteFloorTarget = THREE.MathUtils.lerp(
-            46.2,
-            39.2,
-            THREE.MathUtils.clamp((sCh - 100.0) / Math.max(18.0, maxChuteReach - 100.0), 0, 1),
+            45.8,
+            37.0,
+            THREE.MathUtils.clamp((sCh - 84.0) / 16.0, 0, 1),
           )
         }
 
@@ -856,17 +857,17 @@ export function World3DCanvas({
           if (w > 0.001) {
             h = THREE.MathUtils.lerp(h, Math.min(h, chuteFloorTarget), w)
           }
-        } else if (sCh > 2.0 && sCh < 122.0 && !world.isTailraceWater(x, z) && !world.isReservoirWater(x, z)) {
+        } else if (sCh > 2.0 && sCh < 92.0 && !world.isTailraceWater(x, z) && !world.isReservoirWater(x, z)) {
           const wLongSh =
             THREE.MathUtils.smoothstep(sCh, 2.0, 12.0) *
-            (1.0 - THREE.MathUtils.smoothstep(sCh, 108.0, 122.0))
+            (1.0 - THREE.MathUtils.smoothstep(sCh, 76.0, 92.0))
           const wLatSh =
             THREE.MathUtils.smoothstep(latCh, 39.2, 41.5) *
             (1.0 - THREE.MathUtils.smoothstep(latCh, 46.0, 62.0))
           const wSh = wLongSh * wLatSh * 0.72
           if (wSh > 0.001) {
-            const wallShoulderY = Math.max(world.TAILRACE_WATER_Y + 0.8, chuteFloorTarget + 7.2)
-            h = THREE.MathUtils.lerp(h, wallShoulderY, wSh)
+            const wallShoulderCapY = Math.max(world.TAILRACE_WATER_Y + 5.5, chuteFloorTarget + 7.2)
+            h = THREE.MathUtils.lerp(h, Math.min(h, wallShoulderCapY), wSh)
           }
         }
       }

@@ -531,9 +531,11 @@ export function createNaHangWorldModel(
     },
   }
 
-  // Concrete-armored dividing mole polygon (separating NW plunge pool from SE powerhouse tailrace)
+  // Concrete-armored dividing mole polygon (separating NW plunge pool from SE powerhouse tailrace,
+  // extended flush back to Spillway SE training wall & Powerhouse W wing-wall per ref_05.jpg)
   const dividingMoleRealPoly: Vec2XZ[] = [
-    [-148.0, -24.0],
+    [-150.0, -70.0],
+    [-104.0, -52.0],
     [-100.0, -26.0],
     [-108.0, 22.0],
     [-136.0, 136.0],
@@ -541,15 +543,18 @@ export function createNaHangWorldModel(
     [-214.0, 268.0],
     [-286.0, 265.0],
     [-336.0, 282.0],
-    [-245.0, 138.0],
+    [-256.0, 132.0],
+    [-170.0, -36.0],
   ]
   const dividingMolePolygon = dividingMoleRealPoly.map(([rx, rz]) =>
     projectRealMetersToDiorama(rx, rz),
   )
   const moleCenterLine: Vec2XZ[] = [
-    projectRealMetersToDiorama(-122.0, -22.0),
-    projectRealMetersToDiorama(-158.0, 110.0),
-    projectRealMetersToDiorama(-248.0, 262.0),
+    projectRealMetersToDiorama(-128.0, -56.0),
+    projectRealMetersToDiorama(-142.0, -16.0),
+    projectRealMetersToDiorama(-178.0, 92.0),
+    projectRealMetersToDiorama(-252.0, 236.0),
+    projectRealMetersToDiorama(-296.0, 268.0),
   ]
   const moleCum = polylineCumLengths(moleCenterLine)
 
@@ -780,8 +785,9 @@ export function createNaHangWorldModel(
           resMask[k] = 1
         }
       } else if (upstreamSigned < -6.0) {
-        // Downstream SW side: OSM Sông Gâm / plunge pool / tailrace polygon + satellite water,
-        // strictly excluding the concrete-armored dividing mole & powerhouse footprint!
+        // Downstream SW side: fuse OSM Sông Gâm polygon with open-dataset water truth
+        // (Sentinel-2 water_mask_grid > 0.45 || ESA WorldCover == 80 at Copernicus DEM <= 46.5m)
+        // AND the full rectangular spillway plunge/stilling basin, strictly excluding dividing mole & powerhouse!
         let inOsmRiver = false
         for (const poly of osmRiverPolys) {
           if (pointInPolygonXZ(x, z, poly)) {
@@ -789,19 +795,33 @@ export function createNaHangWorldModel(
             break
           }
         }
+        const realElev = sampleRealDemMeters(rx, rz)
+        const colWc = clamp(Math.round(uS2 * (s2W - 1)), 0, s2W - 1)
+        const rowWc = clamp(Math.round(vSouthS2 * (s2H - 1)), 0, s2H - 1)
+        const worldCover =
+          uS2 >= 0 && uS2 <= 1 && vSouthS2 >= 0 && vSouthS2 <= 1 ? coverGrid[rowWc][colWc] : 0
+        const inOpenDataRiver =
+          (satWater > 0.45 || worldCover === 80) &&
+          realElev <= 46.5 &&
+          rx >= -385.0 &&
+          rx <= 115.0 &&
+          rz >= -85.0 &&
+          rz <= 285.0
+
         const inMole = pointInPolygonXZ(x, z, dividingMolePolygon)
         // Exclude powerhouse building hall itself (`rx in [-92, 42], rz in [-128, -42]`)
         const inPowerhouseHall = rx >= -90.0 && rx <= 44.0 && rz >= -130.0 && rz <= -44.0
-        // Also include the stilling-basin entry apron right at the spillway chute toe so zero dry ridge separates chute & plunge pool
+        // Full rectangular stilling/plunge basin from flip-bucket cutoff wall (`sCh >= 94m`) through `chuteLengthM + 215m`
         const relChuteX = x - weirCenter[0]
         const relChuteZ = z - weirCenter[1]
         const sCh = relChuteX * flowDir[0] + relChuteZ * flowDir[1]
-        const lCh = Math.abs(relChuteX * weirAxisDir[0] + relChuteZ * weirAxisDir[1])
-        const inStillingToe =
-          sCh >= chuteLengthM - 14.0 &&
-          sCh <= chuteLengthM + 36.0 &&
-          lCh <= 38.0
-        if (!inMole && !inPowerhouseHall && (inOsmRiver || inStillingToe)) {
+        const seLat = -(relChuteX * weirAxisDir[0] + relChuteZ * weirAxisDir[1])
+        const inPlungeBasin =
+          sCh >= 94.0 &&
+          sCh <= chuteLengthM + 215.0 &&
+          seLat >= -46.0 &&
+          seLat <= 28.5
+        if (!inMole && !inPowerhouseHall && (inOsmRiver || inOpenDataRiver || inPlungeBasin)) {
           tailMask[k] = 1
         }
       }
@@ -1010,20 +1030,34 @@ export function createNaHangWorldModel(
       }
     }
 
+    const relX = x - weirCenter[0]
+    const relZ = z - weirCenter[1]
+    const sChute = relX * flowDir[0] + relZ * flowDir[1]
+    const seLat = -(relX * weirAxisDir[0] + relZ * weirAxisDir[1])
+    const lChute = Math.abs(seLat)
+
     // 5c. Carve smooth Downstream Plunge Pool, Powerhouse Tailrace & Sông Gâm Bathymetry
     if (tailD > -12.0) {
       const dPlunge = Math.hypot(x - plungePoolCenter[0], z - plungePoolCenter[1])
-      const extraPlunge = 3.2 * quinticFalloff(dPlunge, 95.0)
+      const inPlungeCorridor =
+        quinticSmooth01((sChute - 90.0) / 10.0) *
+        quinticFalloff(Math.max(0, sChute - (chuteLengthM + 175.0)), 40.0) *
+        quinticSmooth01((seLat + 46.0) / 6.0) *
+        quinticFalloff(Math.max(0, seLat - 25.0), 6.0)
+      const extraPlunge = Math.max(3.2 * quinticFalloff(dPlunge, 95.0), 3.4 * inPlungeCorridor)
       const targetRiver =
         TAILRACE_WATER_Y - clamp(2.1 + 0.14 * Math.max(0, tailD) + extraPlunge, 2.1, 9.2)
-      const wTail = quinticSmooth01((tailD + 12.0) / 18.0)
+      const wTail = Math.max(
+        quinticSmooth01((tailD + 12.0) / 18.0),
+        inPlungeCorridor * quinticSmooth01((tailD + 4.0) / 5.0),
+      )
       h = lerp(h, Math.min(h, targetRiver), wTail)
     }
 
     // 5d. Sculpt Concrete-Armored Dividing Mole between Plunge Pool and Tailrace
     const moleHit = closestPointOnPolyline(x, z, moleCenterLine, moleCum)
     const moleLen = moleCum[moleCum.length - 1] || 1
-    const moleHalfTop = lerp(15.0, 9.0, clamp(moleHit.station / moleLen, 0, 1))
+    const moleHalfTop = lerp(22.0, 10.0, clamp(moleHit.station / moleLen, 0, 1))
     const moleTipDist =
       moleHit.station <= 0
         ? Math.hypot(x - moleCenterLine[0][0], z - moleCenterLine[0][1])
@@ -1033,15 +1067,21 @@ export function createNaHangWorldModel(
               z - moleCenterLine[moleCenterLine.length - 1][1],
             )
           : 0
-    if (moleTipDist < 18.0 && moleHit.dist < moleHalfTop + 16.0) {
-      const moleTopY = TAILRACE_WATER_Y + 5.5 // Crisp 47.5m crown (5.5m above tailrace water)
+    const moleWaterGuard = quinticFalloff(Math.max(0, tailD + 1.5), 3.5)
+    const moleTopY = TAILRACE_WATER_Y + 5.5 // Crisp 47.5m crown (5.5m above tailrace water)
+    if (moleWaterGuard > 0.001 && moleTipDist < 18.0 && moleHit.dist < moleHalfTop + 18.0) {
       const dOut = Math.max(0, moleHit.dist - moleHalfTop)
-      const moleY = moleTopY - dOut * 0.68
-      const wMole = quinticFalloff(dOut, 16.0) * quinticFalloff(moleTipDist, 18.0)
+      const moleY = Math.max(TAILRACE_WATER_Y + 0.8, moleTopY - dOut * 0.42)
+      const wMole = quinticFalloff(dOut, 18.0) * quinticFalloff(moleTipDist, 18.0) * moleWaterGuard
       h = lerp(h, moleY, wMole)
+    }
+    if (moleWaterGuard > 0.001 && h > moleTopY && pointInPolygonXZ(x, z, dividingMolePolygon)) {
+      h = lerp(h, moleTopY, moleWaterGuard)
     }
 
     // 5e. Sculpt Monumental NW-SE CFRD Embankment, Downstream Rockfill Subgrade & Gravity Headworks
+    // NEVER extrude downstream damY NW of the spillway (`station < spillStationMin + 2.0` when `signedUp < -crestHalfW`)
+    // or inside `tailD > -6.0` — NW of spillway follows natural Copernicus DEM + 1:1.6 excavated bench!
     const damHit = closestPointOnPolyline(x, z, damCrestPolyline, damCrestCum)
     const endDist =
       damHit.station <= 0
@@ -1059,18 +1099,28 @@ export function createNaHangWorldModel(
         damHit.station >= spillStationMin + 3.0 && damHit.station <= spillStationMax - 3.0
       const localCrestY = inSpillwayWeir ? SPILLWAY_WEIR_Y : DAM_CREST_Y - 0.25
 
+      let damWeight = quinticFalloff(endDist, 36.0)
       let damY = localCrestY
       if (signedUp > crestHalfW) {
         // 1 : 1.4 concrete waterproof upstream face descending into reservoir
         damY = localCrestY - (signedUp - crestHalfW) / 1.4
       } else if (signedUp < -crestHalfW) {
-        const isRockfillSection = damHit.station > spillStationMax + 95.0
-        const slopeInv = isRockfillSection ? 1.45 : 0.62
-        damY = localCrestY - (-signedUp - crestHalfW) / slopeInv
+        if (damHit.station < spillStationMin + 2.0 || tailD > -6.0) {
+          damWeight = 0.0
+        } else {
+          const nwDownFade =
+            quinticSmooth01((damHit.station - (spillStationMin + 2.0)) / 8.0) *
+            quinticFalloff(Math.max(0, tailD + 12.0), 6.0)
+          damWeight *= nwDownFade
+          const isRockfillSection = damHit.station > spillStationMax + 95.0
+          const slopeInv = isRockfillSection ? 1.45 : 0.62
+          damY = localCrestY - (-signedUp - crestHalfW) / slopeInv
+        }
+      } else if (tailD > -6.0) {
+        damWeight = 0.0
       }
-      const axialFade = quinticFalloff(endDist, 36.0)
-      if (damY > h) {
-        h = lerp(h, damY, axialFade)
+      if (damWeight > 0.001 && damY > h) {
+        h = lerp(h, damY, damWeight)
       }
       // Carve open spillway weir notch cleanly through crest to SPILLWAY_WEIR_Y
       if (inSpillwayWeir && Math.abs(signedUp) <= crestHalfW + 6.0) {
@@ -1085,12 +1135,21 @@ export function createNaHangWorldModel(
     }
 
     // 5e-bis. Grade Active Downstream CFRD Rockfill Prism & SE Bottom Berm Both Up & Down
-    // (Eliminates green DEM bumps poking through the 1:1.45 stone-riprap face & 69m..70m SE toe berm)
+    // Uses true signed axial station along `cfrdRockfillSpine` so `station == 0` NEVER projects West of `spine[0]`!
     const cfrdHit = closestPointOnPolyline(x, z, cfrdRockfillSpine, cfrdRockfillCum)
+    const cfrdAxialS =
+      cfrdHit.station <= 0.001
+        ? (x - cfrdRockfillSpine[0][0]) * cfrdHit.tx + (z - cfrdRockfillSpine[0][1]) * cfrdHit.tz
+        : cfrdHit.station >= cfrdRockfillLen - 0.001
+          ? cfrdRockfillLen +
+            (x - cfrdRockfillSpine[cfrdRockfillSpine.length - 1][0]) * cfrdHit.tx +
+            (z - cfrdRockfillSpine[cfrdRockfillSpine.length - 1][1]) * cfrdHit.tz
+          : cfrdHit.station
     const cfrdDownDist = -cfrdHit.signedLeft
     if (
-      cfrdHit.station >= -14.0 &&
-      cfrdHit.station <= cfrdRockfillLen - 16.0 &&
+      cfrdAxialS >= -14.0 &&
+      cfrdAxialS <= cfrdRockfillLen - 16.0 &&
+      cfrdHit.dist <= 84.0 &&
       cfrdDownDist >= 5.2 &&
       cfrdDownDist <= 82.0
     ) {
@@ -1098,9 +1157,9 @@ export function createNaHangWorldModel(
         67.45,
         DAM_CREST_Y - 1.95 - Math.max(0, cfrdDownDist - 5.5) / 1.45,
       )
-      const wAxialStart = quinticSmooth01((cfrdHit.station + 14.0) / 16.0)
+      const wAxialStart = quinticSmooth01((cfrdAxialS + 14.0) / 16.0)
       const wAxialEnd = quinticFalloff(
-        Math.max(0, cfrdHit.station - (cfrdRockfillLen - 34.0)),
+        Math.max(0, cfrdAxialS - (cfrdRockfillLen - 34.0)),
         18.0,
       )
       const wDownIn = quinticSmooth01((cfrdDownDist - 5.2) / 2.4)
@@ -1110,21 +1169,19 @@ export function createNaHangWorldModel(
       h = lerp(h, cfrdSubgradeY, wRockfill)
     }
 
-    // 5f. Carve Monotonic Ski-Jump Spillway Chute + Engineered Spillway-Powerhouse Civil Saddle
-    const relX = x - weirCenter[0]
-    const relZ = z - weirCenter[1]
-    const sChute = relX * flowDir[0] + relZ * flowDir[1]
-    const seLat = -(relX * weirAxisDir[0] + relZ * weirAxisDir[1])
-    const lChute = Math.abs(seLat)
+    // 5f. Carve Monotonic Ski-Jump Spillway Chute + NW 1:1.6 Excavated Rock Bench + Unified Civil Saddle
     if (sChute >= -6.0 && sChute <= chuteLengthM + 28.0) {
       const t = clamp(sChute / chuteLengthM, 0, 1)
       // Narrow at weir gate bay (`24.8m` half-width inside piers) flaring smoothly to `35.6m` chute downstream
       const halfW = lerp(24.8, 35.6, quinticSmooth01((sChute - 3.0) / 15.0))
-      const wallBlendM = lerp(4.2, 16.0, quinticSmooth01((sChute - 5.0) / 16.0))
+      const wallBlendM = lerp(4.2, 14.0, quinticSmooth01((sChute - 5.0) / 16.0))
       if (lChute < halfW + wallBlendM) {
-        const apronSubmerge = 6.5 * quinticSmooth01((sChute - (chuteLengthM - 22.0)) / 36.0)
-        const floorY = (sChute < 0 ? SPILLWAY_WEIR_Y : sampleChuteY(t)) - 1.2 - apronSubmerge
-        const wallLift = Math.max(0, lChute - halfW) * 0.65
+        const apronSubmerge = 14.0 * quinticSmooth01((sChute - 82.0) / 18.0)
+        const floorY = Math.max(
+          TAILRACE_WATER_Y - 7.5,
+          (sChute < 0 ? SPILLWAY_WEIR_Y : sampleChuteY(t)) - 1.2 - apronSubmerge,
+        )
+        const wallLift = Math.max(0, lChute - halfW) * 0.55
         const targetY = floorY + wallLift
         const wLat = quinticFalloff(Math.max(0, lChute - halfW), wallBlendM)
         const wLong =
@@ -1134,38 +1191,83 @@ export function createNaHangWorldModel(
       }
     }
 
-    // Guard dam crest polyline (`signedLeft > -9.5m`) from downstream saddle/intake cuts
+    // Guard dam crest polyline (`signedLeft > -9.5m`) from downstream saddle/intake/bench cuts
     const downstreamOfCrestGuard = quinticSmooth01((-damHit.signedLeft - 9.0) / 6.0)
 
-    // Trim bulbous DEM grass dome in the civil saddle between Spillway SE training wall (`seLat ~ 36m`)
-    // and Powerhouse west flank (`seLat ~ 78m`), tapering smoothly down to `moleTopY = 47.5m`
-    if (downstreamOfCrestGuard > 0.001 && seLat >= 28.0 && seLat <= 96.0 && sChute >= 8.0 && sChute <= 126.0) {
-      const saddleCapY =
-        sChute <= 28.0
-          ? lerp(DAM_CREST_Y - 0.4, 55.0, quinticSmooth01((sChute - 8.0) / 20.0))
-          : lerp(55.0, TAILRACE_WATER_Y + 5.5, quinticSmooth01((sChute - 28.0) / 82.0))
-      const wLatIn = quinticSmooth01((seLat - 28.0) / 8.0)
-      const wLatOut = seLat <= 76.0 ? 1.0 : quinticFalloff(seLat - 76.0, 20.0)
-      const wLongIn = quinticSmooth01((sChute - 8.0) / 5.0)
-      const wLongOut = sChute <= 104.0 ? 1.0 : quinticFalloff(sChute - 104.0, 22.0)
-      const wSaddle = downstreamOfCrestGuard * wLatIn * wLatOut * wLongIn * wLongOut
-      if (h > saddleCapY) {
-        h = lerp(h, saddleCapY, wSaddle)
+    // Smooth 1:1.6 excavated rock slope cap behind NW concrete spillway training wall & plunge revetment (`ref_02.jpg`, `ref_05.jpg`)
+    if (
+      downstreamOfCrestGuard > 0.001 &&
+      tailD < -2.0 &&
+      seLat >= -112.0 &&
+      seLat <= -35.0 &&
+      sChute >= 10.0 &&
+      sChute <= chuteLengthM + 170.0
+    ) {
+      const dcDistNw = closestPointOnPolyline(x, z, damCrestRoadPts, damCrestRoadCumPre).dist
+      const roadClearGuard = quinticSmooth01((dcDistNw - 16.0) / 10.0)
+      const tailGuardNw = quinticFalloff(Math.max(0, tailD + 6.0), 4.0)
+      const nwWallBaseY =
+        sChute <= 88.0
+          ? lerp(84.0, 46.5, quinticSmooth01((sChute - 10.0) / 78.0))
+          : 46.5
+      const nwBenchCapY = nwWallBaseY + Math.max(0, -39.0 - seLat) / 1.6
+      const wNwBench =
+        downstreamOfCrestGuard *
+        roadClearGuard *
+        tailGuardNw *
+        quinticSmooth01((-35.0 - seLat) / 6.0) *
+        quinticFalloff(Math.max(0, -86.0 - seLat), 26.0) *
+        quinticSmooth01((sChute - 10.0) / 8.0) *
+        quinticFalloff(Math.max(0, sChute - (chuteLengthM + 135.0)), 35.0)
+      if (wNwBench > 0.001 && h > nwBenchCapY) {
+        h = lerp(h, nwBenchCapY, wNwBench)
       }
     }
 
-    // Tuck steep DEM slope cleanly behind Powerhouse's 3-tier concrete intake headwall (`seLat in [68..174]`)
-    if (downstreamOfCrestGuard > 0.001 && seLat >= 64.0 && seLat <= 178.0 && sChute >= 8.0 && sChute <= 38.0) {
-      const intakeCapY = lerp(DAM_CREST_Y - 0.4, 48.6, quinticSmooth01((sChute - 8.0) / 20.0))
-      const wLat =
-        quinticSmooth01((seLat - 64.0) / 10.0) *
-        (seLat <= 162.0 ? 1.0 : quinticFalloff(seLat - 162.0, 16.0))
-      const wLong =
-        quinticSmooth01((sChute - 8.0) / 4.5) *
-        (sChute <= 28.0 ? 1.0 : quinticFalloff(sChute - 28.0, 10.0))
-      const wIntake = downstreamOfCrestGuard * wLat * wLong
-      if (h > intakeCapY) {
-        h = lerp(h, intakeCapY, wIntake)
+    // Unified Spillway-to-Powerhouse Civil Saddle Cap & Dividing Mole Root (`ref_05.jpg` — ZERO 62m-65m camel humps!)
+    if (
+      downstreamOfCrestGuard > 0.001 &&
+      tailD < -2.0 &&
+      seLat >= 26.0 &&
+      seLat <= 176.0 &&
+      sChute >= 8.0 &&
+      sChute <= chuteLengthM + 65.0
+    ) {
+      const saddleCapY =
+        sChute <= 30.0
+          ? lerp(DAM_CREST_Y - 0.4, 49.6, quinticSmooth01((sChute - 8.0) / 22.0))
+          : sChute <= 64.0
+            ? lerp(49.6, 48.0, quinticSmooth01((sChute - 30.0) / 34.0))
+            : lerp(48.0, TAILRACE_WATER_Y + 5.5, quinticSmooth01((sChute - 64.0) / 48.0))
+      const maxSeLat = lerp(164.0, 136.0, quinticSmooth01((sChute - 34.0) / 24.0))
+      const wLatIn = quinticSmooth01((seLat - 26.0) / 6.0)
+      const wLatOut = seLat <= maxSeLat ? 1.0 : quinticFalloff(seLat - maxSeLat, 14.0)
+      const wLongIn = quinticSmooth01((sChute - 8.0) / 5.0)
+      const wLongOut =
+        sChute <= chuteLengthM + 40.0
+          ? 1.0
+          : quinticFalloff(sChute - (chuteLengthM + 40.0), 25.0)
+      const wTailGuard = quinticFalloff(Math.max(0, tailD + 6.0), 4.0)
+      const wSaddle = downstreamOfCrestGuard * wLatIn * wLatOut * wLongIn * wLongOut * wTailGuard
+      if (wSaddle > 0.001 && h > saddleCapY) {
+        h = lerp(h, saddleCapY, wSaddle)
+      }
+      // Keep the engineered Dividing Mole root between Spillway SE wall & Powerhouse W wall crisp at 47.5m..48.0m
+      if (
+        sChute >= 68.0 &&
+        sChute <= chuteLengthM + 35.0 &&
+        seLat >= 35.0 &&
+        seLat <= 82.0 &&
+        tailD <= -5.0 &&
+        h < TAILRACE_WATER_Y + 5.5
+      ) {
+        const wRootFill =
+          quinticSmooth01((sChute - 68.0) / 14.0) *
+          quinticFalloff(Math.max(0, sChute - (chuteLengthM + 18.0)), 17.0) *
+          quinticSmooth01((seLat - 35.0) / 5.0) *
+          quinticFalloff(Math.max(0, seLat - 72.0), 10.0) *
+          quinticSmooth01((-5.0 - tailD) / 4.0)
+        h = lerp(h, TAILRACE_WATER_Y + 5.5, wRootFill)
       }
     }
 
@@ -1522,6 +1624,12 @@ export function createNaHangWorldModel(
           if (hit.sample.onDeck) {
             if (rd.id === 'dam_crest_road' || tailD > -1.0 || resD > -1.0) continue
             deckAbutmentWeight = quinticSmooth01((-1.0 - Math.max(resD, tailD)) / 3.0)
+            if (deckAbutmentWeight <= 0.001) continue
+          }
+          // Ensure `dam_crest_road` NW hillside switchback (`way 938726544`) never grades a road shelf into the plunge pool (`tailD > -10.0`)
+          if (rd.id === 'dam_crest_road') {
+            if (tailD > -10.0) continue
+            deckAbutmentWeight *= quinticFalloff(Math.max(0, tailD + 16.0), 6.0)
             if (deckAbutmentWeight <= 0.001) continue
           }
 
