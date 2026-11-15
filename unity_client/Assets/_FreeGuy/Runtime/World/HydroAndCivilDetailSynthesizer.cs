@@ -23,10 +23,10 @@ namespace FreeGuy.World
         public const int DefaultMistPlumePuffCount = 48;
 
         /// <summary>
-        /// Sunlit plunge-pool origin (-176, 44.5, 42) positioned right in front of the ski-jump splashdown
-        /// and strictly clear of the overhanging NW canyon rock bluff (x &lt; -185, z &lt; 24).
+        /// Open plunge-pool splashdown origin (-186.5, 43.2, 20.5) positioned ~18.5m downstream of the
+        /// flip-bucket lip (-176.94, 42.0, 36.22) right in the sunlit 42m plunge cauldron (ref_02 &amp; ref_05).
         /// </summary>
-        public static readonly Vector3 DefaultPlungePlumeOrigin = new Vector3(-176.0f, 44.5f, 42.0f);
+        public static readonly Vector3 DefaultPlungePlumeOrigin = new Vector3(-186.5f, 43.2f, 20.5f);
 
         public struct TainterGatePlacement
         {
@@ -404,38 +404,33 @@ namespace FreeGuy.World
             float life = (elapsedSec * rate + phaseOffset) % 1.0f;
             if (life < 0f) life += 1.0f;
 
-            // Transverse chute lip axis (NW-SE): (-0.8482, 0, +0.5297); SE/open-pool drift keeps puffs away from NW bluff!
+            // Transverse chute lip axis (NW-SE): (-0.8482, 0, +0.5297); SW downstream drift (-0.5297, 0, -0.8482)
             const float rightX = -0.8482f;
             const float rightZ = 0.5297f;
-            const float openPoolX = 0.36f;
-            const float openPoolZ = -0.32f;
+            const float downFlowX = -0.5297f;
+            const float downFlowZ = -0.8482f;
 
             float lateralSlot = ((tierIdx + 0.5f) / tierCount) * 2.0f - 1.0f; // [-1 .. +1] across 48m splashdown curtain
-            float swirlAng = index * 2.399963f + elapsedSec * 0.22f;
-            float swirlR = (2.4f + life * (tier == 0 ? 8.5f : 11.5f)) * (0.65f + 0.35f * seed);
+            float swirlAng = index * 2.399963f + elapsedSec * 0.20f;
+            float swirlR = (2.8f + life * (tier == 0 ? 9.5f : 12.5f)) * (0.72f + 0.28f * seed);
 
-            float acrossCurtainM = lateralSlot * (tier == 0 ? 20.5f : (tier == 1 ? 16.5f : 12.5f));
-            // Bias slightly toward +Z / SE so NW flank never tucks under the (-195, 22) bluff overhang
-            float x = plumeOrigin.x + rightX * acrossCurtainM + Mathf.Cos(swirlAng) * swirlR + openPoolX * (life * 8.5f);
-            float z = plumeOrigin.z + rightZ * acrossCurtainM + Mathf.Sin(swirlAng) * (swirlR * 0.78f) + openPoolZ * (life * 7.5f);
-            if (x < -184.0f && z < 29.0f)
-            {
-                z = Mathf.Lerp(z, 31.5f, 0.65f);
-                x = Mathf.Lerp(x, -179.5f, 0.55f);
-            }
+            float acrossCurtainM = lateralSlot * (tier == 0 ? 22.0f : (tier == 1 ? 18.0f : 13.5f));
+            float driftDownM = life * (tier == 0 ? 18.0f : 14.0f);
+            float x = plumeOrigin.x + rightX * acrossCurtainM + Mathf.Cos(swirlAng) * swirlR + downFlowX * driftDownM;
+            float z = plumeOrigin.z + rightZ * acrossCurtainM + Mathf.Sin(swirlAng) * (swirlR * 0.82f) + downFlowZ * driftDownM;
 
-            float riseMax = (tier == 0 ? 8.5f : (tier == 1 ? 16.5f : 24.0f)) * flowVigor;
-            float baseLift = tier == 0 ? -0.6f : (tier == 1 ? 2.4f : 6.2f);
+            float riseMax = (tier == 0 ? 7.5f : (tier == 1 ? 14.5f : 21.5f)) * flowVigor;
+            float baseLift = tier == 0 ? -0.8f : (tier == 1 ? 1.8f : 5.0f);
             float y = plumeOrigin.y + baseLift + Mathf.Pow(life, 0.82f) * riseMax;
 
-            // Smooth billow growth & top vapor dissipation envelope
-            float grow = Mathf.SmoothStep(0.0f, 1.0f, Mathf.Clamp01(life / 0.24f));
-            float fade = 1.0f - Mathf.SmoothStep(0.62f, 1.0f, life);
-            float env = Mathf.Max(0.10f, grow * (0.28f + 0.72f * fade));
+            // Broad cohesive billow envelope so overlapping vapor clouds read as one continuous veil (no detached spheres)
+            float grow = Mathf.SmoothStep(0.0f, 1.0f, Mathf.Clamp01(life / 0.22f));
+            float fade = 1.0f - Mathf.SmoothStep(0.60f, 1.0f, life);
+            float env = Mathf.Max(0.18f, grow * (0.34f + 0.66f * fade));
 
-            float sizeTier = tier == 0 ? 1.88f : (tier == 1 ? 2.15f : 1.78f);
-            float sx = env * sizeTier * (0.86f + 0.28f * seed) * Mathf.Clamp(flowVigor, 0.65f, 1.25f);
-            float sy = sx * (tier == 0 ? 0.66f : (tier == 1 ? 0.82f : 0.90f));
+            float sizeTier = tier == 0 ? 2.25f : (tier == 1 ? 2.50f : 2.05f);
+            float sx = env * sizeTier * (0.90f + 0.22f * seed) * Mathf.Clamp(flowVigor, 0.65f, 1.25f);
+            float sy = sx * (tier == 0 ? 0.62f : (tier == 1 ? 0.78f : 0.86f));
 
             worldPos = new Vector3(x, y, z);
             worldRot = Quaternion.Euler(0f, (index * 47.0f + elapsedSec * 6.5f) % 360.0f, 0f);

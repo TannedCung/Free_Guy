@@ -150,6 +150,131 @@ namespace FreeGuy.World
             return b.ToMesh("DoglegCFRDDam_Mesh");
         }
 
+        private static void AppendNwGravityAbutmentWing(
+            GhibliMeshBuilder b,
+            List<Vector3> run,
+            float crestY,
+            float resWaterY)
+        {
+            // Compact concrete gravity abutment wall seated into the NW rock/forested bluff above y = 68.5m
+            // (matches ref_02.jpg & ref_05.jpg — never sweeps a 4-tier rockfill embankment across the plunge pool!)
+            int n = run.Count;
+            const float crestHalfW = 6.7f;
+            const float wingBottomY = 68.5f;
+            const float uBatter = 0.20f;
+            const float dBatter = 0.16f;
+
+            Vector3[] tangents = new Vector3[n];
+            Vector3[] rights = new Vector3[n];
+            Vector3[] uCrest = new Vector3[n];
+            Vector3[] uWaterHigh = new Vector3[n];
+            Vector3[] uWaterLow = new Vector3[n];
+            Vector3[] uBase = new Vector3[n];
+            Vector3[] dCrest = new Vector3[n];
+            Vector3[] dMid = new Vector3[n];
+            Vector3[] dBase = new Vector3[n];
+
+            for (int i = 0; i < n; i++)
+            {
+                Vector3 tang;
+                if (i == 0) tang = run[1] - run[0];
+                else if (i == n - 1) tang = run[n - 1] - run[n - 2];
+                else tang = run[i + 1] - run[i - 1];
+                tang.y = 0f;
+                if (tang.sqrMagnitude < 1e-6f) tang = new Vector3(0.71f, 0f, -0.71f);
+                tang.Normalize();
+                tangents[i] = tang;
+                rights[i] = new Vector3(tang.z, 0f, -tang.x);
+            }
+
+            float yWL1 = resWaterY + 0.8f;
+            float yWL0 = resWaterY - 2.2f;
+            float yMid = Mathf.Lerp(crestY, wingBottomY, 0.48f);
+
+            for (int i = 0; i < n; i++)
+            {
+                Vector3 c = run[i];
+                Vector3 dn = rights[i];
+
+                uCrest[i]     = c - dn * crestHalfW;
+                uWaterHigh[i] = new Vector3(c.x, yWL1, c.z) - dn * (crestHalfW + (crestY - yWL1) * uBatter);
+                uWaterLow[i]  = new Vector3(c.x, yWL0, c.z) - dn * (crestHalfW + (crestY - yWL0) * uBatter);
+                uBase[i]      = new Vector3(c.x, wingBottomY, c.z) - dn * (crestHalfW + (crestY - wingBottomY) * uBatter);
+
+                dCrest[i] = c + dn * crestHalfW;
+                dMid[i]   = new Vector3(c.x, yMid, c.z) + dn * (crestHalfW + (crestY - yMid) * dBatter);
+                dBase[i]  = new Vector3(c.x, wingBottomY, c.z) + dn * (crestHalfW + (crestY - wingBottomY) * dBatter);
+            }
+
+            for (int i = 0; i < n - 1; i++)
+            {
+                Vector3 dn = (rights[i] + rights[i + 1]).normalized;
+                Vector3 upHint = -dn + Vector3.up * 0.25f;
+                Vector3 dnHint = dn + Vector3.up * 0.20f;
+
+                // Upstream concrete gravity face + waterline mineral band
+                b.AddRibbonQuad(uWaterHigh[i], uWaterHigh[i + 1], uCrest[i + 1], uCrest[i],
+                    ColConcreteWeathered, ColConcreteWeathered, ColConcreteSunlit, ColConcreteSunlit,
+                    Vector2.zero, Vector2.right, Vector2.one, Vector2.up, upHint);
+                b.AddRibbonQuad(uWaterLow[i], uWaterLow[i + 1], uWaterHigh[i + 1], uWaterHigh[i],
+                    ColConcreteWaterline, ColConcreteWaterline, ColConcreteWeathered, ColConcreteWeathered,
+                    Vector2.zero, Vector2.right, Vector2.one, Vector2.up, upHint);
+                b.AddRibbonQuad(uBase[i], uBase[i + 1], uWaterLow[i + 1], uWaterLow[i],
+                    ColConcreteWaterline, ColConcreteWaterline, ColConcreteWaterline, ColConcreteWaterline,
+                    Vector2.zero, Vector2.right, Vector2.one, Vector2.up, upHint);
+
+                // Crest asphalt deck
+                b.AddQuad(uCrest[i], dCrest[i], dCrest[i + 1], uCrest[i + 1], ColAsphalt, Vector3.up);
+
+                // Downstream compact concrete gravity wall seated into NW mountain bluff (above y = 68.5m)
+                b.AddRibbonQuad(dMid[i], dMid[i + 1], dCrest[i + 1], dCrest[i],
+                    ColConcreteWeathered, ColConcreteWeathered, ColConcreteSunlit, ColConcreteSunlit,
+                    Vector2.zero, Vector2.right, Vector2.one, Vector2.up, dnHint);
+                b.AddRibbonQuad(dBase[i], dBase[i + 1], dMid[i + 1], dMid[i],
+                    ColRiprapStone, ColRiprapStone, ColConcreteWeathered, ColConcreteWeathered,
+                    Vector2.zero, Vector2.right, Vector2.one, Vector2.up, dnHint);
+
+                // Monolith vertical contraction joint rib on downstream gravity wall
+                Vector3 jSeg = dCrest[i] - dBase[i];
+                if (jSeg.sqrMagnitude > 1f)
+                {
+                    b.AddBox((dCrest[i] + dBase[i]) * 0.5f + dn * 0.14f, new Vector3(0.32f, 0.26f, jSeg.magnitude), ColConcreteWeathered,
+                        Quaternion.LookRotation(jSeg.normalized, dnHint));
+                }
+
+                // Crest markings, wave parapet, sidewalk, W-beam guardrail & streetlamp
+                Vector3 a = run[i];
+                Vector3 c = run[i + 1];
+                Vector3 segVec = c - a;
+                float len = segVec.magnitude;
+                if (len >= 0.8f)
+                {
+                    Quaternion rot = Quaternion.LookRotation(segVec / len, Vector3.up);
+                    Vector3 mid = (a + c) * 0.5f;
+
+                    b.AddBox(mid + Vector3.up * 0.06f, new Vector3(0.28f, 0.06f, len * 0.52f), ColCreamMarking, rot);
+                    b.AddBox(mid - dn * 5.1f + Vector3.up * 0.05f, new Vector3(0.18f, 0.05f, len), ColCreamMarking, rot);
+                    b.AddBox(mid + dn * 4.8f + Vector3.up * 0.05f, new Vector3(0.18f, 0.05f, len), ColCreamMarking, rot);
+
+                    b.AddBox(mid - dn * 6.25f + Vector3.up * 0.62f, new Vector3(0.62f, 1.24f, len + 0.25f), ColConcreteSunlit, rot);
+                    b.AddBox(mid - dn * 6.32f + Vector3.up * 1.28f, new Vector3(0.82f, 0.18f, len + 0.25f), ColConcreteIvory, rot);
+
+                    b.AddBox(mid + dn * 5.85f + Vector3.up * 0.14f, new Vector3(1.55f, 0.28f, len + 0.2f), ColConcreteWeathered, rot);
+                    b.AddBox(mid + dn * 6.48f + Vector3.up * 0.54f, new Vector3(0.14f, 0.22f, len + 0.2f), ColSteelGalv, rot);
+                    b.AddBox(mid + dn * 6.48f + Vector3.up * 0.86f, new Vector3(0.14f, 0.22f, len + 0.2f), ColSteelGalv, rot);
+                    b.AddBox(a + dn * 6.52f + Vector3.up * 0.52f, new Vector3(0.16f, 1.04f, 0.16f), ColSteelDark, rot);
+
+                    if (i % 2 == 0)
+                    {
+                        AppendGooseneckStreetlamp(b, a + dn * 6.15f + Vector3.up * 0.26f, -dn, 7.2f, 1.65f);
+                    }
+                }
+            }
+
+            b.AddQuad(uBase[0], dBase[0], dCrest[0], uCrest[0], ColConcreteWeathered, -tangents[0]);
+            b.AddQuad(dBase[n - 1], uBase[n - 1], uCrest[n - 1], dCrest[n - 1], ColConcreteWeathered, tangents[n - 1]);
+        }
+
         private static void AppendSculptedDamRun(
             GhibliMeshBuilder b,
             List<Vector3> run,
@@ -157,6 +282,12 @@ namespace FreeGuy.World
             float resWaterY,
             int runIndex)
         {
+            if (runIndex == 0)
+            {
+                AppendNwGravityAbutmentWing(b, run, crestY, resWaterY);
+                return;
+            }
+
             int n = run.Count;
             const float crestHalfW = 6.7f;
             const float foundationBottomY = 33.0f;
@@ -214,9 +345,7 @@ namespace FreeGuy.World
                 Vector3 c = run[i];
                 // Between NW spillway (-77, 132) and dogleg knee (+68, 91) sits the Powerhouse at (-26.3, 55.6):
                 // use compact concrete gravity intake monolith profile so we never bury the Powerhouse hall!
-                float rockfillBlend = (c.x < -115f)
-                    ? 0.55f
-                    : Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((c.x - 36.0f) / 42.0f));
+                float rockfillBlend = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((c.x - 36.0f) / 42.0f));
                 intakeFactor[i] = 1.0f - rockfillBlend;
 
                 // Upstream 1:1.4 sloped reinforced-concrete face slab (-dnRight = NE into reservoir)
@@ -884,7 +1013,6 @@ namespace FreeGuy.World
 
             // Massive Concrete Ski-Jump Flip-Bucket Deflector Block (mũi phun) at chute end
             SpillwayStationManifest lip = st[lastIdx];
-            Vector3 lipConcCenter = new Vector3(lip.x, lip.y + 1.8f, lip.z);
             conc.AddFrustumBox(
                 new Vector3(lip.x, 32.0f, lip.z) + flowFwd * 1.5f,
                 new Vector2(lip.width_m + 14f, 14f),
@@ -893,6 +1021,9 @@ namespace FreeGuy.World
                 ColConcreteWaterline,
                 ColConcreteSunlit,
                 weirRot);
+
+            // Left (NW) & Right (SE) Concrete Plunge-Pool Training Walls & Revetment Apron (ref_02.jpg & ref_05.jpg)
+            AppendPlungePoolTrainingWalls(conc, lip, flowFwd, weirRight, tailraceY);
 
             // Upstream reservoir acceleration sheet feeding smoothly into the 4 spillway bays
             Vector3 weirOrigin = new Vector3(st[0].x, weirY, st[0].z);
@@ -910,21 +1041,20 @@ namespace FreeGuy.World
                 new Vector2(0.03f, -0.35f), new Vector2(0.97f, -0.35f), new Vector2(0.97f, 0.0f), new Vector2(0.03f, 0.0f),
                 Vector3.up);
 
-            // Compact, curtain-free Quadratic Bezier Ski-Jump Splashdown & Tapering Plunge-Pool Foam Wake
+            // Quadratic Bezier Ski-Jump Splashdown & Open Plunge-Pool Aerated Foam Wake (streaming SW along Dividing Mole, ref_05.jpg)
             Vector3 wakeP0 = new Vector3(lip.x, lip.y - 0.35f + 2.15f + 0.52f, lip.z); // Seamless match to chute whitewater lip (-176.94, 44.32, 36.22)
-            Vector3 wakeP1 = new Vector3(-188.0f, tailraceY + 0.22f, 14.0f);
-            Vector3 wakeP2 = new Vector3(-206.0f, tailraceY + 0.14f, -20.0f);
+            Vector3 wakeP1 = new Vector3(-196.0f, tailraceY + 0.24f, 4.0f);
+            Vector3 wakeP2 = new Vector3(-224.0f, tailraceY + 0.14f, -48.0f);
 
-            const int wakeSteps = 18;
+            const int wakeSteps = 22;
             Vector3 EvalWakePos(float t)
             {
                 float omt = 1f - t;
                 Vector3 xz = omt * omt * wakeP0 + 2f * omt * t * wakeP1 + t * t * wakeP2;
-                // Smooth ski-jump arc over first 35% into crisp flat tailraceY + 0.18m..0.14m wake
-                float splashT = Mathf.Clamp01(t / 0.34f);
-                float jetY = Mathf.Lerp(wakeP0.y, tailraceY + 0.22f, splashT * splashT) + Mathf.Sin(splashT * Mathf.PI) * 1.35f * (1f - splashT);
-                float flatY = Mathf.Lerp(tailraceY + 0.22f, tailraceY + 0.14f, Mathf.Clamp01((t - 0.34f) / 0.66f));
-                xz.y = t < 0.34f ? jetY : flatY;
+                float splashT = Mathf.Clamp01(t / 0.28f);
+                float jetY = Mathf.Lerp(wakeP0.y, tailraceY + 0.24f, splashT * splashT) + Mathf.Sin(splashT * Mathf.PI) * 1.45f * (1f - splashT);
+                float flatY = Mathf.Lerp(tailraceY + 0.24f, tailraceY + 0.12f, Mathf.Clamp01((t - 0.28f) / 0.72f));
+                xz.y = t < 0.28f ? jetY : flatY;
                 return xz;
             }
 
@@ -940,10 +1070,10 @@ namespace FreeGuy.World
 
             float EvalWakeHalfWidth(float t)
             {
-                float startHW = lip.width_m * 0.48f; // ~24.96m matching chute lip
-                return t < 0.5f
-                    ? Mathf.Lerp(startHW, 19.0f, t * 2f)
-                    : Mathf.Lerp(19.0f, 10.0f, (t - 0.5f) * 2f);
+                float startHW = lip.width_m * 0.48f;
+                return t < 0.45f
+                    ? Mathf.Lerp(startHW, 23.5f, t / 0.45f)
+                    : Mathf.Lerp(23.5f, 13.5f, (t - 0.45f) / 0.55f);
             }
 
             byte EvalWakeAlpha(float t)
@@ -1140,6 +1270,99 @@ namespace FreeGuy.World
             b.AddCylinderY(railCenterPos + Vector3.up * (clearHeight - 2.5f) + railAxisRight * 1.8f, 2.8f, 0.06f, 0.06f, 4, ColSteelDark);
         }
 
+        private static void AppendPlungePoolTrainingWalls(
+            GhibliMeshBuilder conc,
+            SpillwayStationManifest lip,
+            Vector3 flowFwd,
+            Vector3 weirRight,
+            float tailraceY)
+        {
+            // Note: flowFwd points SW (-0.53, 0, -0.85); +weirRight points NW (-0.85, 0, +0.53, left bank in ref_02 & ref_05);
+            // -weirRight points SE (+0.85, 0, -0.53, right bank / Dividing Mole root in ref_02 & ref_05).
+            Vector3 lipPos = new Vector3(lip.x, tailraceY, lip.z);
+            float halfLip = lip.width_m * 0.5f;
+            const float botY = 33.0f;
+
+            // 1. Left (NW, +weirRight) Concrete Plunge Training Wall & Sloped Concrete Bank Revetment (ref_02.jpg & ref_05.jpg)
+            (float sDown, float nwLat, float topY, float slopeW)[] nwStations =
+            {
+                (-3.0f,  halfLip + 1.5f,  50.8f,  3.2f),
+                (18.0f,  halfLip + 6.5f,  50.2f,  4.8f),
+                (44.0f,  halfLip + 12.5f, 49.0f,  7.2f),
+                (78.0f,  halfLip + 16.5f, 47.6f,  9.5f),
+                (114.0f, halfLip + 18.5f, 46.6f, 10.5f),
+                (148.0f, halfLip + 19.5f, 45.8f, 11.0f)
+            };
+
+            int nwN = nwStations.Length;
+            Vector3[][] nwRings = new Vector3[nwN][];
+            Color32[] nwCols = new Color32[nwN];
+            for (int i = 0; i < nwN; i++)
+            {
+                var st = nwStations[i];
+                Vector3 crownIn = lipPos + flowFwd * st.sDown + weirRight * st.nwLat;
+                crownIn.y = st.topY;
+                Vector3 crownBack = crownIn + weirRight * 5.2f;
+                Vector3 poolToe = new Vector3(crownIn.x, botY, crownIn.z) - weirRight * st.slopeW;
+                Vector3 hillToe = new Vector3(crownBack.x, botY, crownBack.z) + weirRight * 3.5f;
+                nwRings[i] = new[] { poolToe, hillToe, crownBack, crownIn };
+                nwCols[i] = i <= 2 ? ColConcreteSunlit : ColConcreteWeathered;
+            }
+            conc.AddLoftedCrossSections(nwRings, nwCols, capStart: true, capEnd: true);
+
+            // Ivory concrete coping cap + contraction joint ribs along NW plunge training wall & revetment
+            for (int i = 0; i < nwN - 1; i++)
+            {
+                Vector3 a = nwRings[i][3];
+                Vector3 c = nwRings[i + 1][3];
+                Vector3 seg = c - a;
+                float len = seg.magnitude;
+                if (len > 0.5f)
+                {
+                    Quaternion rot = Quaternion.LookRotation(seg / len, Vector3.up);
+                    conc.AddBox((a + c) * 0.5f + weirRight * 0.65f + Vector3.up * 0.22f, new Vector3(1.45f, 0.36f, len + 0.25f), ColConcreteIvory, rot);
+                }
+
+                // Transverse concrete panel joint ribs down the NW revetment face into the plunge pool
+                int ribs = 3;
+                for (int r = 0; r <= ribs; r++)
+                {
+                    float u = r / (float)ribs;
+                    Vector3 topPt = Vector3.Lerp(nwRings[i][3], nwRings[i + 1][3], u);
+                    Vector3 botPt = Vector3.Lerp(nwRings[i][0], nwRings[i + 1][0], u);
+                    Vector3 rSeg = topPt - botPt;
+                    if (rSeg.sqrMagnitude > 1f)
+                    {
+                        conc.AddBox((topPt + botPt) * 0.5f - weirRight * 0.12f, new Vector3(0.28f, 0.22f, rSeg.magnitude), ColConcreteWeathered,
+                            Quaternion.LookRotation(rSeg.normalized, -weirRight + Vector3.up * 0.5f));
+                    }
+                }
+            }
+
+            // 2. Right (SE, -weirRight) Concrete Wing-Wall Collar Transitioning Flip-Bucket Seamlessly into Dividing Mole Root
+            (float sDown, float seLat, float topY, float slopeW)[] seStations =
+            {
+                (-6.0f,  halfLip + 1.5f, 50.4f, 3.0f),
+                (10.0f,  halfLip + 5.5f, 49.2f, 6.2f),
+                (28.0f,  halfLip + 9.5f, 48.5f, 8.8f)
+            };
+            int seN = seStations.Length;
+            Vector3[][] seRings = new Vector3[seN][];
+            Color32[] seCols = new Color32[seN];
+            for (int i = 0; i < seN; i++)
+            {
+                var st = seStations[i];
+                Vector3 crownIn = lipPos + flowFwd * st.sDown - weirRight * st.seLat;
+                crownIn.y = st.topY;
+                Vector3 crownBack = crownIn - weirRight * 6.5f;
+                Vector3 poolToe = new Vector3(crownIn.x, botY, crownIn.z) + weirRight * st.slopeW;
+                Vector3 backToe = new Vector3(crownBack.x, botY, crownBack.z) - weirRight * 3.5f;
+                seRings[i] = new[] { poolToe, crownIn, crownBack, backToe };
+                seCols[i] = ColConcreteSunlit;
+            }
+            conc.AddLoftedCrossSections(seRings, seCols, capStart: true, capEnd: true);
+        }
+
         public static Mesh BuildDividingMoleMesh(Vector2[] molePolyXZ)
         {
             GhibliMeshBuilder b = new GhibliMeshBuilder();
@@ -1148,49 +1371,163 @@ namespace FreeGuy.World
                 return b.ToMesh("EmptyMole");
             }
 
-            // Extract true ridge spine between NW plunge pool and SE powerhouse tailrace from dividing_mole_polygon_xz
-            Vector2 pStart = (molePolyXZ[0] + molePolyXZ[1]) * 0.5f;
-            Vector2 pMidA  = molePolyXZ.Length >= 9 ? Vector2.Lerp(pStart, (molePolyXZ[2] + molePolyXZ[8]) * 0.5f, 0.55f) : Vector2.Lerp(pStart, molePolyXZ[2], 0.5f);
-            Vector2 pMidB  = molePolyXZ.Length >= 9 ? (molePolyXZ[3] + molePolyXZ[8]) * 0.5f : molePolyXZ[2];
-            Vector2 pTip   = molePolyXZ.Length >= 7 ? (molePolyXZ[4] + molePolyXZ[6]) * 0.5f : molePolyXZ[molePolyXZ.Length - 1];
+            // Extract seamless ridge spine from Spillway SE training-wall / Powerhouse West wing-wall root
+            // (y = 48.8m -> 47.5m -> 46.0m confluence bullnose pier, matching ref_05.jpg!)
+            Vector2 pRoot = (molePolyXZ[0] + molePolyXZ[1]) * 0.5f;
+            Vector2 pNeck = molePolyXZ.Length >= 9
+                ? (molePolyXZ[8] + Vector2.Lerp(molePolyXZ[1], molePolyXZ[2], 0.52f)) * 0.5f
+                : Vector2.Lerp(pRoot, molePolyXZ[2], 0.35f);
+            Vector2 pMidA = molePolyXZ.Length >= 9
+                ? (molePolyXZ[2] + Vector2.Lerp(molePolyXZ[8], molePolyXZ[7], 0.38f)) * 0.5f
+                : Vector2.Lerp(pRoot, molePolyXZ[2], 0.65f);
+            Vector2 pMidB = molePolyXZ.Length >= 9
+                ? (molePolyXZ[3] + molePolyXZ[7]) * 0.5f
+                : molePolyXZ[2];
+            Vector2 pTip = molePolyXZ.Length >= 7
+                ? (molePolyXZ[4] + molePolyXZ[6]) * 0.5f
+                : molePolyXZ[molePolyXZ.Length - 1];
 
             List<Vector3> spine = new List<Vector3>
             {
-                new Vector3(pStart.x, 49.4f, pStart.y),
-                new Vector3(pMidA.x,  48.8f, pMidA.y),
-                new Vector3(pMidB.x,  48.1f, pMidB.y),
-                new Vector3(Vector2.Lerp(pMidB, pTip, 0.55f).x, 47.2f, Vector2.Lerp(pMidB, pTip, 0.55f).y),
-                new Vector3(pTip.x,   46.0f, pTip.y)
+                new Vector3(pRoot.x, 48.8f, pRoot.y),
+                new Vector3(pNeck.x, 48.2f, pNeck.y),
+                new Vector3(pMidA.x, 47.7f, pMidA.y),
+                new Vector3(pMidB.x, 47.4f, pMidB.y),
+                new Vector3(Vector2.Lerp(pMidB, pTip, 0.56f).x, 46.7f, Vector2.Lerp(pMidB, pTip, 0.56f).y),
+                new Vector3(pTip.x,  46.0f, pTip.y)
             };
 
-            // Concrete-and-riprap armored mole embankment plunging to y = 33.0m with grassy maintenance crown
-            b.AddLoftedTrapezoidPolyline(spine, 8.8f, 24.5f, 33.0f, ColMeadowCrown, ColRiprapStone, ColConcreteWeathered);
+            const float bottomY = 33.0f;
+            int n = spine.Count;
+            Vector3[] tangents = new Vector3[n];
+            Vector3[] rights = new Vector3[n];
+            float[] topHalfWs = new float[n];
+            float[] botHalfWs = new float[n];
 
-            // Concrete side curb copings + maintenance bollards along the grassy crown
-            for (int i = 0; i < spine.Count - 1; i++)
+            for (int i = 0; i < n; i++)
             {
-                Vector3 a = spine[i];
-                Vector3 c = spine[i + 1];
-                Vector3 seg = c - a;
-                seg.y = 0f;
-                float len = seg.magnitude;
-                if (len < 1f) continue;
-                Vector3 fwd = seg / len;
-                Vector3 right = new Vector3(fwd.z, 0f, -fwd.x);
-                Quaternion rot = Quaternion.LookRotation((c - a).normalized, Vector3.up);
-                Vector3 mid = (a + c) * 0.5f;
+                Vector3 tang = (i == 0) ? (spine[1] - spine[0]) : (i == n - 1 ? (spine[n - 1] - spine[n - 2]) : (spine[i + 1] - spine[i - 1]));
+                tang.y = 0f;
+                if (tang.sqrMagnitude < 1e-6f) tang = Vector3.back;
+                tang.Normalize();
+                tangents[i] = tang;
+                rights[i] = new Vector3(tang.z, 0f, -tang.x);
 
-                b.AddBox(mid - right * 8.3f + Vector3.up * 0.24f, new Vector3(0.75f, 0.48f, len + 0.3f), ColConcreteSunlit, rot);
-                b.AddBox(mid + right * 8.3f + Vector3.up * 0.24f, new Vector3(0.75f, 0.48f, len + 0.3f), ColConcreteSunlit, rot);
-                b.AddCylinderY(a + Vector3.up * 0.05f - right * 7.4f, 0.72f, 0.18f, 0.16f, 6, ColGantryYellow);
+                float u = i / (float)(n - 1);
+                topHalfWs[i] = Mathf.Lerp(12.2f, 7.8f, u);
+                botHalfWs[i] = Mathf.Lerp(26.5f, 18.8f, u);
             }
 
-            // Rounded concrete bullnose pier at the southern confluence tip
+            // 1. Concrete-panel revetment slopes (sunlit -> weathered -> waterline) + lush sage-grass crown
+            const float waterlineY = 42.6f;
+            for (int i = 0; i < n - 1; i++)
+            {
+                Vector3 c0 = spine[i];
+                Vector3 c1 = spine[i + 1];
+                Vector3 r0 = rights[i];
+                Vector3 r1 = rights[i + 1];
+
+                Vector3 tL0 = c0 - r0 * topHalfWs[i], tR0 = c0 + r0 * topHalfWs[i];
+                Vector3 tL1 = c1 - r1 * topHalfWs[i + 1], tR1 = c1 + r1 * topHalfWs[i + 1];
+
+                float wFrac0 = Mathf.Clamp01((c0.y - waterlineY) / Mathf.Max(1f, c0.y - bottomY));
+                float wFrac1 = Mathf.Clamp01((c1.y - waterlineY) / Mathf.Max(1f, c1.y - bottomY));
+                float midHW0 = Mathf.Lerp(topHalfWs[i], botHalfWs[i], wFrac0);
+                float midHW1 = Mathf.Lerp(topHalfWs[i + 1], botHalfWs[i + 1], wFrac1);
+
+                Vector3 mL0 = new Vector3(c0.x, waterlineY, c0.z) - r0 * midHW0;
+                Vector3 mR0 = new Vector3(c0.x, waterlineY, c0.z) + r0 * midHW0;
+                Vector3 mL1 = new Vector3(c1.x, waterlineY, c1.z) - r1 * midHW1;
+                Vector3 mR1 = new Vector3(c1.x, waterlineY, c1.z) + r1 * midHW1;
+
+                Vector3 bL0 = new Vector3(c0.x, bottomY, c0.z) - r0 * botHalfWs[i];
+                Vector3 bR0 = new Vector3(c0.x, bottomY, c0.z) + r0 * botHalfWs[i];
+                Vector3 bL1 = new Vector3(c1.x, bottomY, c1.z) - r1 * botHalfWs[i + 1];
+                Vector3 bR1 = new Vector3(c1.x, bottomY, c1.z) + r1 * botHalfWs[i + 1];
+
+                Vector3 nMidR = ((r0 + r1) * 0.5f + Vector3.up * 0.55f).normalized;
+                Vector3 nMidL = (-(r0 + r1) * 0.5f + Vector3.up * 0.55f).normalized;
+
+                // Sage-grass flat maintenance crown
+                b.AddQuad(tL0, tR0, tR1, tL1, ColMeadowCrown, Vector3.up);
+
+                // Upper sunlit-to-weathered concrete revetment slopes
+                b.AddRibbonQuad(mR0, mR1, tR1, tR0, ColConcreteWeathered, ColConcreteWeathered, ColConcreteSunlit, ColConcreteSunlit,
+                    Vector2.zero, Vector2.right, Vector2.one, Vector2.up, nMidR);
+                b.AddRibbonQuad(mL1, mL0, tL0, tL1, ColConcreteWeathered, ColConcreteWeathered, ColConcreteSunlit, ColConcreteSunlit,
+                    Vector2.zero, Vector2.right, Vector2.one, Vector2.up, nMidL);
+
+                // Submerged concrete waterline & riprap foundation skirt
+                b.AddRibbonQuad(bR0, bR1, mR1, mR0, ColRiprapDark, ColRiprapDark, ColConcreteWaterline, ColConcreteWaterline,
+                    Vector2.zero, Vector2.right, Vector2.one, Vector2.up, nMidR);
+                b.AddRibbonQuad(bL1, bL0, mL0, mL1, ColRiprapDark, ColRiprapDark, ColConcreteWaterline, ColConcreteWaterline,
+                    Vector2.zero, Vector2.right, Vector2.one, Vector2.up, nMidL);
+
+                // Concrete side curb copings, central maintenance footpath & transverse concrete slab joint ribs
+                Vector3 seg = c1 - c0;
+                Vector3 segXZ = new Vector3(seg.x, 0f, seg.z);
+                float len = segXZ.magnitude;
+                if (len >= 1f)
+                {
+                    Quaternion rot = Quaternion.LookRotation(seg.normalized, Vector3.up);
+                    Vector3 mid = (c0 + c1) * 0.5f;
+                    Vector3 rAvg = (r0 + r1).normalized;
+                    float hwAvg = (topHalfWs[i] + topHalfWs[i + 1]) * 0.5f;
+
+                    // Cream concrete central inspection walkway + side concrete curbs
+                    b.AddBox(mid + Vector3.up * 0.06f, new Vector3(2.3f, 0.12f, len + 0.25f), ColConcreteIvory, rot);
+                    b.AddBox(mid - rAvg * (hwAvg - 0.45f) + Vector3.up * 0.24f, new Vector3(0.85f, 0.48f, len + 0.3f), ColConcreteSunlit, rot);
+                    b.AddBox(mid + rAvg * (hwAvg - 0.45f) + Vector3.up * 0.24f, new Vector3(0.85f, 0.48f, len + 0.3f), ColConcreteSunlit, rot);
+                    b.AddCylinderY(c0 + Vector3.up * 0.05f - r0 * (topHalfWs[i] - 1.35f), 0.72f, 0.18f, 0.16f, 6, ColGantryYellow);
+
+                    int jointCount = Mathf.Max(2, Mathf.RoundToInt(len / 16.0f));
+                    for (int j = 0; j < jointCount; j++)
+                    {
+                        float uj = j / (float)jointCount;
+                        foreach (bool rightSide in new[] { false, true })
+                        {
+                            Vector3 topJ = rightSide ? Vector3.Lerp(tR0, tR1, uj) : Vector3.Lerp(tL0, tL1, uj);
+                            Vector3 botJ = rightSide ? Vector3.Lerp(mR0, mR1, uj) : Vector3.Lerp(mL0, mL1, uj);
+                            Vector3 jVec = topJ - botJ;
+                            if (jVec.sqrMagnitude > 0.5f)
+                            {
+                                Vector3 outN = rightSide ? nMidR : nMidL;
+                                b.AddBox((topJ + botJ) * 0.5f + outN * 0.08f, new Vector3(0.24f, 0.18f, jVec.magnitude), ColConcreteWeathered,
+                                    Quaternion.LookRotation(jVec.normalized, outN));
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 2. Root Concrete Retaining Wing-Wall Collar linking Spillway SE wall to Powerhouse West forecourt
+            Vector3 rootNW = new Vector3(molePolyXZ[0].x, 48.8f, molePolyXZ[0].y);
+            Vector3 rootNE = new Vector3(molePolyXZ[1].x, 48.6f, molePolyXZ[1].y);
+            Vector3 wingSpan = rootNE - rootNW;
+            wingSpan.y = 0f;
+            float wingLen = wingSpan.magnitude;
+            if (wingLen > 4.0f)
+            {
+                Quaternion wingRot = Quaternion.LookRotation(wingSpan / wingLen, Vector3.up);
+                Vector3 wingMid = (rootNW + rootNE) * 0.5f;
+                b.AddFrustumBox(
+                    new Vector3(wingMid.x, bottomY, wingMid.z),
+                    new Vector2(12.5f, wingLen + 4.0f),
+                    new Vector2(6.8f, wingLen + 2.0f),
+                    48.7f - bottomY,
+                    ColConcreteWaterline,
+                    ColConcreteSunlit,
+                    wingRot);
+                b.AddBox(new Vector3(wingMid.x, 48.82f, wingMid.z), new Vector3(7.2f, 0.28f, wingLen + 2.2f), ColConcreteIvory, wingRot);
+                b.AddBox(new Vector3(wingMid.x, 49.55f, wingMid.z) + (wingRot * Vector3.right) * 3.1f, new Vector3(0.12f, 0.12f, wingLen), ColGantryYellow, wingRot);
+            }
+
+            // 3. Rounded concrete bullnose pier at the southern confluence tip
             Vector3 tipEnd = spine[spine.Count - 1];
             Vector3 tipDir = (tipEnd - spine[spine.Count - 2]);
             tipDir.y = 0f;
             Quaternion tipRot = tipDir.sqrMagnitude > 1e-4f ? Quaternion.LookRotation(tipDir.normalized, Vector3.up) : Quaternion.identity;
-            b.AddRoundedStadiumPierY(new Vector3(tipEnd.x, 33.0f, tipEnd.z), tipEnd.y - 33.0f + 0.35f, 21.0f, 24.0f, 16.5f, 19.5f, 7, ColConcreteWaterline, ColConcreteSunlit, tipRot);
+            b.AddRoundedStadiumPierY(new Vector3(tipEnd.x, bottomY, tipEnd.z), tipEnd.y - bottomY + 0.35f, 20.5f, 23.5f, 16.0f, 19.0f, 7, ColConcreteWaterline, ColConcreteSunlit, tipRot);
 
             return b.ToMesh("DividingMole_Mesh");
         }
