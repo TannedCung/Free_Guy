@@ -1,5 +1,4 @@
 import * as THREE from 'three'
-import { KAZUO_OGA_PALETTE } from './contracts'
 import {
   bindSharedGhibliUniforms,
   createGhibliGouacheMaterial,
@@ -1295,31 +1294,41 @@ function createBeerLambertWaterMaterial(
 
         float dPlungeOut = min(
           length(vWorldPos.xz - uPlungeImpactXZ),
-          length(vWorldPos.xz - uPlungeCenterXZ) * 0.85
+          length(vWorldPos.xz - uPlungeCenterXZ) * 0.82
         );
-        float plungeZone = (1.0 - smoothstep(18.0, 96.0, dPlungeOut)) * lowerRiverMask * (0.35 + 0.65 * uFlowRate);
+        float plungeZone = (1.0 - smoothstep(22.0, 118.0, dPlungeOut)) * lowerRiverMask * (0.35 + 0.65 * uFlowRate);
 
         vec2 relPh = vWorldPos.xz - uPowerhouseDraftXZ;
         float phAlong = dot(relPh, vec2(-0.56, 0.83));
         float phAcross = abs(dot(relPh, vec2(0.83, 0.56)));
+        // Localized gentle turbine draft-tube boil at the Powerhouse apron; downstream SE channel stays calm jade-emerald (ref_05.jpg)!
         float powerhouseJetZone =
-          smoothstep(-10.0, 18.0, phAlong) *
-          (1.0 - smoothstep(85.0, 195.0, phAlong)) *
-          (1.0 - smoothstep(10.0, 26.0, phAcross)) *
+          smoothstep(-8.0, 12.0, phAlong) *
+          (1.0 - smoothstep(18.0, 42.0, phAlong)) *
+          (1.0 - smoothstep(12.0, 28.0, phAcross)) *
+          lowerRiverMask;
+        float powerhouseCalmChannel =
+          smoothstep(24.0, 58.0, phAlong) *
+          (1.0 - smoothstep(145.0, 205.0, phAlong)) *
+          (1.0 - smoothstep(18.0, 42.0, phAcross)) *
           lowerRiverMask;
 
         float dConfluence = length(vWorldPos.xz - uConfluenceXZ);
-        float confluenceZone = (1.0 - smoothstep(16.0, 88.0, dConfluence)) * lowerRiverMask;
+        float confluenceZone = (1.0 - smoothstep(18.0, 92.0, dConfluence)) * lowerRiverMask;
 
         float dBridge = length(vWorldPos.xz - uBridgeXZ);
         float bridgeZone = (1.0 - smoothstep(14.0, 88.0, dBridge)) * lowerRiverMask;
 
         float rapidHotspot = clamp(
-          plungeZone * 0.92 + powerhouseJetZone * 0.90 + confluenceZone * 0.78 + bridgeZone * 0.72,
+          plungeZone * 0.96 + powerhouseJetZone * 0.36 + confluenceZone * 0.48 + bridgeZone * 0.72,
           0.0,
           1.25
         );
-        float mirrorCalm01 = evalShelteredMirrorCalmness(vWorldPos.xz, uIsTailrace, rapidHotspot);
+        float mirrorCalm01 = clamp(
+          evalShelteredMirrorCalmness(vWorldPos.xz, uIsTailrace, rapidHotspot) + powerhouseCalmChannel * 0.36,
+          0.0,
+          1.0
+        );
 
         float uniformFlowSpeed = mix(0.46, 4.45, uIsTailrace);
         float flowEnergyMask = mix(0.45, 1.0, channelDepthFactor) * (0.82 + 0.28 * clamp(rapidHotspot, 0.0, 1.25));
@@ -1494,12 +1503,23 @@ function createBeerLambertWaterMaterial(
           );
         }
 
-        // Luminous aerated turquoise (#9be0dc) current ribbons in daylight/sunset river
+        // Calm jade-emerald Powerhouse tailrace tint (SE of Dividing Mole) vs aerated jade-turquoise (#7fd4cf) NW plunge basin (ref_05.jpg)
+        vec3 calmPowerhouseEmerald = ghibliSrgb(0.169, 0.557, 0.525) * diurnalRadiance; // #2b8e86
+        vec3 plungeJadeTurquoise = ghibliSrgb(0.498, 0.831, 0.812) * diurnalRadiance;   // #7fd4cf
+        waterBodyCol = mix(waterBodyCol, calmPowerhouseEmerald, powerhouseCalmChannel * uDayFactor * 0.38);
+        waterBodyCol = mix(
+          waterBodyCol,
+          plungeJadeTurquoise,
+          clamp((plungeZone * 0.52 + confluenceZone * 0.22) * uFlowRate * uDayFactor, 0.0, 0.54)
+        );
+
+        // Luminous aerated turquoise (#9be0dc) current ribbons in daylight/sunset river (calmly suppressed in SE Powerhouse channel)
+        float calmChannelDamp = 1.0 - powerhouseCalmChannel * 0.72;
         vec3 aquaStreamTint = mix(shallowStop, aeratedTurquoise, 0.52) * diurnalRadiance;
         waterBodyCol = mix(
           waterBodyCol,
           aquaStreamTint,
-          clamp((currentRibbon * 0.48 + eddyMask * 0.36) * uDayFactor, 0.0, 0.50)
+          clamp((currentRibbon * 0.46 * calmChannelDamp + eddyMask * 0.36) * uDayFactor, 0.0, 0.50)
         );
 
         // 5. Mirror Cerulean Sky, 4-Band Cumulonimbus Clouds & Lush Canopy Reflections (Ref 4 & Ref 6)
@@ -1580,12 +1600,16 @@ function createBeerLambertWaterMaterial(
           boulderWake = sampleStreamBoulderVWakes(vWorldPos.xz, flowDir, flowPerp, uTime) * streamWakeBand;
         }
 
-        float turqUnderlay = clamp(boulderWake.x * 0.68 + currentRibbon * 0.34 + shoreLip * 0.28, 0.0, 0.72);
+        float turqUnderlay = clamp(
+          boulderWake.x * 0.68 + currentRibbon * 0.32 * calmChannelDamp + shoreLip * 0.28 + plungeZone * 0.28,
+          0.0,
+          0.74
+        );
         litWater = mix(litWater, aeratedTurquoise * diurnalRadiance, turqUnderlay * uDayFactor * 0.50);
 
         float riverWhitewater =
-          ( smoothstep(0.32, 0.76, currentRibbon) * (0.14 + 0.62 * clamp(rapidHotspot, 0.0, 1.15))
-          + smoothstep(0.24, 0.68, eddyMask) * 0.48
+          ( smoothstep(0.34, 0.78, currentRibbon) * (0.08 + 0.60 * clamp(rapidHotspot, 0.0, 1.15)) * calmChannelDamp
+          + smoothstep(0.24, 0.68, eddyMask) * 0.46 * calmChannelDamp
           ) * lowerRiverMask * smoothstep(0.32, 1.55, depth);
 
         float whitecaps = smoothstep(0.72, 0.89, (rA + rB) * 0.5) * smoothstep(0.54, 0.95, uWindStrength) * 0.30;
@@ -1669,8 +1693,8 @@ function evalFourBayJetCrossSection(u: number): { ridgeH: number; jetCore: numbe
   }
 
   return {
-    ridgeH: bayCrown * 0.34 + pierRooster * 0.42,
-    jetCore: bayCrown * (1.0 - pierRooster * 0.75),
+    ridgeH: bayCrown * 0.24 + pierRooster * 0.28,
+    jetCore: bayCrown * (1.0 - pierRooster * 0.55),
   }
 }
 
@@ -1779,15 +1803,16 @@ function buildSpillwaySheetGeometry(
     sheetNormal.crossVectors(tangent, sideVec).normalize()
     if (sheetNormal.y < 0) sheetNormal.negate()
 
-    const chuteRidgeEnvelope = smoothstepScalar(0.06, 0.22, t) * (1.0 - jetPhase * 0.30)
+    const chuteRidgeEnvelope =
+      smoothstepScalar(0.04, 0.16, t) * (1.0 - smoothstepScalar(0.28, 0.72, t) * 0.72)
 
     for (let i = 0; i < cols; i++) {
       const u = i / segsAcross
       const s = u * 2.0 - 1.0
       const { ridgeH, jetCore } = evalFourBayJetCrossSection(u)
 
-      const channelDish = (1.0 - jetPhase) * (s * s * 0.32) - jetPhase * (s * s * 0.55)
-      const jetBillow = skiJumpCrown * (0.48 + 0.52 * jetCore) * (1.0 - s * s * 0.38)
+      const channelDish = (1.0 - jetPhase) * (s * s * 0.28) - jetPhase * (s * s * 0.52)
+      const jetBillow = skiJumpCrown * (0.56 + 0.44 * jetCore) * (1.0 - s * s * 0.36)
       const localLift = channelDish + ridgeH * chuteRidgeEnvelope + jetBillow
 
       const idx = j * cols + i
@@ -1809,7 +1834,7 @@ function buildSpillwaySheetGeometry(
 
       const i4 = idx * 4
       flowAttrs[i4] = aeration
-      flowAttrs[i4 + 1] = speedFactor
+      flowAttrs[i4 + 1] = t + speedFactor * 0.0
       flowAttrs[i4 + 2] = jetPhase
       flowAttrs[i4 + 3] = jetCore
     }
@@ -1991,11 +2016,11 @@ function buildPlungeCauldronGeometry(
   const sx = -fz
   const sz = fx
 
-  // Center cauldron slightly downstream (+8m) of jet entry so boiling foam & shockwaves extend well ahead of mist
-  const cx = last.x + fx * 8.0
-  const cz = last.z + fz * 8.0
-  const halfWidth = Math.max(30.0, last.widthM * 0.54)
-  const halfLength = 31.0 // ~62m along-stream feathered cauldron & shockwave ellipse
+  // Center cauldron in the wide-open 42.0m plunge basin (+11m downstream of jet entry)
+  const cx = last.x + fx * 11.0
+  const cz = last.z + fz * 11.0
+  const halfWidth = Math.max(33.5, last.widthM * 0.58)
+  const halfLength = 37.0 // ~74m along-stream feathered cauldron & shockwave ellipse
 
   const rings = 20
   const sectors = 44
@@ -2059,17 +2084,17 @@ function buildTailraceFoamGeometry(
 
   const pts = path.map(([x, z]) => new THREE.Vector3(x, tailraceWaterY + 0.06, z))
   const curve = new THREE.CatmullRomCurve3(pts, false, 'centripetal')
-  const baseW = (profile.tailraceFoamWidthM ?? 36.0) * 1.28
+  const baseW = (profile.tailraceFoamWidthM ?? 36.0) * 1.44
 
-  const segsAlong = 64
-  const segsAcross = 16
+  const segsAlong = 72
+  const segsAcross = 20
   const cols = segsAcross + 1
   const rows = segsAlong + 1
   const vertCount = cols * rows
 
   const positions = new Float32Array(vertCount * 3)
   const uvs = new Float32Array(vertCount * 2)
-  const decayAttr = new Float32Array(vertCount)
+  const decayAttr = new Float32Array(vertCount * 2) // [foamEnvelope, splineT]
 
   const pt = new THREE.Vector3()
   const tang = new THREE.Vector3()
@@ -2085,8 +2110,11 @@ function buildTailraceFoamGeometry(
     prev.copy(pt)
 
     side.set(-tang.z, 0, tang.x).normalize()
-    const widthEnv = baseW * (0.86 + Math.sin(Math.min(1.0, t * 1.35) * Math.PI * 0.65) * 0.48)
-    const foamStrength = Math.sin(Math.min(1.0, t * 5.2) * Math.PI * 0.5) * Math.pow(1.0 - t, 0.92)
+    // Broad surging wake along NW side of Dividing Mole, tapering smoothly across southern confluence
+    const widthEnv = baseW * (0.94 + Math.sin(Math.min(1.0, t * 1.25) * Math.PI * 0.72) * 0.36) * (1.0 - smoothstepScalar(0.68, 1.0, t) * 0.28)
+    const entryRamp = smoothstepScalar(0.0, 0.14, t)
+    const confluenceTaper = Math.pow(1.0 - smoothstepScalar(0.32, 1.0, t), 1.12)
+    const foamStrength = entryRamp * confluenceTaper
 
     for (let i = 0; i < cols; i++) {
       const u = i / segsAcross
@@ -2098,7 +2126,8 @@ function buildTailraceFoamGeometry(
 
       uvs[idx * 2] = u
       uvs[idx * 2 + 1] = arcV
-      decayAttr[idx] = foamStrength * Math.sin(u * Math.PI)
+      decayAttr[idx * 2] = foamStrength * Math.pow(Math.sin(u * Math.PI), 0.78)
+      decayAttr[idx * 2 + 1] = t
     }
   }
 
@@ -2116,7 +2145,7 @@ function buildTailraceFoamGeometry(
   const geom = new THREE.BufferGeometry()
   geom.setAttribute('position', new THREE.BufferAttribute(positions, 3))
   geom.setAttribute('uv', new THREE.BufferAttribute(uvs, 2))
-  geom.setAttribute('aFoamDecay', new THREE.BufferAttribute(decayAttr, 1))
+  geom.setAttribute('aFoamDecay', new THREE.BufferAttribute(decayAttr, 2))
   geom.setIndex(indices)
   geom.computeVertexNormals()
   geom.computeBoundingSphere()
@@ -2218,9 +2247,10 @@ function createSpillwaySheetMaterial(
     uFoamMap: { value: foamTexture },
     uFlowRate: { value: initialFlowRate },
     uTailraceWaterY: { value: tailraceWaterY },
-    uColJade: { value: new THREE.Color('#42dfd0') },
-    uColEmerald: { value: new THREE.Color('#0f7682') },
-    uColFoam: { value: new THREE.Color(KAZUO_OGA_PALETTE.foamCream) },
+    uColDeepEmerald: { value: new THREE.Color('#196d6b') },
+    uColAccelEmerald: { value: new THREE.Color('#369b94') },
+    uColJade: { value: new THREE.Color('#7fd4cf') },
+    uColFoam: { value: new THREE.Color('#f7fbfa') },
   }
   bindSharedGhibliUniforms(uniforms, sharedUniforms)
 
@@ -2246,10 +2276,10 @@ function createSpillwaySheetMaterial(
         vec3 pos = position;
         float aeration = aFlowAttr.x;
         float jetPhase = aFlowAttr.z;
-        // High-speed 4.5x chute turbulence & ski-jump spray billow flutter
+        // High-speed chute surge & arched ski-jump nappe flutter
         float flutter =
-          sin(uv.y * 12.0 - uTime * 22.0 + uv.x * 18.0) * 0.075 * aeration +
-          cos(uv.y * 7.5 - uTime * 16.5 - uv.x * 12.0) * 0.14 * jetPhase;
+          sin(uv.y * 11.5 - uTime * 21.0 + uv.x * 15.0) * 0.068 * aeration +
+          cos(uv.y * 7.2 - uTime * 16.0 - uv.x * 10.5) * 0.13 * jetPhase;
         pos += normal * flutter;
 
         vec4 worldPos = modelMatrix * vec4(pos, 1.0);
@@ -2269,8 +2299,9 @@ function createSpillwaySheetMaterial(
       uniform sampler2D uFoamMap;
       uniform float uFlowRate;
       uniform float uTailraceWaterY;
+      uniform vec3 uColDeepEmerald;
+      uniform vec3 uColAccelEmerald;
       uniform vec3 uColJade;
-      uniform vec3 uColEmerald;
       uniform vec3 uColFoam;
 
       ${GHIBLI_COMMON_GLSL}
@@ -2279,34 +2310,72 @@ function createSpillwaySheetMaterial(
         if (uFlowRate <= 0.01) discard;
 
         float aeration = clamp(vFlowAttr.x, 0.0, 1.0);
+        float splineT = clamp(vFlowAttr.y, 0.0, 1.0);
         float jetPhase = clamp(vFlowAttr.z, 0.0, 1.0);
         float bayJetCore = clamp(vFlowAttr.w, 0.0, 1.0);
 
-        // Constant temporal scroll velocity (prevents long-session UV shear along chute acceleration gradient!)
-        const float scrollSpeed = 5.65;
-        vec2 uvFast = vec2(vUv.x * 2.4, vUv.y * 1.15 - uTime * scrollSpeed);
-        vec2 uvMed = vec2(vUv.x * 3.8 + 0.37, vUv.y * 0.82 - uTime * (scrollSpeed * 0.73));
+        // Domain-warped longitudinal gouache streaks (eliminates rigid uniform chute stripes!)
+        const float scrollSpeed = 5.45;
+        float warpCoarse = ghibliFbm2D(vec2(vUv.x * 5.2, vUv.y * 0.95 - uTime * (scrollSpeed * 0.42)));
+        float warpMed = ghibliFbm2D(vec2(vUv.x * 11.5 + 3.7, vUv.y * 1.85 - uTime * (scrollSpeed * 0.68)));
+        float lateralWarp = (warpCoarse - 0.5) * (0.045 + 0.095 * splineT) + (warpMed - 0.5) * 0.038;
+        float uWarped = vUv.x + lateralWarp;
+
+        vec2 uvFast = vec2(uWarped * 2.15, vUv.y * 1.08 - uTime * scrollSpeed);
+        vec2 uvMed = vec2(uWarped * 3.65 + 0.37, vUv.y * 0.78 - uTime * (scrollSpeed * 0.74));
 
         float streakA = texture2D(uFoamMap, uvFast).a;
         float streakB = texture2D(uFoamMap, uvMed).a;
-        float fineStriation = ghibliFbm2D(vec2(vUv.x * 26.0, vUv.y * 4.8 - uTime * (scrollSpeed * 1.35)));
+        float fineStriation = ghibliFbm2D(vec2(uWarped * 21.0, vUv.y * 4.4 - uTime * (scrollSpeed * 1.30)));
+        float brushGrain = ghibliBrushGrain(vec2(uWarped * 14.0, vUv.y * 3.1 - uTime * (scrollSpeed * 0.95)));
 
-        // 3 concrete pier rooster-tail wakes at u = 0.24, 0.50, 0.76 + side training wall spray
+        // Upper 4 gate bays: smooth emerald acceleration past 3 splitter piers (u = 0.24, 0.50, 0.76)
+        // Wakes fan out & meander naturally via FBM and merge down the glacis — ZERO rigid parallel bars!
+        float pierSpreadW = 0.022 + max(0.0, splineT - 0.06) * 0.145;
+        float uPier = vUv.x + (warpCoarse - 0.5) * (0.018 + splineT * 0.085);
         float pierWake =
-          exp(-pow((vUv.x - 0.24) / 0.036, 2.0)) +
-          exp(-pow((vUv.x - 0.50) / 0.036, 2.0)) +
-          exp(-pow((vUv.x - 0.76) / 0.036, 2.0));
-        pierWake = clamp(pierWake, 0.0, 1.0) * (1.0 - jetPhase * 0.45);
+          exp(-pow((uPier - 0.24) / pierSpreadW, 2.0)) +
+          exp(-pow((uPier - 0.50) / pierSpreadW, 2.0)) +
+          exp(-pow((uPier - 0.76) / pierSpreadW, 2.0));
+        float pierEnvelope =
+          smoothstep(0.04, 0.15, splineT) *
+          (1.0 - smoothstep(0.30, 0.64, splineT)) *
+          (0.62 + 0.38 * streakA);
+        pierWake = clamp(pierWake, 0.0, 1.0) * pierEnvelope;
 
-        // Preserve luminous aqua-turquoise high-velocity water core inside the 4 gate jets on the chute,
-        // building into frothy aerated ski-jump cascade whitewater at the flip-bucket!
-        float streakPattern = streakA * 0.58 + streakB * 0.48 + (fineStriation - 0.42) * 0.38;
-        float coreWindow = bayJetCore * (1.0 - jetPhase * 0.62) * 0.36;
+        float sideWallSpray =
+          smoothstep(0.39, 0.495, abs(vUv.x - 0.5 + (warpMed - 0.5) * 0.04)) *
+          smoothstep(0.08, 0.28, splineT) *
+          (1.0 - jetPhase * 0.55);
+
+        // Progressive self-aeration down the inclined chute -> roaring ski-jump whitewater nappe (ref_02 & ref_05)
+        float upperEmeraldGate = 1.0 - smoothstep(0.05, 0.34, splineT);
+        float chuteAeration = max(aeration * 0.88, smoothstep(0.12, 0.66, splineT));
+        float streakComposite =
+          streakA * 0.46 + streakB * 0.36 + fineStriation * 0.24 + (brushGrain - 0.5) * 0.16;
+        float gouacheFilaments = smoothstep(0.30, 0.76, streakComposite);
+
+        float weirStreamlines =
+          smoothstep(0.62, 0.88, fineStriation * 0.62 + streakA * 0.38) *
+          smoothstep(0.01, 0.14, splineT) *
+          upperEmeraldGate *
+          0.28;
+
+        // Concave flip-bucket hydraulic-jump roller surges before launching off mũi phun
+        float bucketRollerZone = smoothstep(0.54, 0.72, splineT) * (1.0 - smoothstep(0.84, 0.96, splineT));
+        float rollerWave = 0.5 + 0.5 * sin(vUv.y * 6.4 - uTime * (scrollSpeed * 2.1) + warpCoarse * 3.6);
+        float bucketRoller = bucketRollerZone * smoothstep(0.36, 0.86, rollerWave) * 0.32;
+
         float whitewater = clamp(
-          aeration * 0.34 - coreWindow +
-          streakPattern * (0.48 + 0.52 * aeration) +
-          pierWake * 0.52 +
-          jetPhase * 0.36 * (0.45 + 0.55 * fineStriation),
+          weirStreamlines +
+          (1.0 - upperEmeraldGate * 0.86) * (
+            chuteAeration * 0.44 +
+            gouacheFilaments * (0.34 + 0.54 * chuteAeration) +
+            bucketRoller
+          ) +
+          pierWake * 0.40 +
+          sideWallSpray * 0.32 +
+          jetPhase * (0.38 + 0.24 * fineStriation),
           0.0,
           1.0
         );
@@ -2314,32 +2383,42 @@ function createSpillwaySheetMaterial(
         float nightGlow = 1.0 - smoothstep(0.08, 0.56, uDayFactor);
         float diurnal = mix(0.68, 1.0, smoothstep(0.0, 0.85, uDayFactor));
 
-        vec3 baseWater = mix(uColEmerald, uColJade, 0.38 + 0.58 * bayJetCore + 0.22 * aeration) * diurnal;
-        baseWater += vec3(0.16, 0.72, 0.70) * nightGlow * (0.28 + 0.24 * bayJetCore);
+        // Emerald reservoir bay intake -> accelerating emerald -> #7fd4cf jade-turquoise -> #f7fbfa Kazuo Oga whitewater
+        vec3 upperEmerald = mix(uColDeepEmerald, uColAccelEmerald, smoothstep(0.0, 0.20, splineT));
+        vec3 aeratedJade = mix(uColAccelEmerald, uColJade, 0.48 + 0.52 * warpMed);
+        vec3 baseWater = mix(upperEmerald, aeratedJade, smoothstep(0.12, 0.48, splineT)) * diurnal;
+        baseWater += vec3(0.16, 0.72, 0.70) * nightGlow * (0.28 + 0.22 * bayJetCore);
 
         vec3 litFoam = mix(
           vec3(0.60, 0.90, 0.92),
-          uColFoam * (0.38 + 0.64 * uDayFactor + uSkyHorizonColor * 0.20),
+          uColFoam * (0.40 + 0.62 * uDayFactor + uSkyHorizonColor * 0.16),
           0.32 + 0.68 * uDayFactor
         );
-        vec3 col = mix(baseWater, litFoam, smoothstep(0.14, 0.86, whitewater));
+        vec3 col = mix(baseWater, litFoam, smoothstep(0.16, 0.82, whitewater));
 
-        // Crisp sunlit crest & spray highlight on the ski-jump arch
-        float ndl = max(dot(normalize(vWorldNormal), normalize(uSunDirection)), 0.0);
-        col += uSunColor * ndl * (0.18 + 0.14 * jetPhase) * uDayFactor;
+        // Subtle sky Fresnel gleam on translucent upper-bay emerald water + sunlit crest highlight on ski-jump arch
+        vec3 nW = normalize(vWorldNormal);
+        vec3 viewDir = normalize(cameraPosition - vWorldPos);
+        float weirFresnel = pow(max(1.0 - max(dot(nW, viewDir), 0.0), 0.0001), 3.0) * upperEmeraldGate;
+        col += uSkyHorizonColor * (weirFresnel * 0.20 * uDayFactor);
+
+        float ndl = max(dot(nW, normalize(uSunDirection)), 0.0);
+        col += uSunColor * ndl * (0.14 + 0.14 * jetPhase) * uDayFactor;
 
         col = applyGhibliAerialPerspective(col, vWorldPos, 0.85);
 
         // Frothy fingered plunge feather into tailraceWaterY — ZERO straight horizontal cutoff line!
-        float fingerNoise = streakA * 0.55 + fineStriation * 0.45;
+        float fingerNoise = streakA * 0.52 + fineStriation * 0.48;
         float heightRelPool = vWorldPos.y - uTailraceWaterY;
-        float plungeFeather = smoothstep(-0.82, 0.55 - fingerNoise * 0.95, heightRelPool);
+        float plungeFeather = smoothstep(-0.84, 0.58 - fingerNoise * 0.96, heightRelPool);
 
-        // Soft feathered chute side margins
-        float sideFeather = smoothstep(0.0, 0.08 + jetPhase * 0.06, vUv.x) *
-                            smoothstep(1.0, 0.92 - jetPhase * 0.06, vUv.x);
+        // FBM-feathered side spray margins along free-jet arc
+        float edgeWisp = jetPhase * (warpMed - 0.5) * 0.075;
+        float sideFeather = smoothstep(0.0, 0.065 + jetPhase * 0.085, vUv.x + edgeWisp) *
+                            smoothstep(1.0, 0.935 - jetPhase * 0.085, vUv.x - edgeWisp);
+        float bodyOpacity = mix(0.68, 0.92, smoothstep(0.06, 0.36, splineT));
         float alpha = clamp(
-          (0.74 + 0.24 * whitewater) * sideFeather * plungeFeather * uFlowRate,
+          (bodyOpacity * 0.82 + 0.20 * whitewater) * sideFeather * plungeFeather * uFlowRate,
           0.0,
           0.97
         );
@@ -2366,8 +2445,8 @@ function createWaterfallCurtainVeilMaterial(
     uFoamMap: { value: foamTexture },
     uFlowRate: { value: initialFlowRate },
     uTailraceWaterY: { value: tailraceWaterY },
-    uColAqua: { value: new THREE.Color('#5cebe0') },
-    uColFoam: { value: new THREE.Color(KAZUO_OGA_PALETTE.foamCream) },
+    uColAqua: { value: new THREE.Color('#7fd4cf') },
+    uColFoam: { value: new THREE.Color('#f7fbfa') },
   }
   bindSharedGhibliUniforms(uniforms, sharedUniforms)
 
@@ -2419,27 +2498,29 @@ function createWaterfallCurtainVeilMaterial(
         float opacityScale = vVeilMeta.x;
         float speed = vVeilMeta.y;
 
-        vec2 uv1 = vec2(vUv.x * 3.2, vUv.y - uTime * speed * 0.65);
-        vec2 uv2 = vec2(vUv.x * 5.4 + 0.41, vUv.y * 0.85 - uTime * speed * 0.48);
+        float fbmEdge = ghibliFbm2D(vec2(vUv.x * 7.5, vUv.y * 2.2 - uTime * speed * 0.42));
+        float uWarp = vUv.x + (fbmEdge - 0.5) * 0.08;
+        vec2 uv1 = vec2(uWarp * 2.8, vUv.y - uTime * speed * 0.65);
+        vec2 uv2 = vec2(uWarp * 4.8 + 0.41, vUv.y * 0.85 - uTime * speed * 0.48);
         float s1 = texture2D(uFoamMap, uv1).a;
         float s2 = texture2D(uFoamMap, uv2).a;
-        float dropletNoise = ghibliFbm2D(vec2(vUv.x * 22.0, vUv.y * 6.5 - uTime * speed * 1.15));
+        float dropletNoise = ghibliFbm2D(vec2(uWarp * 18.0, vUv.y * 5.8 - uTime * speed * 1.12));
 
-        float veilMask = clamp(0.26 + (s1 * 0.56 + s2 * 0.46) * (0.55 + 0.65 * dropletNoise), 0.0, 1.0);
-        float sideSoft = smoothstep(0.0, 0.13, vUv.x) * smoothstep(1.0, 0.87, vUv.x);
-        float plungeSoft = smoothstep(-0.78, 0.65 - dropletNoise * 0.95, vWorldPos.y - uTailraceWaterY);
+        float veilMask = clamp(0.24 + (s1 * 0.54 + s2 * 0.46) * (0.52 + 0.68 * dropletNoise), 0.0, 1.0);
+        float sideSoft = smoothstep(0.0, 0.16, uWarp) * smoothstep(1.0, 0.84, uWarp);
+        float plungeSoft = smoothstep(-0.78, 0.68 - dropletNoise * 0.96, vWorldPos.y - uTailraceWaterY);
 
-        float alpha = clamp(veilMask * opacityScale * sideSoft * plungeSoft * uFlowRate * 0.96, 0.0, 0.92);
+        float alpha = clamp(veilMask * opacityScale * sideSoft * plungeSoft * uFlowRate * 0.88, 0.0, 0.86);
         if (alpha < 0.015) discard;
 
         float nightGlow = 1.0 - smoothstep(0.08, 0.56, uDayFactor);
-        vec3 dayCol = mix(uColAqua, uColFoam, 0.68 + 0.28 * veilMask) *
-                      (0.42 + 0.62 * uDayFactor + uSkyHorizonColor * 0.18);
+        vec3 dayCol = mix(uColAqua, uColFoam, 0.70 + 0.28 * veilMask) *
+                      (0.42 + 0.60 * uDayFactor + uSkyHorizonColor * 0.16);
         vec3 nightCol = mix(vec3(0.22, 0.80, 0.82), vec3(0.68, 0.94, 0.96), veilMask) * 0.82;
         vec3 col = mix(dayCol, nightCol, nightGlow * 0.75);
 
         float ndl = max(dot(normalize(vWorldNormal), normalize(uSunDirection)), 0.0);
-        col += uSunColor * ndl * 0.20 * uDayFactor;
+        col += uSunColor * ndl * 0.18 * uDayFactor;
         col = applyGhibliAerialPerspective(col, vWorldPos, 0.88);
 
         gl_FragColor = vec4(col, alpha);
@@ -2451,7 +2532,7 @@ function createWaterfallCurtainVeilMaterial(
 }
 
 /**
- * Shader for the `55m × 48m` Boiling Plunge-Pool Impact Cauldron & Concentric Expanding Shockwaves.
+ * Shader for the Wide-Open `42.0m` Boiling Plunge-Pool Impact Cauldron & Concentric Expanding Shockwaves.
  * Clips per-pixel against `uBathymetryMap` so churning foam hugs smooth banks and NEVER floats over rock!
  */
 function createPlungeCauldronMaterial(
@@ -2469,8 +2550,8 @@ function createPlungeCauldronMaterial(
       value: new THREE.Vector2(terrain.worldWidthM * 0.5, terrain.worldDepthM * 0.5),
     },
     uFlowRate: { value: initialFlowRate },
-    uColAquaBoil: { value: new THREE.Color('#4be8d5') },
-    uColFoam: { value: new THREE.Color(KAZUO_OGA_PALETTE.foamCream) },
+    uColAquaBoil: { value: new THREE.Color('#7fd4cf') },
+    uColFoam: { value: new THREE.Color('#f7fbfa') },
   }
   bindSharedGhibliUniforms(uniforms, sharedUniforms)
 
@@ -2522,51 +2603,51 @@ function createPlungeCauldronMaterial(
         vec2 lutUv = clamp((vWorldPos.xz + uHalfWorldSize) / uWorldSize, 0.0009, 0.9991);
         float tailSignedDepth =
           texture2D(uBathymetryMap, lutUv).g * ${BATHY_DEPTH_SPAN_M.toFixed(1)} + (${BATHY_DEPTH_MIN_M.toFixed(1)});
-        float wetClip = smoothstep(0.02, 0.42, tailSignedDepth);
+        float wetClip = smoothstep(0.02, 0.48, tailSignedDepth);
         if (wetClip <= 0.005) discard;
 
         float rNorm = vPolarUv.x;
         float ang01 = vPolarUv.y;
 
         // Organic FBM warp + gouache brush-stroke foam breakup so cauldron & shockwave arcs look hand-painted
-        float warpA = ghibliFbm2D(vWorldPos.xz * 0.085 - vec2(0.0, uTime * 0.95));
-        float warpB = ghibliFbm2D(vWorldPos.xz * 0.16 + vec2(uTime * 0.55, -uTime * 1.25));
+        float warpA = ghibliFbm2D(vWorldPos.xz * 0.078 - vec2(-0.35, 0.92) * (uTime * 0.95));
+        float warpB = ghibliFbm2D(vWorldPos.xz * 0.155 + vec2(uTime * 0.48, -uTime * 1.18));
         float radialStreak = texture2D(
           uFoamMap,
-          vec2(ang01 * 5.0, rNorm * 2.2 - uTime * 1.45)
+          vec2(ang01 * 5.0 + (warpA - 0.5) * 0.35, rNorm * 2.1 - uTime * 1.38)
         ).a;
         float cellularFoam = texture2D(
           uFoamMap,
-          vWorldPos.xz * 0.055 - vec2(-0.45, 0.89) * (uTime * 1.15)
+          vWorldPos.xz * 0.052 - vec2(-0.45, 0.89) * (uTime * 1.12)
         ).a;
-        float warpedR = rNorm + (warpA - 0.5) * 0.26 + (radialStreak - 0.5) * 0.14;
+        float warpedR = rNorm + (warpA - 0.5) * 0.30 + (radialStreak - 0.5) * 0.15;
 
         // 1. Intense churning whitewater cauldron core (frothy irregular boil around waterfall entry)
         float coreBoil =
-          (1.0 - smoothstep(0.14, 0.68, warpedR)) *
-          (0.58 + 0.52 * warpB) *
-          (0.62 + 0.52 * cellularFoam);
+          (1.0 - smoothstep(0.12, 0.72, warpedR)) *
+          (0.56 + 0.54 * warpB) *
+          (0.60 + 0.54 * cellularFoam);
 
         // 2. Broken hand-painted expanding Studio Ghibli foam shockwave arcs radiating across the plunge pool!
-        float shockPhase = rNorm * 16.5 - uTime * 4.4 + (warpA - 0.5) * 5.8 + (warpB - 0.5) * 3.2;
-        float arcBreakup = 0.24 + 0.94 * radialStreak * (0.42 + 0.78 * warpB);
-        float shockRings = smoothstep(0.26, 0.88, sin(shockPhase)) *
+        float shockPhase = rNorm * 15.5 - uTime * 4.2 + (warpA - 0.5) * 6.2 + (warpB - 0.5) * 3.4;
+        float arcBreakup = 0.22 + 0.96 * radialStreak * (0.42 + 0.78 * warpB);
+        float shockRings = smoothstep(0.28, 0.88, sin(shockPhase)) *
                            arcBreakup *
                            smoothstep(0.14, 0.36, warpedR) *
-                           (1.0 - smoothstep(0.58, 0.96, warpedR));
+                           (1.0 - smoothstep(0.56, 0.96, warpedR));
 
-        float ellipseFeather = 1.0 - smoothstep(0.66, 0.99, warpedR);
+        float ellipseFeather = 1.0 - smoothstep(0.62, 0.99, warpedR);
         float cauldronIntensity = clamp(
-          (coreBoil * 0.96 + shockRings * 0.74 + radialStreak * 0.42 * cellularFoam * (1.0 - rNorm * 0.45)) *
+          (coreBoil * 0.96 + shockRings * 0.72 + radialStreak * 0.40 * cellularFoam * (1.0 - rNorm * 0.45)) *
           ellipseFeather * wetClip * uFlowRate,
           0.0,
-          0.96
+          0.95
         );
-        if (cauldronIntensity < 0.015) discard;
+        if (cauldronIntensity < 0.012) discard;
 
         float nightGlow = 1.0 - smoothstep(0.08, 0.56, uDayFactor);
-        vec3 dayCol = mix(uColAquaBoil, uColFoam, smoothstep(0.18, 0.68, cauldronIntensity)) *
-                      (0.42 + 0.62 * uDayFactor + uSkyHorizonColor * 0.18);
+        vec3 dayCol = mix(uColAquaBoil, uColFoam, smoothstep(0.16, 0.66, cauldronIntensity)) *
+                      (0.42 + 0.60 * uDayFactor + uSkyHorizonColor * 0.16);
         vec3 nightCol = mix(vec3(0.18, 0.82, 0.80), vec3(0.72, 0.96, 0.97), smoothstep(0.20, 0.72, cauldronIntensity)) * 0.88;
         vec3 col = mix(dayCol, nightCol, nightGlow * 0.76);
         col = applyGhibliAerialPerspective(col, vWorldPos, 0.88);
@@ -2594,8 +2675,9 @@ function createTailraceFoamMaterial(
       value: new THREE.Vector2(terrain.worldWidthM * 0.5, terrain.worldDepthM * 0.5),
     },
     uFlowRate: { value: initialFlowRate },
-    uColFoam: { value: new THREE.Color(KAZUO_OGA_PALETTE.foamCream) },
-    uColJade: { value: new THREE.Color('#58ead8') },
+    uColFoam: { value: new THREE.Color('#f7fbfa') },
+    uColJade: { value: new THREE.Color('#7fd4cf') },
+    uColConfluenceEmerald: { value: new THREE.Color('#2f948c') },
   }
   bindSharedGhibliUniforms(uniforms, sharedUniforms)
 
@@ -2609,10 +2691,10 @@ function createTailraceFoamMaterial(
     polygonOffsetFactor: -1,
     polygonOffsetUnits: -1,
     vertexShader: /* glsl */ `
-      attribute float aFoamDecay;
+      attribute vec2 aFoamDecay;
       varying vec3 vWorldPos;
       varying vec2 vUv;
-      varying float vFoamDecay;
+      varying vec2 vFoamDecay;
 
       void main() {
         vec4 worldPos = modelMatrix * vec4(position, 1.0);
@@ -2625,7 +2707,7 @@ function createTailraceFoamMaterial(
     fragmentShader: /* glsl */ `
       varying vec3 vWorldPos;
       varying vec2 vUv;
-      varying float vFoamDecay;
+      varying vec2 vFoamDecay;
 
       uniform sampler2D uBathymetryMap;
       uniform sampler2D uFoamMap;
@@ -2634,6 +2716,7 @@ function createTailraceFoamMaterial(
       uniform float uFlowRate;
       uniform vec3 uColFoam;
       uniform vec3 uColJade;
+      uniform vec3 uColConfluenceEmerald;
 
       ${GHIBLI_COMMON_GLSL}
 
@@ -2643,27 +2726,40 @@ function createTailraceFoamMaterial(
         vec2 lutUv = clamp((vWorldPos.xz + uHalfWorldSize) / uWorldSize, 0.0009, 0.9991);
         float tailSignedDepth =
           texture2D(uBathymetryMap, lutUv).g * ${BATHY_DEPTH_SPAN_M.toFixed(1)} + (${BATHY_DEPTH_MIN_M.toFixed(1)});
-        float wetClip = smoothstep(0.05, 0.55, tailSignedDepth);
+        float wetClip = smoothstep(0.05, 0.62, tailSignedDepth);
         if (wetClip <= 0.01) discard;
 
-        // Fast 3.8x surging frothy wake streaming downstream from the plunge cauldron!
-        vec2 uv1 = vec2(vUv.x * 1.6, vUv.y - uTime * 2.25);
-        vec2 uv2 = vec2((1.0 - vUv.x) * 2.2 + 0.23, vUv.y * 0.76 - uTime * 1.62 + 0.37);
+        float decayEnv = vFoamDecay.x;
+        float splineT = clamp(vFoamDecay.y, 0.0, 1.0);
+
+        // Multi-octave FBM eddy & lateral feathering along NW side of Dividing Mole -> Southern Confluence (ref_05.jpg)
+        float eddyA = ghibliFbm2D(vWorldPos.xz * 0.068 - vec2(-0.46, 0.89) * (uTime * 1.45));
+        float eddyB = ghibliFbm2D(vWorldPos.xz * 0.135 + vec2(0.32, -0.94) * (uTime * 1.95));
+        float uWarped = vUv.x + (eddyA - 0.5) * 0.22 + (eddyB - 0.5) * 0.12;
+        float softEdge = smoothstep(0.02, 0.30, uWarped) * smoothstep(0.98, 0.70, uWarped);
+
+        vec2 uv1 = vec2(uWarped * 1.55, vUv.y - uTime * 2.18);
+        vec2 uv2 = vec2((1.0 - uWarped) * 2.25 + 0.23, vUv.y * 0.76 - uTime * 1.58 + 0.37);
         float s1 = texture2D(uFoamMap, uv1).a;
         float s2 = texture2D(uFoamMap, uv2).a;
-        float eddy = ghibliFbm2D(vWorldPos.xz * 0.095 - vec2(-0.48, 0.88) * (uTime * 1.95));
 
-        float mask = clamp(
-          (s1 * 0.66 + s2 * 0.54) * (0.52 + 0.68 * eddy) * vFoamDecay * wetClip * uFlowRate,
-          0.0,
-          0.92
-        );
-        if (mask < 0.015) discard;
+        // Dense aerated boil in NW plunge basin, breaking into lacy filaments across the southern confluence
+        float rawWake = (s1 * 0.62 + s2 * 0.52) * (0.48 + 0.72 * eddyB) + (1.0 - smoothstep(0.0, 0.42, splineT)) * eddyA * 0.34;
+        float confluenceBreakup = mix(0.10, 0.42, smoothstep(0.45, 0.96, splineT));
+        float lacyWake = smoothstep(confluenceBreakup, 0.92, rawWake);
+
+        float mask = clamp(lacyWake * decayEnv * softEdge * wetClip * uFlowRate * 1.08, 0.0, 0.90);
+        if (mask < 0.012) discard;
+
+        // Blend aerated #7fd4cf jade-turquoise smoothly into calm #2f948c jade-emerald at the southern confluence!
+        float confluenceMix = smoothstep(0.42, 0.92, splineT);
+        vec3 baseTint = mix(uColJade, uColConfluenceEmerald, confluenceMix * 0.76);
+        float foamWhiteness = smoothstep(0.12 + confluenceMix * 0.22, 0.66, mask) * (1.0 - confluenceMix * 0.32);
 
         float nightGlow = 1.0 - smoothstep(0.08, 0.56, uDayFactor);
-        vec3 dayCol = mix(uColJade, uColFoam, smoothstep(0.10, 0.58, mask)) *
-                      (0.38 + 0.64 * uDayFactor + uSkyHorizonColor * 0.20);
-        vec3 nightCol = mix(vec3(0.20, 0.84, 0.80), vec3(0.68, 0.95, 0.96), smoothstep(0.14, 0.65, mask)) * 0.85;
+        vec3 dayCol = mix(baseTint, uColFoam, foamWhiteness) *
+                      (0.40 + 0.62 * uDayFactor + uSkyHorizonColor * 0.16);
+        vec3 nightCol = mix(vec3(0.20, 0.84, 0.80), vec3(0.68, 0.95, 0.96), foamWhiteness) * 0.85;
         vec3 col = mix(dayCol, nightCol, nightGlow * 0.76);
         col = applyGhibliAerialPerspective(col, vWorldPos, 0.9);
 
@@ -2759,69 +2855,165 @@ function createWaterfallMistRainbowMaterial(
   })
 }
 
+/**
+ * Cohesive, Feathered Painterly Mist Veil Shader (`depthWrite: false`, soft multi-octave FBM alpha feather):
+ *  - World-space multi-octave FBM vapor breakup (`ghibliFbm2D` + `ghibliBrushGrain`) shared across all
+ *    overlapping veil layers so they fuse into ONE continuous mist cloud — ZERO round cotton-ball spheres!
+ *  - Grazing view-normal & water-plane depth feathering + per-instance lifecycle alpha (`instanceColor.r`).
+ */
 function createBillowingMistMaterial(
   sharedUniforms: GhibliShaderUniforms,
-  mistTexture: THREE.Texture
-): THREE.MeshBasicMaterial {
-  const mat = new THREE.MeshBasicMaterial({
-    color: 0xffffff,
-    map: mistTexture,
+  mistTexture: THREE.Texture,
+  tailraceWaterY: number,
+  initialFlowRate: number
+): THREE.ShaderMaterial {
+  const uniforms: Record<string, THREE.IUniform> = {
+    uMistMap: { value: mistTexture },
+    uTailraceWaterY: { value: tailraceWaterY },
+    uFlowRate: { value: initialFlowRate },
+    uNoiseLut: sharedUniforms.uNoiseLut,
+  }
+  bindSharedGhibliUniforms(uniforms, sharedUniforms)
+
+  return new THREE.ShaderMaterial({
+    name: 'NaHangFlipBucketMistPlume',
+    uniforms,
     transparent: true,
-    opacity: 0.58,
     depthWrite: false,
     side: THREE.DoubleSide,
     fog: false,
-    name: 'NaHangFlipBucketMistPlume',
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      varying vec3 vWorldPos;
+      varying vec3 vWorldNormal;
+      varying vec3 vInstMeta;
+      uniform float uTime;
+
+      void main() {
+        vUv = uv;
+        #ifdef USE_INSTANCING_COLOR
+          vInstMeta = instanceColor;
+        #else
+          vInstMeta = vec3(0.20, 0.5, 0.37);
+        #endif
+
+        mat4 instMat = mat4(1.0);
+        #ifdef USE_INSTANCING
+          instMat = instanceMatrix;
+        #endif
+
+        vec3 localPos = position;
+        float breathe = sin(uv.x * 4.5 + uTime * 1.15 + vInstMeta.z * 6.28) * 0.045;
+        localPos += normal * breathe;
+
+        vec4 worldPosition = modelMatrix * instMat * vec4(localPos, 1.0);
+        vWorldPos = worldPosition.xyz;
+        vWorldNormal = normalize(mat3(modelMatrix * instMat) * normal);
+        gl_Position = projectionMatrix * viewMatrix * worldPosition;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      varying vec2 vUv;
+      varying vec3 vWorldPos;
+      varying vec3 vWorldNormal;
+      varying vec3 vInstMeta;
+
+      uniform sampler2D uMistMap;
+      uniform float uTailraceWaterY;
+      uniform float uFlowRate;
+
+      ${GHIBLI_COMMON_GLSL}
+
+      void main() {
+        float lifeAlpha = vInstMeta.x;
+        float roleNorm = vInstMeta.y;
+        float seed01 = vInstMeta.z;
+        if (lifeAlpha <= 0.003 || uFlowRate <= 0.02) discard;
+
+        vec3 toCam = cameraPosition - vWorldPos;
+        float camDist = length(toCam);
+        vec3 viewDir = toCam / max(camDist, 0.001);
+
+        // Fade out crossed-vane planes near grazing angles so zero X-card intersection seams appear
+        float viewAlign = abs(dot(normalize(vWorldNormal), viewDir));
+        float planeFade = smoothstep(0.08, 0.44, viewAlign);
+        if (planeFade <= 0.005) discard;
+
+        // Multi-octave world-coherent rising Kazuo Oga vapor FBM (fuses overlapping sheets into one mist veil!)
+        vec2 wUv1 = vWorldPos.xz * 0.036 + vec2(vWorldPos.y * 0.032, -uTime * 0.26);
+        vec2 wUv2 = vWorldPos.xz * 0.082 + vec2(-vWorldPos.y * 0.052 + seed01 * 4.7, -uTime * 0.44);
+        float fbmCoarse = ghibliFbm2D(wUv1);
+        float fbmMed = ghibliFbm2D(wUv2);
+        float fbmBrush = ghibliBrushGrain(vWorldPos.xz * 0.19 + vec2(seed01 * 3.1, -uTime * 0.58));
+        float vaporFbm = fbmCoarse * 0.48 + fbmMed * 0.34 + fbmBrush * 0.18;
+
+        // Deeply distort & erode local radial UVs with FBM wisps — ZERO circular cotton-ball silhouettes!
+        vec2 p = vUv * 2.0 - 1.0;
+        vec2 warpedP = p + vec2(fbmCoarse - 0.5, fbmMed - 0.5) * 0.68 + (fbmBrush - 0.5) * 0.22;
+        float radialDist = length(warpedP);
+        float radialSoft = pow(clamp(1.0 - radialDist, 0.0, 1.0), 1.92);
+
+        vec2 texUv = clamp(vUv + vec2(fbmCoarse - 0.5, fbmMed - 0.5) * 0.24, 0.01, 0.99);
+        float multiLobeHint = texture2D(uMistMap, texUv).a;
+        float wispyEnvelope = smoothstep(
+          0.18,
+          0.74,
+          radialSoft * (0.36 + 1.05 * vaporFbm) * (0.55 + 0.55 * multiLobeHint)
+        );
+
+        float waterSoft = smoothstep(-0.55, 2.85, vWorldPos.y - uTailraceWaterY);
+        float nearCamSoft = smoothstep(2.5, 11.5, camDist);
+
+        float alpha = clamp(
+          wispyEnvelope * planeFade * waterSoft * nearCamSoft * lifeAlpha * uFlowRate,
+          0.0,
+          0.30
+        );
+        if (alpha < 0.004) discard;
+
+        // Airy Kazuo Oga sunlit ivory-cream crown (#f7fbfa) grading into cool cerulean-jade mist base
+        float heightCrown = clamp((vWorldPos.y - uTailraceWaterY) / 18.0, 0.0, 1.0);
+        float topShade = clamp(0.35 + 0.45 * heightCrown + 0.25 * vaporFbm - roleNorm * 0.08, 0.0, 1.0);
+
+        vec3 sunlitCrown = mix(vec3(0.969, 0.984, 0.980), uSunColor, 0.18); // #f7fbfa warm sunlit mist
+        vec3 mistBelly = mix(uSkyHorizonColor, vec3(0.79, 0.92, 0.93), 0.52);
+        vec3 dayMistCol = mix(mistBelly, sunlitCrown, topShade);
+
+        float sunForward = pow(max(dot(-viewDir, normalize(uSunDirection)), 0.0001), 3.0) * uDayFactor;
+        dayMistCol += uSunColor * (sunForward * 0.12 * (1.0 - smoothstep(0.5, 0.95, uWetness) * 0.65));
+
+        vec3 nightMistCol = mix(uSkyHorizonColor * 0.85, vec3(0.34, 0.76, 0.80), 0.44) * (0.55 + 0.35 * topShade);
+        vec3 mistCol = mix(nightMistCol, dayMistCol, smoothstep(0.05, 0.72, uDayFactor));
+        mistCol = applyGhibliAerialPerspective(mistCol, vWorldPos, 0.92);
+
+        gl_FragColor = vec4(mistCol, alpha);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }
+    `,
   })
-
-  mat.customProgramCacheKey = () => 'nahang_flip_bucket_mist_plume_v2'
-  mat.onBeforeCompile = (shader: THREE.WebGLProgramParametersWithUniforms) => {
-    bindSharedGhibliUniforms(shader.uniforms, sharedUniforms)
-    shader.fragmentShader = shader.fragmentShader
-      .replace(
-        '#include <common>',
-        /* glsl */ `
-        #include <common>
-        uniform float uDayFactor;
-        uniform vec3 uSkyHorizonColor;
-        uniform vec3 uSunColor;
-        `
-      )
-      .replace(
-        '#include <color_fragment>',
-        /* glsl */ `
-        #include <color_fragment>
-        {
-          vec3 dayMist = mix(vec3(0.95, 0.99, 0.98), uSunColor, 0.20);
-          vec3 nightMist = mix(uSkyHorizonColor * 0.95, vec3(0.32, 0.76, 0.78), 0.42);
-          diffuseColor.rgb *= mix(nightMist, dayMist, smoothstep(0.05, 0.75, uDayFactor));
-        }
-        `
-      )
-  }
-
-  return mat
 }
 
 /**
- * Builds volumetric 3-plane crossed gouache puff geometry so every mist puff looks soft and fluffy
- * from front, side, and overhead camera angles.
+ * Builds volumetric 3-plane crossed gouache veil geometry (with exact surface normals) so overlapping
+ * mist layers feather cleanly from overhead, oblique, and eye-level camera angles.
  */
 function buildVolumetricMistPuffGeometry(): THREE.BufferGeometry {
   const pA = new THREE.PlaneGeometry(1.0, 1.0)
   const pB = new THREE.PlaneGeometry(1.0, 1.0)
   const pC = new THREE.PlaneGeometry(1.0, 1.0)
-  pA.rotateX(-0.32)
+  pA.rotateX(-0.42)
   pB.rotateY(Math.PI * 0.5)
-  pB.rotateZ(0.32)
+  pB.rotateZ(0.34)
   pC.rotateY(Math.PI * 0.25)
-  pC.rotateX(-0.62)
+  pC.rotateX(-0.68)
 
   const parts = [pA, pB, pC]
   let totalVerts = 0
   for (const p of parts) totalVerts += p.attributes.position.count
 
   const mistPositions = new Float32Array(totalVerts * 3)
+  const mistNormals = new Float32Array(totalVerts * 3)
   const mistUvs = new Float32Array(totalVerts * 2)
   const indices: number[] = []
 
@@ -2829,6 +3021,7 @@ function buildVolumetricMistPuffGeometry(): THREE.BufferGeometry {
   for (const p of parts) {
     const count = p.attributes.position.count
     mistPositions.set(p.attributes.position.array as Float32Array, vOffset * 3)
+    mistNormals.set(p.attributes.normal.array as Float32Array, vOffset * 3)
     mistUvs.set(p.attributes.uv.array as Float32Array, vOffset * 2)
     const idxArr = p.index ? Array.from(p.index.array) : [0, 1, 2, 2, 1, 3]
     for (const idx of idxArr) indices.push(vOffset + idx)
@@ -2838,6 +3031,7 @@ function buildVolumetricMistPuffGeometry(): THREE.BufferGeometry {
 
   const mistGeom = new THREE.BufferGeometry()
   mistGeom.setAttribute('position', new THREE.BufferAttribute(mistPositions, 3))
+  mistGeom.setAttribute('normal', new THREE.BufferAttribute(mistNormals, 3))
   mistGeom.setAttribute('uv', new THREE.BufferAttribute(mistUvs, 2))
   mistGeom.setIndex(indices)
   mistGeom.computeBoundingSphere()
@@ -3970,35 +4164,43 @@ export function createNaHangWaterAndHydraulics(
   mistRainbowMesh.matrixAutoUpdate = false
   mistRainbowMesh.updateMatrix()
 
-  // 4. 58 Layered Billowing Gouache Spray & Mist Clouds (pre-allocated Float32Array state — ZERO GC!)
+  // 4. 58 Overlapping Feathered Painterly Mist Veil Layers (pre-allocated Float32Array state — ZERO GC!)
   const mistGeom = buildVolumetricMistPuffGeometry()
-  const mistMat = createBillowingMistMaterial(sharedUniforms, mistTexture)
+  const mistMat = createBillowingMistMaterial(
+    sharedUniforms,
+    mistTexture,
+    terrain.tailraceWaterY,
+    flowRate
+  )
   const sprayPlumeMesh = new THREE.InstancedMesh(mistGeom, mistMat, MIST_PUFF_COUNT)
   sprayPlumeMesh.name = 'NaHangPlungePoolSprayPlume'
   sprayPlumeMesh.renderOrder = 5
   sprayPlumeMesh.frustumCulled = false
 
-  const puffRole = new Uint8Array(MIST_PUFF_COUNT) // 0 = flip-bucket lip spray, 1 = impact cauldron boil, 2 = downstream drifting mist
+  const puffRole = new Uint8Array(MIST_PUFF_COUNT) // 0 = ski-jump nappe spray veil, 1 = cauldron mist veil, 2 = low stilling-basin skirt
   const puffPhase = new Float32Array(MIST_PUFF_COUNT)
   const puffSpeed = new Float32Array(MIST_PUFF_COUNT)
-  const puffLateral = new Float32Array(MIST_PUFF_COUNT) // [-1, 1] across waterfall width
+  const puffLateral = new Float32Array(MIST_PUFF_COUNT) // [-0.9, 0.9] across waterfall curtain
   const puffForward = new Float32Array(MIST_PUFF_COUNT) // [-0.5, 0.5] along flow axis
   const puffBaseSize = new Float32Array(MIST_PUFF_COUNT)
   const puffSpin = new Float32Array(MIST_PUFF_COUNT)
+  const puffSeed = new Float32Array(MIST_PUFF_COUNT)
 
   for (let i = 0; i < MIST_PUFF_COUNT; i++) {
     const f1 = sampleCpuGouacheFbm(i * 1.73 + 2.1, i * 0.91 - 4.3)
     const f2 = sampleCpuGouacheFbm(i * 2.41 - 6.7, i * 1.37 + 8.2)
     const f3 = sampleCpuGouacheFbm(i * 0.83 + 5.4, i * 2.19 - 1.8)
 
-    const role = i < 14 ? 0 : i < 42 ? 1 : 2
+    const role = i < 16 ? 0 : i < 44 ? 1 : 2
     puffRole[i] = role
     puffPhase[i] = (i * 0.61803398875) % 1.0
-    puffSpeed[i] = role === 0 ? 0.34 + f1 * 0.22 : role === 1 ? 0.24 + f1 * 0.18 : 0.15 + f1 * 0.12
-    puffLateral[i] = ((i % 7) / 6.0 - 0.5) * 1.65 + (f2 - 0.5) * 0.55
+    puffSpeed[i] = role === 0 ? 0.28 + f1 * 0.16 : role === 1 ? 0.18 + f1 * 0.12 : 0.14 + f1 * 0.09
+    // Keep lateral slots tightly overlapping across the 4-bay plunge curtain (zero stray side blobs!)
+    puffLateral[i] = (((i % 8) + 0.5) / 8.0 - 0.5) * 1.68 + (f2 - 0.5) * 0.28
     puffForward[i] = f3 - 0.5
-    puffBaseSize[i] = role === 0 ? 11.5 + f2 * 9.5 : role === 1 ? 14.5 + f2 * 14.0 : 19.0 + f2 * 16.5
-    puffSpin[i] = (f1 - 0.5) * 1.4
+    puffBaseSize[i] = role === 0 ? 22.0 + f2 * 10.0 : role === 1 ? 27.0 + f2 * 13.0 : 30.0 + f2 * 15.0
+    puffSpin[i] = (f1 - 0.5) * 1.15
+    puffSeed[i] = f1
   }
 
   const updateMistPlume = (timeSec: number): void => {
@@ -4018,7 +4220,7 @@ export function createNaHangWaterAndHydraulics(
     const lipX = lipStation ? lipStation.x : impactX
     const lipY = lipStation ? lipStation.y : terrain.tailraceWaterY + 7.0
     const lipZ = lipStation ? lipStation.z : impactZ
-    const baseW = lastStation ? lastStation.widthM * 0.46 : 26.0
+    const curtainHalfW = lastStation ? lastStation.widthM * 0.42 : 25.0
 
     let flowDx = impactX - lipX
     let flowDz = impactZ - lipZ
@@ -4028,7 +4230,7 @@ export function createNaHangWaterAndHydraulics(
     const sideDx = -flowDz
     const sideDz = flowDx
 
-    const baseY = terrain.tailraceWaterY + 1.4
+    const baseY = terrain.tailraceWaterY + 1.2
     const windX = sharedUniforms.uWindDir.value.x
     const windZ = sharedUniforms.uWindDir.value.y
     const windStr = sharedUniforms.uWindStrength.value
@@ -4036,66 +4238,60 @@ export function createNaHangWaterAndHydraulics(
     for (let i = 0; i < MIST_PUFF_COUNT; i++) {
       const role = puffRole[i]
       const life = (puffPhase[i] + timeSec * puffSpeed[i]) % 1.0
-      const smoothRise = 1.0 - Math.pow(1.0 - life, 1.85)
-      const latDist = puffLateral[i] * baseW * (0.72 + life * 0.48)
+      const smoothRise = 1.0 - Math.pow(1.0 - life, 1.75)
 
       let px: number
       let py: number
       let pz: number
       let ySquash: number
+      let peakLayerAlpha: number
 
       if (role === 0) {
-        // Flip-bucket lip spray erupting forward along the ski-jump arc
-        const jumpFwd = life * flowLen * 0.72 + puffForward[i] * 8.0
-        px = lipX + sideDx * (latDist * 0.85) + flowDx * jumpFwd + windX * life * 8.0
-        py = lipY + 1.2 + Math.sin(life * Math.PI * 0.85) * 10.5 * flowRate
-        pz = lipZ + sideDz * (latDist * 0.85) + flowDz * jumpFwd + windZ * life * 8.0
-        ySquash = 0.82
+        // Cohesive ski-jump spray veil wrapping the arched nappe from mũi phun into the cauldron
+        const latDist = puffLateral[i] * curtainHalfW * 0.86
+        const jumpFwd = flowLen * (0.20 + life * 0.78) + puffForward[i] * 5.0
+        px = lipX + sideDx * latDist + flowDx * jumpFwd + windX * life * 3.5
+        py =
+          THREE.MathUtils.lerp(lipY + 1.4, baseY + 2.0, life * life) +
+          Math.sin(life * Math.PI) * 6.8 * flowRate
+        pz = lipZ + sideDz * latDist + flowDz * jumpFwd + windZ * life * 3.5
+        ySquash = 0.68
+        peakLayerAlpha = 0.21
       } else if (role === 1) {
-        // Thick impact cauldron billows rising & billowing outward across the full waterfall base
-        const cauldronFwd = puffForward[i] * 18.0 + life * 22.0
-        px =
-          impactX +
-          sideDx * latDist +
-          flowDx * cauldronFwd +
-          windX * life * (12.0 + 16.0 * windStr)
-        py = baseY + smoothRise * 25.5 * flowRate
-        pz =
-          impactZ +
-          sideDz * latDist +
-          flowDz * cauldronFwd +
-          windZ * life * (12.0 + 16.0 * windStr)
-        ySquash = 0.76
+        // Primary wide-open plunge cauldron mist veil rising & billowing as one unified cloud (ref_02 & ref_05)
+        const latDist = puffLateral[i] * curtainHalfW * (0.88 + life * 0.22)
+        const cauldronFwd = -3.0 + puffForward[i] * 13.0 + life * 21.0
+        const gentleWind = life * (4.0 + 4.5 * windStr)
+        px = impactX + sideDx * latDist + flowDx * cauldronFwd + windX * gentleWind
+        py = baseY + 0.8 + smoothRise * 18.5 * flowRate
+        pz = impactZ + sideDz * latDist + flowDz * cauldronFwd + windZ * gentleWind
+        ySquash = 0.62
+        peakLayerAlpha = 0.24
       } else {
-        // Gossamer gorge spray clouds drifting downstream over the plunge pool
-        const driftFwd = 14.0 + life * 64.0 + puffForward[i] * 16.0
-        px =
-          impactX +
-          sideDx * (latDist * 1.25) +
-          flowDx * driftFwd +
-          windX * life * (22.0 + 26.0 * windStr)
-        py = baseY + 2.5 + smoothRise * 18.0 * flowRate
-        pz =
-          impactZ +
-          sideDz * (latDist * 1.25) +
-          flowDz * driftFwd +
-          windZ * life * (22.0 + 26.0 * windStr)
-        ySquash = 0.64
+        // Low gossamer stilling-basin vapor skirt anchored strictly inside the cauldron wake (ZERO far-drifting balls!)
+        const latDist = puffLateral[i] * curtainHalfW * (0.90 + life * 0.24)
+        const driftFwd = 7.0 + life * 28.0 + puffForward[i] * 8.0
+        const gentleWind = life * (5.5 + 5.5 * windStr)
+        px = impactX + sideDx * latDist + flowDx * driftFwd + windX * gentleWind
+        py = baseY + 0.4 + smoothRise * 11.0 * flowRate
+        pz = impactZ + sideDz * latDist + flowDz * driftFwd + windZ * gentleWind
+        ySquash = 0.46
+        peakLayerAlpha = 0.15
       }
 
-      const env = Math.sin(life * Math.PI)
-      const smoothBell = Math.pow(Math.max(0.0, env), 0.72)
-      const size = puffBaseSize[i] * (0.56 + life * 0.94) * smoothBell * flowRate
+      // Expand veil layers gently over life while fading alpha smoothly to 0 (NEVER shrink into tiny opaque balls!)
+      const env = Math.max(0.0, Math.sin(life * Math.PI))
+      const lifeAlpha = Math.pow(env, 1.62) * peakLayerAlpha
+      const size = puffBaseSize[i] * (0.84 + life * 0.44) * (0.68 + 0.32 * flowRate)
 
       _mistPos.set(px, py, pz)
-      _mistEuler.set(0.0, puffSpin[i] + life * 0.72, 0.0)
+      _mistEuler.set(0.0, puffSpin[i] + life * 0.48, 0.0)
       _mistQuat.setFromEuler(_mistEuler)
       _mistScale.set(size, size * ySquash, size)
       _mistMatrix.compose(_mistPos, _mistQuat, _mistScale)
       sprayPlumeMesh.setMatrixAt(i, _mistMatrix)
 
-      const bright = (role === 2 ? 0.72 : 0.82) + env * 0.18
-      _mistColor.setRGB(bright * 0.99, bright * 1.01, bright * 1.01)
+      _mistColor.setRGB(lifeAlpha, role * 0.5, puffSeed[i], THREE.LinearSRGBColorSpace)
       sprayPlumeMesh.setColorAt(i, _mistColor)
     }
 
@@ -4134,6 +4330,7 @@ export function createNaHangWaterAndHydraulics(
     plungeCauldronMat.uniforms.uFlowRate.value = flowRate
     tailraceFoamMat.uniforms.uFlowRate.value = flowRate
     mistRainbowMat.uniforms.uFlowRate.value = flowRate
+    mistMat.uniforms.uFlowRate.value = flowRate
   }
 
   const rebuildSpillway = (profile: SpillwayProfileSpec): void => {
