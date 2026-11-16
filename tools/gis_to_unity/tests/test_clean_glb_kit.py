@@ -22,6 +22,10 @@ NEW_GHIBLI_SHARED_ASSETS: dict[str, tuple[int, int]] = {
     "ghibli_rice_seedling_row.glb": (360, 520),
     "ghibli_countryside_utility_pole.glb": (420, 620),
     "ghibli_flower_pond_islet_and_steps.glb": (580, 850),
+    "vn_areca_betel_palm.glb": (580, 850),
+    "vn_banana_grove_fruiting.glb": (1250, 1900),
+    "vn_livistona_fan_palm.glb": (950, 1450),
+    "vn_papaya_fruiting_tree.glb": (850, 1350),
 }
 
 
@@ -31,7 +35,7 @@ def _ensure_generated_kit() -> None:
     need_regen = not (unity_manifest.exists() and web_manifest.exists() and ATLAS_PATH.exists() and WEB_ATLAS_PATH.exists())
     if not need_regen:
         manifest_data = json.loads(unity_manifest.read_text(encoding="utf-8"))
-        if len(manifest_data.get("assets", [])) < 23:
+        if len(manifest_data.get("assets", [])) < 27:
             need_regen = True
     if need_regen:
         from tools.dcc_blender.generate_clean_glb_kit import main as generate_kit
@@ -87,7 +91,7 @@ def test_clean_glb_kit_binary_headers_dual_engine_mirroring_and_refs() -> None:
     unity_manifest = json.loads((MODELS_DIR / "asset_kit_manifest.json").read_text(encoding="utf-8"))
     web_manifest = json.loads((WEB_KIT_DIR / "asset_kit_manifest.json").read_text(encoding="utf-8"))
     assert unity_manifest == web_manifest
-    assert len(unity_manifest["assets"]) == 23
+    assert len(unity_manifest["assets"]) == 27
 
     refs_root = REPO_ROOT / "docs" / "na_hang_ghibli_refs"
     for entry in unity_manifest["assets"]:
@@ -201,15 +205,84 @@ def test_shared_ghibli_botanical_and_countryside_assets_contracts() -> None:
                 assert float(np.max(col[grounded_mask, 3])) == 0.0, f"{fname}: grounded base vertices must lock tipFlutter=0"
             assert float(np.max(col[:, 3])) >= 0.85, f"{fname}: upper petals/fronds missing high tipFlutter weight"
 
-    # Verify required subterranean / submerged skirts on willow, cypress, and pond islet
+    # Verify required subterranean / submerged skirts on willow, Areca palm (cypress replacement), pond islet & Vietnamese tropical trees
     for fname, req_skirt_y in (
         ("ghibli_weeping_willow.glb", -2.45),
         ("ghibli_slender_cypress.glb", -1.95),
         ("ghibli_flower_pond_islet_and_steps.glb", -1.95),
+        ("vn_areca_betel_palm.glb", -1.95),
+        ("vn_banana_grove_fruiting.glb", -1.80),
+        ("vn_livistona_fan_palm.glb", -1.95),
+        ("vn_papaya_fruiting_tree.glb", -1.80),
     ):
         gltf, _ = _parse_glb(MODELS_DIR / fname)
         min_ys = [acc["min"][1] for acc in gltf["accessors"] if "min" in acc and len(acc["min"]) == 3]
         assert min(min_ys) <= req_skirt_y, f"{fname}: missing ground/water skirt <= {req_skirt_y}m (got {min(min_ys)})"
+
+
+def test_vietnamese_tropical_trees_botanical_silhouettes_and_swatches() -> None:
+    _ensure_generated_kit()
+    from tools.dcc_blender.generate_clean_glb_kit import SWATCH_UV_HALF_EXTENT, SWATCH_UV_LOOKUP
+
+    def _has_swatch_uv(gltf: dict, bin_bytes: bytes, swatch_name: str) -> bool:
+        target_u, target_v = SWATCH_UV_LOOKUP[swatch_name]
+        tol_u, tol_v = SWATCH_UV_HALF_EXTENT[swatch_name]
+        for mesh in gltf["meshes"]:
+            for prim in mesh["primitives"]:
+                uvs = _read_accessor_f32(gltf, bin_bytes, prim["attributes"]["TEXCOORD_0"], 2)
+                hit = (np.abs(uvs[:, 0] - target_u) <= tol_u * 1.05) & (np.abs(uvs[:, 1] - target_v) <= tol_v * 1.05)
+                if np.any(hit):
+                    return True
+        return False
+
+    def _height_and_max_flutter(fname: str) -> tuple[float, float, set[str], dict, bytes]:
+        gltf, bin_bytes = _parse_glb(MODELS_DIR / fname)
+        pos = np.vstack([_read_accessor_f32(gltf, bin_bytes, p["attributes"]["POSITION"], 3) for m in gltf["meshes"] for p in m["primitives"]])
+        col = np.vstack([_read_accessor_f32(gltf, bin_bytes, p["attributes"]["COLOR_0"], 4) for m in gltf["meshes"] for p in m["primitives"]])
+        nodes = {n["name"] for n in gltf["nodes"]}
+        return float(np.max(pos[:, 1])), float(np.max(col[:, 3])), nodes, gltf, bin_bytes
+
+    # 1. In-place Cây Cau replacement for ghibli_slender_cypress.glb + canonical vn_areca_betel_palm.glb (7.5m-11m)
+    cyp_h, cyp_flut, cyp_nodes, cyp_gltf, cyp_bin = _height_and_max_flutter("ghibli_slender_cypress.glb")
+    areca_h, areca_flut, areca_nodes, areca_gltf, areca_bin = _height_and_max_flutter("vn_areca_betel_palm.glb")
+    assert cyp_bin == areca_bin, "ghibli_slender_cypress.glb must match Vietnamese Cây Cau binary geometry 1:1"
+    assert 7.5 <= areca_h <= 11.0
+    assert cyp_flut >= 0.98 and areca_flut >= 0.98
+    assert {"ArecaCrownshaftAndFronds", "BetelNutClusters"}.issubset(cyp_nodes)
+    assert {"RingedTrunkSkirt", "ArecaCrownshaftAndFronds", "BetelNutClusters"}.issubset(areca_nodes)
+    assert _has_swatch_uv(areca_gltf, areca_bin, "daylily_orange")
+
+    # 2. Bụi Chuối Việt Nam (vn_banana_grove_fruiting.glb): clumping stems, wind-torn fronds (tipFlutter=1.0), buồng chuối & crimson bắp chuối
+    ban_h, ban_flut, ban_nodes, ban_gltf, ban_bin = _height_and_max_flutter("vn_banana_grove_fruiting.glb")
+    assert 4.8 <= ban_h <= 6.2
+    assert np.isclose(ban_flut, 1.0, atol=1e-4)
+    assert {
+        "ClumpingPseudostemsAndSucker",
+        "ArchingWindTornPaddleFronds",
+        "BananaBunchAndCrimsonBell",
+    }.issubset(ban_nodes)
+    assert _has_swatch_uv(ban_gltf, ban_bin, "dao_crimson_trim"), "Missing crimson bắp chuối swatch"
+    assert _has_swatch_uv(ban_gltf, ban_bin, "sunflower_gold"), "Missing golden banana hand swatch"
+    assert _has_swatch_uv(ban_gltf, ban_bin, "backlit_foliage"), "Missing pale-chartreuse banana midrib swatch"
+
+    # 3. Cây Cọ Tuyên Quang (vn_livistona_fan_palm.glb): 5.5m-8.0m cross-hatched dark-teak trunk + 16 pleated fan fronds
+    co_h, co_flut, co_nodes, co_gltf, co_bin = _height_and_max_flutter("vn_livistona_fan_palm.glb")
+    assert 5.5 <= co_h <= 8.0
+    assert np.isclose(co_flut, 1.0, atol=1e-4)
+    assert {"CrossHatchedTrunkSkirt", "PleatedFanFrondRosette"}.issubset(co_nodes)
+    assert _has_swatch_uv(co_gltf, co_bin, "dark_teak_timber")
+
+    # 4. Cây Đu Đủ Vườn Nhà (vn_papaya_fruiting_tree.glb): 3.6m-4.8m trunk + 7-lobed palmate umbrella + amber/ochre papayas
+    pap_h, pap_flut, pap_nodes, pap_gltf, pap_bin = _height_and_max_flutter("vn_papaya_fruiting_tree.glb")
+    assert 3.6 <= pap_h <= 4.8
+    assert np.isclose(pap_flut, 1.0, atol=1e-4)
+    assert {
+        "RingedPapayaTrunkSkirt",
+        "CauliflorousPapayaCluster",
+        "PalmateUmbrellaCanopy",
+    }.issubset(pap_nodes)
+    assert _has_swatch_uv(pap_gltf, pap_bin, "lantern_amber")
+    assert _has_swatch_uv(pap_gltf, pap_bin, "industrial_ochre")
 
 
 def test_humanoid_sockets_articulated_nodes_and_foundation_skirts() -> None:

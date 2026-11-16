@@ -633,6 +633,143 @@ class MeshPart:
             out_end = (fn_end[0] * side_sign, fn_end[1] * side_sign, fn_end[2] * side_sign)
             self._emit_tri_outward(l_last, r_last, i_tip, out_end)
 
+    def add_wind_torn_banana_frond(
+        self,
+        collar: tuple[float, float, float],
+        azim_rad: float,
+        reach_m: float,
+        rise_m: float,
+        droop_m: float,
+        max_half_width: float,
+        lamina_swatch: str,
+        midrib_swatch: str = "backlit_foliage",
+        wind_phase: float = 0.0,
+        crown_center: tuple[float, float, float] | None = None,
+    ) -> None:
+        """Broad tropical Vietnamese banana paddle frond (tàu lá chuối) with pale-chartreuse midrib & V-notched wind splits."""
+        ca, sa = math.cos(azim_rad), math.sin(azim_rad)
+        sx, sz = -sa, ca
+        ccx, ccy, ccz = crown_center if crown_center is not None else (collar[0], collar[1] + 0.35, collar[2])
+        ux, uy = SWATCH_UV_LOOKUP[lamina_swatch]
+        hu, hv = SWATCH_UV_HALF_EXTENT[lamina_swatch]
+
+        def _spine_pt(u: float) -> tuple[float, float, float]:
+            u_c = max(0.0, min(1.0, u))
+            r_u = reach_m * (u_c**0.90)
+            y_u = collar[1] + rise_m * math.sin(math.pi * (u_c**0.72)) - droop_m * (u_c**2.12)
+            drift = 0.055 * math.sin(wind_phase * 6.28318) * (u_c * u_c)
+            return (collar[0] + ca * r_u + sx * drift, y_u, collar[2] + sa * r_u + sz * drift)
+
+        def _crown_normal(px: float, py: float, pz: float) -> tuple[float, float, float]:
+            rx_d, ry_d, rz_d = px - ccx, py - ccy, pz - ccz
+            rl = max(1e-6, math.sqrt(rx_d * rx_d + ry_d * ry_d + rz_d * rz_d))
+            bx = 0.75 * (rx_d / rl)
+            by = 0.75 * (ry_d / rl) + 0.25
+            bz = 0.75 * (rz_d / rl)
+            bl = max(1e-6, math.sqrt(bx * bx + by * by + bz * bz))
+            return (bx / bl, by / bl, bz / bl)
+
+        # 1. Stout channelled petiole & pale-chartreuse central midrib (sống lá chuối)
+        midrib_us = [0.0, 0.22, 0.50, 0.76, 0.97]
+        self.add_curved_tube(
+            pts=[_spine_pt(u) for u in midrib_us],
+            radii=[0.036, 0.028, 0.020, 0.012, 0.005],
+            sides=4,
+            swatch=midrib_swatch,
+            wind_phase=wind_phase,
+            flutter_start=0.14,
+            flutter_end=0.98,
+            ao_start=0.58,
+            ao_end=0.98,
+        )
+
+        # 2. Broad gull-wing oblong paddle half-laminas split by staggered V-shaped wind-tear clefts
+        def _blade_hw(s: float) -> float:
+            if s < 0.14:
+                return max_half_width * (0.38 + 0.62 * math.sin(0.5 * math.pi * (s / 0.14)))
+            if s <= 0.78:
+                return max_half_width * (1.0 - 0.08 * ((s - 0.42) ** 2))
+            return max_half_width * max(0.20, math.cos(0.5 * math.pi * ((s - 0.78) / 0.22) * 0.86))
+
+        left_strips = [(0.00, 0.34, 0.24), (0.38, 0.71, 0.35), (0.75, 1.00, 0.28)]
+        right_strips = [(0.00, 0.28, 0.22), (0.32, 0.66, 0.36), (0.70, 1.00, 0.30)]
+
+        for lat_sign, strips in ((-1.0, left_strips), (1.0, right_strips)):
+            for s0, s1, dihedral_rad in strips:
+                s_samples = (s0, 0.5 * (s0 + s1), s1)
+                cos_d = math.cos(dihedral_rad)
+                sin_d = math.sin(dihedral_rad)
+                # Local geometric outward upper normal of this gull-wing half-blade strip
+                p_a = _spine_pt(0.17 + 0.83 * s0)
+                p_b = _spine_pt(0.17 + 0.83 * s1)
+                tx, ty, tz = p_b[0] - p_a[0], p_b[1] - p_a[1], p_b[2] - p_a[2]
+                tl = max(1e-6, math.sqrt(tx * tx + ty * ty + tz * tz))
+                tx, ty, tz = tx / tl, ty / tl, tz / tl
+                # Lateral vector tilted downward by dihedral_rad: L = lat_sign * cos_d * side - sin_d * Y
+                lx_v, ly_v, lz_v = lat_sign * cos_d * sx, -sin_d, lat_sign * cos_d * sz
+                # Cross product: for right (+side) T x L points down unless reversed -> ensure +Y upper face
+                fnx = ty * lz_v - tz * ly_v
+                fny = tz * lx_v - tx * lz_v
+                fnz = tx * ly_v - ty * lx_v
+                fl = max(1e-6, math.sqrt(fnx * fnx + fny * fny + fnz * fnz))
+                fnx, fny, fnz = fnx / fl, fny / fl, fnz / fl
+                if fny < 0.0:
+                    fnx, fny, fnz = -fnx, -fny, -fnz
+
+                for face_sign in (1.0, -1.0):
+                    ring_pairs: list[tuple[int, int]] = []
+                    out_ref = (fnx * face_sign, fny * face_sign, fnz * face_sign)
+                    off = face_sign * 0.0038
+                    for idx_s, sm in enumerate(s_samples):
+                        # Narrower cleft gap at midrib, wider V-notch at outer margin
+                        s_in = max(0.0, min(1.0, sm + (-0.012 if idx_s == 0 and s0 > 0.0 else (0.012 if idx_s == 2 and s1 < 1.0 else 0.0))))
+                        u_in = 0.17 + 0.83 * s_in
+                        u_out = 0.17 + 0.83 * sm
+                        mx_i, my_i, mz_i = _spine_pt(u_in)
+                        mx_o, my_o, mz_o = _spine_pt(u_out)
+                        hw = _blade_hw(sm)
+                        vein_fwd = 0.16 * hw
+
+                        pin = (
+                            mx_i + lat_sign * sx * 0.010 + fnx * off,
+                            my_i + fny * off,
+                            mz_i + lat_sign * sz * 0.010 + fnz * off,
+                        )
+                        pout = (
+                            mx_o + lat_sign * sx * hw * cos_d + ca * vein_fwd + fnx * off,
+                            my_o - hw * sin_d + fny * off,
+                            mz_o + lat_sign * sz * hw * cos_d + sa * vein_fwd + fnz * off,
+                        )
+                        ao_in = 0.56 + 0.36 * u_in
+                        ao_out = 0.68 + 0.32 * u_out
+                        flut_in = 0.0 if pin[1] <= 0.005 else min(1.0, 0.22 + 0.74 * (u_in**1.20))
+                        flut_out = 0.0 if pout[1] <= 0.005 else min(1.0, 0.62 + 0.38 * (min(1.0, u_out / 0.72) ** 0.70))
+
+                        n_in = _crown_normal(*pin)
+                        n_out = _crown_normal(*pout)
+                        base_v = len(self.positions)
+                        self.positions.extend([pin, pout])
+                        self.normals.extend([n_in, n_out])
+                        self.uvs.extend(
+                            [
+                                (ux - hu * 0.75, uy + (sm - 0.5) * 1.5 * hv),
+                                (ux + hu * 0.75, uy + (sm - 0.5) * 1.5 * hv),
+                            ]
+                        )
+                        self.colors.extend(
+                            [
+                                (ao_in, 0.0, wind_phase, flut_in),
+                                (ao_out, 0.0, wind_phase, flut_out),
+                            ]
+                        )
+                        ring_pairs.append((base_v, base_v + 1))
+
+                    for seg_k in range(len(ring_pairs) - 1):
+                        i0, o0 = ring_pairs[seg_k]
+                        i1, o1 = ring_pairs[seg_k + 1]
+                        self._emit_tri_outward(i0, o0, o1, out_ref)
+                        self._emit_tri_outward(i0, o1, i1, out_ref)
+
     def add_curved_tube(
         self,
         pts: list[tuple[float, float, float]],
@@ -2239,86 +2376,17 @@ def _build_shared_ghibli_detail_assets() -> list[tuple[str, str, list[GlbNodeSpe
         )
     )
 
-    # 20. ghibli_slender_cypress.glb (Ref 5 & Ref 7: tall tapered highland cypress spire 11.4m tall + -2.0m root skirt, ~580-850 tris)
-    cyp_trunk = MeshPart()
-    cyp_trunk.add_curved_tube(
-        pts=[(0.0, -2.0, 0.0), (0.0, 0.2, 0.0), (0.02, 4.5, 0.0), (0.04, 8.8, 0.02)],
-        radii=[0.34, 0.26, 0.16, 0.06],
-        sides=6,
-        swatch="weathered_pole_bark",
-        flutter_start=0.0,
-        flutter_end=0.35,
-        ao_start=0.42,
-        ao_end=0.72,
-    )
-    cyp_foliage = MeshPart()
-    cypress_tiers = [
-        (0.00, 1.45, 0.00, 1.20, 1.28, 1.18, "cypress_viridian", 0.08, 0.22),
-        (0.04, 2.65, -0.03, 1.28, 1.38, 1.26, "cypress_viridian", 0.16, 0.32),
-        (-0.03, 3.90, 0.04, 1.18, 1.35, 1.16, "deep_viridian", 0.26, 0.44),
-        (0.03, 5.15, 0.02, 1.04, 1.30, 1.02, "cypress_viridian", 0.36, 0.56),
-        (-0.02, 6.35, -0.02, 0.86, 1.22, 0.84, "deep_viridian", 0.48, 0.68),
-        (0.02, 7.50, 0.02, 0.68, 1.15, 0.66, "cypress_viridian", 0.60, 0.78),
-        (0.02, 8.60, -0.01, 0.50, 1.06, 0.48, "deep_viridian", 0.70, 0.86),
-        (0.03, 9.65, 0.01, 0.34, 0.98, 0.33, "cypress_viridian", 0.80, 0.93),
-        (0.04, 10.65, 0.02, 0.19, 0.92, 0.19, "deep_viridian", 0.88, 0.99),
-    ]
-    for idx, (cx, cy, cz, rx, ry, rz, sw, f_min, f_max) in enumerate(cypress_tiers):
-        cyp_foliage.add_crown_ellipsoid(
-            cx,
-            cy,
-            cz,
-            rx,
-            ry,
-            rz,
-            4,
-            8,
-            sw,
-            (idx * 0.14) % 1.0,
-            sss_scale=0.0,
-            crown_center=(0.0, 5.6, 0.0),
-            flutter_min=f_min,
-            flutter_max=f_max,
-        )
-    # 12 Helical upward-sweeping painterly brush-tuft plumes hugging the cypress spire
-    for p_i in range(12):
-        pa = p_i * 2.39996  # golden-angle spiral
-        pca, psa = math.cos(pa), math.sin(pa)
-        t_h = p_i / 11.0
-        base_y = 1.3 + t_h * 8.1
-        rad_h = (1.16 - 0.82 * t_h) * 0.92
-        sun_facing = pca * 0.5 + psa * 0.5 > 0.15
-        cyp_foliage.add_cambered_blade(
-            spine_pts=[
-                (pca * rad_h * 0.72, base_y, psa * rad_h * 0.72),
-                (pca * rad_h * 1.06, base_y + 0.60, psa * rad_h * 1.06),
-                (pca * rad_h * 0.94, base_y + 1.22, psa * rad_h * 0.94),
-                (pca * rad_h * 0.58, base_y + 1.72, psa * rad_h * 0.58),
-            ],
-            half_widths=[0.20, 0.28 * (1.0 - 0.45 * t_h), 0.18 * (1.0 - 0.45 * t_h), 0.03],
-            side_dir=(-psa, 0.0, pca),
-            swatch="spring_meadow" if sun_facing else "deep_viridian",
-            wind_phase=(p_i * 0.19) % 1.0,
-            flutter_start=0.18 + 0.65 * t_h,
-            flutter_end=0.35 + 0.64 * t_h,
-            ao_start=0.52,
-            ao_end=0.96,
-            crown_center=(0.0, 5.6, 0.0),
-        )
-
+    # 20. ghibli_slender_cypress.glb (Replaced in-place with Authentic Vietnamese Cây Cau — Areca catechu Betel-Nut Palm, 9.68m tall + -2.0m skirt, ~786 tris)
     assets.append(
         (
             "ghibli_slender_cypress.glb",
             detail_ref,
-            [
-                GlbNodeSpec(
-                    name="SlenderCypressRoot",
-                    children=[
-                        GlbNodeSpec(name="TrunkSkirt", mesh=cyp_trunk),
-                        GlbNodeSpec(name="CypressSpireFoliage", mesh=cyp_foliage),
-                    ],
-                )
-            ],
+            _build_areca_betel_palm_nodes(
+                root_name="SlenderCypressRoot",
+                trunk_node_name="TrunkSkirt",
+                crown_node_name="ArecaCrownshaftAndFronds",
+                fruit_node_name="BetelNutClusters",
+            ),
         )
     )
 
@@ -2607,6 +2675,880 @@ def _build_shared_ghibli_detail_assets() -> list[tuple[str, str, list[GlbNodeSpe
                     children=[
                         GlbNodeSpec(name="MossyStoneStepsAndCobbles", mesh=pond_stone),
                         GlbNodeSpec(name="FlowerTurfCushion", mesh=pond_turf),
+                    ],
+                )
+            ],
+        )
+    )
+
+    assets.extend(_build_vn_tropical_botanical_assets())
+    return assets
+
+
+def _build_areca_betel_palm_nodes(
+    root_name: str = "VnArecaBetelPalmRoot",
+    trunk_node_name: str = "RingedTrunkSkirt",
+    crown_node_name: str = "ArecaCrownshaftAndFronds",
+    fruit_node_name: str = "BetelNutClusters",
+) -> list[GlbNodeSpec]:
+    """Authentic Vietnamese Cây Cau (Areca catechu Betel-Nut Palm): ~9.68m tall, -2.0m skirt, jade mo cau, arched pinnate fronds & orange-gold buồng cau."""
+    areca_trunk = MeshPart()
+    # Slender ringed Vietnamese Areca trunk with subtle tropical S-lean & nodal scar undulations (-2.0m skirt -> 7.26m)
+    trunk_ys = [-2.00, -0.02, 0.45, 1.35, 2.30, 3.25, 4.15, 4.95, 5.65, 6.22, 6.72, 7.05, 7.26]
+    trunk_pts: list[tuple[float, float, float]] = []
+    trunk_radii: list[float] = []
+    for k, ty in enumerate(trunk_ys):
+        h_frac = max(0.0, min(1.0, ty / 7.26))
+        lean_x = 0.14 * math.sin(h_frac * math.pi * 0.82)
+        lean_z = 0.09 * math.sin(h_frac * math.pi * 0.68)
+        trunk_pts.append((lean_x, ty, lean_z))
+        if ty < 0.0:
+            r_val = 0.22 if k == 0 else 0.185
+        elif ty < 0.50:
+            r_val = 0.156
+        else:
+            ring_swell = 1.0 + (0.065 if k % 2 == 1 else -0.025)
+            r_val = (0.128 - 0.040 * h_frac) * ring_swell
+        trunk_radii.append(r_val)
+
+    areca_trunk.add_curved_tube(
+        pts=trunk_pts,
+        radii=trunk_radii,
+        sides=6,
+        swatch="mossy_cobble_ochre",
+        wind_phase=0.11,
+        flutter_start=0.0,
+        flutter_end=0.28,
+        ao_start=0.44,
+        ao_end=0.84,
+    )
+    # Crisp pale silver-ash nodal leaf-scar rings (đốt cau) along upper shaft below mo cau
+    for ny in (4.55, 5.15, 5.72, 6.24, 6.70, 7.08):
+        hf = ny / 7.26
+        nx_c = 0.14 * math.sin(hf * math.pi * 0.82)
+        nz_c = 0.09 * math.sin(hf * math.pi * 0.68)
+        nr = (0.128 - 0.040 * hf) * 1.07
+        areca_trunk.add_curved_tube(
+            pts=[(nx_c, ny - 0.036, nz_c), (nx_c, ny + 0.036, nz_c)],
+            radii=[nr, nr * 0.99],
+            sides=6,
+            swatch="weathered_concrete",
+            wind_phase=0.11,
+            flutter_start=0.16,
+            flutter_end=0.26,
+            ao_start=0.78,
+            ao_end=0.90,
+        )
+
+    top_x = trunk_pts[-1][0]
+    top_z = trunk_pts[-1][2]
+    areca_crown = MeshPart()
+    # Smooth swollen jade-green tubular crownshaft (mo cau: y = 7.20m -> 8.52m)
+    areca_crown.add_curved_tube(
+        pts=[
+            (top_x, 7.20, top_z),
+            (top_x + 0.006, 7.52, top_z + 0.004),
+            (top_x + 0.010, 7.90, top_z + 0.008),
+            (top_x + 0.014, 8.24, top_z + 0.010),
+            (top_x + 0.016, 8.52, top_z + 0.012),
+        ],
+        radii=[0.096, 0.138, 0.132, 0.112, 0.088],
+        sides=7,
+        swatch="emerald_rice_blade",
+        wind_phase=0.11,
+        flutter_start=0.28,
+        flutter_end=0.44,
+        ao_start=0.62,
+        ao_end=0.92,
+    )
+    # Upright central tender chartreuse spear leaf (đọt cau non: y = 8.46m -> 9.88m)
+    crown_hub = (top_x + 0.016, 8.54, top_z + 0.012)
+    areca_crown.add_cambered_blade(
+        spine_pts=[
+            (crown_hub[0], 8.46, crown_hub[2]),
+            (crown_hub[0] + 0.03, 9.20, crown_hub[2] + 0.02),
+            (crown_hub[0] + 0.06, 9.88, crown_hub[2] + 0.04),
+        ],
+        half_widths=[0.056, 0.068, 0.010],
+        side_dir=(1.0, 0.0, 0.0),
+        swatch="backlit_foliage",
+        wind_phase=0.19,
+        flutter_start=0.46,
+        flutter_end=0.98,
+        ao_start=0.76,
+        ao_end=1.0,
+        crown_center=crown_hub,
+    )
+
+    # Graceful fountain rosette of 10 arched V-folded pinnate fronds (tàu lá cau, ~2.55m fountain span)
+    frond_swatches = ("spring_meadow", "emerald_rice_blade", "golden_chartreuse", "backlit_foliage")
+    for f_i in range(10):
+        is_upper = f_i >= 6
+        az = (
+            (2.0 * math.pi * f_i) / 6.0 + 0.18
+            if not is_upper
+            else (2.0 * math.pi * (f_i - 6)) / 4.0 + 0.62
+        )
+        ca, sa = math.cos(az), math.sin(az)
+        sx_f, sz_f = -sa, ca
+        reach = 2.48 + 0.22 * (f_i % 2) if not is_upper else 2.02 + 0.18 * (f_i % 2)
+        y_start = 8.40 if not is_upper else 8.50
+        y_peak = 9.24 + 0.14 * (f_i % 2) if not is_upper else 9.68 + 0.12 * (f_i % 2)
+        y_tip = 7.78 + 0.18 * (f_i % 3) if not is_upper else 8.72 + 0.16 * (f_i % 2)
+        ph_f = (0.14 + f_i * 0.137) % 1.0
+
+        p0 = (crown_hub[0] + ca * 0.06, y_start, crown_hub[2] + sa * 0.06)
+        p1 = (crown_hub[0] + ca * (reach * 0.36), y_peak - 0.06, crown_hub[2] + sa * (reach * 0.36))
+        p2 = (crown_hub[0] + ca * (reach * 0.70), y_peak, crown_hub[2] + sa * (reach * 0.70))
+        p3 = (crown_hub[0] + ca * reach, y_tip, crown_hub[2] + sa * reach)
+
+        # Arched central rachis + terminal pinnate plume
+        areca_crown.add_cambered_blade(
+            spine_pts=[p0, p1, p2, p3],
+            half_widths=[0.055, 0.21, 0.24, 0.032],
+            side_dir=(sx_f, 0.0, sz_f),
+            swatch="golden_chartreuse" if is_upper else "spring_meadow",
+            wind_phase=ph_f,
+            flutter_start=0.42,
+            flutter_end=1.0,
+            ao_start=0.62,
+            ao_end=0.99,
+            crown_center=crown_hub,
+        )
+        # 4 Angled V-folded pinnate feather-leaflet wings (lá chét cau) sweeping outward & downward
+        for pair_idx, (anchor_pt, u_f) in enumerate(((p1, 0.42), (p2, 0.74))):
+            sw_pin = frond_swatches[(f_i + pair_idx) % 4]
+            pin_len = 0.78 if pair_idx == 0 else 0.66
+            for lat_s in (-1.0, 1.0):
+                dx_p = ca * 0.58 + lat_s * sx_f * 0.81
+                dz_p = sa * 0.58 + lat_s * sz_f * 0.81
+                areca_crown.add_cambered_blade(
+                    spine_pts=[
+                        (anchor_pt[0], anchor_pt[1], anchor_pt[2]),
+                        (anchor_pt[0] + dx_p * pin_len * 0.55, anchor_pt[1] - 0.14, anchor_pt[2] + dz_p * pin_len * 0.55),
+                        (anchor_pt[0] + dx_p * pin_len, anchor_pt[1] - 0.38, anchor_pt[2] + dz_p * pin_len),
+                    ],
+                    half_widths=[0.15, 0.22, 0.024],
+                    side_dir=(-dz_p, 0.0, dx_p),
+                    swatch=sw_pin,
+                    wind_phase=ph_f,
+                    flutter_start=0.45 + 0.25 * u_f,
+                    flutter_end=1.0,
+                    ao_start=0.66,
+                    ao_end=0.99,
+                    crown_center=crown_hub,
+                )
+
+    # 2 Hanging branched spadices laden with ripe orange-gold & jade betel nuts (buồng cau)
+    areca_fruit = MeshPart()
+    nut_swatches = ("daylily_orange", "lantern_amber", "industrial_ochre", "daylily_orange", "spring_meadow")
+    for b_idx, b_az in enumerate((0.52, 3.66)):
+        bca, bsa = math.cos(b_az), math.sin(b_az)
+        bsx, bsz = -bsa, bca
+        ph_b = 0.27 + 0.38 * b_idx
+        sp_pts = [
+            (top_x + bca * 0.09, 7.22, top_z + bsa * 0.09),
+            (top_x + bca * 0.34, 7.02, top_z + bsa * 0.34),
+            (top_x + bca * 0.42, 6.40, top_z + bsa * 0.42),
+        ]
+        areca_fruit.add_curved_tube(
+            pts=sp_pts,
+            radii=[0.030, 0.024, 0.014],
+            sides=4,
+            swatch="warm_bamboo",
+            wind_phase=ph_b,
+            flutter_start=0.30,
+            flutter_end=0.58,
+            ao_start=0.58,
+            ao_end=0.88,
+        )
+        nut_offsets = [
+            (0.30, 6.94, -0.12),
+            (0.35, 6.86, 0.13),
+            (0.42, 6.72, -0.09),
+            (0.43, 6.62, 0.11),
+            (0.40, 6.45, 0.00),
+        ]
+        for n_i, (r_off, ny_p, lat_off) in enumerate(nut_offsets):
+            nx_p = top_x + bca * r_off + bsx * lat_off
+            nz_p = top_z + bsa * r_off + bsz * lat_off
+            areca_fruit.add_crown_ellipsoid(
+                nx_p,
+                ny_p,
+                nz_p,
+                0.105,
+                0.132,
+                0.105,
+                2,
+                4,
+                nut_swatches[n_i],
+                ph_b,
+                sss_scale=0.0,
+                crown_center=(top_x + bca * 0.36, 6.78, top_z + bsa * 0.36),
+                flutter_min=0.42,
+                flutter_max=0.62,
+            )
+
+    return [
+        GlbNodeSpec(
+            name=root_name,
+            children=[
+                GlbNodeSpec(name=trunk_node_name, mesh=areca_trunk),
+                GlbNodeSpec(name=crown_node_name, mesh=areca_crown),
+                GlbNodeSpec(name=fruit_node_name, mesh=areca_fruit),
+            ],
+        )
+    ]
+
+
+def _build_vn_tropical_botanical_assets() -> list[tuple[str, str, list[GlbNodeSpec]]]:
+    """Sculpt 4 iconic Vietnamese tropical tree & banana grove .glb assets mirrored 1:1 to Unity 6 & Three.js."""
+    village_ref = "docs/na_hang_ghibli_refs/tay_vernacular_village"
+    foothill_ref = "docs/na_hang_ghibli_refs/_area_vibe"
+    assets: list[tuple[str, str, list[GlbNodeSpec]]] = []
+
+    # 24. vn_areca_betel_palm.glb (Cây Cau Việt Nam — Areca catechu, ~9.68m tall, -2.0m skirt, ~786 tris)
+    assets.append(
+        (
+            "vn_areca_betel_palm.glb",
+            village_ref,
+            _build_areca_betel_palm_nodes(
+                root_name="VnArecaBetelPalmRoot",
+                trunk_node_name="RingedTrunkSkirt",
+                crown_node_name="ArecaCrownshaftAndFronds",
+                fruit_node_name="BetelNutClusters",
+            ),
+        )
+    )
+
+    # 25. vn_banana_grove_fruiting.glb (Bụi Chuối Việt Nam — Musa balbisiana / Chuối Tiêu:
+    # 3 staggered pseudostems 2.3m / 3.4m / 4.4m + 1 chuối con sucker + -1.88m skirt,
+    # 12 broad wind-torn paddle fronds w/ pale-chartreuse midribs, stacked buồng chuối hands & dao_crimson_trim bắp chuối!)
+    banana_stems = MeshPart()
+    stem_specs = [
+        # (bx, bz, cx, cz, collar_y, r_skirt, r_ground, r_top, swatch, phase)
+        (0.04, 0.04, 0.20, 0.16, 4.40, 0.25, 0.215, 0.128, "emerald_rice_blade", 0.12),
+        (-0.44, -0.24, -0.66, -0.38, 3.40, 0.21, 0.178, 0.110, "spring_meadow", 0.41),
+        (0.40, -0.32, 0.58, -0.48, 2.30, 0.175, 0.148, 0.092, "emerald_rice_blade", 0.69),
+    ]
+    for s_idx, (bx, bz, cx_t, cz_t, col_y, r_sk, r_g, r_top, sw_st, ph_st) in enumerate(stem_specs):
+        dx = cx_t - bx
+        dz = cz_t - bz
+        banana_stems.add_curved_tube(
+            pts=[
+                (bx, -1.88, bz),
+                (bx, -0.02, bz),
+                (bx + dx * 0.15, 0.55, bz + dz * 0.15),
+                (bx + dx * 0.52, col_y * 0.52, bz + dz * 0.52),
+                (cx_t, col_y, cz_t),
+            ],
+            radii=[r_sk, r_g, r_g * 0.90, 0.5 * (r_g + r_top), r_top],
+            sides=7 if s_idx == 0 else 6,
+            swatch=sw_st,
+            wind_phase=ph_st,
+            flutter_start=0.0,
+            flutter_end=0.22,
+            ao_start=0.42,
+            ao_end=0.82,
+        )
+        # Overlapping weathered ochre-tan outer sheath wrap (bẹ chuối khô) hugging lower-mid pseudostem
+        sh_ang = 0.8 + s_idx * 2.1
+        sca, ssa = math.cos(sh_ang), math.sin(sh_ang)
+        banana_stems.add_cambered_blade(
+            spine_pts=[
+                (bx + sca * r_g * 0.96, 0.35, bz + ssa * r_g * 0.96),
+                (bx + dx * 0.34 + sca * (r_g * 0.88), col_y * 0.34, bz + dz * 0.34 + ssa * (r_g * 0.88)),
+                (bx + dx * 0.56 + sca * (r_g * 0.96), col_y * 0.56, bz + dz * 0.56 + ssa * (r_g * 0.96)),
+            ],
+            half_widths=[r_g * 0.72, r_g * 0.82, r_g * 0.24],
+            side_dir=(-ssa, 0.0, sca),
+            swatch="palm_thatch" if s_idx % 2 == 0 else "warm_bamboo",
+            wind_phase=ph_st,
+            flutter_start=0.04,
+            flutter_end=0.26,
+            ao_start=0.48,
+            ao_end=0.78,
+        )
+
+    # Young sword-sucker shoot (chuối con: collar 0.78m, leaf tip 1.48m, anchored into corm skirt)
+    banana_stems.add_curved_tube(
+        pts=[(-0.22, -1.25, 0.46), (-0.22, -0.02, 0.46), (-0.26, 0.38, 0.52), (-0.30, 0.78, 0.58)],
+        radii=[0.105, 0.088, 0.072, 0.052],
+        sides=5,
+        swatch="spring_meadow",
+        wind_phase=0.83,
+        flutter_start=0.0,
+        flutter_end=0.18,
+        ao_start=0.45,
+        ao_end=0.84,
+    )
+    for k_leaf, k_az in enumerate((1.15, 2.75)):
+        kca, ksa = math.cos(k_az), math.sin(k_az)
+        banana_stems.add_cambered_blade(
+            spine_pts=[
+                (-0.30, 0.76, 0.58),
+                (-0.30 + kca * 0.34, 1.18 + 0.08 * k_leaf, 0.58 + ksa * 0.34),
+                (-0.30 + kca * 0.68, 1.32 - 0.06 * k_leaf, 0.58 + ksa * 0.68),
+            ],
+            half_widths=[0.045, 0.115, 0.018],
+            side_dir=(-ksa, 0.0, kca),
+            swatch="golden_chartreuse" if k_leaf == 0 else "spring_meadow",
+            wind_phase=0.83,
+            flutter_start=0.20,
+            flutter_end=0.92,
+            ao_start=0.62,
+            ao_end=0.98,
+            crown_center=(-0.25, 1.15, 0.55),
+        )
+    # Upright furled pale-chartreuse cigar spear shoots (lá nõn chuối cuốn) on chuối con & 3.4m sister stem
+    for c_base, c_top, c_hw, c_ph in (
+        ((-0.30, 0.78, 0.58), (-0.33, 1.48, 0.63), 0.036, 0.85),
+        ((-0.66, 3.38, -0.38), (-0.76, 4.46, -0.46), 0.068, 0.44),
+    ):
+        banana_stems.add_cambered_blade(
+            spine_pts=[
+                c_base,
+                (0.5 * (c_base[0] + c_top[0]), 0.5 * (c_base[1] + c_top[1]), 0.5 * (c_base[2] + c_top[2])),
+                c_top,
+            ],
+            half_widths=[c_hw * 0.82, c_hw, 0.008],
+            side_dir=(0.7, 0.0, -0.7),
+            swatch="backlit_foliage",
+            wind_phase=c_ph,
+            flutter_start=0.28,
+            flutter_end=0.98,
+            ao_start=0.72,
+            ao_end=1.0,
+            crown_center=(0.0, 3.6, 0.0),
+        )
+
+    # 12 Broad arching paddle fronds (tàu lá chuối) with wind-torn V-notches & pale-chartreuse central midribs
+    banana_fronds = MeshPart()
+    grove_crown_center = (0.0, 3.85, -0.08)
+    # 5 grand fronds on 4.40m mother stem (framing the +X/+Z hanging buồng chuối cleanly!),
+    # 4 fronds on 3.40m sister stem, 3 fronds on 2.30m junior stem = 12 paddle fronds
+    frond_defs = [
+        # Mother stem (collar: 0.20, 4.40, 0.16)
+        ((0.20, 4.40, 0.16), 0.12, 2.52, 1.06, 0.34, 0.36, "golden_chartreuse", "backlit_foliage", 0.07),
+        ((0.20, 4.40, 0.16), 1.42, 2.62, 1.12, 0.30, 0.37, "spring_meadow", "backlit_foliage", 0.19),
+        ((0.20, 4.40, 0.16), 2.58, 2.48, 0.96, 0.46, 0.35, "emerald_rice_blade", "golden_chartreuse", 0.31),
+        ((0.20, 4.40, 0.16), 3.82, 2.42, 0.88, 0.56, 0.34, "spring_meadow", "backlit_foliage", 0.43),
+        ((0.20, 4.40, 0.16), 5.22, 2.56, 1.04, 0.38, 0.36, "golden_chartreuse", "backlit_foliage", 0.55),
+        # Sister stem (collar: -0.66, 3.40, -0.38)
+        ((-0.66, 3.40, -0.38), 0.78, 2.12, 0.90, 0.30, 0.32, "spring_meadow", "backlit_foliage", 0.24),
+        ((-0.66, 3.40, -0.38), 2.18, 2.24, 0.96, 0.34, 0.33, "golden_chartreuse", "backlit_foliage", 0.48),
+        ((-0.66, 3.40, -0.38), 3.48, 2.16, 0.84, 0.46, 0.32, "emerald_rice_blade", "golden_chartreuse", 0.66),
+        ((-0.66, 3.40, -0.38), 4.86, 2.06, 0.80, 0.42, 0.31, "deep_viridian", "golden_chartreuse", 0.82),
+        # Junior stem (collar: 0.58, 2.30, -0.48)
+        ((0.58, 2.30, -0.48), 0.05, 1.84, 0.76, 0.28, 0.29, "spring_meadow", "backlit_foliage", 0.35),
+        ((0.58, 2.30, -0.48), 1.92, 1.76, 0.72, 0.32, 0.28, "golden_chartreuse", "backlit_foliage", 0.61),
+        ((0.58, 2.30, -0.48), 5.36, 1.88, 0.78, 0.30, 0.29, "emerald_rice_blade", "golden_chartreuse", 0.89),
+    ]
+    for col_pt, f_az, f_reach, f_rise, f_droop, f_hw, f_sw, f_mid_sw, f_ph in frond_defs:
+        banana_fronds.add_wind_torn_banana_frond(
+            collar=col_pt,
+            azim_rad=f_az,
+            reach_m=f_reach,
+            rise_m=f_rise,
+            droop_m=f_droop,
+            max_half_width=f_hw,
+            lamina_swatch=f_sw,
+            midrib_swatch=f_mid_sw,
+            wind_phase=f_ph,
+            crown_center=grove_crown_center,
+        )
+
+    # Curved fruiting stalk (cuống buồng) + 4 stacked hands of curved green/golden bananas (buồng chuối)
+    # + hanging crimson-burgundy tear-drop banana flower bell (bắp chuối / hoa chuối using dao_crimson_trim!)
+    banana_bunch = MeshPart()
+    bunch_phase = 0.37
+    bunch_x, bunch_z = 0.72, 0.58
+    banana_bunch.add_curved_tube(
+        pts=[
+            (0.20, 4.34, 0.16),
+            (0.50, 4.44, 0.40),
+            (0.68, 4.18, 0.55),
+            (bunch_x, 3.38, bunch_z),
+            (bunch_x, 2.74, bunch_z),
+        ],
+        radii=[0.048, 0.042, 0.036, 0.028, 0.018],
+        sides=5,
+        swatch="emerald_rice_blade",
+        wind_phase=bunch_phase,
+        flutter_start=0.24,
+        flutter_end=0.78,
+        ao_start=0.56,
+        ao_end=0.90,
+    )
+    # 4 Stacked crescent hands (nải chuối: upper 2 ripe golden-yellow, lower 2 plump chartreuse-green)
+    hand_specs = [
+        (4.02, 0.72, "sunflower_gold", 1.12),
+        (3.74, 0.98, "lantern_amber", 1.06),
+        (3.46, 0.62, "golden_chartreuse", 1.00),
+        (3.18, 0.88, "spring_meadow", 0.94),
+    ]
+    for h_idx, (hy, yaw_c, h_sw, h_sc) in enumerate(hand_specs):
+        # 5 upward-curving plump banana fingers per hand (quả chuối tiêu cong)
+        for f_k in range(5):
+            ang_f = yaw_c + (f_k - 2.0) * 0.48
+            fca, fsa = math.cos(ang_f), math.sin(ang_f)
+            r0_b = 0.036
+            r1_b = 0.175 * h_sc
+            r2_b = 0.255 * h_sc
+            banana_bunch.add_curved_tube(
+                pts=[
+                    (bunch_x + fca * r0_b, hy, bunch_z + fsa * r0_b),
+                    (bunch_x + fca * r1_b, hy - 0.055 * h_sc, bunch_z + fsa * r1_b),
+                    (bunch_x + fca * r2_b, hy + 0.105 * h_sc, bunch_z + fsa * r2_b),
+                ],
+                radii=[0.022 * h_sc, 0.044 * h_sc, 0.014 * h_sc],
+                sides=4,
+                swatch=h_sw,
+                wind_phase=bunch_phase,
+                flutter_start=0.52 + 0.05 * h_idx,
+                flutter_end=0.68 + 0.05 * h_idx,
+                ao_start=0.64,
+                ao_end=0.98,
+                cap_end=True,
+            )
+
+    # Hanging crimson-burgundy tear-drop banana flower bell (bắp chuối / hoa chuối -> dao_crimson_trim!)
+    banana_bunch.add_lathe_y(
+        bunch_x,
+        bunch_z,
+        [
+            (0.012, 2.22),
+            (0.058, 2.33),
+            (0.118, 2.47),
+            (0.144, 2.61),
+            (0.120, 2.71),
+            (0.048, 2.78),
+        ],
+        8,
+        "dao_crimson_trim",
+        cap_top=True,
+        vcol=(0.90, 0.0, bunch_phase, 0.84),
+    )
+    # 2 Curled lifting outer crimson bracts (mo bắp chuối cong mở) + ivory-amber floret cluster
+    for br_az in (0.65, 3.80):
+        brca, brsa = math.cos(br_az), math.sin(br_az)
+        banana_bunch.add_cambered_blade(
+            spine_pts=[
+                (bunch_x + brca * 0.07, 2.73, bunch_z + brsa * 0.07),
+                (bunch_x + brca * 0.19, 2.66, bunch_z + brsa * 0.19),
+                (bunch_x + brca * 0.26, 2.78, bunch_z + brsa * 0.26),
+            ],
+            half_widths=[0.065, 0.088, 0.020],
+            side_dir=(-brsa, 0.0, brca),
+            swatch="dao_crimson_trim",
+            wind_phase=bunch_phase,
+            flutter_start=0.76,
+            flutter_end=0.92,
+            ao_start=0.78,
+            ao_end=0.98,
+            crown_center=(bunch_x, 2.64, bunch_z),
+        )
+    banana_bunch.add_crown_ellipsoid(
+        bunch_x + 0.11,
+        2.69,
+        bunch_z + 0.08,
+        0.050,
+        0.032,
+        0.050,
+        2,
+        4,
+        "lantern_amber",
+        bunch_phase,
+        sss_scale=0.0,
+        flutter_min=0.78,
+        flutter_max=0.86,
+    )
+
+    assets.append(
+        (
+            "vn_banana_grove_fruiting.glb",
+            village_ref,
+            [
+                GlbNodeSpec(
+                    name="VnBananaGroveFruitingRoot",
+                    children=[
+                        GlbNodeSpec(name="ClumpingPseudostemsAndSucker", mesh=banana_stems),
+                        GlbNodeSpec(name="ArchingWindTornPaddleFronds", mesh=banana_fronds),
+                        GlbNodeSpec(name="BananaBunchAndCrimsonBell", mesh=banana_bunch),
+                    ],
+                )
+            ],
+        )
+    )
+
+    # 26. vn_livistona_fan_palm.glb (Cây Cọ Tuyên Quang / Bắc Bộ — Livistona saribus:
+    # cross-hatched dark-teak trunk 5.5m-8.0m (~7.35m crown top) + -2.0m skirt + 16 pleated circular fan fronds w/ drooping tips!)
+    co_trunk = MeshPart()
+    co_trunk.add_curved_tube(
+        pts=[
+            (0.0, -2.00, 0.0),
+            (0.0, -0.02, 0.0),
+            (0.01, 0.55, 0.0),
+            (0.03, 1.65, 0.02),
+            (0.06, 2.85, 0.04),
+            (0.09, 4.05, 0.05),
+            (0.11, 5.05, 0.06),
+            (0.12, 5.76, 0.06),
+        ],
+        radii=[0.34, 0.285, 0.255, 0.228, 0.208, 0.194, 0.188, 0.215],
+        sides=7,
+        swatch="dark_teak_timber",
+        wind_phase=0.23,
+        flutter_start=0.0,
+        flutter_end=0.20,
+        ao_start=0.40,
+        ao_end=0.78,
+        rib_amp=0.08,
+    )
+    # Cross-hatched persistent leaf-base collars (bẹ cọ & xơ cọ đan chéo) hugging upper trunk cleanly
+    for st_i in range(6):
+        st_y = 3.65 + st_i * 0.34
+        hf_c = st_y / 5.76
+        st_cx = 0.12 * hf_c
+        st_cz = 0.06 * hf_c
+        co_trunk.add_curved_tube(
+            pts=[(st_cx, st_y - 0.11, st_cz), (st_cx, st_y + 0.02, st_cz), (st_cx, st_y + 0.13, st_cz)],
+            radii=[0.205, 0.258 + 0.012 * (st_i % 2), 0.212],
+            sides=6,
+            swatch="palm_thatch" if st_i % 2 == 0 else "weathered_pole_bark",
+            wind_phase=0.23,
+            flutter_start=0.08,
+            flutter_end=0.18,
+            ao_start=0.46,
+            ao_end=0.80,
+            rib_amp=0.16,
+        )
+    co_hub = (0.12, 5.82, 0.06)
+    co_trunk.add_crown_ellipsoid(
+        co_hub[0], co_hub[1], co_hub[2], 0.36, 0.30, 0.36, 3, 6, "palm_thatch", 0.23, sss_scale=0.0, flutter_min=0.16, flutter_max=0.26
+    )
+
+    co_crown = MeshPart()
+    co_crown_center = (0.12, 6.25, 0.06)
+    # 2 Hanging clusters of Tuyên Quang olive-slate quả cọ beneath crown petioles
+    for q_idx, q_az in enumerate((1.05, 4.20)):
+        qca, qsa = math.cos(q_az), math.sin(q_az)
+        co_crown.add_curved_tube(
+            pts=[
+                (co_hub[0] + qca * 0.22, 5.68, co_hub[2] + qsa * 0.22),
+                (co_hub[0] + qca * 0.56, 5.42, co_hub[2] + qsa * 0.56),
+                (co_hub[0] + qca * 0.68, 4.96, co_hub[2] + qsa * 0.68),
+            ],
+            radii=[0.024, 0.018, 0.010],
+            sides=4,
+            swatch="warm_bamboo",
+            wind_phase=0.31 + 0.35 * q_idx,
+            flutter_start=0.22,
+            flutter_end=0.54,
+            ao_start=0.52,
+            ao_end=0.86,
+        )
+        for qb_y, qb_r in ((5.34, 0.58), (5.04, 0.68)):
+            co_crown.add_crown_ellipsoid(
+                co_hub[0] + qca * qb_r,
+                qb_y,
+                co_hub[2] + qsa * qb_r,
+                0.13,
+                0.12,
+                0.13,
+                2,
+                4,
+                "tay_indigo_cloth" if q_idx == 0 else "oxide_steel",
+                0.31 + 0.35 * q_idx,
+                sss_scale=0.0,
+                flutter_min=0.36,
+                flutter_max=0.56,
+            )
+
+    # Full lush spherical rosette of 16 giant pleated fan-shaped fronds (16 tàu lá cọ xòe tròn to bản):
+    # 7 lower spreading/skirt fronds + 6 mid-crown fronds + 3 upper dome fronds = 16 fan fronds (~7.45m top)
+    fan_tier_specs: list[tuple[float, float, float, float, str]] = []
+    for i in range(7):
+        sw_l = "palm_thatch" if i in (1, 5) else ("deep_viridian" if i % 2 == 0 else "emerald_rice_blade")
+        fan_tier_specs.append(((2.0 * math.pi * i) / 7.0 + 0.12, 1.08, -0.18, 0.98, sw_l))
+    for i in range(6):
+        sw_m = "spring_meadow" if i % 2 == 0 else "emerald_rice_blade"
+        fan_tier_specs.append(((2.0 * math.pi * i) / 6.0 + 0.44, 1.02, 0.44, 1.04, sw_m))
+    for i in range(3):
+        sw_u = "golden_chartreuse" if i % 2 == 0 else "backlit_foliage"
+        fan_tier_specs.append(((2.0 * math.pi * i) / 3.0 + 0.82, 0.78, 0.96, 0.94, sw_u))
+
+    for f_idx, (f_az, pet_len, pet_rise, fan_rad, fan_sw) in enumerate(fan_tier_specs):
+        fca, fsa = math.cos(f_az), math.sin(f_az)
+        ph_fan = (f_idx * 0.139) % 1.0
+        hastula = (
+            co_hub[0] + fca * pet_len,
+            co_hub[1] + pet_rise,
+            co_hub[2] + fsa * pet_len,
+        )
+        # Spiny golden-ochre/green palm petiole (cuống cọ)
+        co_crown.add_curved_tube(
+            pts=[
+                (co_hub[0] + fca * 0.18, co_hub[1] + 0.04, co_hub[2] + fsa * 0.18),
+                (co_hub[0] + fca * (pet_len * 0.58), co_hub[1] + pet_rise * 0.68 + 0.08, co_hub[2] + fsa * (pet_len * 0.58)),
+                hastula,
+            ],
+            radii=[0.036, 0.026, 0.018],
+            sides=3,
+            swatch="warm_bamboo" if pet_rise < 0.2 else "emerald_rice_blade",
+            wind_phase=ph_fan,
+            flutter_start=0.22,
+            flutter_end=0.62,
+            ao_start=0.52,
+            ao_end=0.88,
+        )
+        # 7 Wide pleated circular costapalmate fan rays (lá cọ xòe tròn xếp nếp ~1.4m wide) with gently drooping tips!
+        for r_i in range(7):
+            spread_ang = (r_i - 3.0) * 0.31  # ~215 deg full circular palm fan spread around hastula
+            ray_az = f_az + spread_ang
+            rca, rsa = math.cos(ray_az), math.sin(ray_az)
+            pleat_crest = 0.052 if r_i % 2 == 0 else -0.032
+            ray_len = fan_rad * (1.0 - 0.12 * abs(r_i - 3.0) / 3.0)
+            tip_droop = 0.28 + 0.06 * (r_i % 2) if pet_rise < 0.7 else 0.10 + 0.04 * (r_i % 2)
+            co_crown.add_cambered_blade(
+                spine_pts=[
+                    (hastula[0] + rca * 0.02, hastula[1], hastula[2] + rsa * 0.02),
+                    (
+                        hastula[0] + rca * (ray_len * 0.60),
+                        hastula[1] + (0.18 if pet_rise < 0.7 else 0.34) + pleat_crest,
+                        hastula[2] + rsa * (ray_len * 0.60),
+                    ),
+                    (
+                        hastula[0] + rca * ray_len,
+                        hastula[1] - tip_droop + (0.28 if pet_rise >= 0.7 else 0.0),
+                        hastula[2] + rsa * ray_len,
+                    ),
+                ],
+                half_widths=[0.095, 0.215, 0.018],
+                side_dir=(-rsa, 0.0, rca),
+                swatch=fan_sw,
+                wind_phase=ph_fan,
+                flutter_start=0.58,
+                flutter_end=1.0,
+                ao_start=0.66,
+                ao_end=0.99,
+                crown_center=co_crown_center,
+            )
+
+    assets.append(
+        (
+            "vn_livistona_fan_palm.glb",
+            foothill_ref,
+            [
+                GlbNodeSpec(
+                    name="VnLivistonaFanPalmRoot",
+                    children=[
+                        GlbNodeSpec(name="CrossHatchedTrunkSkirt", mesh=co_trunk),
+                        GlbNodeSpec(name="PleatedFanFrondRosette", mesh=co_crown),
+                    ],
+                )
+            ],
+        )
+    )
+
+    # 27. vn_papaya_fruiting_tree.glb (Cây Đu Đủ Vườn Nhà — Carica papaya:
+    # 3.6m-4.8m (~4.45m crown top) tapered ringed trunk + -1.85m skirt,
+    # star-like umbrella of 11 deeply palmate 7-lobed tropical leaves on long petioles,
+    # and tight cluster of 7 green & ripe golden-amber papayas nestled right beneath the crown!)
+    papaya_trunk = MeshPart()
+    papaya_trunk.add_curved_tube(
+        pts=[
+            (0.0, -1.85, 0.0),
+            (0.0, -0.02, 0.0),
+            (0.01, 0.48, 0.0),
+            (0.03, 1.35, 0.02),
+            (0.05, 2.25, 0.03),
+            (0.07, 3.05, 0.04),
+            (0.08, 3.62, 0.04),
+        ],
+        radii=[0.205, 0.172, 0.148, 0.122, 0.102, 0.086, 0.074],
+        sides=7,
+        swatch="mossy_cobble_ochre",
+        wind_phase=0.17,
+        flutter_start=0.0,
+        flutter_end=0.22,
+        ao_start=0.44,
+        ao_end=0.84,
+    )
+    # Tender green upper stem apex (y = 3.56m -> 4.12m) + 4 raised petiole-scar rings
+    papaya_trunk.add_curved_tube(
+        pts=[(0.08, 3.56, 0.04), (0.085, 3.86, 0.042), (0.09, 4.12, 0.045)],
+        radii=[0.074, 0.062, 0.044],
+        sides=6,
+        swatch="spring_meadow",
+        wind_phase=0.17,
+        flutter_start=0.22,
+        flutter_end=0.34,
+        ao_start=0.72,
+        ao_end=0.92,
+    )
+    for py_ring in (1.75, 2.25, 2.68, 3.02):
+        hf_p = py_ring / 3.62
+        rx_p = 0.08 * hf_p
+        rz_p = 0.04 * hf_p
+        rr_p = (0.155 - 0.072 * hf_p) * 1.07
+        papaya_trunk.add_curved_tube(
+            pts=[(rx_p, py_ring - 0.028, rz_p), (rx_p, py_ring + 0.028, rz_p)],
+            radii=[rr_p, rr_p * 0.98],
+            sides=6,
+            swatch="karst_limestone",
+            wind_phase=0.17,
+            flutter_start=0.08,
+            flutter_end=0.18,
+            ao_start=0.72,
+            ao_end=0.88,
+        )
+
+    # Tight cauliflorous cluster of 7 pyriform 5-ribbed green & ripe golden-amber papayas nestled right against trunk
+    papaya_fruits = MeshPart()
+    fruit_specs = [
+        # (y_attach, azim, scale_f, swatch) — lower ripe golden-amber -> upper plump green!
+        (3.16, 0.25, 1.12, "lantern_amber"),
+        (3.22, 2.15, 1.10, "industrial_ochre"),
+        (3.28, 4.18, 1.08, "lantern_amber"),
+        (3.36, 1.18, 1.04, "industrial_ochre"),
+        (3.43, 3.16, 1.00, "sunflower_gold"),
+        (3.50, 5.12, 0.96, "spring_meadow"),
+        (3.56, 0.82, 0.92, "emerald_rice_blade"),
+    ]
+    for fy, faz, fsc, fsw in fruit_specs:
+        fca, fsa = math.cos(faz), math.sin(faz)
+        stem_x, stem_z = 0.08, 0.04
+        # Pyriform (pear-shaped) 5-ribbed papaya hugging upper trunk beneath petiole umbrella
+        papaya_fruits.add_curved_tube(
+            pts=[
+                (stem_x + fca * 0.048, fy, stem_z + fsa * 0.048),
+                (stem_x + fca * (0.098 * fsc), fy - 0.045 * fsc, stem_z + fsa * (0.098 * fsc)),
+                (stem_x + fca * (0.168 * fsc), fy - 0.165 * fsc, stem_z + fsa * (0.168 * fsc)),
+                (stem_x + fca * (0.195 * fsc), fy - 0.285 * fsc, stem_z + fsa * (0.195 * fsc)),
+            ],
+            radii=[0.018 * fsc, 0.056 * fsc, 0.098 * fsc, 0.030 * fsc],
+            sides=5,
+            swatch=fsw,
+            wind_phase=0.17,
+            flutter_start=0.20,
+            flutter_end=0.34,
+            ao_start=0.62,
+            ao_end=0.98,
+            rib_amp=0.09,
+            cap_end=True,
+        )
+    # 3 Creamy blossom_ivory axillary papaya flower buds above fruit cluster
+    for b_i in range(3):
+        baz = 1.65 + b_i * 2.09
+        papaya_fruits.add_crown_ellipsoid(
+            0.085 + math.cos(baz) * 0.095,
+            3.68 + 0.06 * b_i,
+            0.042 + math.sin(baz) * 0.095,
+            0.030,
+            0.038,
+            0.030,
+            2,
+            4,
+            "blossom_ivory",
+            0.17,
+            sss_scale=0.0,
+            flutter_min=0.28,
+            flutter_max=0.38,
+        )
+
+    # Star-like umbrella of 11 deeply palmate 7-lobed tropical leaves on long hollow petioles
+    papaya_canopy = MeshPart()
+    papaya_crown_center = (0.09, 3.92, 0.045)
+    # 7 lower-mid wide horizontal umbrella leaves + 4 upper ascending crown leaves = 11 7-lobed leaves
+    leaf_umbrella_specs: list[tuple[float, float, float, float, float, str]] = []
+    for i in range(7):
+        sw_pl = "emerald_rice_blade" if i % 2 == 0 else ("deep_viridian" if i == 3 else "spring_meadow")
+        leaf_umbrella_specs.append(((2.0 * math.pi * i) / 7.0 + 0.16, 3.60 + 0.04 * (i % 3), 0.96, 0.04, 0.52, sw_pl))
+    for i in range(4):
+        sw_pu = "spring_meadow" if i % 2 == 0 else "golden_chartreuse"
+        leaf_umbrella_specs.append(((2.0 * math.pi * i) / 4.0 + 0.58, 3.90 + 0.04 * (i % 2), 0.74, 0.30, 0.45, sw_pu))
+
+    lobe_rel_angles = (-1.88, -1.26, -0.63, 0.0, 0.63, 1.26, 1.88)
+    lobe_len_scales = (0.54, 0.76, 0.92, 1.00, 0.92, 0.76, 0.54)
+
+    for l_idx, (laz, y_att, pet_r, pet_dy, palm_len, l_sw) in enumerate(leaf_umbrella_specs):
+        lca, lsa = math.cos(laz), math.sin(laz)
+        ph_p = (0.12 + l_idx * 0.157) % 1.0
+        palm_hub = (0.085 + lca * pet_r, y_att + pet_dy, 0.042 + lsa * pet_r)
+        # Long slender hollow pale-chartreuse papaya petiole (cuống lá đu đủ)
+        papaya_canopy.add_curved_tube(
+            pts=[
+                (0.085 + lca * 0.06, y_att, 0.042 + lsa * 0.06),
+                (0.085 + lca * (pet_r * 0.54), y_att + pet_dy * 0.65 + 0.08, 0.042 + lsa * (pet_r * 0.54)),
+                palm_hub,
+            ],
+            radii=[0.022, 0.017, 0.013],
+            sides=3,
+            swatch="golden_chartreuse",
+            wind_phase=ph_p,
+            flutter_start=0.26,
+            flutter_end=0.72,
+            ao_start=0.58,
+            ao_end=0.92,
+        )
+        # Deeply palmate 7-lobed tropical star leaf blade at petiole tip
+        for lb_ang_off, lb_sc in zip(lobe_rel_angles, lobe_len_scales):
+            lb_az = laz + lb_ang_off
+            lb_ca, lb_sa = math.cos(lb_az), math.sin(lb_az)
+            lb_len = palm_len * lb_sc
+            papaya_canopy.add_cambered_blade(
+                spine_pts=[
+                    (palm_hub[0] + lb_ca * 0.015, palm_hub[1], palm_hub[2] + lb_sa * 0.015),
+                    (palm_hub[0] + lb_ca * (lb_len * 0.56), palm_hub[1] + 0.042, palm_hub[2] + lb_sa * (lb_len * 0.56)),
+                    (palm_hub[0] + lb_ca * lb_len, palm_hub[1] - 0.105 * lb_sc, palm_hub[2] + lb_sa * lb_len),
+                ],
+                half_widths=[0.032, 0.088 * lb_sc, 0.008],
+                side_dir=(-lb_sa, 0.0, lb_ca),
+                swatch=l_sw,
+                wind_phase=ph_p,
+                flutter_start=0.70,
+                flutter_end=1.0,
+                ao_start=0.72,
+                ao_end=1.0,
+                crown_center=papaya_crown_center,
+            )
+
+    # 2 Tender sunlit apical crown-tip shoot leaves (~4.45m crown height)
+    for ap_i in range(2):
+        ap_az = 0.4 + ap_i * 3.14
+        ap_ca, ap_sa = math.cos(ap_az), math.sin(ap_az)
+        for sub_off in (-0.55, 0.0, 0.55):
+            sa_z = ap_az + sub_off
+            sca_p, ssa_p = math.cos(sa_z), math.sin(sa_z)
+            papaya_canopy.add_cambered_blade(
+                spine_pts=[
+                    (0.09 + ap_ca * 0.04, 4.12, 0.045 + ap_sa * 0.04),
+                    (0.09 + sca_p * 0.20, 4.35, 0.045 + ssa_p * 0.20),
+                    (0.09 + sca_p * 0.34, 4.45, 0.045 + ssa_p * 0.34),
+                ],
+                half_widths=[0.022, 0.052, 0.008],
+                side_dir=(-ssa_p, 0.0, sca_p),
+                swatch="backlit_foliage",
+                wind_phase=0.52 + 0.25 * ap_i,
+                flutter_start=0.65,
+                flutter_end=1.0,
+                ao_start=0.82,
+                ao_end=1.0,
+                crown_center=papaya_crown_center,
+            )
+
+    assets.append(
+        (
+            "vn_papaya_fruiting_tree.glb",
+            village_ref,
+            [
+                GlbNodeSpec(
+                    name="VnPapayaFruitingTreeRoot",
+                    children=[
+                        GlbNodeSpec(name="RingedPapayaTrunkSkirt", mesh=papaya_trunk),
+                        GlbNodeSpec(name="CauliflorousPapayaCluster", mesh=papaya_fruits),
+                        GlbNodeSpec(name="PalmateUmbrellaCanopy", mesh=papaya_canopy),
                     ],
                 )
             ],

@@ -2,7 +2,7 @@
 
 This specification governs all 3D models, materials, armatures, and animations authored in **Blender 4.x** (`tools/dcc_blender/blender_asset_pipeline.py`) or procedurally sculpted via `tools/dcc_blender/generate_clean_glb_kit.py` for **1:1 cross-engine reuse across Unity 6 LTS (`6000.0.85f2`) Universal Render Pipeline (URP) and Three.js (`GLTFLoader`)**.
 
-> **Clean-Slate & Dual-Engine Mirroring Rule**: Never export raw runtime meshes from `frontend/src/world3d_nahang/`. `generate_clean_glb_kit.py` writes all 23 deterministic `.glb` models, `KazuoOgaPaletteAtlas.png`, and `asset_kit_manifest.json` simultaneously into `unity_client/Assets/_FreeGuy/Art/{Models,Textures}/` and `frontend/public/ghibli-kit/` (both gitignored to prevent binary repository bloat) so Unity 6 URP (`com.unity.cloud.gltfast`) and Three.js (`GLTFLoader`) render the **exact same `.glb` geometry and gouache palette atlas**.
+> **Clean-Slate & Dual-Engine Mirroring Rule**: Never export raw runtime meshes from `frontend/src/world3d_nahang/`. `generate_clean_glb_kit.py` writes all 27 deterministic `.glb` models, `KazuoOgaPaletteAtlas.png`, and `asset_kit_manifest.json` simultaneously into `unity_client/Assets/_FreeGuy/Art/{Models,Textures}/` and `frontend/public/ghibli-kit/` (both gitignored to prevent binary repository bloat) so Unity 6 URP (`com.unity.cloud.gltfast`) and Three.js (`GLTFLoader`) render the **exact same `.glb` geometry and gouache palette atlas**.
 
 ---
 
@@ -14,7 +14,7 @@ This specification governs all 3D models, materials, armatures, and animations a
 | **Forward / Up** | `+Z Forward`, `+Y Up`, `+X Right` in glTF 2.0 right-handed local asset space |
 | **Ground Pivot** | Local origin `(0, 0, 0)` at **ground contact center** (or **waterline / paddy datum** for floating hulls, pond islets, and rice seedlings) |
 | **Architectural Skirt** | All shore/hillside structures (`tay_stilt_house_nha_san`, `powerhouse_220kv`, `gam_river_bridge`, `cultural_craft_pavilion`) MUST extend foundation stilts/piers to `y = -4.5 m` below local `(0, 0, 0)` so buildings never float on 25°–40° Na Hang slopes |
-| **Tree, Pole & Shore Skirts** | `ghibli_weeping_willow` and `ghibli_countryside_utility_pole` extend to `y = -2.5 m`; `karst_limestone_boulder`, `ghibli_slender_cypress`, and `ghibli_flower_pond_islet_and_steps` extend to `y = -2.0 m` below pivot |
+| **Tree, Pole & Shore Skirts** | `ghibli_weeping_willow` and `ghibli_countryside_utility_pole` extend to `y = -2.5 m`; `karst_limestone_boulder`, `ghibli_slender_cypress` (*Cây Cau*), `vn_areca_betel_palm`, `vn_livistona_fan_palm`, and `ghibli_flower_pond_islet_and_steps` extend to `y = -2.0 m`; `vn_banana_grove_fruiting` (`-1.88 m`) and `vn_papaya_fruiting_tree` (`-1.85 m`) extend `<= -1.8 m` below pivot |
 
 ---
 
@@ -37,7 +37,7 @@ All static environment, architectural, botanical, vehicle, prop, and character s
 
 ---
 
-## 3. Reference Photo Lineage (`docs/na_hang_ghibli_refs/` — 23 Shared `.glb` Assets)
+## 3. Reference Photo Lineage (`docs/na_hang_ghibli_refs/` — 27 Shared `.glb` Assets)
 
 | Clean-Slate Asset (`.glb`) | Reference Folder | Named Articulated / Socket Child Nodes | LOD0 / Target Budget |
 |---|---|---|---|
@@ -60,10 +60,14 @@ All static environment, architectural, botanical, vehicle, prop, and character s
 | `ghibli_sunflower_cluster.glb` | `docs/na_hang_ghibli_refs/ghibli_detail_targets/` (*Ref 3 Summer Clouds*) | `SunflowerStalksAndLeaves`, `SunflowerHeads` | `520–800` tris (`776` tris) |
 | `ghibli_poppy_cosmos_tapestry.glb` | `docs/na_hang_ghibli_refs/ghibli_detail_targets/` (*Ref 6 Howl & Ref 7 Kiki*) | `MeadowFoliageBase`, `WildflowerCorollas` | `650–950` tris (`948` tris) |
 | `ghibli_weeping_willow.glb` | `docs/na_hang_ghibli_refs/ghibli_detail_targets/` (*Ref 5 Village Creek*) | `GnarledTrunkAndRoots` (`-2.5 m` skirt), `WillowCrownAndCurtains` | `950–1,400` tris (`1,150` tris) |
-| `ghibli_slender_cypress.glb` | `docs/na_hang_ghibli_refs/ghibli_detail_targets/` (*Ref 5 & Ref 7*) | `TrunkSkirt` (`-2.0 m` skirt), `CypressSpireFoliage` | `580–850` tris (`732` tris) |
+| `ghibli_slender_cypress.glb` | `docs/na_hang_ghibli_refs/ghibli_detail_targets/` (*Vietnamese Cây Cau replacement*) | `TrunkSkirt` (`-2.0 m` skirt), `ArecaCrownshaftAndFronds`, `BetelNutClusters` | `580–850` tris (`810` tris) |
 | `ghibli_rice_seedling_row.glb` | `docs/na_hang_ghibli_refs/ghibli_detail_targets/` (*Ref 4 Totoro Paddies*) | `SeedlingClumps` (`8` multi-blade `mạ non` clumps, `0.38 m` tall) | `360–520` tris (`448` tris) |
 | `ghibli_countryside_utility_pole.glb` | `docs/na_hang_ghibli_refs/ghibli_detail_targets/` (*Ref 5 Village*) | `CrossArmsAndInsulators`, `WireSocket_0`, `WireSocket_1`, `WireSocket_2` (`-2.5 m` skirt) | `420–620` tris (`586` tris) |
 | `ghibli_flower_pond_islet_and_steps.glb` | `docs/na_hang_ghibli_refs/ghibli_detail_targets/` (*Ref 5, 6, 8, 9*) | `MossyStoneStepsAndCobbles` (`-2.0 m` skirt), `FlowerTurfCushion` | `580–850` tris (`824` tris) |
+| `vn_areca_betel_palm.glb` | `docs/na_hang_ghibli_refs/tay_vernacular_village/` (*Cây Cau — Areca catechu*) | `RingedTrunkSkirt` (`-2.0 m` skirt), `ArecaCrownshaftAndFronds`, `BetelNutClusters` | `580–850` tris (`810` tris) |
+| `vn_banana_grove_fruiting.glb` | `docs/na_hang_ghibli_refs/tay_vernacular_village/` (*Bụi Chuối Tiêu — Musa balbisiana*) | `ClumpingPseudostemsAndSucker` (`-1.88 m` skirt), `ArchingWindTornPaddleFronds` (`12` fronds), `BananaBunchAndCrimsonBell` (`dao_crimson_trim` `bắp chuối`) | `1,250–1,900` tris (`1,740` tris) |
+| `vn_livistona_fan_palm.glb` | `docs/na_hang_ghibli_refs/_area_vibe/` (*Cây Cọ Tuyên Quang — Livistona saribus*) | `CrossHatchedTrunkSkirt` (`-2.0 m` skirt), `PleatedFanFrondRosette` (`16` fan fronds) | `950–1,450` tris (`1,238` tris) |
+| `vn_papaya_fruiting_tree.glb` | `docs/na_hang_ghibli_refs/tay_vernacular_village/` (*Cây Đu Đủ Vườn Nhà — Carica papaya*) | `RingedPapayaTrunkSkirt` (`-1.85 m` skirt), `CauliflorousPapayaCluster` (`7` papayas), `PalmateUmbrellaCanopy` (`11` 7-lobed leaves) | `850–1,350` tris (`1,079` tris) |
 
 ---
 
