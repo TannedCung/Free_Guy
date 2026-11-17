@@ -149,11 +149,21 @@ export interface WalkableDeckSurfaceSpec {
   sampleSurfaceY(worldX: number, worldZ: number): number | null
 }
 
+export interface WaterwheelIrrigationOutletSpec {
+  id: string
+  wheelXZ: Vec2XZ
+  basinXZ: Vec2XZ
+  paddySpoutXZ: Vec2XZ
+  shoreDirXZ: Vec2XZ
+}
+
 export interface WorldAssemblyOptions {
   world: NaHangWorldModel
   sharedUniforms?: GhibliShaderUniforms
   skySys?: SkyAndLightingSystem
   waterSys?: WaterAndHydraulicsSystem
+  /** Optional contour-paddy parcel polygons (`verticesXZ`) from `nahang_fields_spec.json` for exact boulder/prop clearance */
+  paddyPolygons?: ReadonlyArray<ReadonlyArray<readonly [number, number]>>
 }
 
 export interface WorldAssemblySystem {
@@ -161,6 +171,7 @@ export interface WorldAssemblySystem {
   readonly placedStructures: ReadonlyArray<PlacedStructureRecord>
   readonly placedColliders: ReadonlyArray<WorldSolidColliderSpec>
   readonly walkableDecks: ReadonlyArray<WalkableDeckSurfaceSpec>
+  readonly waterwheelIrrigationOutlets: ReadonlyArray<WaterwheelIrrigationOutletSpec>
   readonly craftArtisans: CraftArtisanInstance[]
   readonly mechanics: NaHangCoupledMechanicsController
   readonly watermillForgeBuild: TayWatermillForgeBuildResult
@@ -811,6 +822,124 @@ function distSqToSegmentXZ(
   return dx * dx + dz * dz
 }
 
+interface PreparedFieldPolygon {
+  vertices: ReadonlyArray<readonly [number, number]>
+  minX: number
+  maxX: number
+  minZ: number
+  maxZ: number
+}
+
+/**
+ * Default verified Na Hang *Nà* valley agricultural field clearance envelopes (`three_right_handed_y_up`)
+ * covering all 3 ethnographic Tày wet-rice & alluvial cropland zones so zero scattered boulders or
+ * stray collar shrubs ever land inside paddy parcels even before caller-supplied `paddyPolygons`:
+ *  1. Zone 1 — SW Sông Gâm Riverbend & `Cọn Nước` Bamboo Waterwheel Irrigated Alluvial Plain (`46.5m–50.5m`)
+ *  2. Zone 2 — Downstream South Valley Alluvial Cropland Plain (South of confluence / West of `220kV` footslope & Bản Tày Nam bench)
+ *  3. Zone 3 — Nà Tông Gentle Creek-Side & Valley-Margin Benches
+ */
+export const DEFAULT_NAHANG_FIELD_CLEARANCE_ZONES: ReadonlyArray<ReadonlyArray<readonly [number, number]>> = [
+  // Exact 29 contour-aligned *Nà* paddy & valley cropland parcels from `nahang_fields_spec.json`
+  // Zone 1: `sw_song_gam_con_nuoc_alluvial` (p01..p11)
+  [[-557.99, 426.39], [-555.85, 425.76], [-553.71, 425.30], [-551.61, 424.86], [-549.49, 424.84], [-549.40, 422.46], [-551.85, 422.18], [-554.32, 422.57], [-556.57, 423.17], [-558.73, 424.12]],
+  [[-548.31, 427.05], [-546.19, 427.79], [-544.07, 428.62], [-541.69, 429.10], [-539.35, 429.13], [-538.78, 425.60], [-540.87, 425.15], [-542.98, 424.56], [-545.22, 423.88], [-547.58, 423.56]],
+  [[-558.28, 448.33], [-559.27, 448.20], [-557.16, 449.87], [-554.60, 448.64], [-555.03, 448.72], [-554.17, 446.50], [-555.53, 446.12], [-556.84, 447.09], [-557.69, 446.02], [-559.26, 446.16]],
+  [[-625.39, 450.04], [-623.88, 450.93], [-621.94, 452.98], [-619.93, 454.88], [-618.55, 457.17], [-616.45, 456.05], [-617.80, 453.23], [-620.00, 450.96], [-622.21, 448.82], [-624.25, 447.95]],
+  [[-591.54, 450.83], [-590.39, 452.55], [-589.83, 453.21], [-588.02, 454.18], [-586.02, 454.84], [-585.05, 452.67], [-586.77, 451.80], [-588.25, 450.90], [-588.37, 450.77], [-589.73, 449.29]],
+  [[-625.98, 455.18], [-624.56, 457.90], [-622.59, 460.24], [-621.09, 462.11], [-620.22, 464.57], [-616.82, 463.48], [-617.49, 460.29], [-619.28, 457.66], [-621.26, 455.58], [-622.92, 453.34]],
+  [[-660.20, 467.71], [-660.79, 470.81], [-661.11, 474.00], [-660.97, 477.25], [-660.17, 480.33], [-656.64, 479.75], [-656.96, 476.84], [-656.91, 474.00], [-656.77, 471.16], [-656.66, 468.20]],
+  [[-662.53, 482.19], [-661.93, 484.64], [-660.85, 487.14], [-658.91, 489.22], [-656.78, 490.74], [-654.45, 488.04], [-656.01, 486.42], [-657.28, 484.94], [-658.22, 483.05], [-659.22, 480.86]],
+  [[-422.51, 402.97], [-419.23, 402.81], [-416.27, 402.13], [-413.46, 402.17], [-410.64, 402.17], [-410.45, 398.35], [-413.34, 397.85], [-416.75, 397.65], [-419.90, 398.55], [-422.85, 399.16]],
+  [[-413.52, 407.58], [-411.58, 406.83], [-409.69, 406.38], [-407.82, 406.08], [-405.80, 406.01], [-405.63, 403.68], [-407.91, 403.44], [-410.29, 403.70], [-412.55, 404.38], [-414.52, 405.47]],
+  [[-435.79, 407.55], [-433.57, 410.11], [-430.49, 412.04], [-426.99, 413.05], [-423.55, 413.09], [-423.31, 409.28], [-426.13, 408.82], [-428.53, 407.99], [-430.92, 406.70], [-433.16, 404.78]],
+  // Zone 2: `south_valley_cropland_pocket` (p12..p23)
+  [[-51.13, 310.40], [-52.57, 309.57], [-52.53, 311.58], [-52.40, 311.53], [-50.53, 311.97], [-49.44, 308.30], [-52.35, 307.21], [-55.60, 308.28], [-55.79, 312.45], [-53.03, 313.72]],
+  [[101.51, 305.60], [99.86, 307.69], [98.54, 309.28], [99.49, 312.03], [102.16, 312.17], [102.51, 309.56], [100.58, 309.26], [101.32, 310.66], [102.31, 309.38], [103.71, 307.05]],
+  [[72.94, 316.05], [75.70, 315.87], [78.48, 315.06], [80.96, 313.74], [83.33, 312.45], [82.27, 310.36], [79.78, 311.38], [77.50, 312.49], [75.18, 313.28], [72.65, 313.73]],
+  [[85.55, 314.39], [86.52, 314.10], [88.64, 315.28], [92.26, 315.63], [95.70, 315.42], [95.68, 312.79], [92.37, 312.65], [89.38, 312.27], [87.06, 311.17], [84.90, 311.83]],
+  [[-73.36, 315.17], [-72.78, 318.53], [-71.87, 321.85], [-70.55, 325.15], [-68.48, 327.83], [-66.55, 326.50], [-68.20, 323.96], [-69.26, 320.99], [-70.24, 317.83], [-71.09, 314.62]],
+  [[-38.28, 324.14], [-34.87, 323.65], [-31.44, 322.59], [-28.41, 320.46], [-27.40, 317.56], [-29.61, 316.80], [-30.46, 318.79], [-32.61, 320.10], [-35.48, 321.08], [-38.69, 321.84]],
+  [[-24.83, 316.23], [-23.25, 319.05], [-22.36, 321.70], [-22.15, 322.39], [-23.94, 323.31], [-22.96, 325.43], [-20.11, 324.07], [-19.67, 321.11], [-20.88, 317.88], [-22.84, 315.01]],
+  [[-20.08, 318.36], [-18.33, 320.39], [-16.46, 322.44], [-14.21, 324.05], [-12.16, 325.72], [-10.58, 323.99], [-12.50, 322.05], [-14.59, 320.42], [-16.44, 318.55], [-18.44, 316.69]],
+  [[1.10, 320.14], [3.48, 321.54], [6.11, 322.65], [8.98, 323.26], [11.66, 323.18], [11.67, 320.84], [9.26, 320.63], [6.93, 320.02], [4.63, 319.16], [2.22, 318.09]],
+  [[74.80, 318.81], [76.00, 320.10], [76.66, 321.90], [77.27, 323.83], [77.67, 325.95], [80.00, 325.76], [79.87, 323.36], [79.24, 320.94], [78.15, 318.57], [76.39, 317.09]],
+  [[83.51, 328.19], [84.22, 324.92], [84.79, 321.87], [85.70, 319.99], [88.22, 318.88], [87.32, 316.72], [84.00, 317.97], [82.21, 320.93], [81.62, 324.46], [81.20, 327.83]],
+  [[-77.43, 320.65], [-77.44, 322.93], [-77.49, 325.29], [-77.14, 328.03], [-75.36, 329.78], [-73.47, 327.96], [-74.42, 326.81], [-74.39, 325.10], [-74.47, 322.88], [-74.79, 320.58]],
+  // Zone 3: `na_tong_gentle_valley_bench` (p24..p29)
+  [[-599.87, 208.22], [-596.97, 208.65], [-594.06, 208.91], [-591.14, 208.86], [-588.23, 208.62], [-588.17, 205.52], [-591.06, 205.35], [-593.95, 205.27], [-596.82, 205.15], [-599.71, 205.12]],
+  [[-586.66, 208.57], [-584.34, 208.81], [-582.01, 208.77], [-579.67, 208.68], [-577.34, 208.56], [-577.38, 205.45], [-579.69, 205.18], [-581.99, 205.12], [-584.30, 205.30], [-586.62, 205.47]],
+  [[-575.77, 208.40], [-572.90, 208.45], [-570.19, 208.62], [-568.11, 209.12], [-565.77, 210.37], [-564.27, 208.00], [-566.86, 206.21], [-569.80, 205.34], [-572.90, 205.28], [-575.82, 205.59]],
+  [[-594.11, 213.97], [-592.19, 214.54], [-590.19, 214.90], [-588.11, 214.86], [-586.09, 214.65], [-586.03, 211.55], [-587.95, 211.36], [-589.83, 211.26], [-591.73, 211.07], [-593.69, 210.90]],
+  [[-584.06, 214.01], [-581.14, 214.69], [-578.02, 214.91], [-574.93, 214.70], [-571.99, 214.19], [-572.45, 210.82], [-575.29, 210.87], [-577.98, 210.91], [-580.64, 210.88], [-583.46, 210.66]],
+  [[-570.47, 214.98], [-568.18, 214.96], [-566.12, 215.03], [-564.67, 215.31], [-563.33, 215.60], [-561.89, 212.52], [-563.52, 211.64], [-565.88, 211.04], [-568.46, 211.13], [-570.79, 211.59]],
+]
+
+function prepareFieldPolygons(
+  polys: ReadonlyArray<ReadonlyArray<readonly [number, number]>>,
+): PreparedFieldPolygon[] {
+  const out: PreparedFieldPolygon[] = []
+  for (let i = 0; i < polys.length; i++) {
+    const v = polys[i]
+    if (!v || v.length < 3) continue
+    let minX = Infinity
+    let maxX = -Infinity
+    let minZ = Infinity
+    let maxZ = -Infinity
+    for (let k = 0; k < v.length; k++) {
+      const [px, pz] = v[k]
+      if (px < minX) minX = px
+      if (px > maxX) maxX = px
+      if (pz < minZ) minZ = pz
+      if (pz > maxZ) maxZ = pz
+    }
+    out.push({ vertices: v, minX, maxX, minZ, maxZ })
+  }
+  return out
+}
+
+function isPointInsideOrNearFieldPolygons(
+  wx: number,
+  wz: number,
+  marginM: number,
+  prepared: ReadonlyArray<PreparedFieldPolygon>,
+): boolean {
+  const marginSq = marginM > 0 ? marginM * marginM : 0
+  for (let p = 0; p < prepared.length; p++) {
+    const poly = prepared[p]
+    if (
+      wx < poly.minX - marginM ||
+      wx > poly.maxX + marginM ||
+      wz < poly.minZ - marginM ||
+      wz > poly.maxZ + marginM
+    ) {
+      continue
+    }
+    const verts = poly.vertices
+    const n = verts.length
+    let inside = false
+    for (let i = 0, j = n - 1; i < n; j = i++) {
+      const xi = verts[i][0]
+      const zi = verts[i][1]
+      const xj = verts[j][0]
+      const zj = verts[j][1]
+      const intersect =
+        zi > wz !== zj > wz && wx < ((xj - xi) * (wz - zi)) / (zj - zi + 1e-12) + xi
+      if (intersect) inside = !inside
+    }
+    if (inside) return true
+    if (marginM > 0) {
+      for (let i = 0; i < n; i++) {
+        const a = verts[i]
+        const b = verts[(i + 1) % n]
+        if (distSqToSegmentXZ(wx, wz, a[0], a[1], b[0], b[1]) <= marginSq) {
+          return true
+        }
+      }
+    }
+  }
+  return false
+}
+
 interface WaterwheelBankPlacement {
   x: number
   z: number
@@ -819,14 +948,21 @@ interface WaterwheelBankPlacement {
   shoreDistM: number
   basinWorldX: number
   basinWorldZ: number
+  paddySpoutWorldX: number
+  paddySpoutWorldZ: number
+  paddySpoutLocalX: number
+  paddySpoutLocalZ: number
 }
 
 /**
  * Resolves shallow Sông Gâm riverbank placement for a Tày bamboo waterwheel (`Cọn nước`):
- *  - Strictly inside `isTailraceWater` with shallow depth `~1.1m–2.2m`
- *  - `3.2m–4.8m` off the dry riverbank along `local +Z`
- *  - `>= minDistFromCafeM` clear of `La Cà Quán` and `>= 24m` clear of `Cầu Sông Gâm`
- *  - Preserves verified undershot `flowDirection` (`+1` on NW bank, `-1` on SE bank)
+ *  - Strictly inside `isTailraceWater` with shallow depth `~1.1m–2.25m`
+ *  - `3.1m–4.9m` off the dry riverbank along `local +Z`
+ *  - Aligns wheel rim with true local Sông Gâm river flow vector (`world.getRiverFlowVector`)
+ *    so `local +Z` projects the bamboo `Máng Nước` irrigation aqueduct naturally shoreward
+ *    onto the fertile *Nà* alluvial paddy bench (`46.0m–48.2m`)
+ *  - `>= minDistFromCafeM` clear of `La Cà Quán`, `>= 28m` clear of `Cầu Sông Gâm`,
+ *    and `>= 20m` clear of any companion `Cọn Nước` wheel
  */
 function resolveRiverbankWaterwheelPlacement(
   world: NaHangWorldModel,
@@ -836,14 +972,17 @@ function resolveRiverbankWaterwheelPlacement(
   minDistFromCafeM: number,
   bridgeMidX: number,
   bridgeMidZ: number,
+  avoidWheelXZ?: Vec2XZ,
+  paddyAimTargetXZ?: Vec2XZ,
+  isNearField?: (wx: number, wz: number, marginM: number) => boolean,
 ): WaterwheelBankPlacement {
-  // Downstream Sông Gâm vector ~ (-0.82, +0.57)
-  const downLen = Math.hypot(-0.82, 0.57)
-  const downX = -0.82 / downLen
-  const downZ = 0.57 / downLen
+  const [rawFlowX, rawFlowZ] = world.getRiverFlowVector(hintAlongX, hintAlongZ)
+  const downLen = Math.hypot(rawFlowX, rawFlowZ) || Math.hypot(-0.88, 0.47)
+  const downX = downLen > 1e-4 ? rawFlowX / downLen : -0.88
+  const downZ = downLen > 1e-4 ? rawFlowZ / downLen : 0.47
 
-  // NW wheel: local +X downstream -> local +Z faces NW bank (-downZ, downX) = (-0.571, -0.821)
-  // SE wheel: local -X downstream -> local +Z faces SE bank (+downZ, -downX) = (+0.571, +0.821)
+  // NW wheel: local +X downstream -> local +Z faces NW bank
+  // SE wheel: local -X downstream -> local +Z faces SE/South *Nà* paddy alluvial bench
   const flowDirection: 1 | -1 = bankSide === 'nw' ? 1 : -1
   const axisPlusX_X = bankSide === 'nw' ? downX : -downX
   const axisPlusX_Z = bankSide === 'nw' ? downZ : -downZ
@@ -854,7 +993,7 @@ function resolveRiverbankWaterwheelPlacement(
   const cafeLm = world.landmarks.la_ca_quan_cafe
 
   const measureShoreDist = (wx: number, wz: number): number | null => {
-    for (let d = 1.6; d <= 9.5; d += 0.35) {
+    for (let d = 1.6; d <= 9.5; d += 0.3) {
       const sx = wx + bankDirX * d
       const sz = wz + bankDirZ * d
       if (!world.isTailraceWater(sx, sz) && world.getWaterSurfaceY(sx, sz) === null) {
@@ -866,11 +1005,15 @@ function resolveRiverbankWaterwheelPlacement(
 
   let bestX = hintAlongX
   let bestZ = hintAlongZ
-  let bestShoreDist = 4.0
+  let bestShoreDist = 3.8
   let bestScore = Infinity
 
-  for (let along = -44; along <= 44; along += 2.0) {
-    for (let cross = -26; cross <= 26; cross += 1.0) {
+  const cosY = Math.cos(yawRad)
+  const sinY = Math.sin(yawRad)
+  const landLx = 1.85 * flowDirection
+
+  for (let along = -32; along <= 32; along += 1.5) {
+    for (let cross = -20; cross <= 20; cross += 1.0) {
       const cx = hintAlongX + downX * along + bankDirX * cross
       const cz = hintAlongZ + downZ * along + bankDirZ * cross
       if (Math.abs(cx) > world.HALF_WORLD_W - 28 || Math.abs(cz) > world.HALF_WORLD_D - 28) continue
@@ -878,38 +1021,46 @@ function resolveRiverbankWaterwheelPlacement(
       // Ensure wheel riverward rim (-Z) also stays cleanly in tailrace water
       if (!world.isTailraceWater(cx - bankDirX * 2.2, cz - bankDirZ * 2.2)) continue
 
+      if (avoidWheelXZ && Math.hypot(cx - avoidWheelXZ[0], cz - avoidWheelXZ[1]) < 20.5) continue
       const distCafe = Math.hypot(cx - cafeLm.x, cz - cafeLm.z)
       if (distCafe < minDistFromCafeM) continue
       const distBridge = Math.hypot(cx - bridgeMidX, cz - bridgeMidZ)
-      if (distBridge < 25.0) continue
+      if (distBridge < 28.0) continue
 
       const shoreDist = measureShoreDist(cx, cz)
-      if (shoreDist === null || shoreDist < 3.0 || shoreDist > 5.4) continue
+      if (shoreDist === null || shoreDist < 3.0 || shoreDist > 5.2) continue
 
       const depth = world.getWaterDepth(cx, cz)
-      if (depth < 0.85 || depth > 2.85) continue
+      if (depth < 0.95 || depth > 2.65) continue
 
-      // Verify dry bank landing at `basinZ` is above tailrace water and below upper trough height
+      // Verify dry bank landing at `basinZ` is above tailrace water and below lower chute height
       const testBasinZ = THREE.MathUtils.clamp(shoreDist + 4.1, 6.2, 8.8)
-      const cosY = Math.cos(yawRad)
-      const sinY = Math.sin(yawRad)
-      const landLx = 1.85 * flowDirection
       const landWx = cx + landLx * cosY + testBasinZ * sinY
       const landWz = cz - landLx * sinY + testBasinZ * cosY
       if (world.isTailraceWater(landWx, landWz)) continue
       const landH = world.getTerrainHeight(landWx, landWz)
-      if (landH < world.TAILRACE_WATER_Y + 0.25 || landH > world.TAILRACE_WATER_Y + 3.85) continue
+      if (landH < world.TAILRACE_WATER_Y + 0.25 || landH > world.TAILRACE_WATER_Y + 4.05) continue
+
+      // Verify ashore *Nà* paddy bench (`+14.8m` shoreward) stays below wheel apex (`48.4m`) for gravity irrigation!
+      const testPaddyZ = THREE.MathUtils.clamp(testBasinZ + 6.8, 13.8, 15.8)
+      const paddyWx = cx + landLx * 0.72 * cosY + testPaddyZ * sinY
+      const paddyWz = cz - landLx * 0.72 * sinY + testPaddyZ * cosY
+      if (world.isTailraceWater(paddyWx, paddyWz)) continue
+      const paddyH = world.getTerrainHeight(paddyWx, paddyWz)
+      if (paddyH < world.TAILRACE_WATER_Y + 1.5 || paddyH > world.TAILRACE_WATER_Y + 6.05) continue
 
       const depthPenalty =
-        depth >= 1.1 && depth <= 2.2
-          ? Math.abs(depth - 1.65) * 1.2
-          : 6.0 + Math.min(Math.abs(depth - 1.1), Math.abs(depth - 2.2)) * 5.0
+        depth >= 1.2 && depth <= 2.2
+          ? Math.abs(depth - 1.75) * 1.15
+          : 5.5 + Math.min(Math.abs(depth - 1.2), Math.abs(depth - 2.2)) * 4.8
       const shorePenalty =
-        shoreDist >= 3.2 && shoreDist <= 4.8
-          ? Math.abs(shoreDist - 3.9) * 1.4
-          : 5.0 + Math.abs(shoreDist - 3.9) * 4.0
-      const driftPenalty = Math.abs(along) * 0.08 + Math.abs(cross) * 0.05
-      const score = depthPenalty + shorePenalty + driftPenalty
+        shoreDist >= 3.2 && shoreDist <= 4.7
+          ? Math.abs(shoreDist - 3.85) * 1.35
+          : 4.5 + Math.abs(shoreDist - 3.85) * 3.8
+      // Favor gentle fertile `46.2m–47.8m` *Nà* paddy terrace elevation ashore
+      const paddyBenchPenalty = Math.max(0, Math.abs(paddyH - 47.0) - 0.85) * 1.8
+      const driftPenalty = Math.abs(along) * 0.09 + Math.abs(cross) * 0.06
+      const score = depthPenalty + shorePenalty + paddyBenchPenalty + driftPenalty
 
       if (score < bestScore) {
         bestScore = score
@@ -921,11 +1072,38 @@ function resolveRiverbankWaterwheelPlacement(
   }
 
   const finalBasinZ = THREE.MathUtils.clamp(bestShoreDist + 4.1, 6.2, 8.8)
-  const cosY = Math.cos(yawRad)
-  const sinY = Math.sin(yawRad)
   const flumeLx = 1.85 * flowDirection
   const basinWorldX = bestX + flumeLx * cosY + (finalBasinZ + 0.35) * sinY
   const basinWorldZ = bestZ - flumeLx * sinY + (finalBasinZ + 0.35) * cosY
+
+  let paddySpoutLocalX = flumeLx * 0.72
+  let paddySpoutLocalZ = THREE.MathUtils.clamp(finalBasinZ + 6.9, 13.8, 15.8)
+  if (paddyAimTargetXZ) {
+    const tdx = paddyAimTargetXZ[0] - bestX
+    const tdz = paddyAimTargetXZ[1] - bestZ
+    const targetLx = tdx * cosY - tdz * sinY
+    const targetLz = tdx * sinY + tdz * cosY
+    if (targetLz > finalBasinZ + 3.2) {
+      const reachZ = THREE.MathUtils.clamp(targetLz - 3.4, finalBasinZ + 4.8, 15.8)
+      const ratio = reachZ / targetLz
+      paddySpoutLocalZ = reachZ
+      paddySpoutLocalX = THREE.MathUtils.clamp(targetLx * ratio, -5.8, 5.8)
+    }
+  }
+  // Ensure the stone distributor sill & 2.25m feeder trough stay strictly outside paddy interiors!
+  if (isNearField) {
+    while (paddySpoutLocalZ > finalBasinZ + 3.2) {
+      const testEndZ = paddySpoutLocalZ + 2.25
+      const wx0 = bestX + paddySpoutLocalX * cosY + paddySpoutLocalZ * sinY
+      const wz0 = bestZ - paddySpoutLocalX * sinY + paddySpoutLocalZ * cosY
+      const wx1 = bestX + paddySpoutLocalX * cosY + testEndZ * sinY
+      const wz1 = bestZ - paddySpoutLocalX * sinY + testEndZ * cosY
+      if (!isNearField(wx0, wz0, 1.35) && !isNearField(wx1, wz1, 0.35)) break
+      paddySpoutLocalZ -= 0.55
+    }
+  }
+  const paddySpoutWorldX = bestX + paddySpoutLocalX * cosY + paddySpoutLocalZ * sinY
+  const paddySpoutWorldZ = bestZ - paddySpoutLocalX * sinY + paddySpoutLocalZ * cosY
 
   return {
     x: bestX,
@@ -935,23 +1113,38 @@ function resolveRiverbankWaterwheelPlacement(
     shoreDistM: bestShoreDist,
     basinWorldX,
     basinWorldZ,
+    paddySpoutWorldX,
+    paddySpoutWorldZ,
+    paddySpoutLocalX,
+    paddySpoutLocalZ,
   }
 }
 
 /**
- * Builds the vernacular Tày Bamboo Irrigation Flume & Riverbank Trestle Landing (`Hệ Máng Tre & Chân Giá Đỡ Cọn Nước`):
- *  - Bridges from the waterwheel's upper receiving zone (`y = TAILRACE_WATER_Y + 6.45m`, `local z = +1.05m`
- *    and built-in chute tip `(1.85 * flowDir, 4.45, 2.45)`) across `5.5m–8.8m` onto the dry riverbank
- *  - Supported on crossed bamboo A-frame trestles (`chân giá đỡ máng tre chữ X`) with `-3.8m` deep pilings
- *  - Discharges into a dressed-stone riverbank water basin (`bể đá đón nước`) & garden bamboo trough
+ * Builds the vernacular Tày Two-Stage Bamboo Irrigation Flume & Paddy-Feeder Landing (`Hệ Máng Nước Cọn Tre Dẫn Vào Ruộng Nà`):
+ *  - Stage 1 (Shoreline Settling Basin): Bridges from the built-in lower chute `(1.85 * flowDir, 4.45, 2.45)`
+ *    onto a dressed-stone riverbank basin (`Bể Đá Đón Nước Ven Sông`) at `z = basinZ + 0.36`
+ *  - Stage 2 (Elevated *Nà* Paddy Aqueduct): Carries apex water (`y = TAILRACE_WATER_Y + 6.36m`) along an overhead
+ *    twin split-bamboo `Máng Nước` aqueduct supported on crossed bamboo X-frame crutches (`chân giá đỡ chữ X`,
+ *    `-3.8m` embedded pilings) across `13.8m–15.8m` onto the SW Sông Gâm *Nà* paddy bench rim, pouring into a
+ *    low fieldstone paddy-head distributor sill (`Bậc Đá Chia Nước Đầu Ruộng`) & bund-inlet bamboo trough!
  */
 function buildWaterwheelBankFlumeLanding(
   world: NaHangWorldModel,
   placement: WaterwheelBankPlacement,
   seed: number,
   sharedUniforms?: GhibliShaderUniforms,
+  isNearField?: (wx: number, wz: number, marginM: number) => boolean,
 ): THREE.Group {
-  const { x: wwX, z: wwZ, yawRad, flowDirection: flowDir, shoreDistM } = placement
+  const {
+    x: wwX,
+    z: wwZ,
+    yawRad,
+    flowDirection: flowDir,
+    shoreDistM,
+    paddySpoutLocalX,
+    paddySpoutLocalZ,
+  } = placement
   const waterY = world.TAILRACE_WATER_Y
   const grp = new THREE.Group()
   grp.name = `waterwheel_bank_flume_landing_${seed}`
@@ -968,6 +1161,12 @@ function buildWaterwheelBankFlumeLanding(
     color: '#7d8c54',
     roughness: 0.86,
     metalness: 0.02,
+    sharedUniforms,
+  })
+  const rattanMat = createGhibliGouacheMaterial({
+    color: '#9e7f52',
+    roughness: 0.88,
+    metalness: 0.01,
     sharedUniforms,
   })
   const timberMat = createGhibliGouacheMaterial({
@@ -1017,9 +1216,12 @@ function buildWaterwheelBankFlumeLanding(
 
   const cosY = Math.cos(yawRad)
   const sinY = Math.sin(yawRad)
+  const toWorldXZ = (lx: number, lz: number): Vec2XZ => [
+    wwX + lx * cosY + lz * sinY,
+    wwZ - lx * sinY + lz * cosY,
+  ]
   const localGroundRelY = (lx: number, lz: number): number => {
-    const wx = wwX + lx * cosY + lz * sinY
-    const wz = wwZ - lx * sinY + lz * cosY
+    const [wx, wz] = toWorldXZ(lx, lz)
     return world.getTerrainHeight(wx, wz) - waterY
   }
 
@@ -1041,19 +1243,18 @@ function buildWaterwheelBankFlumeLanding(
     grp.add(cyl)
   }
 
-  // 1. Upper High-Crest Collector Flume (`y = +6.45m`, `z = +1.05m`) -> Wooden Header Box at `(1.85 * flowDir, 4.40, 2.45)`
-  const upperStart = new THREE.Vector3(0.55 * flowDir, 6.45, 1.05)
+  // 1. Upper High-Crest Collector Hood (`y = +6.42m`, `z = +1.05m`) & Lower Header Junction `(1.85 * flowDir, 4.40, 2.45)`
+  const upperStart = new THREE.Vector3(0.55 * flowDir, 6.38, 1.08)
   const transferCenter = new THREE.Vector3(1.85 * flowDir, 4.4, 2.45)
-  addStrut(upperStart, transferCenter, 0.13, 0.14, bambooMat)
+  addStrut(upperStart, transferCenter, 0.11, 0.12, bambooMat)
 
-  // Upper collector splash hood catching water at `y = +6.48m, z = +1.05m`
-  const upperHood = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.24, 0.44), timberMat)
-  upperHood.position.set(0.52 * flowDir, 6.48, 1.05)
+  const upperHood = new THREE.Mesh(new THREE.BoxGeometry(1.04, 0.26, 0.48), timberMat)
+  upperHood.position.set(0.55 * flowDir, 6.44, 1.08)
   upperHood.castShadow = true
   upperHood.receiveShadow = true
   grp.add(upperHood)
 
-  // Timber & split-bamboo junction box (`Hộp Nối Máng Cọn`) seamlessly uniting upper collector + wheel's built-in chute tip
+  // Timber & split-bamboo junction box (`Hộp Nối Máng Cọn`) uniting built-in lower chute tip
   const headerBox = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.36, 0.68), timberMat)
   headerBox.position.copy(transferCenter)
   headerBox.castShadow = true
@@ -1064,13 +1265,12 @@ function buildWaterwheelBankFlumeLanding(
   headerWater.position.set(transferCenter.x, transferCenter.y + 0.16, transferCenter.z)
   grp.add(headerWater)
 
-  // 2. Main Shoreward Split-Bamboo Irrigation Flume (`z = 2.45 .. basinZ`, length ~ 5.5m-8.8m from wheel)
+  // 2. Stage 1 Shoreline Split-Bamboo Flume (`z = 2.45 .. basinZ`) -> Dressed-Stone Riverbank Basin
   const flumeLx = 1.85 * flowDir
   const basinZ = THREE.MathUtils.clamp(shoreDistM + 4.1, 6.2, 8.8)
   const bankRelY = Math.max(0.28, localGroundRelY(flumeLx, basinZ + 0.35))
-  const spoutEnd = new THREE.Vector3(flumeLx, Math.min(4.08, Math.max(bankRelY + 1.05, 3.05)), basinZ)
+  const spoutEnd = new THREE.Vector3(flumeLx, Math.min(4.22, Math.max(bankRelY + 0.88, 3.05)), basinZ)
 
-  // Twin side-by-side split-bamboo aqueduct channels + water ribbon inside
   addStrut(
     new THREE.Vector3(flumeLx - 0.11, transferCenter.y - 0.02, transferCenter.z),
     new THREE.Vector3(flumeLx - 0.11, spoutEnd.y, spoutEnd.z),
@@ -1104,7 +1304,6 @@ function buildWaterwheelBankFlumeLanding(
     const spreadX = 0.88 + (1.0 - frac * 0.25) * 0.28
     const spreadZ = 0.28
 
-    // Crossed X-legs (`chân chéo chữ X`) extending above ledger slightly like authentic Tày flume crutches
     addStrut(
       new THREE.Vector3(flumeLx - spreadX, pileBotY, tz - spreadZ),
       new THREE.Vector3(flumeLx + 0.26, ty + 0.34, tz + 0.05),
@@ -1120,14 +1319,12 @@ function buildWaterwheelBankFlumeLanding(
       ti % 2 === 0 ? greenBambooMat : bambooMat,
     )
 
-    // Horizontal bamboo saddle crossbar & rattan lashing collar
     const crossbar = new THREE.Mesh(new THREE.CylinderGeometry(0.062, 0.062, 0.96, 8), timberMat)
     crossbar.rotation.z = Math.PI * 0.5
     crossbar.position.set(flumeLx, ty - 0.12, tz)
     crossbar.castShadow = true
     grp.add(crossbar)
 
-    // Lower horizontal sway tie above water/bank
     const tieY = Math.max(0.45, gRel + 0.55)
     if (tieY < ty - 0.75) {
       const swayTie = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, spreadX * 1.55, 7), bambooMat)
@@ -1136,7 +1333,6 @@ function buildWaterwheelBankFlumeLanding(
       grp.add(swayTie)
     }
   }
-  // Extra vertical bamboo prop under the upper collector near `z = 1.45m`
   const propGround = localGroundRelY(1.15 * flowDir, 1.45)
   addStrut(
     new THREE.Vector3(1.15 * flowDir - 0.45, Math.min(-3.8, propGround - 3.5), 1.45),
@@ -1146,7 +1342,7 @@ function buildWaterwheelBankFlumeLanding(
     bambooMat,
   )
 
-  // 4. Riverbank Dressed-Stone Water Basin (`Bể Đá Đón Nước`) & Onward Garden Irrigation Trough
+  // 4. Riverbank Dressed-Stone Water Basin (`Bể Đá Đón Nước Ven Sông`)
   const basinCenterZ = basinZ + 0.36
   const basinBasePlinth = new THREE.Mesh(
     createBatteredBoxGeo(2.85, 2.55, 2.28, 1.98, Math.min(-3.8, bankRelY - 3.8), bankRelY + 0.24),
@@ -1157,7 +1353,6 @@ function buildWaterwheelBankFlumeLanding(
   basinBasePlinth.receiveShadow = true
   grp.add(basinBasePlinth)
 
-  // Four dressed-stone basin curb walls framing a jade water pool
   const rimH = 0.52
   const rimY = bankRelY + 0.24 + rimH * 0.5
   const frontBackWallGeo = new THREE.BoxGeometry(2.18, rimH, 0.26)
@@ -1183,7 +1378,6 @@ function buildWaterwheelBankFlumeLanding(
   poolWater.receiveShadow = true
   grp.add(poolWater)
 
-  // Pouring translucent water stream from flume spout down into the stone basin + whitewater splash ring
   addStrut(
     new THREE.Vector3(flumeLx, spoutEnd.y, spoutEnd.z),
     new THREE.Vector3(flumeLx, poolSurfaceY + 0.04, basinCenterZ - 0.12),
@@ -1195,32 +1389,129 @@ function buildWaterwheelBankFlumeLanding(
   splashDisc.position.set(flumeLx, poolSurfaceY + 0.07, basinCenterZ - 0.12)
   grp.add(splashDisc)
 
-  // Low onward split-bamboo garden irrigation trough distributing water from the stone basin into the bank
-  const gardenEndZ = basinCenterZ + 2.85
-  const gardenEndGroundY = Math.max(0.35, localGroundRelY(flumeLx + 0.35 * flowDir, gardenEndZ))
-  const gardenStart = new THREE.Vector3(flumeLx + 0.12 * flowDir, bankRelY + 0.54, basinCenterZ + 0.88)
-  const gardenEnd = new THREE.Vector3(
-    flumeLx + 0.45 * flowDir,
-    Math.min(bankRelY + 0.46, gardenEndGroundY + 0.36),
-    gardenEndZ,
-  )
-  addStrut(gardenStart, gardenEnd, 0.1, 0.1, greenBambooMat)
+  // 5. Stage 2 — Overhead Tày `Máng Nước` Split-Bamboo Paddy-Feeder Aqueduct (`z = 1.15 .. paddySpoutLocalZ`)
+  //    Monotonically slopes from wheel apex (`+6.34m` = `48.34m`) straight across the riverbank onto the
+  //    fertile SW Sông Gâm *Nà* paddy bench rim, pouring into a fieldstone paddy-head distributor box!
+  const paddyLx = paddySpoutLocalX
+  const paddyBenchRelY = Math.max(0.45, localGroundRelY(paddyLx, paddySpoutLocalZ))
+  const paddyPoolRelY = paddyBenchRelY + 0.24
+  const paddySpoutRelY = THREE.MathUtils.clamp(Math.max(paddyPoolRelY + 0.62, 5.28), 5.2, 5.92)
+  const highAqueductStart = new THREE.Vector3(0.68 * flowDir, 6.34, 1.15)
+  const highAqueductEnd = new THREE.Vector3(paddyLx, paddySpoutRelY, paddySpoutLocalZ - 0.18)
+
   addStrut(
-    new THREE.Vector3(gardenEnd.x - 0.25, gardenEndGroundY - 2.4, gardenEnd.z),
-    new THREE.Vector3(gardenEnd.x + 0.08, gardenEnd.y + 0.12, gardenEnd.z),
-    0.05,
-    0.065,
+    new THREE.Vector3(highAqueductStart.x - 0.1, highAqueductStart.y, highAqueductStart.z),
+    new THREE.Vector3(highAqueductEnd.x - 0.1, highAqueductEnd.y, highAqueductEnd.z),
+    0.115,
+    0.115,
+    greenBambooMat,
+  )
+  addStrut(
+    new THREE.Vector3(highAqueductStart.x + 0.1, highAqueductStart.y, highAqueductStart.z),
+    new THREE.Vector3(highAqueductEnd.x + 0.1, highAqueductEnd.y, highAqueductEnd.z),
+    0.115,
+    0.115,
     bambooMat,
   )
   addStrut(
-    new THREE.Vector3(gardenEnd.x + 0.25, gardenEndGroundY - 2.4, gardenEnd.z),
-    new THREE.Vector3(gardenEnd.x - 0.08, gardenEnd.y + 0.12, gardenEnd.z),
-    0.05,
-    0.065,
-    bambooMat,
+    new THREE.Vector3(highAqueductStart.x, highAqueductStart.y + 0.055, highAqueductStart.z + 0.18),
+    new THREE.Vector3(highAqueductEnd.x, highAqueductEnd.y + 0.055, highAqueductEnd.z - 0.06),
+    0.082,
+    0.082,
+    waterPoolMat,
   )
 
-  // Natural mossy riverbank boulders & cushion shrubs blending the stone basin into the Ghibli shoreline
+  // Four tall Tày crossed-bamboo X-crutches (`Chân Giá Đỡ Máng Nước Cao`) carrying the paddy flume ashore
+  const paddyCrutchCount = 4
+  for (let ci = 0; ci < paddyCrutchCount; ci++) {
+    const u = (ci + 1) / (paddyCrutchCount + 0.28)
+    const cx = THREE.MathUtils.lerp(highAqueductStart.x, highAqueductEnd.x, u)
+    const cy = THREE.MathUtils.lerp(highAqueductStart.y, highAqueductEnd.y, u)
+    const cz = THREE.MathUtils.lerp(highAqueductStart.z, highAqueductEnd.z, u)
+    // Skip crutch if it sits directly inside the stone basin pool (`|cz - basinCenterZ| < 1.15`)
+    if (Math.abs(cz - basinCenterZ) < 1.15 && Math.abs(cx - flumeLx) < 1.05) continue
+    const gRel = localGroundRelY(cx, cz)
+    const pileBot = Math.min(-3.8, gRel - 3.4)
+    const spread = 0.72 + (1.0 - u * 0.35) * 0.26
+
+    addStrut(
+      new THREE.Vector3(cx - spread, pileBot, cz - 0.22),
+      new THREE.Vector3(cx + 0.24, cy + 0.32, cz + 0.04),
+      0.058,
+      0.086,
+      ci % 2 === 0 ? bambooMat : greenBambooMat,
+    )
+    addStrut(
+      new THREE.Vector3(cx + spread, pileBot, cz + 0.22),
+      new THREE.Vector3(cx - 0.24, cy + 0.32, cz - 0.04),
+      0.058,
+      0.086,
+      ci % 2 === 0 ? greenBambooMat : bambooMat,
+    )
+    const saddle = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.052, 0.84, 7), rattanMat)
+    saddle.rotation.z = Math.PI * 0.5
+    saddle.position.set(cx, cy - 0.1, cz)
+    grp.add(saddle)
+  }
+
+  // Low fieldstone paddy-head distributor sill (`Bậc Đá Chia Nước Đầu Bờ Ruộng`) + pouring water jet
+  const sillPlinth = new THREE.Mesh(
+    createBatteredBoxGeo(1.56, 1.42, 1.24, 1.12, Math.min(-2.8, paddyBenchRelY - 2.8), paddyBenchRelY + 0.14),
+    stoneMat,
+  )
+  sillPlinth.position.set(paddyLx, 0, paddySpoutLocalZ)
+  sillPlinth.castShadow = true
+  sillPlinth.receiveShadow = true
+  grp.add(sillPlinth)
+
+  const sillCurbH = 0.22
+  const sillCurbY = paddyBenchRelY + 0.14 + sillCurbH * 0.5
+  for (const dz of [-0.46, 0.46]) {
+    const curb = new THREE.Mesh(new THREE.BoxGeometry(1.16, sillCurbH, 0.16), warmGreyStoneMat)
+    curb.position.set(paddyLx, sillCurbY, paddySpoutLocalZ + dz)
+    curb.receiveShadow = true
+    grp.add(curb)
+  }
+  for (const dx of [-0.52, 0.52]) {
+    const curb = new THREE.Mesh(new THREE.BoxGeometry(0.16, sillCurbH, 0.78), stoneMat)
+    curb.position.set(paddyLx + dx, sillCurbY, paddySpoutLocalZ)
+    curb.receiveShadow = true
+    grp.add(curb)
+  }
+  const sillWater = new THREE.Mesh(new THREE.BoxGeometry(0.88, 0.08, 0.74), waterPoolMat)
+  sillWater.position.set(paddyLx, paddyPoolRelY, paddySpoutLocalZ)
+  grp.add(sillWater)
+
+  addStrut(
+    new THREE.Vector3(paddyLx, highAqueductEnd.y, highAqueductEnd.z),
+    new THREE.Vector3(paddyLx, paddyPoolRelY + 0.03, paddySpoutLocalZ - 0.08),
+    0.068,
+    0.105,
+    waterStreamMat,
+  )
+  const paddySplash = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.28, 0.04, 10), waterStreamMat)
+  paddySplash.position.set(paddyLx, paddyPoolRelY + 0.05, paddySpoutLocalZ - 0.08)
+  grp.add(paddySplash)
+
+  // Low onward split-bamboo bund-inlet feeder trough (`Máng Tre Vào Ruộng Nà`) delivering water into the paddies
+  const feederEndZ = paddySpoutLocalZ + 2.25
+  const feederEndGroundY = Math.max(0.35, localGroundRelY(paddyLx, feederEndZ))
+  const feederStart = new THREE.Vector3(paddyLx, paddyBenchRelY + 0.2, paddySpoutLocalZ + 0.48)
+  const feederEnd = new THREE.Vector3(
+    paddyLx,
+    Math.min(paddyBenchRelY + 0.18, feederEndGroundY + 0.15),
+    feederEndZ,
+  )
+  addStrut(feederStart, feederEnd, 0.09, 0.09, greenBambooMat)
+  addStrut(
+    new THREE.Vector3(feederStart.x, feederStart.y + 0.045, feederStart.z + 0.08),
+    new THREE.Vector3(feederEnd.x, feederEnd.y + 0.045, feederEnd.z - 0.06),
+    0.062,
+    0.062,
+    waterPoolMat,
+  )
+
+  // Natural mossy riverbank boulders & cushion shrubs strictly at the riverward stone basin (never inside paddies!)
   const rockGeo = new THREE.DodecahedronGeometry(0.62, 1)
   const bushGeo = new THREE.DodecahedronGeometry(0.68, 1)
   const rockOffsets: ReadonlyArray<readonly [number, number, number]> = [
@@ -1230,6 +1521,8 @@ function buildWaterwheelBankFlumeLanding(
     [1.32, 0.98, 1.12],
   ]
   rockOffsets.forEach(([ox, oz, sc], idx) => {
+    const [rwx, rwz] = toWorldXZ(flumeLx + ox, basinCenterZ + oz)
+    if (isNearField?.(rwx, rwz, 1.35)) return
     const gy = localGroundRelY(flumeLx + ox, basinCenterZ + oz)
     const rock = new THREE.Mesh(rockGeo, idx % 2 === 0 ? stoneMat : warmGreyStoneMat)
     rock.position.set(flumeLx + ox, gy + 0.08, basinCenterZ + oz)
@@ -1243,6 +1536,8 @@ function buildWaterwheelBankFlumeLanding(
     [-1.58, 0.22, mossBushMat],
     [1.62, 0.34, sageBushMat],
   ] as const) {
+    const [bwx, bwz] = toWorldXZ(flumeLx + bx, basinCenterZ + bz)
+    if (isNearField?.(bwx, bwz, 1.25)) return
     const gy = localGroundRelY(flumeLx + bx, basinCenterZ + bz)
     const bush = new THREE.Mesh(bushGeo, mat)
     bush.position.set(flumeLx + bx, gy + 0.26, basinCenterZ + bz)
@@ -1265,6 +1560,7 @@ function buildVernacularCourtyardProps(
   yawRad: number,
   seed: number,
   sharedUniforms?: GhibliShaderUniforms,
+  isNearField?: (wx: number, wz: number, marginM: number) => boolean,
 ): THREE.Group {
   const grp = new THREE.Group()
   grp.name = `vernacular_courtyard_props_${seed}`
@@ -1310,34 +1606,37 @@ function buildVernacularCourtyardProps(
 
   // 1. Bamboo indigo-cloth & maize drying rack beside courtyard (`lx = +6.8, lz = +2.4`)
   const [rx, rz] = toWorldXZ(6.8, 2.4)
-  const ry = world.getTerrainHeight(rx, rz)
-  const rack = new THREE.Group()
-  rack.position.set(rx, ry, rz)
-  rack.rotation.y = yawRad + 0.25
-  for (const px of [-1.1, 1.1]) {
-    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.065, 2.35, 7), bambooMat)
-    post.position.set(px, 0.72, 0)
-    post.castShadow = true
-    post.receiveShadow = true
-    rack.add(post)
-  }
-  const crossbar = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 2.55, 7), bambooMat)
-  crossbar.rotation.z = Math.PI * 0.5
-  crossbar.position.set(0, 1.78, 0)
-  rack.add(crossbar)
+  if (!isNearField?.(rx, rz, 1.6)) {
+    const ry = world.getTerrainHeight(rx, rz)
+    const rack = new THREE.Group()
+    rack.position.set(rx, ry, rz)
+    rack.rotation.y = yawRad + 0.25
+    for (const px of [-1.1, 1.1]) {
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.065, 2.35, 7), bambooMat)
+      post.position.set(px, 0.72, 0)
+      post.castShadow = true
+      post.receiveShadow = true
+      rack.add(post)
+    }
+    const crossbar = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 2.55, 7), bambooMat)
+    crossbar.rotation.z = Math.PI * 0.5
+    crossbar.position.set(0, 1.78, 0)
+    rack.add(crossbar)
 
-  for (const cx of [-0.52, 0.48]) {
-    const cloth = new THREE.Mesh(new THREE.PlaneGeometry(0.72, 0.95), indigoMat)
-    cloth.position.set(cx, 1.28, 0.02)
-    cloth.castShadow = true
-    rack.add(cloth)
+    for (const cx of [-0.52, 0.48]) {
+      const cloth = new THREE.Mesh(new THREE.PlaneGeometry(0.72, 0.95), indigoMat)
+      cloth.position.set(cx, 1.28, 0.02)
+      cloth.castShadow = true
+      rack.add(cloth)
+    }
+    grp.add(rack)
   }
-  grp.add(rack)
 
   // 2. Low dressed-limestone garden border stones (`lx = -6.4, lz = +3.2..+6.2`)
   const stoneGeo = new THREE.DodecahedronGeometry(0.36, 0)
   for (let s = 0; s < 5; s++) {
     const [sx, sz] = toWorldXZ(-6.2 + s * 0.42, 4.4 + (s % 2) * 0.22)
+    if (isNearField?.(sx, sz, 1.25)) continue
     const sy = world.getTerrainHeight(sx, sz)
     const boulder = new THREE.Mesh(stoneGeo, stoneMat)
     boulder.position.set(sx, sy + 0.12, sz)
@@ -2115,6 +2414,7 @@ interface GroundingSystemInputs {
   collidersOut: WorldSolidColliderSpec[]
   decksOut: WalkableDeckSurfaceSpec[]
   sharedUniforms?: GhibliShaderUniforms
+  isNearField?: (wx: number, wz: number, marginM: number) => boolean
 }
 
 /**
@@ -2402,6 +2702,13 @@ function buildGhibliTerrainGroundingSystem(inp: GroundingSystemInputs): THREE.Gr
     return h
   }
 
+  const resolveParentWorldXZ = (parent: THREE.Object3D, lx: number, lz: number): Vec2XZ => {
+    if (parent === grp) return [lx, lz]
+    const c = Math.cos(parent.rotation.y)
+    const s = Math.sin(parent.rotation.y)
+    return [parent.position.x + lx * c + lz * s, parent.position.z - lx * s + lz * c]
+  }
+
   const addGhibliShrubCluster = (
     parent: THREE.Object3D,
     x: number,
@@ -2411,6 +2718,8 @@ function buildGhibliTerrainGroundingSystem(inp: GroundingSystemInputs): THREE.Gr
     seed: number,
     withBlossom = false,
   ): void => {
+    const [swx, swz] = resolveParentWorldXZ(parent, x, z)
+    if (inp.isNearField?.(swx, swz, scale * 1.15 + 0.9)) return
     const cluster = new THREE.Group()
     cluster.position.set(x, y, z)
     const mats = [mossBushMat, sageBushMat, viridianBushMat]
@@ -2448,6 +2757,10 @@ function buildGhibliTerrainGroundingSystem(inp: GroundingSystemInputs): THREE.Gr
     seed: number,
     parentStructureId = 'terrain_grounding',
   ): void => {
+    const [bwx, bwz] = resolveParentWorldXZ(parent, x, z)
+    // Strictly prevent any boulder mesh or solid boulder collider inside or near *Nà* agricultural fields!
+    if (inp.isNearField?.(bwx, bwz, Math.max(rx, rz) + 1.35)) return
+
     const rock = new THREE.Mesh(boulderGeo, seed % 2 === 0 ? dressedStoneMat : warmGreyStoneMat)
     rock.position.set(x, y, z)
     rock.rotation.set(hashGrounding(seed, 1) * 0.6, hashGrounding(seed, 2) * 6.28, hashGrounding(seed, 3) * 0.5)
@@ -2464,16 +2777,9 @@ function buildGhibliTerrainGroundingSystem(inp: GroundingSystemInputs): THREE.Gr
       parentStructureId !== 'cay_neu_tay_village_plaza' &&
       parentStructureId !== 'cay_neu_riverside_festival'
     ) {
-      let wx = x
-      let wy = y
-      let wz = z
-      if (parent !== grp) {
-        const c = Math.cos(parent.rotation.y)
-        const s = Math.sin(parent.rotation.y)
-        wx = parent.position.x + x * c + z * s
-        wy = parent.position.y + y
-        wz = parent.position.z - x * s + z * c
-      }
+      const wx = bwx
+      const wy = parent === grp ? y : parent.position.y + y
+      const wz = bwz
       if (world.queryRoadNearest(wx, wz).distanceM >= 7.5) {
         const rad = Math.max(0.48, Math.sqrt(rx * rz) * 0.76)
         const bankGroundY = world.getTerrainHeight(wx, wz)
@@ -2517,6 +2823,7 @@ function buildGhibliTerrainGroundingSystem(inp: GroundingSystemInputs): THREE.Gr
       const wx = originX + lx * cosY + lz * sinY
       const wz = originZ - lx * sinY + lz * cosY
       if (world.isTailraceWater(wx, wz) || world.isReservoirWater(wx, wz)) continue
+      if (inp.isNearField?.(wx, wz, 1.15)) continue
 
       const wy = sampleRenderedGroundY(wx, wz)
       const eps = 0.55
@@ -3299,6 +3606,15 @@ export function assembleNaHangWorld(options: WorldAssemblyOptions): WorldAssembl
   const { world, sharedUniforms, skySys, waterSys } = options
   const root = new THREE.Group()
   root.name = 'NaHangWorldAssembly'
+
+  // Pre-pack canonical 29-parcel `nahang_fields_spec.json` polygons + any caller-supplied `paddyPolygons`
+  // so zero scattered boulders, boulder colliders, or stray shrubs ever enter any *Nà* field parcel!
+  const combinedFieldPolys = options.paddyPolygons
+    ? [...DEFAULT_NAHANG_FIELD_CLEARANCE_ZONES, ...options.paddyPolygons]
+    : DEFAULT_NAHANG_FIELD_CLEARANCE_ZONES
+  const preparedFieldPolygons = prepareFieldPolygons(combinedFieldPolys)
+  const isNearAgriculturalField = (wx: number, wz: number, marginM: number): boolean =>
+    isPointInsideOrNearFieldPolygons(wx, wz, marginM, preparedFieldPolygons)
 
   const placedStructures: PlacedStructureRecord[] = []
   const placedColliders: WorldSolidColliderSpec[] = []
@@ -4282,7 +4598,15 @@ export function assembleNaHangWorld(options: WorldAssemblyOptions): WorldAssembl
     staticStructureGroups.push(houseBuild.group)
     homesteadPoses.push({ id: hs.id, x: hx, y: houseY, z: hz, yaw: houseYaw, seed: hs.seed })
 
-    const homesteadCourtyard = buildVernacularCourtyardProps(world, hx, hz, houseYaw, hs.seed, sharedUniforms)
+    const homesteadCourtyard = buildVernacularCourtyardProps(
+      world,
+      hx,
+      hz,
+      houseYaw,
+      hs.seed,
+      sharedUniforms,
+      isNearAgriculturalField,
+    )
     staticStructureGroups.push(homesteadCourtyard)
     courtyardPropsGroup.add(homesteadCourtyard)
   }
@@ -4432,18 +4756,43 @@ export function assembleNaHangWorld(options: WorldAssemblyOptions): WorldAssembl
   }
   const craftPoses: CraftCompoundPose[] = []
 
-  // (1) Two Spinning Tày Bamboo River Waterwheels (`Cọn nước người Tày`) + Riverbank Bamboo Flume Landings!
-  // Verified undershot `flowDirection` signs:
-  //   - NW bank wheel: `flowDirection: +1`, `local +X` downstream (-0.82, +0.57), `local +Z` faces NW bank
-  //   - SE bank wheel: `flowDirection: -1`, `local -X` downstream (-0.82, +0.57), `local +Z` faces SE bank
-  const wwNwPlace = resolveRiverbankWaterwheelPlacement(world, -595, 372, 'nw', 24.0, bridgeMidX, bridgeMidZ)
+  // (1) Two Spinning Tày Bamboo River Waterwheels (`Cọn nước người Tày`) + `Máng Nước` Paddy-Feeder Landings!
+  // Both riverside `Cọn Nước` wheels sit along the Sông Gâm water's edge right adjacent to the
+  // SW Sông Gâm *Nà* paddy alluvial bench (`bankSide = 'se'`, `flowDirection = -1` matching Sông Gâm flow),
+  // orienting their overhead split-bamboo `Máng Nước` irrigation troughs directly toward the ashore paddies:
+  //   - `tay_waterwheel_se_cafe` (upstream wheel near `(-573, 412)`) -> feeds upper *Nà* paddies `p01..p02` (`-558.7, 424.1`)
+  //   - `tay_waterwheel_nw_bank` (companion downstream wheel near `(-603, 424.5)`) -> feeds central *Nà* paddy `p05` (`-589.7, 449.3`)
+  const wwSePlace = resolveRiverbankWaterwheelPlacement(
+    world,
+    -573,
+    412,
+    'se',
+    21.0,
+    bridgeMidX,
+    bridgeMidZ,
+    undefined,
+    [-558.73, 424.12],
+    isNearAgriculturalField,
+  )
+  const wwNwPlace = resolveRiverbankWaterwheelPlacement(
+    world,
+    -603,
+    424.5,
+    'se',
+    28.0,
+    bridgeMidX,
+    bridgeMidZ,
+    [wwSePlace.x, wwSePlace.z],
+    [-589.73, 449.29],
+    isNearAgriculturalField,
+  )
   const waterwheelNw = createTayWaterwheelGroup({
     seed: 2101,
     sharedUniforms,
     worldX: wwNwPlace.x,
     worldZ: wwNwPlace.z,
     wheelRpm: 3.1,
-    flowDirection: 1,
+    flowDirection: wwNwPlace.flowDirection,
   })
   animatedUpdaters.push(waterwheelNw.update)
   registerHero(
@@ -4462,18 +4811,23 @@ export function assembleNaHangWorld(options: WorldAssemblyOptions): WorldAssembl
     },
     waterwheelNw.nocturnalMaterials,
   )
-  const flumeLandingNw = buildWaterwheelBankFlumeLanding(world, wwNwPlace, 2101, sharedUniforms)
+  const flumeLandingNw = buildWaterwheelBankFlumeLanding(
+    world,
+    wwNwPlace,
+    2101,
+    sharedUniforms,
+    isNearAgriculturalField,
+  )
   root.add(flumeLandingNw)
   staticStructureGroups.push(flumeLandingNw)
 
-  const wwSePlace = resolveRiverbankWaterwheelPlacement(world, -562, 398, 'se', 22.0, bridgeMidX, bridgeMidZ)
   const waterwheelSe = createTayWaterwheelGroup({
     seed: 2207,
     sharedUniforms,
     worldX: wwSePlace.x,
     worldZ: wwSePlace.z,
     wheelRpm: 2.85,
-    flowDirection: -1,
+    flowDirection: wwSePlace.flowDirection,
   })
   animatedUpdaters.push(waterwheelSe.update)
   registerHero(
@@ -4492,7 +4846,13 @@ export function assembleNaHangWorld(options: WorldAssemblyOptions): WorldAssembl
     },
     waterwheelSe.nocturnalMaterials,
   )
-  const flumeLandingSe = buildWaterwheelBankFlumeLanding(world, wwSePlace, 2207, sharedUniforms)
+  const flumeLandingSe = buildWaterwheelBankFlumeLanding(
+    world,
+    wwSePlace,
+    2207,
+    sharedUniforms,
+    isNearAgriculturalField,
+  )
   root.add(flumeLandingSe)
   staticStructureGroups.push(flumeLandingSe)
 
@@ -5335,6 +5695,7 @@ export function assembleNaHangWorld(options: WorldAssemblyOptions): WorldAssembl
       collidersOut: placedColliders,
       decksOut: walkableDecks,
       sharedUniforms,
+      isNearField: isNearAgriculturalField,
     }),
   )
 
@@ -7185,6 +7546,23 @@ export function assembleNaHangWorld(options: WorldAssemblyOptions): WorldAssembl
         6.2,
         'craft_station',
       )
+      pushLocalObbCollider(
+        placedColliders,
+        wwSt.id,
+        'paddy_intake_stone_sill',
+        wwSt.worldX,
+        wwSt.worldY,
+        wwSt.worldZ,
+        wwSt.yawRad,
+        wwPlace.paddySpoutLocalX,
+        wwPlace.paddySpoutLocalZ,
+        0,
+        0.68,
+        0.62,
+        -1.5,
+        6.2,
+        'craft_station',
+      )
     }
 
     // 7. Waterfront, Scenic Pavilions & Moored / Floating Vessels
@@ -8125,8 +8503,8 @@ export function assembleNaHangWorld(options: WorldAssemblyOptions): WorldAssembl
 
     // 7. Both waterwheel bamboo irrigation flume & riverbank stone basin corridors
     if (
-      distSqToSegmentXZ(x, z, wwNwPlace.x, wwNwPlace.z, wwNwPlace.basinWorldX, wwNwPlace.basinWorldZ) <= 5.5 * 5.5 ||
-      distSqToSegmentXZ(x, z, wwSePlace.x, wwSePlace.z, wwSePlace.basinWorldX, wwSePlace.basinWorldZ) <= 5.5 * 5.5
+      distSqToSegmentXZ(x, z, wwNwPlace.x, wwNwPlace.z, wwNwPlace.basinWorldX, wwNwPlace.basinWorldZ) <= 5.0 * 5.0 ||
+      distSqToSegmentXZ(x, z, wwSePlace.x, wwSePlace.z, wwSePlace.basinWorldX, wwSePlace.basinWorldZ) <= 5.0 * 5.0
     ) {
       return true
     }
@@ -8290,11 +8668,29 @@ export function assembleNaHangWorld(options: WorldAssemblyOptions): WorldAssembl
     artisanFrameCounter = (artisanFrameCounter + 1) | 0
   }
 
+  const waterwheelIrrigationOutlets: ReadonlyArray<WaterwheelIrrigationOutletSpec> = [
+    {
+      id: 'tay_waterwheel_se_cafe',
+      wheelXZ: [wwSePlace.x, wwSePlace.z],
+      basinXZ: [wwSePlace.basinWorldX, wwSePlace.basinWorldZ],
+      paddySpoutXZ: [wwSePlace.paddySpoutWorldX, wwSePlace.paddySpoutWorldZ],
+      shoreDirXZ: [Math.sin(wwSePlace.yawRad), Math.cos(wwSePlace.yawRad)],
+    },
+    {
+      id: 'tay_waterwheel_nw_bank',
+      wheelXZ: [wwNwPlace.x, wwNwPlace.z],
+      basinXZ: [wwNwPlace.basinWorldX, wwNwPlace.basinWorldZ],
+      paddySpoutXZ: [wwNwPlace.paddySpoutWorldX, wwNwPlace.paddySpoutWorldZ],
+      shoreDirXZ: [Math.sin(wwNwPlace.yawRad), Math.cos(wwNwPlace.yawRad)],
+    },
+  ]
+
   return {
     group: root,
     placedStructures,
     placedColliders,
     walkableDecks,
+    waterwheelIrrigationOutlets,
     craftArtisans,
     mechanics,
     watermillForgeBuild,
