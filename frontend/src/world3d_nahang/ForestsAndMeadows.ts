@@ -33,6 +33,35 @@ export interface CanopySunbeamAnchor {
   kind: 'broadleaf' | 'hoa_ban' | 'bamboo'
 }
 
+export type PaddyPolygonXZ = ReadonlyArray<readonly [number, number]>
+
+export interface NaHangFieldParcelLike {
+  readonly id?: string
+  readonly zoneId?: string
+  readonly verticesXZ: ReadonlyArray<readonly [number, number]>
+  readonly contourTangentXZ?: readonly [number, number]
+}
+
+export interface NaHangFieldsSpecLike {
+  readonly parcels?: ReadonlyArray<NaHangFieldParcelLike>
+}
+
+export interface PaddySignedDistanceHit {
+  /**
+   * Signed inward distance from the polygon boundary in meters:
+   *  - `> 0`: inside a paddy parcel (`> 0.35m` = flooded mirror paddy interior)
+   *  - `0`: right on the polygon boundary (`bờ ruộng` bund centerline)
+   *  - `< 0`: outside all paddy parcels (`-distToPolygonEdgeM`)
+   */
+  signedInsideM: number
+  /** Unsigned Euclidean distance to the closest paddy polygon edge in meters */
+  distToPolygonEdgeM: number
+  /** True when `signedInsideM > 0.35` (flooded paddy water interior) */
+  isPaddyInterior: boolean
+  /** True when `signedInsideM <= 0.35 && distToPolygonEdgeM <= 0.65` (`bờ ruộng` bund rim) */
+  isBundPerimeter: boolean
+}
+
 export interface ForestsAndMeadowsOptions {
   terrain: NaHangTerrainAccess
   sharedUniforms: GhibliShaderUniforms
@@ -45,6 +74,16 @@ export interface ForestsAndMeadowsOptions {
     rotationRad?: number
     style?: 'sandstone_cobble' | 'compacted_earth'
   }>
+  /**
+   * Optional contour-aligned Na Hang *Nà* rice-paddy parcel polygons in Three.js world XZ
+   * (`+X = East`, `+Z = South`). Clears all trees, bamboo, banana palms, ferns & 0.9m wild
+   * meadow grass inside flooded paddy interiors (`signedInside > 0.35m`) while boosting short
+   * (`0.55x`) grassy tufts + yellow buttercup (`#f5cc54`) & ivory daisy (`#f8faf0`) specks
+   * along `bờ ruộng` bund perimeters (`|distToPolygonEdge| <= 0.65m`).
+   */
+  paddyPolygons?: ReadonlyArray<PaddyPolygonXZ>
+  /** Optional `nahang_fields_spec.json` convenience payload (used if `paddyPolygons` is omitted) */
+  fieldsSpec?: NaHangFieldsSpecLike
   /** Maximum instanced grass tufts across clearings, hillsides, verges & banks (default: 52000) */
   maxGrassTufts?: number
 }
@@ -785,38 +824,71 @@ function buildBambooGeometries(): {
 }
 
 /**
- * Archetype (d): Broad-Leaf Banana Palms (`Chuối rừng`):
- *  - Paired pseudostems + 9 radiating arched broad banana fronds with crown-transferred normals!
+ * Archetype (d): Authentic Vietnamese Clumping Banana Grove (*Bụi Chuối Tiêu / Chuối Rừng — Musa balbisiana*):
+ *  - `3` staggered layered green-ochre pseudostems (`thân chuối`: `3.35m`, `2.65m`, `1.92m`) + `1` young sucker shoot (`chuối con`),
+ *    embedded `-0.65m` into hillside banks so steep embankments never expose floating bases!
+ *  - Curved arching fruiting stalk (`cuống buồng`) bearing stacked crescent hands of ripening golden-green bananas
+ *    (`buồng chuối`) + hanging crimson-burgundy teardrop banana flower bell (`bắp chuối / hoa chuối`)!
+ *  - `13` broad, arched, wind-split tropical paddle fronds (`tàu lá chuối` with leaflet V-cleft notches & pale-chartreuse
+ *    central midrib `sống lá`) + `1` upright unfurling spear leaf (`lá nõn`), normal-transferred for lush Kazuo Oga volume!
  */
 function buildBananaPalmGeometries(): {
   stemGeometry: THREE.BufferGeometry
   frondCrownGeometry: THREE.BufferGeometry
+  frondCrownLod1Geometry: THREE.BufferGeometry
 } {
   const stemPositions: number[] = []
   const stemNormals: number[] = []
   const stemUvs: number[] = []
+  const stemColors: number[] = []
   const stemIndices: number[] = []
 
-  const stems: ReadonlyArray<readonly [number, number, number, number]> = [
-    [0.0, 0.0, 2.85, 0.22],
-    [0.62, 0.4, 1.85, 0.15],
+  const colSheathBase = new THREE.Color('#7c6e46')
+  const colSheathMid = new THREE.Color('#8ba653')
+  const colCrownShaft = new THREE.Color('#64b552')
+  const colPeduncle = new THREE.Color('#6da842')
+  const colBananaGreen = new THREE.Color('#8ac444')
+  const colBananaGold = new THREE.Color('#f0cf46')
+  const colBellBurgundy = new THREE.Color('#9e2636')
+  const colBellCrimson = new THREE.Color('#cd3c4d')
+  const colBellTip = new THREE.Color('#f2d699')
+  const vCol = new THREE.Color()
+
+  // [offsetX, offsetZ, stemHeightM, baseRadiusM, leanX, leanZ]
+  const stems: ReadonlyArray<readonly [number, number, number, number, number, number]> = [
+    [0.0, 0.0, 3.35, 0.23, 0.06, -0.04], // Tall fruiting mother pseudostem
+    [0.58, 0.36, 2.65, 0.185, 0.22, 0.14], // Medium secondary pseudostem
+    [-0.48, 0.42, 1.92, 0.145, -0.18, 0.16], // Third staggered young stem
+    [0.14, -0.52, 0.98, 0.095, 0.08, -0.12], // Small sucker shoot (chuối con)
   ]
 
-  for (const [ox, oz, sh, sr] of stems) {
+  for (const [ox, oz, sh, sr, lx, lz] of stems) {
     const baseV = stemPositions.length / 3
-    const rSegs = 7
-    const hSegs = 4
+    const rSegs = sh > 1.2 ? 6 : 5
+    const hSegs = sh > 1.2 ? 4 : 2
+    const embedY = -0.65
     for (let j = 0; j <= hSegs; j++) {
       const t = j / hSegs
-      const y = -0.45 + t * sh
-      const r = sr * (1.15 - t * 0.32)
+      const y = embedY + t * (sh - embedY)
+      const rootFlare = j === 0 ? 1.32 : 1.0
+      const sheathRing = j > 0 && j < hSegs ? 1.0 + (j % 2) * 0.045 : 1.0
+      const r = sr * (1.14 - t * 0.36) * rootFlare * sheathRing
+      const cx = ox + t * t * lx
+      const cz = oz + t * t * lz
+
+      vCol
+        .copy(colSheathBase)
+        .lerp(colSheathMid, Math.min(1.0, t * 1.35))
+        .lerp(colCrownShaft, Math.max(0.0, (t - 0.45) / 0.55))
+
       for (let i = 0; i <= rSegs; i++) {
         const a = (i / rSegs) * Math.PI * 2
         const nx = Math.cos(a)
         const nz = Math.sin(a)
-        stemPositions.push(ox + nx * r + t * ox * 0.15, y, oz + nz * r + t * oz * 0.15)
-        stemNormals.push(nx, 0.1, nz)
+        stemPositions.push(cx + nx * r, y, cz + nz * r)
+        stemNormals.push(nx, 0.12, nz)
         stemUvs.push(i / rSegs, t)
+        stemColors.push(vCol.r, vCol.g, vCol.b)
       }
     }
     const stride = rSegs + 1
@@ -831,93 +903,281 @@ function buildBananaPalmGeometries(): {
     }
   }
 
+  // Arching fruiting peduncle stalk (cuống buồng chuối) emerging from mother crown at (0, 3.22, 0) -> (0.50, 2.18, 0.34)
+  {
+    const baseV = stemPositions.length / 3
+    const p0x = 0.04
+    const p0y = 3.22
+    const p0z = 0.02
+    const p1x = 0.38
+    const p1y = 3.36
+    const p1z = 0.25
+    const p2x = 0.50
+    const p2y = 2.18
+    const p2z = 0.34
+    const rSegs = 5
+    const sSegs = 4
+    for (let j = 0; j <= sSegs; j++) {
+      const t = j / sSegs
+      const omt = 1.0 - t
+      const cx = omt * omt * p0x + 2 * omt * t * p1x + t * t * p2x
+      const cy = omt * omt * p0y + 2 * omt * t * p1y + t * t * p2y
+      const cz = omt * omt * p0z + 2 * omt * t * p1z + t * t * p2z
+      const rad = 0.048 * (1.0 - t * 0.34)
+      for (let i = 0; i <= rSegs; i++) {
+        const a = (i / rSegs) * Math.PI * 2
+        const nx = Math.cos(a)
+        const nz = Math.sin(a)
+        stemPositions.push(cx + nx * rad, cy, cz + nz * rad)
+        stemNormals.push(nx, 0.2, nz)
+        stemUvs.push(i / rSegs, t)
+        stemColors.push(colPeduncle.r, colPeduncle.g, colPeduncle.b)
+      }
+    }
+    const stride = rSegs + 1
+    for (let j = 0; j < sSegs; j++) {
+      for (let i = 0; i < rSegs; i++) {
+        const a = baseV + j * stride + i
+        const b = a + 1
+        const c = a + stride
+        const d = c + 1
+        stemIndices.push(a, c, b, b, c, d)
+      }
+    }
+  }
+
+  // Stacked hands of curved ripening golden-green bananas (buồng chuối — 4 tiered crescent hands)
+  for (let hIdx = 0; hIdx < 4; hIdx++) {
+    const baseV = stemPositions.length / 3
+    const handT = hIdx / 3
+    const hx = 0.45 + handT * 0.05
+    const hy = 2.94 - hIdx * 0.145
+    const hz = 0.30 + handT * 0.04
+    const handRad = 0.205 - hIdx * 0.018
+    const handH = 0.125
+    const rSegs = 6
+    const vSegs = 2
+    // Upper hands ripen golden-amber (#f0cf46); lower hands transition to fresh chartreuse-green (#8ac444)
+    vCol.copy(colBananaGold).lerp(colBananaGreen, 0.22 + handT * 0.58)
+
+    for (let j = 0; j <= vSegs; j++) {
+      const vt = j / vSegs
+      const ringR = j === 0 ? handRad * 0.38 : j === 1 ? handRad : handRad * 0.62
+      const ry = hy - (vt - 0.35) * handH + (j === 1 ? 0.025 : 0.0)
+      for (let i = 0; i <= rSegs; i++) {
+        const a = (i / rSegs) * Math.PI * 2 + hIdx * 0.45
+        const fingerRib = 0.88 + (i % 2) * 0.18
+        const nx = Math.cos(a)
+        const nz = Math.sin(a)
+        stemPositions.push(hx + nx * ringR * fingerRib, ry, hz + nz * ringR * fingerRib)
+        stemNormals.push(nx * 0.85, 0.52 - vt * 0.35, nz * 0.85)
+        stemUvs.push(i / rSegs, vt)
+        stemColors.push(vCol.r, vCol.g, vCol.b)
+      }
+    }
+    const stride = rSegs + 1
+    for (let j = 0; j < vSegs; j++) {
+      for (let i = 0; i < rSegs; i++) {
+        const a = baseV + j * stride + i
+        const b = a + 1
+        const c = a + stride
+        const d = c + 1
+        stemIndices.push(a, c, b, b, c, d)
+      }
+    }
+  }
+
+  // Hanging crimson-burgundy teardrop banana flower bell (bắp chuối / hoa chuối) at stalk tip (y = 2.22 -> 1.80m)
+  {
+    const baseV = stemPositions.length / 3
+    const bx = 0.50
+    const bz = 0.34
+    const bellProfile: ReadonlyArray<readonly [number, number]> = [
+      [2.22, 0.042],
+      [2.11, 0.118],
+      [1.96, 0.086],
+      [1.80, 0.012],
+    ]
+    const rSegs = 6
+    for (let j = 0; j < bellProfile.length; j++) {
+      const [by, br] = bellProfile[j]
+      const bt = j / (bellProfile.length - 1)
+      if (j === bellProfile.length - 1) {
+        vCol.copy(colBellCrimson).lerp(colBellTip, 0.55)
+      } else if (j === 1) {
+        vCol.copy(colBellCrimson)
+      } else {
+        vCol.copy(colBellBurgundy)
+      }
+      for (let i = 0; i <= rSegs; i++) {
+        const a = (i / rSegs) * Math.PI * 2
+        const nx = Math.cos(a)
+        const nz = Math.sin(a)
+        const ny = j === 0 ? 0.55 : j === bellProfile.length - 1 ? -0.75 : 0.1
+        stemPositions.push(bx + nx * br, by, bz + nz * br)
+        stemNormals.push(nx, ny, nz)
+        stemUvs.push(i / rSegs, bt)
+        stemColors.push(vCol.r, vCol.g, vCol.b)
+      }
+    }
+    const stride = rSegs + 1
+    for (let j = 0; j < bellProfile.length - 1; j++) {
+      for (let i = 0; i < rSegs; i++) {
+        const a = baseV + j * stride + i
+        const b = a + 1
+        const c = a + stride
+        const d = c + 1
+        stemIndices.push(a, c, b, b, c, d)
+      }
+    }
+  }
+
   const stemGeometry = new THREE.BufferGeometry()
   stemGeometry.setAttribute('position', new THREE.Float32BufferAttribute(stemPositions, 3))
   stemGeometry.setAttribute('normal', new THREE.Float32BufferAttribute(stemNormals, 3))
   stemGeometry.setAttribute('uv', new THREE.Float32BufferAttribute(stemUvs, 2))
+  stemGeometry.setAttribute('color', new THREE.Float32BufferAttribute(stemColors, 3))
   stemGeometry.setIndex(stemIndices)
   stemGeometry.computeBoundingSphere()
 
+  const populateFrondChunk = (chunk: GeometryChunk, lod: 0 | 1): void => {
+    const lenSegs = lod === 0 ? 8 : 4
+    const widSegs = lod === 0 ? 4 : 2
+
+    const addPaddleFrond = (
+      originX: number,
+      originY: number,
+      originZ: number,
+      azimuth: number,
+      lengthM: number,
+      widthM: number,
+      archLift: number,
+      droopM: number,
+      tone: number,
+      seedIdx: number
+    ): void => {
+      const startV = chunk.positions.length / 3
+      const dirX = Math.cos(azimuth)
+      const dirZ = Math.sin(azimuth)
+      const perpX = -dirZ
+      const perpZ = dirX
+
+      for (let j = 0; j <= lenSegs; j++) {
+        const u = j / lenSegs
+        const reach = u * lengthM
+        const y = originY + Math.sin(u * Math.PI * 0.66) * archLift - u * u * droopM
+        // Broad oblong tropical banana-paddle envelope (petiole -> wide paddle -> rounded tip)
+        const petioleTaper = u < 0.14 ? 0.18 + (u / 0.14) * 0.82 : 1.0
+        const paddleEnv = Math.sin(Math.pow(u, 0.58) * Math.PI * 0.94) * petioleTaper
+        const baseHalfW = widthM * 0.5 * paddleEnv
+
+        for (let i = 0; i <= widSegs; i++) {
+          const s = (i / widSegs) * 2.0 - 1.0
+          const absS = Math.abs(s)
+          // Wind-torn tropical leaflet V-cleft splits (lá chuối rách gió) on left & right margins
+          let splitNotch = 1.0
+          if (lod === 0 && absS > 0.35) {
+            if ((s < 0 && (j === 3 || j === 6)) || (s > 0 && (j === 4 || j === 7))) {
+              splitNotch = ((seedIdx + j) % 2 === 0 ? 0.58 : 0.72) + (1.0 - absS) * 0.25
+            }
+          } else if (lod === 1 && j === 2 && absS > 0.4) {
+            splitNotch = 0.76
+          }
+
+          const halfW = baseHalfW * splitNotch
+          // Raised central midrib (s == 0) with cambered V-drooping outer paddle lamina
+          const foldDrop = absS * absS * halfW * 0.34
+          const midribLift = (1.0 - absS) * 0.035 * petioleTaper
+          const px = originX + dirX * reach + perpX * (s * halfW)
+          const py = y + midribLift - foldDrop
+          const pz = originZ + dirZ * reach + perpZ * (s * halfW)
+
+          // Pale-chartreuse midrib boost along s == 0 (`meta.z > 0.12`)
+          const midribTone = tone + (1.0 - absS) * 0.14 - absS * 0.04
+
+          chunk.positions.push(px, py, pz)
+          chunk.normals.push(0, 1, 0)
+          chunk.uvs.push(0.5 + s * 0.5, u)
+          chunk.meta.push(0.32 + u * 0.68, Math.min(1.0, 0.25 + u * 0.75), midribTone)
+        }
+      }
+
+      const stride = widSegs + 1
+      for (let j = 0; j < lenSegs; j++) {
+        for (let i = 0; i < widSegs; i++) {
+          const a = startV + j * stride + i
+          const b = a + 1
+          const c = a + stride
+          const d = c + 1
+          chunk.indices.push(a, b, c, b, d, c)
+        }
+      }
+    }
+
+    // 1. Tall Mother Stem Crown (6 grand arching paddle fronds + 1 upright unfurling spear leaf `lá nõn`)
+    const motherCount = lod === 0 ? 6 : 4
+    for (let f = 0; f < motherCount; f++) {
+      const az = (f / motherCount) * Math.PI * 2 + (f % 2) * 0.19
+      const upper = f % 2 === 0
+      addPaddleFrond(
+        0.06,
+        3.28,
+        -0.04,
+        az,
+        upper ? 3.05 : 3.45,
+        upper ? 0.98 : 1.08,
+        upper ? 1.55 : 1.08,
+        upper ? 0.82 : 1.42,
+        upper ? 0.09 : -0.02,
+        f + 1
+      )
+    }
+    if (lod === 0) {
+      // Upright unfurling chartreuse central cigar/spear leaf (lá nõn chuối)
+      addPaddleFrond(0.06, 3.32, -0.04, 0.85, 1.85, 0.42, 1.68, 0.18, 0.16, 19)
+    }
+
+    // 2. Medium Secondary Stem Crown (4 arched paddle fronds at (0.80, 2.62, 0.50))
+    const medCount = lod === 0 ? 4 : 2
+    for (let f = 0; f < medCount; f++) {
+      const az = (f / medCount) * Math.PI * 2 + 0.48
+      addPaddleFrond(
+        0.78,
+        2.62,
+        0.48,
+        az,
+        2.35 + (f % 2) * 0.28,
+        0.84,
+        1.12,
+        0.78 + (f % 2) * 0.24,
+        0.07,
+        f + 7
+      )
+    }
+
+    // 3. Third Staggered Young Stem Crown (2-3 fresh fronds at (-0.66, 1.88, 0.58))
+    const youngCount = lod === 0 ? 3 : 1
+    for (let f = 0; f < youngCount; f++) {
+      const az = (f / Math.max(1, youngCount)) * Math.PI * 2 + 1.15
+      addPaddleFrond(-0.64, 1.88, 0.56, az, 1.85, 0.68, 0.96, 0.52, 0.11, f + 13)
+    }
+  }
+
   const frondChunk = createEmptyChunk()
-  const addFrond = (
-    originX: number,
-    originY: number,
-    originZ: number,
-    azimuth: number,
-    lengthM: number,
-    widthM: number,
-    archLift: number,
-    droopM: number,
-    tone: number
-  ): void => {
-    const startV = frondChunk.positions.length / 3
-    const lenSegs = 7
-    const widSegs = 2
-
-    const dirX = Math.cos(azimuth)
-    const dirZ = Math.sin(azimuth)
-    const perpX = -dirZ
-    const perpZ = dirX
-
-    for (let j = 0; j <= lenSegs; j++) {
-      const u = j / lenSegs
-      const reach = u * lengthM
-      const y = originY + Math.sin(u * Math.PI * 0.68) * archLift - u * u * droopM
-      const notch = j === 4 ? 0.84 : 1.0
-      const halfW = widthM * 0.5 * Math.sin(Math.pow(u, 0.72) * Math.PI) * notch
-
-      for (let i = 0; i <= widSegs; i++) {
-        const s = (i / widSegs) * 2.0 - 1.0
-        const foldDrop = Math.abs(s) * halfW * 0.28
-        const px = originX + dirX * reach + perpX * (s * halfW)
-        const py = y - foldDrop
-        const pz = originZ + dirZ * reach + perpZ * (s * halfW)
-
-        frondChunk.positions.push(px, py, pz)
-        frondChunk.normals.push(0, 1, 0)
-        frondChunk.uvs.push(0.5 + s * 0.5, u)
-        frondChunk.meta.push(0.35 + u * 0.65, u, tone)
-      }
-    }
-
-    const stride = widSegs + 1
-    for (let j = 0; j < lenSegs; j++) {
-      for (let i = 0; i < widSegs; i++) {
-        const a = startV + j * stride + i
-        const b = a + 1
-        const c = a + stride
-        const d = c + 1
-        frondChunk.indices.push(a, b, c, b, d, c)
-      }
-    }
-  }
-
-  for (let f = 0; f < 6; f++) {
-    const az = (f / 6) * Math.PI * 2 + (f % 2) * 0.22
-    const upper = f % 2 === 0
-    addFrond(
-      0.0,
-      2.45,
-      0.0,
-      az,
-      upper ? 2.85 : 3.2,
-      0.88,
-      upper ? 1.4 : 0.95,
-      upper ? 0.75 : 1.25,
-      upper ? 0.08 : -0.04
-    )
-  }
-  for (let f = 0; f < 3; f++) {
-    const az = (f / 3) * Math.PI * 2 + 0.55
-    addFrond(0.68, 1.5, 0.44, az, 2.05, 0.66, 0.95, 0.62, 0.1)
-  }
-
+  populateFrondChunk(frondChunk, 0)
   const frondCrownGeometry = finalizeNormalTransferredCrownGeometry(
     frondChunk,
-    new THREE.Vector3(0.14, 2.3, 0.1)
+    new THREE.Vector3(0.08, 2.75, 0.18)
   )
 
-  return { stemGeometry, frondCrownGeometry }
+  const frondLod1Chunk = createEmptyChunk()
+  populateFrondChunk(frondLod1Chunk, 1)
+  const frondCrownLod1Geometry = finalizeNormalTransferredCrownGeometry(
+    frondLod1Chunk,
+    new THREE.Vector3(0.08, 2.75, 0.18)
+  )
+
+  return { stemGeometry, frondCrownGeometry, frondCrownLod1Geometry }
 }
 
 /**
@@ -1277,6 +1537,9 @@ function createPainterlyCanopyMaterial(
     isBlossom?: boolean
     doubleSided?: boolean
     swayScale?: number
+    sssColorHex?: string
+    sunlitRimHex?: string
+    sssStrength?: number
   }
 ): THREE.MeshStandardMaterial {
   const mat = new THREE.MeshStandardMaterial({
@@ -1290,22 +1553,26 @@ function createPainterlyCanopyMaterial(
 
   const swayScale = options.swayScale ?? 1.0
   const isBlossom = options.isBlossom ?? false
+  const sssHex = options.sssColorHex ?? (isBlossom ? '#ffe6f0' : '#c8eb59')
+  const rimHex = options.sunlitRimHex ?? (isBlossom ? '#fff7fb' : '#b8dc56')
+  const sssStrength = options.sssStrength ?? (isBlossom ? 0.30 : 0.44)
 
   mat.customProgramCacheKey = () =>
-    `nahang_painterly_canopy_v5_${isBlossom ? 'blossom' : 'leaf'}_${options.doubleSided ? '2s' : '1s'}`
+    `nahang_painterly_canopy_v6_${isBlossom ? 'blossom' : 'leaf'}_${options.doubleSided ? '2s' : '1s'}_${sssHex}`
 
   mat.onBeforeCompile = (shader: THREE.WebGLProgramParametersWithUniforms) => {
     bindSharedGhibliUniforms(shader.uniforms, sharedUniforms)
     shader.uniforms.uSwayScale = { value: swayScale }
     shader.uniforms.uIsBlossom = { value: isBlossom ? 1.0 : 0.0 }
+    shader.uniforms.uFoliageSssStrength = { value: sssStrength }
     shader.uniforms.uColInteriorAO = {
       value: new THREE.Color(isBlossom ? '#8f5e84' : '#2a6e6d'),
     }
     shader.uniforms.uColFoliageSSS = {
-      value: new THREE.Color(isBlossom ? '#ffe6f0' : '#c8eb59'),
+      value: new THREE.Color(sssHex),
     }
     shader.uniforms.uColSunlitRim = {
-      value: new THREE.Color(isBlossom ? '#fff7fb' : '#b8dc56'),
+      value: new THREE.Color(rimHex),
     }
     shader.uniforms.uColUndersideWrap = {
       value: new THREE.Color(isBlossom ? '#7c6fa8' : '#2a6e6d'),
@@ -1417,6 +1684,7 @@ function createPainterlyCanopyMaterial(
         varying vec3 vCrownMeta;
         varying float vCanopyGustSheen;
         uniform float uIsBlossom;
+        uniform float uFoliageSssStrength;
         uniform vec3 uColInteriorAO;
         uniform vec3 uColFoliageSSS;
         uniform vec3 uColSunlitRim;
@@ -1491,8 +1759,8 @@ function createPainterlyCanopyMaterial(
           float grazRim = pow(1.0 - abs(dot(normalW, viewToCam)), 2.1) * max(ndl * 0.5 + 0.5, 0.0);
           float leafShimmer = 0.5 + 0.5 * sin(uTime * 4.35 + dot(vGhibliWorldPos.xz, uWindDir * 1.9) + vGhibliWorldPos.y * 1.45 + vCrownMeta.z * 23.0);
           float sssShimmerBoost = 1.0 + 0.26 * vCanopyGustSheen + 0.20 * leafShimmer * (0.35 + 0.65 * vCanopyGustSheen);
-          float sssWeight = (backScatter * (0.38 + 0.62 * rimExposure) + grazRim * 0.30) * uDayFactor * (0.42 + 0.58 * contactAO) * sssShimmerBoost;
-          outgoingLight += uColFoliageSSS * sssWeight * mix(0.44, 0.30, uIsBlossom);
+          float sssWeight = (backScatter * (0.38 + 0.62 * rimExposure) + grazRim * 0.34) * uDayFactor * (0.42 + 0.58 * contactAO) * sssShimmerBoost;
+          outgoingLight += uColFoliageSSS * sssWeight * uFoliageSssStrength;
 
           outgoingLight = applyGhibliAerialPerspective(outgoingLight, vGhibliWorldPos, 1.0);
         }
@@ -1505,22 +1773,26 @@ function createPainterlyCanopyMaterial(
 }
 
 /**
- * Self-contained wind-swaying gouache material for bamboo culms (`Tre / Nứa`) & banana stems.
+ * Self-contained wind-swaying gouache material for bamboo culms (`Tre / Nứa`) & multi-hue banana stems/fruit.
  * Explicitly binds & declares `uTime`, `uWindDir`, `uWindStrength`, and `GHIBLI_WIND_GLSL` in vertex
  * shader and `GHIBLI_COMMON_GLSL` in fragment shader (zero chained `onBeforeCompile` hazards!).
  */
 function createBambooCulmMaterial(
-  sharedUniforms: GhibliShaderUniforms
+  sharedUniforms: GhibliShaderUniforms,
+  options?: { vertexColors?: boolean; name?: string }
 ): THREE.MeshStandardMaterial {
+  const useVertexColors = Boolean(options?.vertexColors)
   const mat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
+    vertexColors: useVertexColors,
     roughness: 0.79,
     metalness: 0.02,
     fog: false,
-    name: 'NaHangBambooCulmGouache',
+    name: options?.name ?? 'NaHangBambooCulmGouache',
   })
 
-  mat.customProgramCacheKey = () => 'nahang_bamboo_culm_wind_v3'
+  mat.customProgramCacheKey = () =>
+    `nahang_bamboo_culm_wind_v4_${useVertexColors ? 'vc' : 'plain'}`
 
   mat.onBeforeCompile = (shader: THREE.WebGLProgramParametersWithUniforms) => {
     bindSharedGhibliUniforms(shader.uniforms, sharedUniforms)
@@ -2537,6 +2809,280 @@ function evaluateClearingFactor(
 
 const DIAG_INV_SQRT2 = Math.SQRT1_2
 
+/**
+ * Extracts valid `>= 3`-vertex Three.js XZ polygons from a `nahang_fields_spec.json`-shaped payload,
+ * optionally scaling coordinates if `(worldWidthM, worldDepthM)` differ from `(1440, 1120)`.
+ */
+export function extractPaddyPolygonsFromFieldsSpec(
+  spec?: NaHangFieldsSpecLike | null,
+  worldWidthM = 1440,
+  worldDepthM = 1120
+): PaddyPolygonXZ[] {
+  if (!spec?.parcels || spec.parcels.length === 0) return []
+  const sx = worldWidthM / 1440.0
+  const sz = worldDepthM / 1120.0
+  const isUnitScale = Math.abs(sx - 1.0) < 1e-6 && Math.abs(sz - 1.0) < 1e-6
+  const out: PaddyPolygonXZ[] = []
+  for (let i = 0; i < spec.parcels.length; i++) {
+    const verts = spec.parcels[i]?.verticesXZ
+    if (!verts || verts.length < 3) continue
+    if (isUnitScale) {
+      out.push(verts)
+    } else {
+      out.push(verts.map(([x, z]) => [x * sx, z * sz] as const))
+    }
+  }
+  return out
+}
+
+/**
+ * Even-odd 2D ray-casting point-in-polygon check in Three.js world XZ (`+X = East`, `+Z = South`).
+ */
+export function isPointInPolygonXZ(x: number, z: number, polygon: PaddyPolygonXZ): boolean {
+  const n = polygon.length
+  if (n < 3) return false
+  let inside = false
+  for (let i = 0, j = n - 1; i < n; j = i++) {
+    const xi = polygon[i][0]
+    const zi = polygon[i][1]
+    const xj = polygon[j][0]
+    const zj = polygon[j][1]
+    if (zi > z !== zj > z && x < ((xj - xi) * (z - zi)) / (zj - zi) + xi) {
+      inside = !inside
+    }
+  }
+  return inside
+}
+
+/**
+ * Exact minimum Euclidean distance in meters from `(x, z)` to the closed boundary segments of `polygon`.
+ */
+export function distanceToPolygonEdgeXZ(x: number, z: number, polygon: PaddyPolygonXZ): number {
+  const n = polygon.length
+  if (n === 0) return Infinity
+  if (n === 1) return Math.hypot(x - polygon[0][0], z - polygon[0][1])
+  let minDistSq = Infinity
+  for (let i = 0, j = n - 1; i < n; j = i++) {
+    const ax = polygon[j][0]
+    const az = polygon[j][1]
+    const bx = polygon[i][0]
+    const bz = polygon[i][1]
+    const dx = bx - ax
+    const dz = bz - az
+    const lenSq = dx * dx + dz * dz
+    let dSq: number
+    if (lenSq <= 1e-10) {
+      const ex = x - ax
+      const ez = z - az
+      dSq = ex * ex + ez * ez
+    } else {
+      const t = Math.max(0.0, Math.min(1.0, ((x - ax) * dx + (z - az) * dz) / lenSq))
+      const ex = x - (ax + dx * t)
+      const ez = z - (az + dz * t)
+      dSq = ex * ex + ez * ez
+    }
+    if (dSq < minDistSq) minDistSq = dSq
+  }
+  return Math.sqrt(minDistSq)
+}
+
+/**
+ * Pure zero-GC static signed-distance & `bờ ruộng` bund-perimeter evaluator across a list of paddy polygons:
+ *  - `isPaddyInterior`: `signedInsideM > 0.35` (flooded mirror water interior — clear all trees & tall grass)
+ *  - `isBundPerimeter`: `signedInsideM <= 0.35 && distToPolygonEdgeM <= 0.65` (`bờ ruộng` bund rim)
+ */
+export function evaluatePaddyPolygonSignedDistance(
+  x: number,
+  z: number,
+  paddyPolygons: ReadonlyArray<PaddyPolygonXZ>,
+  out?: PaddySignedDistanceHit
+): PaddySignedDistanceHit {
+  const dst: PaddySignedDistanceHit = out ?? {
+    signedInsideM: -Infinity,
+    distToPolygonEdgeM: Infinity,
+    isPaddyInterior: false,
+    isBundPerimeter: false,
+  }
+  if (!paddyPolygons || paddyPolygons.length === 0) {
+    dst.signedInsideM = -Infinity
+    dst.distToPolygonEdgeM = Infinity
+    dst.isPaddyInterior = false
+    dst.isBundPerimeter = false
+    return dst
+  }
+
+  let maxSignedInside = -Infinity
+  let minEdgeDist = Infinity
+  for (let p = 0; p < paddyPolygons.length; p++) {
+    const poly = paddyPolygons[p]
+    if (poly.length < 3) continue
+    const edgeDist = distanceToPolygonEdgeXZ(x, z, poly)
+    if (edgeDist < minEdgeDist) minEdgeDist = edgeDist
+    const inside = isPointInPolygonXZ(x, z, poly)
+    const signed = inside ? edgeDist : -edgeDist
+    if (signed > maxSignedInside) maxSignedInside = signed
+  }
+
+  dst.signedInsideM = maxSignedInside
+  dst.distToPolygonEdgeM = minEdgeDist
+  dst.isPaddyInterior = maxSignedInside > 0.35
+  dst.isBundPerimeter = maxSignedInside <= 0.35 && minEdgeDist <= 0.65
+  return dst
+}
+
+interface PrecomputedPaddyParcel {
+  vx: Float64Array
+  vz: Float64Array
+  count: number
+  minX: number
+  maxX: number
+  minZ: number
+  maxZ: number
+  maxGroundY: number
+}
+
+interface PrecomputedPaddyFieldSet {
+  parcels: PrecomputedPaddyParcel[]
+  globalMinX: number
+  globalMaxX: number
+  globalMinZ: number
+  globalMaxZ: number
+}
+
+function buildPrecomputedPaddyFieldSet(
+  terrain: NaHangTerrainAccess,
+  rawPolygons: ReadonlyArray<PaddyPolygonXZ>
+): PrecomputedPaddyFieldSet {
+  const parcels: PrecomputedPaddyParcel[] = []
+  let globalMinX = Infinity
+  let globalMaxX = -Infinity
+  let globalMinZ = Infinity
+  let globalMaxZ = -Infinity
+
+  for (let p = 0; p < rawPolygons.length; p++) {
+    const poly = rawPolygons[p]
+    if (!poly || poly.length < 3) continue
+    let effectiveLen = poly.length
+    if (
+      effectiveLen > 3 &&
+      Math.hypot(
+        poly[effectiveLen - 1][0] - poly[0][0],
+        poly[effectiveLen - 1][1] - poly[0][1]
+      ) < 1e-4
+    ) {
+      effectiveLen--
+    }
+    if (effectiveLen < 3) continue
+
+    const vx = new Float64Array(effectiveLen)
+    const vz = new Float64Array(effectiveLen)
+    let minX = Infinity
+    let maxX = -Infinity
+    let minZ = Infinity
+    let maxZ = -Infinity
+    let maxGroundY = -Infinity
+    let sumX = 0
+    let sumZ = 0
+
+    for (let i = 0; i < effectiveLen; i++) {
+      const px = poly[i][0]
+      const pz = poly[i][1]
+      vx[i] = px
+      vz[i] = pz
+      sumX += px
+      sumZ += pz
+      if (px < minX) minX = px
+      if (px > maxX) maxX = px
+      if (pz < minZ) minZ = pz
+      if (pz > maxZ) maxZ = pz
+      const gh = terrain.getTerrainHeight(px, pz)
+      if (gh > maxGroundY) maxGroundY = gh
+    }
+    const cgh = terrain.getTerrainHeight(sumX / effectiveLen, sumZ / effectiveLen)
+    if (cgh > maxGroundY) maxGroundY = cgh
+
+    parcels.push({ vx, vz, count: effectiveLen, minX, maxX, minZ, maxZ, maxGroundY })
+    if (minX < globalMinX) globalMinX = minX
+    if (maxX > globalMaxX) globalMaxX = maxX
+    if (minZ < globalMinZ) globalMinZ = minZ
+    if (maxZ > globalMaxZ) globalMaxZ = maxZ
+  }
+
+  return { parcels, globalMinX, globalMaxX, globalMinZ, globalMaxZ }
+}
+
+/**
+ * Zero-allocation AABB-culled signed inward distance (`+` inside parcel, `-` outside parcel)
+ * across all precomputed paddy parcels within `queryPadM` of `(x, z)`.
+ */
+function samplePrecomputedPaddySignedInside(
+  fieldSet: PrecomputedPaddyFieldSet,
+  x: number,
+  z: number,
+  queryPadM: number
+): number {
+  const parcels = fieldSet.parcels
+  if (parcels.length === 0) return -Infinity
+  if (
+    x < fieldSet.globalMinX - queryPadM ||
+    x > fieldSet.globalMaxX + queryPadM ||
+    z < fieldSet.globalMinZ - queryPadM ||
+    z > fieldSet.globalMaxZ + queryPadM
+  ) {
+    return -Infinity
+  }
+
+  let bestSigned = -Infinity
+  for (let p = 0; p < parcels.length; p++) {
+    const pc = parcels[p]
+    if (
+      x < pc.minX - queryPadM ||
+      x > pc.maxX + queryPadM ||
+      z < pc.minZ - queryPadM ||
+      z > pc.maxZ + queryPadM
+    ) {
+      continue
+    }
+
+    const n = pc.count
+    const vx = pc.vx
+    const vz = pc.vz
+    let inside = false
+    let minDistSq = Infinity
+
+    for (let i = 0, j = n - 1; i < n; j = i++) {
+      const ax = vx[j]
+      const az = vz[j]
+      const bx = vx[i]
+      const bz = vz[i]
+      if (az > z !== bz > z && x < ((bx - ax) * (z - az)) / (bz - az) + ax) {
+        inside = !inside
+      }
+      const dx = bx - ax
+      const dz = bz - az
+      const lenSq = dx * dx + dz * dz
+      let dSq: number
+      if (lenSq <= 1e-10) {
+        const ex = x - ax
+        const ez = z - az
+        dSq = ex * ex + ez * ez
+      } else {
+        const t = Math.max(0.0, Math.min(1.0, ((x - ax) * dx + (z - az) * dz) / lenSq))
+        const ex = x - (ax + dx * t)
+        const ez = z - (az + dz * t)
+        dSq = ex * ex + ez * ez
+      }
+      if (dSq < minDistSq) minDistSq = dSq
+    }
+
+    const edgeDist = Math.sqrt(minDistSq)
+    const signed = inside ? edgeDist : -edgeDist
+    if (signed > bestSigned) bestSigned = signed
+  }
+
+  return bestSigned
+}
+
 function isInsideCourtyardOverlay(
   x: number,
   z: number,
@@ -2873,6 +3419,12 @@ export function createNaHangForestsAndMeadows(
   options: ForestsAndMeadowsOptions
 ): ForestsAndMeadowsSystem {
   const { terrain, sharedUniforms, courtyards } = options
+  const resolvedPaddyPolygons =
+    options.paddyPolygons ??
+    extractPaddyPolygonsFromFieldsSpec(options.fieldsSpec, terrain.worldWidthM, terrain.worldDepthM)
+  const paddyFieldSet = buildPrecomputedPaddyFieldSet(terrain, resolvedPaddyPolygons)
+  const hasPaddyPolygons = paddyFieldSet.parcels.length > 0
+
   const clearings =
     options.meadowClearings ?? buildDefaultMeadowClearings(terrain.worldWidthM, terrain.worldDepthM)
   const meadowScatterZones = buildExpandedMeadowScatterZones(
@@ -2896,7 +3448,8 @@ export function createNaHangForestsAndMeadows(
   const colSauSauCopper = new THREE.Color('#db8d3a')
   const colBambooJade = new THREE.Color('#54bd64')
   const colAgedBamboo = new THREE.Color('#b5b864')
-  const colBananaEmerald = new THREE.Color('#5cc24e')
+  const colBananaEmerald = new THREE.Color('#5ec74c')
+  const colBananaChartreuse = new THREE.Color('#a8df4e')
   const colHoaBan = new THREE.Color('#f59ec0')
   const colHoaBanIvory = new THREE.Color('#ffe8f1')
   const colMuongGold = new THREE.Color('#f5cf4e')
@@ -2920,15 +3473,102 @@ export function createNaHangForestsAndMeadows(
   const bananaFrondList: InstanceTransformColor[] = []
   const bananaStemList: InstanceTransformColor[] = []
 
+  const pushBananaClump = (
+    x: number,
+    y: number,
+    z: number,
+    yaw: number,
+    tiltX: number,
+    tiltZ: number,
+    h1: number,
+    h2: number
+  ): void => {
+    const sc = 0.92 + h1 * 0.48
+    _tmpColor.copy(colBananaEmerald).lerp(colBananaChartreuse, 0.22 + h2 * 0.42)
+    bananaFrondList.push({
+      x,
+      y,
+      z,
+      yaw,
+      tiltX,
+      tiltZ,
+      scaleXZ: sc,
+      scaleY: sc * (0.94 + h2 * 0.14),
+      r: _tmpColor.r,
+      g: _tmpColor.g,
+      b: _tmpColor.b,
+    })
+    // Neutral warm-white tint preserves stemGeometry's multi-hue vertex colors (pseudostems + golden bananas + crimson bell)
+    const stemTint = 0.94 + h1 * 0.12
+    bananaStemList.push({
+      x,
+      y,
+      z,
+      yaw,
+      tiltX,
+      tiltZ,
+      scaleXZ: sc,
+      scaleY: sc * (0.94 + h2 * 0.14),
+      r: stemTint,
+      g: stemTint,
+      b: stemTint * 0.98,
+    })
+  }
+
+  const pushBambooClump = (
+    x: number,
+    y: number,
+    z: number,
+    yaw: number,
+    tiltX: number,
+    tiltZ: number,
+    h1: number,
+    h2: number
+  ): void => {
+    const sc = 0.95 + h2 * 0.52 // ~8m-12.5m wide feathery clump
+    _tmpColor.copy(colBambooJade).lerp(colLimeGold, h1 * 0.48)
+    bambooLeafList.push({
+      x,
+      y,
+      z,
+      yaw,
+      tiltX,
+      tiltZ,
+      scaleXZ: sc,
+      scaleY: sc * (0.94 + h1 * 0.16),
+      r: _tmpColor.r,
+      g: _tmpColor.g,
+      b: _tmpColor.b,
+    })
+    _tmpColor2.copy(colBambooJade).lerp(colAgedBamboo, 0.42 + h2 * 0.35)
+    bambooCulmList.push({
+      x,
+      y,
+      z,
+      yaw,
+      tiltX,
+      tiltZ,
+      scaleXZ: sc,
+      scaleY: sc * (0.94 + h1 * 0.16),
+      r: _tmpColor2.r,
+      g: _tmpColor2.g,
+      b: _tmpColor2.b,
+    })
+  }
+
   const halfW = terrain.worldWidthM * 0.5 - 14.0
   const halfD = terrain.worldDepthM * 0.5 - 14.0
   const spanX = halfW * 2.0
   const spanZ = halfD * 2.0
 
-  // 1. Halton (2, 3) Quasi-Random Multi-Tier Tropical Forest & Margin Placement
-  //    Target: ~2,700-3,300 overlapping 10m-22m canopies across forested hills & the eastern island!
-  const treeCandidates = 13500
-  const maxTotalTrees = 3250
+  // 1. Halton (2, 3) Quasi-Random Multi-Tier Vietnamese Tropical Forest, Bamboo & Banana Grove Placement
+  //    Replaces ~31% of generic lower-valley broadleaf trees (< 82m, village margins, stream/river banks,
+  //    paddy outer corners, and road embankments) with ~1,450 clumping Vietnamese Banana Groves (`Chuối`)
+  //    and ~560 Bamboo Clumps (`Tre / Bương`), while keeping flooded *Nà* paddies 100% tree-free!
+  const treeCandidates = 16500
+  const maxTotalTrees = 3300
+  const maxBambooClumps = 560
+  const targetBananaClumps = 1450
   let totalTreesPlaced = 0
 
   for (let idx = 1; idx <= treeCandidates && totalTreesPlaced < maxTotalTrees; idx++) {
@@ -2939,6 +3579,12 @@ export function createNaHangForestsAndMeadows(
     const roadDist = terrain.getRoadDistance?.(x, z) ?? 999.0
     if (roadDist < 10.0) continue
     if (!isClearOfWaterAndStructures(terrain, x, z, 4.8, 10.2, courtyards)) continue
+
+    // Keep flooded *Nà* paddy interiors & narrow bờ ruộng bunds (+3.25m outer root/frond buffer) 100% tree-free!
+    const paddySigned = hasPaddyPolygons
+      ? samplePrecomputedPaddySignedInside(paddyFieldSet, x, z, 15.0)
+      : -Infinity
+    if (paddySigned > -3.25) continue
 
     const y = terrain.getTerrainHeight(x, z)
     if (y < terrain.tailraceWaterY + 1.4) continue
@@ -2959,99 +3605,52 @@ export function createNaHangForestsAndMeadows(
 
     const h1 = hash11(idx * 1.73 + 13.1)
     const h2 = hash11(idx * 3.19 + 47.7)
+    const hTrop = hash11(idx * 4.63 + 29.5)
 
     // Ecological grove clustering: blankets real forested ridges & eastern reservoir island in lush continuous canopy
     const groveMacro = sampleCpuGouacheFbm(x * 0.011 + 2.5, z * 0.011 - 6.2)
+    const bananaGroveFbm = sampleCpuGouacheFbm(x * 0.028 - 4.3, z * 0.028 + 7.1)
     const forestAffinity =
       biome.forest * 0.68 +
       Math.max(0.0, (biome.ndvi - 0.36) * 0.85) +
       groveMacro * 0.42 -
       clearingOpenness * 0.85
 
-    const nearTailraceBank = y < terrain.tailraceWaterY + 13.5
+    const nearTailraceBank = y < terrain.tailraceWaterY + 16.5
     const nearReservoirBank =
       y >= terrain.reservoirWaterY + 0.8 && y < terrain.reservoirWaterY + 11.0
+    const inLowerMoistValley = y < 82.0
+    const nearRoadEmbankment = roadDist <= 28.0 && y < terrain.reservoirWaterY - 2.0
+    const nearPaddyOuterMargin = paddySigned >= -14.5 && paddySigned <= -3.25
 
     const yaw = h1 * Math.PI * 2.0
     const tiltX = (h2 - 0.5) * 0.08
     const tiltZ = (h1 - 0.5) * 0.08
 
-    // (c) Graceful Feathered Bamboo Clumps (`Tre / Nứa`) along riverbanks, island coves & grove margins
+    // (c) Graceful Feathered Bamboo Clumps (`Tre / Bương / Nứa`) along riverbanks, stream gorges, island coves & grove margins
     if (
-      (nearTailraceBank || nearReservoirBank || marginBand > 0.45) &&
-      h1 > 0.62 &&
-      slope < 0.46 &&
-      bambooLeafList.length < 320
+      (nearTailraceBank || nearReservoirBank || marginBand > 0.38 || nearPaddyOuterMargin) &&
+      h1 > 0.54 &&
+      slope < 0.48 &&
+      bambooLeafList.length < maxBambooClumps
     ) {
-      const sc = 0.95 + h2 * 0.52 // ~8m-12.5m wide feathery clump
-      _tmpColor.copy(colBambooJade).lerp(colLimeGold, h1 * 0.48)
-      bambooLeafList.push({
-        x,
-        y,
-        z,
-        yaw,
-        tiltX,
-        tiltZ,
-        scaleXZ: sc,
-        scaleY: sc * (0.94 + h1 * 0.16),
-        r: _tmpColor.r,
-        g: _tmpColor.g,
-        b: _tmpColor.b,
-      })
-      _tmpColor2.copy(colBambooJade).lerp(colAgedBamboo, 0.42 + h2 * 0.35)
-      bambooCulmList.push({
-        x,
-        y,
-        z,
-        yaw,
-        tiltX,
-        tiltZ,
-        scaleXZ: sc,
-        scaleY: sc * (0.94 + h1 * 0.16),
-        r: _tmpColor2.r,
-        g: _tmpColor2.g,
-        b: _tmpColor2.b,
-      })
+      pushBambooClump(x, y, z, yaw, tiltX, tiltZ, h1, h2)
       totalTreesPlaced++
       continue
     }
 
-    // (d) Broad-Leaf Banana Palms (`Chuối rừng`) in damp ravines, village edges & lower slopes
+    // (d) Clumping Vietnamese Banana Groves (`Bụi Chuối`) in village margins, road embankments, stream banks & paddy corners
     if (
-      (nearTailraceBank || marginBand > 0.42) &&
-      h2 > 0.72 &&
-      slope < 0.38 &&
-      bananaFrondList.length < 180
+      (nearTailraceBank ||
+        marginBand > 0.28 ||
+        nearRoadEmbankment ||
+        nearPaddyOuterMargin ||
+        (inLowerMoistValley && bananaGroveFbm > 0.52)) &&
+      hTrop > 0.44 &&
+      slope < 0.46 &&
+      bananaFrondList.length < targetBananaClumps
     ) {
-      const sc = 0.95 + h1 * 0.48
-      _tmpColor.copy(colBananaEmerald).lerp(colLimeGold, 0.18 + h1 * 0.34)
-      bananaFrondList.push({
-        x,
-        y,
-        z,
-        yaw,
-        tiltX,
-        tiltZ,
-        scaleXZ: sc,
-        scaleY: sc,
-        r: _tmpColor.r,
-        g: _tmpColor.g,
-        b: _tmpColor.b,
-      })
-      _tmpColor2.copy(colBambooJade).lerp(colAgedBamboo, 0.3)
-      bananaStemList.push({
-        x,
-        y,
-        z,
-        yaw,
-        tiltX,
-        tiltZ,
-        scaleXZ: sc,
-        scaleY: sc,
-        r: _tmpColor2.r,
-        g: _tmpColor2.g,
-        b: _tmpColor2.b,
-      })
+      pushBananaClump(x, y, z, yaw, tiltX, tiltZ, h1, h2)
       totalTreesPlaced++
       continue
     }
@@ -3101,8 +3700,28 @@ export function createNaHangForestsAndMeadows(
       continue
     }
 
-    // (a) Dense Interlocking Tropical Broadleaf Groves (`Chò chỉ / Nghiến`) on ridges, gorge slopes & eastern island!
+    // (a) Dense Interlocking Tropical Broadleaf Groves (`Chò chỉ / Nghiến`) — replacing ~32% of generic
+    //     temperate broadleaf placements in lower valleys (< 82m), cove/stream margins & embankments with Banana & Bamboo!
     if (forestAffinity > 0.44 && h1 < Math.min(0.95, (forestAffinity - 0.32) * 1.45)) {
+      const inTropicalBananaZone =
+        inLowerMoistValley || nearReservoirBank || marginBand > 0.16 || roadDist <= 30.0
+      if (inTropicalBananaZone && slope < 0.48 && bananaFrondList.length < targetBananaClumps) {
+        const replaceBias =
+          (inLowerMoistValley ? 0.36 : 0.24) +
+          (nearRoadEmbankment ? 0.14 : 0.0) +
+          (marginBand > 0.18 ? 0.12 : 0.0) +
+          (bananaGroveFbm > 0.44 ? 0.12 : 0.0)
+        if (hTrop < Math.min(0.56, replaceBias)) {
+          if (hTrop < 0.08 && bambooLeafList.length < maxBambooClumps) {
+            pushBambooClump(x, y, z, yaw, tiltX, tiltZ, h1, h2)
+          } else {
+            pushBananaClump(x, y, z, yaw, tiltX, tiltZ, h1, h2)
+          }
+          totalTreesPlaced++
+          continue
+        }
+      }
+
       // Generous 1.0x..1.92x scale -> 10.5m..21.8m wide overlapping multi-puff canopies!
       const sc = 1.0 + Math.min(0.92, (forestAffinity - 0.44) * 0.82 + h2 * 0.52)
       const tallVariant = h2 + slope * 0.3 > 0.58
@@ -3153,6 +3772,69 @@ export function createNaHangForestsAndMeadows(
     }
   }
 
+  // Pass T-VN: Clustered Vietnamese Homestead, Roadside-Embankment, Stream-Bank & Paddy-Corner Banana Groves
+  //            Ensures rich ~1,450 multi-stem banana clumps (`vườn chuối quanh bản & bờ suối`) on full valley maps!
+  if (terrain.worldWidthM >= 750 && bananaFrondList.length < targetBananaClumps) {
+    const bananaTopUpCandidates = 38000
+    for (
+      let bIdx = 1;
+      bIdx <= bananaTopUpCandidates && bananaFrondList.length < targetBananaClumps;
+      bIdx++
+    ) {
+      const seedIdx = treeCandidates + bIdx
+      const x = -halfW + halton(seedIdx, 2) * spanX
+      const z = -halfD + halton(seedIdx, 3) * spanZ
+
+      const roadDist = terrain.getRoadDistance?.(x, z) ?? 999.0
+      if (roadDist < 8.2) continue
+      if (!isClearOfWaterAndStructures(terrain, x, z, 4.8, 10.2, courtyards)) continue
+
+      const paddySigned = hasPaddyPolygons
+        ? samplePrecomputedPaddySignedInside(paddyFieldSet, x, z, 15.0)
+        : -Infinity
+      if (paddySigned > -3.25) continue
+
+      const y = terrain.getTerrainHeight(x, z)
+      const nearCoveShore =
+        y >= terrain.reservoirWaterY + 0.8 && y <= terrain.reservoirWaterY + 12.5
+      if (y < terrain.tailraceWaterY + 1.2 || (y > 82.0 && !nearCoveShore)) continue
+      if (roadDist < 14.5 && y >= terrain.reservoirWaterY + 2.5) continue
+
+      const n = terrain.getTerrainNormal(x, z, _tmpNormal)
+      const slope = 1.0 - Math.max(0.0, Math.min(1.0, n.y))
+      if (slope > 0.46) continue
+
+      const biome = terrain.getBiomeSample(x, z)
+      if (biome.built > 0.16 || biome.rock > 0.48 || biome.ndvi < 0.28) continue
+
+      const { clearingOpenness, marginBand } = evaluateClearingFactor(x, z, clearings)
+      // Allow banana groves along sunlit homestead garden edges (up to clearingOpenness 0.80)
+      if (clearingOpenness > 0.80) continue
+
+      const grovePatch = sampleCpuGouacheFbm(x * 0.032 - 6.1, z * 0.032 + 4.8)
+      const nearStreamOrRiver = y < terrain.tailraceWaterY + 22.0 || nearCoveShore
+      const nearLaneEmbankment = roadDist <= 30.0
+      const nearPaddyCorner = paddySigned >= -15.0 && paddySigned <= -3.25
+      const nearVillageEdge =
+        marginBand > 0.18 || (clearingOpenness > 0.16 && clearingOpenness <= 0.80)
+
+      const habitatScore =
+        grovePatch * 0.62 +
+        (nearStreamOrRiver ? 0.34 : 0.0) +
+        (nearLaneEmbankment ? 0.30 : 0.0) +
+        (nearPaddyCorner ? 0.44 : 0.0) +
+        (nearVillageEdge ? 0.36 : 0.0)
+      const h1 = hash11(seedIdx * 2.13 + 7.9)
+      const h2 = hash11(seedIdx * 3.87 + 31.4)
+      if (habitatScore < 0.38 || h1 > Math.min(0.95, (habitatScore - 0.24) * 1.65)) continue
+
+      const yaw = h1 * Math.PI * 2.0
+      const tiltX = (h2 - 0.5) * 0.08
+      const tiltZ = (h1 - 0.5) * 0.08
+      pushBananaClump(x, y, z, yaw, tiltX, tiltZ, h1, h2)
+    }
+  }
+
   // Build deterministic Komorebi canopy sunbeam anchors (~120-160 well-spaced anchors)
   const canopySunbeamAnchors = buildCanopySunbeamAnchors(
     terrain,
@@ -3164,7 +3846,7 @@ export function createNaHangForestsAndMeadows(
   )
 
   // 2. *The Wind Rises* 52,000-Tuft Velvety Sea of Grass & Sweeping FBM Wildflower Drifts
-  //    Strictly 100% clear of roadbeds (>= 4.45m), water, structures, and paved courtyards!
+  //    Strictly 100% clear of roadbeds (>= 4.45m), water, structures, paved courtyards, and flooded *Nà* paddies!
   const rawGrassList: InstanceTransformColor[] = []
   const rawWildflowerList: InstanceTransformColor[] = []
   const maxWildflowerTufts = Math.max(24, Math.round(maxGrassTufts * 0.19))
@@ -3178,7 +3860,7 @@ export function createNaHangForestsAndMeadows(
   const driftFreqZ = windRisesCfg.wildflowers.driftFreqXZ[1]
   const whiteTipHeightScale = windRisesCfg.wildflowers.whiteTipHeightScale
 
-  const pushWildflowerIfEligible = (
+  const pushBundPerimeterWildflower = (
     x: number,
     y: number,
     z: number,
@@ -3188,6 +3870,67 @@ export function createNaHangForestsAndMeadows(
     seedVal: number
   ): void => {
     if (rawWildflowerList.length >= maxWildflowerTufts) return
+    const wfRoll = hash11(seedVal * 5.71 + 23.4)
+    const clusterFbm = sampleCpuGouacheFbm(x * 0.22 + 4.3, z * 0.22 - 7.1)
+    // Yellow buttercup (#f5cc54) & ivory daisy (#f8faf0) specks right along bờ ruộng bunds (Ref 4 Totoro!)
+    const isIvoryDaisy = clusterFbm + (wfRoll - 0.5) * 0.35 > 0.54
+    const wfBundScale = 0.48 + hash11(seedVal * 3.91 + 12.7) * 0.14
+    if (isIvoryDaisy) {
+      _tmpColor2.copy(colWildflowerCrestWhite)
+      rawWildflowerList.push({
+        x,
+        y,
+        z,
+        yaw: wfRoll * Math.PI * 8.0,
+        tiltX: nz * 0.22,
+        tiltZ: -nx * 0.22,
+        nx,
+        ny,
+        nz,
+        scaleXZ: wfBundScale * 1.18,
+        scaleY: wfBundScale * whiteTipHeightScale,
+        r: _tmpColor2.r,
+        g: _tmpColor2.g,
+        b: _tmpColor2.b,
+      })
+    } else {
+      _tmpColor2.copy(colWildflowerButtercup)
+      rawWildflowerList.push({
+        x,
+        y,
+        z,
+        yaw: wfRoll * Math.PI * 8.0,
+        tiltX: nz * 0.22,
+        tiltZ: -nx * 0.22,
+        nx,
+        ny,
+        nz,
+        scaleXZ: wfBundScale * 1.14,
+        scaleY: wfBundScale * 0.58,
+        r: _tmpColor2.r,
+        g: _tmpColor2.g,
+        b: _tmpColor2.b,
+      })
+    }
+  }
+
+  const pushWildflowerIfEligible = (
+    x: number,
+    y: number,
+    z: number,
+    nx: number,
+    ny: number,
+    nz: number,
+    seedVal: number,
+    onBundRim = false
+  ): void => {
+    if (rawWildflowerList.length >= maxWildflowerTufts) return
+    if (onBundRim) {
+      if (hash11(seedVal * 7.13 + 3.7) < 0.52) {
+        pushBundPerimeterWildflower(x, y, z, nx, ny, nz, seedVal)
+      }
+      return
+    }
 
     // Project into wind-combed hillside coordinates so flowers form sweeping painted ribbons!
     const alongW = x * windUx + z * windUz
@@ -3241,6 +3984,118 @@ export function createNaHangForestsAndMeadows(
     })
   }
 
+  // Pass P0: Dedicated Contour `Bờ Ruộng` Bund Perimeter Ribbon (`|distToPolygonEdge| <= 0.65m`, `signedInside <= 0.35m`)
+  //          Plants short (`0.55x` height) ground-matched grassy bund tufts + yellow buttercup (#f5cc54) &
+  //          ivory daisy (#f8faf0) wildflower specks right along every paddy bund (Ref 4 Totoro)!
+  if (hasPaddyPolygons) {
+    const bundGrassCap = Math.min(3600, Math.max(24, Math.round(maxGrassTufts * 0.08)))
+    const bundFlowerCap = Math.min(900, Math.max(8, Math.round(maxWildflowerTufts * 0.14)))
+    let bundSeed = 90001
+    for (
+      let pIdx = 0;
+      pIdx < paddyFieldSet.parcels.length && rawGrassList.length < bundGrassCap;
+      pIdx++
+    ) {
+      const pc = paddyFieldSet.parcels[pIdx]
+      const nVerts = pc.count
+      for (
+        let eIdx = 0, prevIdx = nVerts - 1;
+        eIdx < nVerts && rawGrassList.length < bundGrassCap;
+        prevIdx = eIdx++
+      ) {
+        const ax = pc.vx[prevIdx]
+        const az = pc.vz[prevIdx]
+        const bx = pc.vx[eIdx]
+        const bz = pc.vz[eIdx]
+        const dx = bx - ax
+        const dz = bz - az
+        const segLen = Math.hypot(dx, dz)
+        if (segLen < 0.2) continue
+        const tx = dx / segLen
+        const tz = dz / segLen
+        const nxEdge = -tz
+        const nzEdge = tx
+        const steps = Math.max(1, Math.round(segLen / 0.62))
+
+        for (let st = 0; st < steps && rawGrassList.length < bundGrassCap; st++, bundSeed++) {
+          const rAlong = hash11(bundSeed * 1.79 + 4.1)
+          const rLat = hash11(bundSeed * 3.31 + 17.6)
+          const rKeep = hash11(bundSeed * 5.17 + 29.3)
+          if (rKeep > 0.86) continue
+
+          const t = (st + 0.15 + rAlong * 0.7) / steps
+          // Span [-0.58m, +0.58m] across edge normal; exact signedInside check below enforces [-0.65m, +0.35m]!
+          const latOff = (rLat - 0.5) * 1.12
+          const x = ax + dx * t + nxEdge * latOff
+          const z = az + dz * t + nzEdge * latOff
+          if (Math.abs(x) > halfW || Math.abs(z) > halfD) continue
+
+          const sIn = samplePrecomputedPaddySignedInside(paddyFieldSet, x, z, 0.85)
+          if (sIn > 0.35 || sIn < -0.65) continue
+
+          const roadDist = terrain.getRoadDistance?.(x, z) ?? 999.0
+          if (roadDist < 4.45) continue
+          if (!isClearOfWaterAndStructures(terrain, x, z, 2.1, 2.4, courtyards)) continue
+
+          const groundY = terrain.getTerrainHeight(x, z)
+          if (groundY < terrain.tailraceWaterY + 0.45) continue
+          if (roadDist < 14.8 && groundY >= terrain.reservoirWaterY + 2.5) continue
+
+          const n = terrain.getTerrainNormal(x, z, _tmpNormal)
+          if (1.0 - n.y > 0.48) continue
+
+          computeGhibliMeadowBaseColor(terrain, x, z, _tmpColor)
+          // Gentle bund-crown seating (0.00..0.22m) so short 0.55x tufts sit cleanly atop the low earthen bờ ruộng
+          const crownFrac = Math.max(0.0, 1.0 - Math.abs(sIn) / 0.34)
+          const bundLift =
+            Math.min(0.22, Math.max(0.0, pc.maxGroundY - groundY) * 0.5 + 0.08) *
+            crownFrac *
+            crownFrac
+          const y = groundY + bundLift
+
+          const baseSc = 0.88 + rLat * 0.34
+          rawGrassList.push({
+            x,
+            y,
+            z,
+            yaw: rAlong * Math.PI * 2.0,
+            tiltX: n.z * 0.24,
+            tiltZ: -n.x * 0.24,
+            nx: n.x,
+            ny: n.y,
+            nz: n.z,
+            scaleXZ: baseSc * 0.88,
+            scaleY: baseSc * 0.55 * (0.94 + rKeep * 0.14),
+            r: _tmpColor.r,
+            g: _tmpColor.g,
+            b: _tmpColor.b,
+          })
+
+          if (rawWildflowerList.length < bundFlowerCap && hash11(bundSeed * 6.43 + 8.9) < 0.34) {
+            pushBundPerimeterWildflower(x, y, z, n.x, n.y, n.z, bundSeed)
+          }
+        }
+      }
+    }
+  }
+
+  // Helper returning `[heightScale, widthScale, onBundRim]` for global grass passes (`0` = inside flooded paddy!)
+  const evaluateGrassPaddyScale = (
+    x: number,
+    z: number
+  ): readonly [number, number, boolean] | null => {
+    if (!hasPaddyPolygons) return null
+    const sIn = samplePrecomputedPaddySignedInside(paddyFieldSet, x, z, 1.5)
+    if (sIn > 0.35) return [0.0, 0.0, false]
+    if (sIn >= -0.65) return [0.55, 0.72, true]
+    if (sIn > -1.45) {
+      const ft = (-0.65 - sIn) / 0.8
+      const sm = ft * ft * (3.0 - 2.0 * ft)
+      return [0.55 + 0.45 * sm, 0.72 + 0.28 * sm, false]
+    }
+    return null
+  }
+
   // Pass A: Dense velvety sea across focal clearings, Tày foothill terraces, watermill gorge & village lawns
   let haltonSeed = 1
   const passACap = Math.max(Math.min(maxGrassTufts, 64), Math.round(maxGrassTufts * 0.54))
@@ -3270,6 +4125,12 @@ export function createNaHangForestsAndMeadows(
       const z = zone.center[1] + dz
       if (Math.abs(x) > halfW || Math.abs(z) > halfD) continue
 
+      const paddyMod = evaluateGrassPaddyScale(x, z)
+      if (paddyMod && paddyMod[0] <= 0.0) continue
+      const pHeightMul = paddyMod ? paddyMod[0] : 1.0
+      const pWidthMul = paddyMod ? paddyMod[1] : 1.0
+      const onBundRim = paddyMod ? paddyMod[2] : false
+
       const r1 = hash11(haltonSeed * 2.17 + 5.3)
       const r2 = hash11(haltonSeed * 4.91 + 19.7)
 
@@ -3278,7 +4139,7 @@ export function createNaHangForestsAndMeadows(
         0.0,
         (dist - zone.innerRadiusM * 0.84) / Math.max(1.0, rMax - zone.innerRadiusM * 0.84)
       )
-      const keepProb = (1.0 - edgeT * edgeT * 0.85) * (0.72 + 0.36 * patchFbm)
+      const keepProb = onBundRim ? 1.0 : (1.0 - edgeT * edgeT * 0.85) * (0.72 + 0.36 * patchFbm)
       if (r1 > keepProb) continue
 
       const roadDist = terrain.getRoadDistance?.(x, z) ?? 999.0
@@ -3310,13 +4171,13 @@ export function createNaHangForestsAndMeadows(
         nx: n.x,
         ny: n.y,
         nz: n.z,
-        scaleXZ: tuftScale * 1.38,
-        scaleY: tuftScale * (0.92 + r1 * 0.28),
+        scaleXZ: tuftScale * 1.38 * pWidthMul,
+        scaleY: tuftScale * (0.92 + r1 * 0.28) * pHeightMul,
         r: _tmpColor.r,
         g: _tmpColor.g,
         b: _tmpColor.b,
       })
-      pushWildflowerIfEligible(x, y, z, n.x, n.y, n.z, haltonSeed)
+      pushWildflowerIfEligible(x, y, z, n.x, n.y, n.z, haltonSeed, onBundRim)
     }
   }
 
@@ -3329,6 +4190,12 @@ export function createNaHangForestsAndMeadows(
 
     const roadDist = terrain.getRoadDistance?.(x, z) ?? 999.0
     if (roadDist < 4.45 || roadDist > 16.5) continue
+    const paddyMod = evaluateGrassPaddyScale(x, z)
+    if (paddyMod && paddyMod[0] <= 0.0) continue
+    const pHeightMul = paddyMod ? paddyMod[0] : 1.0
+    const pWidthMul = paddyMod ? paddyMod[1] : 1.0
+    const onBundRim = paddyMod ? paddyMod[2] : false
+
     if (!isClearOfWaterAndStructures(terrain, x, z, 2.1, 2.5, courtyards)) continue
 
     const y = terrain.getTerrainHeight(x, z)
@@ -3343,7 +4210,7 @@ export function createNaHangForestsAndMeadows(
 
     const vergeFade = 1.0 - Math.max(0.0, (roadDist - 8.5) / 8.0) * 0.45
     const r1 = hash11(haltonSeed * 1.91 + 7.4)
-    if (r1 > vergeFade * 0.92) continue
+    if (!onBundRim && r1 > vergeFade * 0.92) continue
 
     computeGhibliMeadowBaseColor(terrain, x, z, _tmpColor)
     const r2 = hash11(haltonSeed * 3.47 + 15.2)
@@ -3359,13 +4226,13 @@ export function createNaHangForestsAndMeadows(
       nx: n.x,
       ny: n.y,
       nz: n.z,
-      scaleXZ: sc * 1.35,
-      scaleY: sc * (0.90 + r1 * 0.28),
+      scaleXZ: sc * 1.35 * pWidthMul,
+      scaleY: sc * (0.90 + r1 * 0.28) * pHeightMul,
       r: _tmpColor.r,
       g: _tmpColor.g,
       b: _tmpColor.b,
     })
-    pushWildflowerIfEligible(x, y, z, n.x, n.y, n.z, haltonSeed)
+    pushWildflowerIfEligible(x, y, z, n.x, n.y, n.z, haltonSeed, onBundRim)
   }
 
   // Pass C: Sunlit riverside & reservoir cove grassy banks
@@ -3381,6 +4248,12 @@ export function createNaHangForestsAndMeadows(
       y >= terrain.reservoirWaterY + 0.75 && y <= terrain.reservoirWaterY + 12.0
     if (!onTailraceBank && !onReservoirBank) continue
 
+    const paddyMod = evaluateGrassPaddyScale(x, z)
+    if (paddyMod && paddyMod[0] <= 0.0) continue
+    const pHeightMul = paddyMod ? paddyMod[0] : 1.0
+    const pWidthMul = paddyMod ? paddyMod[1] : 1.0
+    const onBundRim = paddyMod ? paddyMod[2] : false
+
     const roadDist = terrain.getRoadDistance?.(x, z) ?? 999.0
     if (roadDist < 4.45) continue
     if (roadDist < 14.8 && y >= terrain.reservoirWaterY + 2.5) continue
@@ -3394,7 +4267,7 @@ export function createNaHangForestsAndMeadows(
 
     const bankPatch = sampleCpuGouacheFbm(x * 0.034 + 9.2, z * 0.034 - 4.6)
     const r1 = hash11(haltonSeed * 2.33 + 13.8)
-    if (r1 > 0.48 + bankPatch * 0.55) continue
+    if (!onBundRim && r1 > 0.48 + bankPatch * 0.55) continue
 
     computeGhibliMeadowBaseColor(terrain, x, z, _tmpColor)
     const r2 = hash11(haltonSeed * 4.09 + 21.6)
@@ -3409,13 +4282,13 @@ export function createNaHangForestsAndMeadows(
       nx: n.x,
       ny: n.y,
       nz: n.z,
-      scaleXZ: sc * 1.36,
-      scaleY: sc * (0.94 + r1 * 0.28),
+      scaleXZ: sc * 1.36 * pWidthMul,
+      scaleY: sc * (0.94 + r1 * 0.28) * pHeightMul,
       r: _tmpColor.r,
       g: _tmpColor.g,
       b: _tmpColor.b,
     })
-    pushWildflowerIfEligible(x, y, z, n.x, n.y, n.z, haltonSeed)
+    pushWildflowerIfEligible(x, y, z, n.x, n.y, n.z, haltonSeed, onBundRim)
   }
 
   // Pass D: Continuous velvety hillsides & terraced contour benches across the valley
@@ -3428,11 +4301,17 @@ export function createNaHangForestsAndMeadows(
     const x = -halfW + halton(haltonSeed, 2) * spanX
     const z = -halfD + halton(haltonSeed, 3) * spanZ
 
+    const paddyMod = evaluateGrassPaddyScale(x, z)
+    if (paddyMod && paddyMod[0] <= 0.0) continue
+    const pHeightMul = paddyMod ? paddyMod[0] : 1.0
+    const pWidthMul = paddyMod ? paddyMod[1] : 1.0
+    const onBundRim = paddyMod ? paddyMod[2] : false
+
     const patchVal = sampleCpuGouacheFbm(x * 0.024 + 11.4, z * 0.024 - 7.9)
-    if (patchVal < 0.20) continue
+    if (!onBundRim && patchVal < 0.20) continue
 
     const r1 = hash11(haltonSeed * 1.63 + 9.2)
-    if (r1 > (patchVal - 0.14) * 1.95) continue
+    if (!onBundRim && r1 > (patchVal - 0.14) * 1.95) continue
 
     const roadDist = terrain.getRoadDistance?.(x, z) ?? 999.0
     if (roadDist < 4.5) continue
@@ -3469,13 +4348,13 @@ export function createNaHangForestsAndMeadows(
       nx: n.x,
       ny: n.y,
       nz: n.z,
-      scaleXZ: sc * 1.34,
-      scaleY: sc * (0.92 + r1 * 0.28),
+      scaleXZ: sc * 1.34 * pWidthMul,
+      scaleY: sc * (0.92 + r1 * 0.28) * pHeightMul,
       r: _tmpColor.r,
       g: _tmpColor.g,
       b: _tmpColor.b,
     })
-    pushWildflowerIfEligible(x, y, z, n.x, n.y, n.z, haltonSeed)
+    pushWildflowerIfEligible(x, y, z, n.x, n.y, n.z, haltonSeed, onBundRim)
   }
 
   // Pass E: Low Ghibli meadow fern & woodland edge shrub rosettes along grove margins & damp clearings
@@ -3489,6 +4368,9 @@ export function createNaHangForestsAndMeadows(
     const fernRoadDist = terrain.getRoadDistance?.(x, z) ?? 999.0
     if (fernRoadDist < 6.2) continue
     if (!isClearOfWaterAndStructures(terrain, x, z, 2.5, 3.4, courtyards)) continue
+    if (hasPaddyPolygons && samplePrecomputedPaddySignedInside(paddyFieldSet, x, z, 1.2) > -0.75) {
+      continue
+    }
 
     const y = terrain.getTerrainHeight(x, z)
     if (y < terrain.tailraceWaterY + 0.65) continue
@@ -3547,7 +4429,7 @@ export function createNaHangForestsAndMeadows(
 
   const { culmGeometry, leafCrownGeometry } = buildBambooGeometries()
   const bambooLeafCrownLod1 = buildBambooLeafCrownLod1Geometry()
-  const { stemGeometry, frondCrownGeometry } = buildBananaPalmGeometries()
+  const { stemGeometry, frondCrownGeometry, frondCrownLod1Geometry } = buildBananaPalmGeometries()
   const grassGeom = buildRibbonGrassTuftGeometry()
   const grassGeomLod1 = buildRibbonGrassTuftLod1Geometry()
   const wildflowerGeom = buildGhibliWildflowerTuftGeometry()
@@ -3566,10 +4448,19 @@ export function createNaHangForestsAndMeadows(
     swayScale: 0.9,
   })
   const frondCanopyMaterial = createPainterlyCanopyMaterial(sharedUniforms, {
-    name: 'NaHangBananaAndBambooFoliageGouache',
+    name: 'NaHangBambooFeatheredFoliageGouache',
     isBlossom: false,
     doubleSided: true,
     swayScale: 1.25,
+  })
+  const bananaFrondMaterial = createPainterlyCanopyMaterial(sharedUniforms, {
+    name: 'NaHangVietnameseBananaFrondGouache',
+    isBlossom: false,
+    doubleSided: true,
+    swayScale: 1.32,
+    sssColorHex: '#a8df4e',
+    sunlitRimHex: '#b4e458',
+    sssStrength: 0.62,
   })
   const barkMaterial = createGhibliGouacheMaterial({
     color: 0xffffff,
@@ -3581,6 +4472,10 @@ export function createNaHangForestsAndMeadows(
     name: 'NaHangTreeBarkGouache',
   })
   const bambooCulmMaterial = createBambooCulmMaterial(sharedUniforms)
+  const bananaStemMaterial = createBambooCulmMaterial(sharedUniforms, {
+    vertexColors: true,
+    name: 'NaHangVietnameseBananaStemAndBunchGouache',
+  })
   const grassMaterial = createRibbonGrassMaterial(sharedUniforms)
   const wildflowerMaterial = createWildflowerTuftMaterial(sharedUniforms)
   const fernMaterial = createRibbonGrassMaterial(sharedUniforms, { isFernShrub: true })
@@ -3680,17 +4575,18 @@ export function createNaHangForestsAndMeadows(
 
   const bananaFronds = buildSpatialChunkedInstancedLayer(
     frondCrownGeometry,
-    frondCanopyMaterial,
+    bananaFrondMaterial,
     bananaFrondList,
     'NaHangBananaPalmFronds',
     true,
     'canopy',
     group,
-    chunkRecords
+    chunkRecords,
+    frondCrownLod1Geometry
   )
   const bananaStems = buildSpatialChunkedInstancedLayer(
     stemGeometry,
-    bambooCulmMaterial,
+    bananaStemMaterial,
     bananaStemList,
     'NaHangBananaPseudostems',
     false,
@@ -3799,11 +4695,11 @@ export function createNaHangForestsAndMeadows(
       qualityTier === 'high' ? 1.0 : qualityTier === 'balanced' ? ms.balancedScale : ms.fastScale
     const isFast = qualityTier === 'fast'
     const isBalanced = qualityTier === 'balanced'
-    const treeCullSq = isFast ? 920 * 920 : isBalanced ? 1350 * 1350 : 1750 * 1750
-    const trunkCullSq = isFast ? 165 * 165 : isBalanced ? 260 * 260 : 400 * 400
-    const lodSplitSq = isFast ? 115 * 115 : isBalanced ? 190 * 190 : 260 * 260
-    const canopyShadowSq = isBalanced ? 210 * 210 : 460 * 460
-    const trunkShadowSq = isBalanced ? 140 * 140 : 460 * 460
+    const treeCullSq = isFast ? 920 * 920 : isBalanced ? 1100 * 1100 : 1750 * 1750
+    const trunkCullSq = isFast ? 165 * 165 : isBalanced ? 235 * 235 : 400 * 400
+    const lodSplitSq = isFast ? 115 * 115 : isBalanced ? 175 * 175 : 260 * 260
+    const canopyShadowSq = isBalanced ? 165 * 165 : 460 * 460
+    const trunkShadowSq = isBalanced ? 115 * 115 : 460 * 460
 
     const grassLod0Sq = isFast ? -1 : isBalanced ? 38 * 38 : 52 * 52
     const grassMaxSq = isFast ? 88 * 88 : isBalanced ? 155 * 155 : 215 * 215
@@ -3968,6 +4864,7 @@ export function createNaHangForestsAndMeadows(
     bambooLeafCrownLod1.dispose()
     stemGeometry.dispose()
     frondCrownGeometry.dispose()
+    frondCrownLod1Geometry.dispose()
     grassGeom.dispose()
     grassGeomLod1.dispose()
     wildflowerGeom.dispose()
@@ -3976,8 +4873,10 @@ export function createNaHangForestsAndMeadows(
     canopyLeafMaterial.dispose()
     blossomCanopyMaterial.dispose()
     frondCanopyMaterial.dispose()
+    bananaFrondMaterial.dispose()
     barkMaterial.dispose()
     bambooCulmMaterial.dispose()
+    bananaStemMaterial.dispose()
     grassMaterial.dispose()
     wildflowerMaterial.dispose()
     fernMaterial.dispose()

@@ -1039,7 +1039,7 @@ function createKazuoOgaTerrainMaterial(
     name: isSkirt ? 'NaHangHorizonSkirtGouache' : 'NaHangCoreTerrainGouache',
   })
 
-  mat.customProgramCacheKey = () => `nahang_terrain_kazuo_oga_v4_${isSkirt ? 'skirt' : 'core'}`
+  mat.customProgramCacheKey = () => `nahang_terrain_kazuo_oga_v5_${isSkirt ? 'skirt' : 'core'}`
 
   mat.onBeforeCompile = (shader: THREE.WebGLProgramParametersWithUniforms) => {
     bindSharedGhibliUniforms(shader.uniforms, sharedUniforms)
@@ -1076,6 +1076,9 @@ function createKazuoOgaTerrainMaterial(
     shader.uniforms.uColCountryTrackSand = { value: new THREE.Color('#dfcf9e') }
     shader.uniforms.uColCountryTrackOchre = { value: new THREE.Color('#c8b482') }
     shader.uniforms.uColCountryCloverCrown = { value: new THREE.Color('#5aa438') }
+    // Ref 4 (My Neighbor Totoro) irrigated Tày valley-loam & lush spring-crop alluvial benches
+    shader.uniforms.uColAlluvialValleyLoam = { value: new THREE.Color('#9e8458') }
+    shader.uniforms.uColAlluvialSpringCrop = { value: new THREE.Color('#78ba46') }
 
     shader.vertexShader = shader.vertexShader
       .replace(
@@ -1140,6 +1143,8 @@ function createKazuoOgaTerrainMaterial(
         uniform vec3 uColCountryTrackSand;
         uniform vec3 uColCountryTrackOchre;
         uniform vec3 uColCountryCloverCrown;
+        uniform vec3 uColAlluvialValleyLoam;
+        uniform vec3 uColAlluvialSpringCrop;
 
         ${GHIBLI_COMMON_GLSL}
         ${GHIBLI_WIND_GLSL}
@@ -1218,6 +1223,52 @@ function createKazuoOgaTerrainMaterial(
             smoothstep(0.56, 0.76, wildflowerCluster) *
             smoothstep(0.70, 0.88, wildflowerSpeck);
           turfAlbedo = mix(turfAlbedo, uColWildflowerButter, wildflowerMask * 0.68);
+
+          // 1B. Fertile Alluvial Valley-Floor Undertones (46m–66m gentle Tày *Nà* cropland benches):
+          // Gently enriches low-slope valley meadows/cropland outside roads & rivers with warm irrigated
+          // Tày valley-loam (#9e8458) & lush spring-crop (#78ba46) gouache tones so flooded contour rice
+          // paddies and bờ ruộng bunds nestle organically into the valley floor (Ref 4 Totoro).
+          if (uSkirtFactor < 0.5 && slope < 0.17) {
+            float relValleyY = vGhibliWorldPos.y - uTailraceY;
+            float alluvialElevMask =
+              smoothstep(1.8, 4.2, relValleyY) * (1.0 - smoothstep(19.5, 25.5, relValleyY));
+            float alluvialSlopeMask = 1.0 - smoothstep(0.055, 0.165, slope);
+            float alluvialBiomeMask =
+              smoothstep(0.30, 0.66, bMeadow) *
+              (1.0 - smoothstep(0.38, 0.68, bForest)) *
+              (1.0 - smoothstep(0.06, 0.24, bBuilt)) *
+              (1.0 - smoothstep(0.08, 0.26, bRock));
+            float alluvialMask = alluvialElevMask * alluvialSlopeMask * alluvialBiomeMask;
+            if (alluvialMask > 0.005) {
+              float loamPatch = ghibliFbm2D(vGhibliWorldPos.xz * 0.062 + vec2(-5.4, 8.9));
+              float furrowBrush = ghibliBrushGrain(
+                vec2(
+                  vGhibliWorldPos.x * 0.48 + vGhibliWorldPos.z * 0.18,
+                  vGhibliWorldPos.z * 0.44 - vGhibliWorldPos.x * 0.18
+                )
+              );
+              float hollowMoisture = clamp(
+                0.42 - curvature * 0.45 + (0.5 - midBrush) * 0.28,
+                0.0,
+                1.0
+              );
+              float loamDab =
+                smoothstep(0.44, 0.76, loamPatch + (furrowBrush - 0.5) * 0.20) *
+                (0.48 + 0.52 * hollowMoisture);
+              vec3 fertileCropBase = mix(
+                uColAlluvialSpringCrop,
+                mix(uColSpringMeadow, uColGoldenChartreuse, 0.34),
+                gouacheDab * 0.46
+              );
+              vec3 irrigatedAlluvial = mix(
+                fertileCropBase,
+                uColAlluvialValleyLoam,
+                loamDab * 0.44
+              );
+              irrigatedAlluvial *= 0.96 + 0.07 * furrowBrush - 0.04 * hollowMoisture;
+              turfAlbedo = mix(turfAlbedo, irrigatedAlluvial, alluvialMask * 0.58);
+            }
+          }
 
           // 2. Warm Sunlit Ochre-Sienna & Buff Limestone Karst Cliffs with Vertical Rock-Stratum Brush Strokes!
           float horizArc = vGhibliWorldPos.x * 0.078 - vGhibliWorldPos.z * 0.068;
