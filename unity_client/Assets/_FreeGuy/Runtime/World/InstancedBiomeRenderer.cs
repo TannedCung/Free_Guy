@@ -200,6 +200,22 @@ namespace FreeGuy.World
             public bool BlockGrass;
         }
 
+        private struct PaddyParcelPolygon2D
+        {
+            public Vector2[] Vertices;
+            public Vector2[] EdgeAB;
+            public float[] EdgeLenSq;
+            public float[] EdgeLen;
+            public float MinX;
+            public float MaxX;
+            public float MinZ;
+            public float MaxZ;
+            public float WaterSurfaceY;
+            public float BundRidgeHeightM;
+            public int Seed;
+        }
+
+        [SerializeField] private TextAsset fieldsSpecJsonAsset;
         [SerializeField] private Mesh broadleafMesh;
         [SerializeField] private Material broadleafMaterial;
         [SerializeField] private Mesh hoaBanMesh;
@@ -226,7 +242,7 @@ namespace FreeGuy.World
         [SerializeField] private float maxTreeCullDistanceM = 1650.0f;
         [SerializeField] private float maxGrassCullDistanceM = 230.0f;
         [SerializeField] private float maxWildflowerCullDistanceM = 210.0f;
-        [SerializeField] private float maxBananaFernCullDistanceM = 620.0f;
+        [SerializeField] private float maxBananaFernCullDistanceM = 960.0f;
         [SerializeField] private float maxFireflyCullDistanceM = 250.0f;
         [SerializeField] private float maxKomorebiCullDistanceM = 460.0f;
         [SerializeField] private float maxPollenCullDistanceM = 175.0f;
@@ -277,6 +293,14 @@ namespace FreeGuy.World
         public int FireflyInstanceCount { get; private set; }
         public int KomorebiShaftInstanceCount { get; private set; }
         public int SunlitPollenInstanceCount { get; private set; }
+        public int PaddyParcelCount { get; private set; }
+        public int BundGrassInstanceCount { get; private set; }
+        public int BundWildflowerInstanceCount { get; private set; }
+
+        public void SetFieldsSpecJson(TextAsset specAsset)
+        {
+            fieldsSpecJsonAsset = specAsset;
+        }
 
         public void ConfigureSharedBreezeAndKomorebi(
             int maxGrassHigh = 52000,
@@ -351,7 +375,7 @@ namespace FreeGuy.World
                 maxTreeCullDistanceM = 920.0f;
                 maxGrassCullDistanceM = 0.0f;
                 maxWildflowerCullDistanceM = 0.0f;
-                maxBananaFernCullDistanceM = 180.0f;
+                maxBananaFernCullDistanceM = 320.0f;
                 maxFireflyCullDistanceM = 120.0f;
                 maxKomorebiCullDistanceM = 190.0f;
                 maxPollenCullDistanceM = 0.0f;
@@ -364,7 +388,7 @@ namespace FreeGuy.World
                 maxTreeCullDistanceM = 1080.0f;
                 maxGrassCullDistanceM = 135.0f;
                 maxWildflowerCullDistanceM = 115.0f;
-                maxBananaFernCullDistanceM = 240.0f;
+                maxBananaFernCullDistanceM = 480.0f;
                 maxFireflyCullDistanceM = 160.0f;
                 maxKomorebiCullDistanceM = 250.0f;
                 maxPollenCullDistanceM = 95.0f;
@@ -377,7 +401,7 @@ namespace FreeGuy.World
                 maxTreeCullDistanceM = 1650.0f;
                 maxGrassCullDistanceM = 230.0f;
                 maxWildflowerCullDistanceM = 210.0f;
-                maxBananaFernCullDistanceM = 620.0f;
+                maxBananaFernCullDistanceM = 960.0f;
                 maxFireflyCullDistanceM = 250.0f;
                 maxKomorebiCullDistanceM = 460.0f;
                 maxPollenCullDistanceM = 175.0f;
@@ -421,8 +445,8 @@ namespace FreeGuy.World
         {
             if (m == null) return;
             m.enableInstancing = true;
-            m.SetColor("_BacklitColor", new Color(0.74f, 0.94f, 0.36f, 1f));
-            m.SetFloat("_SwayAmplitude", 0.36f);
+            m.SetColor("_BacklitColor", new Color(0.659f, 0.875f, 0.306f, 1f)); // #a8df4e sunlit tàu lá chuối translucency
+            m.SetFloat("_SwayAmplitude", 0.42f);
             m.SetFloat("_IsWildflower", 0.0f);
             m.SetFloat("_IsFirefly", 0.0f);
             m.SetFloat("_IsGroundFoliage", 0.0f);
@@ -588,7 +612,10 @@ namespace FreeGuy.World
                 grassTuftMesh = BuildGrassBladeClusterMesh();
             }
             if (wildflowerMesh == null)    wildflowerMesh    = BuildWildflowerClusterMesh();
-            if (bananaPalmMesh == null)    bananaPalmMesh    = BuildBananaPalmClusterMesh();
+            if (bananaPalmMesh == null || bananaPalmMesh.name != "VnBananaGrove3Stem_Mesh")
+            {
+                bananaPalmMesh = BuildBananaPalmClusterMesh();
+            }
             if (riverbankFernMesh == null) riverbankFernMesh = BuildRiverbankFernClusterMesh();
             if (fireflyMesh == null)       fireflyMesh       = BuildSpiritFireflyClusterMesh();
             if (komorebiShaftMesh == null) komorebiShaftMesh = BuildKomorebiShaftClusterMesh();
@@ -657,6 +684,9 @@ namespace FreeGuy.World
             }
             else if (bananaPalmMaterial != null)
             {
+                bananaPalmMaterial.enableInstancing = true;
+                bananaPalmMaterial.SetColor("_BacklitColor", new Color(0.659f, 0.875f, 0.306f, 1f));
+                bananaPalmMaterial.SetFloat("_SwayAmplitude", 0.42f);
                 bananaPalmMaterial.SetFloat("_CullMode", 0.0f);
                 bananaPalmMaterial.SetFloat("_IsGroundFoliage", 0.0f);
             }
@@ -855,6 +885,9 @@ namespace FreeGuy.World
             FireflyInstanceCount = 0;
             KomorebiShaftInstanceCount = 0;
             SunlitPollenInstanceCount = 0;
+            PaddyParcelCount = 0;
+            BundGrassInstanceCount = 0;
+            BundWildflowerInstanceCount = 0;
 
             if (scatterMap == null || heightSampler == null)
             {
@@ -905,6 +938,8 @@ namespace FreeGuy.World
             ExclusionCircle2D[] landmarkCircles = BuildLandmarkAndCameraClearanceCircles(manifest);
             ExclusionBox2D[] exclusionBoxes = BuildStructuralExclusionBoxes();
             MeadowClearingZone[] clearings = BuildFocalMeadowClearings(worldW, worldD, manifest);
+            PaddyParcelPolygon2D[] paddyParcels = LoadPaddyParcels(heightSampler);
+            PaddyParcelCount = paddyParcels.Length;
 
             float marginX = halfW - 8.0f;
             float marginZ = halfD - 8.0f;
@@ -912,16 +947,20 @@ namespace FreeGuy.World
             float spanZ = marginZ * 2.0f;
 
             // =========================================================================
-            // Pass 1: Quasi-Random Halton(2, 3) Multi-Species Forest, Hoa Ban & Bamboo
+            // Pass 1: Quasi-Random Halton(2, 3) Multi-Species Forest, Hoa Ban, Bamboo
+            //   + Vietnamese Tropical Banana Grove Replacement (~32% of y < 82m canopy)
+            //   + 100% Flooded Nà Paddy-Interior & Bund Clearance
             // =========================================================================
-            const int treeCandidates = 18500;
-            const int maxBroadleafCount = 3350;
+            const int treeCandidates = 20500;
+            const int maxBroadleafCount = 3150;
             const int maxHoaBanCount = 110;
-            const int maxBambooCount = 1650;
+            const int maxBambooCount = 2050;
+            const int targetBananaCount = 1200;
 
             int placedBroadleaf = 0;
             int placedHoaBan = 0;
             int placedBamboo = 0;
+            int placedBananas = 0;
             List<CanopyCrownCandidate> canopyCrowns = new List<CanopyCrownCandidate>(2048);
             Vector2[] activeHeroGroves = (_customHeroGrovesXZ != null && _customHeroGrovesXZ.Length > 0)
                 ? _customHeroGrovesXZ
@@ -931,13 +970,24 @@ namespace FreeGuy.World
             {
                 if (placedBroadleaf >= maxBroadleafCount &&
                     placedHoaBan >= maxHoaBanCount &&
-                    placedBamboo >= maxBambooCount)
+                    placedBamboo >= maxBambooCount &&
+                    placedBananas >= targetBananaCount)
                 {
                     break;
                 }
 
                 float px = -marginX + Halton(idx, 2) * spanX;
                 float pz = -marginZ + Halton(idx, 3) * spanZ;
+
+                // Keep all trees, bamboo & banana palms 100% outside flooded Nà paddy water & narrow bờ ruộng bunds
+                float paddySignedInset = -9999f;
+                float paddyEdgeDist = 9999f;
+                if (paddyParcels.Length > 0 &&
+                    EvaluatePaddySignedInset(px, pz, paddyParcels, out paddySignedInset, out paddyEdgeDist, out _) &&
+                    paddySignedInset > -2.50f)
+                {
+                    continue;
+                }
 
                 float y = heightSampler.SampleTerrainHeight(px, pz);
                 float waterY = heightSampler.SampleWaterSurfaceY(px, pz);
@@ -984,16 +1034,18 @@ namespace FreeGuy.World
 
                 bool nearTailraceBank = !heightSampler.IsUpstreamOfDam(px, pz) && (y < waterY + 14.5f);
                 bool nearReservoirCove = heightSampler.IsUpstreamOfDam(px, pz) && (y < waterY + 12.0f);
+                bool nearPaddyOuterMargin = paddyEdgeDist <= 18.0f;
 
-                // (a) Clustered Bamboo & Shan Tuyết Tea Groves along riverbanks, cove shores, and foothill terraces
+                // (a) Clustered Bamboo (Tre / Bương) & Shan Tuyết Tea Groves along riverbanks, cove shores & field footslopes
                 float bambooAffinity = density.g * 1.18f
-                    + (nearTailraceBank || nearReservoirCove ? 0.24f : 0f)
+                    + (nearTailraceBank || nearReservoirCove ? 0.26f : 0f)
+                    + (nearPaddyOuterMargin ? 0.22f : 0f)
                     + marginBand * 0.22f;
                 if (placedBamboo < maxBambooCount &&
                     n.y >= 0.58f &&
                     bambooAffinity > 0.30f &&
-                    h3 > 0.56f &&
-                    h1 < bambooAffinity * 1.05f)
+                    h3 > 0.54f &&
+                    h1 < bambooAffinity * 1.06f)
                 {
                     float sc = 0.94f + h2 * 0.56f;
                     Vector3 scaleVec = new Vector3(sc, sc * (0.92f + h1 * 0.18f), sc);
@@ -1019,7 +1071,7 @@ namespace FreeGuy.World
                 // (b) Restrained blush-pink Hoa Ban highland accents (~3% of canopy on hillside margins & overlooks)
                 float forestSignal = density.r * (0.76f + groveMacro * 0.52f) - clearingOpenness * 0.65f;
                 bool uplandSlope = (y - waterY) > 10.5f;
-                bool marginBlossom = uplandSlope && (
+                bool marginBlossom = uplandSlope && paddySignedInset <= -3.25f && (
                     (marginBand > 0.38f && density.r > 0.22f && h2 > 0.91f && h3 < 0.42f) ||
                     (forestSignal > 0.42f && h2 > 0.968f && h3 < 0.48f));
                 if (placedHoaBan < maxHoaBanCount && n.y >= 0.58f && marginBlossom)
@@ -1045,46 +1097,86 @@ namespace FreeGuy.World
                     continue;
                 }
 
-                // (c) Lush Interlocking Tropical Broadleaf Canopy Groves:
-                //     3 distinct 9x14 crown-normal-baked Ghibli silhouettes (0 = wide Chò chỉ, 1 = tiered Sau sau, 2 = rounded dome)
-                if (placedBroadleaf < maxBroadleafCount &&
-                    density.r > 0.20f &&
+                // (c) Lush Interlocking Tropical Canopy Groves:
+                //     On warm humid valley floors & village/stream/field margins (y < 82m), replace ~32% of generic
+                //     broadleaf slots with authentic clumping 3-stem Vietnamese Banana Groves & Bamboo!
+                if (density.r > 0.20f &&
                     forestSignal > 0.24f &&
                     h1 < Mathf.Min(0.96f, forestSignal * 1.38f))
                 {
-                    byte treeVariant;
-                    if (h3 > 0.88f || (marginBand > 0.28f && (idx % 3 == 1)))
+                    if (y < 82.0f && (placedBananas < targetBananaCount || placedBamboo < maxBambooCount))
                     {
-                        treeVariant = 1; // 3-tiered Sau sau highland silhouette
-                    }
-                    else if (groveMacro > 0.52f ? (h2 < 0.56f) : (idx % 3 == 0))
-                    {
-                        treeVariant = 0; // Wide spreading Chò chỉ umbrella canopy
-                    }
-                    else
-                    {
-                        treeVariant = 2; // Plush rounded highland botanical dome
+                        float valleyWarmth = Mathf.Clamp01((82.0f - y) / 34.0f);
+                        float replaceProb = 0.24f + 0.14f * valleyWarmth
+                            + (nearTailraceBank || nearReservoirCove ? 0.15f : 0f)
+                            + (nearPaddyOuterMargin ? 0.22f : 0f)
+                            + marginBand * 0.16f;
+                        float hTrop = Hash11(idx * 89 + 617);
+                        if (hTrop < Mathf.Min(0.68f, replaceProb))
+                        {
+                            bool chooseBanana = placedBananas < targetBananaCount && (h2 < 0.76f || placedBamboo >= maxBambooCount);
+                            if (chooseBanana && n.y >= 0.54f)
+                            {
+                                float bSc = 0.90f + h2 * 0.48f;
+                                Vector3 bScaleVec = new Vector3(bSc, bSc * (0.94f + h3 * 0.18f), bSc);
+                                Quaternion bRot = Quaternion.Euler(n.z * 5.5f, yawDeg, -n.x * 5.5f);
+                                ChunkAccumulator bChunk = GetChunkAt(px, pz);
+                                bChunk.BananaPalmMatrices.Add(Matrix4x4.TRS(new Vector3(px, y, pz), bRot, bScaleVec));
+                                bChunk.BananaPalmColors.Add(ComputeBananaFernTintLinear(h1, h2));
+                                bChunk.ExpandY(y - 0.9f, y + 4.9f * bScaleVec.y);
+                                placedBananas++;
+                                continue;
+                            }
+                            if (placedBamboo < maxBambooCount && n.y >= 0.56f)
+                            {
+                                float bmSc = 0.94f + h2 * 0.54f;
+                                Vector3 bmScaleVec = new Vector3(bmSc, bmSc * (0.92f + h1 * 0.18f), bmSc);
+                                ChunkAccumulator bmChunk = GetChunkAt(px, pz);
+                                bmChunk.BambooMatrices.Add(Matrix4x4.TRS(new Vector3(px, y, pz), rot, bmScaleVec));
+                                bmChunk.BambooColors.Add(ComputeBambooTintLinear(h1, h2));
+                                bmChunk.ExpandY(y - 0.8f, y + 8.5f * bmScaleVec.y);
+                                placedBamboo++;
+                                continue;
+                            }
+                        }
                     }
 
-                    float scXZ = 1.02f + Mathf.Min(0.82f, (forestSignal - 0.20f) * 0.55f + h2 * 0.48f);
-                    float scY = scXZ * ((treeVariant == 1) ? (0.96f + h3 * 0.22f) : (0.90f + h3 * 0.20f));
-                    ChunkAccumulator chunk = GetChunkAt(px, pz);
-                    chunk.BroadleafMatrices.Add(Matrix4x4.TRS(new Vector3(px, y, pz), rot, new Vector3(scXZ, scY, scXZ)));
-                    chunk.BroadleafColors.Add(ComputeBroadleafTintLinear(h1, h2, h3, marginBand, y - waterY));
-                    chunk.BroadleafVariants.Add(treeVariant);
-                    chunk.ExpandY(y - 1.1f, y + 11.4f * scY);
-                    placedBroadleaf++;
-                    canopyCrowns.Add(new CanopyCrownCandidate
+                    if (placedBroadleaf < maxBroadleafCount && paddySignedInset <= -3.25f)
                     {
-                        X = px,
-                        GroundY = y,
-                        CrownY = y + ((treeVariant == 1) ? 7.5f : 7.0f) * scY,
-                        Z = pz,
-                        CrownRadiusM = ((treeVariant == 0) ? 3.45f : 3.10f) * scXZ,
-                        Kind = 0,
-                        PriorityScore = ComputeKomorebiCrownPriority(px, pz, marginBand, 0, h2, activeHeroGroves),
-                        Seed = h3
-                    });
+                        byte treeVariant;
+                        if (h3 > 0.88f || (marginBand > 0.28f && (idx % 3 == 1)))
+                        {
+                            treeVariant = 1; // 3-tiered Sau sau highland silhouette
+                        }
+                        else if (groveMacro > 0.52f ? (h2 < 0.56f) : (idx % 3 == 0))
+                        {
+                            treeVariant = 0; // Wide spreading Chò chỉ umbrella canopy
+                        }
+                        else
+                        {
+                            treeVariant = 2; // Plush rounded highland botanical dome
+                        }
+
+                        float scXZ = 1.02f + Mathf.Min(0.82f, (forestSignal - 0.20f) * 0.55f + h2 * 0.48f);
+                        float scY = scXZ * ((treeVariant == 1) ? (0.96f + h3 * 0.22f) : (0.90f + h3 * 0.20f));
+                        ChunkAccumulator chunk = GetChunkAt(px, pz);
+                        chunk.BroadleafMatrices.Add(Matrix4x4.TRS(new Vector3(px, y, pz), rot, new Vector3(scXZ, scY, scXZ)));
+                        chunk.BroadleafColors.Add(ComputeBroadleafTintLinear(h1, h2, h3, marginBand, y - waterY));
+                        chunk.BroadleafVariants.Add(treeVariant);
+                        chunk.ExpandY(y - 1.1f, y + 11.4f * scY);
+                        placedBroadleaf++;
+                        canopyCrowns.Add(new CanopyCrownCandidate
+                        {
+                            X = px,
+                            GroundY = y,
+                            CrownY = y + ((treeVariant == 1) ? 7.5f : 7.0f) * scY,
+                            Z = pz,
+                            CrownRadiusM = ((treeVariant == 0) ? 3.45f : 3.10f) * scXZ,
+                            Kind = 0,
+                            PriorityScore = ComputeKomorebiCrownPriority(px, pz, marginBand, 0, h2, activeHeroGroves),
+                            Seed = h3
+                        });
+                    }
                 }
             }
 
@@ -1100,6 +1192,13 @@ namespace FreeGuy.World
             {
                 float px = -marginX + Halton(idx, 5) * spanX;
                 float pz = -marginZ + Halton(idx, 7) * spanZ;
+
+                if (paddyParcels.Length > 0 &&
+                    EvaluatePaddySignedInset(px, pz, paddyParcels, out float karstInset0, out _, out _) &&
+                    karstInset0 > -3.40f)
+                {
+                    continue;
+                }
 
                 float y = heightSampler.SampleTerrainHeight(px, pz);
                 float waterY = heightSampler.SampleWaterSurfaceY(px, pz);
@@ -1171,6 +1270,12 @@ namespace FreeGuy.World
                 {
                     continue;
                 }
+                if (paddyParcels.Length > 0 &&
+                    EvaluatePaddySignedInset(placeX, placeZ, paddyParcels, out float karstInset1, out _, out _) &&
+                    karstInset1 > -3.40f)
+                {
+                    continue;
+                }
 
                 float sinkY = steepKarstCliff ? -0.36f : -0.22f;
                 byte karstVar = (steepKarstCliff || (rockyBankLedge && h1 > 0.42f)) ? (byte)0 : (byte)1;
@@ -1218,9 +1323,26 @@ namespace FreeGuy.World
                         TryPlaceGrassTuft(
                             pt.x, pt.y, r1, r2, 1.04f,
                             scatterMap, heightSampler, worldW, worldD, halfW, halfD,
-                            roadSegments, landmarkCircles, exclusionBoxes, GetChunkAt, ref placedGrass);
+                            roadSegments, landmarkCircles, exclusionBoxes, paddyParcels, GetChunkAt, ref placedGrass);
                     }
                 }
+            }
+
+            // 3A-bis: Delicate cropped grassy bờ ruộng bund perimeters (|edgeDist| <= 0.65m, Ref 4 Totoro)
+            if (paddyParcels.Length > 0 && placedGrass < maxGrassTufts)
+            {
+                BundGrassInstanceCount = PlacePaddyBundShortGrass(
+                    paddyParcels,
+                    heightSampler,
+                    roadSegments,
+                    landmarkCircles,
+                    exclusionBoxes,
+                    marginX,
+                    marginZ,
+                    GetChunkAt,
+                    maxGrassTufts,
+                    ref placedGrass,
+                    ref grassHaltonIdx);
             }
 
             // 3B: Continuous velvety grass sea across focal sunlit clearings & Tày foothill terraces
@@ -1251,7 +1373,7 @@ namespace FreeGuy.World
                     TryPlaceGrassTuft(
                         px, pz, r1, r2, 1.04f - edgeT * 0.22f,
                         scatterMap, heightSampler, worldW, worldD, halfW, halfD,
-                        roadSegments, landmarkCircles, exclusionBoxes, GetChunkAt, ref placedGrass);
+                        roadSegments, landmarkCircles, exclusionBoxes, paddyParcels, GetChunkAt, ref placedGrass);
                 }
             }
 
@@ -1272,13 +1394,15 @@ namespace FreeGuy.World
                 TryPlaceGrassTuft(
                     px, pz, r1, r2, 0.98f,
                     scatterMap, heightSampler, worldW, worldD, halfW, halfD,
-                    roadSegments, landmarkCircles, exclusionBoxes, GetChunkAt, ref placedGrass);
+                    roadSegments, landmarkCircles, exclusionBoxes, paddyParcels, GetChunkAt, ref placedGrass);
             }
             GrassInstanceCount = placedGrass;
 
             // =========================================================================
-            // Pass 4: Studio Ghibli Wind-Combed Wildflower Drifts & Kiki Poppy Borders (~6,800 clusters)
+            // Pass 4: Studio Ghibli Wind-Combed Wildflower Drifts, Kiki Poppy Borders
+            //         & Totoro Bờ Ruộng Bund Buttercup/Daisy Rims (~6,800 clusters)
             //   - Ref 1 (Wind Rises): Lacy creamy-white crests (#f8faf0, 1.15x tall) + salmon-rose cosmos (#f29b8e)
+            //   - Ref 4 (Totoro): Golden buttercups (#f5cc54) & white daisies (#f8faf0) along bờ ruộng bunds
             //   - Ref 6 (Howl): Alpine flower sea with golden buttercups (#f5cc54) & violet lupines (#8974c9)
             //   - Ref 7 (Kiki): Scarlet poppies (#e64536) & cosmos flanking two-track country lanes!
             // =========================================================================
@@ -1316,20 +1440,37 @@ namespace FreeGuy.World
                             preferCountryLanePoppy: true,
                             _whiteTipHeightScale,
                             scatterMap, heightSampler, worldW, worldD, halfW, halfD,
-                            roadSegments, landmarkCircles, exclusionBoxes, GetChunkAt, ref placedWildflowers);
+                            roadSegments, landmarkCircles, exclusionBoxes, paddyParcels, GetChunkAt, ref placedWildflowers);
                     }
                 }
             }
 
+            // 4A-bis: My Neighbor Totoro (Ref 4) Golden Buttercup (#f5cc54) & White Daisy (#f8faf0) Bờ Ruộng Bund Perimeters
+            if (paddyParcels.Length > 0 && placedWildflowers < maxWildflowers)
+            {
+                BundWildflowerInstanceCount = PlacePaddyBundWildflowers(
+                    paddyParcels,
+                    heightSampler,
+                    roadSegments,
+                    landmarkCircles,
+                    exclusionBoxes,
+                    marginX,
+                    marginZ,
+                    GetChunkAt,
+                    maxWildflowers,
+                    ref placedWildflowers,
+                    ref wfSeedIdx);
+            }
+
             // 4B: Wind-combed FBM wildflower swaths (driftFreqXZ = [0.055, 0.11]) across focal sunlit clearings
             Vector2 windCombDir = new Vector2(0.82f, -0.57f).normalized;
-            for (int cIdx = 0; cIdx < clearings.Length && placedWildflowers < 4750; cIdx++)
+            for (int cIdx = 0; cIdx < clearings.Length && placedWildflowers < 5350; cIdx++)
             {
                 MeadowClearingZone zone = clearings[cIdx];
                 float rMax = zone.OuterRadiusM * 1.02f;
                 int wfSamples = Mathf.RoundToInt(rMax * rMax * 0.74f * zone.GrassBoost);
 
-                for (int s = 0; s < wfSamples && placedWildflowers < 4750; s++, wfSeedIdx++)
+                for (int s = 0; s < wfSamples && placedWildflowers < 5350; s++, wfSeedIdx++)
                 {
                     float dx = (Halton(wfSeedIdx, 3) * 2.0f - 1.0f) * rMax;
                     float dz = (Halton(wfSeedIdx, 5) * 2.0f - 1.0f) * rMax;
@@ -1355,7 +1496,7 @@ namespace FreeGuy.World
                         preferCountryLanePoppy: false,
                         _whiteTipHeightScale,
                         scatterMap, heightSampler, worldW, worldD, halfW, halfD,
-                        roadSegments, landmarkCircles, exclusionBoxes, GetChunkAt, ref placedWildflowers);
+                        roadSegments, landmarkCircles, exclusionBoxes, paddyParcels, GetChunkAt, ref placedWildflowers);
                 }
             }
 
@@ -1381,26 +1522,24 @@ namespace FreeGuy.World
                     preferCountryLanePoppy: false,
                     _whiteTipHeightScale,
                     scatterMap, heightSampler, worldW, worldD, halfW, halfD,
-                    roadSegments, landmarkCircles, exclusionBoxes, GetChunkAt, ref placedWildflowers);
+                    roadSegments, landmarkCircles, exclusionBoxes, paddyParcels, GetChunkAt, ref placedWildflowers);
             }
             WildflowerInstanceCount = placedWildflowers;
 
             // =========================================================================
-            // Pass 5: Broad-Leaf Banana Palms & Lush Riverbank Ferns (~450 instances)
-            //   Framing Tày homestead courtyards, the watermill flume & La Cà Quán bank
-            //   while strictly respecting all camera sightline & spillway clearances!
+            // Pass 5: Clumping 3-Stem Vietnamese Banana Groves (~1,200) & Riverbank Ferns (~265)
+            //   Framing Tày homestead courtyards, country lanes, waterwheels, outer field margins
+            //   & La Cà Quán bank while strictly clearing paddy interiors & camera sightlines!
             // =========================================================================
-            const int targetBananaCount = 190;
             const int targetFernCount = 265;
-            int placedBananas = 0;
             int placedFerns = 0;
             int tropIdx = 1;
 
-            TropicalFrameAnchor[] tropicalAnchors = BuildTropicalFramingAnchors(manifest);
+            TropicalFrameAnchor[] tropicalAnchors = BuildTropicalFramingAnchors(manifest, paddyParcels);
             for (int aIdx = 0; aIdx < tropicalAnchors.Length; aIdx++)
             {
                 TropicalFrameAnchor anchor = tropicalAnchors[aIdx];
-                int ringSamples = anchor.PreferFerns ? 68 : 54;
+                int ringSamples = anchor.PreferFerns ? 72 : 96;
                 for (int s = 0; s < ringSamples; s++, tropIdx++)
                 {
                     if (placedBananas >= targetBananaCount && placedFerns >= targetFernCount) break;
@@ -1413,7 +1552,7 @@ namespace FreeGuy.World
 
                     float h1 = Hash11(tropIdx * 41 + 307);
                     float h2 = Hash11(tropIdx * 67 + 523);
-                    bool wantFern = anchor.PreferFerns ? (h1 < 0.68f) : (h1 < 0.46f);
+                    bool wantFern = anchor.PreferFerns ? (h1 < 0.62f) : (h1 < 0.24f);
                     if (wantFern && placedFerns >= targetFernCount) wantFern = false;
                     if (!wantFern && placedBananas >= targetBananaCount) wantFern = true;
 
@@ -1421,7 +1560,7 @@ namespace FreeGuy.World
                     {
                         TryPlaceRiverbankFern(
                             px, pz, h1, h2,
-                            heightSampler, roadSegments, landmarkCircles, exclusionBoxes,
+                            heightSampler, roadSegments, landmarkCircles, exclusionBoxes, paddyParcels,
                             GetChunkAt, ref placedFerns);
                     }
                     else if (!wantFern && placedBananas < targetBananaCount)
@@ -1429,14 +1568,14 @@ namespace FreeGuy.World
                         TryPlaceBananaPalm(
                             px, pz, h1, h2,
                             scatterMap, heightSampler, worldW, worldD, halfW, halfD,
-                            roadSegments, landmarkCircles, exclusionBoxes,
+                            roadSegments, landmarkCircles, exclusionBoxes, paddyParcels,
                             GetChunkAt, ref placedBananas);
                     }
                 }
             }
 
-            // Fill remaining riverbank fern & hillside creek banana quota along moist Sông Gâm & cove margins
-            const int bankCandidates = 6800;
+            // Fill remaining Vietnamese banana grove & riverbank fern quota across warm humid valley slopes (y < 82m)
+            const int bankCandidates = 22000;
             for (int k = 1; k <= bankCandidates && (placedBananas < targetBananaCount || placedFerns < targetFernCount); k++, tropIdx++)
             {
                 float px = -marginX + Halton(tropIdx, 5) * spanX;
@@ -1445,26 +1584,27 @@ namespace FreeGuy.World
                 float y = heightSampler.SampleTerrainHeight(px, pz);
                 float waterY = heightSampler.SampleWaterSurfaceY(px, pz);
                 float aboveWater = y - waterY;
-                if (aboveWater < 0.45f || aboveWater > 11.5f) continue;
+                if (aboveWater < 0.45f || (y >= 82.0f && aboveWater > 11.5f)) continue;
 
-                float bankNoise = SampleCpuFbm(px * 0.032f + 6.1f, pz * 0.032f - 4.8f);
-                if (bankNoise < 0.48f) continue;
+                float bankNoise = SampleCpuFbm(px * 0.030f + 6.1f, pz * 0.030f - 4.8f);
+                float minNoise = aboveWater <= 11.5f ? 0.44f : 0.52f;
+                if (bankNoise < minNoise) continue;
 
                 float h1 = Hash11(tropIdx * 37 + 829);
                 float h2 = Hash11(tropIdx * 61 + 193);
-                if (placedFerns < targetFernCount && aboveWater < 5.5f && h1 < 0.62f)
+                if (placedFerns < targetFernCount && aboveWater < 5.5f && h1 < 0.56f)
                 {
                     TryPlaceRiverbankFern(
                         px, pz, h1, h2,
-                        heightSampler, roadSegments, landmarkCircles, exclusionBoxes,
+                        heightSampler, roadSegments, landmarkCircles, exclusionBoxes, paddyParcels,
                         GetChunkAt, ref placedFerns);
                 }
-                else if (placedBananas < targetBananaCount && aboveWater >= 1.15f)
+                else if (placedBananas < targetBananaCount && aboveWater >= 1.10f && y < 82.0f)
                 {
                     TryPlaceBananaPalm(
                         px, pz, h1, h2,
                         scatterMap, heightSampler, worldW, worldD, halfW, halfD,
-                        roadSegments, landmarkCircles, exclusionBoxes,
+                        roadSegments, landmarkCircles, exclusionBoxes, paddyParcels,
                         GetChunkAt, ref placedBananas);
                 }
             }
@@ -1990,9 +2130,26 @@ namespace FreeGuy.World
             RoadSegment2D[] roadSegments,
             ExclusionCircle2D[] landmarkCircles,
             ExclusionBox2D[] exclusionBoxes,
+            PaddyParcelPolygon2D[] paddyParcels,
             Func<float, float, ChunkAccumulator> getChunkAt,
             ref int placedGrass)
         {
+            float paddyInset = -9999f;
+            float paddyEdgeDist = 9999f;
+            float nearestBundTopY = -9999f;
+            bool onPaddyBund = false;
+            if (paddyParcels != null &&
+                paddyParcels.Length > 0 &&
+                EvaluatePaddySignedInset(px, pz, paddyParcels, out paddyInset, out paddyEdgeDist, out nearestBundTopY))
+            {
+                // Strictly exclude all tall wild meadow grass inside flooded Nà rice paddy interiors (inset > 0.35m)
+                if (paddyInset > 0.35f)
+                {
+                    return;
+                }
+                onPaddyBund = paddyEdgeDist <= 0.65f;
+            }
+
             float y = heightSampler.SampleTerrainHeight(px, pz);
             float waterY = heightSampler.SampleWaterSurfaceY(px, pz);
             if (y < waterY + 0.55f)
@@ -2010,13 +2167,16 @@ namespace FreeGuy.World
                 return;
             }
 
-            if (!SampleScatterClearance(scatterMap, worldW, worldD, halfW, halfD, px, pz, 1.35f, out Color density))
+            if (!onPaddyBund)
             {
-                return;
-            }
-            if (density.b < 0.12f && density.r < 0.20f && density.g < 0.22f)
-            {
-                return;
+                if (!SampleScatterClearance(scatterMap, worldW, worldD, halfW, halfD, px, pz, 1.35f, out Color density))
+                {
+                    return;
+                }
+                if (density.b < 0.12f && density.r < 0.20f && density.g < 0.22f)
+                {
+                    return;
+                }
             }
             if (IsBlockedByExclusions(px, pz, isTree: false, y >= heightSampler.ReservoirWaterY + 2.0f, roadSegments, landmarkCircles, exclusionBoxes))
             {
@@ -2027,12 +2187,21 @@ namespace FreeGuy.World
             Vector3 upTransferred = Vector3.Lerp(n, Vector3.up, 0.86f).normalized;
             Quaternion rot = Quaternion.FromToRotation(Vector3.up, upTransferred) * Quaternion.Euler(0f, r1 * 360f, 0f);
             float sc = (0.88f + r2 * 0.48f) * scaleWeight;
-            Vector3 scaleVec = new Vector3(sc * 1.14f, sc * (0.94f + r1 * 0.28f), sc * 1.14f);
+            float widthScale = onPaddyBund ? 0.80f : 1.14f;
+            float heightScale = onPaddyBund ? 0.52f : 1.0f;
+            Vector3 scaleVec = new Vector3(sc * widthScale, sc * (0.94f + r1 * 0.28f) * heightScale, sc * widthScale);
+
+            float seatY = y;
+            if (onPaddyBund && nearestBundTopY > y)
+            {
+                float bundCrestBlend = 1.0f - Mathf.SmoothStep(0.14f, 0.62f, paddyEdgeDist);
+                seatY = Mathf.Lerp(y, Mathf.Max(y, nearestBundTopY - 0.10f), bundCrestBlend);
+            }
 
             ChunkAccumulator chunk = getChunkAt(px, pz);
-            chunk.GrassMatrices.Add(Matrix4x4.TRS(new Vector3(px, y, pz), rot, scaleVec));
+            chunk.GrassMatrices.Add(Matrix4x4.TRS(new Vector3(px, seatY, pz), rot, scaleVec));
             chunk.GrassColors.Add(ComputeMeadowGrassTintLinear(px, pz, r1, r2));
-            chunk.ExpandY(y - 0.2f, y + 1.25f);
+            chunk.ExpandY(seatY - 0.2f, seatY + 1.25f);
             placedGrass++;
         }
 
@@ -2053,9 +2222,25 @@ namespace FreeGuy.World
             RoadSegment2D[] roadSegments,
             ExclusionCircle2D[] landmarkCircles,
             ExclusionBox2D[] exclusionBoxes,
+            PaddyParcelPolygon2D[] paddyParcels,
             Func<float, float, ChunkAccumulator> getChunkAt,
             ref int placedWildflowers)
         {
+            float paddyInset = -9999f;
+            float paddyEdgeDist = 9999f;
+            float nearestBundTopY = -9999f;
+            bool onPaddyBund = false;
+            if (paddyParcels != null &&
+                paddyParcels.Length > 0 &&
+                EvaluatePaddySignedInset(px, pz, paddyParcels, out paddyInset, out paddyEdgeDist, out nearestBundTopY))
+            {
+                if (paddyInset > 0.35f)
+                {
+                    return;
+                }
+                onPaddyBund = paddyEdgeDist <= 0.65f;
+            }
+
             float y = heightSampler.SampleTerrainHeight(px, pz);
             float waterY = heightSampler.SampleWaterSurfaceY(px, pz);
             if (y < waterY + 0.65f || !IsDryAround(heightSampler, px, pz, 1.6f, 0.36f))
@@ -2069,31 +2254,219 @@ namespace FreeGuy.World
                 return;
             }
 
-            if (!SampleScatterClearance(scatterMap, worldW, worldD, halfW, halfD, px, pz, 1.40f, out Color density))
+            if (!onPaddyBund)
             {
-                return;
-            }
-            if (density.b < 0.14f && density.r < 0.24f)
-            {
-                return;
+                if (!SampleScatterClearance(scatterMap, worldW, worldD, halfW, halfD, px, pz, 1.40f, out Color density))
+                {
+                    return;
+                }
+                if (density.b < 0.14f && density.r < 0.24f)
+                {
+                    return;
+                }
             }
             if (IsBlockedByExclusions(px, pz, isTree: false, y >= heightSampler.ReservoirWaterY + 2.0f, roadSegments, landmarkCircles, exclusionBoxes))
             {
                 return;
             }
 
-            Vector4 petalTint = ComputeWildflowerPetalTintLinear(px, pz, r2, r3, preferCountryLanePoppy, out bool isWhiteCrest);
-            float sc = 0.90f + r2 * 0.46f;
-            float heightBoost = isWhiteCrest ? whiteTipHeightScale : 1.0f;
+            Vector4 petalTint;
+            float sc;
+            float heightBoost;
+            if (onPaddyBund)
+            {
+                petalTint = ComputePaddyBundWildflowerTintLinear(r2, r3);
+                sc = 0.74f + r2 * 0.20f;
+                heightBoost = 0.56f;
+            }
+            else
+            {
+                petalTint = ComputeWildflowerPetalTintLinear(px, pz, r2, r3, preferCountryLanePoppy, out bool isWhiteCrest);
+                sc = 0.90f + r2 * 0.46f;
+                heightBoost = isWhiteCrest ? whiteTipHeightScale : 1.0f;
+            }
+
             Vector3 scaleVec = new Vector3(sc, sc * (0.94f + r1 * 0.24f) * heightBoost, sc);
             Vector3 upTransferred = Vector3.Lerp(n, Vector3.up, 0.86f).normalized;
             Quaternion rot = Quaternion.FromToRotation(Vector3.up, upTransferred) * Quaternion.Euler(0f, r1 * 360f, 0f);
 
+            float seatY = y;
+            if (onPaddyBund && nearestBundTopY > y)
+            {
+                float bundCrestBlend = 1.0f - Mathf.SmoothStep(0.14f, 0.62f, paddyEdgeDist);
+                seatY = Mathf.Lerp(y, Mathf.Max(y, nearestBundTopY - 0.08f), bundCrestBlend);
+            }
+
             ChunkAccumulator chunk = getChunkAt(px, pz);
-            chunk.WildflowerMatrices.Add(Matrix4x4.TRS(new Vector3(px, y, pz), rot, scaleVec));
+            chunk.WildflowerMatrices.Add(Matrix4x4.TRS(new Vector3(px, seatY, pz), rot, scaleVec));
             chunk.WildflowerColors.Add(petalTint);
-            chunk.ExpandY(y - 0.15f, y + 1.25f);
+            chunk.ExpandY(seatY - 0.15f, seatY + 1.25f);
             placedWildflowers++;
+        }
+
+        private static int PlacePaddyBundShortGrass(
+            PaddyParcelPolygon2D[] paddyParcels,
+            WorldHeightSampler heightSampler,
+            RoadSegment2D[] roadSegments,
+            ExclusionCircle2D[] landmarkCircles,
+            ExclusionBox2D[] exclusionBoxes,
+            float marginX,
+            float marginZ,
+            Func<float, float, ChunkAccumulator> getChunkAt,
+            int maxGrassTufts,
+            ref int placedGrass,
+            ref int grassHaltonIdx)
+        {
+            const int maxBundGrass = 1850;
+            int added = 0;
+
+            for (int pIdx = 0; pIdx < paddyParcels.Length && added < maxBundGrass && placedGrass < maxGrassTufts; pIdx++)
+            {
+                PaddyParcelPolygon2D parcel = paddyParcels[pIdx];
+                int nVerts = parcel.Vertices.Length;
+                for (int e = 0; e < nVerts && added < maxBundGrass && placedGrass < maxGrassTufts; e++)
+                {
+                    float edgeLen = parcel.EdgeLen[e];
+                    if (edgeLen < 0.35f) continue;
+
+                    Vector2 a = parcel.Vertices[e];
+                    Vector2 ab = parcel.EdgeAB[e];
+                    Vector2 tang = ab / edgeLen;
+                    Vector2 perp = new Vector2(-tang.y, tang.x);
+
+                    int samples = Mathf.Max(1, Mathf.RoundToInt(edgeLen * 0.95f));
+                    for (int s = 0; s < samples && added < maxBundGrass && placedGrass < maxGrassTufts; s++, grassHaltonIdx++)
+                    {
+                        int seed = parcel.Seed * 73 + e * 31 + s * 17 + grassHaltonIdx;
+                        float t = Mathf.Clamp01((s + 0.18f + Hash11(seed + 11) * 0.64f) / samples);
+                        float lat = (Hash11(seed + 29) * 2.0f - 1.0f) * 0.46f;
+                        Vector2 pt = a + ab * t + perp * lat;
+                        if (Mathf.Abs(pt.x) > marginX || Mathf.Abs(pt.y) > marginZ) continue;
+
+                        if (!EvaluatePaddySignedInset(pt.x, pt.y, paddyParcels, out float maxInset, out float minEdgeDist, out float bundTopY))
+                        {
+                            continue;
+                        }
+                        if (maxInset > 0.32f || minEdgeDist > 0.65f)
+                        {
+                            continue;
+                        }
+
+                        float y = heightSampler.SampleTerrainHeight(pt.x, pt.y);
+                        float waterY = heightSampler.SampleWaterSurfaceY(pt.x, pt.y);
+                        if (y < waterY + 0.35f) continue;
+                        if (IsBlockedByExclusions(pt.x, pt.y, isTree: false, y >= heightSampler.ReservoirWaterY + 2.0f, roadSegments, landmarkCircles, exclusionBoxes))
+                        {
+                            continue;
+                        }
+
+                        Vector3 n = heightSampler.SampleTerrainNormal(pt.x, pt.y);
+                        float r1 = Hash11(seed + 53);
+                        float r2 = Hash11(seed + 97);
+                        Vector3 upTransferred = Vector3.Lerp(n, Vector3.up, 0.90f).normalized;
+                        Quaternion rot = Quaternion.FromToRotation(Vector3.up, upTransferred) * Quaternion.Euler(0f, r1 * 360f, 0f);
+
+                        float scXZ = 0.68f + r2 * 0.24f;
+                        float scY = 0.46f + r1 * 0.16f;
+                        float crestBlend = 1.0f - Mathf.SmoothStep(0.14f, 0.62f, minEdgeDist);
+                        float seatY = bundTopY > y ? Mathf.Lerp(y, Mathf.Max(y, bundTopY - 0.09f), crestBlend) : y;
+
+                        ChunkAccumulator chunk = getChunkAt(pt.x, pt.y);
+                        chunk.GrassMatrices.Add(Matrix4x4.TRS(new Vector3(pt.x, seatY, pt.y), rot, new Vector3(scXZ, scY, scXZ)));
+                        chunk.GrassColors.Add(ComputeMeadowGrassTintLinear(pt.x, pt.y, r1, r2));
+                        chunk.ExpandY(seatY - 0.15f, seatY + 0.75f);
+                        placedGrass++;
+                        added++;
+                    }
+                }
+            }
+
+            return added;
+        }
+
+        private static int PlacePaddyBundWildflowers(
+            PaddyParcelPolygon2D[] paddyParcels,
+            WorldHeightSampler heightSampler,
+            RoadSegment2D[] roadSegments,
+            ExclusionCircle2D[] landmarkCircles,
+            ExclusionBox2D[] exclusionBoxes,
+            float marginX,
+            float marginZ,
+            Func<float, float, ChunkAccumulator> getChunkAt,
+            int maxWildflowers,
+            ref int placedWildflowers,
+            ref int wfSeedIdx)
+        {
+            const int maxBundWildflowers = 680;
+            int added = 0;
+
+            for (int pIdx = 0; pIdx < paddyParcels.Length && added < maxBundWildflowers && placedWildflowers < maxWildflowers; pIdx++)
+            {
+                PaddyParcelPolygon2D parcel = paddyParcels[pIdx];
+                int nVerts = parcel.Vertices.Length;
+                for (int e = 0; e < nVerts && added < maxBundWildflowers && placedWildflowers < maxWildflowers; e++)
+                {
+                    float edgeLen = parcel.EdgeLen[e];
+                    if (edgeLen < 0.75f) continue;
+
+                    Vector2 a = parcel.Vertices[e];
+                    Vector2 ab = parcel.EdgeAB[e];
+                    Vector2 tang = ab / edgeLen;
+                    Vector2 perp = new Vector2(-tang.y, tang.x);
+
+                    int samples = Mathf.Max(1, Mathf.RoundToInt(edgeLen * 0.42f));
+                    for (int s = 0; s < samples && added < maxBundWildflowers && placedWildflowers < maxWildflowers; s++, wfSeedIdx++)
+                    {
+                        int seed = parcel.Seed * 97 + e * 43 + s * 23 + wfSeedIdx;
+                        if (Hash11(seed + 7) > 0.78f) continue;
+
+                        float t = Mathf.Clamp01((s + 0.15f + Hash11(seed + 19) * 0.70f) / samples);
+                        float lat = (Hash11(seed + 37) * 2.0f - 1.0f) * 0.44f;
+                        Vector2 pt = a + ab * t + perp * lat;
+                        if (Mathf.Abs(pt.x) > marginX || Mathf.Abs(pt.y) > marginZ) continue;
+
+                        if (!EvaluatePaddySignedInset(pt.x, pt.y, paddyParcels, out float maxInset, out float minEdgeDist, out float bundTopY))
+                        {
+                            continue;
+                        }
+                        if (maxInset > 0.30f || minEdgeDist > 0.65f)
+                        {
+                            continue;
+                        }
+
+                        float y = heightSampler.SampleTerrainHeight(pt.x, pt.y);
+                        float waterY = heightSampler.SampleWaterSurfaceY(pt.x, pt.y);
+                        if (y < waterY + 0.35f) continue;
+                        if (IsBlockedByExclusions(pt.x, pt.y, isTree: false, y >= heightSampler.ReservoirWaterY + 2.0f, roadSegments, landmarkCircles, exclusionBoxes))
+                        {
+                            continue;
+                        }
+
+                        Vector3 n = heightSampler.SampleTerrainNormal(pt.x, pt.y);
+                        float r1 = Hash11(seed + 61);
+                        float r2 = Hash11(seed + 83);
+                        float r3 = Hash11(seed + 109);
+                        Vector4 petalTint = ComputePaddyBundWildflowerTintLinear(r2, r3);
+
+                        float scXZ = 0.72f + r2 * 0.20f;
+                        float scY = (0.50f + r1 * 0.15f);
+                        Vector3 upTransferred = Vector3.Lerp(n, Vector3.up, 0.90f).normalized;
+                        Quaternion rot = Quaternion.FromToRotation(Vector3.up, upTransferred) * Quaternion.Euler(0f, r1 * 360f, 0f);
+
+                        float crestBlend = 1.0f - Mathf.SmoothStep(0.14f, 0.62f, minEdgeDist);
+                        float seatY = bundTopY > y ? Mathf.Lerp(y, Mathf.Max(y, bundTopY - 0.07f), crestBlend) : y;
+
+                        ChunkAccumulator chunk = getChunkAt(pt.x, pt.y);
+                        chunk.WildflowerMatrices.Add(Matrix4x4.TRS(new Vector3(pt.x, seatY, pt.y), rot, new Vector3(scXZ, scY, scXZ)));
+                        chunk.WildflowerColors.Add(petalTint);
+                        chunk.ExpandY(seatY - 0.12f, seatY + 0.75f);
+                        placedWildflowers++;
+                        added++;
+                    }
+                }
+            }
+
+            return added;
         }
 
         private static void TryPlaceBananaPalm(
@@ -2110,9 +2483,18 @@ namespace FreeGuy.World
             RoadSegment2D[] roadSegments,
             ExclusionCircle2D[] landmarkCircles,
             ExclusionBox2D[] exclusionBoxes,
+            PaddyParcelPolygon2D[] paddyParcels,
             Func<float, float, ChunkAccumulator> getChunkAt,
             ref int placedBananas)
         {
+            if (paddyParcels != null &&
+                paddyParcels.Length > 0 &&
+                EvaluatePaddySignedInset(px, pz, paddyParcels, out float paddyInset, out _, out _) &&
+                paddyInset > -2.50f)
+            {
+                return;
+            }
+
             float y = heightSampler.SampleTerrainHeight(px, pz);
             float waterY = heightSampler.SampleWaterSurfaceY(px, pz);
             if (y < waterY + 0.90f || !IsDryAround(heightSampler, px, pz, 3.0f, 0.45f))
@@ -2121,7 +2503,7 @@ namespace FreeGuy.World
             }
 
             Vector3 n = heightSampler.SampleTerrainNormal(px, pz);
-            if (n.y < 0.56f)
+            if (n.y < 0.54f)
             {
                 return;
             }
@@ -2131,20 +2513,20 @@ namespace FreeGuy.World
                 return;
             }
 
-            // Use full tree-level sightline, road, courtyard & spillway clearance so 2.8m fronds never block cameras!
+            // Use full tree-level sightline, road, courtyard & spillway clearance so 3.6m fronds never block cameras!
             if (IsBlockedByExclusions(px, pz, isTree: true, y >= heightSampler.ReservoirWaterY + 2.0f, roadSegments, landmarkCircles, exclusionBoxes))
             {
                 return;
             }
 
-            float sc = 0.88f + h2 * 0.44f;
+            float sc = 0.88f + h2 * 0.48f;
             Vector3 scaleVec = new Vector3(sc, sc * (0.94f + h1 * 0.18f), sc);
             Quaternion rot = Quaternion.Euler(n.z * 6f, h1 * 360f, -n.x * 6f);
 
             ChunkAccumulator chunk = getChunkAt(px, pz);
             chunk.BananaPalmMatrices.Add(Matrix4x4.TRS(new Vector3(px, y, pz), rot, scaleVec));
             chunk.BananaPalmColors.Add(ComputeBananaFernTintLinear(h1, h2));
-            chunk.ExpandY(y - 0.6f, y + 4.2f * scaleVec.y);
+            chunk.ExpandY(y - 0.9f, y + 4.9f * scaleVec.y);
             placedBananas++;
         }
 
@@ -2157,9 +2539,18 @@ namespace FreeGuy.World
             RoadSegment2D[] roadSegments,
             ExclusionCircle2D[] landmarkCircles,
             ExclusionBox2D[] exclusionBoxes,
+            PaddyParcelPolygon2D[] paddyParcels,
             Func<float, float, ChunkAccumulator> getChunkAt,
             ref int placedFerns)
         {
+            if (paddyParcels != null &&
+                paddyParcels.Length > 0 &&
+                EvaluatePaddySignedInset(px, pz, paddyParcels, out float paddyInset, out _, out _) &&
+                paddyInset > -0.85f)
+            {
+                return;
+            }
+
             float y = heightSampler.SampleTerrainHeight(px, pz);
             float waterY = heightSampler.SampleWaterSurfaceY(px, pz);
             if (y < waterY + 0.35f || !IsDryAround(heightSampler, px, pz, 1.4f, 0.15f))
@@ -3141,50 +3532,119 @@ namespace FreeGuy.World
         }
 
         /// <summary>
-        /// Synthesizes a Northern Vietnam Chuối rừng (broad-leaf banana palm) clump:
-        /// paired fleshy pseudostems sunk -0.45m into slopes, hanging crimson banana blossom bud,
-        /// and 9 broad arched V-creased emerald-chartreuse fronds!
+        /// Synthesizes an authentic 3-stem clumping Vietnamese fruiting banana grove (Bụi Chuối Tiêu / Chuối Rừng):
+        /// - 3 staggered layered green-sheath pseudostems (3.45m Mother Stem, 2.52m Sister Stem, 1.54m Chuối Con sucker) sunk -0.85m into slopes
+        /// - Curved fruiting peduncle bearing stacked hands of curved green-golden bananas (buồng chuối) + hanging crimson-burgundy tear-drop bell (bắp chuối)
+        /// - 11 wide arched wind-split tropical paddle fronds (tàu lá chuối) with asymmetric wind-torn leaflet notches &amp; pale-chartreuse central midribs!
         /// </summary>
         public static Mesh BuildBananaPalmClusterMesh()
         {
             GhibliMeshBuilder b = new GhibliMeshBuilder();
-            Color32 stemBase = GhibliMeshBuilder.Hex("#4d7536");
-            Color32 stemTop  = GhibliMeshBuilder.Hex("#73a646");
-            Color32 budCol   = GhibliMeshBuilder.Hex("#8e2f4d");
-            Color32 frondMid = GhibliMeshBuilder.Hex("#3d9642");
-            Color32 frondTip = GhibliMeshBuilder.Hex("#97db4e");
+            Color32 stemBase   = GhibliMeshBuilder.Hex("#466d30");
+            Color32 stemMid    = GhibliMeshBuilder.Hex("#63983d");
+            Color32 stemTop    = GhibliMeshBuilder.Hex("#7bb347");
+            Color32 stalkCol   = GhibliMeshBuilder.Hex("#699d3b");
+            Color32 bananaLime = GhibliMeshBuilder.Hex("#93c93a");
+            Color32 bananaGold = GhibliMeshBuilder.Hex("#e3bf36");
+            Color32 budCrimson = GhibliMeshBuilder.Hex("#962644");
+            Color32 budMagenta = GhibliMeshBuilder.Hex("#c43b5a");
+            Color32 midribPale = GhibliMeshBuilder.Hex("#bce660");
+            Color32 frondDeep  = GhibliMeshBuilder.Hex("#358f3d");
+            Color32 frondTip   = GhibliMeshBuilder.Hex("#a8df4e");
 
-            Vector2[] mainStemProfile =
+            // 1. Tall Mother Fruiting Pseudostem (3.45m tall, sunk -0.85m into slopes)
+            Vector2[] motherProfile =
             {
-                new Vector2(0.19f, -0.45f),
-                new Vector2(0.16f,  0.25f),
-                new Vector2(0.13f,  1.25f),
-                new Vector2(0.10f,  2.22f),
-                new Vector2(0.02f,  2.30f)
+                new Vector2(0.22f, -0.85f),
+                new Vector2(0.18f,  0.20f),
+                new Vector2(0.15f,  1.45f),
+                new Vector2(0.12f,  2.65f),
+                new Vector2(0.095f, 3.36f),
+                new Vector2(0.025f, 3.46f)
             };
-            b.AddLatheY(Vector3.zero, mainStemProfile, 7, stemBase, stemTop, null, new Vector2(0.04f, 0.1f));
+            b.AddLatheY(Vector3.zero, motherProfile, 7, stemBase, stemTop, Quaternion.Euler(2.2f, 0f, -2.5f), Vector2.zero);
 
-            Vector3 suckerOrigin = new Vector3(0.54f, 0f, 0.36f);
+            // 2. Medium Sister Pseudostem (2.52m tall, clumping outward)
+            Vector3 sisterOrigin = new Vector3(-0.56f, 0f, 0.34f);
+            Vector2[] sisterProfile =
+            {
+                new Vector2(0.17f, -0.80f),
+                new Vector2(0.14f,  0.22f),
+                new Vector2(0.11f,  1.42f),
+                new Vector2(0.085f, 2.44f),
+                new Vector2(0.020f, 2.54f)
+            };
+            b.AddLatheY(sisterOrigin, sisterProfile, 6, stemBase, stemMid, Quaternion.Euler(-4.5f, 18f, 6.2f), Vector2.zero);
+
+            // 3. Young Daughter Sucker Shoot — Chuối Con (1.54m tall)
+            Vector3 suckerOrigin = new Vector3(0.52f, 0f, -0.36f);
             Vector2[] suckerProfile =
             {
-                new Vector2(0.13f, -0.40f),
-                new Vector2(0.11f,  0.20f),
-                new Vector2(0.085f, 1.32f),
-                new Vector2(0.015f, 1.38f)
+                new Vector2(0.125f, -0.70f),
+                new Vector2(0.100f,  0.18f),
+                new Vector2(0.075f,  1.44f),
+                new Vector2(0.018f,  1.54f)
             };
-            b.AddLatheY(suckerOrigin, suckerProfile, 6, stemBase, stemTop, Quaternion.Euler(4f, 0f, -6f), new Vector2(0.05f, 0.4f));
+            b.AddLatheY(suckerOrigin, suckerProfile, 5, stemMid, stemTop, Quaternion.Euler(6.0f, -24f, -7.5f), Vector2.zero);
 
-            // Authentic hanging burgundy bắp chuối (wild banana flower heart)
-            Vector2[] budProfile =
+            // 4. Curved Fruiting Peduncle (Cuống Buồng), 3 Stacked Hands of Bananas (Buồng Chuối) & Crimson Tear-Drop Bell (Bắp Chuối)
+            Vector3 crownExit = new Vector3(0.11f, 3.30f, -0.06f);
+            Vector3 archKnee  = new Vector3(0.36f, 3.34f, -0.20f);
+            Vector3 bunchTop  = new Vector3(0.45f, 3.04f, -0.25f);
+            Vector3 bunchBot  = new Vector3(0.47f, 2.52f, -0.26f);
+            AppendTaperedTreeLimb(b, crownExit, archKnee, 0.044f, 0.038f, 5, stalkCol);
+            AppendTaperedTreeLimb(b, archKnee, bunchBot, 0.038f, 0.024f, 5, stalkCol);
+
+            for (int hand = 0; hand < 3; hand++)
             {
-                new Vector2(0.005f, -0.24f),
-                new Vector2(0.065f, -0.10f),
-                new Vector2(0.055f,  0.02f),
-                new Vector2(0.018f,  0.10f)
-            };
-            b.AddLatheY(new Vector3(0.24f, 1.88f, -0.16f), budProfile, 6, budCol, stemTop, Quaternion.Euler(16f, 25f, 12f), new Vector2(0.22f, 0.3f));
+                float hy = 2.98f - hand * 0.16f;
+                float hr = 0.145f - hand * 0.014f;
+                Color32 handBaseCol = (hand == 0) ? bananaGold : Color32.Lerp(bananaGold, bananaLime, hand * 0.45f);
+                Color32 handTipCol  = Color32.Lerp(handBaseCol, bananaLime, 0.45f);
+                Vector2[] handProfile =
+                {
+                    new Vector2(0.035f, -0.07f),
+                    new Vector2(hr,     -0.02f),
+                    new Vector2(hr * 0.92f, 0.045f),
+                    new Vector2(0.030f,  0.075f)
+                };
+                b.AddLatheY(
+                    new Vector3(0.46f, hy, -0.255f),
+                    handProfile,
+                    6,
+                    handTipCol,
+                    handBaseCol,
+                    Quaternion.Euler(6f, hand * 28f, -5f),
+                    new Vector2(0.10f, 0.22f));
+            }
 
-            void AppendBananaFrond(Vector3 crownOrigin, float azimuthRad, float lenM, float widthM, float archLiftM, float droopM, float phase)
+            Vector2[] bellProfile =
+            {
+                new Vector2(0.006f, -0.32f),
+                new Vector2(0.052f, -0.18f),
+                new Vector2(0.078f, -0.05f),
+                new Vector2(0.062f,  0.05f),
+                new Vector2(0.020f,  0.12f)
+            };
+            b.AddLatheY(
+                new Vector3(0.48f, 2.34f, -0.27f),
+                bellProfile,
+                6,
+                budCrimson,
+                budMagenta,
+                Quaternion.Euler(10f, 22f, -8f),
+                new Vector2(0.24f, 0.35f));
+
+            // 5. 11 Wide Arched Wind-Split Tropical Paddle Fronds (Tàu Lá Chuối)
+            void AppendWindSplitBananaFrond(
+                Vector3 crownOrigin,
+                float azimuthRad,
+                float lenM,
+                float widthM,
+                float archLiftM,
+                float droopM,
+                float phase,
+                int splitSeed)
             {
                 const int segs = 5;
                 Vector3 dir = new Vector3(Mathf.Cos(azimuthRad), 0f, Mathf.Sin(azimuthRad));
@@ -3195,63 +3655,101 @@ namespace FreeGuy.World
                     float u0 = j / (float)segs;
                     float u1 = (j + 1) / (float)segs;
 
-                    float y0 = crownOrigin.y + Mathf.Sin(u0 * Mathf.PI * 0.68f) * archLiftM - u0 * u0 * droopM;
-                    float y1 = crownOrigin.y + Mathf.Sin(u1 * Mathf.PI * 0.68f) * archLiftM - u1 * u1 * droopM;
+                    float y0 = crownOrigin.y + Mathf.Sin(u0 * Mathf.PI * 0.66f) * archLiftM - u0 * u0 * droopM;
+                    float y1 = crownOrigin.y + Mathf.Sin(u1 * Mathf.PI * 0.66f) * archLiftM - u1 * u1 * droopM;
 
-                    float notch0 = (j == 3) ? 0.82f : 1.0f;
-                    float notch1 = (j + 1 == 3) ? 0.82f : 1.0f;
-                    float hw0 = Mathf.Max(0.025f, widthM * 0.5f * Mathf.Sin(Mathf.Pow(Mathf.Max(0.02f, u0), 0.70f) * Mathf.PI) * notch0);
-                    float hw1 = Mathf.Max(0.015f, widthM * 0.5f * Mathf.Sin(Mathf.Pow(Mathf.Min(0.98f, u1), 0.70f) * Mathf.PI) * notch1);
+                    // Oblong tropical banana-paddle envelope + authentic wind-torn V-splits along outer leaflet blades
+                    float env0 = Mathf.Sin(Mathf.Pow(Mathf.Clamp(u0, 0.03f, 0.97f), 0.62f) * Mathf.PI);
+                    float env1 = Mathf.Sin(Mathf.Pow(Mathf.Clamp(u1, 0.03f, 0.97f), 0.62f) * Mathf.PI);
+
+                    float notchL0 = (j == 2 && (splitSeed % 2 == 0)) ? 0.64f : ((j == 4) ? 0.76f : 1.0f);
+                    float notchL1 = (j + 1 == 2 && (splitSeed % 2 == 0)) ? 0.64f : ((j + 1 == 4) ? 0.76f : 1.0f);
+                    float notchR0 = (j == 3 && (splitSeed % 3 != 0)) ? 0.66f : 1.0f;
+                    float notchR1 = (j + 1 == 3 && (splitSeed % 3 != 0)) ? 0.66f : 1.0f;
+
+                    float hwL0 = Mathf.Max(0.028f, widthM * 0.5f * env0 * notchL0);
+                    float hwL1 = Mathf.Max(0.022f, widthM * 0.5f * env1 * notchL1);
+                    float hwR0 = Mathf.Max(0.028f, widthM * 0.5f * env0 * notchR0);
+                    float hwR1 = Mathf.Max(0.022f, widthM * 0.5f * env1 * notchR1);
 
                     Vector3 c0 = new Vector3(crownOrigin.x, y0, crownOrigin.z) + dir * (u0 * lenM);
                     Vector3 c1 = new Vector3(crownOrigin.x, y1, crownOrigin.z) + dir * (u1 * lenM);
 
-                    Vector3 l0 = c0 - perp * hw0 - Vector3.up * (hw0 * 0.24f);
-                    Vector3 l1 = c1 - perp * hw1 - Vector3.up * (hw1 * 0.24f);
-                    Vector3 r0 = c0 + perp * hw0 - Vector3.up * (hw0 * 0.24f);
-                    Vector3 r1 = c1 + perp * hw1 - Vector3.up * (hw1 * 0.24f);
+                    Vector3 l0 = c0 - perp * hwL0 - Vector3.up * (hwL0 * 0.26f);
+                    Vector3 l1 = c1 - perp * hwL1 - Vector3.up * (hwL1 * 0.26f);
+                    Vector3 r0 = c0 + perp * hwR0 - Vector3.up * (hwR0 * 0.26f);
+                    Vector3 r1 = c1 + perp * hwR1 - Vector3.up * (hwR1 * 0.26f);
 
-                    Color32 col0 = Color32.Lerp(frondMid, frondTip, u0 * 0.85f);
-                    Color32 col1 = Color32.Lerp(frondMid, frondTip, u1 * 0.92f);
-                    col0.a = (byte)Mathf.RoundToInt(Mathf.Lerp(175f, 255f, u0));
-                    col1.a = (byte)Mathf.RoundToInt(Mathf.Lerp(175f, 255f, u1));
+                    Color32 edgeCol0 = Color32.Lerp(frondDeep, frondTip, u0 * 0.88f);
+                    Color32 edgeCol1 = Color32.Lerp(frondDeep, frondTip, u1 * 0.96f);
+                    Color32 ribCol0  = Color32.Lerp(stemTop, midribPale, u0 * 0.85f);
+                    Color32 ribCol1  = Color32.Lerp(stemTop, midribPale, u1 * 0.92f);
 
-                    Vector2 uv0 = new Vector2(0.18f + u0 * 0.78f, phase);
-                    Vector2 uv1 = new Vector2(0.18f + u1 * 0.78f, phase);
-                    Vector3 outUp = (Vector3.up + dir * 0.30f).normalized;
+                    byte ao0 = (byte)Mathf.RoundToInt(Mathf.Lerp(172f, 255f, u0));
+                    byte ao1 = (byte)Mathf.RoundToInt(Mathf.Lerp(172f, 255f, u1));
+                    edgeCol0.a = ao0; edgeCol1.a = ao1;
+                    ribCol0.a  = ao0; ribCol1.a  = ao1;
 
-                    b.AddRibbonQuad(l0, c0, c1, l1, col0, col0, col1, col1, uv0, uv0, uv1, uv1, outUp);
-                    b.AddRibbonQuad(c0, r0, r1, c1, col0, col0, col1, col1, uv0, uv0, uv1, uv1, outUp);
+                    Vector2 uv0 = new Vector2(0.16f + u0 * 0.82f, phase);
+                    Vector2 uv1 = new Vector2(0.16f + u1 * 0.82f, phase);
+                    Vector3 outUpL = (Vector3.up + dir * 0.26f - perp * 0.18f).normalized;
+                    Vector3 outUpR = (Vector3.up + dir * 0.26f + perp * 0.18f).normalized;
+
+                    b.AddRibbonQuad(l0, c0, c1, l1, edgeCol0, ribCol0, ribCol1, edgeCol1, uv0, uv0, uv1, uv1, outUpL);
+                    b.AddRibbonQuad(c0, r0, r1, c1, ribCol0, edgeCol0, edgeCol1, ribCol1, uv0, uv0, uv1, uv1, outUpR);
                 }
             }
 
+            // 6 grand arching paddle fronds on the 3.45m Mother Stem
+            Vector3 motherCrown = new Vector3(0.06f, 3.34f, -0.05f);
             for (int f = 0; f < 6; f++)
             {
-                float az = (f / 6.0f) * Mathf.PI * 2.0f + (f % 2) * 0.22f;
+                float az = (f / 6.0f) * Mathf.PI * 2.0f + (f % 2) * 0.19f;
                 bool upper = (f % 2) == 0;
-                AppendBananaFrond(
-                    new Vector3(0f, 2.16f, 0f),
+                AppendWindSplitBananaFrond(
+                    motherCrown,
                     az,
-                    upper ? 2.18f : 2.48f,
-                    0.68f,
-                    upper ? 1.15f : 0.82f,
-                    upper ? 0.62f : 1.05f,
-                    f * 0.15f);
-            }
-            for (int f = 0; f < 3; f++)
-            {
-                float az = (f / 3.0f) * Mathf.PI * 2.0f + 0.58f;
-                AppendBananaFrond(
-                    suckerOrigin + new Vector3(0f, 1.30f, 0f),
-                    az,
-                    1.58f,
-                    0.50f,
-                    0.78f,
-                    0.48f,
-                    0.62f + f * 0.13f);
+                    upper ? 2.42f : 2.76f,
+                    upper ? 0.76f : 0.82f,
+                    upper ? 1.28f : 0.92f,
+                    upper ? 0.72f : 1.18f,
+                    f * 0.13f,
+                    f);
             }
 
-            return b.ToMesh("BananaPalmCluster_Mesh");
+            // 3 mid-tier paddle fronds on the 2.52m Sister Stem
+            Vector3 sisterCrown = sisterOrigin + new Vector3(-0.14f, 2.42f, 0.10f);
+            for (int f = 0; f < 3; f++)
+            {
+                float az = (f / 3.0f) * Mathf.PI * 2.0f + 0.84f;
+                AppendWindSplitBananaFrond(
+                    sisterCrown,
+                    az,
+                    1.98f + (f % 2) * 0.18f,
+                    0.66f,
+                    0.96f,
+                    0.68f,
+                    0.44f + f * 0.14f,
+                    f + 2);
+            }
+
+            // 2 upright tender fronds on the 1.54m Chuối Con Sucker Shoot
+            Vector3 suckerCrown = suckerOrigin + new Vector3(0.12f, 1.46f, -0.10f);
+            for (int f = 0; f < 2; f++)
+            {
+                float az = -0.55f + f * 2.45f;
+                AppendWindSplitBananaFrond(
+                    suckerCrown,
+                    az,
+                    1.48f,
+                    0.50f,
+                    0.88f,
+                    0.38f,
+                    0.78f + f * 0.11f,
+                    f + 5);
+            }
+
+            return b.ToMesh("VnBananaGrove3Stem_Mesh");
         }
 
         /// <summary>
@@ -3900,26 +4398,35 @@ namespace FreeGuy.World
             return new Vector4(lin.r, lin.g, lin.b, 1f);
         }
 
-        private static TropicalFrameAnchor[] BuildTropicalFramingAnchors(WorldVectorsManifest manifest)
+        private static TropicalFrameAnchor[] BuildTropicalFramingAnchors(
+            WorldVectorsManifest manifest,
+            PaddyParcelPolygon2D[] paddyParcels = null)
         {
-            List<TropicalFrameAnchor> list = new List<TropicalFrameAnchor>(24)
+            List<TropicalFrameAnchor> list = new List<TropicalFrameAnchor>(64)
             {
                 // Tày Watermill Sawmill & Flume riverbank framing (outside 22m sawmill exclusion!)
-                new TropicalFrameAnchor { CenterXZ = new Vector2(-491.6f, -380.4f), InnerRadiusM = 22.5f, OuterRadiusM = 36.0f, PreferFerns = false },
+                new TropicalFrameAnchor { CenterXZ = new Vector2(-491.6f, -380.4f), InnerRadiusM = 22.5f, OuterRadiusM = 40.0f, PreferFerns = false },
                 new TropicalFrameAnchor { CenterXZ = new Vector2(-491.6f, -380.4f), InnerRadiusM = 12.8f, OuterRadiusM = 23.0f, PreferFerns = true },
 
                 // La Cà Quán Café & Na Hang Camping riverbank margins
-                new TropicalFrameAnchor { CenterXZ = new Vector2(-551.6f, -405.3f), InnerRadiusM = 19.5f, OuterRadiusM = 35.0f, PreferFerns = true },
-                new TropicalFrameAnchor { CenterXZ = new Vector2(-617.2f, -487.1f), InnerRadiusM = 23.5f, OuterRadiusM = 38.0f, PreferFerns = false },
+                new TropicalFrameAnchor { CenterXZ = new Vector2(-551.6f, -405.3f), InnerRadiusM = 19.5f, OuterRadiusM = 38.0f, PreferFerns = false },
+                new TropicalFrameAnchor { CenterXZ = new Vector2(-551.6f, -405.3f), InnerRadiusM = 16.0f, OuterRadiusM = 28.0f, PreferFerns = true },
+                new TropicalFrameAnchor { CenterXZ = new Vector2(-617.2f, -487.1f), InnerRadiusM = 23.5f, OuterRadiusM = 44.0f, PreferFerns = false },
 
                 // 3 Cọn Nước Bamboo Waterwheel riverbank margins (synced to GetSongGamWaterwheelPlacements)
-                new TropicalFrameAnchor { CenterXZ = new Vector2(-575.5f, -412.5f), InnerRadiusM = 8.0f, OuterRadiusM = 19.5f, PreferFerns = true },
-                new TropicalFrameAnchor { CenterXZ = new Vector2(-596.0f, -421.0f), InnerRadiusM = 8.0f, OuterRadiusM = 19.5f, PreferFerns = true },
-                new TropicalFrameAnchor { CenterXZ = new Vector2(-460.0f, -358.5f), InnerRadiusM = 8.0f, OuterRadiusM = 19.5f, PreferFerns = true },
+                new TropicalFrameAnchor { CenterXZ = new Vector2(-575.5f, -412.5f), InnerRadiusM = 12.8f, OuterRadiusM = 26.0f, PreferFerns = false },
+                new TropicalFrameAnchor { CenterXZ = new Vector2(-596.0f, -421.0f), InnerRadiusM = 12.8f, OuterRadiusM = 26.0f, PreferFerns = false },
+                new TropicalFrameAnchor { CenterXZ = new Vector2(-460.0f, -358.5f), InnerRadiusM = 12.8f, OuterRadiusM = 26.0f, PreferFerns = false },
 
                 // Tày Foothill Craft Courtyard outer grove border (respecting 42m lawn & camera sightlines)
-                new TropicalFrameAnchor { CenterXZ = new Vector2(-596.0f, -254.0f), InnerRadiusM = 42.5f, OuterRadiusM = 56.0f, PreferFerns = false },
-                new TropicalFrameAnchor { CenterXZ = new Vector2(-596.0f, -254.0f), InnerRadiusM = 26.0f, OuterRadiusM = 40.0f, PreferFerns = true }
+                new TropicalFrameAnchor { CenterXZ = new Vector2(-596.0f, -254.0f), InnerRadiusM = 42.5f, OuterRadiusM = 62.0f, PreferFerns = false },
+                new TropicalFrameAnchor { CenterXZ = new Vector2(-596.0f, -254.0f), InnerRadiusM = 26.0f, OuterRadiusM = 40.0f, PreferFerns = true },
+
+                // Country-lane & downstream south valley garden margins
+                new TropicalFrameAnchor { CenterXZ = new Vector2(-438.0f, -428.0f), InnerRadiusM = 10.5f, OuterRadiusM = 32.0f, PreferFerns = false },
+                new TropicalFrameAnchor { CenterXZ = new Vector2(-512.0f, -405.0f), InnerRadiusM = 10.5f, OuterRadiusM = 30.0f, PreferFerns = false },
+                new TropicalFrameAnchor { CenterXZ = new Vector2(-325.0f, -310.0f), InnerRadiusM = 12.0f, OuterRadiusM = 36.0f, PreferFerns = false },
+                new TropicalFrameAnchor { CenterXZ = new Vector2(-245.0f, -295.0f), InnerRadiusM = 12.0f, OuterRadiusM = 36.0f, PreferFerns = false }
             };
 
             if (manifest != null && manifest.landmarks != null)
@@ -3928,16 +4435,35 @@ namespace FreeGuy.World
                 {
                     LandmarkAnchorManifest lm = manifest.landmarks[i];
                     if (lm == null || lm.id == null) continue;
-                    if (lm.category == "vernacular_homestead" || lm.id.StartsWith("tay_homestead"))
+                    if (lm.category == "vernacular_homestead" || lm.id.StartsWith("tay_homestead") || lm.category == "social_hub")
                     {
                         list.Add(new TropicalFrameAnchor
                         {
                             CenterXZ = new Vector2(lm.x, lm.z),
                             InnerRadiusM = 16.5f,
-                            OuterRadiusM = 31.0f,
+                            OuterRadiusM = 36.0f,
                             PreferFerns = false
                         });
                     }
+                }
+            }
+
+            // Frame outer corners of Na Hang Nà rice paddy benches (TryPlaceBananaPalm enforces >= 2.5m clearance outside all paddies!)
+            if (paddyParcels != null && paddyParcels.Length > 0)
+            {
+                int step = Mathf.Max(1, paddyParcels.Length / 10);
+                for (int p = 0; p < paddyParcels.Length; p += step)
+                {
+                    PaddyParcelPolygon2D poly = paddyParcels[p];
+                    Vector2 cxz = new Vector2((poly.MinX + poly.MaxX) * 0.5f, (poly.MinZ + poly.MaxZ) * 0.5f);
+                    float span = 0.5f * Mathf.Max(poly.MaxX - poly.MinX, poly.MaxZ - poly.MinZ);
+                    list.Add(new TropicalFrameAnchor
+                    {
+                        CenterXZ = cxz,
+                        InnerRadiusM = Mathf.Max(6.0f, span + 3.2f),
+                        OuterRadiusM = Mathf.Max(16.0f, span + 18.0f),
+                        PreferFerns = false
+                    });
                 }
             }
 
@@ -4269,11 +4795,13 @@ namespace FreeGuy.World
                 RadiusGrassSq = 0.0f
             });
 
-            // 3 Cọn Nước Bamboo Waterwheel stations (synced to GetSongGamWaterwheelPlacements)
+            // 3 Cọn Nước Bamboo Waterwheel stations (synced to GetSongGamWaterwheelPlacements + riverside Cọn Nước pair)
             Vector2[] waterwheelSpots =
             {
                 new Vector2(-575.5f, -412.5f),
                 new Vector2(-596.0f, -421.0f),
+                new Vector2(-582.0f, -414.0f),
+                new Vector2(-604.0f, -424.5f),
                 new Vector2(-460.0f, -358.5f)
             };
             for (int i = 0; i < waterwheelSpots.Length; i++)
@@ -4442,6 +4970,538 @@ namespace FreeGuy.World
             sum += 0.30f * ValueNoise2D(x * 2.07f + 13.7f, z * 2.07f - 9.1f);
             sum += 0.15f * ValueNoise2D(x * 4.19f - 5.3f, z * 4.19f + 17.4f);
             return sum;
+        }
+
+        // =========================================================================
+        // Na Hang Nà Contour Rice Paddy Polygon Loader & Bờ Ruộng Bund Helpers
+        // (Startup-only parsing; strictly ZERO per-frame allocations in Update/LateUpdate)
+        // =========================================================================
+
+        private PaddyParcelPolygon2D[] LoadPaddyParcels(WorldHeightSampler heightSampler)
+        {
+            TextAsset specAsset = fieldsSpecJsonAsset != null
+                ? fieldsSpecJsonAsset
+                : Resources.Load<TextAsset>("nahang_fields_spec");
+            if (specAsset == null || string.IsNullOrEmpty(specAsset.text))
+            {
+                return Array.Empty<PaddyParcelPolygon2D>();
+            }
+            return ParsePaddyParcelsFromJson(specAsset.text, heightSampler);
+        }
+
+        public static int CountParsedPaddyParcels(string fieldsSpecJson)
+        {
+            return ParsePaddyParcelsFromJson(fieldsSpecJson, null).Length;
+        }
+
+        public static bool IsInsidePaddyWaterInterior(
+            float unityX,
+            float unityZ,
+            string fieldsSpecJson,
+            float insetThresholdM = 0.35f)
+        {
+            PaddyParcelPolygon2D[] parcels = ParsePaddyParcelsFromJson(fieldsSpecJson, null);
+            if (parcels.Length == 0) return false;
+            return EvaluatePaddySignedInset(unityX, unityZ, parcels, out float maxInset, out _, out _)
+                && maxInset > insetThresholdM;
+        }
+
+        private static Vector4 ComputePaddyBundWildflowerTintLinear(float r2, float r3)
+        {
+            // Ref 4 (My Neighbor Totoro): Golden buttercup (#f5cc54, ~62%) & crisp white daisy (#f8faf0, ~38%) along bờ ruộng bunds!
+            if (r2 < 0.62f)
+            {
+                Color buttercup = Color.Lerp(
+                    new Color(0.961f, 0.800f, 0.329f, 1f), // #f5cc54
+                    new Color(0.988f, 0.847f, 0.278f, 1f),
+                    r3).linear;
+                return new Vector4(buttercup.r, buttercup.g, buttercup.b, 1f);
+            }
+
+            Color daisyWhite = Color.Lerp(
+                new Color(0.973f, 0.980f, 0.941f, 1f), // #f8faf0
+                new Color(1.000f, 0.988f, 0.925f, 1f),
+                r3).linear;
+            return new Vector4(daisyWhite.r, daisyWhite.g, daisyWhite.b, 1f);
+        }
+
+        private static bool EvaluatePaddySignedInset(
+            float px,
+            float pz,
+            PaddyParcelPolygon2D[] parcels,
+            out float maxSignedInsetM,
+            out float minAbsEdgeDistM,
+            out float nearestBundTopY)
+        {
+            maxSignedInsetM = -9999f;
+            minAbsEdgeDistM = 9999f;
+            nearestBundTopY = -9999f;
+            if (parcels == null || parcels.Length == 0)
+            {
+                return false;
+            }
+
+            const float padM = 4.6f;
+            bool hitAny = false;
+
+            for (int i = 0; i < parcels.Length; i++)
+            {
+                PaddyParcelPolygon2D p = parcels[i];
+                if (px < p.MinX - padM || px > p.MaxX + padM || pz < p.MinZ - padM || pz > p.MaxZ + padM)
+                {
+                    continue;
+                }
+
+                Vector2[] verts = p.Vertices;
+                Vector2[] edgeAB = p.EdgeAB;
+                float[] edgeLenSq = p.EdgeLenSq;
+                int n = verts.Length;
+
+                bool inside = false;
+                float minDistSq = float.MaxValue;
+                int prev = n - 1;
+                for (int k = 0; k < n; k++)
+                {
+                    Vector2 vk = verts[k];
+                    Vector2 vp = verts[prev];
+                    if (((vk.y > pz) != (vp.y > pz)) &&
+                        (px < (vp.x - vk.x) * (pz - vk.y) / (vp.y - vk.y) + vk.x))
+                    {
+                        inside = !inside;
+                    }
+                    prev = k;
+
+                    Vector2 ab = edgeAB[k];
+                    float lSq = edgeLenSq[k];
+                    float dx;
+                    float dz;
+                    if (lSq > 1e-6f)
+                    {
+                        float t = Mathf.Clamp01(((px - vk.x) * ab.x + (pz - vk.y) * ab.y) / lSq);
+                        dx = px - (vk.x + ab.x * t);
+                        dz = pz - (vk.y + ab.y * t);
+                    }
+                    else
+                    {
+                        dx = px - vk.x;
+                        dz = pz - vk.y;
+                    }
+                    float dSq = dx * dx + dz * dz;
+                    if (dSq < minDistSq)
+                    {
+                        minDistSq = dSq;
+                    }
+                }
+
+                float edgeDist = Mathf.Sqrt(minDistSq);
+                float signedInset = inside ? edgeDist : -edgeDist;
+                if (signedInset > maxSignedInsetM)
+                {
+                    maxSignedInsetM = signedInset;
+                }
+                if (edgeDist < minAbsEdgeDistM)
+                {
+                    minAbsEdgeDistM = edgeDist;
+                    nearestBundTopY = p.WaterSurfaceY + p.BundRidgeHeightM;
+                }
+                hitAny = true;
+            }
+
+            return hitAny;
+        }
+
+        private sealed class MiniJsonValue
+        {
+            public Dictionary<string, MiniJsonValue> Obj;
+            public List<MiniJsonValue> Arr;
+            public string Str;
+            public double Num;
+            public bool IsNum;
+        }
+
+        private static PaddyParcelPolygon2D[] ParsePaddyParcelsFromJson(
+            string json,
+            WorldHeightSampler heightSampler)
+        {
+            if (string.IsNullOrWhiteSpace(json))
+            {
+                return Array.Empty<PaddyParcelPolygon2D>();
+            }
+
+            int cursor = 0;
+            MiniJsonValue root = ParseJsonValue(json, ref cursor);
+            if (root == null)
+            {
+                return Array.Empty<PaddyParcelPolygon2D>();
+            }
+
+            bool flipZ = true;
+            List<MiniJsonValue> parcelNodes = null;
+
+            if (root.Obj != null)
+            {
+                if (root.Obj.TryGetValue("coordinateSystem", out MiniJsonValue csNode) &&
+                    csNode?.Str != null &&
+                    csNode.Str.IndexOf("unity", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    flipZ = false;
+                }
+
+                if (root.Obj.TryGetValue("parcels", out MiniJsonValue pArr) && pArr?.Arr != null)
+                {
+                    parcelNodes = pArr.Arr;
+                }
+                else if (root.Obj.TryGetValue("fields", out MiniJsonValue fArr) && fArr?.Arr != null)
+                {
+                    parcelNodes = fArr.Arr;
+                }
+                else if (root.Obj.TryGetValue("paddies", out MiniJsonValue pdArr) && pdArr?.Arr != null)
+                {
+                    parcelNodes = pdArr.Arr;
+                }
+                else if (root.Obj.TryGetValue("zones", out MiniJsonValue zArr) && zArr?.Arr != null)
+                {
+                    parcelNodes = new List<MiniJsonValue>(36);
+                    for (int z = 0; z < zArr.Arr.Count; z++)
+                    {
+                        MiniJsonValue zn = zArr.Arr[z];
+                        if (zn?.Obj != null && zn.Obj.TryGetValue("parcels", out MiniJsonValue zp) && zp?.Arr != null)
+                        {
+                            parcelNodes.AddRange(zp.Arr);
+                        }
+                    }
+                }
+            }
+            else if (root.Arr != null)
+            {
+                parcelNodes = root.Arr;
+            }
+
+            if (parcelNodes == null || parcelNodes.Count == 0)
+            {
+                return Array.Empty<PaddyParcelPolygon2D>();
+            }
+
+            List<PaddyParcelPolygon2D> result = new List<PaddyParcelPolygon2D>(parcelNodes.Count);
+            string[] vertexKeys = { "verticesXZ", "flatVerticesXZ", "polygonXZ", "boundaryXZ", "pointsXZ", "vertices" };
+
+            for (int i = 0; i < parcelNodes.Count; i++)
+            {
+                MiniJsonValue item = parcelNodes[i];
+                List<MiniJsonValue> rawVerts = null;
+                Dictionary<string, MiniJsonValue> obj = item?.Obj;
+
+                if (obj != null)
+                {
+                    for (int k = 0; k < vertexKeys.Length; k++)
+                    {
+                        if (obj.TryGetValue(vertexKeys[k], out MiniJsonValue vn) && vn?.Arr != null && vn.Arr.Count > 0)
+                        {
+                            rawVerts = vn.Arr;
+                            break;
+                        }
+                    }
+                }
+                else if (item?.Arr != null)
+                {
+                    rawVerts = item.Arr;
+                }
+
+                if (rawVerts == null || rawVerts.Count == 0)
+                {
+                    continue;
+                }
+
+                List<Vector2> pts = new List<Vector2>(rawVerts.Count);
+                if (rawVerts[0] != null && rawVerts[0].IsNum)
+                {
+                    // Flat [x0, z0, x1, z1, ...] representation
+                    for (int v = 0; v + 1 < rawVerts.Count; v += 2)
+                    {
+                        if (!rawVerts[v].IsNum || !rawVerts[v + 1].IsNum) continue;
+                        float ux = (float)rawVerts[v].Num;
+                        float uz = flipZ ? -(float)rawVerts[v + 1].Num : (float)rawVerts[v + 1].Num;
+                        AppendUniquePolygonVertex(pts, new Vector2(ux, uz));
+                    }
+                }
+                else
+                {
+                    // Nested [[x, z], ...] or [{"x": x, "z": z}, ...] representation
+                    for (int v = 0; v < rawVerts.Count; v++)
+                    {
+                        MiniJsonValue elem = rawVerts[v];
+                        if (elem?.Arr != null && elem.Arr.Count >= 2 && elem.Arr[0].IsNum && elem.Arr[1].IsNum)
+                        {
+                            float ux = (float)elem.Arr[0].Num;
+                            float uz = flipZ ? -(float)elem.Arr[1].Num : (float)elem.Arr[1].Num;
+                            AppendUniquePolygonVertex(pts, new Vector2(ux, uz));
+                        }
+                        else if (elem?.Obj != null &&
+                                 elem.Obj.TryGetValue("x", out MiniJsonValue xn) && xn != null && xn.IsNum &&
+                                 elem.Obj.TryGetValue("z", out MiniJsonValue zn) && zn != null && zn.IsNum)
+                        {
+                            float ux = (float)xn.Num;
+                            float uz = flipZ ? -(float)zn.Num : (float)zn.Num;
+                            AppendUniquePolygonVertex(pts, new Vector2(ux, uz));
+                        }
+                    }
+                }
+
+                if (pts.Count >= 2 && (pts[pts.Count - 1] - pts[0]).sqrMagnitude < 1e-4f)
+                {
+                    pts.RemoveAt(pts.Count - 1);
+                }
+                if (pts.Count < 3)
+                {
+                    continue;
+                }
+
+                int n = pts.Count;
+                Vector2[] verts = pts.ToArray();
+                Vector2[] edgeAB = new Vector2[n];
+                float[] edgeLenSq = new float[n];
+                float[] edgeLen = new float[n];
+                float minX = verts[0].x;
+                float maxX = verts[0].x;
+                float minZ = verts[0].y;
+                float maxZ = verts[0].y;
+                float maxGroundY = -9999f;
+
+                for (int k = 0; k < n; k++)
+                {
+                    Vector2 vk = verts[k];
+                    Vector2 vn = verts[(k + 1) % n];
+                    Vector2 ab = vn - vk;
+                    edgeAB[k] = ab;
+                    edgeLenSq[k] = ab.sqrMagnitude;
+                    edgeLen[k] = Mathf.Sqrt(edgeLenSq[k]);
+
+                    if (vk.x < minX) minX = vk.x;
+                    if (vk.x > maxX) maxX = vk.x;
+                    if (vk.y < minZ) minZ = vk.y;
+                    if (vk.y > maxZ) maxZ = vk.y;
+
+                    if (heightSampler != null)
+                    {
+                        float gy = heightSampler.SampleTerrainHeight(vk.x, vk.y);
+                        if (gy > maxGroundY) maxGroundY = gy;
+                    }
+                }
+
+                float waterY = -9999f;
+                float bundHeightM = 0.22f;
+                int seed = i * 137 + 41;
+                if (obj != null)
+                {
+                    if (obj.TryGetValue("waterSurfaceY", out MiniJsonValue wsy) && wsy != null && wsy.IsNum)
+                    {
+                        waterY = (float)wsy.Num;
+                    }
+                    else if (obj.TryGetValue("waterY", out MiniJsonValue wy) && wy != null && wy.IsNum)
+                    {
+                        waterY = (float)wy.Num;
+                    }
+
+                    if (obj.TryGetValue("bundRiseM", out MiniJsonValue br) && br != null && br.IsNum)
+                    {
+                        bundHeightM = Mathf.Clamp((float)br.Num, 0.10f, 0.45f);
+                    }
+                    else if (obj.TryGetValue("bundHeightM", out MiniJsonValue bh) && bh != null && bh.IsNum)
+                    {
+                        bundHeightM = Mathf.Clamp((float)bh.Num, 0.10f, 0.45f);
+                    }
+                    else if (obj.TryGetValue("bundHeight", out MiniJsonValue bh2) && bh2 != null && bh2.IsNum)
+                    {
+                        bundHeightM = Mathf.Clamp((float)bh2.Num, 0.10f, 0.45f);
+                    }
+                    if (obj.TryGetValue("seed", out MiniJsonValue sd) && sd != null && sd.IsNum)
+                    {
+                        seed = Mathf.RoundToInt((float)sd.Num);
+                    }
+                }
+                if (waterY < -1000f && maxGroundY > -1000f)
+                {
+                    waterY = maxGroundY + 0.07f;
+                }
+
+                result.Add(new PaddyParcelPolygon2D
+                {
+                    Vertices = verts,
+                    EdgeAB = edgeAB,
+                    EdgeLenSq = edgeLenSq,
+                    EdgeLen = edgeLen,
+                    MinX = minX,
+                    MaxX = maxX,
+                    MinZ = minZ,
+                    MaxZ = maxZ,
+                    WaterSurfaceY = waterY,
+                    BundRidgeHeightM = bundHeightM,
+                    Seed = seed
+                });
+            }
+
+            return result.ToArray();
+        }
+
+        private static void AppendUniquePolygonVertex(List<Vector2> pts, Vector2 v)
+        {
+            if (pts.Count == 0 || (pts[pts.Count - 1] - v).sqrMagnitude >= 1e-4f)
+            {
+                pts.Add(v);
+            }
+        }
+
+        private static void SkipJsonWhitespace(string s, ref int idx)
+        {
+            int len = s.Length;
+            while (idx < len && char.IsWhiteSpace(s[idx]))
+            {
+                idx++;
+            }
+        }
+
+        private static MiniJsonValue ParseJsonValue(string s, ref int idx)
+        {
+            SkipJsonWhitespace(s, ref idx);
+            if (idx >= s.Length) return null;
+
+            char c = s[idx];
+            if (c == '{') return ParseJsonObject(s, ref idx);
+            if (c == '[') return ParseJsonArray(s, ref idx);
+            if (c == '"') return new MiniJsonValue { Str = ParseJsonString(s, ref idx) };
+            if (c == '-' || (c >= '0' && c <= '9')) return ParseJsonNumber(s, ref idx);
+
+            if (idx + 4 <= s.Length && string.CompareOrdinal(s, idx, "true", 0, 4) == 0)
+            {
+                idx += 4;
+                return new MiniJsonValue();
+            }
+            if (idx + 5 <= s.Length && string.CompareOrdinal(s, idx, "false", 0, 5) == 0)
+            {
+                idx += 5;
+                return new MiniJsonValue();
+            }
+            if (idx + 4 <= s.Length && string.CompareOrdinal(s, idx, "null", 0, 4) == 0)
+            {
+                idx += 4;
+                return new MiniJsonValue();
+            }
+
+            idx++;
+            return null;
+        }
+
+        private static MiniJsonValue ParseJsonObject(string s, ref int idx)
+        {
+            idx++; // '{'
+            Dictionary<string, MiniJsonValue> dict = new Dictionary<string, MiniJsonValue>(StringComparer.Ordinal);
+            while (idx < s.Length)
+            {
+                SkipJsonWhitespace(s, ref idx);
+                if (idx >= s.Length) break;
+                if (s[idx] == '}')
+                {
+                    idx++;
+                    break;
+                }
+                if (s[idx] == ',')
+                {
+                    idx++;
+                    continue;
+                }
+                if (s[idx] != '"')
+                {
+                    idx++;
+                    continue;
+                }
+
+                string key = ParseJsonString(s, ref idx);
+                SkipJsonWhitespace(s, ref idx);
+                if (idx < s.Length && s[idx] == ':') idx++;
+                MiniJsonValue val = ParseJsonValue(s, ref idx);
+                if (key != null)
+                {
+                    dict[key] = val;
+                }
+            }
+            return new MiniJsonValue { Obj = dict };
+        }
+
+        private static MiniJsonValue ParseJsonArray(string s, ref int idx)
+        {
+            idx++; // '['
+            List<MiniJsonValue> list = new List<MiniJsonValue>(16);
+            while (idx < s.Length)
+            {
+                SkipJsonWhitespace(s, ref idx);
+                if (idx >= s.Length) break;
+                if (s[idx] == ']')
+                {
+                    idx++;
+                    break;
+                }
+                if (s[idx] == ',')
+                {
+                    idx++;
+                    continue;
+                }
+
+                MiniJsonValue val = ParseJsonValue(s, ref idx);
+                if (val != null)
+                {
+                    list.Add(val);
+                }
+            }
+            return new MiniJsonValue { Arr = list };
+        }
+
+        private static string ParseJsonString(string s, ref int idx)
+        {
+            idx++; // opening '"'
+            int start = idx;
+            bool hasEscape = false;
+            while (idx < s.Length)
+            {
+                char c = s[idx];
+                if (c == '\\')
+                {
+                    hasEscape = true;
+                    idx += 2;
+                    continue;
+                }
+                if (c == '"')
+                {
+                    string raw = s.Substring(start, idx - start);
+                    idx++;
+                    return hasEscape ? raw.Replace("\\\"", "\"").Replace("\\\\", "\\") : raw;
+                }
+                idx++;
+            }
+            return s.Substring(start);
+        }
+
+        private static MiniJsonValue ParseJsonNumber(string s, ref int idx)
+        {
+            int start = idx;
+            while (idx < s.Length)
+            {
+                char c = s[idx];
+                if ((c >= '0' && c <= '9') || c == '-' || c == '+' || c == '.' || c == 'e' || c == 'E')
+                {
+                    idx++;
+                }
+                else
+                {
+                    break;
+                }
+            }
+
+            string token = s.Substring(start, idx - start);
+            if (double.TryParse(token, NumberStyles.Float, CultureInfo.InvariantCulture, out double val))
+            {
+                return new MiniJsonValue { Num = val, IsNum = true };
+            }
+            return new MiniJsonValue();
         }
     }
 }

@@ -127,12 +127,15 @@ Shader "FreeGuy/GhibliTerrain"
                 half3 colRichMoss         = GhibliWindRisesTroughEmerald(); // #448537 lush trough emerald
                 half3 colSpringMeadow     = GhibliWindRisesSpringBody();    // #68b041 (#5ea43d..#72b844) fresh spring meadow
                 half3 colSunlitChartreuse = GhibliWindRisesLushMeadow();    // #72b844 sunlit hillside meadow
-                half3 colStrawOchre       = GhibliSRGB(0.845, 0.765, 0.420); // warm golden-ochre path verge
-                half3 colWildflowerWhite  = GhibliSRGB(0.973, 0.980, 0.941); // #f8faf0 lacy white crest blossoms
-                half3 colWildflowerRose   = GhibliSRGB(0.949, 0.608, 0.557); // #f29b8e salmon-rose wildflower drift
-                half3 colWildflowerGold   = GhibliSRGB(0.961, 0.800, 0.329); // #f5cc54 Howl golden buttercup wash
-                half3 colWildflowerViolet = GhibliSRGB(0.537, 0.455, 0.788); // #8974c9 Howl alpine violet-lupine
-                half3 colWildflowerPoppy  = GhibliSRGB(0.902, 0.271, 0.212); // #e64536 Kiki scarlet country-lane poppy
+                half3 colStrawOchre        = GhibliSRGB(0.845, 0.765, 0.420); // warm golden-ochre path verge
+                half3 colAlluvialCropGreen = GhibliSRGB(0.478, 0.718, 0.247); // #7ab73f Totoro warm irrigated valley-crop turf
+                half3 colAlluvialWarmLoam  = GhibliSRGB(0.769, 0.631, 0.408); // #c4a168 sun-kissed Tày valley alluvial loam
+                half3 colAlluvialMoistSoil = GhibliSRGB(0.678, 0.537, 0.349); // #ad8959 fertile irrigated furrow earth
+                half3 colWildflowerWhite   = GhibliSRGB(0.973, 0.980, 0.941); // #f8faf0 lacy white crest blossoms
+                half3 colWildflowerRose    = GhibliSRGB(0.949, 0.608, 0.557); // #f29b8e salmon-rose wildflower drift
+                half3 colWildflowerGold    = GhibliSRGB(0.961, 0.800, 0.329); // #f5cc54 Howl/Totoro golden buttercup wash
+                half3 colWildflowerViolet  = GhibliSRGB(0.537, 0.455, 0.788); // #8974c9 Howl alpine violet-lupine
+                half3 colWildflowerPoppy   = GhibliSRGB(0.902, 0.271, 0.212); // #e64536 Kiki scarlet country-lane poppy
                 half3 colCutBankGold      = GhibliSRGB(0.855, 0.686, 0.467); // #daaf77
                 half3 colCutBankTerra     = GhibliSRGB(0.812, 0.588, 0.380); // #cf9661
                 half3 colBuffLimestone    = GhibliSRGB(0.922, 0.839, 0.686); // #ebd6af
@@ -168,8 +171,33 @@ Shader "FreeGuy/GhibliTerrain"
                 float strawWeight = clamp((1.0 - effForest) * 0.14 * max(0.0, midBrush - 0.54) * 2.0, 0.0, 0.18);
                 turfAlbedo = lerp(turfAlbedo, colStrawOchre, (half)strawWeight);
 
+                float alluvialCroplandMask = 0.0;
                 if (_IsSkirt < 0.5)
                 {
+                    // 1b. Fertile Tày Alluvial Cropland Valley-Floor Harmony (46m–66m gentle valley benches outside roads/water, Ref 4 Totoro):
+                    //     Warm irrigated Sông Gâm / Nà Tông valley loam & golden-olive spring-crop undertones so contour paddies nestle organically!
+                    float elevBrushJitter = (macroBrush - 0.5) * 2.6;
+                    float valleyElevMask = smoothstep(45.2, 47.6, IN.positionWS.y + elevBrushJitter)
+                        * (1.0 - smoothstep(62.5, 67.2, IN.positionWS.y + elevBrushJitter));
+                    float downstreamValleyGate = 1.0 - smoothstep(10.0, 58.0, IN.positionWS.x * 0.76 + IN.positionWS.z * 0.65);
+                    float gentleAlluvialSlope = 1.0 - smoothstep(0.032, 0.145, slope);
+                    float croplandOpenCover = smoothstep(0.30, 0.66, effMeadow)
+                        * (1.0 - smoothstep(0.34, 0.68, effForest))
+                        * (1.0 - saturate(wAsphalt * 2.0 + wShoulder * 0.80 + wRiprap * 1.6 + wSilt * 1.35));
+                    alluvialCroplandMask = valleyElevMask * downstreamValleyGate * gentleAlluvialSlope * croplandOpenCover;
+
+                    if (alluvialCroplandMask > 0.005)
+                    {
+                        float loamPatch = GhibliFbm2D(IN.positionWS.xz * 0.078 + float2(-11.4, 6.2));
+                        float furrowDab = smoothstep(0.46, 0.78, loamPatch * 0.68 + dabPatch * 0.32);
+                        half3 warmLoam = lerp(colAlluvialMoistSoil, colAlluvialWarmLoam, (half)smoothstep(0.30, 0.74, midBrush));
+
+                        turfAlbedo = lerp(turfAlbedo, colAlluvialCropGreen, (half)(alluvialCroplandMask * (0.32 + 0.14 * gouacheDab)));
+                        turfAlbedo = lerp(turfAlbedo, warmLoam, (half)(alluvialCroplandMask * furrowDab * 0.24));
+                        float buttercupMargin = smoothstep(0.56, 0.82, dabPatch) * (1.0 - furrowDab * 0.65);
+                        turfAlbedo = lerp(turfAlbedo, colWildflowerGold, (half)(alluvialCroplandMask * buttercupMargin * 0.15));
+                    }
+
                     float openMeadowMask = (1.0 - smoothstep(0.16, 0.34, slope))
                         * (1.0 - smoothstep(0.28, 0.62, effForest));
                     if (openMeadowMask > 0.01)
@@ -179,7 +207,8 @@ Shader "FreeGuy/GhibliTerrain"
                         float wfButtercup01;
                         float wfViolet01;
                         SampleGhibliAlpineFlowerSea(IN.positionWS.xz, wfWhite01, wfRose01, wfButtercup01, wfViolet01);
-                        turfAlbedo = lerp(turfAlbedo, colWildflowerGold,   (half)(wfButtercup01 * openMeadowMask * 0.38));
+                        float buttercupBoost = lerp(0.38, 0.50, alluvialCroplandMask);
+                        turfAlbedo = lerp(turfAlbedo, colWildflowerGold,   (half)(wfButtercup01 * openMeadowMask * buttercupBoost));
                         turfAlbedo = lerp(turfAlbedo, colWildflowerViolet, (half)(wfViolet01 * openMeadowMask * 0.34));
                         turfAlbedo = lerp(turfAlbedo, colWildflowerRose,   (half)(wfRose01 * openMeadowMask * 0.48));
                         turfAlbedo = lerp(turfAlbedo, colWildflowerWhite,  (half)(wfWhite01 * openMeadowMask * 0.56));
@@ -386,6 +415,12 @@ Shader "FreeGuy/GhibliTerrain"
                             microTurf = lerp(microTurf, cloverViridian, (half)(cloverShadow * 0.22));
                             microTurf = lerp(microTurf, bladeLime, (half)(sunlitTip * 0.20));
                             microTurf = lerp(microTurf, cloverCream, (half)(whiteClover * 0.42));
+                            if (alluvialCroplandMask > 0.02)
+                            {
+                                float goldButtercupSpeck = smoothstep(0.64, 0.84, 1.0 - cloverPatch)
+                                    * smoothstep(0.81, 0.92, shamrockDab) * ultraCloseFade;
+                                microTurf = lerp(microTurf, colWildflowerGold, (half)(goldButtercupSpeck * alluvialCroplandMask * 0.46));
+                            }
                             baseAlbedo = lerp(baseAlbedo, microTurf, (half)meadowMicroMask);
 
                             float bladeRelief = (shamrockDab - 0.5) * 0.032 * meadowMicroMask * ultraCloseFade;
