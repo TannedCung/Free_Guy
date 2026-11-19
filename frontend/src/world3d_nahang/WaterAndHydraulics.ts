@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import rawNaHangFieldsSpec from './data/nahang_fields_spec.json' with { type: 'json' }
 import {
   bindSharedGhibliUniforms,
   createGhibliGouacheMaterial,
@@ -1068,25 +1069,22 @@ vec3 sampleGhibliMirrorSkyCloudCanopy(
   vec2 brushCoord = worldPos.xz * vec2(0.18, 0.56) + normalW.xz * 4.5;
   float brushTooth = (ghibliBrushGrain(brushCoord) - 0.5) * mix(0.12, 0.055, mirrorCalm01);
 
-  // Towering 4-step gouache cumulonimbus cloud cathedrals reflected on the water mirror
+  // Towering 4-step gouache cumulonimbus cloud cathedrals reflected on the water mirror (1 LUT tap!)
   vec2 cloudUv = (worldPos.xz + normalW.xz * rippleDistort) * 0.0028 - windDir * (uTime * 0.010);
-  float macroDome = ghibliFbm2D(cloudUv * 1.65 + vec2(2.3, -1.7));
-  float cauliflower =
-    ghibliFbm2D(cloudUv * 3.65 - vec2(4.1, 2.9)) * 0.68 +
-    ghibliNoise2D(cloudUv * 7.8 + vec2(1.9, -5.3)) * 0.32;
-  float cloudField = macroDome * 0.64 + cauliflower * 0.42 + brushTooth;
+  float cloudBase = ghibliFbm2D(cloudUv * 2.1 + vec2(2.3, -1.7));
+  float cloudField = cloudBase + brushTooth * 0.85;
 
-  float cloudMask = smoothstep(0.49, 0.57, cloudField);
+  float cloudMask = smoothstep(0.50, 0.58, cloudField);
   if (cloudMask > 0.005) {
-    float litGrad = cauliflower * 0.58 + macroDome * 0.42 + brushTooth * 0.85;
+    float litGrad = cloudBase + brushTooth * 0.85;
     vec3 cBase = mix(uSkyHorizonColor * 0.82, ghibliSrgb(0.435, 0.584, 0.698), dayF);       // #6f95b2
     vec3 cPeriwinkle = mix(uSkyHorizonColor * 0.92, ghibliSrgb(0.588, 0.722, 0.812), dayF); // #96b8cf
     vec3 cPearlAqua = ghibliSrgb(0.875, 0.937, 0.953);                                      // #dfeff3
     vec3 cIvoryCrown = mix(ghibliSrgb(1.000, 0.996, 0.961), uSunColor, 0.22);               // #fffef5
 
     vec3 celCloud = cBase;
-    celCloud = mix(celCloud, cPeriwinkle, smoothstep(0.46, 0.52, litGrad));
-    celCloud = mix(celCloud, cPearlAqua, smoothstep(0.57, 0.63, litGrad));
+    celCloud = mix(celCloud, cPeriwinkle, smoothstep(0.49, 0.54, litGrad));
+    celCloud = mix(celCloud, cPearlAqua, smoothstep(0.58, 0.64, litGrad));
     celCloud = mix(celCloud, cIvoryCrown, smoothstep(0.67, 0.73, litGrad));
     celCloud *= mix(0.32, 1.0, smoothstep(0.04, 0.78, dayF)) * mix(1.0, 0.78, wetness * 0.65);
 
@@ -1094,28 +1092,29 @@ vec3 sampleGhibliMirrorSkyCloudCanopy(
     skyRefl = mix(skyRefl, celCloud, cloudWeight);
   }
 
-  // Lush dark-green shoreline tree-canopy & grassy-bund reflection (Ref 4 Totoro & Ref 6 Howl pond)
-  float canopyNoiseA = ghibliFbm2D(worldPos.xz * 0.048 + normalW.xz * 1.85);
-  float canopyNoiseB = ghibliNoise2D(worldPos.xz * 0.145 - normalW.xz * 2.4 + vec2(9.2, -3.4));
-  float maxCanopyReachM =
-    (1.15 + 3.20 * smoothstep(0.30, 0.78, canopyNoiseA)) * mix(0.55, 1.22, mirrorCalm01);
-  float rippleEdge = shorelineDistM + brushTooth * 2.4 + (canopyNoiseB - 0.5) * 0.62;
-  float canopySil =
-    (1.0 - smoothstep(maxCanopyReachM * 0.56, maxCanopyReachM, rippleEdge)) *
-    smoothstep(0.015, 0.16, shorelineDistM);
+  // Lush dark-green shoreline tree-canopy reflection (skipped on >95% of open water via shorelineDistM gate!)
+  if (shorelineDistM < 5.2 && shorelineDistM > 0.01) {
+    float canopyNoiseA = ghibliFbm2D(worldPos.xz * 0.052 + normalW.xz * 1.85);
+    float maxCanopyReachM =
+      (1.15 + 3.20 * smoothstep(0.30, 0.78, canopyNoiseA)) * mix(0.55, 1.22, mirrorCalm01);
+    float rippleEdge = shorelineDistM + brushTooth * 2.4 + (canopyNoiseA - 0.5) * 0.62;
+    float canopySil =
+      (1.0 - smoothstep(maxCanopyReachM * 0.56, maxCanopyReachM, rippleEdge)) *
+      smoothstep(0.015, 0.16, shorelineDistM);
 
-  outCanopyMask = clamp(canopySil, 0.0, 1.0);
-  if (outCanopyMask > 0.005) {
-    vec3 deepCanopyViridian = ghibliSrgb(0.137, 0.318, 0.208); // #235135 dark forest reflection
-    vec3 midCanopyMoss = ghibliSrgb(0.216, 0.431, 0.259);      // #376e42 rich green foliage
-    vec3 sunlitCanopyCrown = ghibliSrgb(0.345, 0.557, 0.282);  // #588e48 sunlit crown edge
+    outCanopyMask = clamp(canopySil, 0.0, 1.0);
+    if (outCanopyMask > 0.005) {
+      vec3 deepCanopyViridian = ghibliSrgb(0.137, 0.318, 0.208); // #235135 dark forest reflection
+      vec3 midCanopyMoss = ghibliSrgb(0.216, 0.431, 0.259);      // #376e42 rich green foliage
+      vec3 sunlitCanopyCrown = ghibliSrgb(0.345, 0.557, 0.282);  // #588e48 sunlit crown edge
 
-    float crownBand = smoothstep(0.45, 0.78, canopyNoiseB * 0.6 + canopyNoiseA * 0.4 + brushTooth);
-    vec3 canopyCol = mix(deepCanopyViridian, midCanopyMoss, smoothstep(0.25, 0.62, canopyNoiseA));
-    canopyCol = mix(canopyCol, sunlitCanopyCrown, crownBand * 0.55 * dayF * (1.0 - wetness * 0.55));
-    canopyCol *= mix(0.24, 0.96, smoothstep(0.02, 0.75, dayF));
+      float crownBand = smoothstep(0.45, 0.78, canopyNoiseA + brushTooth);
+      vec3 canopyCol = mix(deepCanopyViridian, midCanopyMoss, smoothstep(0.25, 0.62, canopyNoiseA));
+      canopyCol = mix(canopyCol, sunlitCanopyCrown, crownBand * 0.55 * dayF * (1.0 - wetness * 0.55));
+      canopyCol *= mix(0.24, 0.96, smoothstep(0.02, 0.75, dayF));
 
-    skyRefl = mix(skyRefl, canopyCol, outCanopyMask * mix(0.42, 0.80, mirrorCalm01));
+      skyRefl = mix(skyRefl, canopyCol, outCanopyMask * mix(0.42, 0.80, mirrorCalm01));
+    }
   }
 
   return skyRefl;
@@ -1267,7 +1266,7 @@ function createBeerLambertWaterMaterial(
 
         vec2 fC = lutSample.ba * 2.0 - 1.0;
         vec2 lutFlow = fC;
-        if (uQualityLevel >= 0.5) {
+        if (uQualityLevel >= 1.5) {
           vec2 texelStep = 2.5 / vec2(${BATHYMETRY_LUT_RES}.0);
           vec2 fL = texture2D(uBathymetryMap, clamp(lutUv - vec2(texelStep.x, 0.0), 0.0009, 0.9991)).ba * 2.0 - 1.0;
           vec2 fR = texture2D(uBathymetryMap, clamp(lutUv + vec2(texelStep.x, 0.0), 0.0009, 0.9991)).ba * 2.0 - 1.0;
@@ -1333,7 +1332,7 @@ function createBeerLambertWaterMaterial(
         float uniformFlowSpeed = mix(0.46, 4.45, uIsTailrace);
         float flowEnergyMask = mix(0.45, 1.0, channelDepthFactor) * (0.82 + 0.28 * clamp(rapidHotspot, 0.0, 1.25));
 
-        // 3. Glitch-Free Valve Dual-Phase Flow Advection + Continuous C^infinity Aperiodic Drift
+        // 3. Flow Advection + Ripples (single-phase on balanced/fast, dual-phase only on high; river foam gated to tailrace!)
         float cycleRate = mix(0.068, 0.110, uIsTailrace);
         float phase0 = fract(uTime * cycleRate);
         float phase1 = fract(uTime * cycleRate + 0.5);
@@ -1346,57 +1345,55 @@ function createBeerLambertWaterMaterial(
         vec2 advXZ0 = vWorldPos.xz - flowDir * ((phase0 - 0.5) * advectSpan) - contDriftXZ;
         vec2 advXZ1 = vWorldPos.xz - flowDir * ((phase1 - 0.5) * advectSpan) - contDriftXZ + vec2(37.3, 19.7);
 
-        float rA0 = ghibliFbm2D(advXZ0 * 0.082 - uWindDir * (uTime * 0.11));
-        float rA1 = ghibliFbm2D(advXZ1 * 0.082 - uWindDir * (uTime * 0.11));
-        float rA = mix(rA1, rA0, w0);
+        float rA;
+        float rB;
+        float vor;
+        if (uQualityLevel < 1.5) {
+          rA = ghibliFbm2D(advXZ0 * 0.082 - uWindDir * (uTime * 0.11));
+          vec2 rotB0 = mat2(0.80, -0.60, 0.60, 0.80) * (advXZ0 * 0.132);
+          rB = ghibliFbm2D(rotB0);
+          vor = ghibliVoronoiRipple(advXZ0 * 0.105, 1.15 + lowerRiverMask * 0.95);
+        } else {
+          float rA0 = ghibliFbm2D(advXZ0 * 0.082 - uWindDir * (uTime * 0.11));
+          float rA1 = ghibliFbm2D(advXZ1 * 0.082 - uWindDir * (uTime * 0.11));
+          rA = mix(rA1, rA0, w0);
 
-        vec2 rotB0 = mat2(0.80, -0.60, 0.60, 0.80) * (advXZ0 * 0.132);
-        vec2 rotB1 = mat2(0.80, -0.60, 0.60, 0.80) * (advXZ1 * 0.132);
-        float rB = mix(ghibliFbm2D(rotB1), ghibliFbm2D(rotB0), w0);
+          vec2 rotB0 = mat2(0.80, -0.60, 0.60, 0.80) * (advXZ0 * 0.132);
+          vec2 rotB1 = mat2(0.80, -0.60, 0.60, 0.80) * (advXZ1 * 0.132);
+          rB = mix(ghibliFbm2D(rotB1), ghibliFbm2D(rotB0), w0);
 
-        float vor0 = ghibliVoronoiRipple(advXZ0 * 0.105, 1.15 + lowerRiverMask * 0.95);
-        float vor1 = ghibliVoronoiRipple(advXZ1 * 0.105, 1.15 + lowerRiverMask * 0.95);
-        float vor = mix(vor1, vor0, w0);
+          float vor0 = ghibliVoronoiRipple(advXZ0 * 0.105, 1.15 + lowerRiverMask * 0.95);
+          float vor1 = ghibliVoronoiRipple(advXZ1 * 0.105, 1.15 + lowerRiverMask * 0.95);
+          vor = mix(vor1, vor0, w0);
+        }
 
-        // Hand-painted Studio Ghibli directional current ribbons & soft swirling eddies
-        vec2 streamUv0 = vec2(dot(advXZ0, smoothBasisP) * 0.045, dot(advXZ0, smoothBasisF) * 0.016);
-        vec2 streamUv1 = vec2(dot(advXZ1, smoothBasisP) * 0.045 + 0.37, dot(advXZ1, smoothBasisF) * 0.016 + 0.53);
-        float paintedStreak0 = texture2D(uFoamMap, streamUv0).a;
-        float paintedStreak1 = texture2D(uFoamMap, streamUv1).a;
-        float paintedCurrent = mix(paintedStreak1, paintedStreak0, w0);
-
-        float smoothAlong = dot(vWorldPos.xz, smoothBasisF);
-        float smoothAcross = dot(vWorldPos.xz, smoothBasisP);
-        float scrollRateA = mix(0.11, 1.14, uIsTailrace);
-        float scrollRateB = mix(0.15, 1.51, uIsTailrace);
-        float fbmWarp = (rA - 0.5) * 2.4 + sin(smoothAlong * 0.028 - uTime * 1.65) * 0.48;
-        float fastBrushA = texture2D(
-          uFoamMap,
-          vec2(smoothAcross * 0.034 + fbmWarp * 0.10, smoothAlong * 0.013 - uTime * scrollRateA)
-        ).a;
-        float fastBrushB = texture2D(
-          uFoamMap,
-          vec2(smoothAcross * 0.054 - fbmWarp * 0.08 + 0.41, smoothAlong * 0.019 - uTime * scrollRateB)
-        ).a;
-
-        float rawRibbon = (paintedCurrent * 0.38 + fastBrushA * 0.44 + fastBrushB * 0.36) * (0.48 + 0.62 * rB);
-        float currentRibbon = smoothstep(0.24, 0.78, rawRibbon) *
-                              lowerRiverMask *
-                              flowEnergyMask *
-                              smoothstep(0.18, 1.45, depth);
-
-        float swirlRate = mix(0.09, 0.89, uIsTailrace);
-        vec2 swirlUv0 = vec2(
-          smoothAcross * 0.042 + sin(smoothAlong * 0.045 - uTime * 2.15) * 0.13,
-          smoothAlong * 0.024 - uTime * swirlRate + cos(smoothAcross * 0.055) * 0.12
-        );
-        float eddyPlume = texture2D(uFoamMap, swirlUv0).a * smoothstep(0.44, 0.78, rA * 0.6 + rB * 0.5);
-        float eddyMask = eddyPlume * lowerRiverMask * smoothstep(0.35, 1.6, depth) *
-                         (0.22 + 0.78 * clamp(rapidHotspot, 0.0, 1.0));
+        // Hand-painted Studio Ghibli directional current ribbons & eddies (skipped on calm reservoir!)
+        float currentRibbon = 0.0;
+        float eddyMask = 0.0;
+        if (lowerRiverMask > 0.005) {
+          vec2 streamUv0 = vec2(dot(advXZ0, smoothBasisP) * 0.045, dot(advXZ0, smoothBasisF) * 0.016);
+          float paintedCurrent = texture2D(uFoamMap, streamUv0).a;
+          float smoothAlong = dot(vWorldPos.xz, smoothBasisF);
+          float smoothAcross = dot(vWorldPos.xz, smoothBasisP);
+          float scrollRateA = mix(0.11, 1.14, uIsTailrace);
+          float fbmWarp = (rA - 0.5) * 2.4 + sin(smoothAlong * 0.028 - uTime * 1.65) * 0.48;
+          float fastBrushA = texture2D(
+            uFoamMap,
+            vec2(smoothAcross * 0.034 + fbmWarp * 0.10, smoothAlong * 0.013 - uTime * scrollRateA)
+          ).a;
+          float rawRibbon = (paintedCurrent * 0.45 + fastBrushA * 0.68) * (0.48 + 0.62 * rB);
+          currentRibbon = smoothstep(0.24, 0.78, rawRibbon) *
+                          lowerRiverMask *
+                          flowEnergyMask *
+                          smoothstep(0.18, 1.45, depth);
+          eddyMask = fastBrushA * smoothstep(0.44, 0.78, rA * 0.6 + rB * 0.5) * lowerRiverMask *
+                     smoothstep(0.35, 1.6, depth) * (0.22 + 0.78 * clamp(rapidHotspot, 0.0, 1.0));
+        }
 
         // Gentle wind-rippled gouache brush normal (high mirror smoothness in sheltered coves & ponds!)
+        float camDist = length(cameraPosition - vWorldPos);
         vec3 normalW;
-        if (uQualityLevel < 0.5) {
+        if (uQualityLevel < 1.5 && (uQualityLevel < 0.5 || camDist >= 38.0)) {
           normalW = normalize(vec3((rA - 0.5) * 0.09, 1.0, (rB - 0.5) * 0.09));
         } else {
           float eps = 0.45;
@@ -1419,7 +1416,6 @@ function createBeerLambertWaterMaterial(
         }
 
         vec3 sunDir = normalize(uSunDirection);
-        float camDist = length(cameraPosition - vWorldPos);
         float clearSunMask = 1.0 - smoothstep(0.45, 0.95, uWetness) * 0.65;
 
         // 4. Vivid Kazuo Oga Beer-Lambert Absorption (Ref 6, Ref 8 & Ref 9):
@@ -1434,7 +1430,7 @@ function createBeerLambertWaterMaterial(
         // 4.2 Crystal-Clear Shallow Pebble-Bed Refraction (depth < 1.25m, Ref 8 & La Cà Quán / riverside shallows!)
         float shallowPebbleGate = (1.0 - smoothstep(0.58, 1.26, depth)) * smoothstep(0.02, 0.11, depth);
         float pebbleDistFade = 1.0 - smoothstep(58.0, 128.0, camDist);
-        if (uQualityLevel >= 0.5 && shallowPebbleGate > 0.005 && pebbleDistFade > 0.005) {
+        if ((uQualityLevel >= 1.5 || camDist < 38.0) && uQualityLevel >= 0.5 && shallowPebbleGate > 0.005 && pebbleDistFade > 0.005) {
           vec2 refractXZ = vWorldPos.xz + normalW.xz * (depth * 0.56) - sunDir.xz * (depth * 0.24);
           float sandBarMask = 0.0;
           vec3 pebbleBedCol = sampleGhibliSubmergedPebbleBed(refractXZ, sunDir.xz, uDayFactor, sandBarMask);
@@ -1493,7 +1489,7 @@ function createBeerLambertWaterMaterial(
           smoothstep(0.10, 0.38, depth) *
           (1.0 - smoothstep(2.1, 3.4, depth)) *
           (1.0 - smoothstep(38.0, 96.0, camDist));
-        if (uQualityLevel >= 0.5 && yCausticGate > 0.008) {
+        if ((uQualityLevel >= 1.5 || camDist < 38.0) && uQualityLevel >= 0.5 && yCausticGate > 0.008) {
           float yLine = sampleGhibliWhiteYCaustic(vWorldPos.xz, normalW.xz, uTime);
           vec3 yCausticWhite = mix(aeratedTurquoise, ghibliSrgb(0.975, 0.996, 0.992), 0.78);
           waterBodyCol = mix(
@@ -1572,9 +1568,10 @@ function createBeerLambertWaterMaterial(
           float sunCorridor =
             pow(max(ndh, 0.0001), 26.0) * 1.10 +
             (0.20 + 0.22 * mirrorCalm01) * smoothstep(0.18, 0.65, sunDir.y) * (1.0 - canopyReflMask * 0.65);
-          float sparkles =
-            ghibliOgaDancingSparkles(vWorldPos.xz + normalW.xz * 1.7, rippleCrestAxis, 3.85, uTime, 1.0) +
-            ghibliOgaDancingSparkles(vWorldPos.xz - normalW.xz * 1.3, rippleCrestAxis, 6.40, uTime * 0.88, 2.7) * 0.85;
+          float sparkles = uQualityLevel < 1.5
+            ? smoothstep(0.84, 0.94, 1.0 - texture2D(uNoiseLut, (vWorldPos.xz + normalW.xz * 1.5 + uTime * vec2(0.85, -0.62)) * 0.03125).a)
+            : (ghibliOgaDancingSparkles(vWorldPos.xz + normalW.xz * 1.7, rippleCrestAxis, 3.85, uTime, 1.0) +
+               ghibliOgaDancingSparkles(vWorldPos.xz - normalW.xz * 1.3, rippleCrestAxis, 6.40, uTime * 0.88, 2.7) * 0.85);
           vec3 sparkleTint = mix(vec3(0.55, 0.94, 0.98), mix(warmIvoryGlint, uSunColor, 0.22), uDayFactor);
           litWater += sparkleTint * sparkles * sunCorridor * sparkleDistFade * clearSunMask * (0.34 + 0.88 * uDayFactor);
         }
@@ -1596,7 +1593,7 @@ function createBeerLambertWaterMaterial(
           smoothstep(0.06, 0.22, depth) *
           (1.0 - smoothstep(65.0, 140.0, camDist));
         vec2 boulderWake = vec2(0.0);
-        if (uQualityLevel >= 0.5 && streamWakeBand > 0.01) {
+        if ((uQualityLevel >= 1.5 || camDist < 42.0) && uQualityLevel >= 0.5 && streamWakeBand > 0.01) {
           boulderWake = sampleStreamBoulderVWakes(vWorldPos.xz, flowDir, flowPerp, uTime) * streamWakeBand;
         }
 
@@ -3042,15 +3039,30 @@ function buildVolumetricMistPuffGeometry(): THREE.BufferGeometry {
 // 5. Stepped Flooded Tày Foothill Mirror Rice Paddies & Grassy Bunds (Ref 4 Totoro)
 // ============================================================================
 
-interface PaddyQuadSpec {
-  /** Four corners in [x, z] order: NW, NE, SE, SW (scaled to terrain size) */
-  nw: readonly [number, number]
-  ne: readonly [number, number]
-  se: readonly [number, number]
-  sw: readonly [number, number]
-  tierIndex: number
-  seed: number
+interface NaHangContourPaddySpec {
+  readonly id: string
+  readonly zoneId: string
+  readonly seed: number
+  readonly cropStage: 'mirror_water_seedlings' | 'lush_young_rice'
+  readonly contourTangentXZ: readonly [number, number]
+  readonly centerXZ: readonly [number, number]
+  readonly bboxXZ: readonly [number, number, number, number]
+  readonly minGroundY: number
+  readonly maxGroundY: number
+  readonly waterSurfaceY: number
+  readonly bundRiseM: number
+  readonly bundTopWidthM: number
+  readonly upperRailXZ: ReadonlyArray<readonly [number, number]>
+  readonly lowerRailXZ: ReadonlyArray<readonly [number, number]>
+  readonly verticesXZ: ReadonlyArray<readonly [number, number]>
 }
+
+interface NaHangFieldsSpecManifest {
+  readonly parcels: ReadonlyArray<NaHangContourPaddySpec>
+}
+
+const NAHANG_CONTOUR_FIELDS_MANIFEST =
+  rawNaHangFieldsSpec as unknown as NaHangFieldsSpecManifest
 
 function distToSegment2D(
   px: number,
@@ -3092,8 +3104,10 @@ function createMirrorRicePaddyWaterMaterial(
     side: THREE.DoubleSide,
     vertexShader: /* glsl */ `
       attribute vec3 aPaddyMeta;
+      attribute vec3 aPaddyTangent;
       varying vec3 vWorldPos;
       varying vec3 vPaddyMeta;
+      varying vec3 vPaddyTangent;
       uniform float uTime;
       uniform float uWindStrength;
 
@@ -3103,7 +3117,7 @@ function createMirrorRicePaddyWaterMaterial(
         float microRipple =
           sin(pos.x * 0.42 + uTime * 1.15) *
           cos(pos.z * 0.38 - uTime * 0.92) *
-          0.008 *
+          0.006 *
           edgeFade *
           (0.35 + 0.65 * uWindStrength);
         pos.y += microRipple;
@@ -3111,12 +3125,14 @@ function createMirrorRicePaddyWaterMaterial(
         vec4 worldPos = modelMatrix * vec4(pos, 1.0);
         vWorldPos = worldPos.xyz;
         vPaddyMeta = aPaddyMeta;
+        vPaddyTangent = aPaddyTangent;
         gl_Position = projectionMatrix * viewMatrix * worldPos;
       }
     `,
     fragmentShader: /* glsl */ `
       varying vec3 vWorldPos;
       varying vec3 vPaddyMeta;
+      varying vec3 vPaddyTangent;
 
       uniform vec3 uColPaddySoil;
       uniform vec3 uColShallowTurq;
@@ -3127,15 +3143,19 @@ function createMirrorRicePaddyWaterMaterial(
 
       void main() {
         float edgeDist = max(0.0, vPaddyMeta.x);
-        float waterDepth = max(0.06, vPaddyMeta.y);
+        float waterDepth = max(0.05, vPaddyMeta.y);
         float cellSeed = vPaddyMeta.z;
+
+        vec2 tangXZ = normalize(length(vPaddyTangent.xy) > 0.001 ? vPaddyTangent.xy : vec2(0.94, 0.34));
+        vec2 perpXZ = vec2(-tangXZ.y, tangXZ.x);
+        float lushStage = clamp(vPaddyTangent.z, 0.0, 1.0);
 
         // Gentle horizontal wind-rippled gouache brush normal (high mirror clarity like Ref 4 Totoro!)
         vec2 rippleDrift = uWindDir * (uTime * 0.16);
         float rA = ghibliFbm2D(vWorldPos.xz * vec2(0.14, 0.34) - rippleDrift + vec2(cellSeed * 7.1, 3.3));
         float rAx = ghibliFbm2D((vWorldPos.xz + vec2(0.35, 0.0)) * vec2(0.14, 0.34) - rippleDrift + vec2(cellSeed * 7.1, 3.3));
         float rAz = ghibliFbm2D((vWorldPos.xz + vec2(0.0, 0.35)) * vec2(0.14, 0.34) - rippleDrift + vec2(cellSeed * 7.1, 3.3));
-        float rippleAmp = (0.024 + 0.032 * uWindStrength) * smoothstep(0.05, 0.65, edgeDist);
+        float rippleAmp = (0.022 + 0.028 * uWindStrength) * smoothstep(0.05, 0.65, edgeDist);
         vec3 normalW = normalize(vec3((rA - rAx) * rippleAmp * 7.5, 1.0, (rA - rAz) * rippleAmp * 7.5));
 
         vec3 sunDir = normalize(uSunDirection);
@@ -3143,20 +3163,20 @@ function createMirrorRicePaddyWaterMaterial(
         float camDist = length(cameraPosition - vWorldPos);
         float clearSunMask = 1.0 - smoothstep(0.45, 0.95, uWetness) * 0.65;
 
-        // 1. Flooded Paddy Bed: rich olive-jade paddy soil + subtle submerged emerald seedling row shadows (Ref 4)
-        float rowCoord = dot(vWorldPos.xz, vec2(0.94, 0.34)) * 9.5 + sin(vWorldPos.z * 0.8) * 0.35;
-        float seedlingRowHint = smoothstep(0.55, 0.92, 0.5 + 0.5 * sin(rowCoord + normalW.x * 3.0)) *
-                                smoothstep(0.35, 0.95, edgeDist);
-        vec3 submergedSeedlingGreen = ghibliSrgb(0.204, 0.435, 0.235); // #346f3c
-        vec3 paddyBase = mix(uColPaddySoil, uColShallowTurq, 0.34);
-        paddyBase = mix(paddyBase, submergedSeedlingGreen, seedlingRowHint * 0.28);
+        // 1. Flooded Contour Paddy Bed: olive-jade loam + contour-parallel submerged mạ non row reflections (Ref 4)
+        float rowCoord = dot(vWorldPos.xz, perpXZ) * 8.4 + sin(dot(vWorldPos.xz, tangXZ) * 0.65) * 0.26;
+        float seedlingRowHint = smoothstep(0.54, 0.92, 0.5 + 0.5 * sin(rowCoord + normalW.x * 2.6)) *
+                                smoothstep(0.30, 0.90, edgeDist);
+        vec3 submergedSeedlingGreen = ghibliSrgb(0.204, 0.445, 0.235); // #34713c
+        vec3 paddyBase = mix(uColPaddySoil, uColShallowTurq, mix(0.36, 0.24, lushStage));
+        paddyBase = mix(paddyBase, submergedSeedlingGreen, seedlingRowHint * mix(0.26, 0.42, lushStage));
 
-        // Deep viridian-ultramarine bund & treeline reflection collar right along grassy dikes (Ref 4 & Ref 6!)
-        float bundCollar = 1.0 - smoothstep(0.08, 1.45, edgeDist);
+        // Deep viridian-ultramarine bund & treeline reflection collar right along low grassy bờ ruộng dikes (Ref 4!)
+        float bundCollar = 1.0 - smoothstep(0.06, 1.25, edgeDist);
         float collarGrain = ghibliBrushGrain(vWorldPos.xz * 0.36 + normalW.xz * 1.8);
         vec3 indigoCollar = ghibliSrgb(0.118, 0.286, 0.408); // #1e4968
         vec3 collarPigment = mix(uColBundCollar, indigoCollar, 0.38 + 0.28 * collarGrain);
-        paddyBase = mix(paddyBase, collarPigment, bundCollar * (0.58 + 0.24 * collarGrain));
+        paddyBase = mix(paddyBase, collarPigment, bundCollar * (0.56 + 0.22 * collarGrain));
 
         float diurnalRadiance = mix(0.32, 1.0, smoothstep(0.02, 0.82, uDayFactor));
         float nightGlow = 1.0 - smoothstep(0.08, 0.56, uDayFactor);
@@ -3177,21 +3197,21 @@ function createMirrorRicePaddyWaterMaterial(
           edgeDist * 1.45 + waterDepth * 0.4,
           uDayFactor,
           uWetness,
-          0.92,
+          0.93,
           canopyReflMask
         );
 
         float mirrorWeight = clamp(
-          (0.46 + 0.38 * fresnel + canopyReflMask * 0.18) * (1.0 - 0.38 * nightGlow),
+          (mix(0.48, 0.38, lushStage) + 0.38 * fresnel + canopyReflMask * 0.18) * (1.0 - 0.38 * nightGlow),
           0.16,
           0.86
         );
         vec3 litPaddy = mix(paddyBody, mirrorCol, mirrorWeight);
 
         // Delicate white Y-network surface caustics in sunlit shallow paddy corners
-        if (uQualityLevel >= 0.5 && camDist < 88.0) {
+        if (uQualityLevel >= 1.5 || (uQualityLevel >= 0.5 && camDist < 28.0)) {
           float yLine = sampleGhibliWhiteYCaustic(vWorldPos.xz * 1.15, normalW.xz, uTime * 0.75);
-          float yFade = (1.0 - smoothstep(35.0, 85.0, camDist)) * smoothstep(0.10, 0.45, edgeDist);
+          float yFade = (1.0 - smoothstep(14.0, 28.0, camDist)) * smoothstep(0.10, 0.45, edgeDist);
           litPaddy = mix(
             litPaddy,
             ghibliSrgb(0.92, 0.99, 0.98) * diurnalRadiance,
@@ -3205,17 +3225,18 @@ function createMirrorRicePaddyWaterMaterial(
         vec3 warmIvoryGlint = ghibliSrgb(1.000, 0.992, 0.949); // #fffdf2
         litPaddy += warmIvoryGlint * pow(max(ndh, 0.0001), 260.0) * 0.85 * clearSunMask * uDayFactor;
 
-        float sparkleFade = (1.0 - smoothstep(75.0, 210.0, camDist)) * smoothstep(0.18, 0.75, edgeDist);
+        float sparkleFade = (1.0 - smoothstep(45.0, uQualityLevel < 1.5 ? 75.0 : 210.0, camDist)) * smoothstep(0.18, 0.75, edgeDist);
         if (uQualityLevel >= 0.5 && sparkleFade > 0.005) {
           vec2 rippleAxis = normalize(vec2(-uWindDir.y, uWindDir.x));
           float sunCatch = pow(max(ndh, 0.0001), 24.0) * 1.05 + 0.26 * smoothstep(0.18, 0.65, sunDir.y);
-          float sparkles =
-            ghibliOgaDancingSparkles(vWorldPos.xz + normalW.xz * 1.2, rippleAxis, 3.2, uTime, 1.3 + cellSeed) +
-            ghibliOgaDancingSparkles(vWorldPos.xz - normalW.xz * 0.9, rippleAxis, 5.1, uTime * 0.84, 3.9 + cellSeed) * 0.8;
+          float sparkles = uQualityLevel < 1.5
+            ? ghibliOgaDancingSparkles(vWorldPos.xz + normalW.xz * 1.2, rippleAxis, 3.2, uTime, 1.3 + cellSeed)
+            : (ghibliOgaDancingSparkles(vWorldPos.xz + normalW.xz * 1.2, rippleAxis, 3.2, uTime, 1.3 + cellSeed) +
+               ghibliOgaDancingSparkles(vWorldPos.xz - normalW.xz * 0.9, rippleAxis, 5.1, uTime * 0.84, 3.9 + cellSeed) * 0.8);
           litPaddy += warmIvoryGlint * sparkles * sunCatch * sparkleFade * clearSunMask * (0.30 + 0.82 * uDayFactor);
         }
 
-        // Thin damp meniscus gleam right where water kisses the grassy bund
+        // Thin damp meniscus gleam right where water kisses the grassy bờ ruộng bund
         float meniscus = (1.0 - smoothstep(0.01, 0.14, edgeDist)) * smoothstep(0.35, 0.78, collarGrain);
         litPaddy = mix(litPaddy, ghibliSrgb(0.86, 0.94, 0.90) * diurnalRadiance, meniscus * 0.36 * uDayFactor);
 
@@ -3243,7 +3264,7 @@ function buildTayFoothillMirrorRicePaddies(
   const bundMat = createGhibliGouacheMaterial({
     color: 0xffffff,
     vertexColors: true,
-    roughness: 0.84,
+    roughness: 0.85,
     metalness: 0.02,
     brushScale: 0.68,
     brushStrength: 0.11,
@@ -3252,7 +3273,7 @@ function buildTayFoothillMirrorRicePaddies(
     name: 'NaHangTayRicePaddyBundGouache',
   })
 
-  // Skip valley-specific foothill terraces on tiny unit-test mock grids (< 750m)
+  // Skip valley-specific contour paddies on tiny unit-test mock grids (< 750m)
   if (terrain.worldWidthM < 750 || terrain.worldDepthM < 580) {
     const emptyWater = new THREE.Mesh(new THREE.BufferGeometry(), waterMat)
     emptyWater.name = 'NaHangTayRicePaddyMirrorWaterMesh'
@@ -3264,90 +3285,10 @@ function buildTayFoothillMirrorRicePaddies(
   const sx = terrain.worldWidthM / 1440.0
   const sz = terrain.worldDepthM / 1120.0
 
-  // Known terrestrial micro-courtyard & Koi-pond clearance anchors in Three.js space
-  const exclusionCenters: ReadonlyArray<readonly [number, number, number]> = [
-    [-584 * sx, 254 * sz, 15.0],
-    [-604 * sx, 253 * sz, 11.0],
-    [-598 * sx, 274 * sz, 12.5],
-    [-622 * sx, 246 * sz, 12.5],
-    [-576 * sx, 236 * sz, 14.5],
-    [-572 * sx, 271 * sz, 11.5],
-    [-633 * sx, 226 * sz, 16.0],
-    [-396.5 * sx, 430.2 * sz, 16.0],
-    [-426.3 * sx, 437.0 * sz, 15.0],
-    [-548.0 * sx, 405.0 * sz, 22.0],
-  ]
-
-  const isSafePaddyPoint = (x: number, z: number): boolean => {
-    if (terrain.isReservoirWater(x, z) || terrain.isTailraceWater(x, z)) return false
-    if (terrain.getRoadDistance && terrain.getRoadDistance(x, z) < 9.8) return false
-    if (terrain.isStructureFootprint && terrain.isStructureFootprint(x, z)) return false
-    for (let i = 0; i < exclusionCenters.length; i++) {
-      const [ex, ez, er] = exclusionCenters[i]
-      if (Math.hypot(x - ex, z - ez) < er) return false
-    }
-    return true
-  }
-
-  const candidateQuads: PaddyQuadSpec[] = []
-
-  const appendSteppedGridCluster = (
-    originX: number,
-    originZ: number,
-    cols: number,
-    rows: number,
-    cellW: number,
-    cellD: number,
-    shearXPerRow: number,
-    seedBase: number
-  ): void => {
-    const jitterPt = (c: number, r: number): [number, number] => {
-      const jx = (sampleCpuGouacheFbm(c * 1.9 + seedBase, r * 2.3 - seedBase) - 0.5) * 1.35 * sx
-      const jz = (sampleCpuGouacheFbm(c * 2.7 - seedBase, r * 1.7 + seedBase) - 0.5) * 0.85 * sz
-      return [
-        (originX + c * cellW + r * shearXPerRow) * sx + jx,
-        (originZ + r * cellD) * sz + jz,
-      ]
-    }
-
-    for (let r = 0; r < rows; r++) {
-      for (let c = 0; c < cols; c++) {
-        const nw = jitterPt(c, r)
-        const ne = jitterPt(c + 1, r)
-        const se = jitterPt(c + 1, r + 1)
-        const sw = jitterPt(c, r + 1)
-        const cx = 0.25 * (nw[0] + ne[0] + se[0] + sw[0])
-        const cz = 0.25 * (nw[1] + ne[1] + se[1] + sw[1])
-        if (
-          isSafePaddyPoint(nw[0], nw[1]) &&
-          isSafePaddyPoint(ne[0], ne[1]) &&
-          isSafePaddyPoint(se[0], se[1]) &&
-          isSafePaddyPoint(sw[0], sw[1]) &&
-          isSafePaddyPoint(cx, cz)
-        ) {
-          candidateQuads.push({
-            nw,
-            ne,
-            se,
-            sw,
-            tierIndex: r,
-            seed: ((seedBase + r * 7 + c * 13) % 97) / 97,
-          })
-        }
-      }
-    }
-  }
-
-  // 1. Tày Craft Village South Foreground Stepped Terraces (framed by Preset 6 `tay_foothill_terraces`!)
-  appendSteppedGridCluster(-615.0, 286.5, 4, 3, 13.2, 5.2, 1.4, 17)
-  // 2. Tày Craft Village Upper North Foothill Terraces behind stilt homesteads
-  appendSteppedGridCluster(-613.0, 200.5, 4, 2, 10.2, 5.6, -1.1, 43)
-  // 3. South QL279 Tày Valley Sunlit Foothill Terraces
-  appendSteppedGridCluster(-375.5, 414.0, 2, 4, 10.4, 6.8, 0.9, 71)
-
   const wPos: number[] = []
   const wNorm: number[] = []
   const wMeta: number[] = []
+  const wTang: number[] = []
   const wIdx: number[] = []
 
   const bPos: number[] = []
@@ -3356,72 +3297,97 @@ function buildTayFoothillMirrorRicePaddies(
   const bIdx: number[] = []
 
   const colCrownLush = new THREE.Color('#5da03b')
-  const colCrownSage = new THREE.Color('#74b447')
-  const colSlopeViridian = new THREE.Color('#356d30')
+  const colCrownSage = new THREE.Color('#76b648')
+  const colSlopeViridian = new THREE.Color('#427c38')
+  const colOuterTurfBlend = new THREE.Color('#4f8b3c')
   const colInnerMudMoss = new THREE.Color('#394c31')
   const colButtercup = new THREE.Color('#f4ca52')
   const colDaisyIvory = new THREE.Color('#f7f9ee')
   const tmpCol = new THREE.Color()
 
-  const segU = 6
+  const segU = 12
   const segV = 4
-  const bundHalfTopW = 0.29
 
-  for (let q = 0; q < candidateQuads.length; q++) {
-    const cell = candidateQuads[q]
-    const corners = [cell.nw, cell.ne, cell.se, cell.sw]
-    const cx = 0.25 * (cell.nw[0] + cell.ne[0] + cell.se[0] + cell.sw[0])
-    const cz = 0.25 * (cell.nw[1] + cell.ne[1] + cell.se[1] + cell.sw[1])
+  const parcels = NAHANG_CONTOUR_FIELDS_MANIFEST.parcels
+  for (let pIdx = 0; pIdx < parcels.length; pIdx++) {
+    const parcel = parcels[pIdx]
+    const upperRail = parcel.upperRailXZ
+    const lowerRail = parcel.lowerRailXZ
+    if (!upperRail || !lowerRail || upperRail.length < 2 || lowerRail.length !== upperRail.length) {
+      continue
+    }
 
-    let minGroundY = terrain.getTerrainHeight(cx, cz)
-    let maxGroundY = minGroundY
-    for (let u = 0; u <= 2; u++) {
-      for (let v = 0; v <= 2; v++) {
-        const fu = u / 2
-        const fv = v / 2
-        const topX = cell.nw[0] + (cell.ne[0] - cell.nw[0]) * fu
-        const topZ = cell.nw[1] + (cell.ne[1] - cell.nw[1]) * fu
-        const botX = cell.sw[0] + (cell.se[0] - cell.sw[0]) * fu
-        const botZ = cell.sw[1] + (cell.se[1] - cell.sw[1]) * fu
-        const px = topX + (botX - topX) * fv
-        const pz = topZ + (botZ - topZ) * fv
+    const railN = upperRail.length
+    const polyPts: Array<[number, number]> = parcel.verticesXZ.map((pt) => [pt[0] * sx, pt[1] * sz])
+
+    const evalRibbonXZ = (fu: number, fv: number): [number, number] => {
+      const sFloat = clamp01(fu) * (railN - 1)
+      const i0 = Math.min(railN - 2, Math.max(0, Math.floor(sFloat)))
+      const ft = sFloat - i0
+      const ux = (upperRail[i0][0] + (upperRail[i0 + 1][0] - upperRail[i0][0]) * ft) * sx
+      const uz = (upperRail[i0][1] + (upperRail[i0 + 1][1] - upperRail[i0][1]) * ft) * sz
+      const lx = (lowerRail[i0][0] + (lowerRail[i0 + 1][0] - lowerRail[i0][0]) * ft) * sx
+      const lz = (lowerRail[i0][1] + (lowerRail[i0 + 1][1] - lowerRail[i0][1]) * ft) * sz
+      return [ux + (lx - ux) * fv, uz + (lz - uz) * fv]
+    }
+
+    // Verify safety & strict flatness invariant (`maxGroundY - minGroundY <= 0.42m`) on live terrain!
+    let minGroundY = Infinity
+    let maxGroundY = -Infinity
+    let safe = true
+    for (let iu = 0; iu <= 6 && safe; iu++) {
+      for (let iv = 0; iv <= 4; iv++) {
+        const [px, pz] = evalRibbonXZ(iu / 6, iv / 4)
+        if (terrain.isReservoirWater(px, pz) || terrain.isTailraceWater(px, pz)) {
+          safe = false
+          break
+        }
+        if (terrain.isStructureFootprint && terrain.isStructureFootprint(px, pz)) {
+          safe = false
+          break
+        }
+        if (terrain.getRoadDistance && terrain.getRoadDistance(px, pz) < 9.5) {
+          safe = false
+          break
+        }
         const gh = terrain.getTerrainHeight(px, pz)
         if (gh < minGroundY) minGroundY = gh
         if (gh > maxGroundY) maxGroundY = gh
       }
     }
+    if (!safe || !Number.isFinite(minGroundY) || maxGroundY - minGroundY > 0.42) {
+      continue
+    }
 
-    // Skip overly steep cliff cells (> 2.4m drop inside a single 5m terrace pan)
-    if (maxGroundY - minGroundY > 2.45) continue
+    const waterY = maxGroundY + 0.07
+    const bundRiseM = Math.max(0.16, Math.min(0.32, parcel.bundRiseM))
+    const bundHalfTopW = Math.max(0.175, Math.min(0.25, parcel.bundTopWidthM * 0.5))
+    const seed01 = ((parcel.seed % 97) + 1) / 98.0
+    const lush01 = parcel.cropStage === 'lush_young_rice' ? 1.0 : 0.0
+    const tangX = parcel.contourTangentXZ[0]
+    const tangZ = parcel.contourTangentXZ[1]
 
-    // Dead-level flooded mirror water sheet covering 100% of the terrace pan interior
-    const waterY = maxGroundY + 0.11
-
-    // A. Subdivided Mirror Water Sheet inside this paddy cell
+    // A. Smooth Curved Contour-Following Mirror Water Sheet (`12 x 4` quads)
     const baseWaterVert = wPos.length / 3
     for (let iv = 0; iv <= segV; iv++) {
       const fv = iv / segV
       for (let iu = 0; iu <= segU; iu++) {
         const fu = iu / segU
-        const topX = cell.nw[0] + (cell.ne[0] - cell.nw[0]) * fu
-        const topZ = cell.nw[1] + (cell.ne[1] - cell.nw[1]) * fu
-        const botX = cell.sw[0] + (cell.se[0] - cell.sw[0]) * fu
-        const botZ = cell.sw[1] + (cell.se[1] - cell.sw[1]) * fu
-        const px = topX + (botX - topX) * fv
-        const pz = topZ + (botZ - topZ) * fv
+        const [px, pz] = evalRibbonXZ(fu, fv)
 
         let minEdgeM = Infinity
-        for (let e = 0; e < 4; e++) {
-          const a = corners[e]
-          const b = corners[(e + 1) % 4]
+        for (let e = 0; e < polyPts.length; e++) {
+          const a = polyPts[e]
+          const b = polyPts[(e + 1) % polyPts.length]
           const d = distToSegment2D(px, pz, a[0], a[1], b[0], b[1])
           if (d < minEdgeM) minEdgeM = d
         }
-        const depthHere = Math.max(0.08, waterY - terrain.getTerrainHeight(px, pz))
+        const depthHere = Math.max(0.06, waterY - terrain.getTerrainHeight(px, pz))
 
         wPos.push(px, waterY, pz)
         wNorm.push(0, 1, 0)
-        wMeta.push(minEdgeM, depthHere, cell.seed)
+        wMeta.push(minEdgeM, depthHere, seed01)
+        wTang.push(tangX, tangZ, lush01)
       }
     }
 
@@ -3432,96 +3398,154 @@ function buildTayFoothillMirrorRicePaddies(
         const b = a + 1
         const d = a + wStride
         const e = d + 1
-        wIdx.push(a, d, b, b, d, e)
+        // Ensure upward (+Y) face normal regardless of rail orientation
+        const ax = wPos[a * 3], az = wPos[a * 3 + 2]
+        const bx = wPos[b * 3], bz = wPos[b * 3 + 2]
+        const dx = wPos[d * 3], dz = wPos[d * 3 + 2]
+        const crossY = (dx - ax) * (bz - az) - (dz - az) * (bx - ax)
+        if (crossY >= 0) {
+          wIdx.push(a, d, b, b, d, e)
+        } else {
+          wIdx.push(a, b, d, b, e, d)
+        }
       }
     }
 
-    // B. Watertight Stepped Grassy & Wildflower Bund Dike (`bờ ruộng`) enclosing all 4 sides
-    //    Outer skirt reaches minGroundY - 1.65m so sloped terrace steps NEVER float!
-    const skirtBottomY = minGroundY - 1.65
-    const bundCrestY = waterY + 0.17
+    // B. Low, Rounded, Grassy Contour `Bờ Ruộng` Bund Loop (`0.16m–0.32m` rise, flush sloped meadow toe!)
+    //    Compute signed area of `polyPts` so we know exact inward normal along the closed loop.
+    let signedArea2 = 0.0
+    for (let i = 0; i < polyPts.length; i++) {
+      const a = polyPts[i]
+      const b = polyPts[(i + 1) % polyPts.length]
+      signedArea2 += a[0] * b[1] - b[0] * a[1]
+    }
+    const orientSign = signedArea2 >= 0.0 ? 1.0 : -1.0
 
-    for (let side = 0; side < 4; side++) {
-      const p0 = corners[side]
-      const p1 = corners[(side + 1) % 4]
-      const edgeSteps = 6
+    // Compute smooth per-vertex inward unit normals around the closed 10-vertex contour polygon
+    const vertInNormals: Array<[number, number]> = []
+    for (let i = 0; i < polyPts.length; i++) {
+      const prev = polyPts[(i - 1 + polyPts.length) % polyPts.length]
+      const curr = polyPts[i]
+      const next = polyPts[(i + 1) % polyPts.length]
 
-      let inX0 = cx - p0[0]
-      let inZ0 = cz - p0[1]
-      const inLen0 = Math.hypot(inX0, inZ0) || 1.0
-      inX0 /= inLen0
-      inZ0 /= inLen0
+      let e0x = curr[0] - prev[0]
+      let e0z = curr[1] - prev[1]
+      const l0 = Math.hypot(e0x, e0z) || 1.0
+      e0x /= l0
+      e0z /= l0
 
-      let inX1 = cx - p1[0]
-      let inZ1 = cz - p1[1]
-      const inLen1 = Math.hypot(inX1, inZ1) || 1.0
-      inX1 /= inLen1
-      inZ1 /= inLen1
+      let e1x = next[0] - curr[0]
+      let e1z = next[1] - curr[1]
+      const l1 = Math.hypot(e1x, e1z) || 1.0
+      e1x /= l1
+      e1z /= l1
 
-      const profSteps = 5
-      const baseBundVert = bPos.length / 3
+      let inX = (-e0z - e1z) * orientSign
+      let inZ = (e0x + e1x) * orientSign
+      const il = Math.hypot(inX, inZ) || 1.0
+      inX /= il
+      inZ /= il
+      vertInNormals.push([inX, inZ])
+    }
 
-      for (let s = 0; s <= edgeSteps; s++) {
-        const t = s / edgeSteps
+    // Subdivide each polygon edge into 2 smooth steps -> closed 20-ring rounded bund loop!
+    const ringStations: Array<{ bx: number; bz: number; inX: number; inZ: number }> = []
+    const subPerEdge = 2
+    for (let i = 0; i < polyPts.length; i++) {
+      const p0 = polyPts[i]
+      const p1 = polyPts[(i + 1) % polyPts.length]
+      const n0 = vertInNormals[i]
+      const n1 = vertInNormals[(i + 1) % polyPts.length]
+      for (let s = 0; s < subPerEdge; s++) {
+        const t = s / subPerEdge
         const bx = p0[0] + (p1[0] - p0[0]) * t
         const bz = p0[1] + (p1[1] - p0[1]) * t
-        let inX = inX0 + (inX1 - inX0) * t
-        let inZ = inZ0 + (inZ1 - inZ0) * t
+        const inX = n0[0] + (n1[0] - n0[0]) * t
+        const inZ = n0[1] + (n1[1] - n0[1]) * t
         const il = Math.hypot(inX, inZ) || 1.0
-        inX /= il
-        inZ /= il
-
-        const wobble = (sampleCpuGouacheFbm(bx * 0.35 + side, bz * 0.35 - side) - 0.5) * 0.05
-        const flowerNoise = sampleCpuGouacheFbm(bx * 0.85 + 11.3, bz * 0.85 - 7.1)
-
-        // 5-profile cross-section from inner submerged toe -> inner crown -> outer crown -> outer berm -> deep skirt
-        const offsets = [0.46, bundHalfTopW, -bundHalfTopW, -0.56, -1.08]
-        const heights = [
-          waterY - 0.28,
-          bundCrestY + wobble,
-          bundCrestY + wobble * 0.8,
-          waterY + 0.06 + wobble * 0.5,
-          skirtBottomY,
-        ]
-        const normInWeights = [0.75, 0.22, -0.22, -0.68, -0.82]
-        const normUpWeights = [0.66, 0.97, 0.97, 0.73, 0.57]
-
-        for (let p = 0; p < profSteps; p++) {
-          const vx = bx + inX * offsets[p]
-          const vz = bz + inZ * offsets[p]
-          const vy = heights[p]
-
-          bPos.push(vx, vy, vz)
-          const nx = inX * normInWeights[p]
-          const ny = normUpWeights[p]
-          const nz = inZ * normInWeights[p]
-          const nl = Math.hypot(nx, ny, nz) || 1.0
-          bNorm.push(nx / nl, ny / nl, nz / nl)
-
-          if (p === 0) {
-            tmpCol.copy(colInnerMudMoss)
-          } else if (p === 1 || p === 2) {
-            tmpCol.copy(colCrownLush).lerp(colCrownSage, clamp01(flowerNoise * 1.15))
-            // Delicate Totoro bund-top buttercups & ivory daisies (Ref 4!)
-            if (flowerNoise > 0.74 && s % 2 === 1) {
-              tmpCol.lerp(s % 4 === 1 ? colButtercup : colDaisyIvory, 0.58)
-            }
-          } else if (p === 3) {
-            tmpCol.copy(colCrownLush).lerp(colSlopeViridian, 0.55)
-          } else {
-            tmpCol.copy(colSlopeViridian)
-          }
-          bCol.push(tmpCol.r, tmpCol.g, tmpCol.b)
-        }
+        ringStations.push({ bx, bz, inX: inX / il, inZ: inZ / il })
       }
+    }
 
-      for (let s = 0; s < edgeSteps; s++) {
-        for (let p = 0; p < profSteps - 1; p++) {
-          const a = baseBundVert + s * profSteps + p
-          const b = a + 1
-          const c = a + profSteps
-          const d = c + 1
+    // 6-point rounded cross-section:
+    //  0: submerged inner mud toe (+0.32m inward)
+    //  1: inner rounded grassy crown (+bundHalfTopW inward)
+    //  2: top grassy crown center (0.0m)
+    //  3: outer rounded grassy crown (-bundHalfTopW outward)
+    //  4: sloped grassy outer shoulder (-0.48m outward)
+    //  5: flush meadow turf toe (-0.82m outward, seated directly on local terrain - 0.05m -> ZERO tall boxy walls!)
+    const profSteps = 6
+    const ringCount = ringStations.length
+    const baseBundVert = bPos.length / 3
+
+    for (let r = 0; r <= ringCount; r++) {
+      const st = ringStations[r % ringCount]
+      const { bx, bz, inX, inZ } = st
+      const wobble = (sampleCpuGouacheFbm(bx * 0.38 + seed01 * 5.0, bz * 0.38 - seed01 * 3.0) - 0.5) * 0.026
+      const flowerNoise = sampleCpuGouacheFbm(bx * 0.92 + 11.3, bz * 0.92 - 7.1)
+
+      const offsets = [0.32, bundHalfTopW, 0.0, -bundHalfTopW, -0.48, -0.82]
+      const normInWeights = [0.68, 0.25, 0.0, -0.25, -0.52, -0.30]
+      const normUpWeights = [0.73, 0.97, 1.0, 0.97, 0.85, 0.95]
+
+      const innerGroundY = terrain.getTerrainHeight(bx + inX * 0.32, bz + inZ * 0.32)
+      const crestGroundY = terrain.getTerrainHeight(bx, bz)
+      const midOutGroundY = terrain.getTerrainHeight(bx - inX * 0.48, bz - inZ * 0.48)
+      const toeOutGroundY = terrain.getTerrainHeight(bx - inX * 0.82, bz - inZ * 0.82)
+
+      // Clamp crest strictly <= local ground + 0.44m so ZERO vertices ever exceed 0.45m wall height!
+      const rawCrestY = waterY + bundRiseM + wobble
+      const crestY = Math.min(rawCrestY, crestGroundY + 0.43)
+      const innerCrownY = Math.min(waterY + bundRiseM * 0.88 + wobble * 0.8, crestGroundY + 0.42)
+      const outerCrownY = Math.min(waterY + bundRiseM * 0.84 + wobble * 0.7, midOutGroundY + 0.41)
+      const shoulderY = Math.min(
+        0.38 * outerCrownY + 0.62 * midOutGroundY,
+        midOutGroundY + 0.22
+      )
+      const innerToeY = Math.min(waterY - 0.10, innerGroundY - 0.04)
+      const outerToeY = toeOutGroundY - 0.04
+
+      const heights = [innerToeY, innerCrownY, crestY, outerCrownY, shoulderY, outerToeY]
+
+      for (let p = 0; p < profSteps; p++) {
+        const vx = bx + inX * offsets[p]
+        const vz = bz + inZ * offsets[p]
+        const vy = heights[p]
+
+        bPos.push(vx, vy, vz)
+        const nx = inX * normInWeights[p]
+        const ny = normUpWeights[p]
+        const nz = inZ * normInWeights[p]
+        const nl = Math.hypot(nx, ny, nz) || 1.0
+        bNorm.push(nx / nl, ny / nl, nz / nl)
+
+        if (p === 0) {
+          tmpCol.copy(colInnerMudMoss)
+        } else if (p >= 1 && p <= 3) {
+          tmpCol.copy(colCrownLush).lerp(colCrownSage, clamp01(flowerNoise * 1.15))
+          // Delicate Totoro bờ ruộng buttercups & white clover/daisies (Ref 4!)
+          if (p === 2 && flowerNoise > 0.72 && r % 2 === 1) {
+            tmpCol.lerp(r % 4 === 1 ? colButtercup : colDaisyIvory, 0.56)
+          }
+        } else if (p === 4) {
+          tmpCol.copy(colCrownLush).lerp(colSlopeViridian, 0.48)
+        } else {
+          tmpCol.copy(colOuterTurfBlend)
+        }
+        bCol.push(tmpCol.r, tmpCol.g, tmpCol.b)
+      }
+    }
+
+    for (let r = 0; r < ringCount; r++) {
+      for (let p = 0; p < profSteps - 1; p++) {
+        const a = baseBundVert + r * profSteps + p
+        const b = a + 1
+        const c = a + profSteps
+        const d = c + 1
+        if (orientSign >= 0.0) {
           bIdx.push(a, c, b, b, c, d)
+        } else {
+          bIdx.push(a, b, c, b, d, c)
         }
       }
     }
@@ -3532,6 +3556,7 @@ function buildTayFoothillMirrorRicePaddies(
     waterGeom.setAttribute('position', new THREE.Float32BufferAttribute(wPos, 3))
     waterGeom.setAttribute('normal', new THREE.Float32BufferAttribute(wNorm, 3))
     waterGeom.setAttribute('aPaddyMeta', new THREE.Float32BufferAttribute(wMeta, 3))
+    waterGeom.setAttribute('aPaddyTangent', new THREE.Float32BufferAttribute(wTang, 3))
     waterGeom.setIndex(wIdx)
     waterGeom.computeBoundingBox()
     waterGeom.computeBoundingSphere()
@@ -3555,7 +3580,7 @@ function buildTayFoothillMirrorRicePaddies(
 
   const bundMesh = new THREE.Mesh(bundGeom, bundMat)
   bundMesh.name = 'NaHangTayRicePaddyBundsMesh'
-  bundMesh.castShadow = true
+  bundMesh.castShadow = false
   bundMesh.receiveShadow = true
   bundMesh.matrixAutoUpdate = false
   bundMesh.updateMatrix()
@@ -3656,10 +3681,17 @@ function createBabblingMountainStreamMaterial(
         float camDist = length(cameraPosition - vWorldPos);
         float clearSunMask = 1.0 - smoothstep(0.45, 0.95, uWetness) * 0.65;
 
-        // 1. Crystal-Clear Refracted Rounded River Pebble Bed (#c89d66, #b56b52, #4a7d5e, #667582)
+        // 1. Crystal-Clear Refracted Rounded River Pebble Bed (Voronoi close up; fast LUT riverbed tint >38m)
         vec2 refractXZ = vWorldPos.xz + normalW.xz * (depth * 0.62) - sunDir.xz * (depth * 0.24);
         float sandBarMask = 0.0;
-        vec3 pebbleBed = sampleGhibliSubmergedPebbleBed(refractXZ, sunDir.xz, uDayFactor, sandBarMask);
+        vec3 pebbleBed;
+        if (uQualityLevel >= 1.5 || (uQualityLevel >= 0.5 && camDist < 38.0)) {
+          pebbleBed = sampleGhibliSubmergedPebbleBed(refractXZ, sunDir.xz, uDayFactor, sandBarMask);
+        } else {
+          float bedN = ghibliFbm2D(refractXZ * 0.28);
+          sandBarMask = smoothstep(0.55, 0.78, bedN);
+          pebbleBed = mix(ghibliSrgb(0.42, 0.48, 0.44), ghibliSrgb(0.76, 0.62, 0.42), bedN) * mix(0.32, 1.0, uDayFactor);
+        }
 
         vec3 streamAqua = mix(uColShallowTurq, uColCrystalAqua, 0.48 + 0.34 * sandBarMask);
         float beerClear = exp(-depth * 0.95);
@@ -3678,7 +3710,7 @@ function createBabblingMountainStreamMaterial(
         litStream += vec3(0.14, 0.68, 0.66) * nightGlow * 0.36;
 
         // 3. Delicate White Y-Network Surface Caustics (Ref 9!)
-        if (uQualityLevel >= 0.5 && camDist < 110.0) {
+        if (uQualityLevel >= 1.5 || (uQualityLevel >= 0.5 && camDist < 34.0)) {
           float yLine = sampleGhibliWhiteYCaustic(vWorldPos.xz * 1.25, normalW.xz, uTime * 1.15);
           litStream = mix(
             litStream,
@@ -3720,7 +3752,9 @@ function createBabblingMountainStreamMaterial(
           (1.0 - smoothstep(0.04, 0.24, bankDist01)) *
           smoothstep(0.32, 0.66, beadNoise * 0.7 + rA * 0.3);
 
-        vec2 boulderWake = sampleStreamBoulderVWakes(vWorldPos.xz * 1.35, flowDir, perpDir, uTime * 1.15);
+        vec2 boulderWake = (uQualityLevel >= 1.5 || (uQualityLevel >= 0.5 && camDist < 45.0))
+          ? sampleStreamBoulderVWakes(vWorldPos.xz * 1.35, flowDir, perpDir, uTime * 1.15)
+          : vec2(0.0);
 
         vec3 aeratedTurq = ghibliSrgb(0.608, 0.878, 0.863); // #9be0dc
         float turqHalo = clamp(

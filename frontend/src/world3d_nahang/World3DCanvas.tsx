@@ -16,6 +16,7 @@ import { createNaHangForestsAndMeadows } from './ForestsAndMeadows'
 import { createGhibliSunbeams, type GhibliSunbeamsSystem } from './GhibliSunbeams'
 import { GHIBLI_BREEZE_AND_KOMOREBI_SPEC } from './GhibliBreezeKomorebiSpec'
 import {
+  NAHANG_FIELDS_SPEC,
   createSharedGhibliDetailKit,
   type SharedGhibliDetailKitSystem,
 } from './SharedGhibliDetailKit'
@@ -1075,11 +1076,13 @@ export function World3DCanvas({
     scene.add(waterSys.group)
 
     // 3. World Assembly (Hero Engineering, Bridges, Tày Homesteads, Floating Village, 220kV Grid)
+    const paddyPolygons = NAHANG_FIELDS_SPEC.parcels.map((p) => p.verticesXZ)
     const assemblySys = assembleNaHangWorld({
       world,
       sharedUniforms,
       skySys,
       waterSys,
+      paddyPolygons,
     })
     assemblyRef = assemblySys
     scene.add(assemblySys.group)
@@ -1099,6 +1102,7 @@ export function World3DCanvas({
       terrain: terrainAccess,
       sharedUniforms,
       meadowClearings: assemblySys.meadowClearings,
+      fieldsSpec: NAHANG_FIELDS_SPEC,
     })
     scene.add(foliageSys.group)
 

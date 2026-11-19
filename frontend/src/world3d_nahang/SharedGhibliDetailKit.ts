@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import rawPlacements from './data/ghibli_detail_placements.json' with { type: 'json' }
+import rawFieldsSpec from './data/nahang_fields_spec.json' with { type: 'json' }
 import {
   createGhibliGouacheMaterial,
   createGhibliShaderUniforms,
@@ -21,8 +22,11 @@ export type GhibliDetailAssetId =
   | 'ghibli_rice_seedling_row'
   | 'ghibli_countryside_utility_pole'
   | 'ghibli_flower_pond_islet_and_steps'
+  | 'vn_banana_grove_fruiting'
+  | 'vn_livistona_fan_palm'
+  | 'vn_papaya_fruiting_tree'
 
-export const GHIBLI_DETAIL_ASSET_IDS: readonly GhibliDetailAssetId[] = [
+export const GHIBLI_CORE_DETAIL_ASSET_IDS: readonly GhibliDetailAssetId[] = [
   'ghibli_poppy_cosmos_tapestry',
   'ghibli_daylily_clump',
   'ghibli_sunflower_cluster',
@@ -33,9 +37,83 @@ export const GHIBLI_DETAIL_ASSET_IDS: readonly GhibliDetailAssetId[] = [
   'ghibli_flower_pond_islet_and_steps',
 ] as const
 
+export const VN_TROPICAL_DETAIL_ASSET_IDS: readonly GhibliDetailAssetId[] = [
+  'vn_banana_grove_fruiting',
+  'vn_livistona_fan_palm',
+  'vn_papaya_fruiting_tree',
+] as const
+
+export const GHIBLI_DETAIL_ASSET_IDS: readonly GhibliDetailAssetId[] = [
+  ...GHIBLI_CORE_DETAIL_ASSET_IDS,
+  ...VN_TROPICAL_DETAIL_ASSET_IDS,
+] as const
+
 export type GhibliDetailCategory = 'botanical' | 'tree' | 'utility_pole' | 'waterfront'
-export type GhibliBotanicalZoneMode = 'ring_cluster' | 'roadside_border' | 'terrace_grid'
+export type GhibliBotanicalZoneMode =
+  | 'ring_cluster'
+  | 'roadside_border'
+  | 'terrace_grid'
+  | 'paddy_parcel_rows'
 export type GhibliHeroSeatingMode = 'terrain' | 'water_surface' | 'shoreline'
+
+export type NaHangFieldZoneId =
+  | 'sw_song_gam_con_nuoc_alluvial'
+  | 'south_valley_cropland_pocket'
+  | 'na_tong_gentle_valley_bench'
+
+export type NaHangFieldCropStage = 'mirror_water_seedlings' | 'lush_young_rice'
+
+export interface NaHangFieldParcelSpec {
+  readonly id: string
+  readonly zoneId: NaHangFieldZoneId
+  readonly seed: number
+  readonly cropStage: NaHangFieldCropStage
+  readonly esaWorldCoverClass: number
+  readonly sentinel2Ndvi: number
+  readonly contourTangentXZ: readonly [number, number]
+  readonly centerXZ: readonly [number, number]
+  readonly bboxXZ: readonly [number, number, number, number]
+  readonly lengthM: number
+  readonly widthM: number
+  readonly minGroundY: number
+  readonly maxGroundY: number
+  readonly waterSurfaceY: number
+  readonly bundRiseM: number
+  readonly bundTopWidthM: number
+  readonly maxBundWallHeightM: number
+  readonly upperRailXZ: ReadonlyArray<readonly [number, number]>
+  readonly lowerRailXZ: ReadonlyArray<readonly [number, number]>
+  readonly verticesXZ: ReadonlyArray<readonly [number, number]>
+  readonly flatVerticesXZ: readonly number[]
+}
+
+export interface NaHangFieldZoneSummarySpec {
+  readonly id: NaHangFieldZoneId
+  readonly name: string
+  readonly vietnameseName: string
+  readonly parcelCount: number
+  readonly bboxXZ: readonly [number, number, number, number]
+}
+
+export interface NaHangFieldsManifest {
+  readonly schemaVersion: string
+  readonly coordinateSystem: string
+  readonly unityHandednessRule: string
+  readonly ethnographicNote: string
+  readonly invariants: {
+    readonly maxParcelGroundSpanM: number
+    readonly waterDepthAboveMaxGroundM: number
+    readonly bundRiseMinM: number
+    readonly bundRiseMaxM: number
+    readonly maxExteriorBundWallHeightM: number
+    readonly minRoadCenterlineClearanceM: number
+    readonly minNaTongStructureClearanceM: number
+  }
+  readonly zones: readonly NaHangFieldZoneSummarySpec[]
+  readonly parcels: readonly NaHangFieldParcelSpec[]
+}
+
+export const NAHANG_FIELDS_SPEC = rawFieldsSpec as unknown as NaHangFieldsManifest
 
 export interface GhibliDetailQualityScaling {
   readonly highScale: number
@@ -202,6 +280,9 @@ export interface ExpandedGhibliDetailCounts {
   readonly botanicalTotal: number
   readonly willows: number
   readonly cypresses: number
+  readonly bananaGroves: number
+  readonly livistonaPalms: number
+  readonly papayaTrees: number
   readonly utilityPoles: number
   readonly pondIslets: number
   readonly catenarySpans: number
@@ -219,6 +300,9 @@ export interface SharedGhibliDetailActiveCounts {
   readonly botanicalActive: number
   readonly willowsActive: number
   readonly cypressesActive: number
+  readonly bananaGrovesActive: number
+  readonly livistonaPalmsActive: number
+  readonly papayaTreesActive: number
   readonly utilityPolesActive: number
   readonly pondIsletsActive: number
   readonly totalActive: number
@@ -396,6 +480,82 @@ function isPointInsideWaterAvoidCircles(
   return false
 }
 
+export function isPointInsidePolygonXZ(
+  px: number,
+  pz: number,
+  poly: ReadonlyArray<readonly [number, number]>
+): boolean {
+  let inside = false
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const xi = poly[i][0]
+    const zi = poly[i][1]
+    const xj = poly[j][0]
+    const zj = poly[j][1]
+    if (zi > pz !== zj > pz && px < ((xj - xi) * (pz - zi)) / (zj - zi + 1e-12) + xi) {
+      inside = !inside
+    }
+  }
+  return inside
+}
+
+export function distanceToPolygonEdgesXZ(
+  px: number,
+  pz: number,
+  poly: ReadonlyArray<readonly [number, number]>
+): number {
+  let bestD2 = Infinity
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i]
+    const b = poly[(i + 1) % poly.length]
+    const vx = b[0] - a[0]
+    const vz = b[1] - a[1]
+    const l2 = vx * vx + vz * vz
+    const t = l2 > 1e-6 ? Math.max(0.0, Math.min(1.0, ((px - a[0]) * vx + (pz - a[1]) * vz) / l2)) : 0.0
+    const dx = px - (a[0] + vx * t)
+    const dz = pz - (a[1] + vz * t)
+    const d2 = dx * dx + dz * dz
+    if (d2 < bestD2) bestD2 = d2
+  }
+  return Math.sqrt(bestD2)
+}
+
+export function findContainingNaHangPaddyParcel(
+  px: number,
+  pz: number,
+  fieldsSpec: NaHangFieldsManifest = NAHANG_FIELDS_SPEC
+): NaHangFieldParcelSpec | null {
+  for (let i = 0; i < fieldsSpec.parcels.length; i++) {
+    const p = fieldsSpec.parcels[i]
+    const [minX, minZ, maxX, maxZ] = p.bboxXZ
+    if (px < minX || px > maxX || pz < minZ || pz > maxZ) continue
+    if (isPointInsidePolygonXZ(px, pz, p.verticesXZ)) return p
+  }
+  return null
+}
+
+function isPointInsideOrNearFloodedPaddy(
+  px: number,
+  pz: number,
+  marginM: number,
+  fieldsSpec: NaHangFieldsManifest = NAHANG_FIELDS_SPEC
+): boolean {
+  for (let i = 0; i < fieldsSpec.parcels.length; i++) {
+    const p = fieldsSpec.parcels[i]
+    const [minX, minZ, maxX, maxZ] = p.bboxXZ
+    if (
+      px < minX - marginM ||
+      px > maxX + marginM ||
+      pz < minZ - marginM ||
+      pz > maxZ + marginM
+    ) {
+      continue
+    }
+    if (isPointInsidePolygonXZ(px, pz, p.verticesXZ)) return true
+    if (marginM > 0.0 && distanceToPolygonEdgesXZ(px, pz, p.verticesXZ) < marginM) return true
+  }
+  return false
+}
+
 const BOTANICAL_INSTANCE_TINTS: Readonly<Record<GhibliDetailAssetId, readonly string[]>> = {
   ghibli_poppy_cosmos_tapestry: ['#ffffff', '#fffaf2', '#f7fdf0', '#fff5f2'],
   ghibli_daylily_clump: ['#ffffff', '#fff9ee', '#f6fce8'],
@@ -405,6 +565,9 @@ const BOTANICAL_INSTANCE_TINTS: Readonly<Record<GhibliDetailAssetId, readonly st
   ghibli_rice_seedling_row: ['#ffffff', '#f4fde8', '#ecfae8'],
   ghibli_countryside_utility_pole: ['#ffffff', '#faf5ee'],
   ghibli_flower_pond_islet_and_steps: ['#ffffff', '#f7fbf2'],
+  vn_banana_grove_fruiting: ['#ffffff', '#f6fde8', '#eefae2'],
+  vn_livistona_fan_palm: ['#ffffff', '#eef7eb', '#f5fbf0'],
+  vn_papaya_fruiting_tree: ['#ffffff', '#f8fde9', '#fffbe8'],
 }
 
 function pickSubtleTint(assetId: GhibliDetailAssetId, idx: number): string {
@@ -505,6 +668,9 @@ export function expandGhibliDetailPlacements(
     ghibli_rice_seedling_row: [],
     ghibli_countryside_utility_pole: [],
     ghibli_flower_pond_islet_and_steps: [],
+    vn_banana_grove_fruiting: [],
+    vn_livistona_fan_palm: [],
+    vn_papaya_fruiting_tree: [],
   }
 
   const assetSpecs = new Map<GhibliDetailAssetId, GhibliDetailAssetSpec>()
@@ -515,6 +681,7 @@ export function expandGhibliDetailPlacements(
   const isDryAndClear = (px: number, pz: number, extraClearM: number): boolean => {
     if (isPointBlockedByManifestClearance(px, pz, manifest, extraClearM)) return false
     if (isPointInsideWaterAvoidCircles(px, pz, manifest.waterAvoidCircles)) return false
+    if (isPointInsideOrNearFloodedPaddy(px, pz, 0.35)) return false
     if (terrain) {
       if (terrain.isReservoirWater(px, pz) || terrain.isTailraceWater(px, pz)) return false
       if (terrain.isStructureFootprint?.(px, pz)) return false
@@ -656,6 +823,107 @@ export function expandGhibliDetailPlacements(
           placed++
         }
       }
+    } else if (z.mode === 'paddy_parcel_rows' && z.waypointsXZ.length >= 20) {
+      // 5 upperRailXZ stations [0..9] + 5 lowerRailXZ stations [10..19] from `nahang_fields_spec.json`
+      const wp = z.waypointsXZ
+      const stationCount = Math.floor(wp.length / 4)
+      const lowerOffset = stationCount * 2
+
+      let parcelWaterY = z.baseY
+      if (terrain) {
+        let maxG = -Infinity
+        for (let s = 0; s < stationCount; s++) {
+          const ux0 = wp[s * 2]
+          const uz0 = wp[s * 2 + 1]
+          const lx0 = wp[lowerOffset + s * 2]
+          const lz0 = wp[lowerOffset + s * 2 + 1]
+          for (let k = 0; k <= 2; k++) {
+            const fk = k * 0.5
+            const gh = terrain.getTerrainHeight(ux0 + (lx0 - ux0) * fk, uz0 + (lz0 - uz0) * fk)
+            if (gh > maxG) maxG = gh
+          }
+        }
+        if (Number.isFinite(maxG)) {
+          parcelWaterY = maxG + 0.07
+        }
+      }
+
+      const rows = Math.max(1, z.gridRows)
+      const cols = Math.max(1, z.gridCols)
+      for (let r = 0; r < rows; r++) {
+        const baseV = rows === 1 ? 0.5 : 0.27 + (r / (rows - 1)) * 0.46
+        for (let col = 0; col < cols; col++) {
+          const baseU = cols === 1 ? 0.5 : 0.18 + (col / (cols - 1)) * 0.64
+          const jU = (rng() - 0.5) * 0.03
+          const jV = (rng() - 0.5) * 0.035
+          const uYaw = rng()
+          const uScale = rng()
+
+          const fu = Math.max(0.16, Math.min(0.84, baseU + jU))
+          const fv = Math.max(0.25, Math.min(0.75, baseV + jV))
+
+          const sFloat = fu * (stationCount - 1)
+          const s0 = Math.min(stationCount - 2, Math.max(0, Math.floor(sFloat)))
+          const ft = sFloat - s0
+
+          const uAx = wp[s0 * 2]
+          const uAz = wp[s0 * 2 + 1]
+          const uBx = wp[(s0 + 1) * 2]
+          const uBz = wp[(s0 + 1) * 2 + 1]
+
+          const lAx = wp[lowerOffset + s0 * 2]
+          const lAz = wp[lowerOffset + s0 * 2 + 1]
+          const lBx = wp[lowerOffset + (s0 + 1) * 2]
+          const lBz = wp[lowerOffset + (s0 + 1) * 2 + 1]
+
+          const topX = uAx + (uBx - uAx) * ft
+          const topZ = uAz + (uBz - uAz) * ft
+          const botX = lAx + (lBx - lAx) * ft
+          const botZ = lAz + (lBz - lAz) * ft
+
+          const px = topX + (botX - topX) * fv
+          const pz = topZ + (botZ - topZ) * fv
+
+          // Blend parcel chord tangent (z.yawRad) with local contour rail tangent so mạ non rows stay crisp & parallel to contourTangentXZ!
+          const chordTx = Math.cos(z.yawRad)
+          const chordTz = -Math.sin(z.yawRad)
+          let rTx = (uBx - uAx) * (1.0 - fv) + (lBx - lAx) * fv
+          let rTz = (uBz - uAz) * (1.0 - fv) + (lBz - lAz) * fv
+          const rLen = Math.hypot(rTx, rTz)
+          if (rLen > 1e-4) {
+            rTx /= rLen
+            rTz /= rLen
+            if (rTx * chordTx + rTz * chordTz < 0.0) {
+              rTx = -rTx
+              rTz = -rTz
+            }
+          } else {
+            rTx = chordTx
+            rTz = chordTz
+          }
+          const mixTx = chordTx * 0.68 + rTx * 0.32
+          const mixTz = chordTz * 0.68 + rTz * 0.32
+          const localYaw =
+            Math.hypot(mixTx, mixTz) > 1e-4 ? Math.atan2(-mixTz, mixTx) : z.yawRad
+
+          const scale = z.scaleMin + uScale * (z.scaleMax - z.scaleMin)
+          // Seat roots (-0.09m) into submerged puddled loam while 0.33m emerald blades rise cleanly above mirror water!
+          const py = parcelWaterY - 0.05
+
+          bucket.push({
+            assetId: z.assetId,
+            sourceId: z.id,
+            zoneTag: z.zoneTag,
+            x: px,
+            y: py,
+            z: pz,
+            yawRad: localYaw + (uYaw - 0.5) * 0.08,
+            scale,
+            tintHex: pickSubtleTint(z.assetId, bucket.length),
+          })
+          placed++
+        }
+      }
     }
   }
 
@@ -718,6 +986,9 @@ export function expandGhibliDetailPlacements(
     byAsset.ghibli_rice_seedling_row.length
   const willows = byAsset.ghibli_weeping_willow.length
   const cypresses = byAsset.ghibli_slender_cypress.length
+  const bananaGroves = byAsset.vn_banana_grove_fruiting.length
+  const livistonaPalms = byAsset.vn_livistona_fan_palm.length
+  const papayaTrees = byAsset.vn_papaya_fruiting_tree.length
   const utilityPoles = byAsset.ghibli_countryside_utility_pole.length
   const pondIslets = byAsset.ghibli_flower_pond_islet_and_steps.length
 
@@ -728,10 +999,21 @@ export function expandGhibliDetailPlacements(
       botanicalTotal,
       willows,
       cypresses,
+      bananaGroves,
+      livistonaPalms,
+      papayaTrees,
       utilityPoles,
       pondIslets,
       catenarySpans: catenarySpans.length,
-      totalInstances: botanicalTotal + willows + cypresses + utilityPoles + pondIslets,
+      totalInstances:
+        botanicalTotal +
+        willows +
+        cypresses +
+        bananaGroves +
+        livistonaPalms +
+        papayaTrees +
+        utilityPoles +
+        pondIslets,
     },
   }
 }
@@ -1055,17 +1337,119 @@ function createProceduralDetailPrototype(assetId: GhibliDetailAssetId): THREE.Bu
       break
     }
     case 'ghibli_slender_cypress': {
-      appendTaperedCylinder(acc, 0.0, -2.0, 2.2, 0.0, 0.34, 0.20, 7, 'dark_teak_timber', 0.0, 0.0)
-      const tiers = [
-        [2.6, 1.35, 1.6],
-        [4.5, 1.15, 1.7],
-        [6.4, 0.92, 1.6],
-        [8.2, 0.68, 1.5],
-        [9.8, 0.38, 1.3],
+      // Authentic Vietnamese Cây Cau (Areca catechu betel-nut palm): slender ringed trunk, jade crownshaft & arched fronds
+      appendTaperedCylinder(acc, 0.0, -2.0, 6.8, 0.0, 0.16, 0.10, 7, 'weathered_concrete', 0.0, 0.04)
+      appendTaperedCylinder(acc, 0.0, 6.75, 7.85, 0.0, 0.12, 0.14, 7, 'deep_viridian', 0.05, 0.10)
+      appendCrownEllipsoid(acc, 0.16, 6.65, 0.06, 0.22, 0.28, 0.20, 3, 6, 'lantern_amber', 0.18, 0.25)
+      for (let f = 0; f < 9; f++) {
+        const ang = (f / 9) * Math.PI * 2.0
+        const rx = Math.cos(ang) * 1.95
+        const rz = Math.sin(ang) * 1.95
+        appendCurvedRibbon(
+          acc,
+          [0.0, 7.75, 0.0],
+          [rx, 7.15 + (f % 3) * 0.32, rz],
+          0.62,
+          0.20,
+          0.04,
+          4,
+          f % 2 === 0 ? 'spring_meadow' : 'deep_viridian',
+          (f * 0.17) % 1.0,
+          0.92
+        )
+      }
+      break
+    }
+    case 'vn_banana_grove_fruiting': {
+      // Clumping Vietnamese Banana Grove (Bụi Chuối Tiêu): 3 staggered green pseudostems, 12 paddle fronds, banana bunch & crimson bắp chuối
+      const stems = [
+        [0.0, 0.0, 3.65, 0.15, 0.11],
+        [-0.38, 0.28, 2.75, 0.12, 0.09],
+        [0.34, -0.26, 2.05, 0.10, 0.075],
       ] as const
-      for (let t = 0; t < tiers.length; t++) {
-        const [cy, r, ry] = tiers[t]
-        appendCrownEllipsoid(acc, 0.0, cy, 0.0, r, ry, r, 4, 7, 'deep_viridian', t * 0.18, 0.22 + t * 0.16)
+      for (let s = 0; s < stems.length; s++) {
+        const [sx, sz, sh, r0, r1] = stems[s]
+        appendTaperedCylinder(acc, sx, -1.6, sh, sz, r0, r1, 7, 'spring_meadow', s * 0.23, 0.08)
+        const frondCount = s === 0 ? 6 : 3
+        for (let f = 0; f < frondCount; f++) {
+          const ang = (f / frondCount) * Math.PI * 2.0 + s * 0.85
+          const reach = (1.65 + (f % 2) * 0.42) * (sh / 3.65)
+          appendCurvedRibbon(
+            acc,
+            [sx, sh - 0.08, sz],
+            [sx + Math.cos(ang) * reach, sh - 0.35 + (f % 3) * 0.22, sz + Math.sin(ang) * reach],
+            0.55,
+            0.28,
+            0.12,
+            4,
+            f % 2 === 0 ? 'backlit_foliage' : 'spring_meadow',
+            ((s * 5 + f) * 0.13) % 1.0,
+            1.0
+          )
+        }
+      }
+      // Hanging golden-green banana bunch (buồng chuối) + crimson-burgundy flower bell (bắp chuối)
+      appendCrownEllipsoid(acc, 0.32, 3.12, 0.18, 0.20, 0.34, 0.20, 4, 6, 'golden_chartreuse', 0.4, 0.45)
+      appendCrownEllipsoid(acc, 0.38, 2.62, 0.22, 0.11, 0.20, 0.11, 3, 6, 'dao_crimson_trim', 0.4, 0.65)
+      break
+    }
+    case 'vn_livistona_fan_palm': {
+      // Tuyên Quang Cây Cọ Fan Palm: textured dark-teak trunk + 14-frond spherical fan rosette
+      appendTaperedCylinder(acc, 0.0, -1.8, 6.2, 0.0, 0.22, 0.14, 8, 'dark_teak_timber', 0.0, 0.05)
+      appendCrownEllipsoid(acc, 0.0, 6.35, 0.0, 0.65, 0.55, 0.65, 3, 7, 'deep_viridian', 0.12, 0.25)
+      for (let f = 0; f < 14; f++) {
+        const ang = (f / 14) * Math.PI * 2.0
+        const elev = f < 7 ? 0.55 : -0.18
+        const reach = f < 7 ? 1.55 : 1.85
+        appendCurvedRibbon(
+          acc,
+          [0.0, 6.25, 0.0],
+          [Math.cos(ang) * reach, 6.25 + elev, Math.sin(ang) * reach],
+          0.34,
+          0.14,
+          0.38,
+          3,
+          f % 2 === 0 ? 'spring_meadow' : 'deep_viridian',
+          (f * 0.11) % 1.0,
+          0.88
+        )
+      }
+      break
+    }
+    case 'vn_papaya_fruiting_tree': {
+      // Homestead Fruiting Papaya Tree (Cây Đu Đủ): tapered trunk, cluster of golden-amber papayas & star umbrella of palmate leaves
+      appendTaperedCylinder(acc, 0.0, -1.2, 3.6, 0.0, 0.13, 0.075, 7, 'palm_thatch', 0.0, 0.06)
+      for (let p = 0; p < 6; p++) {
+        const ang = (p / 6) * Math.PI * 2.0
+        appendCrownEllipsoid(
+          acc,
+          Math.cos(ang) * 0.13,
+          3.25 + (p % 2) * 0.14,
+          Math.sin(ang) * 0.13,
+          0.09,
+          0.14,
+          0.09,
+          3,
+          6,
+          p % 2 === 0 ? 'lantern_amber' : 'golden_chartreuse',
+          0.2,
+          0.18
+        )
+      }
+      for (let l = 0; l < 10; l++) {
+        const ang = (l / 10) * Math.PI * 2.0
+        appendCurvedRibbon(
+          acc,
+          [0.0, 3.55, 0.0],
+          [Math.cos(ang) * 1.15, 3.65 + (l % 2) * 0.24, Math.sin(ang) * 1.15],
+          0.22,
+          0.08,
+          0.26,
+          3,
+          l % 2 === 0 ? 'spring_meadow' : 'backlit_foliage',
+          (l * 0.19) % 1.0,
+          0.90
+        )
       }
       break
     }
@@ -1299,8 +1683,8 @@ class ParabolicCatenaryCurve3 extends THREE.Curve<THREE.Vector3> {
 
 export function buildCombinedCatenaryWireGeometry(
   spans: readonly ExpandedCatenarySpan[],
-  tubularSegments = 12,
-  radialSegments = 5
+  tubularSegments = 6,
+  radialSegments = 3
 ): THREE.BufferGeometry {
   if (spans.length === 0) {
     return new THREE.BufferGeometry()
@@ -1480,13 +1864,34 @@ export function createSharedGhibliDetailKit(
   let disposed = false
   let glbHydrated = false
   let currentTier: 'fast' | 'balanced' | 'high' = options.qualityTier ?? 'high'
+  let hasCameraPos = false
+  let camX = 0
+  let camY = 0
+  let camZ = 0
+
+  interface DetailChunkRecord {
+    readonly assetId: GhibliDetailAssetId
+    readonly spec: GhibliDetailAssetSpec
+    readonly mesh: THREE.InstancedMesh
+    readonly fullCount: number
+    readonly minX: number
+    readonly maxX: number
+    readonly minY: number
+    readonly maxY: number
+    readonly minZ: number
+    readonly maxZ: number
+  }
 
   const materials: THREE.MeshStandardMaterial[] = []
   const instancedMeshes = {} as Record<GhibliDetailAssetId, THREE.InstancedMesh>
+  const detailChunksByAsset = new Map<GhibliDetailAssetId, DetailChunkRecord[]>()
+  const detailChunkRecords: DetailChunkRecord[] = []
   const assetSpecMap = new Map<GhibliDetailAssetId, GhibliDetailAssetSpec>()
   for (let i = 0; i < manifest.assets.length; i++) {
     assetSpecMap.set(manifest.assets[i].id, manifest.assets[i])
   }
+
+  const DETAIL_CHUNK_SIZE_M = 180
 
   for (let aIdx = 0; aIdx < GHIBLI_DETAIL_ASSET_IDS.length; aIdx++) {
     const assetId = GHIBLI_DETAIL_ASSET_IDS[aIdx]
@@ -1495,7 +1900,12 @@ export function createSharedGhibliDetailKit(
     const fallbackGeom = createProceduralDetailPrototype(assetId)
     const isBotanicalOrTree = spec.category === 'botanical' || spec.category === 'tree'
     const doubleSided =
-      spec.category === 'botanical' || assetId === 'ghibli_weeping_willow'
+      spec.category === 'botanical' ||
+      assetId === 'ghibli_weeping_willow' ||
+      assetId === 'ghibli_slender_cypress' ||
+      assetId === 'vn_banana_grove_fruiting' ||
+      assetId === 'vn_livistona_fan_palm' ||
+      assetId === 'vn_papaya_fruiting_tree'
 
     const mat = createSharedDetailGouacheMaterial({
       name: `SharedGhibliDetailMat_${assetId}`,
@@ -1515,6 +1925,8 @@ export function createSharedGhibliDetailKit(
     im.receiveShadow = true
     im.frustumCulled = true
 
+    // Bucket instances into 180m × 180m XZ spatial chunks so runtime cameras honor `spec.cullDistanceM`
+    const chunkBuckets = new Map<string, ExpandedDetailInstance[]>()
     for (let i = 0; i < list.length; i++) {
       const item = list[i]
       _tmpPos.set(item.x, item.y, item.z)
@@ -1524,6 +1936,16 @@ export function createSharedGhibliDetailKit(
       im.setMatrixAt(i, _tmpMat4)
       _tmpColor.set(item.tintHex)
       im.setColorAt(i, _tmpColor)
+
+      const cx = Math.floor(item.x / DETAIL_CHUNK_SIZE_M)
+      const cz = Math.floor(item.z / DETAIL_CHUNK_SIZE_M)
+      const cellKey = `${cx}_${cz}`
+      let cellList = chunkBuckets.get(cellKey)
+      if (!cellList) {
+        cellList = []
+        chunkBuckets.set(cellKey, cellList)
+      }
+      cellList.push(item)
     }
 
     im.count = list.length
@@ -1535,6 +1957,64 @@ export function createSharedGhibliDetailKit(
 
     instancedMeshes[assetId] = im
     group.add(im)
+
+    const assetChunks: DetailChunkRecord[] = []
+    chunkBuckets.forEach((cellItems, cellKey) => {
+      const chunkMesh = new THREE.InstancedMesh(fallbackGeom, mat, Math.max(1, cellItems.length))
+      chunkMesh.name = `InstancedChunk_${assetId}_${cellKey}`
+      chunkMesh.castShadow = spec.castShadow
+      chunkMesh.receiveShadow = true
+      chunkMesh.frustumCulled = true
+      chunkMesh.visible = false
+
+      let minX = Infinity
+      let maxX = -Infinity
+      let minY = Infinity
+      let maxY = -Infinity
+      let minZ = Infinity
+      let maxZ = -Infinity
+
+      for (let i = 0; i < cellItems.length; i++) {
+        const item = cellItems[i]
+        _tmpPos.set(item.x, item.y, item.z)
+        _tmpQuat.setFromAxisAngle(_upAxis, item.yawRad)
+        _tmpScale.setScalar(item.scale)
+        _tmpMat4.compose(_tmpPos, _tmpQuat, _tmpScale)
+        chunkMesh.setMatrixAt(i, _tmpMat4)
+        _tmpColor.set(item.tintHex)
+        chunkMesh.setColorAt(i, _tmpColor)
+
+        if (item.x < minX) minX = item.x
+        if (item.x > maxX) maxX = item.x
+        if (item.y < minY) minY = item.y
+        if (item.y > maxY) maxY = item.y
+        if (item.z < minZ) minZ = item.z
+        if (item.z > maxZ) maxZ = item.z
+      }
+      chunkMesh.count = cellItems.length
+      chunkMesh.instanceMatrix.needsUpdate = true
+      if (chunkMesh.instanceColor) {
+        chunkMesh.instanceColor.needsUpdate = true
+      }
+      chunkMesh.computeBoundingSphere()
+      group.add(chunkMesh)
+
+      const rec: DetailChunkRecord = {
+        assetId,
+        spec,
+        mesh: chunkMesh,
+        fullCount: cellItems.length,
+        minX,
+        maxX,
+        minY: minY - 2,
+        maxY: maxY + 14,
+        minZ,
+        maxZ,
+      }
+      assetChunks.push(rec)
+      detailChunkRecords.push(rec)
+    })
+    detailChunksByAsset.set(assetId, assetChunks)
   }
 
   // Sagging TubeGeometry Catenary Wires across all utility pole spans
@@ -1555,6 +2035,70 @@ export function createSharedGhibliDetailKit(
   catenaryWireMesh.castShadow = false
   catenaryWireMesh.receiveShadow = false
   group.add(catenaryWireMesh)
+
+  const syncChunksToCamera = (): void => {
+    const botScale =
+      currentTier === 'high'
+        ? manifest.qualityScaling.highScale
+        : currentTier === 'balanced'
+          ? manifest.qualityScaling.balancedScale
+          : manifest.qualityScaling.fastScale
+
+    if (!hasCameraPos) {
+      for (let aIdx = 0; aIdx < GHIBLI_DETAIL_ASSET_IDS.length; aIdx++) {
+        const im = instancedMeshes[GHIBLI_DETAIL_ASSET_IDS[aIdx]]
+        im.visible = im.count > 0
+      }
+      for (let i = 0; i < detailChunkRecords.length; i++) {
+        detailChunkRecords[i].mesh.visible = false
+      }
+      return
+    }
+
+    for (let aIdx = 0; aIdx < GHIBLI_DETAIL_ASSET_IDS.length; aIdx++) {
+      instancedMeshes[GHIBLI_DETAIL_ASSET_IDS[aIdx]].visible = false
+    }
+
+    const tierDistScale = currentTier === 'high' ? 1.0 : currentTier === 'balanced' ? 0.72 : 0.48
+    for (let i = 0; i < detailChunkRecords.length; i++) {
+      const rec = detailChunkRecords[i]
+      const scaledCount =
+        rec.spec.category === 'botanical'
+          ? rec.fullCount === 0
+            ? 0
+            : Math.max(1, Math.round(rec.fullCount * botScale))
+          : rec.fullCount
+      rec.mesh.count = scaledCount
+      if (scaledCount === 0) {
+        rec.mesh.visible = false
+        continue
+      }
+
+      let dx = 0
+      if (camX < rec.minX) dx = rec.minX - camX
+      else if (camX > rec.maxX) dx = camX - rec.maxX
+
+      let dy = 0
+      if (camY < rec.minY) dy = rec.minY - camY
+      else if (camY > rec.maxY) dy = camY - rec.maxY
+
+      let dz = 0
+      if (camZ < rec.minZ) dz = rec.minZ - camZ
+      else if (camZ > rec.maxZ) dz = camZ - rec.maxZ
+
+      const distSq = dx * dx + dy * dy + dz * dz
+      const cullDistM = rec.spec.cullDistanceM * tierDistScale
+      const visible = distSq <= cullDistM * cullDistM
+      rec.mesh.visible = visible
+      if (!visible || !rec.spec.castShadow || currentTier === 'fast') {
+        rec.mesh.castShadow = false
+      } else if (currentTier === 'high') {
+        rec.mesh.castShadow = true
+      } else {
+        rec.mesh.castShadow = rec.spec.category !== 'botanical' && distSq <= 165 * 165
+      }
+    }
+  }
 
   const applyQualityTier = (tier: 'fast' | 'balanced' | 'high'): void => {
     if (disposed) return
@@ -1579,8 +2123,8 @@ export function createSharedGhibliDetailKit(
         im.count = fullCount
         im.castShadow = tier === 'fast' ? false : spec.castShadow
       }
-      im.visible = im.count > 0
     }
+    syncChunksToCamera()
   }
 
   applyQualityTier(currentTier)
@@ -1626,49 +2170,64 @@ export function createSharedGhibliDetailKit(
     }
 
     let hydratedCount = 0
-    await Promise.all(
-      GHIBLI_DETAIL_ASSET_IDS.map(async (assetId) => {
-        if (disposed) return
-        const spec = assetSpecMap.get(assetId)!
-        try {
-          const gltf = await gltfLoader.loadAsync(`${baseUrl}/${spec.glbFile}`)
-          const extracted = extractPrototypeGeometryAndSocketsFromGltf(gltf)
-          if (disposed) {
-            extracted.geometry?.dispose()
-            return
-          }
-          if (extracted.geometry) {
-            const im = instancedMeshes[assetId]
-            const prevGeom = im.geometry
-            im.geometry = extracted.geometry
-            im.computeBoundingSphere()
-            prevGeom.dispose()
-            hydratedCount++
-          }
-          if (
-            assetId === 'ghibli_countryside_utility_pole' &&
-            extracted.wireSocketsXYZ &&
-            extracted.wireSocketsXYZ.length >= 3
-          ) {
-            const updatedSpans = buildPoleCatenarySpans(
-              manifest.utilityPoleLines,
-              placements.byAsset.ghibli_countryside_utility_pole,
-              extracted.wireSocketsXYZ
-            )
-            const nextWireGeom = buildCombinedCatenaryWireGeometry(updatedSpans)
+    const hydrateAssetBatch = async (batchIds: readonly GhibliDetailAssetId[]): Promise<void> => {
+      await Promise.all(
+        batchIds.map(async (assetId) => {
+          if (disposed) return
+          const spec = assetSpecMap.get(assetId)
+          if (!spec) return
+          try {
+            const gltf = await gltfLoader.loadAsync(`${baseUrl}/${spec.glbFile}`)
+            const extracted = extractPrototypeGeometryAndSocketsFromGltf(gltf)
             if (disposed) {
-              nextWireGeom.dispose()
+              extracted.geometry?.dispose()
               return
             }
-            const prevWireGeom = catenaryWireMesh.geometry
-            catenaryWireMesh.geometry = nextWireGeom
-            prevWireGeom.dispose()
+            if (extracted.geometry) {
+              const im = instancedMeshes[assetId]
+              const prevGeom = im.geometry
+              im.geometry = extracted.geometry
+              im.computeBoundingSphere()
+              const chunks = detailChunksByAsset.get(assetId)
+              if (chunks) {
+                for (let c = 0; c < chunks.length; c++) {
+                  chunks[c].mesh.geometry = extracted.geometry
+                  chunks[c].mesh.computeBoundingSphere()
+                }
+              }
+              prevGeom.dispose()
+              hydratedCount++
+            }
+            if (
+              assetId === 'ghibli_countryside_utility_pole' &&
+              extracted.wireSocketsXYZ &&
+              extracted.wireSocketsXYZ.length >= 3
+            ) {
+              const updatedSpans = buildPoleCatenarySpans(
+                manifest.utilityPoleLines,
+                placements.byAsset.ghibli_countryside_utility_pole,
+                extracted.wireSocketsXYZ
+              )
+              const nextWireGeom = buildCombinedCatenaryWireGeometry(updatedSpans)
+              if (disposed) {
+                nextWireGeom.dispose()
+                return
+              }
+              const prevWireGeom = catenaryWireMesh.geometry
+              catenaryWireMesh.geometry = nextWireGeom
+              prevWireGeom.dispose()
+            }
+          } catch {
+            // Keep procedural prototype geometry when running in unit tests or before asset generation
           }
-        } catch {
-          // Keep procedural prototype geometry when running in unit tests or before asset generation
-        }
-      })
-    )
+        })
+      )
+    }
+
+    await hydrateAssetBatch(GHIBLI_CORE_DETAIL_ASSET_IDS)
+    if (!disposed) {
+      await hydrateAssetBatch(VN_TROPICAL_DETAIL_ASSET_IDS)
+    }
 
     if (!disposed && hydratedCount > 0) {
       glbHydrated = true
@@ -1685,6 +2244,9 @@ export function createSharedGhibliDetailKit(
       instancedMeshes.ghibli_rice_seedling_row.count
     const willowsActive = instancedMeshes.ghibli_weeping_willow.count
     const cypressesActive = instancedMeshes.ghibli_slender_cypress.count
+    const bananaGrovesActive = instancedMeshes.vn_banana_grove_fruiting?.count ?? 0
+    const livistonaPalmsActive = instancedMeshes.vn_livistona_fan_palm?.count ?? 0
+    const papayaTreesActive = instancedMeshes.vn_papaya_fruiting_tree?.count ?? 0
     const utilityPolesActive = instancedMeshes.ghibli_countryside_utility_pole.count
     const pondIsletsActive = instancedMeshes.ghibli_flower_pond_islet_and_steps.count
     return {
@@ -1692,10 +2254,20 @@ export function createSharedGhibliDetailKit(
       botanicalActive,
       willowsActive,
       cypressesActive,
+      bananaGrovesActive,
+      livistonaPalmsActive,
+      papayaTreesActive,
       utilityPolesActive,
       pondIsletsActive,
       totalActive:
-        botanicalActive + willowsActive + cypressesActive + utilityPolesActive + pondIsletsActive,
+        botanicalActive +
+        willowsActive +
+        cypressesActive +
+        bananaGrovesActive +
+        livistonaPalmsActive +
+        papayaTreesActive +
+        utilityPolesActive +
+        pondIsletsActive,
     }
   }
 
@@ -1710,9 +2282,16 @@ export function createSharedGhibliDetailKit(
     setGhibliFoliageInteractor(sharedUniforms, x, y, z, active, radiusM)
   }
 
-  const update = (_dt: number, timeSec: number): void => {
+  const update = (_dt: number, timeSec: number, cameraPos?: THREE.Vector3): void => {
     if (disposed) return
     sharedUniforms.uTime.value = timeSec
+    if (cameraPos) {
+      hasCameraPos = true
+      camX = cameraPos.x
+      camY = cameraPos.y
+      camZ = cameraPos.z
+      syncChunksToCamera()
+    }
   }
 
   const dispose = (): void => {
@@ -1724,6 +2303,11 @@ export function createSharedGhibliDetailKit(
       im.geometry.dispose()
       im.dispose()
     }
+    for (let i = 0; i < detailChunkRecords.length; i++) {
+      detailChunkRecords[i].mesh.dispose()
+    }
+    detailChunkRecords.length = 0
+    detailChunksByAsset.clear()
     catenaryWireMesh.geometry.dispose()
     for (let i = 0; i < materials.length; i++) {
       materials[i].dispose()
