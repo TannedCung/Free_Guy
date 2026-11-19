@@ -119,15 +119,38 @@ namespace FreeGuy.Editor
             EnsureAssetFolder("Assets/_FreeGuy/Resources");
             string repoRootDir = Path.GetFullPath(Path.Combine(projectRoot, ".."));
             string detailPlacementsAssetPath = "Assets/_FreeGuy/Resources/ghibli_detail_placements.json";
+            string fieldsSpecAssetPath = "Assets/_FreeGuy/Resources/nahang_fields_spec.json";
             string vividPondsAssetPath = "Assets/_FreeGuy/Resources/ghibli_vivid_ponds.json";
-            CopyIfExists(
-                Path.Combine(repoRootDir, "frontend/src/world3d_nahang/data/ghibli_detail_placements.json"),
-                Path.Combine(projectRoot, detailPlacementsAssetPath));
-            string vividPondsSrcPath = Path.Combine(repoRootDir, "frontend/src/world3d_nahang/data/ghibli_vivid_ponds.json");
-            if (File.Exists(vividPondsSrcPath))
+            if (!File.Exists(Path.Combine(projectRoot, detailPlacementsAssetPath)))
             {
-                string vividPondsJson = StripOpenReservoirShoalFromVividPondsJson(File.ReadAllText(vividPondsSrcPath));
-                File.WriteAllText(Path.Combine(projectRoot, vividPondsAssetPath), vividPondsJson);
+                string detailPlacementsSrcPath = Path.Combine(repoRootDir, "regions/na_hang/ghibli_detail_placements.json");
+                if (!File.Exists(detailPlacementsSrcPath))
+                {
+                    detailPlacementsSrcPath = Path.Combine(repoRootDir, "frontend/src/world3d_nahang/data/ghibli_detail_placements.json");
+                }
+                CopyIfExists(detailPlacementsSrcPath, Path.Combine(projectRoot, detailPlacementsAssetPath));
+            }
+            if (!File.Exists(Path.Combine(projectRoot, fieldsSpecAssetPath)))
+            {
+                string fieldsSpecSrcPath = Path.Combine(repoRootDir, "regions/na_hang/nahang_fields_spec.json");
+                if (!File.Exists(fieldsSpecSrcPath))
+                {
+                    fieldsSpecSrcPath = Path.Combine(repoRootDir, "frontend/src/world3d_nahang/data/nahang_fields_spec.json");
+                }
+                CopyIfExists(fieldsSpecSrcPath, Path.Combine(projectRoot, fieldsSpecAssetPath));
+            }
+            if (!File.Exists(Path.Combine(projectRoot, vividPondsAssetPath)))
+            {
+                string vividPondsSrcPath = Path.Combine(repoRootDir, "regions/na_hang/ghibli_vivid_ponds.json");
+                if (!File.Exists(vividPondsSrcPath))
+                {
+                    vividPondsSrcPath = Path.Combine(repoRootDir, "frontend/src/world3d_nahang/data/ghibli_vivid_ponds.json");
+                }
+                if (File.Exists(vividPondsSrcPath))
+                {
+                    string vividPondsJson = StripOpenReservoirShoalFromVividPondsJson(File.ReadAllText(vividPondsSrcPath));
+                    File.WriteAllText(Path.Combine(projectRoot, vividPondsAssetPath), vividPondsJson);
+                }
             }
             AssetDatabase.Refresh();
 
@@ -757,6 +780,9 @@ namespace FreeGuy.Editor
             Mesh riceSeedlingGlbMesh  = LoadAndBakeImportedGlbMesh("Assets/_FreeGuy/Art/Models/ghibli_rice_seedling_row.glb", "SharedGlb_RiceSeedlingRow_Mesh");
             Mesh utilityPoleGlbMesh   = LoadAndBakeImportedGlbMesh("Assets/_FreeGuy/Art/Models/ghibli_countryside_utility_pole.glb", "SharedGlb_CountrysideUtilityPole_Mesh");
             Mesh flowerPondIsletGlbMesh = LoadAndBakeImportedGlbMesh("Assets/_FreeGuy/Art/Models/ghibli_flower_pond_islet_and_steps.glb", "SharedGlb_FlowerPondIsletSteps_Mesh");
+            Mesh bananaGroveFruitingGlbMesh = LoadAndBakeImportedGlbMesh("Assets/_FreeGuy/Art/Models/vn_banana_grove_fruiting.glb", "SharedGlb_VnBananaGroveFruiting_Mesh");
+            Mesh livistonaFanPalmGlbMesh    = LoadAndBakeImportedGlbMesh("Assets/_FreeGuy/Art/Models/vn_livistona_fan_palm.glb", "SharedGlb_VnLivistonaFanPalm_Mesh");
+            Mesh papayaFruitingTreeGlbMesh  = LoadAndBakeImportedGlbMesh("Assets/_FreeGuy/Art/Models/vn_papaya_fruiting_tree.glb", "SharedGlb_VnPapayaFruitingTree_Mesh");
 
             GameObject scooterPrefab  = SaveMeshPrefab("CorridorScooter.prefab", scooterMesh, gouacheArchMat);
             GameObject boatPrefab     = SaveMeshPrefab("CorridorTourCruiser.prefab", cruiserMesh, gouacheArchMat);
@@ -835,10 +861,12 @@ namespace FreeGuy.Editor
             TextAsset vectorsTextAsset = AssetDatabase.LoadAssetAtPath<TextAsset>(vectorsAssetPath);
             TextAsset coreRawTextAsset = AssetDatabase.LoadAssetAtPath<TextAsset>(coreRawAssetPath);
             TextAsset detailPlacementsTextAsset = AssetDatabase.LoadAssetAtPath<TextAsset>(detailPlacementsAssetPath);
+            TextAsset fieldsSpecTextAsset = AssetDatabase.LoadAssetAtPath<TextAsset>(fieldsSpecAssetPath);
             TextAsset vividPondsTextAsset = AssetDatabase.LoadAssetAtPath<TextAsset>(vividPondsAssetPath);
 
             SerializedObject sharedDetailSo = new SerializedObject(sharedDetail);
             sharedDetailSo.FindProperty("placementsJsonAsset").objectReferenceValue = detailPlacementsTextAsset;
+            sharedDetailSo.FindProperty("nahangFieldsSpecJsonAsset").objectReferenceValue = fieldsSpecTextAsset;
             sharedDetailSo.FindProperty("worldVectorsJsonAsset").objectReferenceValue = vectorsTextAsset;
             sharedDetailSo.FindProperty("terrainCoreRawAsset").objectReferenceValue = coreRawTextAsset;
             sharedDetailSo.FindProperty("poppyCosmosTapestryMesh").objectReferenceValue = poppyTapestryGlbMesh;
@@ -857,6 +885,12 @@ namespace FreeGuy.Editor
             sharedDetailSo.FindProperty("countrysideUtilityPoleMaterial").objectReferenceValue = sharedGlbGouacheMat;
             sharedDetailSo.FindProperty("flowerPondIsletStepsMesh").objectReferenceValue = flowerPondIsletGlbMesh;
             sharedDetailSo.FindProperty("flowerPondIsletStepsMaterial").objectReferenceValue = sharedGlbGouacheMat;
+            sharedDetailSo.FindProperty("bananaGroveFruitingMesh").objectReferenceValue = bananaGroveFruitingGlbMesh;
+            sharedDetailSo.FindProperty("bananaGroveFruitingMaterial").objectReferenceValue = sharedGlbGouacheMat;
+            sharedDetailSo.FindProperty("livistonaFanPalmMesh").objectReferenceValue = livistonaFanPalmGlbMesh;
+            sharedDetailSo.FindProperty("livistonaFanPalmMaterial").objectReferenceValue = sharedGlbGouacheMat;
+            sharedDetailSo.FindProperty("papayaFruitingTreeMesh").objectReferenceValue = papayaFruitingTreeGlbMesh;
+            sharedDetailSo.FindProperty("papayaFruitingTreeMaterial").objectReferenceValue = sharedGlbGouacheMat;
             sharedDetailSo.FindProperty("catenaryWireMaterial").objectReferenceValue = sharedGlbWireMat;
             sharedDetailSo.ApplyModifiedPropertiesWithoutUndo();
 

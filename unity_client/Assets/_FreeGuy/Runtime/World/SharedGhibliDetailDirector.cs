@@ -494,6 +494,7 @@ namespace FreeGuy.World
             if (fieldsSource != null && !string.IsNullOrEmpty(fieldsSource.text))
             {
                 _fieldsManifest = JsonUtility.FromJson<NaHangFieldsManifestJson>(fieldsSource.text);
+                NormalizeUnityLhFieldsManifestToThreeRhInPlace(_fieldsManifest);
             }
             else
             {
@@ -1770,9 +1771,16 @@ namespace FreeGuy.World
                     if (m.HasProperty("_Metallic")) m.SetFloat("_Metallic", 0.02f);
                     _runtimeOwnedObjects.Add(m);
                 }
-                else if (m != null)
+                else if (m != null && !m.enableInstancing)
                 {
-                    m.enableInstancing = true;
+                    // Never mutate shared SRP Batcher asset material enableInstancing=false; clone an instanced variant for DrawMeshInstanced.
+                    Material instMat = new Material(m)
+                    {
+                        name = m.name + "_Instanced",
+                        enableInstancing = true
+                    };
+                    _runtimeOwnedObjects.Add(instMat);
+                    m = instMat;
                 }
                 _slotMaterials[s] = m;
             }
@@ -2024,7 +2032,10 @@ namespace FreeGuy.World
 
         private static void NormalizeUnityLhManifestToThreeRhInPlace(GhibliDetailPlacementManifest m)
         {
-            if (m == null || !string.Equals(m.coordinateSystem, "unity_left_handed_y_up", StringComparison.OrdinalIgnoreCase))
+            bool isPreConvertedLh = m != null
+                && !string.IsNullOrEmpty(m.coordinateSystem)
+                && m.coordinateSystem.IndexOf("unity", StringComparison.OrdinalIgnoreCase) >= 0;
+            if (!isPreConvertedLh)
             {
                 return;
             }
@@ -2108,6 +2119,45 @@ namespace FreeGuy.World
                 }
             }
             m.coordinateSystem = "three_right_handed_y_up";
+        }
+
+        private static void NormalizeUnityLhFieldsManifestToThreeRhInPlace(NaHangFieldsManifestJson fm)
+        {
+            bool isPreConvertedLh = fm != null
+                && !string.IsNullOrEmpty(fm.coordinateSystem)
+                && fm.coordinateSystem.IndexOf("unity", StringComparison.OrdinalIgnoreCase) >= 0;
+            if (!isPreConvertedLh)
+            {
+                return;
+            }
+            if (fm.parcels != null)
+            {
+                for (int i = 0; i < fm.parcels.Length; i++)
+                {
+                    NaHangFieldParcelJson p = fm.parcels[i];
+                    if (p == null) continue;
+                    if (p.flatVerticesXZ != null)
+                    {
+                        for (int k = 1; k < p.flatVerticesXZ.Length; k += 2) p.flatVerticesXZ[k] = -p.flatVerticesXZ[k];
+                    }
+                    if (p.centerXZ != null && p.centerXZ.Length >= 2)
+                    {
+                        p.centerXZ[1] = -p.centerXZ[1];
+                    }
+                    if (p.contourTangentXZ != null && p.contourTangentXZ.Length >= 2)
+                    {
+                        p.contourTangentXZ[1] = -p.contourTangentXZ[1];
+                    }
+                    if (p.bboxXZ != null && p.bboxXZ.Length >= 4)
+                    {
+                        float minZu = p.bboxXZ[1];
+                        float maxZu = p.bboxXZ[3];
+                        p.bboxXZ[1] = -maxZu;
+                        p.bboxXZ[3] = -minZu;
+                    }
+                }
+            }
+            fm.coordinateSystem = "three_right_handed_y_up";
         }
     }
 }
