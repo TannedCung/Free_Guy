@@ -316,7 +316,7 @@ const UNITY_ADDRESSABLES_URL = (
   (import.meta.env.VITE_UNITY_ADDRESSABLES_URL as string | undefined) || '/unity-addressables'
 ).replace(/\/+$/, '')
 
-const UNITY_LOADER_URL = `${UNITY_BUILD_BASE_URL}/FreeGuyWeb.loader.js`
+const UNITY_LOADER_URL = `${UNITY_BUILD_BASE_URL}/FreeGuyWeb.loader.js?v=2.10.0`
 
 function normalizePresetParam(raw: string | null | undefined): NaHangPresetId | null {
   if (!raw) return null
@@ -1005,13 +1005,13 @@ export default function UnityWorldHost({
         const instance = await window.createUnityInstance(
           canvasRef.current,
           {
-            dataUrl: `${UNITY_BUILD_BASE_URL}/FreeGuyWeb.data.unityweb?v=2.9.0`,
-            frameworkUrl: `${UNITY_BUILD_BASE_URL}/FreeGuyWeb.framework.js.unityweb?v=2.9.0`,
-            codeUrl: `${UNITY_BUILD_BASE_URL}/FreeGuyWeb.wasm.unityweb?v=2.9.0`,
+            dataUrl: `${UNITY_BUILD_BASE_URL}/FreeGuyWeb.data.unityweb?v=2.10.0`,
+            frameworkUrl: `${UNITY_BUILD_BASE_URL}/FreeGuyWeb.framework.js.unityweb?v=2.10.0`,
+            codeUrl: `${UNITY_BUILD_BASE_URL}/FreeGuyWeb.wasm.unityweb?v=2.10.0`,
             streamingAssetsUrl: UNITY_ADDRESSABLES_URL,
             companyName: 'FreeGuy',
             productName: 'NaHangGhibliWorld',
-            productVersion: '2.9.0',
+            productVersion: '2.10.0',
             devicePixelRatio: computeTargetPixelRatio(
               qualityTierRef.current,
               isCaptureModeRef.current,
