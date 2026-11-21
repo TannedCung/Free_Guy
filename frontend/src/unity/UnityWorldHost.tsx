@@ -42,6 +42,7 @@ interface FreeGuyWebAudioHandle {
     hammerStrikeCount: number,
     cutawayOpen: boolean,
   ) => void
+  setHeadless?: (headless: boolean) => void
   dispose: () => void
 }
 
@@ -836,6 +837,7 @@ export default function UnityWorldHost({
   initialStation,
   qualityTier,
   onAutoDowngradeQuality,
+  headless = false,
 }: UnityWorldHostProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const instanceRef = useRef<UnityInstanceHandle | null>(null)
@@ -864,6 +866,9 @@ export default function UnityWorldHost({
   const isCaptureMode = Boolean(captureMode) || initialBoot.capture
   const isSimHudMode = initialBoot.simHud
   const isCaptureModeRef = useRef<boolean>(isCaptureMode)
+  const headlessRef = useRef<boolean>(Boolean(headless) && !isCaptureMode)
+  const lastSentHeadlessRef = useRef<boolean>(false)
+  const postHeadlessGraceTicksRef = useRef<number>(0)
 
   const [status, setStatus] = useState<'probing' | 'loading' | 'ready' | 'missing_bundle' | 'error'>(
     'probing',
@@ -888,6 +893,7 @@ export default function UnityWorldHost({
     return bootMeta ? buildSelectedFromStationMeta(bootMeta) : null
   })
   const [controlledPersonaId, setControlledPersonaId] = useState<string | null>(null)
+  const [followedPersonaId, setFollowedPersonaId] = useState<string | null>(null)
   const [simSpeed, setSimSpeed] = useState<SimulationPaceMultiplier>(initialBoot.simSpeed ?? 1)
   const [simDrawerOpen, setSimDrawerOpen] = useState<boolean>(initialBoot.simHud)
   const [villagerBubbles, setVillagerBubbles] = useState<UnityVillagerBubble[]>([])
@@ -971,7 +977,11 @@ export default function UnityWorldHost({
     }
     if (bp.capture) {
       sendToBridge('SetMusicMode', 'muted')
+    } else if (headlessRef.current) {
+      lastSentHeadlessRef.current = true
+      sendToBridge('SetHeadlessMode', '1')
     }
+    window.__freeGuyWebAudioEngine?.setHeadless?.(headlessRef.current)
   }, [
     captureMode,
     initialPreset,
@@ -1054,6 +1064,8 @@ export default function UnityWorldHost({
       unityReadyPendingRef.current = false
       unityReadyCompletedRef.current = false
       lastSentQualityTierRef.current = null
+      lastSentHeadlessRef.current = false
+      postHeadlessGraceTicksRef.current = 0
       telemetryTickCountRef.current = 0
       consecutiveLowFpsTicksRef.current = 0
       consecutiveSubscaleTicksRef.current = 0
@@ -1175,7 +1187,14 @@ export default function UnityWorldHost({
           spatialVoices: Number(payload.spatialVoices ?? 0),
         })
         telemetryTickCountRef.current += 1
-        if (
+        if (headlessRef.current) {
+          consecutiveLowFpsTicksRef.current = 0
+          consecutiveSubscaleTicksRef.current = 0
+        } else if (postHeadlessGraceTicksRef.current > 0) {
+          postHeadlessGraceTicksRef.current -= 1
+          consecutiveLowFpsTicksRef.current = 0
+          consecutiveSubscaleTicksRef.current = 0
+        } else if (
           !isCaptureModeRef.current &&
           onAutoDowngradeQualityRef.current &&
           telemetryTickCountRef.current > 3 &&
@@ -1234,6 +1253,22 @@ export default function UnityWorldHost({
     lastSentQualityTierRef.current = effectiveTier
     sendToBridge('SetQualityTier', effectiveTier)
   }, [status, qualityTier, isCaptureMode, sendToBridge])
+
+  // Sync Headless Audio-Only Mode state to WebAudio bridge and Unity bridge after unity_ready
+  useEffect(() => {
+    const effective = Boolean(headless) && !isCaptureMode
+    headlessRef.current = effective
+    window.__freeGuyWebAudioEngine?.setHeadless?.(effective)
+    if (status !== 'ready' || !unityReadyCompletedRef.current) return
+    if (lastSentHeadlessRef.current === effective) return
+    lastSentHeadlessRef.current = effective
+    consecutiveLowFpsTicksRef.current = 0
+    consecutiveSubscaleTicksRef.current = 0
+    if (!effective) {
+      postHeadlessGraceTicksRef.current = 2
+    }
+    sendToBridge('SetHeadlessMode', effective ? '1' : '0')
+  }, [status, headless, isCaptureMode, sendToBridge])
 
   // Forward subsequent URL prop changes to Unity bridge after unity_ready
   useEffect(() => {
@@ -1330,7 +1365,9 @@ export default function UnityWorldHost({
     if (isCaptureMode) return
     setAudioUnlocked(true)
     try {
-      window.__freeGuyEnsureWebAudio?.().unlock()
+      const handle = window.__freeGuyEnsureWebAudio?.()
+      handle?.unlock()
+      handle?.setHeadless?.(headlessRef.current)
     } catch {
       // Safe no-op in non-WebAudio test environments
     }
@@ -1364,10 +1401,12 @@ export default function UnityWorldHost({
         setActivePreset(presetMatch.id)
         setActiveStationId(null)
         setControlledPersonaId(null)
+        setFollowedPersonaId(null)
       } else if (ev.key === 'c' || ev.key === 'C') {
         handleToggleCutaway()
       } else if (ev.key === 'Escape') {
         setControlledPersonaId(null)
+        setFollowedPersonaId(null)
       }
     }
     window.addEventListener('keydown', handleKeyDown)
@@ -1391,6 +1430,7 @@ export default function UnityWorldHost({
     setActivePreset(next)
     setActiveStationId(null)
     setControlledPersonaId(null)
+    setFollowedPersonaId(null)
     sendToBridge('FlyToCameraPreset', next)
   }
 
@@ -1417,6 +1457,7 @@ export default function UnityWorldHost({
     unlockBrowserWebAudio()
     setActiveStationId(stationMeta.id)
     setControlledPersonaId(null)
+    setFollowedPersonaId(null)
     setSelectedVillager(buildSelectedFromStationMeta(stationMeta))
     if (stationMeta.autoCutaway && !cutawayOpen) {
       setCutawayOpen(true)
@@ -1454,8 +1495,22 @@ export default function UnityWorldHost({
     sendToBridge('SetMusicMode', nextMode)
   }
 
+  const handleFollowVillagerOnly = (personaId: string) => {
+    unlockBrowserWebAudio()
+    setFollowedPersonaId(personaId)
+    setControlledPersonaId(null)
+    setActiveStationId(null)
+    sendToBridge('FollowVillager', personaId)
+  }
+
+  const handleStopFollowVillager = () => {
+    setFollowedPersonaId(null)
+    sendToBridge('FollowVillager', '')
+  }
+
   const handleFollowOrControlVillager = (personaId: string) => {
     unlockBrowserWebAudio()
+    setFollowedPersonaId(null)
     setControlledPersonaId(personaId)
     setActiveStationId(null)
     sendToBridge('TakeControlOfAgent', personaId)
@@ -1463,6 +1518,7 @@ export default function UnityWorldHost({
 
   const handleReleaseVillagerControl = () => {
     setControlledPersonaId(null)
+    setFollowedPersonaId(null)
     sendToBridge('TakeControlOfAgent', '')
   }
 
@@ -1508,6 +1564,7 @@ export default function UnityWorldHost({
     })
     if (flyCamera) {
       setControlledPersonaId(null)
+      setFollowedPersonaId(null)
       setActiveStationId(null)
       sendToBridge('FocusVillager', entry.id)
     } else {
@@ -1565,10 +1622,12 @@ export default function UnityWorldHost({
 
   const activeStationMeta = findStationMeta(activeStationId)
   const sluicePct = Math.round(sluiceRatio * 100)
+  const effectiveHeadless = Boolean(headless) && !isCaptureMode
   const showHud = status === 'ready' && (!isCaptureMode || isSimHudMode)
-  const renderedBubbles = showHud
-    ? deoverlapViewportBubbles(villagerBubbles, selectedVillager?.id ?? null)
-    : []
+  const renderedBubbles =
+    showHud && !effectiveHeadless
+      ? deoverlapViewportBubbles(villagerBubbles, selectedVillager?.id ?? null)
+      : []
   const effectiveWhisperTargetId = selectedVillager?.id || whisperTargetId || 'ba_luyen'
   const villagerTotal = simRoster.length || telemetry.agents || 14
 
@@ -2128,14 +2187,45 @@ export default function UnityWorldHost({
                       Release
                     </button>
                   </>
+                ) : followedPersonaId === selectedVillager.id ? (
+                  <>
+                    <span className="flex-1 rounded-md bg-[#4cb8a8]/20 px-2 py-1 text-center text-[10px] font-semibold text-[#9ff0e2]">
+                      🎥 Following (360° Audio)
+                    </span>
+                    <button
+                      type="button"
+                      data-testid="unity-stop-follow-villager-btn"
+                      onClick={handleStopFollowVillager}
+                      className="rounded-md bg-[#2c434d] px-2 py-1 text-[10px] font-semibold text-[#f6f1e3] transition hover:bg-[#395663]"
+                    >
+                      Stop Follow
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleFollowOrControlVillager(selectedVillager.id)}
+                      className="rounded-md bg-[#4cb8a8] px-2 py-1 text-[10px] font-bold text-[#102126] transition hover:bg-[#5ec8b8]"
+                    >
+                      Control
+                    </button>
+                  </>
                 ) : (
-                  <button
-                    type="button"
-                    onClick={() => handleFollowOrControlVillager(selectedVillager.id)}
-                    className="w-full rounded-md bg-[#4cb8a8] px-2.5 py-1 text-[10px] font-bold text-[#102126] shadow transition hover:bg-[#5ec8b8]"
-                  >
-                    Follow / Control Villager
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      data-testid="unity-follow-villager-btn"
+                      onClick={() => handleFollowVillagerOnly(selectedVillager.id)}
+                      className="rounded-md border border-[#4cb8a8]/55 bg-[#203c42] px-2 py-1 text-[10px] font-bold text-[#9ff0e2] shadow transition hover:bg-[#2a4f56]"
+                    >
+                      🎥 Follow
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleFollowOrControlVillager(selectedVillager.id)}
+                      className="flex-1 rounded-md bg-[#4cb8a8] px-2.5 py-1 text-[10px] font-bold text-[#102126] shadow transition hover:bg-[#5ec8b8]"
+                    >
+                      Follow / Control Villager
+                    </button>
+                  </>
                 )}
               </div>
             </div>
@@ -2149,7 +2239,10 @@ export default function UnityWorldHost({
                 type="button"
                 onClick={() => handleSelectCameraPreset(p.id)}
                 className={`rounded-md px-2 py-0.5 font-semibold transition ${
-                  activePreset === p.id && !controlledPersonaId && !activeStationId
+                  activePreset === p.id &&
+                  !controlledPersonaId &&
+                  !followedPersonaId &&
+                  !activeStationId
                     ? 'bg-[#8bc44a] text-[#172617]'
                     : 'bg-[#253b44] text-[#ece5d5] hover:bg-[#32505c]'
                 }`}
@@ -2165,8 +2258,9 @@ export default function UnityWorldHost({
             data-testid="unity-telemetry-pill"
             className="pointer-events-none absolute bottom-2.5 right-3 z-10 rounded-lg border border-[#e6dfd0]/15 bg-[#1b2c33]/92 px-2.5 py-1 text-[10px] text-[#cfd8d3]"
           >
-            Unity 6 URP ({graphicsApi}) · {Math.round(telemetry.fps)} FPS · {telemetry.agents}{' '}
-            Villagers · {telemetry.spatialVoices}/24 Voices
+            {effectiveHeadless
+              ? `Unity 6 URP (${graphicsApi}) · Headless 10 Hz (0 GPU) · ${telemetry.agents} Villagers · ${telemetry.spatialVoices}/24 Voices`
+              : `Unity 6 URP (${graphicsApi}) · ${Math.round(telemetry.fps)} FPS · ${telemetry.agents} Villagers · ${telemetry.spatialVoices}/24 Voices`}
           </div>
         </>
       )}

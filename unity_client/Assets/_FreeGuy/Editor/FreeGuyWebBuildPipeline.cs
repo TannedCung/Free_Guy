@@ -38,6 +38,7 @@ namespace FreeGuy.Editor
             PlayerSettings.bundleVersion = "2.10.0";
             PlayerSettings.colorSpace = ColorSpace.Linear;
             PlayerSettings.stripEngineCode = false;
+            PlayerSettings.runInBackground = true;
             PlayerSettings.SplashScreen.show = false;
             PlayerSettings.WebGL.compressionFormat = WebGLCompressionFormat.Brotli;
             PlayerSettings.WebGL.decompressionFallback = true;

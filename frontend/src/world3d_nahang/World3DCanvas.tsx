@@ -81,6 +81,7 @@ import type {
   NaHangMusicMode,
 } from './audio/audioContracts'
 import type { NaHangCoupledMechanicsSnapshot } from './CoupledMechanics'
+import { HEADLESS_TICK_INTERVAL_MS } from '../utils/headlessMode'
 
 export type MillWorkshopFocusView = 'sluice_wheel' | 'sawmill_cutaway' | 'forge_anvil_closeup'
 
@@ -187,6 +188,20 @@ export interface NaHangDebugTelemetry {
   readonly koiCount: number
 }
 
+export interface NaHangHeadlessTestApi {
+  isHeadless: () => boolean
+  setHeadless: (next: boolean) => void
+  stepHeadless: (dtSec?: number) => void
+  getStats: () => {
+    isHeadless: boolean
+    renderFrameCount: number
+    headlessTickCount: number
+    camPos: [number, number, number]
+    listenerPos: [number, number, number]
+    following: ActiveFollowTarget | null
+  }
+}
+
 declare global {
   interface Window {
     __naHangSetPreset?: (presetId: string) => void
@@ -202,6 +217,7 @@ declare global {
     __naHangUnlockAudio?: () => Promise<boolean>
     __naHangTestCollisionAndInteract?: NaHangCollisionAndInteractTestApi
     __naHangDebug?: NaHangDebugTelemetry
+    __naHangHeadlessTestApi?: NaHangHeadlessTestApi
   }
 }
 
@@ -245,6 +261,8 @@ export interface World3DCanvasProps {
   qualityTier?: 'fast' | 'balanced' | 'high'
   /** Invoked once when rolling FPS falls below 20 FPS across consecutive windows */
   onAutoDowngradeQuality?: () => void
+  /** Headless Audio-Only Standby: stops WebGL video rendering and ticks audio + follow listener at 10 Hz */
+  headless?: boolean
 }
 
 interface CameraPresetSpec {
@@ -561,6 +579,7 @@ export function World3DCanvas({
   onPlayerTileChange,
   qualityTier = 'high',
   onAutoDowngradeQuality,
+  headless = false,
 }: World3DCanvasProps) {
   const hostRef = useRef<HTMLDivElement | null>(null)
   const compassDialRef = useRef<SVGGElement | null>(null)
@@ -654,6 +673,8 @@ export function World3DCanvas({
   const applyQualityTierRef = useRef<(tier: 'fast' | 'balanced' | 'high') => void>(() => {})
   const onAutoDowngradeQualityRef = useRef(onAutoDowngradeQuality)
   const mechanicsOpenRef = useRef<boolean>(mechanicsOpen)
+  const headlessRef = useRef<boolean>(Boolean(headless) && !isCaptureMode)
+  const applyHeadlessModeRef = useRef<(next: boolean) => void>(() => {})
 
   useEffect(() => {
     dropModeRef.current = dropMode
@@ -698,6 +719,12 @@ export function World3DCanvas({
     qualityTierRef.current = effectiveQualityTier
     applyQualityTierRef.current(effectiveQualityTier)
   }, [effectiveQualityTier])
+
+  useEffect(() => {
+    const effective = Boolean(headless) && !isCaptureMode
+    headlessRef.current = effective
+    applyHeadlessModeRef.current(effective)
+  }, [headless, isCaptureMode])
 
   useEffect(() => {
     agentsRef.current = agents
@@ -2739,8 +2766,12 @@ export function World3DCanvas({
     window.addEventListener('keyup', onKeyUp)
     window.addEventListener('resize', onResize)
 
-    // Interactive Zero-GC `requestAnimationFrame` Loop
+    // Interactive Zero-GC `requestAnimationFrame` + 10 Hz Headless Audio-Only Loop
     let rafId = 0
+    let headlessTimerId: number | null = null
+    let isRuntimeHeadless = headlessRef.current && !isCaptureMode
+    let renderFrameCount = 0
+    let headlessTickCount = 0
     let lastFrameMs = performance.now()
     let fpsFrames = 0
     let fpsAccumMs = 0
@@ -2753,30 +2784,21 @@ export function World3DCanvas({
     let lastReportedTileY = -1
     let lastTileReportMs = 0
 
-    const animate = (nowMs: number): void => {
-      rafId = requestAnimationFrame(animate)
-      if (manualCaptureOverride) return
+    const resetFpsGovernor = (): void => {
+      autoFpsFrames = 0
+      autoFpsAccumMs = 0
+      lowFpsConsecutiveWindows = 0
+      subscaleConsecutiveWindows = 0
+    }
 
-      const rawDt = (nowMs - lastFrameMs) * 0.001
-      lastFrameMs = nowMs
-      const dt = Math.max(0.001, Math.min(0.066, rawDt))
-      simElapsedSec += dt
-
-      const controllingNow =
-        isControllingPlayerRef.current && wizardStepRef.current === 'closed'
-      pushDynamicObstaclesZeroGC()
-      playerSys.update(
-        dt,
-        simElapsedSec,
-        camera,
-        pressedKeys,
-        controllingNow,
-        sharedUniforms.uWindStrength.value,
-      )
-
+    const stepFollowCameraAndListener = (
+      stepDt: number,
+      controllingNow: boolean,
+      allowWasdPan: boolean,
+    ): void => {
       // Smooth cubic ease-in-out preset / focus flight OR delta-coupled 360° Orbit Follow-Cam
       if (tweenActive) {
-        tweenElapsed += dt
+        tweenElapsed += stepDt
         const t = Math.min(1, tweenElapsed / activeTweenDuration)
         const e = cubicEaseInOut(t)
         camera.position.lerpVectors(tweenStartPos, tweenEndPos, e)
@@ -2793,7 +2815,7 @@ export function World3DCanvas({
           _playerFollowAnchor.copy(_desiredPlayerAnchor)
           followAnchorInitialized = true
         } else {
-          const damp = 1.0 - Math.exp(-11.0 * dt)
+          const damp = 1.0 - Math.exp(-11.0 * stepDt)
           const dx = (_desiredPlayerAnchor.x - _playerFollowAnchor.x) * damp
           const dy = (_desiredPlayerAnchor.y - _playerFollowAnchor.y) * damp
           const dz = (_desiredPlayerAnchor.z - _playerFollowAnchor.z) * damp
@@ -2816,7 +2838,7 @@ export function World3DCanvas({
           _npcFollowAnchor.copy(_followLook)
           npcFollowAnchorInit = true
         } else {
-          const damp = 1.0 - Math.exp(-9.0 * dt)
+          const damp = 1.0 - Math.exp(-9.0 * stepDt)
           const dx = (_followLook.x - _npcFollowAnchor.x) * damp
           const dy = (_followLook.y - _npcFollowAnchor.y) * damp
           const dz = (_followLook.z - _npcFollowAnchor.z) * damp
@@ -2830,8 +2852,8 @@ export function World3DCanvas({
           camera.position.y += dy
           camera.position.z += dz
         }
-      } else if (pressedKeys.size > 0) {
-        const panSpeed = (pressedKeys.has('shift') ? 135 : 68) * dt
+      } else if (allowWasdPan && pressedKeys.size > 0) {
+        const panSpeed = (pressedKeys.has('shift') ? 135 : 68) * stepDt
         camera.getWorldDirection(_camForward)
         _camForward.y = 0
         if (_camForward.lengthSq() > 1e-5) _camForward.normalize()
@@ -2862,12 +2884,15 @@ export function World3DCanvas({
         currentFollowTarget || camSpan < 18.0 ? 1.25 : controllingNow ? 2.4 : 3.8,
         collisionSys.sampleTrueWalkableSurfaceY,
       )
-      controls.update()
+      if (allowWasdPan) {
+        controls.update()
+      } else {
+        camera.lookAt(controls.target)
+        camera.updateMatrixWorld()
+      }
+    }
 
-      stepWorldSystems(dt, simElapsedSec)
-      syncInteractiveWorldZeroGC(dt, simElapsedSec)
-
-      // Step Phase 6 Spatial Soundscape & Non-Spatial Ghibli × Tày Score (`0` per-frame allocations)
+    const pumpSpatialAudio = (dt: number): void => {
       const activeWeather = skySys.getWeather()
       const rainTarget = computeRainIntensityZeroGC()
       if (interactivePlayerScratch.active) {
@@ -2898,8 +2923,112 @@ export function World3DCanvas({
         coupledMechanics: mechSnap,
         player: playerAudioScratch,
       })
+    }
+
+    const runHeadlessStep = (totalRawDtSec: number, nowMs: number): void => {
+      if (effectDisposed || manualCaptureOverride) return
+      const clampedTotal = Math.max(0.001, Math.min(1.0, totalRawDtSec))
+      const steps = Math.max(1, Math.ceil(clampedTotal / 0.1))
+      const stepDt = clampedTotal / steps
+
+      for (let s = 0; s < steps; s++) {
+        simElapsedSec += stepDt
+        const controllingNow =
+          isControllingPlayerRef.current && wizardStepRef.current === 'closed'
+        pushDynamicObstaclesZeroGC()
+        playerSys.update(
+          stepDt,
+          simElapsedSec,
+          camera,
+          pressedKeys,
+          controllingNow,
+          sharedUniforms.uWindStrength.value,
+        )
+        if (playerSys.getPosition(_playerPos)) {
+          const moveStepM = hasPrevPlayerFrame
+            ? Math.hypot(_playerPos.x - _prevPlayerPos.x, _playerPos.z - _prevPlayerPos.z)
+            : 0
+          const speedMps = stepDt > 1e-4 ? moveStepM / stepDt : 0
+          interactivePlayerScratch.active = true
+          interactivePlayerScratch.x = _playerPos.x
+          interactivePlayerScratch.y = _playerPos.y
+          interactivePlayerScratch.z = _playerPos.z
+          interactivePlayerScratch.speedMps = speedMps
+          interactivePlayerScratch.isRunning = speedMps >= 4.15
+          _prevPlayerPos.copy(_playerPos)
+          hasPrevPlayerFrame = true
+        } else {
+          interactivePlayerScratch.active = false
+          interactivePlayerScratch.speedMps = 0
+          interactivePlayerScratch.isRunning = false
+          hasPrevPlayerFrame = false
+        }
+
+        stepFollowCameraAndListener(stepDt, controllingNow, false)
+        assemblySys.mechanics.step(stepDt)
+        kineticSys.update(stepDt, simElapsedSec, camera.position, true)
+        avatarSys.updateKinematicsOnly(stepDt, simElapsedSec)
+      }
+
+      pumpSpatialAudio(Math.min(0.12, clampedTotal))
+
+      if (playerSys.hasActivePlayer() && onPlayerTileChangeRef.current) {
+        const snap = playerSys.sampleTelemetry()
+        const spec = playerSys.getPlayerSpec()
+        if (
+          snap &&
+          spec?.agentId &&
+          (snap.tileX !== lastReportedTileX || snap.tileY !== lastReportedTileY) &&
+          nowMs - lastTileReportMs >= 1400
+        ) {
+          lastReportedTileX = snap.tileX
+          lastReportedTileY = snap.tileY
+          lastTileReportMs = nowMs
+          onPlayerTileChangeRef.current(spec.agentId, {
+            x: snap.tileX,
+            y: snap.tileY,
+          })
+        }
+      }
+      headlessTickCount++
+    }
+
+    const animate = (nowMs: number): void => {
+      if (isRuntimeHeadless) {
+        rafId = 0
+        return
+      }
+      rafId = requestAnimationFrame(animate)
+      if (manualCaptureOverride) return
+
+      const rawDt = (nowMs - lastFrameMs) * 0.001
+      lastFrameMs = nowMs
+      const dt = Math.max(0.001, Math.min(0.066, rawDt))
+      simElapsedSec += dt
+
+      const controllingNow =
+        isControllingPlayerRef.current && wizardStepRef.current === 'closed'
+      pushDynamicObstaclesZeroGC()
+      playerSys.update(
+        dt,
+        simElapsedSec,
+        camera,
+        pressedKeys,
+        controllingNow,
+        sharedUniforms.uWindStrength.value,
+      )
+
+      stepFollowCameraAndListener(dt, controllingNow, true)
+
+      stepWorldSystems(dt, simElapsedSec)
+      syncInteractiveWorldZeroGC(dt, simElapsedSec)
+
+      // Step Phase 6 Spatial Soundscape & Non-Spatial Ghibli × Tày Score (`0` per-frame allocations)
+      const mechSnap = assemblySys.mechanics.snapshot
+      pumpSpatialAudio(dt)
 
       renderer.render(scene, camera)
+      renderFrameCount++
 
       // Live rotating Compass Rose SVG update via DOM ref (`0` React re-renders!)
       if (compassDialRef.current) {
@@ -2945,10 +3074,7 @@ export function World3DCanvas({
 
       if (!isCaptureMode && !autoDowngradeTriggered && onAutoDowngradeQualityRef.current) {
         if (typeof document !== 'undefined' && document.hidden) {
-          autoFpsFrames = 0
-          autoFpsAccumMs = 0
-          lowFpsConsecutiveWindows = 0
-          subscaleConsecutiveWindows = 0
+          resetFpsGovernor()
         } else {
           const clampedFrameMs = Math.min(rawDt * 1000, 500)
           if (autoWarmupAccumMs < 3500) {
@@ -3021,11 +3147,84 @@ export function World3DCanvas({
       }
     }
 
-    rafId = requestAnimationFrame(animate)
+    const applyHeadlessMode = (nextHeadless: boolean): void => {
+      const target = Boolean(nextHeadless) && !isCaptureMode && !manualCaptureOverride
+      if (target === isRuntimeHeadless) return
+      isRuntimeHeadless = target
+      if (target) {
+        pressedKeys.clear()
+        if (rafId !== 0) {
+          cancelAnimationFrame(rafId)
+          rafId = 0
+        }
+        resetFpsGovernor()
+        lastFrameMs = performance.now()
+        if (headlessTimerId === null) {
+          headlessTimerId = window.setInterval(() => {
+            const now = performance.now()
+            const rawDt = (now - lastFrameMs) * 0.001
+            lastFrameMs = now
+            runHeadlessStep(rawDt, now)
+          }, HEADLESS_TICK_INTERVAL_MS)
+        }
+      } else {
+        if (headlessTimerId !== null) {
+          window.clearInterval(headlessTimerId)
+          headlessTimerId = null
+        }
+        lastFrameMs = performance.now()
+        resetFpsGovernor()
+        stepWorldSystems(1 / 60, simElapsedSec)
+        syncInteractiveWorldZeroGC(1 / 60, simElapsedSec)
+        renderer.render(scene, camera)
+        renderFrameCount++
+        if (rafId === 0) {
+          rafId = requestAnimationFrame(animate)
+        }
+      }
+    }
+    applyHeadlessModeRef.current = applyHeadlessMode
+
+    window.__naHangHeadlessTestApi = {
+      isHeadless: () => isRuntimeHeadless,
+      setHeadless: (next: boolean) => applyHeadlessMode(next),
+      stepHeadless: (dtSec = HEADLESS_TICK_INTERVAL_MS / 1000) => {
+        runHeadlessStep(dtSec, performance.now())
+      },
+      getStats: () => ({
+        isHeadless: isRuntimeHeadless,
+        renderFrameCount,
+        headlessTickCount,
+        camPos: [camera.position.x, camera.position.y, camera.position.z],
+        listenerPos: [camera.position.x, camera.position.y, camera.position.z],
+        following: currentFollowTarget,
+      }),
+    }
+
+    if (isRuntimeHeadless) {
+      lastFrameMs = performance.now()
+      headlessTimerId = window.setInterval(() => {
+        const now = performance.now()
+        const rawDt = (now - lastFrameMs) * 0.001
+        lastFrameMs = now
+        runHeadlessStep(rawDt, now)
+      }, HEADLESS_TICK_INTERVAL_MS)
+    } else {
+      rafId = requestAnimationFrame(animate)
+    }
 
     return () => {
       effectDisposed = true
-      cancelAnimationFrame(rafId)
+      if (rafId !== 0) {
+        cancelAnimationFrame(rafId)
+        rafId = 0
+      }
+      if (headlessTimerId !== null) {
+        window.clearInterval(headlessTimerId)
+        headlessTimerId = null
+      }
+      applyHeadlessModeRef.current = () => {}
+      delete window.__naHangHeadlessTestApi
       renderer.domElement.removeEventListener('pointerdown', onPointerDown)
       renderer.domElement.removeEventListener('pointermove', onPointerMove)
       renderer.domElement.removeEventListener('pointerup', onPointerUp)
@@ -4049,7 +4248,9 @@ export function World3DCanvas({
               {devOpen && (
                 <div className="pointer-events-auto rounded-xl border border-[#8fd4c8]/35 bg-[#152228]/90 px-3 py-1.5 font-mono text-[10px] text-[#bfe8df] shadow-lg">
                   <div>
-                    {telemetry.fps} FPS • {telemetry.drawCalls} draws • {(telemetry.triangles / 1000).toFixed(1)}k tris
+                    {Boolean(headless) && !isCaptureMode
+                      ? 'Headless 10 Hz (0 GPU)'
+                      : `${telemetry.fps} FPS • ${telemetry.drawCalls} draws • ${(telemetry.triangles / 1000).toFixed(1)}k tris`}
                   </div>
                   <div>
                     Cam [{telemetry.camPos.join(', ')}] • Motion {telemetry.kineticConcentrationPct}% in 4 corridors

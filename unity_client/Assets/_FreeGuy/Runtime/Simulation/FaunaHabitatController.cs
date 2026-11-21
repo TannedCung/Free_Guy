@@ -156,8 +156,15 @@ namespace FreeGuy.Simulation
         private Material _cachedRuntimeMat;
         private bool _supplementalZonesSpawned;
         private int _qualityLevel = 1;
+        private bool _isHeadlessMode;
 
         public int HabitatCount => _flockList.Count;
+        public bool IsHeadlessMode => _isHeadlessMode;
+
+        public void ApplyHeadlessState(bool headless)
+        {
+            _isHeadlessMode = headless;
+        }
 
         public void SetHeightSampler(WorldHeightSampler sampler)
         {
@@ -672,6 +679,10 @@ namespace FreeGuy.Simulation
 
         private void Update()
         {
+            if (_isHeadlessMode)
+            {
+                return;
+            }
             StepSimulation(Time.deltaTime, Time.time);
         }
 

@@ -40,9 +40,17 @@ namespace FreeGuy.Gameplay
         private bool _mouseDownPending;
         private float _poseEmitTimer;
         private Vector2Int _lastTile = new Vector2Int(-1, -1);
+        private bool _isHeadlessMode;
 
         public bool HasControlledAvatar => _avatarTransform != null;
         public string ControlledPersonaId => _controlledPersonaId;
+        public bool IsHeadlessMode => _isHeadlessMode;
+
+        public void ApplyHeadlessState(bool headless)
+        {
+            _isHeadlessMode = headless;
+            _mouseDownPending = false;
+        }
 
         private void Awake()
         {
@@ -110,7 +118,10 @@ namespace FreeGuy.Gameplay
 
         private void Update()
         {
-            HandleGroundClicks();
+            if (!_isHeadlessMode)
+            {
+                HandleGroundClicks();
+            }
 
             if (_avatarTransform == null)
             {
@@ -118,7 +129,8 @@ namespace FreeGuy.Gameplay
             }
 
             // Release possession if Escape is pressed or if camera switched back to a scenic preset (keys 1..6 / HUD)
-            if (Input.GetKeyDown(KeyCode.Escape)
+            bool escapePressed = !_isHeadlessMode && Input.GetKeyDown(KeyCode.Escape);
+            if (escapePressed
                 || (_cameraDirector != null && _cameraDirector.CurrentMode != FreeGuyCameraDirector.CameraMode.ThirdPersonFollow))
             {
                 BindControlledAgent("", null);
@@ -128,16 +140,21 @@ namespace FreeGuy.Gameplay
             float dt = Mathf.Min(Time.deltaTime, 0.1f);
             float h = 0f;
             float v = 0f;
-            if (Input.GetKey(KeyCode.D) || Input.GetKey(KeyCode.RightArrow)) h += 1f;
-            if (Input.GetKey(KeyCode.A) || Input.GetKey(KeyCode.LeftArrow)) h -= 1f;
-            if (Input.GetKey(KeyCode.W) || Input.GetKey(KeyCode.UpArrow)) v += 1f;
-            if (Input.GetKey(KeyCode.S) || Input.GetKey(KeyCode.DownArrow)) v -= 1f;
-
-            bool sprinting = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
+            bool sprinting = false;
+            if (!_isHeadlessMode)
+            {
+                if (Input.GetKey(KeyCode.D) || Input.GetKey(KeyCode.RightArrow)) h += 1f;
+                if (Input.GetKey(KeyCode.A) || Input.GetKey(KeyCode.LeftArrow)) h -= 1f;
+                if (Input.GetKey(KeyCode.W) || Input.GetKey(KeyCode.UpArrow)) v += 1f;
+                if (Input.GetKey(KeyCode.S) || Input.GetKey(KeyCode.DownArrow)) v -= 1f;
+                sprinting = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
+            }
             float moveSpeed = sprinting ? sprintSpeedMps : walkSpeedMps;
 
             Vector3 moveDir = Vector3.zero;
-            Camera cam = Camera.main;
+            Camera cam = _cameraDirector != null && _cameraDirector.TargetCamera != null
+                ? _cameraDirector.TargetCamera
+                : Camera.main;
             if (Mathf.Abs(h) > 0.01f || Mathf.Abs(v) > 0.01f)
             {
                 _hasClickDestination = false;
@@ -207,7 +224,7 @@ namespace FreeGuy.Gameplay
             // Pin authoritative player pose after SimulationAgentManager.Update()
             _avatarTransform.SetPositionAndRotation(_playerWorldPos, Quaternion.Euler(0f, _playerYawDeg, 0f));
 
-            if (_animDriver != null)
+            if (!_isHeadlessMode && _animDriver != null)
             {
                 _animDriver.TickLocomotion(actualSpeed, "exploring Na Hang valley", _heightSampler, dt);
             }

@@ -972,6 +972,8 @@ export interface NaHangAgentAvatarsHandle {
     selectedId?: string | null,
     windStrength?: number,
   ): void
+  /** Advances avatar corridor kinematics, grounding & social proximity with zero 32-joint rig/badge/shadow work */
+  updateKinematicsOnly(dtSec: number, elapsedSec: number): void
   syncExternalAgents(agents: readonly Agent[]): void
   getAvatarById(id: string): AgentAvatarInstance | undefined
   getFollowTarget(id: string, outPosition: THREE.Vector3, outLookAt?: THREE.Vector3): boolean
@@ -1263,6 +1265,7 @@ export function createNaHangAgentAvatars(
     arg3?: THREE.Camera | string | null,
     arg4?: string | number | null,
     arg5?: number,
+    kinematicsOnly = false,
   ): void {
     const dt = Math.max(0, Math.min(0.1, rawDtSec))
     let elapsedSec: number
@@ -1551,6 +1554,9 @@ export function createNaHangAgentAvatars(
     // ------------------------------------------------------------------------
     // Pass 3: Social/Station Choreography, Gaze Target, 32-Joint Studio Motion & Badges (0 GC)
     // ------------------------------------------------------------------------
+    if (kinematicsOnly) {
+      return
+    }
     for (let i = 0; i < avatarCount; i++) {
       const av = avatars[i]
       const p = av.persona
@@ -1955,6 +1961,9 @@ export function createNaHangAgentAvatars(
     avatars,
     rigs: avatars,
     update: updateImpl,
+    updateKinematicsOnly: (dtSec: number, elapsedSec: number) => {
+      updateImpl(dtSec, elapsedSec, null, null, undefined, true)
+    },
     syncExternalAgents,
     getAvatarById: (id: string) => avatarMap.get(id),
     getFollowTarget,
@@ -2031,6 +2040,10 @@ export class AgentAvatarManager implements NaHangAgentAvatarsHandle {
 
   syncExternalAgents(agents: readonly Agent[]): void {
     this.handle.syncExternalAgents(agents)
+  }
+
+  updateKinematicsOnly(dtSec: number, elapsedSec: number): void {
+    this.handle.updateKinematicsOnly(dtSec, elapsedSec)
   }
 
   getAvatarById(id: string): AgentAvatarInstance | undefined {

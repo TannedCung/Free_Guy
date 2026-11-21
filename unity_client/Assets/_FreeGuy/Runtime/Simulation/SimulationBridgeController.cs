@@ -305,11 +305,16 @@ namespace FreeGuy.Simulation
         private float _sluiceOpening01 = 0.85f;
         private float _lastCutawayCommandTime = -10f;
         private string _focusedStationId = "";
+        private Camera _cachedBridgeCamera;
+        private bool _isHeadlessMode;
+        private int _savedVSyncCount = 1;
+        private bool _savedVSyncCaptured;
 
         public bool IsCutawayOpen => coupledWorkshop != null ? coupledWorkshop.IsCutawayOpen : _cutawayOpen;
         public float CurrentSluiceOpening => coupledWorkshop != null ? coupledWorkshop.SluiceOpening : _sluiceOpening01;
         public string FocusedStationId => _focusedStationId;
         public float SimulationSpeedMultiplier => _simulationSpeedMultiplier;
+        public bool IsHeadlessMode => _isHeadlessMode;
 
         private void Start()
         {
@@ -423,6 +428,9 @@ namespace FreeGuy.Simulation
 
         public void BootstrapWorldBundle()
         {
+            Application.runInBackground = true;
+            ResolveBridgeSubsystemRefs();
+
             if (worldVectorsJsonAsset != null && !string.IsNullOrEmpty(worldVectorsJsonAsset.text))
             {
                 _manifest = JsonUtility.FromJson<WorldVectorsManifest>(worldVectorsJsonAsset.text);
@@ -519,6 +527,43 @@ namespace FreeGuy.Simulation
             }
         }
 
+        private void ResolveBridgeSubsystemRefs()
+        {
+            ResolveWorkshopAndSceneryRefs();
+            if (cameraDirector == null)
+            {
+                cameraDirector = GetComponent<FreeGuyCameraDirector>() ?? FindFirstObjectByType<FreeGuyCameraDirector>();
+            }
+            if (agentManager == null)
+            {
+                agentManager = GetComponent<SimulationAgentManager>() ?? FindFirstObjectByType<SimulationAgentManager>();
+            }
+            if (playerController == null)
+            {
+                playerController = GetComponent<PlayerAvatarController>() ?? FindFirstObjectByType<PlayerAvatarController>();
+            }
+            if (audioDirector == null)
+            {
+                audioDirector = GetComponent<WebSpatialAudioDirector>() ?? FindFirstObjectByType<WebSpatialAudioDirector>();
+            }
+            if (faunaController == null)
+            {
+                faunaController = GetComponent<FaunaHabitatController>() ?? FindFirstObjectByType<FaunaHabitatController>();
+            }
+            if (corridorSystem == null)
+            {
+                corridorSystem = GetComponent<KineticCorridorSystem>() ?? FindFirstObjectByType<KineticCorridorSystem>();
+            }
+            if (atmosphereController == null)
+            {
+                atmosphereController = GetComponent<GhibliAtmosphereController>() ?? FindFirstObjectByType<GhibliAtmosphereController>();
+            }
+            if (vividPondKoiDirector == null)
+            {
+                vividPondKoiDirector = GetComponent<GhibliVividPondKoiDirector>() ?? FindFirstObjectByType<GhibliVividPondKoiDirector>();
+            }
+        }
+
         private void SyncMasterArtisans()
         {
             if (agentManager == null || _masterArtisans == null || _masterArtisans.Length == 0)
@@ -563,6 +608,14 @@ namespace FreeGuy.Simulation
             if (TryReadUrlQueryParam(url, "station", out string stationVal) && !string.IsNullOrEmpty(stationVal))
             {
                 FocusCraftStation(stationVal + ":immediate");
+            }
+            if (TryReadUrlQueryParam(url, "headless", out string headlessVal) && !string.IsNullOrEmpty(headlessVal))
+            {
+                string hNorm = headlessVal.Trim().ToLowerInvariant();
+                if (hNorm == "1" || hNorm == "true" || hNorm == "always")
+                {
+                    SetHeadlessMode("1");
+                }
             }
         }
 
@@ -1638,6 +1691,150 @@ namespace FreeGuy.Simulation
             }
         }
 
+        /// <summary>
+        /// WebGL SendMessage entrypoint ('SetHeadlessMode', '1'|'0') to stop all URP camera rendering,
+        /// foliage, water koi, fauna, particles, and viewport bubble projection while keeping spatial audio
+        /// and follow-character camera/listener tracking running at 10 Hz.
+        /// Must remain uniquely named on SimulationBridgeController so SendMessage never collides with siblings.
+        /// </summary>
+        public void SetHeadlessMode(string enabledFlag)
+        {
+            string url = Application.absoluteURL;
+            if (!string.IsNullOrEmpty(url) && TryReadUrlQueryParam(url, "capture", out string capVal) && capVal == "1")
+            {
+                return;
+            }
+
+            string norm = string.IsNullOrEmpty(enabledFlag) ? "" : enabledFlag.Trim().ToLowerInvariant();
+            bool enable = norm == "1" || norm == "true" || norm == "on" || norm == "headless" || norm == "always";
+
+            ResolveBridgeSubsystemRefs();
+
+            if (_cachedBridgeCamera == null)
+            {
+                if (cameraDirector != null && cameraDirector.TargetCamera != null)
+                {
+                    _cachedBridgeCamera = cameraDirector.TargetCamera;
+                }
+                else
+                {
+                    _cachedBridgeCamera = Camera.main;
+                    if (_cachedBridgeCamera == null)
+                    {
+                        _cachedBridgeCamera = FindFirstObjectByType<Camera>();
+                    }
+                }
+            }
+            if (_cachedBridgeCamera != null)
+            {
+                if (audioDirector != null)
+                {
+                    audioDirector.SetListenerCamera(_cachedBridgeCamera);
+                }
+                if (cameraDirector != null)
+                {
+                    cameraDirector.SetTargetCamera(_cachedBridgeCamera);
+                }
+            }
+
+            Application.runInBackground = true;
+            if (enable)
+            {
+                if (!_savedVSyncCaptured)
+                {
+                    _savedVSyncCount = QualitySettings.vSyncCount;
+                    _savedVSyncCaptured = true;
+                }
+                QualitySettings.vSyncCount = 0;
+                Application.targetFrameRate = 10;
+            }
+            else
+            {
+                if (_savedVSyncCaptured)
+                {
+                    QualitySettings.vSyncCount = _savedVSyncCount;
+                }
+                Application.targetFrameRate = -1;
+            }
+
+            _isHeadlessMode = enable;
+
+            if (_cachedBridgeCamera != null)
+            {
+                _cachedBridgeCamera.enabled = !enable;
+            }
+
+            if (cameraDirector != null) cameraDirector.ApplyHeadlessState(enable);
+            if (agentManager != null) agentManager.ApplyHeadlessState(enable);
+            if (playerController != null) playerController.ApplyHeadlessState(enable);
+            if (coupledWorkshop != null) coupledWorkshop.ApplyHeadlessState(enable);
+            if (faunaController != null) faunaController.ApplyHeadlessState(enable);
+            if (vividPondKoiDirector != null) vividPondKoiDirector.ApplyHeadlessState(enable);
+            if (corridorSystem != null) corridorSystem.ApplyHeadlessState(enable);
+
+            if (atmosphereController != null)
+            {
+                atmosphereController.enabled = !enable;
+            }
+            if (_sceneryAnimator != null)
+            {
+                _sceneryAnimator.enabled = !enable;
+            }
+
+            if (!enable)
+            {
+                _forceImmediateBubbleEmit = true;
+            }
+
+            EmitToReact("headless_state", enable ? "{\"headless\":true,\"hz\":10}" : "{\"headless\":false,\"hz\":60}");
+        }
+
+        /// <summary>
+        /// WebGL SendMessage entrypoint ('FollowVillager', personaId|'') for passive third-person camera
+        /// and 3D spatial audio listener tracking while letting the villager walk autonomously (no WASD takeover).
+        /// Pass empty string or "none" to clear follow target.
+        /// </summary>
+        public void FollowVillager(string personaId)
+        {
+            ResolveBridgeSubsystemRefs();
+            if (agentManager == null)
+            {
+                return;
+            }
+
+            // Release any active player possession so the villager keeps walking its autonomous path
+            if (playerController != null && playerController.HasControlledAvatar)
+            {
+                agentManager.SetPlayerControlledAgent("");
+                playerController.BindControlledAgent("", null);
+            }
+
+            string cleaned = string.IsNullOrEmpty(personaId) ? "" : personaId.Trim();
+            if (string.IsNullOrEmpty(cleaned) || string.Equals(cleaned, "none", StringComparison.OrdinalIgnoreCase))
+            {
+                if (cameraDirector != null)
+                {
+                    cameraDirector.SetFollowTarget(null);
+                }
+                return;
+            }
+
+            SimulationAgentManager.VillagerEntity ent = agentManager.TryGetAgent(cleaned);
+            if (ent == null || ent.RootTransform == null)
+            {
+                return;
+            }
+
+            _focusedStationId = "";
+            agentManager.SetSelectedVillager(ent.PersonaId);
+            if (cameraDirector != null)
+            {
+                cameraDirector.SetActiveStationId("");
+                cameraDirector.SetFollowTarget(ent.RootTransform);
+            }
+            EmitVillagerSelected(ent);
+        }
+
         // --- Outbound Unity -> FastAPI WS & React custom events ---
 
         public void EmitPlayerPoseToBackend(string personaId, Vector3 worldPos, float yawRad, Vector2Int tile)
@@ -1899,18 +2096,21 @@ namespace FreeGuy.Simulation
                 agentManager.SetPlayerControlledAgent("");
             }
 
-            // Keyboard [C] architectural cutaway shortcut (debounced so DOM + Unity keydown never double-toggle)
-            if (Input.GetKeyDown(KeyCode.C) &&
-                !Input.GetKey(KeyCode.LeftControl) &&
-                !Input.GetKey(KeyCode.RightControl) &&
-                !Input.GetKey(KeyCode.LeftCommand) &&
-                !Input.GetKey(KeyCode.RightCommand) &&
-                (Time.unscaledTime - _lastCutawayCommandTime) > 0.18f)
+            if (!_isHeadlessMode)
             {
-                ToggleCutawayMode();
-            }
+                // Keyboard [C] architectural cutaway shortcut (debounced so DOM + Unity keydown never double-toggle)
+                if (Input.GetKeyDown(KeyCode.C) &&
+                    !Input.GetKey(KeyCode.LeftControl) &&
+                    !Input.GetKey(KeyCode.RightControl) &&
+                    !Input.GetKey(KeyCode.LeftCommand) &&
+                    !Input.GetKey(KeyCode.RightCommand) &&
+                    (Time.unscaledTime - _lastCutawayCommandTime) > 0.18f)
+                {
+                    ToggleCutawayMode();
+                }
 
-            HandleVillagerClickSelection();
+                HandleVillagerClickSelection();
+            }
 
             // Smooth multi-waypoint landmark patrol loops when running standalone /map3d without live FastAPI v2 socket
             if (!_receivedLiveBackendFrame && _offlinePatrols.Length > 0 && agentManager != null)
@@ -2001,17 +2201,20 @@ namespace FreeGuy.Simulation
             }
 
             // 3. Project visible villagers (< 105m, front of camera) via Camera.main.WorldToViewportPoint at ~10 Hz (zero GC)
-            float unscaledDt = Mathf.Min(Time.unscaledDeltaTime > 0f ? Time.unscaledDeltaTime : 0.016f, 0.1f);
-            _bubbleEmitTimer += unscaledDt;
-            if (_forceImmediateBubbleEmit || _bubbleEmitTimer >= BubbleEmitIntervalSec)
+            if (!_isHeadlessMode)
             {
-                _bubbleEmitTimer = 0f;
-                bool sendRosterToo = _forceImmediateBubbleEmit;
-                _forceImmediateBubbleEmit = false;
-                EmitVillagerBubblesToReact();
-                if (sendRosterToo)
+                float unscaledDt = Mathf.Min(Time.unscaledDeltaTime > 0f ? Time.unscaledDeltaTime : 0.016f, 0.1f);
+                _bubbleEmitTimer += unscaledDt;
+                if (_forceImmediateBubbleEmit || _bubbleEmitTimer >= BubbleEmitIntervalSec)
                 {
-                    EmitSimRosterToReact();
+                    _bubbleEmitTimer = 0f;
+                    bool sendRosterToo = _forceImmediateBubbleEmit;
+                    _forceImmediateBubbleEmit = false;
+                    EmitVillagerBubblesToReact();
+                    if (sendRosterToo)
+                    {
+                        EmitSimRosterToReact();
+                    }
                 }
             }
         }

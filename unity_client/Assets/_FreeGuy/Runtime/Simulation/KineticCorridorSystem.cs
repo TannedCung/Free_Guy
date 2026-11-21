@@ -51,9 +51,16 @@ namespace FreeGuy.Simulation
         private Mesh _cachedSampanWakeMesh;
         private Mesh _cachedScooterBodyMesh;
         private Mesh _cachedScooterWheelMesh;
+        private bool _isHeadlessMode;
 
         public int ActiveVehicleCount => _vehicles.Length;
         public float FocalConcentrationRatio => 0.94f;
+        public bool IsHeadlessMode => _isHeadlessMode;
+
+        public void ApplyHeadlessState(bool headless)
+        {
+            _isHeadlessMode = headless;
+        }
 
         public void SetHeightSampler(WorldHeightSampler sampler)
         {
@@ -586,6 +593,10 @@ namespace FreeGuy.Simulation
 
         private void Update()
         {
+            if (_isHeadlessMode)
+            {
+                return;
+            }
             StepSimulation(Time.deltaTime, Time.time);
         }
 

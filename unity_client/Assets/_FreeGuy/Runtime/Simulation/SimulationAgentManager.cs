@@ -45,11 +45,18 @@ namespace FreeGuy.Simulation
         private string _locallyControlledPersonaId = "";
         private string _selectedPersonaId = "";
         private Transform _selectionRingTransform;
+        private bool _isHeadlessMode;
 
         public int ActiveAgentCount => _agentList.Count;
         public IReadOnlyList<VillagerEntity> Agents => _agentList;
         public string SelectedPersonaId => _selectedPersonaId;
         public string LocallyControlledPersonaId => _locallyControlledPersonaId;
+        public bool IsHeadlessMode => _isHeadlessMode;
+
+        public void ApplyHeadlessState(bool headless)
+        {
+            _isHeadlessMode = headless;
+        }
 
         public void ConfigureWorld(WorldHeightSampler sampler, in GeoProjector projector)
         {
@@ -558,7 +565,12 @@ namespace FreeGuy.Simulation
 
         private void Update()
         {
-            float dt = Time.deltaTime;
+            StepAgents(Time.deltaTime);
+        }
+
+        public void StepAgents(float dt)
+        {
+            dt = Mathf.Clamp(dt, 0f, 0.1f);
             if (dt <= 0f)
             {
                 return;
@@ -626,7 +638,7 @@ namespace FreeGuy.Simulation
                     targetRot,
                     1.0f - Mathf.Exp(-8.5f * dt));
 
-                if (ent.AnimatorDriver != null)
+                if (!_isHeadlessMode && ent.AnimatorDriver != null)
                 {
                     bool isSelected = !string.IsNullOrEmpty(_selectedPersonaId) &&
                                       string.Equals(ent.PersonaId, _selectedPersonaId, StringComparison.Ordinal);
@@ -649,7 +661,7 @@ namespace FreeGuy.Simulation
                 }
             }
 
-            if (_selectionRingTransform != null && _selectionRingTransform.gameObject.activeSelf)
+            if (!_isHeadlessMode && _selectionRingTransform != null && _selectionRingTransform.gameObject.activeSelf)
             {
                 if (!string.IsNullOrEmpty(_selectedPersonaId) &&
                     _agentsById.TryGetValue(_selectedPersonaId, out VillagerEntity sel) &&

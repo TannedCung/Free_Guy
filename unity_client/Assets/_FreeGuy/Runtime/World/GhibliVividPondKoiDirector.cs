@@ -244,11 +244,18 @@ namespace FreeGuy.World
         private float _swimClockSec;
         private bool _initialized;
         private bool _anyPondInCameraRange = true;
+        private bool _isHeadlessMode;
 
         public int PondCount => _pondRuntimes.Length;
         public int TotalKoiCount => _totalKoiCount;
         public int ActiveKoiCount => _activeKoiCount;
         public bool IsInitialized => _initialized;
+        public bool IsHeadlessMode => _isHeadlessMode;
+
+        public void ApplyHeadlessState(bool headless)
+        {
+            _isHeadlessMode = headless;
+        }
 
         #region Static Material Configurators for FreeGuyRegionImporter
 
@@ -726,6 +733,7 @@ namespace FreeGuy.World
 
         private bool CheckAnyPondWithinCameraRange(Camera cam)
         {
+            if (_isHeadlessMode) return false;
             if (cam == null || _pondRuntimes.Length == 0) return true;
             float maxDist = _appliedQualityLevel <= 0 ? 115.0f : (_appliedQualityLevel == 1 ? 165.0f : 215.0f);
             Vector3 camPos = cam.transform.position;
@@ -746,7 +754,7 @@ namespace FreeGuy.World
 
         private void Update()
         {
-            if (!_initialized) return;
+            if (!_initialized || _isHeadlessMode) return;
             int shaderQ = ResolveShaderQualityLevel();
             if (shaderQ != _appliedQualityLevel)
             {
@@ -761,7 +769,7 @@ namespace FreeGuy.World
 
         private void LateUpdate()
         {
-            if (!_initialized || !_anyPondInCameraRange) return;
+            if (!_initialized || _isHeadlessMode || !_anyPondInCameraRange) return;
             SubmitInstancedBatches();
         }
 

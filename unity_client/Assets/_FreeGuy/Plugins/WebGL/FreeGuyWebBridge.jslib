@@ -141,6 +141,7 @@ mergeInto(LibraryManager.library, {
             foleyTimerId: null,
             stepIndex: 0,
             unlocked: false,
+            headless: false,
             mode: isCapture ? "muted" : (window.__freeGuyPendingMusicMode || "auto"),
             spillway01: 0.15,
             wind01: 0.35,
@@ -606,6 +607,12 @@ mergeInto(LibraryManager.library, {
             },
             getMode: function () {
               return state.mode;
+            },
+            setHeadless: function (nextHeadless) {
+              state.headless = Boolean(nextHeadless);
+              if (state.headless && state.ctx && state.unlocked && !isMuted() && state.ctx.state === "suspended") {
+                state.ctx.resume().catch(function () {});
+              }
             },
             isUnlocked: function () {
               return state.unlocked;

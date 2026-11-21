@@ -73,6 +73,7 @@ namespace FreeGuy.Audio
 
         private WorldHeightSampler _heightSampler;
         private GhibliAtmosphereController _atmosphereController;
+        private Camera _listenerCamera;
         private AudioClip _proceduralFallbackClip;
         private string _musicMode = "auto";
         private bool _audioUnlocked;
@@ -94,6 +95,15 @@ namespace FreeGuy.Audio
         public float CurrentWorkshopProximity01 { get; private set; }
         public float CurrentWheelSpeed01 => _wheelSpeed01;
         public float CurrentSluiceOpening01 => _sluiceOpening01;
+        public Camera ListenerCamera => _listenerCamera;
+
+        public void SetListenerCamera(Camera cam)
+        {
+            if (cam != null)
+            {
+                _listenerCamera = cam;
+            }
+        }
 
         private void Awake()
         {
@@ -205,32 +215,39 @@ namespace FreeGuy.Audio
         private void Update()
         {
             float dt = Mathf.Min(Time.unscaledDeltaTime > 0f ? Time.unscaledDeltaTime : Time.deltaTime, 0.1f);
+            StepAudio(dt);
+        }
 
-            // Unlock browser WebAudio on first pointer or keyboard gesture
-            if (!_audioUnlocked && (Input.GetMouseButtonDown(0) || Input.GetMouseButtonDown(1) || Input.anyKeyDown))
+        public void StepAudio(float dt)
+        {
+            if (Application.isPlaying)
             {
-                _audioUnlocked = true;
-#if UNITY_WEBGL && !UNITY_EDITOR
-                FreeGuyJS_UnlockWebAudio();
-                FreeGuyJS_SetWebAudioMusicMode(_musicMode);
-#else
-                if (regionalMusicSource != null && !regionalMusicSource.isPlaying && !IsMuted)
+                // Unlock browser WebAudio on first pointer or keyboard gesture
+                if (!_audioUnlocked && (Input.GetMouseButtonDown(0) || Input.GetMouseButtonDown(1) || Input.anyKeyDown))
                 {
-                    regionalMusicSource.Play();
-                }
-#endif
-            }
-
-            // Keyboard [M] mute toggle inside Unity canvas
-            if (Input.GetKeyDown(KeyCode.M))
-            {
-                string nextMode = IsMuted ? "auto" : "muted";
-                SetMusicMode(nextMode);
+                    _audioUnlocked = true;
 #if UNITY_WEBGL && !UNITY_EDITOR
-                FreeGuyJS_EmitEvent(
-                    "audio_state",
-                    "{\"musicMode\":\"" + _musicMode + "\",\"unlocked\":" + (_audioUnlocked ? "true" : "false") + "}");
+                    FreeGuyJS_UnlockWebAudio();
+                    FreeGuyJS_SetWebAudioMusicMode(_musicMode);
+#else
+                    if (regionalMusicSource != null && !regionalMusicSource.isPlaying && !IsMuted)
+                    {
+                        regionalMusicSource.Play();
+                    }
 #endif
+                }
+
+                // Keyboard [M] mute toggle inside Unity canvas
+                if (Input.GetKeyDown(KeyCode.M))
+                {
+                    string nextMode = IsMuted ? "auto" : "muted";
+                    SetMusicMode(nextMode);
+#if UNITY_WEBGL && !UNITY_EDITOR
+                    FreeGuyJS_EmitEvent(
+                        "audio_state",
+                        "{\"musicMode\":\"" + _musicMode + "\",\"unlocked\":" + (_audioUnlocked ? "true" : "false") + "}");
+#endif
+                }
             }
 
             // Smooth inertial wheel coast-down fallback when CoupledWorkshopController is not externally ticking
@@ -244,7 +261,11 @@ namespace FreeGuy.Audio
                 }
             }
 
-            Camera cam = Camera.main;
+            Camera cam = _listenerCamera != null ? _listenerCamera : Camera.main;
+            if (_listenerCamera == null && cam != null)
+            {
+                _listenerCamera = cam;
+            }
             if (cam == null)
             {
                 return;

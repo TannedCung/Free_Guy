@@ -167,7 +167,12 @@ export interface KineticCorridorsSystem {
   readonly group: THREE.Group
   readonly nocturnalMaterials: ReadonlyArray<THREE.MeshStandardMaterial>
   readonly acousticEntities: KineticAcousticEntities
-  update(dtSec: number, elapsedSec: number, cameraPos?: THREE.Vector3): void
+  update(
+    dtSec: number,
+    elapsedSec: number,
+    cameraPos?: THREE.Vector3,
+    headlessOnly?: boolean,
+  ): void
   /** Returns live zero-GC circle obstacles for scooters, water buffaloes & village dogs */
   getDynamicObstacles(): ReadonlyArray<KineticObstacleCircle>
   /** Triggers an enthusiastic tail-wag / playful hop (`Chó Bắc Hà`) or head-nod (`Trâu Bản`) by fauna ID */
@@ -1968,7 +1973,12 @@ export function createNaHangKineticCorridors(
   const SKELETAL_CULL_DIST_SQ_M = 420 * 420
   let kineticFrameCounter = 0
 
-  const update = (rawDtSec: number, elapsedSec: number, cameraPos?: THREE.Vector3): void => {
+  const update = (
+    rawDtSec: number,
+    elapsedSec: number,
+    cameraPos?: THREE.Vector3,
+    headlessOnly = false,
+  ): void => {
     const dt = Math.max(0.001, Math.min(0.1, rawDtSec))
     const camX = cameraPos ? cameraPos.x : 0
     const camZ = cameraPos ? cameraPos.z : 0
@@ -1987,6 +1997,13 @@ export function createNaHangKineticCorridors(
       const targetYaw = Math.atan2(_tanA.x, _tanA.z)
       b.yawRad = expDampAngle(b.yawRad, targetYaw, 3.6, dt)
 
+      const liveWaterY = world.getWaterSurfaceY(_ptB.x, _ptB.z) ?? b.waterY
+      if (headlessOnly) {
+        b.root.position.set(_ptB.x, liveWaterY, _ptB.z)
+        b.root.rotation.y = b.yawRad
+        continue
+      }
+
       const gust = sampleTravelingWindGust(_ptB.x, _ptB.z, elapsedSec, windDirX, windDirZ, windStrength)
       const waveHeave = Math.sin(elapsedSec * 1.45 + b.phaseOffset) * (0.032 + 0.025 * windStrength)
       const targetPitch = Math.sin(elapsedSec * 1.18 + b.phaseOffset + 0.7) * 0.022
@@ -1997,7 +2014,6 @@ export function createNaHangKineticCorridors(
       b.pitchRad = expDamp(b.pitchRad, targetPitch, 4.2, dt)
       b.rollRad = expDamp(b.rollRad, targetRoll, 4.0, dt)
 
-      const liveWaterY = world.getWaterSurfaceY(_ptB.x, _ptB.z) ?? b.waterY
       b.root.position.set(_ptB.x, liveWaterY + waveHeave, _ptB.z)
       b.root.rotation.y = b.yawRad
       b.hullNode.rotation.x = b.pitchRad
@@ -2122,26 +2138,29 @@ export function createNaHangKineticCorridors(
 
       const prevRoadRefY = sc.root.position.y - 0.005
       const roadY = sampleWalkableY(_ptB.x, _ptB.z, prevRoadRefY) + 0.005
-      const aheadY =
-        sampleWalkableY(_ptB.x + _tanA.x * 1.6, _ptB.z + _tanA.z * 1.6, roadY) + 0.005
-      const targetSlopePitch = THREE.MathUtils.clamp(-Math.atan2(aheadY - roadY, 1.6), -0.26, 0.26)
       const targetYaw = Math.atan2(_tanA.x, _tanA.z)
-      const targetBank = THREE.MathUtils.clamp(-curv * sc.liveSpeedMps * 2.6, -0.28, 0.28)
-
       sc.yawRad = expDampAngle(sc.yawRad, targetYaw, 8.5, dt)
-      sc.pitchRad = expDamp(sc.pitchRad, targetSlopePitch, 7.0, dt)
-      sc.bankRad = expDamp(sc.bankRad, targetBank, 6.5, dt)
 
       sc.root.position.set(_ptB.x, roadY, _ptB.z)
       sc.root.rotation.y = sc.yawRad
-      sc.bankGroup.rotation.x = sc.pitchRad
-      sc.bankGroup.rotation.z = sc.bankRad
 
-      const wheelStep = (sc.liveSpeedMps * dt) / 0.24
-      sc.wheelFront.rotation.x += wheelStep
-      sc.wheelRear.rotation.x += wheelStep
-      const scGust = sampleTravelingWindGust(_ptB.x, _ptB.z, elapsedSec, windDirX, windDirZ, windStrength)
-      sc.rider.update(dt, elapsedSec, sc.bankRad, sc.liveSpeedMps, scGust)
+      if (!headlessOnly) {
+        const aheadY =
+          sampleWalkableY(_ptB.x + _tanA.x * 1.6, _ptB.z + _tanA.z * 1.6, roadY) + 0.005
+        const targetSlopePitch = THREE.MathUtils.clamp(-Math.atan2(aheadY - roadY, 1.6), -0.26, 0.26)
+        const targetBank = THREE.MathUtils.clamp(-curv * sc.liveSpeedMps * 2.6, -0.28, 0.28)
+
+        sc.pitchRad = expDamp(sc.pitchRad, targetSlopePitch, 7.0, dt)
+        sc.bankRad = expDamp(sc.bankRad, targetBank, 6.5, dt)
+        sc.bankGroup.rotation.x = sc.pitchRad
+        sc.bankGroup.rotation.z = sc.bankRad
+
+        const wheelStep = (sc.liveSpeedMps * dt) / 0.24
+        sc.wheelFront.rotation.x += wheelStep
+        sc.wheelRear.rotation.x += wheelStep
+        const scGust = sampleTravelingWindGust(_ptB.x, _ptB.z, elapsedSec, windDirX, windDirZ, windStrength)
+        sc.rider.update(dt, elapsedSec, sc.bankRad, sc.liveSpeedMps, scGust)
+      }
 
       dynamicObstacles[i].x = _ptB.x
       dynamicObstacles[i].y = roadY - 0.005
@@ -2149,30 +2168,32 @@ export function createNaHangKineticCorridors(
     }
 
     // 3. Burst-and-Coast Cove Carp Schools: hydrodynamic `dart -> coast -> swirl` (`0` allocations)
-    for (let c = 0; c < carpLoops.length; c++) {
-      carpLoops[c].stepParams.dt = dt
-      carpLoops[c].stepParams.elapsed = elapsedSec
-    }
-    for (let i = 0; i < carpStates.length; i++) {
-      const cf = carpStates[i]
-      stepSingleBurstAndCoastFishZeroGC(cf.burstState, cf.stepParams)
+    if (!headlessOnly) {
+      for (let c = 0; c < carpLoops.length; c++) {
+        carpLoops[c].stepParams.dt = dt
+        carpLoops[c].stepParams.elapsed = elapsedSec
+      }
+      for (let i = 0; i < carpStates.length; i++) {
+        const cf = carpStates[i]
+        stepSingleBurstAndCoastFishZeroGC(cf.burstState, cf.stepParams)
 
-      const st = cf.burstState
-      const liveSurfaceY = world.getWaterSurfaceY(st.x, st.z) ?? cf.waterY
-      const swimY = Math.min(liveSurfaceY - 0.16, st.y)
-      // Tail-kick wiggle surges during `dart` bursts and relaxes during viscous `coast`
-      const wiggleOmega = 4.2 + st.speedScale * 4.4
-      const wiggleAmp = 0.08 + st.speedScale * 0.11
-      const swimWiggle = Math.sin(elapsedSec * wiggleOmega + cf.lateralPhase) * wiggleAmp
+        const st = cf.burstState
+        const liveSurfaceY = world.getWaterSurfaceY(st.x, st.z) ?? cf.waterY
+        const swimY = Math.min(liveSurfaceY - 0.16, st.y)
+        // Tail-kick wiggle surges during `dart` bursts and relaxes during viscous `coast`
+        const wiggleOmega = 4.2 + st.speedScale * 4.4
+        const wiggleAmp = 0.08 + st.speedScale * 0.11
+        const swimWiggle = Math.sin(elapsedSec * wiggleOmega + cf.lateralPhase) * wiggleAmp
 
-      _fishPos.set(st.x, swimY, st.z)
-      _fishEuler.set(st.pitchRad, st.yawRad + swimWiggle, st.rollRad)
-      _fishQuat.setFromEuler(_fishEuler)
-      _fishScale.setScalar(cf.scale)
-      _fishMat4.compose(_fishPos, _fishQuat, _fishScale)
-      carpInstanced.setMatrixAt(i, _fishMat4)
+        _fishPos.set(st.x, swimY, st.z)
+        _fishEuler.set(st.pitchRad, st.yawRad + swimWiggle, st.rollRad)
+        _fishQuat.setFromEuler(_fishEuler)
+        _fishScale.setScalar(cf.scale)
+        _fishMat4.compose(_fishPos, _fishQuat, _fishScale)
+        carpInstanced.setMatrixAt(i, _fishMat4)
+      }
+      carpInstanced.instanceMatrix.needsUpdate = true
     }
-    carpInstanced.instanceMatrix.needsUpdate = true
 
     // 4. Stealth-Stalking & Foraging Shoreline Wading Egrets (`1.5m–3.5m` shallow contour arcs + S-neck spear strike)
     for (let i = 0; i < egretStates.length; i++) {
@@ -2205,6 +2226,10 @@ export function createNaHangKineticCorridors(
       const wadeY = THREE.MathUtils.clamp(walkH, eg.waterY - 0.18, eg.waterY + 0.24) + 0.003
       eg.rig.group.position.set(eg.x, wadeY, eg.z)
       eg.rig.group.rotation.y = eg.yawRad
+
+      if (headlessOnly) {
+        continue
+      }
 
       if (!hasCamPos) {
         const stepDt = eg.accumRigDt > 0 ? Math.min(0.1, dt + eg.accumRigDt) : dt
@@ -2259,6 +2284,12 @@ export function createNaHangKineticCorridors(
       bd.speedMps = ts.speedMps
       // Live `speedMps` update on `KineticAcousticBirdView` for real-time 3D HRTF Doppler & foley!
       bd.acousticView.speedMps = ts.speedMps
+
+      if (headlessOnly) {
+        bd.root.position.set(ts.x, ts.y, ts.z)
+        bd.root.rotation.y = bd.yawRad
+        continue
+      }
 
       const birdGust = sampleTravelingWindGust(ts.x, ts.z, elapsedSec, windDirX, windDirZ, windStrength)
       bd.root.position.set(ts.x, ts.y + birdGust * 0.18, ts.z)
@@ -2335,6 +2366,15 @@ export function createNaHangKineticCorridors(
           if (dSq < minPackDistSq) minPackDistSq = dSq
         }
 
+        if (headlessOnly) {
+          if (minPackDistSq <= 140 * 140) {
+            const stepDt = mp.accumRigDt > 0 ? Math.min(0.1, dt + mp.accumRigDt) : dt
+            mp.accumRigDt = 0
+            mp.pack.update(packYieldOrReact ? 0 : stepDt, elapsedSec)
+          }
+          continue
+        }
+
         if (minPackDistSq > SKELETAL_CULL_DIST_SQ_M && !packYieldOrReact) {
           mp.accumRigDt = 0
         } else if (minPackDistSq > SKELETAL_THROTTLE_DIST_SQ_M && !packYieldOrReact) {
@@ -2374,24 +2414,27 @@ export function createNaHangKineticCorridors(
           }
         }
 
-        if (rec.kind === 'dog' && rec.dogRig) {
-          rec.dogRig.update(dt, elapsedSec * 1.65, 0, 'play_bow')
-          // Joyful playful hop + rapid plumed spitz tail wag + perked ears!
-          const hop = Math.abs(Math.sin(rec.interactAgeSec * 7.6)) * 0.16 * env
-          rec.dogRig.bodyGroup.position.y += hop
-          rec.dogRig.tailPivot.rotation.z = Math.sin(rec.interactAgeSec * 20.0) * 0.56 * env
-          rec.dogRig.headPivot.rotation.z = Math.sin(rec.interactAgeSec * 6.2) * 0.14 * env
-        } else if (rec.kind === 'buffalo' && rec.buffaloRig) {
-          rec.buffaloRig.update(dt, elapsedSec, 0, false)
-          // Warm gentle bovine head-nod, ear flicks & happy tail swish!
-          const nod = Math.sin(rec.interactAgeSec * 4.8) * 0.22 * env
-          rec.buffaloRig.neckPivot.rotation.x = -0.06 + nod
-          rec.buffaloRig.headPivot.rotation.x = Math.sin(rec.interactAgeSec * 4.8 - 0.45) * 0.18 * env
-          rec.buffaloRig.earL.rotation.z = 0.28 + Math.sin(rec.interactAgeSec * 11.0) * 0.18 * env
-          rec.buffaloRig.earR.rotation.z = -0.28 - Math.sin(rec.interactAgeSec * 11.0 + 0.6) * 0.18 * env
-          rec.buffaloRig.tailBase.rotation.z = Math.sin(rec.interactAgeSec * 10.5) * 0.34 * env
+        if (!headlessOnly) {
+          if (rec.kind === 'dog' && rec.dogRig) {
+            rec.dogRig.update(dt, elapsedSec * 1.65, 0, 'play_bow')
+            // Joyful playful hop + rapid plumed spitz tail wag + perked ears!
+            const hop = Math.abs(Math.sin(rec.interactAgeSec * 7.6)) * 0.16 * env
+            rec.dogRig.bodyGroup.position.y += hop
+            rec.dogRig.tailPivot.rotation.z = Math.sin(rec.interactAgeSec * 20.0) * 0.56 * env
+            rec.dogRig.headPivot.rotation.z = Math.sin(rec.interactAgeSec * 6.2) * 0.14 * env
+          } else if (rec.kind === 'buffalo' && rec.buffaloRig) {
+            rec.buffaloRig.update(dt, elapsedSec, 0, false)
+            // Warm gentle bovine head-nod, ear flicks & happy tail swish!
+            const nod = Math.sin(rec.interactAgeSec * 4.8) * 0.22 * env
+            rec.buffaloRig.neckPivot.rotation.x = -0.06 + nod
+            rec.buffaloRig.headPivot.rotation.x = Math.sin(rec.interactAgeSec * 4.8 - 0.45) * 0.18 * env
+            rec.buffaloRig.earL.rotation.z = 0.28 + Math.sin(rec.interactAgeSec * 11.0) * 0.18 * env
+            rec.buffaloRig.earR.rotation.z = -0.28 - Math.sin(rec.interactAgeSec * 11.0 + 0.6) * 0.18 * env
+            rec.buffaloRig.tailBase.rotation.z = Math.sin(rec.interactAgeSec * 10.5) * 0.34 * env
+          }
         }
       } else if (
+        !headlessOnly &&
         hasPlayer &&
         Math.abs(_playerPos.y - rec.group.position.y) <= 2.2 &&
         Math.hypot(_playerPos.x - rec.group.position.x, _playerPos.z - rec.group.position.z) <= 2.25
@@ -2408,6 +2451,11 @@ export function createNaHangKineticCorridors(
       obs.x = rec.group.position.x
       obs.y = rec.group.position.y - 0.005
       obs.z = rec.group.position.z
+    }
+
+    if (headlessOnly) {
+      kineticFrameCounter = (kineticFrameCounter + 1) | 0
+      return
     }
 
     for (let i = 0; i < monkeyTroops.length; i++) {

@@ -75,11 +75,30 @@ namespace FreeGuy.CameraSystem
         private Vector3 _leftDownPos;
         private bool _leftDragging;
         private bool _pointerInitialized;
+        private bool _isHeadlessMode;
 
         public CameraMode CurrentMode => _mode;
         public string ActivePresetId => _activePresetId;
         public string ActiveStationId => _activeStationId;
         public bool IsCloseUpInspection => _isCloseUpInspection;
+        public bool IsHeadlessMode => _isHeadlessMode;
+        public Transform FollowTarget => _followTarget;
+        public Camera TargetCamera => targetCamera;
+
+        public void SetTargetCamera(Camera cam)
+        {
+            if (cam != null)
+            {
+                targetCamera = cam;
+            }
+        }
+
+        public void ApplyHeadlessState(bool headless)
+        {
+            _isHeadlessMode = headless;
+            _leftDragging = false;
+            _pointerInitialized = false;
+        }
 
         private void Awake()
         {
@@ -440,6 +459,17 @@ namespace FreeGuy.CameraSystem
 
         private void LateUpdate()
         {
+            float rawDt = Time.unscaledDeltaTime > 0f ? Time.unscaledDeltaTime : Time.deltaTime;
+            StepCamera(rawDt);
+        }
+
+        /// <summary>
+        /// Steps camera orbit/follow transforms. In Headless Audio-Only Mode, skips all mouse/keyboard polling
+        /// and free-orbit computation while continuing to track a followed villager or active preset fly-to
+        /// so spatial audio listener position/orientation stays locked to moving characters.
+        /// </summary>
+        public void StepCamera(float rawDt)
+        {
             if (targetCamera == null)
             {
                 targetCamera = Camera.main;
@@ -449,7 +479,26 @@ namespace FreeGuy.CameraSystem
                 }
             }
 
-            float dt = Mathf.Min(Time.unscaledDeltaTime > 0f ? Time.unscaledDeltaTime : Time.deltaTime, 0.1f);
+            float dt = Mathf.Clamp(rawDt, 0f, 0.1f);
+
+            if (_isHeadlessMode)
+            {
+                if (_mode == CameraMode.ThirdPersonFollow && _followTarget != null)
+                {
+                    StepThirdPersonFollowPose(dt);
+                    return;
+                }
+                if (_mode == CameraMode.ThirdPersonFollow && _followTarget == null)
+                {
+                    _mode = CameraMode.OrbitPreset;
+                }
+                if (_isPresetFlying)
+                {
+                    StepOrbitDampingAndApply(dt);
+                }
+                return;
+            }
+
             Vector2 mouseDeltaPx = SampleMouseDeltaPixels();
 
             HandlePresetHotkeys();
@@ -470,29 +519,43 @@ namespace FreeGuy.CameraSystem
 
         private void UpdateThirdPersonFollow(float dt, Vector2 mouseDeltaPx)
         {
-            // 360-degree mouse orbit around possessed villager
-            bool rightHeld = Input.GetMouseButton(1);
-            bool leftOrbit = _leftDragging && Input.GetMouseButton(0);
-            if (rightHeld || leftOrbit)
+            if (!_isHeadlessMode)
             {
-                float sensScale = orbitYawSpeed / 135.0f;
-                _desiredFollowYawDeg += mouseDeltaPx.x * 0.24f * sensScale;
-                _desiredFollowPitchDeg = Mathf.Clamp(
-                    _desiredFollowPitchDeg - mouseDeltaPx.y * 0.18f * sensScale,
-                    6.0f,
-                    72.0f);
+                // 360-degree mouse orbit around possessed villager
+                bool rightHeld = Input.GetMouseButton(1);
+                bool leftOrbit = _leftDragging && Input.GetMouseButton(0);
+                if (rightHeld || leftOrbit)
+                {
+                    float sensScale = orbitYawSpeed / 135.0f;
+                    _desiredFollowYawDeg += mouseDeltaPx.x * 0.24f * sensScale;
+                    _desiredFollowPitchDeg = Mathf.Clamp(
+                        _desiredFollowPitchDeg - mouseDeltaPx.y * 0.18f * sensScale,
+                        6.0f,
+                        72.0f);
+                }
+
+                float scroll = Input.mouseScrollDelta.y;
+                if (Mathf.Abs(scroll) > 0.005f)
+                {
+                    float zoomFactor = Mathf.Clamp(zoomSpeed / 48.0f, 0.4f, 2.5f);
+                    _desiredFollowDist = Mathf.Clamp(
+                        _desiredFollowDist * Mathf.Exp(-scroll * 0.11f * zoomFactor),
+                        1.8f,
+                        28.0f);
+                }
             }
 
-            float scroll = Input.mouseScrollDelta.y;
-            if (Mathf.Abs(scroll) > 0.005f)
+            StepThirdPersonFollowPose(dt);
+        }
+
+        public void StepThirdPersonFollowPose(float rawDt)
+        {
+            if (targetCamera == null || _followTarget == null)
             {
-                float zoomFactor = Mathf.Clamp(zoomSpeed / 48.0f, 0.4f, 2.5f);
-                _desiredFollowDist = Mathf.Clamp(
-                    _desiredFollowDist * Mathf.Exp(-scroll * 0.11f * zoomFactor),
-                    1.8f,
-                    28.0f);
+                return;
             }
 
+            float dt = Mathf.Clamp(rawDt, 0f, 0.1f);
             Vector3 targetAnchor = _followTarget.position + Vector3.up * 1.62f;
             if (!_followAnchorInitialized)
             {
@@ -622,6 +685,16 @@ namespace FreeGuy.CameraSystem
             }
 
             // 5. Smooth frame-rate-independent exponential damping: alpha = 1 - exp(-lambda * dt)
+            StepOrbitDampingAndApply(dt);
+        }
+
+        private void StepOrbitDampingAndApply(float dt)
+        {
+            if (targetCamera == null)
+            {
+                return;
+            }
+
             float lambda = _isPresetFlying
                 ? Mathf.Max(2.5f, presetDampingLambda / Mathf.Max(0.35f, flyTransitionDuration))
                 : orbitDampingLambda;

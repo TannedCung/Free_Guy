@@ -66,6 +66,8 @@ export interface GameCanvasProps {
   dropMode?: boolean
   /** Called with tile (x, y) when user clicks in dropMode */
   onMapClick?: (tileX: number, tileY: number) => void
+  /** Headless standby: pauses Phaser render/update loop while tab or app is unfocused */
+  headless?: boolean
 }
 
 /**
@@ -73,9 +75,16 @@ export interface GameCanvasProps {
  * The game is initialised on mount and destroyed on unmount (no memory leaks).
  * Pass `agents` to render agent sprites on the map; updates are picked up each frame.
  */
-export default function GameCanvas({ className, agents, dropMode, onMapClick }: GameCanvasProps) {
+export default function GameCanvas({
+  className,
+  agents,
+  dropMode,
+  onMapClick,
+  headless = false,
+}: GameCanvasProps) {
   const containerRef = useRef<HTMLDivElement>(null)
   const gameRef = useRef<Phaser.Game | null>(null)
+  const headlessRef = useRef<boolean>(Boolean(headless))
 
   // Keep drop-mode state accessible inside the long-lived Phaser closure
   const dropModeRef = useRef(false)
@@ -402,6 +411,9 @@ export default function GameCanvas({ className, agents, dropMode, onMapClick }: 
     }
 
     gameRef.current = new Phaser.Game(config)
+    if (headlessRef.current || (typeof document !== 'undefined' && document.hidden)) {
+      gameRef.current.loop.sleep()
+    }
 
     return () => {
       gameRef.current?.destroy(true)
@@ -411,6 +423,57 @@ export default function GameCanvas({ className, agents, dropMode, onMapClick }: 
       bridge.agentLabels.clear()
     }
   }, []) // runs once on mount
+
+  // ── Pause Phaser render/update loop when tab/window loses focus ──────────
+  useEffect(() => {
+    headlessRef.current = Boolean(headless)
+    let windowBlurred = false
+
+    const syncLoopState = () => {
+      const game = gameRef.current
+      if (!game || !game.loop) return
+      const shouldSleep =
+        headlessRef.current ||
+        (typeof document !== 'undefined' && document.hidden) ||
+        windowBlurred
+      if (shouldSleep) {
+        game.loop.sleep()
+      } else {
+        game.loop.wake()
+      }
+    }
+
+    const onVisibilityChange = () => syncLoopState()
+    const onBlur = () => {
+      windowBlurred = true
+      syncLoopState()
+    }
+    const onFocusOrPointer = () => {
+      windowBlurred = false
+      syncLoopState()
+    }
+
+    syncLoopState()
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisibilityChange)
+    }
+    if (typeof window !== 'undefined') {
+      window.addEventListener('blur', onBlur)
+      window.addEventListener('focus', onFocusOrPointer)
+      window.addEventListener('pointerdown', onFocusOrPointer)
+    }
+
+    return () => {
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibilityChange)
+      }
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('blur', onBlur)
+        window.removeEventListener('focus', onFocusOrPointer)
+        window.removeEventListener('pointerdown', onFocusOrPointer)
+      }
+    }
+  }, [headless])
 
   return (
     <div

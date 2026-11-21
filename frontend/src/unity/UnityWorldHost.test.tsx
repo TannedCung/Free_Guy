@@ -760,4 +760,155 @@ describe('UnityWorldHost', () => {
 
     unmount()
   })
+
+  it('syncs SetHeadlessMode, suppresses bubbles, protects FPS governor at 10 Hz, and sends passive FollowVillager', async () => {
+    globalThis.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      headers: new Headers({ 'content-type': 'application/javascript' }),
+    } as unknown as Response)
+
+    const sendMessageMock = vi.fn()
+    const quitMock = vi.fn().mockResolvedValue(undefined)
+    const setHeadlessMock = vi.fn()
+    window.__freeGuyWebAudioEngine = {
+      unlock: () => true,
+      setMode: () => undefined,
+      getMode: () => 'auto',
+      isUnlocked: () => true,
+      updateParams: () => undefined,
+      setHeadless: setHeadlessMock,
+      dispose: () => undefined,
+    }
+
+    window.createUnityInstance = vi.fn().mockResolvedValue({
+      SendMessage: sendMessageMock,
+      Quit: quitMock,
+    })
+
+    const onAutoDowngrade = vi.fn()
+    const { rerender, unmount } = render(
+      <UnityWorldHost
+        qualityTier="balanced"
+        onAutoDowngradeQuality={onAutoDowngrade}
+        headless={false}
+      />,
+    )
+
+    await waitFor(() => {
+      expect(window.createUnityInstance).toHaveBeenCalledTimes(1)
+    })
+
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent('freeguy:unity-event', {
+          detail: {
+            type: 'unity_ready',
+            payload: { renderer: 'unity6_urp', graphicsApi: 'WebGPU', status: 'ready' },
+          },
+        }),
+      )
+      window.dispatchEvent(
+        new CustomEvent('freeguy:unity-event', {
+          detail: {
+            type: 'villager_bubbles',
+            payload: {
+              speed: 1,
+              activeChats: 0,
+              bubbles: [
+                {
+                  id: 'ba_luyen',
+                  name: 'Bà Luyến',
+                  emoji: '🍵',
+                  activity: 'Picking tea',
+                  utterance: 'Chè ngon!',
+                  chattingWith: '',
+                  nx: 0.5,
+                  ny: 0.5,
+                  dist: 24,
+                  isArtisan: false,
+                  isWhispered: false,
+                },
+              ],
+            },
+          },
+        }),
+      )
+      window.dispatchEvent(
+        new CustomEvent('freeguy:unity-event', {
+          detail: {
+            type: 'villager_selected',
+            payload: {
+              persona_id: 'ba_luyen',
+              name: 'Bà Luyến',
+              occupation: 'Shan Tuyết Tea Elder',
+              current_activity: 'Walking across the terrace',
+              pronunciatio: '🍵',
+            },
+          },
+        }),
+      )
+    })
+
+    expect(screen.getByTestId('unity-villager-bubbles-layer')).toBeInTheDocument()
+
+    // Passive Follow button dispatches FollowVillager without taking WASD control
+    fireEvent.click(screen.getByTestId('unity-follow-villager-btn'))
+    expect(sendMessageMock).toHaveBeenCalledWith('SimulationBridge', 'FollowVillager', 'ba_luyen')
+    expect(screen.getByTestId('unity-stop-follow-villager-btn')).toBeInTheDocument()
+
+    // Enter Headless Audio-Only Mode -> forwards SetHeadlessMode('1'), updates telemetry banner & hides bubbles
+    rerender(
+      <UnityWorldHost
+        qualityTier="balanced"
+        onAutoDowngradeQuality={onAutoDowngrade}
+        headless={true}
+      />,
+    )
+
+    expect(sendMessageMock).toHaveBeenCalledWith('SimulationBridge', 'SetHeadlessMode', '1')
+    expect(setHeadlessMock).toHaveBeenCalledWith(true)
+    expect(screen.queryByTestId('unity-villager-bubbles-layer')).toBeNull()
+    expect(screen.getByTestId('unity-telemetry-pill')).toHaveTextContent(/Headless 10 Hz \(0 GPU\)/)
+
+    // 10 FPS telemetry ticks in headless mode must NEVER trigger auto-downgrade
+    for (let i = 0; i < 6; i += 1) {
+      act(() => {
+        window.dispatchEvent(
+          new CustomEvent('freeguy:unity-event', {
+            detail: { type: 'telemetry', payload: { fps: 10, agents: 14, spatialVoices: 5 } },
+          }),
+        )
+      })
+    }
+    expect(onAutoDowngrade).not.toHaveBeenCalled()
+
+    // Wake back to active mode -> sends SetHeadlessMode('0') and honors 2-tick grace window
+    rerender(
+      <UnityWorldHost
+        qualityTier="balanced"
+        onAutoDowngradeQuality={onAutoDowngrade}
+        headless={false}
+      />,
+    )
+    expect(sendMessageMock).toHaveBeenCalledWith('SimulationBridge', 'SetHeadlessMode', '0')
+    expect(setHeadlessMock).toHaveBeenCalledWith(false)
+    expect(screen.getByTestId('unity-villager-bubbles-layer')).toBeInTheDocument()
+
+    for (let i = 0; i < 2; i += 1) {
+      act(() => {
+        window.dispatchEvent(
+          new CustomEvent('freeguy:unity-event', {
+            detail: { type: 'telemetry', payload: { fps: 12, agents: 14, spatialVoices: 5 } },
+          }),
+        )
+      })
+    }
+    expect(onAutoDowngrade).not.toHaveBeenCalled()
+
+    // Stop follow sends empty FollowVillager
+    fireEvent.click(screen.getByTestId('unity-stop-follow-villager-btn'))
+    expect(sendMessageMock).toHaveBeenCalledWith('SimulationBridge', 'FollowVillager', '')
+
+    unmount()
+  })
 })

@@ -9,6 +9,7 @@ import {
   type RenderQualitySetting,
   type RenderQualityTier,
 } from '../utils/renderQuality'
+import { useHeadlessAudioMode } from '../hooks/useHeadlessAudioMode'
 
 const UnityWorldHost = lazy(() => import('../unity/UnityWorldHost'))
 const ThreeWorld3DCanvas = lazy(() => import('../world3d_nahang/World3DCanvas'))
@@ -41,6 +42,17 @@ export default function WorldRendererSwitch({
   const activeRenderer: WorldRendererKind = rawParam === 'three' ? 'three' : 'unity'
   const isCaptureMode = searchParams.get('capture') === '1'
   const shouldHideToggle = hideRendererToggle || isCaptureMode
+  const {
+    isHeadless,
+    reason: headlessReason,
+    isTabHidden,
+    setPolicy: setHeadlessPolicy,
+    toggleManualHeadless,
+    resumeVideo,
+  } = useHeadlessAudioMode({
+    isCaptureMode,
+    initialSearch: searchParams.toString(),
+  })
 
   const [qualitySetting, setQualitySetting] = useState<RenderQualitySetting>(() =>
     resolveInitialQualitySetting(searchParams.toString()),
@@ -97,6 +109,7 @@ export default function WorldRendererSwitch({
         {activeRenderer === 'three' ? (
           <ThreeWorld3DCanvas
             {...canvasProps}
+            headless={isHeadless}
             qualityTier={effectiveQualityTier}
             onAutoDowngradeQuality={
               qualitySetting === 'auto' && !isCaptureMode ? handleAutoDowngrade : undefined
@@ -105,6 +118,7 @@ export default function WorldRendererSwitch({
         ) : (
           <UnityWorldHost
             {...canvasProps}
+            headless={isHeadless}
             captureMode={isCaptureMode}
             initialPreset={urlPreset}
             initialDiurnal={urlDiurnal}
@@ -117,6 +131,49 @@ export default function WorldRendererSwitch({
           />
         )}
       </Suspense>
+
+      {isHeadless && !isTabHidden && !shouldHideToggle && (
+        <div
+          data-testid="headless-standby-banner"
+          className="pointer-events-auto absolute top-14 left-1/2 z-30 flex -translate-x-1/2 flex-wrap items-center gap-2.5 rounded-xl border border-[#4cb8a8]/45 bg-[#15242a]/95 px-3.5 py-2 text-xs text-[#ece5d5] shadow-2xl backdrop-blur-sm"
+        >
+          <div className="flex flex-col leading-tight">
+            <div className="flex items-center gap-2 font-bold text-[#9ff0e2]">
+              <span>🎧 Headless Audio-Only Mode · 3D Video Paused (0 GPU Draws)</span>
+              <span className="rounded border border-[#4cb8a8]/40 bg-[#1f3b42] px-1.5 py-0.5 text-[9.5px] font-semibold text-[#cbeee7]">
+                {headlessReason === 'manual' ? 'Manual [H]' : 'App Unfocused'}
+              </span>
+            </div>
+            <span className="text-[10.5px] text-[#cbbda4]">
+              Spatial soundscape &amp; character-follow listener active (10 Hz)
+            </span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              data-testid="headless-resume-video"
+              onClick={resumeVideo}
+              className="rounded-lg bg-[#8bc44a] px-2.5 py-1 text-[10.5px] font-bold text-[#142315] shadow transition hover:bg-[#9ad359]"
+            >
+              ▶ Resume Video
+            </button>
+            {headlessReason === 'window_blurred' && (
+              <button
+                type="button"
+                data-testid="headless-keep-video-multimonitor"
+                onClick={() => {
+                  setHeadlessPolicy('tab_only')
+                  resumeVideo()
+                }}
+                title="Only pause 3D rendering when switching tabs or minimizing (keeps video live when focusing another window)"
+                className="rounded-lg border border-[#e6dfd0]/25 bg-[#233840] px-2 py-1 text-[10px] font-semibold text-[#ece5d5] transition hover:bg-[#314b55]"
+              >
+                📌 Tab-Only Auto
+              </button>
+            )}
+          </div>
+        </div>
+      )}
 
       {!shouldHideToggle && (
         <div
@@ -175,6 +232,23 @@ export default function WorldRendererSwitch({
               )
             })}
           </div>
+
+          <span className="mx-0.5 h-3.5 w-px bg-[#e6dfd0]/20" aria-hidden="true" />
+
+          <button
+            type="button"
+            data-testid="headless-mode-toggle"
+            aria-pressed={isHeadless}
+            onClick={toggleManualHeadless}
+            title="Headless Audio-Only Mode [H]: stops 3D GPU video rendering while keeping spatial sound & character-follow active"
+            className={`rounded px-2 py-0.5 text-[9.5px] transition ${
+              isHeadless
+                ? 'bg-[#4cb8a8] text-[#102126]'
+                : 'text-[#d4cdbe] hover:bg-[#2a424c]'
+            }`}
+          >
+            {isHeadless ? '🎧 Audio-Only' : '🎧 Headless'}
+          </button>
 
           {isInsecureContext && (
             <span

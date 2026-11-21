@@ -91,6 +91,7 @@ namespace FreeGuy.Mechanics
         private bool _millFrontPostsActive = true;
         private bool _millEastShutterActive = true;
         private Camera _cachedMainCam;
+        private bool _isHeadlessMode;
 
         // Pre-allocated zero-GC buffers & MaterialPropertyBlocks
         private readonly SparkParticle[] _sparks = new SparkParticle[TayWatermillForgeSynthesizer.SparkPoolCount];
@@ -113,6 +114,17 @@ namespace FreeGuy.Mechanics
         public float HearthGlow01 => _hearthGlow01;
         public int HammerStrikeCount => _hammerStrikeCount;
         public float LastAnvilImpactVelocity => _lastAnvilImpactVelocity;
+        public bool IsHeadlessMode => _isHeadlessMode;
+
+        public void ApplyHeadlessState(bool headless)
+        {
+            bool wasHeadless = _isHeadlessMode;
+            _isHeadlessMode = headless;
+            if (wasHeadless && !headless && _initialized)
+            {
+                ApplyVisualTransforms();
+            }
+        }
 
         public Vector3 SawmillFocusTarget =>
             watermillRig != null && watermillRig.RootObject != null
@@ -240,6 +252,11 @@ namespace FreeGuy.Mechanics
                 StepSubframePhysics(subDt);
             }
 
+            if (_isHeadlessMode)
+            {
+                return;
+            }
+
             StepParticles(totalDt);
 
             if (dynamicSceneryAnimator != null)
@@ -304,7 +321,7 @@ namespace FreeGuy.Mechanics
             _prevLeftBellowsComp = 0.5f + 0.5f * Mathf.Cos(_bellowsShaftAngleRad);
             _prevRightBellowsComp = 0.5f - 0.5f * Mathf.Cos(_bellowsShaftAngleRad);
 
-            if (_sluiceOpeningTarget01 > 0.04f)
+            if (_sluiceOpeningTarget01 > 0.04f && !_isHeadlessMode)
             {
                 WarmStartParabolicAnvilSparks();
             }
