@@ -1,5 +1,6 @@
 using System;
 using UnityEngine;
+using UnityEngine.Rendering;
 
 namespace FreeGuy.World
 {
@@ -26,15 +27,21 @@ namespace FreeGuy.World
         [SerializeField] private Transform[] floatingStructures = Array.Empty<Transform>();
         [SerializeField] private Transform[] mistPuffs = Array.Empty<Transform>();
         [SerializeField] private Transform cloudRingRoot = null;
-        [SerializeField] private Vector3 plungePoolOrigin = new Vector3(-176.0f, 44.5f, 42.0f);
+        [SerializeField] private Vector3 plungePoolOrigin = new Vector3(-194.95f, 43.40f, 7.38f);
         [SerializeField] [Range(0f, 1f)] private float baseGateOpening01 = 0.38f;
 
         private Quaternion[] _wheelBaseLocalRot = Array.Empty<Quaternion>();
+        private MeshRenderer[] _wheelRenderers = Array.Empty<MeshRenderer>();
+        private ShadowCastingMode[] _wheelOriginalShadowModes = Array.Empty<ShadowCastingMode>();
+        private bool[] _wheelShadowDisabled = Array.Empty<bool>();
         private Quaternion[] _gateBaseLocalRot = Array.Empty<Quaternion>();
         private Vector3[] _floatingBasePos = Array.Empty<Vector3>();
         private Quaternion[] _floatingBaseRot = Array.Empty<Quaternion>();
         private Camera _cachedMainCam;
         private int _camLookupCounter;
+        private int _qualityLevel = 1;
+        private bool _isBalancedOrFast = true;
+        private int _mistActiveMode = -1;
 
         // Stateful rotational kinematics (rad/s & integrated angle in radians; warm-started at ~3.6 RPM = 0.377 rad/s)
         private float _wheelOmegaRadS = 0.377f;
@@ -75,6 +82,17 @@ namespace FreeGuy.World
             _targetGateOpening01 = Mathf.Clamp01(opening01);
         }
 
+        public void SetQualityLevel(int level)
+        {
+            _qualityLevel = Mathf.Clamp(level, 0, 2);
+            _isBalancedOrFast = _qualityLevel <= 1;
+            ApplyQualityAndDistanceVisibility(forceRefresh: true, out bool mistChanged);
+            if (mistChanged)
+            {
+                StepMistTransforms(Time.time);
+            }
+        }
+
         public void ConfigureSpillwayRig(Transform[] gatePivots, Transform[] plumePuffs, Vector3 plumeOrigin)
         {
             if (gatePivots != null)
@@ -85,6 +103,7 @@ namespace FreeGuy.World
             if (plumePuffs != null)
             {
                 mistPuffs = plumePuffs;
+                _mistActiveMode = -1;
             }
             plungePoolOrigin = plumeOrigin;
         }
@@ -97,6 +116,11 @@ namespace FreeGuy.World
             CacheWaterwheelBaselines();
             CacheTainterGateBaselines();
             CacheFloatingBaselines();
+            ApplyQualityAndDistanceVisibility(forceRefresh: true, out bool mistChanged);
+            if (mistChanged)
+            {
+                StepMistTransforms(0f);
+            }
         }
 
         private void CacheWaterwheelBaselines()
@@ -104,15 +128,25 @@ namespace FreeGuy.World
             if (waterwheelRotors == null || waterwheelRotors.Length == 0)
             {
                 _wheelBaseLocalRot = Array.Empty<Quaternion>();
+                _wheelRenderers = Array.Empty<MeshRenderer>();
+                _wheelOriginalShadowModes = Array.Empty<ShadowCastingMode>();
+                _wheelShadowDisabled = Array.Empty<bool>();
                 return;
             }
 
             int n = waterwheelRotors.Length;
             _wheelBaseLocalRot = new Quaternion[n];
+            _wheelRenderers = new MeshRenderer[n];
+            _wheelOriginalShadowModes = new ShadowCastingMode[n];
+            _wheelShadowDisabled = new bool[n];
             for (int i = 0; i < n; i++)
             {
                 Transform tr = waterwheelRotors[i];
                 _wheelBaseLocalRot[i] = tr != null ? tr.localRotation : Quaternion.identity;
+                MeshRenderer mr = tr != null ? tr.GetComponent<MeshRenderer>() : null;
+                _wheelRenderers[i] = mr;
+                _wheelOriginalShadowModes[i] = mr != null ? mr.shadowCastingMode : ShadowCastingMode.On;
+                _wheelShadowDisabled[i] = mr != null && mr.shadowCastingMode == ShadowCastingMode.Off;
             }
         }
 
@@ -277,18 +311,16 @@ namespace FreeGuy.World
                 }
             }
 
-            // 4. Multi-tier 48-puff billowing waterfall vapor plume out in the sunlit plunge pool
+            // 4. Multi-tier 64-puff billowing waterfall vapor plume rising from the 38m ski-jump impact cauldron
+            ApplyQualityAndDistanceVisibility(forceRefresh: false, out bool mistModeChanged);
+
             if (mistPuffs != null && mistPuffs.Length > 0)
             {
-                if (_cachedMainCam == null && (++_camLookupCounter & 63) == 0)
-                {
-                    _cachedMainCam = Camera.main;
-                }
-
+                Camera cam = ResolveActiveMainCamera();
                 bool updateMist = true;
-                if (_cachedMainCam != null)
+                if (cam != null)
                 {
-                    float distSq = (plungePoolOrigin - _cachedMainCam.transform.position).sqrMagnitude;
+                    float distSq = (plungePoolOrigin - cam.transform.position).sqrMagnitude;
                     if (distSq > 960f * 960f)
                     {
                         updateMist = false;
@@ -299,27 +331,9 @@ namespace FreeGuy.World
                     }
                 }
 
-                if (updateMist)
+                if (updateMist || mistModeChanged)
                 {
-                    int count = mistPuffs.Length;
-                    float flowVigor = Mathf.Clamp(0.45f + 0.55f * _smoothedRiverFlow, 0.25f, 1.35f);
-                    for (int i = 0; i < count; i++)
-                    {
-                        Transform puff = mistPuffs[i];
-                        if (puff == null) continue;
-
-                        HydroAndCivilDetailSynthesizer.EvaluateMistPuffTransform(
-                            i,
-                            count,
-                            elapsedSec,
-                            flowVigor,
-                            plungePoolOrigin,
-                            out Vector3 pPos,
-                            out Quaternion pRot,
-                            out Vector3 pScale);
-                        puff.SetPositionAndRotation(pPos, pRot);
-                        puff.localScale = pScale;
-                    }
+                    StepMistTransforms(elapsedSec);
                 }
             }
 
@@ -327,6 +341,107 @@ namespace FreeGuy.World
             if (cloudRingRoot != null)
             {
                 cloudRingRoot.Rotate(0f, 0.28f * dt, 0f, Space.World);
+            }
+        }
+
+        private Camera ResolveActiveMainCamera()
+        {
+            if (_cachedMainCam != null && !_cachedMainCam.isActiveAndEnabled)
+            {
+                _cachedMainCam = null;
+            }
+            if (_cachedMainCam == null && (++_camLookupCounter & 15) == 1)
+            {
+                _cachedMainCam = Camera.main;
+            }
+            return _cachedMainCam;
+        }
+
+        private void ApplyQualityAndDistanceVisibility(bool forceRefresh, out bool mistModeChanged)
+        {
+            Camera cam = ResolveActiveMainCamera();
+            bool hasCam = cam != null;
+            Vector3 camPos = hasCam ? cam.transform.position : Vector3.zero;
+
+            mistModeChanged = false;
+            if (mistPuffs != null && mistPuffs.Length > 0)
+            {
+                bool useReducedMist = _isBalancedOrFast || (hasCam && (plungePoolOrigin - camPos).sqrMagnitude > (260.0f * 260.0f));
+                int targetMode = useReducedMist ? 1 : 0;
+                if (forceRefresh || targetMode != _mistActiveMode)
+                {
+                    _mistActiveMode = targetMode;
+                    mistModeChanged = true;
+                    for (int i = 0; i < mistPuffs.Length; i++)
+                    {
+                        Transform puff = mistPuffs[i];
+                        if (puff == null) continue;
+                        bool active = targetMode == 0 || (i % 3) == 1;
+                        if (puff.gameObject.activeSelf != active)
+                        {
+                            puff.gameObject.SetActive(active);
+                        }
+                    }
+                }
+            }
+
+            if (waterwheelRotors != null && waterwheelRotors.Length > 0)
+            {
+                if (_wheelRenderers.Length != waterwheelRotors.Length)
+                {
+                    CacheWaterwheelBaselines();
+                }
+
+                const float wheelShadowCullSq = 160.0f * 160.0f;
+                for (int i = 0; i < waterwheelRotors.Length; i++)
+                {
+                    Transform wheel = waterwheelRotors[i];
+                    if (wheel == null) continue;
+                    bool wantShadowOff = _isBalancedOrFast && hasCam && (wheel.position - camPos).sqrMagnitude > wheelShadowCullSq;
+                    if (forceRefresh || wantShadowOff != _wheelShadowDisabled[i])
+                    {
+                        _wheelShadowDisabled[i] = wantShadowOff;
+                        MeshRenderer mr = _wheelRenderers[i];
+                        if (mr != null)
+                        {
+                            mr.shadowCastingMode = wantShadowOff ? ShadowCastingMode.Off : _wheelOriginalShadowModes[i];
+                        }
+                    }
+                }
+            }
+        }
+
+        private void StepMistTransforms(float elapsedSec)
+        {
+            if (mistPuffs == null || mistPuffs.Length == 0)
+            {
+                return;
+            }
+
+            int count = mistPuffs.Length;
+            float gateDrive = 0.72f + 0.42f * _smoothedGateOpening01;
+            float flowVigor = Mathf.Clamp((0.45f + 0.55f * _smoothedRiverFlow) * gateDrive, 0.28f, 1.38f);
+            float scaleMul = _mistActiveMode == 1 ? 1.30f : 1.0f;
+            for (int i = 0; i < count; i++)
+            {
+                if (_mistActiveMode == 1 && (i % 3) != 1)
+                {
+                    continue;
+                }
+                Transform puff = mistPuffs[i];
+                if (puff == null) continue;
+
+                DamMasterpieceSynthesizer.EvaluateMasterPlumePuffTransform(
+                    i,
+                    count,
+                    elapsedSec,
+                    flowVigor,
+                    plungePoolOrigin,
+                    out Vector3 pPos,
+                    out Quaternion pRot,
+                    out Vector3 pScale);
+                puff.SetPositionAndRotation(pPos, pRot);
+                puff.localScale = pScale * scaleMul;
             }
         }
 

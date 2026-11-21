@@ -125,12 +125,25 @@ Shader "FreeGuy/GhibliSpillwayFoam"
                     float upperCalm = smoothstep(-4.0, 26.0, alongM);
                     float aeration = saturate(IN.color.r) * (0.25 + 0.75 * upperCalm);
 
-                    // Standing hydraulic-jump roller & waterfall surge along the chute & ski-jump lip
+                    // Pin displacement to 0 right at the y = 53.5m mũi phun lip (uv.y == 2.20) so airborne jet never gaps
+                    float dLip = (IN.uv.y - 2.20) * 9.5;
+                    float lipWeldGuard = 1.0 - exp(-(dLip * dLip));
+
+                    // Standing hydraulic-jump roller & ballistic rooster-tail surge along airborne parabolic ski-jump arc
                     float roller = sin(alongM * 0.32 - _FreeGuyTime * 15.6 + acrossM * 0.26) * 0.12
                         + cos(alongM * 0.18 - _FreeGuyTime * 11.2 - acrossM * 0.20) * 0.08;
-                    float bucketJump = exp(-pow((posWS.y - 45.8) * 0.25, 2.0))
-                        * sin(alongM * 0.52 - _FreeGuyTime * 17.8 + acrossM * 0.16) * 0.15;
-                    posWS.y += (roller * aeration + bucketJump) * (0.20 + 0.80 * abovePool);
+                    float dBuck = (posWS.y - 52.8) * 0.22;
+                    float bucketJump = exp(-(dBuck * dBuck))
+                        * sin(alongM * 0.52 - _FreeGuyTime * 17.8 + acrossM * 0.16) * 0.14;
+
+                    float inAirborneArc = smoothstep(2.24, 2.42, IN.uv.y) * (1.0 - smoothstep(3.02, 3.24, IN.uv.y));
+                    float arcSurge = sin(IN.uv.y * 14.0 - _FreeGuyTime * 19.5 + acrossM * 0.22) * 0.22
+                        + cos(IN.uv.y * 8.5 - _FreeGuyTime * 13.4 - acrossM * 0.31) * 0.12;
+                    float sprayCurtainFlutter = (1.0 - saturate(IN.color.b)) * inAirborneArc
+                        * sin(IN.uv.y * 18.0 - _FreeGuyTime * 21.0 + acrossM * 0.45) * 0.28;
+
+                    posWS.y += ((roller * aeration + bucketJump) * (0.20 + 0.80 * abovePool) + arcSurge * inAirborneArc) * lipWeldGuard;
+                    posWS += normWS * (sprayCurtainFlutter * lipWeldGuard);
                 }
 
                 OUT.positionWS = posWS;
@@ -228,17 +241,17 @@ Shader "FreeGuy/GhibliSpillwayFoam"
                     {
                         float antiSolarCos = dot(viewDir, sunDir);
                         float viewBowBand = 1.0 - smoothstep(0.0, 0.22, abs(antiSolarCos - 0.68));
-                        float2 relPlume = IN.positionWS.xz - float2(-178.0, 36.0);
-                        float arcRadius = length(float3(relPlume.x * 0.80, (IN.positionWS.y - 43.0) * 1.10, relPlume.y * 0.80));
-                        float spatialArcT = saturate((arcRadius - 9.5) / 14.5);
+                        float2 relPlume = IN.positionWS.xz - float2(-194.95, 7.38);
+                        float arcRadius = length(float3(relPlume.x * 0.78, (IN.positionWS.y - 43.4) * 1.06, relPlume.y * 0.78));
+                        float spatialArcT = saturate((arcRadius - 9.5) / 16.5);
                         float spatialBand = smoothstep(0.04, 0.26, spatialArcT) * (1.0 - smoothstep(0.74, 0.98, spatialArcT));
 
                         float bowMask = saturate(max(viewBowBand * 0.85, spatialBand * 0.78))
-                            * smoothstep(riverY + 2.2, riverY + 9.5, IN.positionWS.y)
+                            * smoothstep(riverY + 2.0, riverY + 10.5, IN.positionWS.y)
                             * (0.65 + 0.35 * vaporMid);
                         float spectralCoord = saturate(lerp(spatialArcT, saturate((antiSolarCos - 0.52) / 0.32), viewBowBand * 0.55));
                         half3 prismCol = EvaluateGhibliMistRainbow(spectralCoord);
-                        dayMistCol = lerp(dayMistCol, prismCol, (half)clamp(bowMask * rainbowHint * clearSunGate * 0.24, 0.0, 0.22));
+                        dayMistCol = lerp(dayMistCol, prismCol, (half)clamp(bowMask * rainbowHint * clearSunGate * 0.26, 0.0, 0.24));
                     }
 
                     dayMistCol = SoftGouacheHighlightRollOff(dayMistCol * (half)lerp(0.86, 1.0, overcast * 0.25));
@@ -247,11 +260,11 @@ Shader "FreeGuy/GhibliSpillwayFoam"
                     half3 mistCol = lerp(nightMistCol, dayMistCol, (half)smoothstep(0.06, 0.56, dayF));
                     mistCol = ApplyGhibliAerialPerspective(mistCol, IN.positionWS);
 
-                    // Gentle per-wall alpha so 5-9 overlapping veil layers compound smoothly to ~0.42-0.52 translucent mist!
-                    float baseOpacity = _MistOpacity > 0.01 ? _MistOpacity : 0.32;
-                    float mistAlpha = wispyVeil * waterDepthSoft * nearCamSoft * (baseOpacity * 0.42);
+                    // Gentle per-wall alpha so 64 overlapping veil puffs compound smoothly into a lush waterfall vapor cloud!
+                    float baseOpacity = _MistOpacity > 0.01 ? _MistOpacity : 0.36;
+                    float mistAlpha = wispyVeil * waterDepthSoft * nearCamSoft * (baseOpacity * 0.45);
                     clip((half)mistAlpha - 0.003h);
-                    return half4(mistCol, (half)clamp(mistAlpha, 0.0, 0.115));
+                    return half4(mistCol, (half)clamp(mistAlpha, 0.0, 0.132));
                 }
 
                 // =========================================================================
@@ -321,7 +334,8 @@ Shader "FreeGuy/GhibliSpillwayFoam"
 
                 // Subtle deep-sluice splitter turbulence in upper bay quarter only (zero full-chute stripes!)
                 float bayLocal = frac(uPier * 4.0) - 0.5;
-                float splitterWake = exp(-pow(bayLocal / (0.075 + max(0.0, flowV) * 0.14), 2.0))
+                float dSplit = bayLocal / (0.075 + max(0.0, flowV) * 0.14);
+                float splitterWake = exp(-(dSplit * dSplit))
                     * smoothstep(0.10, 0.34, flowV) * (1.0 - smoothstep(0.46, 0.92, flowV)) * onInclinedChute;
 
                 float sideWallSpray = smoothstep(0.39, 0.495, abs(uCross - 0.5 + (warpMed - 0.5) * 0.04))
@@ -332,12 +346,16 @@ Shader "FreeGuy/GhibliSpillwayFoam"
                 float glacisAeration = smoothstep(0.16, 1.28, flowV);
                 float aeration = saturate(lerp(IN.vcol.r * 0.20, max(IN.vcol.r, glacisAeration * 0.90), 1.0 - upperBayEmeraldMask));
 
-                // 3. Concave Bucket Rollers, Ski-Jump Crest & Wide-Open Plunge-Cauldron Boil
+                // 3. Concave Bucket Rollers, Parabolic Airborne Ski-Jump Trajectory Arc & 38m Plunge-Cauldron Boil
                 float bucketZone = smoothstep(1.50, 1.92, flowV) * (1.0 - smoothstep(2.45, 3.05, flowV));
                 float rollerWave = 0.5 + 0.5 * sin(streamCoord * 5.2 - _FreeGuyTime * (speed * 1.90) + streakMacro * 3.8);
                 float hydraulicJumpRoller = bucketZone * smoothstep(0.34, 0.86, rollerWave);
 
-                float skiJumpCrest = (1.0 - onInclinedChute) * smoothstep(riverY + 0.15, riverY + 4.8, IN.positionWS.y);
+                float inAirborneJet = smoothstep(2.18, 2.38, flowV) * (1.0 - smoothstep(3.10, 3.35, flowV));
+                float skiJumpCrest = max(
+                    (1.0 - onInclinedChute) * smoothstep(riverY + 0.15, riverY + 4.8, IN.positionWS.y),
+                    inAirborneJet * smoothstep(riverY + 0.8, riverY + 12.0, IN.positionWS.y));
+                float isSprayCurtain = 1.0 - saturate(IN.vcol.b);
 
                 float ribbonComposite = streakMacro * 0.44 + streakMid * 0.34 + sprayFine * 0.16 + (brushGrain - 0.5) * 0.14;
                 float cascadeStreaks = smoothstep(0.32, 0.74, ribbonComposite) * (0.48 + 0.52 * waterfallFilaments);
@@ -348,28 +366,30 @@ Shader "FreeGuy/GhibliSpillwayFoam"
                 float foamMask = saturate(
                     weirStreamlines
                     + (1.0 - upperBayEmeraldMask * 0.88) * (
-                        aeration * 0.42
-                        + cascadeStreaks * (0.36 + 0.56 * glacisAeration)
-                        + waterfallFilaments * glacisAeration * 0.22)
+                        aeration * 0.44
+                        + cascadeStreaks * (0.36 + 0.58 * glacisAeration)
+                        + waterfallFilaments * glacisAeration * 0.24)
                     + pierWake * 0.40
-                    + splitterWake * 0.22
+                    + splitterWake * 0.24
                     + sideWallSpray * 0.34
-                    + hydraulicJumpRoller * 0.44
-                    + skiJumpCrest * 0.42);
+                    + hydraulicJumpRoller * 0.46
+                    + skiJumpCrest * 0.52
+                    + inAirborneJet * (0.28 + 0.36 * waterfallFilaments));
 
-                // Churning boil & broken gouache shockwave arcs in the wide-open 42.0m plunge cauldron
-                float dPlungeNear = length(IN.positionWS.xz - float2(-186.0, 16.0));
-                float dPlungeFar  = length(IN.positionWS.xz - float2(-202.0, -12.0));
-                float dPlunge = min(dPlungeNear, dPlungeFar * 0.94);
-                if (onPoolWake > 0.05 && dPlunge < 76.0)
+                // Churning boil & broken gouache shockwave arcs in the 38m-wide parabolic ski-jump impact cauldron
+                float dPlungeImpact = length(IN.positionWS.xz - float2(-194.95, 7.38));
+                float dPlungeDown   = length(IN.positionWS.xz - float2(-208.0, -14.0));
+                float dPlunge = min(dPlungeImpact, dPlungeDown * 0.96);
+                if (onPoolWake > 0.05 && dPlunge < 78.0)
                 {
-                    float shockRing = sin(dPlunge * 0.42 - _FreeGuyTime * 5.2 + warpMed * 4.8) * 0.5 + 0.5;
+                    float shockRing = sin(dPlunge * 0.44 - _FreeGuyTime * 5.6 + warpMed * 4.8) * 0.5 + 0.5;
+                    float coreBoil = 1.0 - smoothstep(8.0, 22.0, dPlungeImpact);
                     float cauldronBoil = (1.0 - smoothstep(10.0, 62.0, dPlunge)) * (0.54 + 0.46 * shockRing) * (0.55 + 0.45 * streakMid);
-                    foamMask = saturate(foamMask + cauldronBoil * 0.48);
+                    foamMask = saturate(foamMask + cauldronBoil * 0.52 + coreBoil * 0.42);
                 }
 
                 // Downstream SW Dividing-Mole wake breakup -> calm jade-emerald southern confluence (ref_05.jpg)
-                float wakeDownstreamT = saturate((flowV - 2.45) / 1.45) * onPoolWake;
+                float wakeDownstreamT = saturate((flowV - 3.25) / 1.35) * onPoolWake;
                 float confluenceFade = smoothstep(0.35, 0.98, wakeDownstreamT);
                 foamMask = lerp(foamMask, foamMask * smoothstep(0.28, 0.82, ribbonComposite + warpMed * 0.25) * 0.68, confluenceFade);
 
@@ -422,20 +442,24 @@ Shader "FreeGuy/GhibliSpillwayFoam"
 
                 col = ApplyGhibliAerialPerspective(col, IN.positionWS);
 
-                // 5. Feathered Lateral & Downstream Wake Dissolution (ZERO straight polygon edges on river surface!)
-                float chuteEdgeFade = 1.0 - smoothstep(0.41, 0.495, abs(uCross - 0.5));
+                // 5. Feathered Lateral Spray-Curtain & Downstream Wake Dissolution (ZERO straight polygon edges!)
+                float chuteEdgeFade = 1.0 - smoothstep(0.42, 0.498, abs(uCross - 0.5));
                 float wakeWispU = abs(uCross - 0.5 + (warpMed - 0.5) * 0.18 + (streakMid - 0.5) * 0.10);
                 float wakeEdgeFade = 1.0 - smoothstep(0.20, 0.46, wakeWispU);
-                float lateralFade = lerp(chuteEdgeFade, wakeEdgeFade, onPoolWake);
+                float sprayCurtainBreakup = lerp(
+                    1.0,
+                    smoothstep(0.24, 0.78, waterfallFilaments * 0.62 + sprayFine * 0.38),
+                    isSprayCurtain * 0.72);
+                float lateralFade = lerp(chuteEdgeFade, wakeEdgeFade, onPoolWake) * sprayCurtainBreakup;
 
                 float upperBayTranslucency = lerp(0.58, 0.86, smoothstep(-0.25, 0.32, flowV));
-                float chuteBodyOpacity = lerp(upperBayTranslucency, 0.94, smoothstep(0.20, 0.68, flowV));
+                float chuteBodyOpacity = lerp(upperBayTranslucency, 0.95, smoothstep(0.20, 0.68, flowV));
 
                 float poolWakeOpacity = smoothstep(0.14, 0.72, IN.vcol.a * (0.64 + 0.52 * ribbonComposite) * (0.68 + 0.42 * warpMed))
                     * IN.vcol.a;
                 float wakeBreakup = lerp(IN.vcol.a * chuteBodyOpacity, poolWakeOpacity, onPoolWake);
 
-                half alpha = (half)clamp(wakeBreakup * (0.76 + foamMask * 0.24 + sprayDroplets * 0.06) * lateralFade, 0.0, 0.96);
+                half alpha = (half)clamp(wakeBreakup * (0.78 + foamMask * 0.24 + sprayDroplets * 0.08) * lateralFade, 0.0, 0.96);
                 clip(alpha - 0.008h);
 
                 return half4(col, alpha);
