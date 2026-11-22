@@ -1109,165 +1109,10 @@ namespace FreeGuy.World
                     Vector3.up);
             }
 
-            // 2. NW 4-Bay Spillway Headworks: 5 Rounded-Nose Battered Piers, 8 Deep Sluice Portals, 4 Curved Oxide-Red Tainter Gates, Hoist Bridge & Yellow Portal Gantry Crane!
-            float bayPitch = totalW / 4.0f;
-            float clearBayW = bayPitch - 4.4f;
-            float bridgeDeckY = damCrestY;
-
-            // Substructure sill monolith under weir down to y = 35m
-            conc.AddFrustumBox(
-                new Vector3(weirOrigin.x, 35.0f, weirOrigin.z) - flowFwd * 2.5f,
-                new Vector2(totalW + 16f, 28f),
-                new Vector2(totalW + 10f, 22f),
-                weirY - 35.0f,
-                ColConcreteWaterline,
-                ColConcreteWeathered,
-                weirRot);
-
-            for (int p = 0; p < 5; p++)
-            {
-                float offset = -totalW * 0.5f + p * bayPitch;
-                Vector3 pierPos = weirOrigin + weirRight * offset;
-                float pierW = (p == 0 || p == 4) ? 5.2f : 4.2f;
-
-                // Semicircular-cutwater battered spillway pier rising from y = weirY - 12m to damCrestY + 1.4m
-                conc.AddRoundedStadiumPierY(
-                    pierPos - Vector3.up * 12.0f,
-                    (bridgeDeckY + 1.1f) - (weirY - 12.0f),
-                    pierW + 1.1f,
-                    28.5f,
-                    pierW,
-                    25.0f,
-                    6,
-                    ColConcreteWeathered,
-                    ColConcreteSunlit,
-                    weirRot);
-
-                if (p < 4)
-                {
-                    float bayMid = offset + bayPitch * 0.5f;
-                    Vector3 bayOrigin = weirOrigin + weirRight * bayMid;
-
-                    // Intermediate splitter pier + 2 deep rectangular sluice portals per bay (8 deep sluices total!)
-                    Vector3 sluiceWallBase = bayOrigin + flowFwd * 10.5f - Vector3.up * 5.8f;
-                    conc.AddBox(sluiceWallBase + Vector3.up * 3.2f, new Vector3(1.5f, 6.8f, 6.2f), ColConcreteWeathered, weirRot);
-                    conc.AddBox(sluiceWallBase + Vector3.up * 5.8f, new Vector3(clearBayW + 0.4f, 1.8f, 5.6f), ColConcreteSunlit, weirRot);
-                    foreach (float sx in new[] { -clearBayW * 0.27f, clearBayW * 0.27f })
-                    {
-                        Vector3 portalCenter = sluiceWallBase + weirRight * sx + Vector3.up * 2.3f;
-                        conc.AddBox(portalCenter + flowFwd * 1.4f, new Vector3(clearBayW * 0.36f, 4.2f, 2.2f), ColSluiceVoid, weirRot);
-                        conc.AddBox(portalCenter + flowFwd * 2.55f + Vector3.up * 2.25f, new Vector3(clearBayW * 0.42f, 0.38f, 0.45f), ColSteelGalv, weirRot);
-                    }
-
-                    // Curved Oxide-Red Radial Tainter Gate (cửa van cung): 5-panel cylindrical arc + stiffening ribs + twin V-strut arms + trunnion bearings!
-                    Vector3 trunnionAxisCenter = bayOrigin + flowFwd * 9.6f + Vector3.up * 4.4f;
-                    const float gateRadius = 9.2f;
-                    const int arcPanels = 5;
-                    for (int g = 0; g < arcPanels; g++)
-                    {
-                        float a0 = Mathf.Lerp(-24f, 30f, g / (float)arcPanels) * Mathf.Deg2Rad;
-                        float a1 = Mathf.Lerp(-24f, 30f, (g + 1) / (float)arcPanels) * Mathf.Deg2Rad;
-                        Vector3 g0 = trunnionAxisCenter - flowFwd * (Mathf.Cos(a0) * gateRadius) + Vector3.up * (Mathf.Sin(a0) * gateRadius);
-                        Vector3 g1 = trunnionAxisCenter - flowFwd * (Mathf.Cos(a1) * gateRadius) + Vector3.up * (Mathf.Sin(a1) * gateRadius);
-                        Vector3 seg = g1 - g0;
-                        Quaternion pRot = Quaternion.LookRotation(flowFwd, seg.normalized);
-                        conc.AddBox((g0 + g1) * 0.5f, new Vector3(clearBayW - 0.15f, seg.magnitude + 0.12f, 0.48f), ColOxideRedGate, pRot);
-                        // Horizontal steel stiffening rib on downstream skin-plate back
-                        conc.AddBox((g0 + g1) * 0.5f + flowFwd * 0.38f, new Vector3(clearBayW - 0.35f, 0.24f, 0.45f), GhibliMeshBuilder.ScaleRgb(ColOxideRedGate, 0.84f), weirRot);
-                    }
-
-                    // Twin inclined V-strut radial arms converging onto cylindrical trunnion pin bearings
-                    foreach (float sideSign in new[] { -1f, 1f })
-                    {
-                        Vector3 trunnionPos = trunnionAxisCenter + weirRight * (sideSign * (clearBayW * 0.44f));
-                        conc.AddCylinderY(trunnionPos - weirRight * (sideSign * 0.45f), 0.95f, 0.68f, 0.68f, 8, ColSteelDark,
-                            weirRot * Quaternion.Euler(0f, 0f, sideSign > 0 ? -90f : 90f));
-
-                        Vector3 upperSkinAttach = trunnionAxisCenter - flowFwd * (gateRadius * 0.90f) + Vector3.up * 3.1f + weirRight * (sideSign * (clearBayW * 0.40f));
-                        Vector3 lowerSkinAttach = trunnionAxisCenter - flowFwd * (gateRadius * 0.94f) - Vector3.up * 2.2f + weirRight * (sideSign * (clearBayW * 0.40f));
-                        conc.AddTubeAlongPolyline(new[] { trunnionPos, upperSkinAttach }, 0.32f, 0.28f, 4, ColOxideRedGate, ColOxideRedGate);
-                        conc.AddTubeAlongPolyline(new[] { trunnionPos, lowerSkinAttach }, 0.32f, 0.28f, 4, ColOxideRedGate, ColOxideRedGate);
-                    }
-                }
-            }
-
-            // Elevated Concrete T-Girder Hoist Bridge (flush with dam_crest_y = 96.5m!)
-            Vector3 bridgeCenter = new Vector3(weirOrigin.x, bridgeDeckY, weirOrigin.z) - flowFwd * 1.2f;
-            float bridgeSpanW = totalW + 12.0f;
-            conc.AddBox(bridgeCenter - Vector3.up * 0.65f, new Vector3(bridgeSpanW, 1.3f, 12.6f), ColConcreteSunlit, weirRot);
-            conc.AddBox(bridgeCenter + Vector3.up * 0.06f, new Vector3(bridgeSpanW, 0.14f, 10.2f), ColAsphalt, weirRot);
-            conc.AddBox(bridgeCenter + Vector3.up * 0.14f, new Vector3(bridgeSpanW * 0.92f, 0.05f, 0.26f), ColCreamMarking, weirRot);
-            // Upstream wave parapet + downstream W-beam guardrail + steel crane rails
-            conc.AddBox(bridgeCenter - flowFwd * 5.85f + Vector3.up * 0.65f, new Vector3(bridgeSpanW, 1.3f, 0.62f), ColConcreteIvory, weirRot);
-            conc.AddBox(bridgeCenter + flowFwd * 5.95f + Vector3.up * 0.55f, new Vector3(bridgeSpanW, 0.85f, 0.22f), ColSteelGalv, weirRot);
-            conc.AddBox(bridgeCenter - flowFwd * 3.6f + Vector3.up * 0.18f, new Vector3(bridgeSpanW, 0.18f, 0.22f), ColSteelDark, weirRot);
-            conc.AddBox(bridgeCenter + flowFwd * 3.6f + Vector3.up * 0.18f, new Vector3(bridgeSpanW, 0.18f, 0.22f), ColSteelDark, weirRot);
-
-            for (int l = -2; l <= 2; l++)
-            {
-                AppendGooseneckStreetlamp(conc, bridgeCenter + weirRight * (l * 21f) + flowFwd * 5.75f, -flowFwd, 6.8f, 1.5f);
-            }
-
-            // Articulated Safety-Yellow A-Frame Portal Gantry Crane + Oxide-Red Hoist Cabin
-            Vector3 craneCenter = bridgeCenter - weirRight * (totalW * 0.14f) + Vector3.up * 0.22f;
-            AppendArticulatedPortalGantryCrane(conc, craneCenter, weirRight, flowFwd, spanAlongRail: 14.2f, railGauge: 7.2f, clearHeight: 11.4f, includeRedCabin: true);
-
+            // 2. NW 4-Bay Spillway Headworks, piers, Tainter gates, hoist bridge & portal gantry crane
+            //    are now instantiated directly from spillway_headworks_4bay.glb.
             concreteStructureMesh = conc.ToMesh("NWSpillwayHeadworks_Mesh");
             whitewaterSheetMesh = foam.ToMesh("SpillwayWhitewater_Mesh");
-        }
-
-        private static void AppendArticulatedPortalGantryCrane(
-            GhibliMeshBuilder b,
-            Vector3 railCenterPos,
-            Vector3 railAxisRight,
-            Vector3 crossAxisFwd,
-            float spanAlongRail,
-            float railGauge,
-            float clearHeight,
-            bool includeRedCabin)
-        {
-            Quaternion rot = Quaternion.LookRotation(crossAxisFwd, Vector3.up);
-            float hx = spanAlongRail * 0.5f;
-            float hz = railGauge * 0.5f;
-
-            // 4 bogie wheel trucks + 4 inclined A-frame portal legs converging onto twin main box girders
-            foreach (float sx in new[] { -1f, 1f })
-            {
-                foreach (float sz in new[] { -1f, 1f })
-                {
-                    Vector3 foot = railCenterPos + railAxisRight * (sx * hx) + crossAxisFwd * (sz * hz);
-                    b.AddBox(foot + Vector3.up * 0.38f, new Vector3(2.2f, 0.72f, 0.82f), ColSteelDark, rot);
-                    Vector3 knee = railCenterPos + railAxisRight * (sx * hx * 0.76f) + crossAxisFwd * (sz * hz) + Vector3.up * clearHeight;
-                    b.AddTubeAlongPolyline(new[] { foot + Vector3.up * 0.65f, knee }, 0.44f, 0.38f, 4, ColGantryYellow, ColGantryYellow);
-                }
-
-                // End portal tie-beams & X-bracing
-                Vector3 endMid = railCenterPos + railAxisRight * (sx * hx * 0.86f) + Vector3.up * (clearHeight * 0.56f);
-                b.AddBox(endMid, new Vector3(0.45f, 0.48f, railGauge + 0.4f), ColGantryYellow, rot);
-                Vector3 topTie = railCenterPos + railAxisRight * (sx * hx * 0.76f) + Vector3.up * clearHeight;
-                b.AddBox(topTie, new Vector3(0.75f, 1.15f, railGauge + 1.2f), ColGantryYellow, rot);
-            }
-
-            // Twin main overhead box girders + top maintenance handrail
-            foreach (float sz in new[] { -1f, 1f })
-            {
-                Vector3 girderPos = railCenterPos + crossAxisFwd * (sz * hz * 0.85f) + Vector3.up * (clearHeight + 0.85f);
-                b.AddBox(girderPos, new Vector3(spanAlongRail * 1.08f, 1.55f, 0.92f), ColGantryYellow, rot);
-                b.AddBox(girderPos + Vector3.up * 1.15f, new Vector3(spanAlongRail * 1.06f, 0.65f, 0.12f), ColSteelGalv, rot);
-            }
-
-            // Hoist winch trolley + Oxide-Red Machinery House + Glowing Operator Cab
-            if (includeRedCabin)
-            {
-                Vector3 housePos = railCenterPos + Vector3.up * (clearHeight + 2.45f);
-                b.AddBox(housePos, new Vector3(5.8f, 2.5f, railGauge * 0.78f), ColOxideRedGate, rot);
-                b.AddGableRoof(housePos + Vector3.up * 1.25f, 6.2f, 0.65f, railGauge * 0.84f, ColTerracottaDark, ColOxideRedGate, rot);
-                b.AddBox(housePos + crossAxisFwd * (railGauge * 0.40f), new Vector3(2.4f, 1.1f, 0.16f), ColAmberWindow, rot);
-            }
-            // Hanging hoist hook block & wire ropes
-            b.AddBox(railCenterPos + Vector3.up * (clearHeight - 2.6f), new Vector3(4.8f, 0.55f, 0.85f), ColSteelDark, rot);
-            b.AddCylinderY(railCenterPos + Vector3.up * (clearHeight - 2.5f) - railAxisRight * 1.8f, 2.8f, 0.06f, 0.06f, 4, ColSteelDark);
-            b.AddCylinderY(railCenterPos + Vector3.up * (clearHeight - 2.5f) + railAxisRight * 1.8f, 2.8f, 0.06f, 0.06f, 4, ColSteelDark);
         }
 
         private static void AppendPlungePoolTrainingWalls(
@@ -1536,7 +1381,11 @@ namespace FreeGuy.World
         // 3. EVN 3x114 MW POWERHOUSE, 220kV SUBSTATION & LATTICE PYLON CORRIDOR
         // =====================================================================
 
-        public static Mesh BuildPowerhouseAndGridMesh(LandmarkAnchorManifest ph, LandmarkAnchorManifest sub, WorldHeightSampler sampler)
+        public static Mesh BuildPowerhouseAndGridMesh(
+            LandmarkAnchorManifest ph,
+            LandmarkAnchorManifest sub,
+            WorldHeightSampler sampler,
+            Vector3[] takeoffWorldSockets = null)
         {
             GhibliMeshBuilder b = new GhibliMeshBuilder();
             if (ph == null)
@@ -1546,122 +1395,30 @@ namespace FreeGuy.World
 
             Vector3 pos = ph.Position;
             Quaternion rot = ph.Rotation;
-            // For powerhouse: +Z (fwd) faces SSW into 42m tailrace & cameras; -Z faces NNE into dam intake;
-            // +X faces WNW toward spillway; -X faces ESE toward CFRD embankment (erection bay end).
             Vector3 P(float x, float y, float z) => pos + rot * new Vector3(x, y, z);
 
-            // 1. Deep Battered Foundation Substructure & 6 Chamfered Tailrace Draft-Tube Portals (waterline at local y = -6.0m)
-            b.AddFrustumBox(P(0f, -15.0f, 1.0f), new Vector2(104f, 48f), new Vector2(98f, 43f), 15.2f, ColRiprapDark, ColConcreteWeathered, rot);
-            b.AddBox(P(0f, -5.8f, 21.4f), new Vector3(98f, 2.2f, 1.2f), ColMossStone, rot);
-
-            for (int bay = 0; bay < 6; bay++)
+            // Powerhouse structure, tailrace gantry & step-up transformer deck live in evn_powerhouse_342mw.glb.
+            // Synthesize only the 220kV switchyard compound, double-circuit lattice pylons & 3-phase catenary wires
+            // anchored to TakeoffSocket_U1_P0..U3_P2.
+            Vector3[] resolvedTakeoffs = new Vector3[9];
+            if (takeoffWorldSockets != null && takeoffWorldSockets.Length >= 9)
             {
-                float bx = -30.0f + bay * 13.2f;
-                // Dark recessed Francis draft-tube outlet chamber + chamfered pier guides + steel stoplog slots
-                b.AddBox(P(bx, -4.6f, 20.6f), new Vector3(8.8f, 6.8f, 3.2f), ColSluiceVoid, rot);
-                b.AddBox(P(bx, -0.9f, 21.4f), new Vector3(9.6f, 0.85f, 1.4f), ColConcreteSunlit, rot);
-                b.AddBox(P(bx - 4.7f, -3.6f, 21.6f), new Vector3(0.45f, 6.2f, 0.85f), ColSteelGalv, rot);
-                b.AddBox(P(bx + 4.7f, -3.6f, 21.6f), new Vector3(0.45f, 6.2f, 0.85f), ColSteelGalv, rot);
+                Array.Copy(takeoffWorldSockets, resolvedTakeoffs, 9);
             }
-
-            // Cantilevered downstream concrete tailrace deck + crane rails + safety-yellow tubular railings
-            b.AddBox(P(0f, 0.25f, 18.2f), new Vector3(98f, 0.75f, 8.2f), ColConcreteSunlit, rot);
-            b.AddBox(P(0f, 1.05f, 22.0f), new Vector3(97.5f, 0.14f, 0.14f), ColGantryYellow, rot);
-            b.AddBox(P(0f, 0.72f, 22.0f), new Vector3(97.5f, 0.10f, 0.10f), ColGantryYellow, rot);
-            for (int rPost = -12; rPost <= 12; rPost++)
+            else
             {
-                b.AddBox(P(rPost * 3.9f, 0.82f, 22.0f), new Vector3(0.12f, 0.95f, 0.12f), ColGantryYellow, rot);
-                if (rPost % 4 == 0)
+                float[] gltfNegUnitXs = { 21.0f, -5.4f, -31.8f };
+                for (int u = 0; u < 3; u++)
                 {
-                    b.AddBox(P(rPost * 3.9f, 1.42f, 22.0f), new Vector3(0.28f, 0.28f, 0.28f), ColLanternBulb, rot);
-                }
-            }
-
-            // Articulated Safety-Yellow Tailrace Portal Gantry Crane (cổng trục hạ lưu)
-            AppendArticulatedPortalGantryCrane(
-                b,
-                P(10.5f, 0.62f, 18.6f),
-                rot * Vector3.right,
-                rot * Vector3.forward,
-                spanAlongRail: 11.8f,
-                railGauge: 5.2f,
-                clearHeight: 8.2f,
-                includeRedCabin: false);
-
-            // 2. 9-Bay Sunlit Cream Concrete Machine Hall + SE Grey Erection Bay + 10 Vertical Pilasters + Mullioned Glowing Turbine Windows
-            b.AddBox(P(5.5f, 9.8f, -1.2f), new Vector3(81.5f, 18.8f, 31.6f), ColConcreteIvory, rot);
-            // SE Erection bay (-X end) with orange-red roll-up heavy equipment door & personnel canopy
-            b.AddBox(P(-41.5f, 9.2f, -1.2f), new Vector3(14.0f, 17.6f, 30.8f), ColConcreteSunlit, rot);
-            b.AddBox(P(-41.8f, 4.4f, 14.3f), new Vector3(6.8f, 7.6f, 0.45f), ColTerracotta, rot);
-            b.AddBox(P(-41.8f, 8.5f, 15.2f), new Vector3(8.2f, 0.42f, 2.2f), ColConcreteIvory, rot);
-
-            // 10 rhythmic concrete pilasters framing 9 tall mullioned glowing turbine windows + upper clerestory ribbon
-            for (int i = 0; i < 10; i++)
-            {
-                float px = -34.2f + i * 8.8f;
-                b.AddBox(P(px, 9.8f, 14.8f), new Vector3(1.45f, 18.9f, 1.35f), ColConcreteWeathered, rot);
-                b.AddBox(P(px, 9.8f, -17.1f), new Vector3(1.35f, 18.9f, 1.1f), ColConcreteWeathered, rot);
-
-                if (i < 9)
-                {
-                    float wx = px + 4.4f;
-                    // Recessed glowing amber turbine-hall window + dark steel vertical/horizontal mullions
-                    b.AddBox(P(wx, 9.2f, 14.55f), new Vector3(5.8f, 9.4f, 0.35f), ColAmberWindow, rot);
-                    b.AddBox(P(wx - 1.45f, 9.2f, 14.78f), new Vector3(0.18f, 9.5f, 0.18f), ColSteelDark, rot);
-                    b.AddBox(P(wx + 1.45f, 9.2f, 14.78f), new Vector3(0.18f, 9.5f, 0.18f), ColSteelDark, rot);
-                    b.AddBox(P(wx, 9.2f, 14.78f), new Vector3(5.9f, 0.22f, 0.20f), ColSteelDark, rot);
-                    b.AddBox(P(wx, 12.0f, 14.78f), new Vector3(5.9f, 0.22f, 0.20f), ColSteelDark, rot);
-
-                    // Upper clerestory ribbon window
-                    b.AddBox(P(wx, 16.4f, 14.55f), new Vector3(6.2f, 2.1f, 0.35f), ColAmberWindow, rot);
-
-                    // Interior EVN cobalt-blue Francis generator stator hint visible at every 3rd unit bay
-                    if (i % 3 == 1)
+                    for (int p = 0; p < 3; p++)
                     {
-                        b.AddCylinderY(P(wx, 1.2f, 2.0f), 4.2f, 4.6f, 4.4f, 10, ColEvnBlue, rot);
-                        b.AddCylinderY(P(wx, 5.4f, 2.0f), 0.8f, 4.8f, 4.8f, 10, ColGantryYellow, rot);
+                        resolvedTakeoffs[u * 3 + p] = P(gltfNegUnitXs[u] - (p - 1) * 2.4f, 25.95f, -26.0f);
                     }
                 }
             }
+            Vector3 phTakeoffCenter = (resolvedTakeoffs[0] + resolvedTakeoffs[4] + resolvedTakeoffs[8]) * (1.0f / 3.0f);
 
-            // 3. Warm Terracotta Pitched Roof (#bd563e) + EVN Cobalt-Blue Fascia + Ridge Ventilator Monitor + EVN Signboard
-            b.AddBox(P(2.0f, 19.4f, -1.2f), new Vector3(99.5f, 1.25f, 34.8f), ColEvnBlue, rot);
-            b.AddBox(P(2.0f, 18.6f, -1.2f), new Vector3(99.8f, 0.42f, 35.2f), ColConcreteIvory, rot);
-            b.AddHippedRoof(P(2.0f, 20.0f, -1.2f), 101.0f, 6.6f, 36.2f, 0.84f, ColTerracotta, ColTerracottaDark, rot);
-            // Raised rooftop ridge ventilator monitor
-            b.AddBox(P(5.5f, 26.8f, -1.2f), new Vector3(62.0f, 1.45f, 4.6f), ColConcreteIvory, rot);
-            b.AddGableRoof(P(5.5f, 27.5f, -1.2f), 64.0f, 1.1f, 5.4f, ColTerracotta, ColTerracottaDark, rot);
-
-            // Centered EVN Cobalt-Blue & Cream Rooftop Fascia Signboard ('NHÀ MÁY THỦY ĐIỆN TUYÊN QUANG')
-            b.AddBox(P(5.5f, 20.9f, 16.4f), new Vector3(34.0f, 2.6f, 0.45f), ColCreamMarking, rot);
-            b.AddBox(P(5.5f, 20.9f, 16.65f), new Vector3(33.2f, 2.1f, 0.25f), ColEvnBlue, rot);
-            b.AddBox(P(-8.8f, 20.9f, 16.82f), new Vector3(1.6f, 1.6f, 0.18f), ColDaoCrimson, rot);
-            for (int g = 0; g < 12; g++)
-            {
-                b.AddBox(P(-5.2f + g * 2.15f, 21.1f, 16.82f), new Vector3(1.35f, 0.85f, 0.16f), ColCreamMarking, rot);
-            }
-            b.AddBox(P(-10.5f, 22.4f, 17.1f), new Vector3(0.45f, 0.28f, 0.45f), ColLanternBulb, rot);
-            b.AddBox(P( 21.5f, 22.4f, 17.1f), new Vector3(0.45f, 0.28f, 0.45f), ColLanternBulb, rot);
-
-            // 4. Upstream (-Z) Step-Up 220kV Transformer Deck: 3 Main Transformers, R/G/Y Ceramic Bushings, Blast Walls & HV Takeoff A-Frames
-            b.AddBox(P(5.5f, 0.5f, -21.5f), new Vector3(78.0f, 1.4f, 10.5f), ColConcreteSunlit, rot);
-            Vector3[] phTakeoffTips = new Vector3[3];
-            for (int t = 0; t < 3; t++)
-            {
-                float tx = -18.0f + t * 23.5f;
-                AppendStepUpTransformer220kV(b, P(tx, 1.2f, -21.5f), rot);
-                // Concrete blast firewall between transformer bays
-                b.AddBox(P(tx - 11.7f, 5.2f, -21.5f), new Vector3(0.65f, 8.2f, 9.2f), ColConcreteWeathered, rot);
-
-                // Articulated galvanized steel A-frame HV takeoff portal rising above transformer deck
-                Vector3 portalBase = P(tx, 1.2f, -24.5f);
-                b.AddTubeAlongPolyline(new[] { portalBase + rot * new Vector3(-3.6f, 0f, -1.2f), portalBase + rot * new Vector3(-3.2f, 18.5f, 0f) }, 0.28f, 0.18f, 4, ColSteelGalv, ColSteelGalv);
-                b.AddTubeAlongPolyline(new[] { portalBase + rot * new Vector3( 3.6f, 0f, -1.2f), portalBase + rot * new Vector3( 3.2f, 18.5f, 0f) }, 0.28f, 0.18f, 4, ColSteelGalv, ColSteelGalv);
-                b.AddBox(portalBase + rot * new Vector3(0f, 16.8f, 0f), new Vector3(8.6f, 0.55f, 0.55f), ColSteelGalv, rot);
-                phTakeoffTips[t] = portalBase + rot * new Vector3(0f, 16.8f, 0f);
-            }
-
-            // 5. Terraced 220kV Switchyard Compound + 5 Double-Circuit Tapered Lattice Pylons Along Dry SE Bluff!
+            // Terraced 220kV Switchyard Compound + 5 Double-Circuit Tapered Lattice Pylons Along Dry SE Bluff!
             if (sub != null)
             {
                 Vector3 sPos = sub.Position;
@@ -1770,7 +1527,7 @@ namespace FreeGuy.World
                 float[] tierHeights = { 17.6f, 21.8f, 25.6f };
                 float[] tierHalfSpans = { 5.1f, 4.4f, 3.6f };
 
-                Vector3 prevCenter = phTakeoffTips[1];
+                Vector3 prevCenter = phTakeoffCenter;
                 Quaternion prevRot = rot;
                 for (int k = 0; k <= towerBases.Length; k++)
                 {
@@ -1784,17 +1541,24 @@ namespace FreeGuy.World
                         foreach (float side in new[] { -1f, 1f })
                         {
                             Vector3 a = (k == 0)
-                                ? phTakeoffTips[Mathf.Clamp(tier, 0, 2)] + prevRot * new Vector3(side * 2.2f, 0f, 0f)
+                                ? resolvedTakeoffs[(side < 0f ? 0 : 6) + tier]
                                 : prevCenter + prevRot * new Vector3(side * tierHalfSpans[tier], tierHeights[tier] - 1.3f, 0f);
                             Vector3 c = isSubEnd
                                 ? SP(10f + tier * 14.5f - 14.5f, 15.2f, side * 8.5f)
                                 : curBase + curRot * new Vector3(side * tierHalfSpans[tier], tierHeights[tier] - 1.3f, 0f);
                             b.AddCatenaryWire(a, c, sag, 0.10f, 9, ColSteelDark);
                         }
+                        if (k == 0)
+                        {
+                            // Center unit (U2) phase drop jumper to Pylon 0 upper circuit
+                            Vector3 u2Sock = resolvedTakeoffs[3 + tier];
+                            Vector3 cU2 = curBase + curRot * new Vector3((tier - 1) * tierHalfSpans[tier] * 0.5f, tierHeights[tier] - 1.3f, 0f);
+                            b.AddCatenaryWire(u2Sock, cU2, sag * 0.88f, 0.085f, 7, ColSteelDark);
+                        }
                     }
 
                     // Top lightning shield earth wire
-                    Vector3 earthA = (k == 0) ? phTakeoffTips[1] + Vector3.up * 2.0f : prevCenter + Vector3.up * 28.5f;
+                    Vector3 earthA = (k == 0) ? phTakeoffCenter + Vector3.up * 2.0f : prevCenter + Vector3.up * 28.5f;
                     Vector3 earthB = isSubEnd ? SP(10f, 17.6f, 0f) : curBase + Vector3.up * 28.5f;
                     b.AddCatenaryWire(earthA, earthB, sag * 0.72f, 0.07f, 8, ColSteelGalv);
 
@@ -2128,11 +1892,8 @@ namespace FreeGuy.World
         {
             new Vector2(0.01f, -5.80f),
             new Vector2(0.20f, -5.80f),
-            new Vector2(0.19f,  0.00f),
-            new Vector2(0.17f,  1.45f),
-            new Vector2(0.21f,  2.28f),
-            new Vector2(0.21f,  2.48f),
-            new Vector2(0.16f,  2.55f),
+            new Vector2(0.18f,  0.00f),
+            new Vector2(0.21f,  2.38f),
             new Vector2(0.15f,  5.15f),
             new Vector2(0.01f,  5.15f)
         };
@@ -2141,8 +1902,7 @@ namespace FreeGuy.World
         {
             new Vector2(0.02f, -0.25f),
             new Vector2(0.36f, -0.25f),
-            new Vector2(0.34f,  0.05f),
-            new Vector2(0.28f,  0.28f),
+            new Vector2(0.29f,  0.22f),
             new Vector2(0.21f,  0.42f),
             new Vector2(0.02f,  0.42f)
         };
@@ -2151,8 +1911,7 @@ namespace FreeGuy.World
         {
             new Vector2(0.02f, 0.00f),
             new Vector2(0.22f, 0.00f),
-            new Vector2(0.37f, 0.34f),
-            new Vector2(0.40f, 0.62f),
+            new Vector2(0.40f, 0.48f),
             new Vector2(0.28f, 0.86f),
             new Vector2(0.32f, 0.95f),
             new Vector2(0.02f, 0.96f)
@@ -2161,8 +1920,7 @@ namespace FreeGuy.World
         private static readonly Vector2[] CastBronzeBellProfile =
         {
             new Vector2(0.22f, 0.00f),
-            new Vector2(0.18f, 0.12f),
-            new Vector2(0.15f, 0.34f),
+            new Vector2(0.16f, 0.22f),
             new Vector2(0.11f, 0.48f),
             new Vector2(0.01f, 0.52f)
         };
@@ -2181,12 +1939,367 @@ namespace FreeGuy.World
         {
             new Vector2(0.02f, 0.00f),
             new Vector2(0.25f, 0.00f),
-            new Vector2(0.37f, 0.32f),
-            new Vector2(0.34f, 0.62f),
+            new Vector2(0.37f, 0.36f),
             new Vector2(0.27f, 0.74f),
             new Vector2(0.31f, 0.80f),
             new Vector2(0.24f, 0.81f)
         };
+
+        private static void AddLowPolyOctahedron(
+            GhibliMeshBuilder b,
+            Vector3 center,
+            Vector3 radii,
+            Color32 bottomCol,
+            Color32 topCol,
+            Quaternion? rot = null)
+        {
+            Quaternion q = rot ?? Quaternion.identity;
+            Vector3 top = center + q * new Vector3(0f, radii.y, 0f);
+            Vector3 bot = center + q * new Vector3(0f, -radii.y, 0f);
+            Vector3 px = center + q * new Vector3(radii.x, 0f, 0f);
+            Vector3 nx = center + q * new Vector3(-radii.x, 0f, 0f);
+            Vector3 pz = center + q * new Vector3(0f, 0f, radii.z);
+            Vector3 nz = center + q * new Vector3(0f, 0f, -radii.z);
+            Color32 midCol = Color32.Lerp(bottomCol, topCol, 0.5f);
+
+            b.AddShadedTri(px, pz, top, midCol, midCol, topCol, Vector2.zero, Vector2.zero, Vector2.zero, q * new Vector3(1f, 1f, 1f));
+            b.AddShadedTri(pz, nx, top, midCol, midCol, topCol, Vector2.zero, Vector2.zero, Vector2.zero, q * new Vector3(-1f, 1f, 1f));
+            b.AddShadedTri(nx, nz, top, midCol, midCol, topCol, Vector2.zero, Vector2.zero, Vector2.zero, q * new Vector3(-1f, 1f, -1f));
+            b.AddShadedTri(nz, px, top, midCol, midCol, topCol, Vector2.zero, Vector2.zero, Vector2.zero, q * new Vector3(1f, 1f, -1f));
+
+            b.AddShadedTri(pz, px, bot, midCol, midCol, bottomCol, Vector2.zero, Vector2.zero, Vector2.zero, q * new Vector3(1f, -1f, 1f));
+            b.AddShadedTri(nx, pz, bot, midCol, midCol, bottomCol, Vector2.zero, Vector2.zero, Vector2.zero, q * new Vector3(-1f, -1f, 1f));
+            b.AddShadedTri(nz, nx, bot, midCol, midCol, bottomCol, Vector2.zero, Vector2.zero, Vector2.zero, q * new Vector3(-1f, -1f, -1f));
+            b.AddShadedTri(px, nz, bot, midCol, midCol, bottomCol, Vector2.zero, Vector2.zero, Vector2.zero, q * new Vector3(1f, -1f, -1f));
+        }
+
+        private static void AddLowPolyCollarRing(
+            GhibliMeshBuilder b,
+            Vector3 center,
+            float majorRadius,
+            float tubeRadius,
+            int segments,
+            Color32 color,
+            Quaternion? rot = null)
+        {
+            if (majorRadius <= 1e-4f || tubeRadius <= 1e-4f) return;
+            int segs = Mathf.Max(4, segments);
+            Quaternion q = rot ?? Quaternion.identity;
+            float rOuter = majorRadius + tubeRadius;
+            float rInner = Mathf.Max(0.004f, majorRadius - tubeRadius * 0.85f);
+            Color32 shadeCol = GhibliMeshBuilder.ScaleRgb(color, 0.86f);
+            Color32 liftCol = GhibliMeshBuilder.ScaleRgb(color, 1.06f);
+
+            for (int i = 0; i < segs; i++)
+            {
+                float a0 = Mathf.PI * 2f * i / segs;
+                float a1 = Mathf.PI * 2f * (i + 1) / segs;
+                float aMid = (a0 + a1) * 0.5f;
+                Vector3 radDir = q * new Vector3(Mathf.Cos(aMid), 0f, Mathf.Sin(aMid));
+                Vector3 upDir = q * Vector3.up;
+
+                Vector3 o0 = center + q * new Vector3(Mathf.Cos(a0) * rOuter, 0f, Mathf.Sin(a0) * rOuter);
+                Vector3 o1 = center + q * new Vector3(Mathf.Cos(a1) * rOuter, 0f, Mathf.Sin(a1) * rOuter);
+                Vector3 t0 = center + q * new Vector3(Mathf.Cos(a0) * rInner, tubeRadius, Mathf.Sin(a0) * rInner);
+                Vector3 t1 = center + q * new Vector3(Mathf.Cos(a1) * rInner, tubeRadius, Mathf.Sin(a1) * rInner);
+                Vector3 b0 = center + q * new Vector3(Mathf.Cos(a0) * rInner, -tubeRadius, Mathf.Sin(a0) * rInner);
+                Vector3 b1 = center + q * new Vector3(Mathf.Cos(a1) * rInner, -tubeRadius, Mathf.Sin(a1) * rInner);
+
+                b.AddQuad(o0, o1, t1, t0, liftCol, radDir + upDir * 0.5f);
+                b.AddQuad(b0, b1, o1, o0, shadeCol, radDir - upDir * 0.5f);
+                b.AddQuad(t0, t1, b1, b0, shadeCol, -radDir);
+            }
+        }
+
+        private static void AddLowPolyBambooTray(
+            GhibliMeshBuilder b,
+            Vector3 center,
+            float radius,
+            float rimHeight,
+            int sectors,
+            Color32 weaveLight,
+            Color32 weaveDark,
+            Color32 rattanRimCol,
+            Quaternion? rot = null)
+        {
+            if (radius <= 0.03f) return;
+            Quaternion q = rot ?? Quaternion.identity;
+            int segs = Mathf.Max(6, sectors);
+            float rInner = radius * 0.88f;
+            float dishDepth = Mathf.Max(0.012f, rimHeight * 0.35f);
+            Vector3 upWorld = q * Vector3.up;
+            Vector3 downWorld = q * Vector3.down;
+
+            Vector3 P(float x, float y, float z) => center + q * new Vector3(x, y, z);
+            Vector3 cTop = P(0f, 0.010f, 0f);
+            Vector3 cBot = P(0f, 0.0f, 0f);
+
+            for (int i = 0; i < segs; i++)
+            {
+                float a0 = Mathf.PI * 2f * i / segs;
+                float a1 = Mathf.PI * 2f * (i + 1) / segs;
+                Color32 secCol = (i % 2 == 0) ? weaveLight : weaveDark;
+                Color32 underCol = GhibliMeshBuilder.ScaleRgb(weaveDark, 0.86f);
+
+                Vector3 i0 = P(Mathf.Cos(a0) * rInner, 0.014f + dishDepth * 0.25f, Mathf.Sin(a0) * rInner);
+                Vector3 i1 = P(Mathf.Cos(a1) * rInner, 0.014f + dishDepth * 0.25f, Mathf.Sin(a1) * rInner);
+                Vector3 o0 = P(Mathf.Cos(a0) * radius, rimHeight, Mathf.Sin(a0) * radius);
+                Vector3 o1 = P(Mathf.Cos(a1) * radius, rimHeight, Mathf.Sin(a1) * radius);
+
+                b.AddTri(cTop, i1, i0, secCol, upWorld);
+                b.AddQuad(i0, i1, o1, o0, rattanRimCol, upWorld);
+
+                Vector3 b0 = P(Mathf.Cos(a0) * rInner, 0.0f, Mathf.Sin(a0) * rInner);
+                Vector3 b1 = P(Mathf.Cos(a1) * rInner, 0.0f, Mathf.Sin(a1) * rInner);
+                b.AddTri(cBot, b0, b1, underCol, downWorld);
+                Vector3 radOut = q * new Vector3(Mathf.Cos((a0 + a1) * 0.5f), -0.35f, Mathf.Sin((a0 + a1) * 0.5f));
+                b.AddQuad(b0, b1, o1, o0, rattanRimCol, radOut);
+            }
+        }
+
+        private static void AddLowPolyBambooJarJacket(
+            GhibliMeshBuilder b,
+            Vector3 basePos,
+            float height,
+            float baseRadius,
+            float bellyRadius,
+            float neckRadius,
+            int meridians,
+            Color32 rattanDark,
+            Color32 bambooLight,
+            Quaternion rot)
+        {
+            if (height <= 0.08f) return;
+            Vector3 P(float x, float y, float z) => basePos + rot * new Vector3(x, y, z);
+
+            float yFoot = height * 0.06f;
+            float yBelly = height * 0.48f;
+            float yShld = height * 0.84f;
+            float rFoot = baseRadius * 1.04f;
+            float rBelly = bellyRadius * 1.02f;
+            float rShld = neckRadius * 1.06f;
+
+            AddLowPolyCollarRing(b, P(0f, yFoot, 0f), rFoot, 0.015f, 6, rattanDark, rot);
+            AddLowPolyCollarRing(b, P(0f, yBelly, 0f), rBelly, 0.014f, 6, bambooLight, rot);
+            AddLowPolyCollarRing(b, P(0f, yShld, 0f), rShld, 0.015f, 6, rattanDark, rot);
+
+            int cnt = Mathf.Clamp(meridians, 5, 7);
+            for (int m = 0; m < cnt; m++)
+            {
+                float a0 = (m / (float)cnt) * Mathf.PI * 2f;
+                float a1 = a0 + (Mathf.PI / cnt) * ((m % 2 == 0) ? 0.7f : -0.7f);
+                Vector3 p0 = P(Mathf.Cos(a0) * rFoot, yFoot, Mathf.Sin(a0) * rFoot);
+                Vector3 p1 = P(Mathf.Cos(a1) * rShld, yShld, Mathf.Sin(a1) * rShld);
+                Vector3 delta = p1 - p0;
+                float len = delta.magnitude;
+                if (len > 0.01f)
+                {
+                    Quaternion staveRot = Quaternion.FromToRotation(Vector3.up, delta / len);
+                    b.AddCylinderY(p0, len, 0.011f, 0.009f, 3, (m % 2 == 0) ? bambooLight : rattanDark, staveRot, capTop: false);
+                }
+            }
+            foreach (float sideX in new[] { -1f, 1f })
+            {
+                b.AddBox(P(sideX * (rBelly * 0.96f), (yBelly + yShld) * 0.5f, 0f), new Vector3(0.036f, height * 0.14f, 0.030f), rattanDark, rot);
+            }
+        }
+
+        private static void AddLeanPhenNuaWeavePanel(
+            GhibliMeshBuilder b,
+            Vector3 center,
+            float widthX,
+            float heightY,
+            Color32 bambooLight,
+            Color32 bambooDark,
+            Color32 frameTimber,
+            Quaternion rot)
+        {
+            if (widthX <= 0.12f || heightY <= 0.12f) return;
+            Vector3 P(float x, float y, float z) => center + rot * new Vector3(x, y, z);
+
+            float hx = widthX * 0.5f;
+            float hy = heightY * 0.5f;
+            const float frameT = 0.045f;
+            const float frameD = 0.048f;
+
+            b.AddBox(P(0f, hy - frameT * 0.5f, 0f), new Vector3(widthX, frameT, frameD), frameTimber, rot);
+            b.AddBox(P(0f, -hy + frameT * 0.5f, 0f), new Vector3(widthX, frameT, frameD), frameTimber, rot);
+            b.AddBox(P(-hx + frameT * 0.5f, 0f, 0f), new Vector3(frameT, heightY, frameD), frameTimber, rot);
+            b.AddBox(P(hx - frameT * 0.5f, 0f, 0f), new Vector3(frameT, heightY, frameD), frameTimber, rot);
+            b.AddBox(P(0f, 0f, 0.004f), new Vector3(widthX - frameT, 0.036f, frameD * 0.88f), frameTimber, rot);
+
+            float innerW = Mathf.Max(0.08f, widthX - frameT * 2.2f);
+            float innerH = Mathf.Max(0.08f, heightY - frameT * 2.2f);
+            int cols = Mathf.Clamp(Mathf.RoundToInt(innerW / 0.56f), 2, 5);
+            float cellW = innerW / cols;
+            float rowH = innerH * 0.46f;
+            Vector3 outDir = rot * Vector3.forward;
+
+            for (int r = 0; r < 2; r++)
+            {
+                float yMid = (r == 0) ? -innerH * 0.25f : innerH * 0.25f;
+                for (int c = 0; c < cols; c++)
+                {
+                    float xMid = -innerW * 0.5f + (c + 0.5f) * cellW;
+                    bool zig = ((c + r) & 1) == 0;
+                    float angDeg = zig ? 38f : -38f;
+                    float halfLen = Mathf.Min(cellW, rowH) * 0.56f;
+                    Color32 stripCol = zig ? bambooLight : bambooDark;
+                    Quaternion qBatten = rot * Quaternion.Euler(0f, 0f, angDeg);
+                    Vector3 bCenter = P(xMid, yMid, 0.018f);
+                    Vector3 u = qBatten * new Vector3(0.019f, 0f, 0f);
+                    Vector3 v = qBatten * new Vector3(0f, halfLen, 0f);
+                    b.AddQuad(bCenter - u - v, bCenter + u - v, bCenter + u + v, bCenter - u + v, stripCol, outDir);
+                }
+            }
+        }
+
+        private static void AddLeanTayStarMedallion(
+            GhibliMeshBuilder b,
+            Vector3 center,
+            Quaternion faceRot,
+            float radius,
+            float depth,
+            Color32 starPrimary,
+            Color32 starSecondary)
+        {
+            if (radius <= 0.01f) return;
+            Vector3 outN = faceRot * Vector3.forward;
+            float sq = radius * 1.38f;
+            b.AddBox(center, new Vector3(sq, sq, depth), starPrimary, faceRot);
+            b.AddBox(center + outN * (depth * 0.22f), new Vector3(sq * 0.92f, sq * 0.92f, depth), starSecondary, faceRot * Quaternion.Euler(0f, 0f, 45f));
+        }
+
+        private static void AddLeanHippedRoof(
+            GhibliMeshBuilder b,
+            Vector3 baseCenter,
+            float widthX,
+            float ridgeHeight,
+            float depthZ,
+            float ridgeFraction,
+            Color32 roofColor,
+            Color32 ridgeTrimColor,
+            Quaternion rot,
+            bool includeRafterTails)
+        {
+            Vector3 P(float x, float y, float z) => baseCenter + rot * new Vector3(x, y, z);
+
+            float hx = widthX * 0.5f;
+            float hz = depthZ * 0.5f;
+            float rx = hx * Mathf.Clamp(ridgeFraction, 0.05f, 0.92f);
+            float fasciaT = Mathf.Clamp(ridgeHeight * 0.075f, 0.14f, 0.28f);
+            Color32 eaveShade = GhibliMeshBuilder.ScaleRgb(roofColor, 0.86f);
+            Color32 soffitCol = GhibliMeshBuilder.ScaleRgb(ridgeTrimColor, 0.92f);
+
+            Vector3 bFL = P(-hx, 0f, hz), bFR = P(hx, 0f, hz), bBR = P(hx, 0f, -hz), bBL = P(-hx, 0f, -hz);
+            Vector3 cFL = P(-hx, fasciaT, hz), cFR = P(hx, fasciaT, hz), cBR = P(hx, fasciaT, -hz), cBL = P(-hx, fasciaT, -hz);
+            Vector3 rL = P(-rx, ridgeHeight + fasciaT, 0f);
+            Vector3 rR = P(rx, ridgeHeight + fasciaT, 0f);
+
+            b.AddRibbonQuad(cFL, cFR, rR, rL, eaveShade, eaveShade, roofColor, roofColor, Vector2.zero, Vector2.right, Vector2.one, Vector2.up, rot * new Vector3(0f, 1f, 0.65f));
+            b.AddRibbonQuad(cBR, cBL, rL, rR, eaveShade, eaveShade, roofColor, roofColor, Vector2.zero, Vector2.right, Vector2.one, Vector2.up, rot * new Vector3(0f, 1f, -0.65f));
+            b.AddShadedTri(cBL, cFL, rL, eaveShade, eaveShade, roofColor, Vector2.zero, Vector2.right, Vector2.up, rot * new Vector3(-0.7f, 1f, 0f));
+            b.AddShadedTri(cFR, cBR, rR, eaveShade, eaveShade, roofColor, Vector2.zero, Vector2.right, Vector2.up, rot * new Vector3(0.7f, 1f, 0f));
+
+            b.AddQuad(bFL, bFR, cFR, cFL, ridgeTrimColor, rot * Vector3.forward);
+            b.AddQuad(bBR, bBL, cBL, cBR, ridgeTrimColor, rot * Vector3.back);
+            b.AddQuad(bFR, bBR, cBR, cFR, ridgeTrimColor, rot * Vector3.right);
+            b.AddQuad(bBL, bFL, cFL, cBL, ridgeTrimColor, rot * Vector3.left);
+            b.AddQuad(bBL, bBR, bFR, bFL, soffitCol, rot * Vector3.down);
+
+            b.AddBox(P(0f, ridgeHeight + fasciaT + 0.08f, 0f), new Vector3(rx * 2f + 0.36f, 0.22f, 0.30f), ridgeTrimColor, rot);
+
+            if (!includeRafterTails)
+            {
+                return;
+            }
+
+            Color32 hipRibCol = GhibliMeshBuilder.ScaleRgb(ridgeTrimColor, 1.08f);
+            void AddBeam(Vector3 p0, Vector3 p1, float radius, Color32 col)
+            {
+                Vector3 d = p1 - p0;
+                float len = d.magnitude;
+                if (len <= 1e-4f) return;
+                b.AddCylinderY(p0, len, radius, radius * 0.9f, 4, col, Quaternion.FromToRotation(Vector3.up, d / len), capTop: true);
+            }
+            AddBeam(cFL, rL, 0.072f, hipRibCol);
+            AddBeam(cFR, rR, 0.072f, hipRibCol);
+            AddBeam(cBL, rL, 0.072f, hipRibCol);
+            AddBeam(cBR, rR, 0.072f, hipRibCol);
+
+            Color32 carvedFasciaBead = GhibliMeshBuilder.ScaleRgb(Color32.Lerp(ridgeTrimColor, roofColor, 0.35f), 1.16f);
+            float beadH = Mathf.Clamp(fasciaT * 0.32f, 0.045f, 0.075f);
+            b.AddBox(P(0f, beadH * 0.5f, hz + 0.025f), new Vector3(widthX + 0.08f, beadH, 0.05f), carvedFasciaBead, rot);
+            b.AddBox(P(0f, beadH * 0.5f, -hz - 0.025f), new Vector3(widthX + 0.08f, beadH, 0.05f), carvedFasciaBead, rot);
+            b.AddBox(P(hx + 0.025f, beadH * 0.5f, 0f), new Vector3(0.05f, beadH, depthZ + 0.08f), carvedFasciaBead, rot);
+            b.AddBox(P(-hx - 0.025f, beadH * 0.5f, 0f), new Vector3(0.05f, beadH, depthZ + 0.08f), carvedFasciaBead, rot);
+
+            Color32 rafterCol = GhibliMeshBuilder.Hex("#c7ac73");
+            Color32 purlinCol = GhibliMeshBuilder.Hex("#98ab58");
+            foreach (float inset in new[] { 0.14f, 0.36f })
+            {
+                float yPurlin = -0.045f - inset * 0.05f;
+                b.AddCylinderY(P(-hx + 0.16f, yPurlin, hz - inset), widthX - 0.32f, 0.026f, 0.026f, 4, purlinCol, rot * Quaternion.Euler(0f, 0f, -90f), capTop: false);
+                b.AddCylinderY(P(-hx + 0.16f, yPurlin, -hz + inset), widthX - 0.32f, 0.026f, 0.026f, 4, purlinCol, rot * Quaternion.Euler(0f, 0f, -90f), capTop: false);
+                b.AddCylinderY(P(hx - inset, yPurlin, -hz + 0.16f), depthZ - 0.32f, 0.026f, 0.026f, 4, purlinCol, rot * Quaternion.Euler(90f, 0f, 0f), capTop: false);
+                b.AddCylinderY(P(-hx + inset, yPurlin, -hz + 0.16f), depthZ - 0.32f, 0.026f, 0.026f, 4, purlinCol, rot * Quaternion.Euler(90f, 0f, 0f), capTop: false);
+            }
+
+            int rafterCountX = Mathf.Clamp(Mathf.RoundToInt(widthX / 1.35f), 4, 10);
+            float slopeZ = ridgeHeight / Mathf.Max(0.45f, hz);
+            for (int i = 0; i < rafterCountX; i++)
+            {
+                float tx = (rafterCountX == 1) ? 0f : Mathf.Lerp(-hx + 0.42f, hx - 0.42f, i / (float)(rafterCountX - 1));
+                AddBeam(P(tx, 0.14f * slopeZ, hz - 0.56f), P(tx, -0.095f, hz + 0.15f), 0.036f, rafterCol);
+                AddBeam(P(tx, 0.14f * slopeZ, -hz + 0.56f), P(tx, -0.095f, -hz - 0.15f), 0.036f, rafterCol);
+            }
+
+            int rafterCountZ = Mathf.Clamp(Mathf.RoundToInt(depthZ / 1.45f), 3, 8);
+            float slopeX = ridgeHeight / Mathf.Max(0.45f, hx - rx);
+            for (int j = 0; j < rafterCountZ; j++)
+            {
+                float tz = (rafterCountZ == 1) ? 0f : Mathf.Lerp(-hz + 0.42f, hz - 0.42f, j / (float)(rafterCountZ - 1));
+                AddBeam(P(hx - 0.54f, 0.12f * slopeX, tz), P(hx + 0.14f, -0.095f, tz), 0.035f, rafterCol);
+                AddBeam(P(-hx + 0.54f, 0.12f * slopeX, tz), P(-hx - 0.14f, -0.095f, tz), 0.035f, rafterCol);
+            }
+        }
+
+        private static void AddLeanKhauCutFinial(
+            GhibliMeshBuilder b,
+            Vector3 ridgeApexPos,
+            Quaternion roofRot,
+            float endSignX,
+            float scale,
+            Color32 darkTimber,
+            Color32 carvedWarm,
+            Color32 accentTip)
+        {
+            float s = Mathf.Max(0.25f, scale);
+            Vector3 P(float x, float y, float z) => ridgeApexPos + roofRot * new Vector3(x * s, y * s, z * s);
+
+            b.AddBox(P(0f, -0.06f, 0f), new Vector3(0.22f * s, 0.20f * s, 0.28f * s), darkTimber, roofRot);
+            float cantX = endSignX * 0.08f;
+            foreach (float dirZ in new[] { -1f, 1f })
+            {
+                Vector3 p0 = P(-cantX * 0.4f, -0.22f, -dirZ * 0.20f);
+                Vector3 p1 = P(cantX * 0.55f, 0.42f, dirZ * 0.24f);
+                Vector3 p2 = P(cantX * 1.18f, 1.06f, dirZ * 0.34f);
+                Vector3 d0 = (p1 - p0);
+                Vector3 d1 = (p2 - p1);
+                if (d0.magnitude > 0.01f)
+                {
+                    b.AddCylinderY(p0, d0.magnitude, 0.050f * s, 0.036f * s, 4, darkTimber, Quaternion.FromToRotation(Vector3.up, d0.normalized), capTop: false);
+                }
+                if (d1.magnitude > 0.01f)
+                {
+                    b.AddCylinderY(p1, d1.magnitude, 0.036f * s, 0.018f * s, 4, carvedWarm, Quaternion.FromToRotation(Vector3.up, d1.normalized), capTop: true);
+                }
+                AddLowPolyOctahedron(b, p2, new Vector3(0.034f * s, 0.046f * s, 0.034f * s), carvedWarm, accentTip, roofRot);
+            }
+            AddLowPolyCollarRing(b, P(endSignX * 0.055f, 0.10f, 0f), 0.085f * s, 0.018f * s, 5, accentTip, roofRot * Quaternion.Euler(0f, 0f, 90f));
+            b.AddCylinderY(P(0f, 0.06f, 0f), 0.52f * s, 0.030f * s, 0.012f * s, 4, carvedWarm, roofRot);
+            AddLowPolyOctahedron(b, P(0f, 0.60f, 0f), new Vector3(0.044f * s, 0.064f * s, 0.044f * s), carvedWarm, accentTip, roofRot);
+        }
 
         public static void AppendTayStiltHomestead(
             GhibliMeshBuilder b,
@@ -2203,12 +2316,12 @@ namespace FreeGuy.World
             {
                 foreach (float sz in zs)
                 {
-                    b.AddLatheY(P(sx, 0f, sz), StiltColProfile, 7, ColDarkTimber, ColWarmTimber, rot);
-                    b.AddLatheY(P(sx, 0f, sz), StonePadProfile, 6, ColRiprapStone, ColBuffLimestone, rot);
+                    b.AddLatheY(P(sx, 0f, sz), StiltColProfile, 5, ColDarkTimber, ColWarmTimber, rot);
+                    b.AddLatheY(P(sx, 0f, sz), StonePadProfile, 5, ColRiprapStone, ColBuffLimestone, rot);
                 }
                 // Front sàn phơi veranda support stilt at z = +5.15m
-                b.AddCylinderY(P(sx, -5.8f, 5.15f), 9.15f, 0.15f, 0.13f, 6, ColDarkTimber, rot);
-                b.AddLatheY(P(sx, 0f, 5.15f), StonePadProfile, 6, ColRiprapStone, ColBuffLimestone, rot);
+                b.AddCylinderY(P(sx, -5.8f, 5.15f), 9.15f, 0.15f, 0.13f, 5, ColDarkTimber, rot, capTop: false);
+                b.AddLatheY(P(sx, 0f, 5.15f), StonePadProfile, 5, ColRiprapStone, ColBuffLimestone, rot);
             }
 
             // 2. Mortised Tie-Beams (xà ngang, xà dọc) + Elevated Plank Deck (y = +2.4m) + Slatted Bamboo Drying Veranda (sàn phơi)
@@ -2223,20 +2336,20 @@ namespace FreeGuy.World
             b.AddBox(P(0f, 2.40f, 0.0f), new Vector3(10.8f, 0.20f, 7.0f), ColWarmTimber, rot);
             b.AddBox(P(0f, 2.36f, 4.28f), new Vector3(10.8f, 0.12f, 1.95f), ColBambooWall, rot);
             // Round bamboo floor poles across open sàn phơi veranda
-            for (int bp = 0; bp < 8; bp++)
+            for (int bp = 0; bp < 5; bp++)
             {
-                float pz = 3.45f + bp * 0.23f;
-                b.AddCylinderY(P(-5.35f, 2.43f, pz), 10.7f, 0.032f, 0.032f, 5, ColBambooJade, rot * Quaternion.Euler(0f, 0f, -90f));
+                float pz = 3.45f + bp * 0.40f;
+                b.AddCylinderY(P(-5.35f, 2.43f, pz), 10.7f, 0.032f, 0.032f, 4, ColBambooJade, rot * Quaternion.Euler(0f, 0f, -90f), capTop: false);
             }
 
             // Geometric Tày Key-Fret Veranda Balustrade (lan can con tiện & chữ vạn, leaving stair opening at +X right end)
             b.AddBox(P(-1.15f, 3.26f, 5.18f), new Vector3(8.35f, 0.09f, 0.12f), ColWarmTimber, rot);
             b.AddBox(P(-1.15f, 2.98f, 5.18f), new Vector3(8.30f, 0.055f, 0.08f), ColDarkTimber, rot);
             b.AddBox(P(-1.15f, 2.54f, 5.18f), new Vector3(8.30f, 0.065f, 0.09f), ColDarkTimber, rot);
-            for (int bl = 0; bl < 19; bl++)
+            for (int bl = 0; bl < 10; bl++)
             {
-                float bx = Mathf.Lerp(-5.15f, 2.85f, bl / 18f);
-                b.AddBox(P(bx, 2.89f, 5.18f), new Vector3(0.055f, 0.68f, 0.055f), (bl % 2 == 0) ? ColWarmTimber : ColBambooWall, rot);
+                float bx = Mathf.Lerp(-5.15f, 2.85f, bl / 9f);
+                b.AddBox(P(bx, 2.89f, 5.18f), new Vector3(0.060f, 0.68f, 0.060f), (bl % 2 == 0) ? ColWarmTimber : ColBambooWall, rot);
             }
             // 3 Carved Tày key-fret diamond medallions along front balustrade
             foreach (float kx in new[] { -3.8f, -1.15f, 1.5f })
@@ -2247,17 +2360,25 @@ namespace FreeGuy.World
             // Left gable-side veranda key-fret balustrade
             b.AddBox(P(-5.25f, 3.26f, 4.25f), new Vector3(0.11f, 0.09f, 1.92f), ColWarmTimber, rot);
             b.AddBox(P(-5.25f, 2.54f, 4.25f), new Vector3(0.09f, 0.065f, 1.92f), ColDarkTimber, rot);
-            for (int sbl = 0; sbl < 5; sbl++)
+            for (int sbl = 0; sbl < 3; sbl++)
             {
-                b.AddBox(P(-5.25f, 2.89f, 3.45f + sbl * 0.40f), new Vector3(0.055f, 0.68f, 0.055f), ColWarmTimber, rot);
+                b.AddBox(P(-5.25f, 2.89f, 3.48f + sbl * 0.76f), new Vector3(0.060f, 0.68f, 0.060f), ColWarmTimber, rot);
             }
 
+            // Handcrafted wooden & bamboo veranda flower boxes overflowing with blooming crimson-red & marigold blossoms!
+            float[] flowerBoxXs = { -4.35f, -2.50f, -0.65f, 1.35f };
+            for (int fb = 0; fb < flowerBoxXs.Length; fb++)
+            {
+                AppendVerandaFlowerBox(b, P(flowerBoxXs[fb], 2.98f, 5.34f), rot, 1.18f, fb * 3 + 1);
+            }
+            AppendVerandaFlowerBox(b, P(-5.41f, 2.98f, 4.25f), rot * Quaternion.Euler(0f, -90f, 0f), 1.12f, 17);
+
             // Veranda checkered sedge mat (chiếu cói), 2 woven floor cushions, low timber tea table, clay teapot & 4 celadon cups!
-            b.AddCheckeredSedgeMat(P(-2.25f, 2.44f, 4.25f), 2.24f, 1.38f, 6, 4, ColSedgeLight, ColSedgeDark, ColDaoCrimson, rot);
+            b.AddCheckeredSedgeMat(P(-2.25f, 2.44f, 4.25f), 2.24f, 1.38f, 4, 3, ColSedgeLight, ColSedgeDark, ColDaoCrimson, rot);
             foreach (float cxOff in new[] { -2.92f, -1.58f })
             {
-                b.AddCylinderY(P(cxOff, 2.46f, 4.25f), 0.065f, 0.24f, 0.22f, 8, ColSedgeLight, rot);
-                b.AddTorusRing(P(cxOff, 2.49f, 4.25f), 0.225f, 0.018f, 8, 4, ColDaoCrimson, rot);
+                b.AddCylinderY(P(cxOff, 2.46f, 4.25f), 0.065f, 0.24f, 0.22f, 6, ColSedgeLight, rot);
+                AddLowPolyCollarRing(b, P(cxOff, 2.49f, 4.25f), 0.225f, 0.018f, 6, ColDaoCrimson, rot);
             }
             b.AddBox(P(-2.25f, 2.66f, 4.25f), new Vector3(0.96f, 0.06f, 0.56f), ColWarmTimber, rot);
             foreach (float lx in new[] { -0.40f, 0.40f })
@@ -2267,26 +2388,24 @@ namespace FreeGuy.World
                     b.AddBox(P(-2.25f + lx, 2.54f, 4.25f + lz), new Vector3(0.055f, 0.20f, 0.055f), ColDarkTimber, rot);
                 }
             }
-            b.AddWovenBambooTray(P(-2.25f, 2.695f, 4.25f), 0.24f, 0.024f, 8, ColSedgeLight, ColBambooWall, ColRattanCord, rot);
-            // Lathe-sculpted clay teapot (ấm trà đất nung) with curved spout, arched rattan handle & lid knob + 4 celadon cups + tea caddy
+            AddLowPolyBambooTray(b, P(-2.25f, 2.695f, 4.25f), 0.24f, 0.024f, 6, ColSedgeLight, ColBambooWall, ColRattanCord, rot);
+            // Lathe-sculpted clay teapot (ấm trà đất nung) with curved spout, handle & lid knob + 4 celadon cups + tea caddy
             Vector2[] teapotProf =
             {
                 new Vector2(0.01f, 0.00f),
-                new Vector2(0.062f, 0.00f),
+                new Vector2(0.065f, 0.00f),
                 new Vector2(0.092f, 0.065f),
-                new Vector2(0.068f, 0.135f),
-                new Vector2(0.046f, 0.152f),
+                new Vector2(0.066f, 0.138f),
                 new Vector2(0.01f, 0.165f)
             };
-            b.AddLatheY(P(-2.34f, 2.71f, 4.25f), teapotProf, 9, ColEarthenJar, ColTerracotta, rot);
-            b.AddGouacheSphere(P(-2.34f, 2.885f, 4.25f), new Vector3(0.018f, 0.016f, 0.018f), 4, 6, ColTerracottaDark, ColTerracotta, rot);
-            b.AddTubeAlongPolyline(new[] { P(-2.27f, 2.78f, 4.25f), P(-2.20f, 2.84f, 4.25f) }, 0.016f, 0.010f, 5, ColTerracotta, ColTerracotta);
-            b.AddTorusRing(P(-2.34f, 2.86f, 4.25f), 0.058f, 0.010f, 7, 4, ColRattanCord, rot * Quaternion.Euler(90f, 0f, 0f), Mathf.PI);
-            b.AddCylinderY(P(-2.45f, 2.71f, 4.35f), 0.11f, 0.036f, 0.034f, 7, ColBambooJade, rot);
+            b.AddLatheY(P(-2.34f, 2.71f, 4.25f), teapotProf, 6, ColEarthenJar, ColTerracotta, rot);
+            AddLowPolyOctahedron(b, P(-2.34f, 2.885f, 4.25f), new Vector3(0.018f, 0.016f, 0.018f), ColTerracottaDark, ColTerracotta, rot);
+            b.AddCylinderY(P(-2.27f, 2.78f, 4.25f), 0.09f, 0.015f, 0.009f, 4, ColTerracotta, rot * Quaternion.Euler(0f, 0f, -45f), capTop: false);
+            b.AddBox(P(-2.41f, 2.81f, 4.25f), new Vector3(0.025f, 0.08f, 0.016f), ColRattanCord, rot);
+            b.AddCylinderY(P(-2.45f, 2.71f, 4.35f), 0.11f, 0.036f, 0.034f, 5, ColBambooJade, rot);
             foreach ((float cupX, float cupZ) in new[] { (-2.13f, 4.16f), (-2.13f, 4.34f), (-2.23f, 4.12f), (-2.23f, 4.38f) })
             {
-                b.AddCylinderY(P(cupX, 2.71f, cupZ), 0.044f, 0.024f, 0.032f, 7, ColCeladonCup, rot);
-                b.AddCylinderY(P(cupX, 2.748f, cupZ), 0.008f, 0.026f, 0.026f, 6, ColJadeStream, rot);
+                b.AddCylinderY(P(cupX, 2.71f, cupZ), 0.044f, 0.024f, 0.032f, 5, ColCeladonCup, rot);
             }
 
             // 3. 4-Bay Warm-Timber Wainscot & Phên Nứa Diagonal Bamboo-Weave Wall Framing + Propped Casement Hearth Windows!
@@ -2306,20 +2425,20 @@ namespace FreeGuy.World
             {
                 if (bx < 2.5f)
                 {
-                    b.AddPhenNuaWeavePanel(P(bx - 1.12f, 4.14f, 3.34f), 0.88f, 1.56f, phenLight, phenDark, ColDarkTimber, rot);
-                    b.AddPhenNuaWeavePanel(P(bx + 1.12f, 4.14f, 3.34f), 0.88f, 1.56f, phenLight, phenDark, ColDarkTimber, rot);
+                    AddLeanPhenNuaWeavePanel(b, P(bx - 1.12f, 4.14f, 3.34f), 0.88f, 1.56f, phenLight, phenDark, ColDarkTimber, rot);
+                    AddLeanPhenNuaWeavePanel(b, P(bx + 1.12f, 4.14f, 3.34f), 0.88f, 1.56f, phenLight, phenDark, ColDarkTimber, rot);
                 }
                 else
                 {
-                    b.AddPhenNuaWeavePanel(P(2.58f, 4.14f, 3.34f), 1.38f, 1.56f, phenLight, phenDark, ColDarkTimber, rot);
+                    AddLeanPhenNuaWeavePanel(b, P(2.58f, 4.14f, 3.34f), 1.38f, 1.56f, phenLight, phenDark, ColDarkTimber, rot);
                 }
-                b.AddPhenNuaWeavePanel(P(bx - 1.12f, 4.14f, -3.34f), 0.88f, 1.56f, phenLight, phenDark, ColDarkTimber, rot * Quaternion.Euler(0f, 180f, 0f));
-                b.AddPhenNuaWeavePanel(P(bx + 1.12f, 4.14f, -3.34f), 0.88f, 1.56f, phenLight, phenDark, ColDarkTimber, rot * Quaternion.Euler(0f, 180f, 0f));
+                AddLeanPhenNuaWeavePanel(b, P(bx - 1.12f, 4.14f, -3.34f), 0.88f, 1.56f, phenLight, phenDark, ColDarkTimber, rot * Quaternion.Euler(0f, 180f, 0f));
+                AddLeanPhenNuaWeavePanel(b, P(bx + 1.12f, 4.14f, -3.34f), 0.88f, 1.56f, phenLight, phenDark, ColDarkTimber, rot * Quaternion.Euler(0f, 180f, 0f));
             }
             foreach (float gz in new[] { -1.95f, 1.95f })
             {
-                b.AddPhenNuaWeavePanel(P(-5.19f, 4.14f, gz), 2.35f, 1.56f, phenLight, phenDark, ColDarkTimber, rot * Quaternion.Euler(0f, -90f, 0f));
-                b.AddPhenNuaWeavePanel(P( 5.19f, 4.14f, gz), 2.35f, 1.56f, phenLight, phenDark, ColDarkTimber, rot * Quaternion.Euler(0f,  90f, 0f));
+                AddLeanPhenNuaWeavePanel(b, P(-5.19f, 4.14f, gz), 2.35f, 1.56f, phenLight, phenDark, ColDarkTimber, rot * Quaternion.Euler(0f, -90f, 0f));
+                AddLeanPhenNuaWeavePanel(b, P( 5.19f, 4.14f, gz), 2.35f, 1.56f, phenLight, phenDark, ColDarkTimber, rot * Quaternion.Euler(0f,  90f, 0f));
             }
 
             void AppendHearthCasementWindow(Vector3 winCenter, Quaternion winRot, bool includeTopAwning)
@@ -2330,21 +2449,53 @@ namespace FreeGuy.World
                 b.AddBox(W(0f, 0.04f, -0.02f), new Vector3(1.38f, 0.96f, 0.16f), ColAmberWindow, winRot);
                 b.AddBox(W(0f, -0.28f, 0.03f), new Vector3(0.92f, 0.28f, 0.10f), ColHearthCoalCore, winRot);
                 b.AddBox(W(0.08f, -0.32f, 0.06f), new Vector3(0.46f, 0.16f, 0.08f), ColHearthGoldCoal, winRot);
-                // Timber sill, central & side mullions
-                b.AddBox(W(0f, -0.56f, 0.08f), new Vector3(1.68f, 0.07f, 0.18f), ColWarmTimber, winRot);
-                b.AddBox(W(0f, 0f, 0.075f), new Vector3(0.05f, 1.00f, 0.05f), ColDarkTimber, winRot);
-                b.AddBox(W(0f, 0.06f, 0.075f), new Vector3(1.38f, 0.04f, 0.045f), ColDarkTimber, winRot);
-                // Open angled side wooden casement shutters
-                b.AddBox(W(-0.86f, 0f, 0.16f), new Vector3(0.40f, 1.02f, 0.05f), ColWarmTimber, winRot * Quaternion.Euler(0f, 34f, 0f));
-                b.AddBox(W( 0.86f, 0f, 0.16f), new Vector3(0.40f, 1.02f, 0.05f), ColWarmTimber, winRot * Quaternion.Euler(0f, -34f, 0f));
+                // Molded timber sill + interior turned wooden mullions & Tày muntin lattice bars (song cửa gỗ con tiện)!
+                b.AddBox(W(0f, -0.56f, 0.09f), new Vector3(1.72f, 0.08f, 0.20f), ColWarmTimber, winRot);
+                b.AddBox(W(0f,  0.56f, 0.07f), new Vector3(1.66f, 0.07f, 0.16f), ColDarkTimber, winRot);
+                foreach (float mx in new[] { -0.42f, 0f, 0.42f })
+                {
+                    b.AddCylinderY(W(mx, -0.48f, 0.072f), 0.98f, 0.024f, 0.022f, 4, (Mathf.Abs(mx) < 0.01f) ? ColDarkTimber : ColWarmTimber, winRot, capTop: false);
+                }
+                b.AddBox(W(0f,  0.22f, 0.075f), new Vector3(1.38f, 0.036f, 0.042f), ColDarkTimber, winRot);
+                b.AddBox(W(0f, -0.18f, 0.075f), new Vector3(1.38f, 0.036f, 0.042f), ColDarkTimber, winRot);
+
+                // Framed louvered wooden casement shutters (cửa chớp gỗ) with stiles & angled louver slats
+                foreach (float sideSign in new[] { -1f, 1f })
+                {
+                    Quaternion shRot = winRot * Quaternion.Euler(0f, sideSign < 0f ? 34f : -34f, 0f);
+                    Vector3 shCenter = W(sideSign * 0.88f, 0f, 0.16f);
+                    b.AddBox(shCenter, new Vector3(0.44f, 1.04f, 0.045f), ColWarmTimber, shRot);
+                    b.AddBox(shCenter + shRot * new Vector3(0f, 0f, 0.008f), new Vector3(0.32f, 0.88f, 0.038f), ColDarkTimber, shRot);
+                    for (int lv = -1; lv <= 1; lv++)
+                    {
+                        b.AddBox(
+                            shCenter + shRot * new Vector3(0f, lv * 0.25f, 0.018f),
+                            new Vector3(0.30f, 0.052f, 0.032f),
+                            ColBambooWall,
+                            shRot * Quaternion.Euler(22f, 0f, 0f));
+                    }
+                    b.AddBox(shCenter + shRot * new Vector3(-sideSign * 0.08f, 0f, 0.026f), new Vector3(0.20f, 0.036f, 0.014f), ColSteelDark, shRot);
+                }
                 if (includeTopAwning)
                 {
                     // Propped top wooden shutter awning + twin angled bamboo prop-sticks (cây chống cửa sổ)!
                     b.AddBox(W(0f, 0.54f, 0.32f), new Vector3(1.68f, 0.07f, 0.72f), ColWarmTimber, winRot * Quaternion.Euler(24f, 0f, 0f));
+                    for (int rb = -1; rb <= 1; rb++)
+                    {
+                        b.AddBox(W(rb * 0.52f, 0.56f, 0.33f), new Vector3(0.04f, 0.04f, 0.70f), ColDarkTimber, winRot * Quaternion.Euler(24f, 0f, 0f));
+                    }
                     foreach (float px in new[] { -0.66f, 0.66f })
                     {
-                        b.AddTubeAlongPolyline(new[] { W(px, -0.36f, 0.08f), W(px, 0.42f, 0.56f) }, 0.020f, 0.018f, 4, ColBambooJade, ColBambooWall);
+                        Vector3 pBot = W(px, -0.36f, 0.08f);
+                        Vector3 pTop = W(px, 0.42f, 0.56f);
+                        Vector3 d = pTop - pBot;
+                        b.AddCylinderY(pBot, d.magnitude, 0.019f, 0.018f, 4, ColBambooJade, Quaternion.FromToRotation(Vector3.up, d.normalized), capTop: false);
                     }
+                }
+                else
+                {
+                    // Projecting carved timber rain-drip cornice hood
+                    b.AddBox(W(0f, 0.64f, 0.12f), new Vector3(1.78f, 0.07f, 0.26f), ColWarmTimber, winRot * Quaternion.Euler(14f, 0f, 0f));
                 }
             }
 
@@ -2367,33 +2518,41 @@ namespace FreeGuy.World
             AppendHearthCasementWindow(P(-5.20f, 4.05f, 0f), rot * Quaternion.Euler(0f, -90f, 0f), includeTopAwning: true);
             AppendHearthCasementWindow(P( 5.20f, 4.05f, 0f), rot * Quaternion.Euler(0f,  90f, 0f), includeTopAwning: false);
 
-            // 4. Broad 4-Sided Hipped Roof: Layered Mái Cọ Palm-Frond Courses OR Yin-Yang Terracotta Ridge & Eave Tile Scallops + Exposed Rui Mè & Khau Cút!
+            // 4. Broad 4-Sided Hipped Roof: Layered Mái Cọ Palm-Frond Courses & Ridge Cap OR Yin-Yang Terracotta Ridge Tiles + Carved Khau Cút & Hearth Chimney Vent!
             Color32 roofCol = clayTileRoof ? ColTerracotta : ColPalmThatch;
             Color32 trimCol = clayTileRoof ? ColTerracottaDark : ColDarkTimber;
-            b.AddHippedRoof(P(0f, 4.92f, 0.85f), 13.6f, 3.15f, 10.8f, 0.52f, roofCol, trimCol, rot);
+            AddLeanHippedRoof(b, P(0f, 4.92f, 0.85f), 13.6f, 3.15f, 10.8f, 0.52f, roofCol, trimCol, rot, includeRafterTails: true);
             if (!clayTileRoof)
             {
-                // Layered 3-course mái cọ palm-frond thatch tiers + shaggy golden-ochre eave frond fringes!
-                b.AddHippedRoof(P(0f, 5.62f, 0.85f), 11.2f, 2.52f, 8.9f, 0.59f, ColPalmThatchDark, ColDarkTimber, rot);
-                b.AddHippedRoof(P(0f, 6.28f, 0.85f), 8.6f, 1.92f, 6.8f, 0.68f, GhibliMeshBuilder.ScaleRgb(ColPalmThatch, 1.06f), ColDarkTimber, rot);
-                const int frondScallops = 14;
-                for (int fs = 0; fs < frondScallops; fs++)
-                {
-                    float fx = Mathf.Lerp(-6.55f, 6.55f, fs / (float)(frondScallops - 1));
-                    Color32 frondCol = (fs % 2 == 0) ? ColPalmThatch : ColSedgeLight;
-                    b.AddCylinderY(P(fx, 4.86f,  6.28f), 0.22f, 0.16f, 0.04f, 4, frondCol, rot * Quaternion.Euler(142f, 0f, 0f));
-                    b.AddCylinderY(P(fx, 4.86f, -4.58f), 0.22f, 0.16f, 0.04f, 4, frondCol, rot * Quaternion.Euler(-142f, 0f, 0f));
-                }
+                // Layered 3-course mái cọ palm-frond thatch tiers + woven ridge saddle-cap + shaggy eave frond fringes on all 4 sides!
+                AddLeanHippedRoof(b, P(0f, 5.62f, 0.85f), 11.2f, 2.52f, 8.9f, 0.59f, ColPalmThatchDark, ColDarkTimber, rot, includeRafterTails: false);
+                AddLeanHippedRoof(b, P(0f, 6.28f, 0.85f), 8.6f, 1.92f, 6.8f, 0.68f, GhibliMeshBuilder.ScaleRgb(ColPalmThatch, 1.06f), ColDarkTimber, rot, includeRafterTails: false);
+
+                // Lower eave 4-sided mái cọ palm-frond fan fringe
+                b.AddPalmThatchEaveFringe(P(-6.76f, 4.95f,  6.25f), P( 6.76f, 4.95f,  6.25f), rot * Vector3.forward, 0.34f, 0.24f, 14, ColSedgeLight, ColPalmThatchDark);
+                b.AddPalmThatchEaveFringe(P( 6.76f, 4.95f, -4.55f), P(-6.76f, 4.95f, -4.55f), rot * Vector3.back,    0.34f, 0.24f, 14, ColSedgeLight, ColPalmThatchDark);
+                b.AddPalmThatchEaveFringe(P( 6.80f, 4.95f,  6.22f), P( 6.80f, 4.95f, -4.52f), rot * Vector3.right,   0.32f, 0.22f, 10, ColPalmThatch, ColPalmThatchDark);
+                b.AddPalmThatchEaveFringe(P(-6.80f, 4.95f, -4.52f), P(-6.80f, 4.95f,  6.22f), rot * Vector3.left,    0.32f, 0.22f, 10, ColPalmThatch, ColPalmThatchDark);
+
+                // Mid-tier eave fringe + woven palm-thatch ridge roll pinned with crossed bamboo saddle-pins (nẹp tre kẹp nóc)
+                b.AddPalmThatchEaveFringe(P(-5.55f, 5.65f,  5.30f), P( 5.55f, 5.65f,  5.30f), rot * Vector3.forward, 0.26f, 0.18f, 10, ColPalmThatch, ColPalmThatchDark);
+                b.AddPalmThatchEaveFringe(P( 5.55f, 5.65f, -3.60f), P(-5.55f, 5.65f, -3.60f), rot * Vector3.back,    0.26f, 0.18f, 10, ColPalmThatch, ColPalmThatchDark);
+                b.AddThatchRidgeSaddleCap(P(-2.92f, 8.42f, 0.85f), P(2.92f, 8.42f, 0.85f), 0.16f, 4, ColSedgeLight, ColBambooJade, ColRattanCord);
             }
             else
             {
-                // Semicircular yin-yang terracotta ridge barrel tiles (ngói bò nóc) + 4 hip-rib barrel courses + eave drip-tile scallops (ngói diềm âm dương)!
-                const int ridgeTileCount = 13;
+                // Semicircular yin-yang terracotta ridge barrel tiles (ngói bò nóc) + stepped ridge end-pedestals + 4 hip-rib courses + eave scallops!
+                const int ridgeTileCount = 9;
                 for (int rt = 0; rt < ridgeTileCount; rt++)
                 {
                     float rxTile = Mathf.Lerp(-3.48f, 3.48f, rt / (float)(ridgeTileCount - 1));
-                    Color32 rtCol = (rt % 2 == 0) ? ColTerracotta : GhibliMeshBuilder.ScaleRgb(ColTerracotta, 1.12f);
-                    b.AddCylinderY(P(rxTile - 0.16f, 8.32f, 0.85f), 0.32f, 0.14f, 0.13f, 5, rtCol, rot * Quaternion.Euler(0f, 0f, -90f));
+                    Color32 rtCol = (rt % 2 == 0) ? ColTerracotta : GhibliMeshBuilder.ScaleRgb(ColTerracotta, 1.14f);
+                    b.AddCylinderY(P(rxTile - 0.15f, 8.34f, 0.85f), 0.30f, 0.15f, 0.14f, 5, rtCol, rot * Quaternion.Euler(0f, 0f, -90f), capTop: false);
+                }
+                foreach (float endSign in new[] { -1f, 1f })
+                {
+                    b.AddBox(P(endSign * 3.42f, 8.44f, 0.85f), new Vector3(0.32f, 0.26f, 0.34f), ColTerracottaDark, rot);
+                    b.AddBox(P(endSign * 3.46f, 8.60f, 0.85f), new Vector3(0.22f, 0.14f, 0.26f), ColCreamMarking, rot);
                 }
                 (Vector3 hipBot, Vector3 hipTop)[] hipRuns =
                 {
@@ -2406,40 +2565,46 @@ namespace FreeGuy.World
                 {
                     Vector3 hSpan = hipTop - hipBot;
                     Quaternion hRot = Quaternion.LookRotation(hSpan.normalized, Vector3.up) * Quaternion.Euler(90f, 0f, 0f);
-                    for (int ht = 0; ht < 7; ht++)
+                    for (int ht = 0; ht < 4; ht++)
                     {
-                        Vector3 hp = Vector3.Lerp(hipBot, hipTop, (ht + 0.5f) / 7f);
-                        b.AddCylinderY(hp, 0.54f, 0.095f, 0.088f, 5, (ht % 2 == 0) ? ColTerracottaDark : ColTerracotta, hRot);
+                        Vector3 hp = Vector3.Lerp(hipBot, hipTop, (ht + 0.5f) / 4f);
+                        b.AddCylinderY(hp, 0.72f, 0.10f, 0.092f, 4, (ht % 2 == 0) ? ColTerracottaDark : ColTerracotta, hRot, capTop: false);
                     }
+                    Vector3 outTip = (hipBot - P(0f, 5.14f, 0.85f)).normalized;
+                    Vector3 curlMid = hipBot + outTip * 0.24f + Vector3.up * 0.20f;
+                    Vector3 curlD = curlMid - hipBot;
+                    b.AddCylinderY(hipBot, curlD.magnitude, 0.065f, 0.024f, 4, ColTerracottaDark, Quaternion.FromToRotation(Vector3.up, curlD.normalized), capTop: true);
                 }
-                const int eaveTileCountX = 18;
+                const int eaveTileCountX = 11;
                 for (int et = 0; et < eaveTileCountX; et++)
                 {
                     float ex = Mathf.Lerp(-6.62f, 6.62f, et / (float)(eaveTileCountX - 1));
                     bool yangCap = (et % 2 == 0);
-                    float rad = yangCap ? 0.082f : 0.068f;
+                    float rad = yangCap ? 0.088f : 0.072f;
                     float yOff = yangCap ? 4.98f : 4.91f;
                     Color32 tc = yangCap ? ColTerracotta : ColTerracottaDark;
-                    b.AddCylinderY(P(ex, yOff,  6.18f), 0.24f, rad, rad * 0.92f, 5, tc, rot * Quaternion.Euler(108f, 0f, 0f));
-                    b.AddCylinderY(P(ex, yOff, -4.48f), 0.24f, rad, rad * 0.92f, 5, tc, rot * Quaternion.Euler(-108f, 0f, 0f));
+                    b.AddCylinderY(P(ex, yOff,  6.18f), 0.26f, rad, rad * 0.92f, 4, tc, rot * Quaternion.Euler(108f, 0f, 0f), capTop: false);
+                    b.AddCylinderY(P(ex, yOff, -4.48f), 0.26f, rad, rad * 0.92f, 4, tc, rot * Quaternion.Euler(-108f, 0f, 0f), capTop: false);
                 }
-                const int eaveTileCountZ = 12;
+                const int eaveTileCountZ = 8;
                 for (int ez = 0; ez < eaveTileCountZ; ez++)
                 {
                     float tz = Mathf.Lerp(-4.35f, 6.05f, ez / (float)(eaveTileCountZ - 1));
                     bool yangCap = (ez % 2 == 0);
-                    float rad = yangCap ? 0.080f : 0.066f;
+                    float rad = yangCap ? 0.086f : 0.070f;
                     float yOff = yangCap ? 4.98f : 4.91f;
                     Color32 tc = yangCap ? ColTerracotta : ColTerracottaDark;
-                    b.AddCylinderY(P( 6.72f, yOff, tz), 0.24f, rad, rad * 0.92f, 5, tc, rot * Quaternion.Euler(0f, 0f, -108f));
-                    b.AddCylinderY(P(-6.72f, yOff, tz), 0.24f, rad, rad * 0.92f, 5, tc, rot * Quaternion.Euler(0f, 0f,  108f));
+                    b.AddCylinderY(P( 6.72f, yOff, tz), 0.26f, rad, rad * 0.92f, 4, tc, rot * Quaternion.Euler(0f, 0f, -108f), capTop: false);
+                    b.AddCylinderY(P(-6.72f, yOff, tz), 0.26f, rad, rad * 0.92f, 4, tc, rot * Quaternion.Euler(0f, 0f,  108f), capTop: false);
                 }
             }
-            foreach (float rx in new[] { -3.55f, 3.55f })
-            {
-                b.AddBox(P(rx, 8.42f, 0.85f), new Vector3(0.10f, 0.96f, 0.14f), ColDarkTimber, rot * Quaternion.Euler(32f, 0f, 0f));
-                b.AddBox(P(rx, 8.42f, 0.85f), new Vector3(0.10f, 0.96f, 0.14f), ColDarkTimber, rot * Quaternion.Euler(-32f, 0f, 0f));
-            }
+
+            // Carved Tày Khau Cút crossed buffalo-horn ridge finials on both gable peaks!
+            AddLeanKhauCutFinial(b, P(-3.55f, 8.40f, 0.85f), rot, -1f, 1.08f, ColDarkTimber, ColWarmTimber, ColTurmericGold);
+            AddLeanKhauCutFinial(b, P( 3.55f, 8.40f, 0.85f), rot,  1f, 1.08f, ColDarkTimber, ColWarmTimber, ColTurmericGold);
+
+            // Kitchen Hearth Rooftop Smoke Vent Dormer & Twin Sculpted Earthenware Clay Chimney Pots (ống khói gốm bếp lửa sàn)!
+            AppendHearthSmokeVentAndChimneyPots(b, P(2.35f, 6.18f, -1.25f), rot, clayTileRoof);
 
             // 5. 9-Step Notched Hardwood Exterior Staircase (cầu thang gỗ 9 bậc) + Veranda Landing + Stepped Flagstone Stair Apron!
             b.AddBox(P(4.15f, 2.38f, 5.45f), new Vector3(1.58f, 0.14f, 0.72f), ColWarmTimber, rot);
@@ -2451,9 +2616,12 @@ namespace FreeGuy.World
             }
             foreach (float sideX in new[] { 3.45f, 4.85f })
             {
-                b.AddTubeAlongPolyline(new[] { P(sideX, -0.35f, 8.05f), P(sideX, 2.42f, 5.52f) }, 0.085f, 0.08f, 4, ColDarkTimber, ColDarkTimber);
-                b.AddTubeAlongPolyline(new[] { P(sideX,  0.85f, 7.98f), P(sideX, 3.26f, 5.45f) }, 0.052f, 0.05f, 4, ColWarmTimber, ColWarmTimber);
-                b.AddCylinderY(P(sideX, -0.25f, 7.98f), 1.18f, 0.065f, 0.058f, 6, ColDarkTimber, rot);
+                Vector3 stBot = P(sideX, -0.35f, 8.05f), stTop = P(sideX, 2.42f, 5.52f);
+                Vector3 hrBot = P(sideX,  0.85f, 7.98f), hrTop = P(sideX, 3.26f, 5.45f);
+                Vector3 dSt = stTop - stBot, dHr = hrTop - hrBot;
+                b.AddCylinderY(stBot, dSt.magnitude, 0.085f, 0.080f, 4, ColDarkTimber, Quaternion.FromToRotation(Vector3.up, dSt.normalized), capTop: false);
+                b.AddCylinderY(hrBot, dHr.magnitude, 0.052f, 0.050f, 4, ColWarmTimber, Quaternion.FromToRotation(Vector3.up, dHr.normalized), capTop: false);
+                b.AddCylinderY(P(sideX, -0.25f, 7.98f), 1.18f, 0.065f, 0.058f, 5, ColDarkTimber, rot);
             }
             // Stepped dressed buff-limestone & green-slate flagstone stair landing + 3 courtyard flagstones
             b.AddFrustumBox(P(4.15f, -1.45f, 8.25f), new Vector2(2.45f, 1.95f), new Vector2(2.05f, 1.55f), 1.62f, ColRiprapStone, ColBuffLimestone, rot);
@@ -2462,11 +2630,11 @@ namespace FreeGuy.World
             for (int fs = 0; fs < 3; fs++)
             {
                 Vector3 fPos = P(4.15f - fs * 0.28f, -0.32f, 9.55f + fs * 0.78f);
-                b.AddCylinderY(fPos, 0.38f, 0.48f - fs * 0.03f, 0.44f - fs * 0.03f, 7, (fs % 2 == 0) ? ColBuffLimestone : ColRiprapLight, rot);
+                b.AddCylinderY(fPos, 0.38f, 0.48f - fs * 0.03f, 0.44f - fs * 0.03f, 6, (fs % 2 == 0) ? ColBuffLimestone : ColRiprapLight, rot);
             }
 
             // 6. Hanging Golden Maize, Braided White Garlic & Crimson Chili Pepper Bundles Under Front Eaves + Mẹt Tre Trays & Lanterns!
-            b.AddCylinderY(P(-4.65f, 4.72f, 5.22f), 8.2f, 0.042f, 0.042f, 6, ColBambooJade, rot * Quaternion.Euler(0f, 0f, -90f));
+            b.AddCylinderY(P(-4.65f, 4.72f, 5.22f), 8.2f, 0.042f, 0.042f, 4, ColBambooJade, rot * Quaternion.Euler(0f, 0f, -90f), capTop: false);
             float[] maizeXs = { -4.25f, -2.85f, -1.45f, -0.05f, 1.35f, 2.55f };
             for (int m = 0; m < maizeXs.Length; m++)
             {
@@ -2481,46 +2649,42 @@ namespace FreeGuy.World
                 AppendHangingChiliBundle(b, P(chx, 4.70f, 5.22f), rot, seed: chx);
             }
             // 3 Woven Mẹt Tre winnowing trays hung on veranda posts
-            b.AddWovenBambooTray(P(-4.72f, 3.82f, 5.14f), 0.38f, 0.045f, 8, ColSedgeLight, ColBambooWall, ColRattanCord, rot * Quaternion.Euler(86f, 0f, 0f));
-            b.AddWovenBambooTray(P(-4.12f, 3.58f, 5.14f), 0.30f, 0.040f, 8, ColBambooWall, ColSedgeDark, ColRattanCord, rot * Quaternion.Euler(86f, 0f, 0f));
-            b.AddWovenBambooTray(P( 1.72f, 3.76f, 5.14f), 0.34f, 0.042f, 8, ColSedgeLight, ColBambooWall, ColRattanCord, rot * Quaternion.Euler(86f, 0f, 0f));
+            AddLowPolyBambooTray(b, P(-4.72f, 3.82f, 5.14f), 0.38f, 0.045f, 6, ColSedgeLight, ColBambooWall, ColRattanCord, rot * Quaternion.Euler(86f, 0f, 0f));
+            AddLowPolyBambooTray(b, P(-4.12f, 3.58f, 5.14f), 0.30f, 0.040f, 6, ColBambooWall, ColSedgeDark, ColRattanCord, rot * Quaternion.Euler(86f, 0f, 0f));
+            AddLowPolyBambooTray(b, P( 1.72f, 3.76f, 5.14f), 0.34f, 0.042f, 6, ColSedgeLight, ColBambooWall, ColRattanCord, rot * Quaternion.Euler(86f, 0f, 0f));
 
             AppendHangingBambooLantern(b, P(-4.95f, 4.78f, 5.20f), rot, 1.0f);
             AppendHangingBambooLantern(b, P( 3.25f, 4.78f, 5.20f), rot, 1.0f);
 
-            // 7. Tày Vải Chàm Indigo & Brocade Drying Rack (deep -2.4m slope-safe bamboo posts)
-            b.AddCylinderY(P(-6.55f, -2.4f, 3.4f), 4.35f, 0.06f, 0.05f, 6, ColBambooJade, rot);
-            b.AddCylinderY(P(-6.55f, -2.4f, 0.4f), 4.35f, 0.06f, 0.05f, 6, ColBambooJade, rot);
-            b.AddCylinderY(P(-6.55f, 1.88f, -0.05f), 3.9f, 0.045f, 0.045f, 6, ColBambooWall, rot * Quaternion.Euler(90f, 0f, 0f));
-            b.AddBox(P(-6.55f, 1.28f, 2.78f), new Vector3(0.05f, 1.16f, 0.78f), ColTayIndigo, rot);
-            b.AddBox(P(-6.55f, 0.68f, 2.78f), new Vector3(0.06f, 0.10f, 0.78f), ColDaoCrimson, rot);
-            b.AddBox(P(-6.55f, 1.24f, 1.85f), new Vector3(0.05f, 1.22f, 0.78f), ColDaoCrimson, rot);
-            b.AddBox(P(-6.55f, 0.62f, 1.85f), new Vector3(0.06f, 0.10f, 0.78f), ColTurmericGold, rot);
-            b.AddBox(P(-6.55f, 1.28f, 0.92f), new Vector3(0.05f, 1.12f, 0.78f), ColTayIndigo, rot);
-            b.AddBox(P(-6.55f, 0.70f, 0.92f), new Vector3(0.06f, 0.10f, 0.78f), ColTurmericGold, rot);
+            // 7. Twin-Tier Bamboo Drying Poles Draped with Indigo & Crimson Thổ Cẩm Brocade Textiles (deep -2.4m slope-safe bamboo posts + veranda pole!)
+            AppendDrapedThoCamPoleRack(b, P(-6.55f, 0.0f, 1.90f), rot, poleSpanZ: 3.85f, poleHeightY: 1.94f, primaryIndigo: true);
+            AppendDrapedThoCamPoleRack(b, P(-7.32f, 0.0f, 2.35f), rot, poleSpanZ: 2.85f, poleHeightY: 1.56f, primaryIndigo: false);
+            // Cantilevered sunny front-veranda bamboo textile drying pole draped with crimson & indigo brocade sashes
+            b.AddCylinderY(P(-5.65f, 2.48f, 5.42f), 2.35f, 0.036f, 0.036f, 4, ColBambooJade, rot * Quaternion.Euler(0f, 0f, -90f), capTop: false);
+            AppendDrapedBrocadeBannerOnPole(b, P(-4.95f, 2.48f, 5.42f), rot * Quaternion.Euler(0f, 90f, 0f), 0.62f, 0.92f, ColDaoCrimson, ColTurmericGold);
+            AppendDrapedBrocadeBannerOnPole(b, P(-4.15f, 2.48f, 5.42f), rot * Quaternion.Euler(0f, 90f, 0f), 0.62f, 0.86f, ColTayIndigo, ColMadderRose);
 
-            // 8. Lived-In Stilt Undercroft: Firewood Cribs, Chum Sành Jars, Foot-Mortar, Woven Bamboo Chicken Coop (Lồng Gà) & Loom!
-            AppendSplitFirewoodCrib(b, P(-3.45f, 0.0f, -1.55f), rot, rows: 4, colsPerRow: 5, logLenM: 0.96f);
+            // 8. Lived-In Stilt Undercroft: Firewood Cribs, Chum Sành Jars, Carved Stone Rice-Pounding Mortars, Woven Chicken Coops & Courtyard Hens!
+            AppendSplitFirewoodCrib(b, P(-3.45f, 0.0f, -1.55f), rot, rows: 3, colsPerRow: 4, logLenM: 0.96f);
             AppendSplitFirewoodCrib(b, P(-3.45f, 0.0f,  1.55f), rot * Quaternion.Euler(0f, 90f, 0f), rows: 3, colsPerRow: 4, logLenM: 0.84f);
 
-            // Woven bell-domed bamboo chicken coop (lồng gà đan tre) + feed tray & 2 pecking village hens in the undercroft!
+            // Primary & secondary woven bell-domed bamboo chicken coops (lồng gà đan tre) + pecking village hens, rooster & chicks in the undercroft!
             AppendWovenBambooChickenCoop(b, P(0.92f, 0.0f, -1.48f), rot * Quaternion.Euler(0f, 18f, 0f));
+            AppendUndercroftBroodCoopAndRooster(b, P(3.35f, 0.0f, -1.15f), rot * Quaternion.Euler(0f, -28f, 0f));
 
             // Twin glazed chum sành rainwater jars near staircase & front stilt with wooden lids & bamboo dipper
-            b.AddCylinderY(P(2.55f, -0.35f, 6.75f), 0.42f, 0.48f, 0.44f, 8, ColBuffLimestone, rot);
-            b.AddLatheY(P(2.55f, 0.06f, 6.75f), EarthenJarProfile, 10, ColEarthenJar, ColTerracottaDark, rot);
-            b.AddCylinderY(P(2.55f, 1.01f, 6.75f), 0.05f, 0.31f, 0.29f, 10, ColWarmTimber, rot);
-            b.AddTubeAlongPolyline(new[] { P(2.55f, 1.07f, 6.65f), P(2.92f, 1.16f, 7.05f) }, 0.022f, 0.018f, 4, ColBambooWall, ColBambooWall);
+            b.AddCylinderY(P(2.55f, -0.35f, 6.75f), 0.42f, 0.48f, 0.44f, 6, ColBuffLimestone, rot);
+            b.AddLatheY(P(2.55f, 0.06f, 6.75f), EarthenJarProfile, 6, ColEarthenJar, ColTerracottaDark, rot);
+            b.AddCylinderY(P(2.55f, 1.01f, 6.75f), 0.05f, 0.31f, 0.29f, 6, ColWarmTimber, rot);
+            b.AddCylinderY(P(2.55f, 1.07f, 6.65f), 0.56f, 0.020f, 0.018f, 4, ColBambooWall, rot * Quaternion.Euler(50f, 40f, 0f), capTop: false);
 
-            b.AddCylinderY(P(1.75f, -0.35f, 6.45f), 0.38f, 0.38f, 0.35f, 8, ColRiprapLight, rot);
-            b.AddLatheY(P(1.75f, 0.03f, 6.45f), EarthenJarProfile, 10, ColEarthenJar, ColWarmTimber, rot * Quaternion.Euler(0f, 25f, 0f));
-            b.AddTorusRing(P(1.75f, 0.94f, 6.45f), 0.28f, 0.024f, 10, 4, ColDaoCrimson, rot);
+            b.AddCylinderY(P(1.75f, -0.35f, 6.45f), 0.38f, 0.38f, 0.35f, 6, ColRiprapLight, rot);
+            b.AddLatheY(P(1.75f, 0.03f, 6.45f), EarthenJarProfile, 6, ColEarthenJar, ColWarmTimber, rot * Quaternion.Euler(0f, 25f, 0f));
+            AddLowPolyCollarRing(b, P(1.75f, 0.94f, 6.45f), 0.28f, 0.024f, 6, ColDaoCrimson, rot);
 
-            // Undercroft lever rice foot-mortar (cối giã gạo) & woven gùi basket
-            b.AddCylinderY(P(-0.65f, -0.15f, -1.65f), 0.62f, 0.26f, 0.28f, 8, ColBuffLimestone, rot);
-            b.AddBox(P(-1.55f, 0.28f, -1.65f), new Vector3(0.18f, 0.56f, 0.24f), ColDarkTimber, rot);
-            b.AddBox(P(-1.25f, 0.56f, -1.65f), new Vector3(1.65f, 0.09f, 0.10f), ColWarmTimber, rot * Quaternion.Euler(0f, 0f, -10f));
-            b.AddCylinderY(P(-0.65f, 0.42f, 1.85f), 0.54f, 0.18f, 0.26f, 8, ColBambooWall, rot);
+            // Sculpted Monolithic Stone Rice-Pounding Mortars:
+            AppendStoneRiceMortarStation(b, P(-0.65f, 0.0f, -1.65f), rot, includeFootLever: true);
+            AppendStoneRiceMortarStation(b, P(-0.35f, 0.0f,  2.35f), rot * Quaternion.Euler(0f, 35f, 0f), includeFootLever: false);
 
             if (clayTileRoof)
             {
@@ -2529,10 +2693,10 @@ namespace FreeGuy.World
             }
             else
             {
-                // Cluster of red-cloth-sealed Rượu men lá fermentation jars under eaves
-                AppendRedClothSealedWineJar(b, P(1.65f, 0.0f, 1.45f), rot, scale: 0.95f);
-                AppendRedClothSealedWineJar(b, P(2.45f, 0.0f, 1.75f), rot, scale: 0.86f);
-                AppendRedClothSealedWineJar(b, P(2.05f, 0.0f, 2.35f), rot, scale: 0.78f);
+                // Cluster of red-cloth-sealed Rượu men lá fermentation jars with woven bamboo bottle-jackets under eaves
+                AppendRedClothSealedWineJar(b, P(1.65f, 0.0f, 1.45f), rot, scale: 0.95f, includeBambooJacket: true);
+                AppendRedClothSealedWineJar(b, P(2.45f, 0.0f, 1.75f), rot, scale: 0.86f, includeBambooJacket: true);
+                AppendRedClothSealedWineJar(b, P(2.05f, 0.0f, 2.35f), rot, scale: 0.78f, includeBambooJacket: false);
             }
 
             // Populate the signature Tày Foothill Craft Village Courtyard (Preset 6: tay_foothill_terraces, flat 66.20m bench!)
@@ -2545,33 +2709,280 @@ namespace FreeGuy.World
         private static void AppendHangingGarlicBraid(GhibliMeshBuilder b, Vector3 topAnchor, Quaternion rot, float seed)
         {
             Vector3 P(float x, float y, float z) => topAnchor + rot * new Vector3(x, y, z);
-            // Braided dry straw stem + 5 plump clustered ivory-cream highland garlic bulbs (chùm tỏi trắng)!
-            b.AddTubeAlongPolyline(new[] { P(0f, 0f, 0f), P(0.01f, -0.32f, 0.01f), P(-0.01f, -0.64f, 0f) }, 0.022f, 0.015f, 4, ColDryCornHusk, ColSedgeDark);
-            for (int g = 0; g < 5; g++)
+            // Braided dry straw stem + 4 highland garlic bulbs (chùm tỏi trắng)
+            b.AddCylinderY(P(0f, -0.64f, 0f), 0.64f, 0.015f, 0.020f, 3, ColDryCornHusk, rot, capTop: false);
+            for (int g = 0; g < 4; g++)
             {
-                float t = g / 4f;
+                float t = g / 3f;
                 float ang = g * 2.15f + seed;
-                float yBulb = Mathf.Lerp(-0.22f, -0.62f, t);
-                float rOff = 0.046f + (g % 2) * 0.014f;
+                float yBulb = Mathf.Lerp(-0.22f, -0.60f, t);
+                float rOff = 0.044f + (g % 2) * 0.014f;
                 Vector3 bulbPos = P(Mathf.Cos(ang) * rOff, yBulb, Mathf.Sin(ang) * rOff);
-                b.AddGouacheSphere(bulbPos, new Vector3(0.046f, 0.038f, 0.046f), 3, 5, ColDryCornHusk, ColGarlicIvory, rot);
+                AddLowPolyOctahedron(b, bulbPos, new Vector3(0.048f, 0.040f, 0.048f), ColDryCornHusk, ColGarlicIvory, rot);
             }
         }
 
         private static void AppendHangingChiliBundle(GhibliMeshBuilder b, Vector3 topAnchor, Quaternion rot, float seed)
         {
             Vector3 P(float x, float y, float z) => topAnchor + rot * new Vector3(x, y, z);
-            // Rattan cord + jade calyx knot + 6 vibrant crimson sun-dried chili peppers (chùm ớt chỉ thiên đỏ)!
-            b.AddCylinderY(P(0f, -0.22f, 0f), 0.22f, 0.012f, 0.012f, 4, ColRattanCord, rot);
-            b.AddGouacheSphere(P(0f, -0.24f, 0f), new Vector3(0.052f, 0.036f, 0.052f), 3, 5, ColMossStone, ColBambooJade, rot);
-            for (int p = 0; p < 6; p++)
+            // Rattan cord + jade calyx knot + 5 vibrant crimson sun-dried chili peppers (chùm ớt chỉ thiên đỏ)
+            b.AddCylinderY(P(0f, -0.22f, 0f), 0.22f, 0.012f, 0.012f, 3, ColRattanCord, rot, capTop: false);
+            AddLowPolyOctahedron(b, P(0f, -0.24f, 0f), new Vector3(0.052f, 0.036f, 0.052f), ColMossStone, ColBambooJade, rot);
+            for (int p = 0; p < 5; p++)
             {
-                float ang = (p / 6f) * Mathf.PI * 2f + seed * 0.6f;
+                float ang = (p / 5f) * Mathf.PI * 2f + seed * 0.6f;
                 float tierY = -0.30f - (p % 3) * 0.11f;
                 float rad = 0.045f + (p % 2) * 0.020f;
                 Quaternion podRot = rot * Quaternion.Euler(162f + Mathf.Sin(ang) * 18f, 0f, -Mathf.Cos(ang) * 18f);
                 Color32 podCol = (p % 3 == 0) ? ColDaoCrimson : ColChiliBright;
-                b.AddCylinderY(P(Mathf.Cos(ang) * rad, tierY, Mathf.Sin(ang) * rad), 0.16f, 0.022f, 0.004f, 4, podCol, podRot);
+                b.AddCylinderY(P(Mathf.Cos(ang) * rad, tierY, Mathf.Sin(ang) * rad), 0.16f, 0.022f, 0.004f, 3, podCol, podRot, capTop: false);
+            }
+        }
+
+        private static void AppendVerandaFlowerBox(GhibliMeshBuilder b, Vector3 center, Quaternion rot, float widthX, int seed)
+        {
+            Vector3 P(float x, float y, float z) => center + rot * new Vector3(x, y, z);
+
+            // Carved hardwood planter trough + dark-timber end straps + twin corbel support brackets
+            b.AddFrustumBox(P(0f, -0.14f, 0f), new Vector2(widthX - 0.08f, 0.22f), new Vector2(widthX, 0.28f), 0.22f, ColDarkTimber, ColWarmTimber, rot);
+            b.AddBox(P(0f, 0.09f, 0f), new Vector3(widthX + 0.04f, 0.035f, 0.30f), ColBambooWall, rot);
+            b.AddBox(P(0f, 0.07f, 0f), new Vector3(widthX - 0.08f, 0.035f, 0.22f), ColDarkTimber, rot); // Rich dark garden soil
+            foreach (float bx in new[] { -widthX * 0.34f, widthX * 0.34f })
+            {
+                b.AddBox(P(bx, -0.20f, -0.06f), new Vector3(0.055f, 0.16f, 0.18f), ColDarkTimber, rot * Quaternion.Euler(28f, 0f, 0f));
+            }
+
+            // Lush foliage puffs + trailing vine stems + blooming crimson-red & marigold-gold blossoms
+            const int bushCnt = 3;
+            for (int i = 0; i < bushCnt; i++)
+            {
+                float fx = Mathf.Lerp(-widthX * 0.34f, widthX * 0.34f, i / (float)(bushCnt - 1));
+                Color32 leafCol = (i % 2 == 0) ? ColMeadowCrown : ColBushingGreen;
+                b.AddOrganicFoliagePuff(P(fx, 0.16f, 0.01f), P(fx, 0f, 0f), new Vector3(0.20f, 0.12f, 0.16f), 3, 4, leafCol, 0.08f, seed + i * 1.3f);
+            }
+            for (int v = 0; v < 2; v++)
+            {
+                float vx = (v == 0 ? -0.26f : 0.24f) * widthX;
+                b.AddBox(P(vx, -0.05f, 0.16f), new Vector3(0.022f, 0.30f, 0.022f), ColBushingGreen, rot * Quaternion.Euler(14f, 0f, v == 0 ? 8f : -8f));
+            }
+
+            const int bloomCount = 5;
+            for (int fl = 0; fl < bloomCount; fl++)
+            {
+                float bx = Mathf.Lerp(-widthX * 0.38f, widthX * 0.38f, fl / (float)(bloomCount - 1));
+                float bz = ((fl + seed) % 2 == 0) ? 0.06f : -0.04f;
+                float by = 0.23f + ((fl * 5 + seed) % 3) * 0.028f;
+                bool redBloom = ((fl + seed) % 2 == 0);
+                Color32 petalOuter = redBloom ? ColDaoCrimson : ColMaizeDeep;
+                Color32 stamenCol = redBloom ? ColTurmericGold : ColGarlicIvory;
+
+                AddLowPolyOctahedron(b, P(bx, by, bz), new Vector3(0.064f, 0.050f, 0.064f), petalOuter, stamenCol, rot);
+            }
+        }
+
+        private static void AppendHearthSmokeVentAndChimneyPots(GhibliMeshBuilder b, Vector3 ventOrigin, Quaternion rot, bool clayTileRoof)
+        {
+            Vector3 P(float x, float y, float z) => ventOrigin + rot * new Vector3(x, y, z);
+
+            // Sloped-skirt timber kitchen hearth smoke-vent dormer (cửa thoát khói bếp lửa sàn)
+            b.AddFrustumBox(P(0f, -0.45f, 0f), new Vector2(1.52f, 1.18f), new Vector2(1.36f, 1.02f), 0.88f, ColDarkTimber, ColWarmTimber, rot);
+            // Louvered smoke-outlet slats on front & rear cheeks
+            foreach (float sz in new[] { -0.52f, 0.52f })
+            {
+                for (int sl = 0; sl < 3; sl++)
+                {
+                    b.AddBox(P(0f, 0.08f + sl * 0.11f, sz), new Vector3(1.18f, 0.038f, 0.05f), ColBambooWall, rot * Quaternion.Euler(sz > 0f ? 24f : -24f, 0f, 0f));
+                }
+            }
+            Color32 hoodCol = clayTileRoof ? ColTerracottaDark : ColPalmThatchDark;
+            b.AddGableRoof(P(0f, 0.42f, 0f), 1.68f, 0.38f, 1.28f, hoodCol, ColDarkTimber, rot * Quaternion.Euler(0f, 90f, 0f));
+
+            // Twin earthenware clay chimney pots (ống khói gốm đất nung) with flared collars & conical rain caps
+            Vector2[] chimneyPotProf =
+            {
+                new Vector2(0.145f, 0.00f),
+                new Vector2(0.135f, 0.22f),
+                new Vector2(0.118f, 0.52f),
+                new Vector2(0.156f, 0.62f),
+                new Vector2(0.142f, 0.68f),
+                new Vector2(0.105f, 0.68f)
+            };
+            foreach (float cx in new[] { -0.36f, 0.36f })
+            {
+                float potScale = (cx < 0f) ? 1.0f : 0.88f;
+                Vector3 potBase = P(cx, 0.56f, 0f);
+                b.AddLatheY(potBase, chimneyPotProf, 6, ColEarthenJar, ColTerracotta, rot);
+                AddLowPolyCollarRing(b, potBase + Vector3.up * 0.48f, 0.128f, 0.016f, 6, ColTerracottaDark, rot);
+                // Soot-darkened inner flue mouth + 3 iron cap struts + conical terracotta rain-cap
+                b.AddCylinderY(potBase + Vector3.up * 0.65f, 0.04f, 0.102f, 0.098f, 5, ColSluiceVoid, rot);
+                for (int st = 0; st < 3; st++)
+                {
+                    float sa = st * Mathf.PI * 2f / 3f;
+                    b.AddCylinderY(potBase + rot * new Vector3(Mathf.Cos(sa) * 0.10f, 0.67f, Mathf.Sin(sa) * 0.10f), 0.13f, 0.010f, 0.010f, 3, ColSteelDark, rot, capTop: false);
+                }
+                b.AddCylinderY(potBase + Vector3.up * (0.78f * potScale + 0.08f), 0.11f, 0.21f, 0.02f, 6, ColTerracottaDark, rot);
+            }
+        }
+
+        private static void AppendDrapedBrocadeBannerOnPole(
+            GhibliMeshBuilder b,
+            Vector3 poleAnchor,
+            Quaternion rot,
+            float clothWidthZ,
+            float dropHeightY,
+            Color32 mainCol,
+            Color32 accentCol)
+        {
+            Vector3 P(float x, float y, float z) => poleAnchor + rot * new Vector3(x, y, z);
+
+            // Rounded cloth fold wrapped cleanly over the horizontal bamboo drying pole + twin hanging front/back brocade panels
+            b.AddCylinderY(P(0f, 0.012f, -clothWidthZ * 0.5f), clothWidthZ, 0.052f, 0.052f, 5, mainCol, rot * Quaternion.Euler(90f, 0f, 0f), capTop: false);
+            Vector3 bannerMid = P(0f, -dropHeightY * 0.5f, 0f);
+            b.AddBox(bannerMid, new Vector3(0.054f, dropHeightY, clothWidthZ), mainCol, rot);
+
+            // Woven Tày & Red Dao geometric brocade bands + 3D diamond medallions + ivory warp-fringe hem
+            b.AddBox(bannerMid + Vector3.up * (dropHeightY * 0.22f), new Vector3(0.062f, 0.085f, clothWidthZ), accentCol, rot);
+            b.AddBox(bannerMid - Vector3.up * (dropHeightY * 0.24f), new Vector3(0.062f, 0.085f, clothWidthZ), ColTurmericGold, rot);
+            b.AddBox(P(0f, -dropHeightY - 0.045f, 0f), new Vector3(0.058f, 0.09f, clothWidthZ), ColCreamMarking, rot);
+
+            foreach (float sideSign in new[] { -1f, 1f })
+            {
+                Quaternion faceRot = rot * Quaternion.Euler(0f, sideSign > 0f ? 90f : -90f, 0f);
+                AddLeanTayStarMedallion(
+                    b,
+                    bannerMid + rot * new Vector3(sideSign * 0.030f, 0f, 0f),
+                    faceRot,
+                    Mathf.Min(0.135f, clothWidthZ * 0.18f),
+                    0.012f,
+                    accentCol,
+                    ColTurmericGold);
+            }
+        }
+
+        private static void AppendDrapedThoCamPoleRack(
+            GhibliMeshBuilder b,
+            Vector3 origin,
+            Quaternion rot,
+            float poleSpanZ,
+            float poleHeightY,
+            bool primaryIndigo)
+        {
+            Vector3 P(float x, float y, float z) => origin + rot * new Vector3(x, y, z);
+            float halfZ = poleSpanZ * 0.5f;
+
+            // Deep -2.4m slope-safe bamboo upright posts + rattan lashings + horizontal bamboo drying pole
+            foreach (float sz in new[] { -halfZ + 0.22f, halfZ - 0.22f })
+            {
+                b.AddCylinderY(P(0f, -2.4f, sz), poleHeightY + 2.52f, 0.056f, 0.046f, 5, ColBambooJade, rot, capTop: false);
+                AddLowPolyCollarRing(b, P(0f, poleHeightY, sz), 0.062f, 0.015f, 5, ColRattanCord, rot);
+            }
+            b.AddCylinderY(P(0f, poleHeightY, -halfZ - 0.12f), poleSpanZ + 0.24f, 0.042f, 0.042f, 5, ColBambooWall, rot * Quaternion.Euler(90f, 0f, 0f));
+
+            int count = poleSpanZ > 3.2f ? 3 : 2;
+            for (int i = 0; i < count; i++)
+            {
+                float zOff = (count == 2)
+                    ? Mathf.Lerp(-halfZ * 0.48f, halfZ * 0.48f, i)
+                    : Mathf.Lerp(-halfZ * 0.62f, halfZ * 0.62f, i / 2f);
+                bool useIndigo = primaryIndigo ? (i % 2 == 0) : (i % 2 == 1);
+                Color32 mainCloth = useIndigo ? ColTayIndigo : ColDaoCrimson;
+                Color32 accent = useIndigo ? ColDaoCrimson : ColTurmericGold;
+                float dropH = (poleHeightY - 0.48f) * (0.90f + (i % 2) * 0.08f);
+                AppendDrapedBrocadeBannerOnPole(b, P(0f, poleHeightY, zOff), rot, 0.78f, dropH, mainCloth, accent);
+            }
+        }
+
+        private static void AppendStoneRiceMortarStation(GhibliMeshBuilder b, Vector3 origin, Quaternion rot, bool includeFootLever)
+        {
+            Vector3 P(float x, float y, float z) => origin + rot * new Vector3(x, y, z);
+
+            // Lathe-carved monolithic limestone rice-pounding mortar (cối đá giã gạo nguyên khối)
+            Vector2[] stoneMortarProf =
+            {
+                new Vector2(0.02f, -0.28f),
+                new Vector2(0.32f, -0.28f),
+                new Vector2(0.28f,  0.04f),
+                new Vector2(0.26f,  0.24f),
+                new Vector2(0.35f,  0.48f),
+                new Vector2(0.36f,  0.56f),
+                new Vector2(0.24f,  0.56f)
+            };
+            b.AddLatheY(origin, stoneMortarProf, 6, ColRiprapStone, ColBuffLimestone, rot);
+            b.AddCylinderY(P(0f, 0.44f, 0f), 0.08f, 0.24f, 0.22f, 6, ColRiprapDark, rot);
+            // Mound of husked golden-ivory highland sticky rice (gạo nếp nương) inside stone basin
+            b.AddCylinderY(P(0f, 0.49f, 0f), 0.065f, 0.19f, 0.06f, 6, ColGarlicIvory, rot);
+
+            if (includeFootLever)
+            {
+                // Foot-operated lever pestle (cối giã gạo cần đạp): twin mortised fulcrum posts + iron pivot pin + hammer-nose beam
+                foreach (float fz in new[] { -0.18f, 0.18f })
+                {
+                    b.AddBox(P(-0.98f, 0.22f, fz), new Vector3(0.14f, 0.68f, 0.10f), ColDarkTimber, rot);
+                }
+                b.AddCylinderY(P(-0.98f, 0.44f, -0.24f), 0.48f, 0.024f, 0.024f, 4, ColSteelDark, rot * Quaternion.Euler(90f, 0f, 0f));
+                Quaternion beamRot = rot * Quaternion.Euler(0f, 0f, -11f);
+                b.AddBox(P(-0.72f, 0.50f, 0f), new Vector3(1.68f, 0.095f, 0.11f), ColWarmTimber, beamRot);
+                // Vertical hardwood pounding head (đầu chày giã) plunging toward stone mortar bowl
+                b.AddCylinderY(P(-0.02f, 0.48f, 0f), 0.36f, 0.055f, 0.068f, 5, ColDarkTimber, rot * Quaternion.Euler(0f, 0f, 8f));
+            }
+            else
+            {
+                // Heavy waisted hardwood hand pestle (chày gỗ giã gạo) resting in mortar + woven nong tre winnowing tray & gùi basket
+                b.AddCylinderY(P(-0.04f, 0.50f, -0.02f), 0.72f, 0.052f, 0.044f, 5, ColDarkTimber, rot * Quaternion.Euler(14f, 0f, -20f));
+                AddLowPolyCollarRing(b, P(0.10f, 0.86f, 0.08f), 0.046f, 0.012f, 5, ColBambooWall, rot * Quaternion.Euler(-22f, 0f, -20f));
+                AddLowPolyBambooTray(b, P(0.68f, 0.02f, 0.18f), 0.38f, 0.042f, 6, ColSedgeLight, ColBambooWall, ColRattanCord, rot);
+                b.AddCylinderY(P(0.68f, 0.03f, 0.18f), 0.055f, 0.25f, 0.08f, 6, ColGarlicIvory, rot);
+                b.AddCylinderY(P(-0.56f, 0.0f, 0.42f), 0.52f, 0.17f, 0.25f, 6, ColBambooWall, rot);
+                AddLowPolyCollarRing(b, P(-0.56f, 0.52f, 0.42f), 0.25f, 0.018f, 6, ColRattanCord, rot);
+            }
+        }
+
+        private static void AppendUndercroftBroodCoopAndRooster(GhibliMeshBuilder b, Vector3 origin, Quaternion rot)
+        {
+            Vector3 P(float x, float y, float z) => origin + rot * new Vector3(x, y, z);
+
+            // Smaller woven conical bamboo brood coop (lồng úm gà con) + split-bamboo water/grain feeding trough
+            const float rBase = 0.40f;
+            AddLowPolyCollarRing(b, P(0f, 0.03f, 0f), rBase, 0.016f, 5, ColRattanCord, rot);
+            AddLowPolyCollarRing(b, P(0f, 0.24f, 0f), rBase * 0.78f, 0.014f, 5, ColBambooJade, rot);
+            AddLowPolyCollarRing(b, P(0f, 0.44f, 0f), 0.10f, 0.014f, 4, ColRattanCord, rot);
+            for (int r = 0; r < 5; r++)
+            {
+                float a = r * Mathf.PI * 2f / 5f;
+                Vector3 p0 = P(Mathf.Cos(a) * rBase, 0.02f, Mathf.Sin(a) * rBase);
+                Vector3 p1 = P(Mathf.Cos(a) * 0.09f, 0.44f, Mathf.Sin(a) * 0.09f);
+                Vector3 d = p1 - p0;
+                float len = d.magnitude;
+                if (len > 0.01f)
+                {
+                    b.AddCylinderY(p0, len, 0.012f, 0.010f, 3, ColBambooWall, Quaternion.FromToRotation(Vector3.up, d / len), capTop: false);
+                }
+            }
+            // Hollowed green split-bamboo feeding trough (máng tre) with golden paddy grain
+            b.AddCylinderY(P(-0.58f, 0.05f, 0.48f), 0.72f, 0.055f, 0.055f, 5, ColBambooJade, rot * Quaternion.Euler(0f, 0f, -90f));
+            b.AddBox(P(-0.22f, 0.085f, 0.48f), new Vector3(0.62f, 0.03f, 0.07f), ColMaizeGold, rot);
+
+            // Proud Tày Village Rooster (gà trống bản) with golden-copper hackles, crimson comb & arched sickle tail
+            Quaternion rRot = rot * Quaternion.Euler(0f, 38f, 0f);
+            Vector3 rPos = P(-0.18f, 0.02f, 0.78f);
+            AddLowPolyOctahedron(b, rPos + Vector3.up * 0.16f, new Vector3(0.100f, 0.092f, 0.138f), ColDarkTimber, ColDaoCrimson, rRot);
+            b.AddCylinderY(rPos + rRot * new Vector3(0f, 0.18f, 0.08f), 0.11f, 0.055f, 0.038f, 4, ColMaizeDeep, rRot * Quaternion.Euler(-14f, 0f, 0f), capTop: false);
+            AddLowPolyOctahedron(b, rPos + rRot * new Vector3(0f, 0.29f, 0.11f), new Vector3(0.048f, 0.048f, 0.052f), ColMaizeGold, ColTurmericGold, rRot);
+            b.AddBox(rPos + rRot * new Vector3(0f, 0.34f, 0.11f), new Vector3(0.016f, 0.046f, 0.056f), ColChiliBright, rRot);
+            b.AddCylinderY(rPos + rRot * new Vector3(0f, 0.28f, 0.15f), 0.042f, 0.015f, 0.002f, 3, ColTurmericGold, rRot * Quaternion.Euler(90f, 0f, 0f), capTop: false);
+            b.AddBox(rPos + rRot * new Vector3(0f, 0.24f, -0.17f), new Vector3(0.036f, 0.11f, 0.14f), ColNetOlive, rRot * Quaternion.Euler(-38f, 0f, 0f));
+
+            // Companion pecking hen + 3 golden-yellow chicks (đàn gà con)
+            Quaternion hRot = rot * Quaternion.Euler(0f, -44f, 0f);
+            Vector3 hPos = P(0.32f, 0.01f, 0.62f);
+            AddLowPolyOctahedron(b, hPos + Vector3.up * 0.13f, new Vector3(0.090f, 0.078f, 0.120f), ColDarkTimber, ColWarmTimber, hRot);
+            AddLowPolyOctahedron(b, hPos + hRot * new Vector3(0f, 0.17f, 0.10f), new Vector3(0.046f, 0.046f, 0.048f), ColWarmTimber, ColSedgeLight, hRot * Quaternion.Euler(28f, 0f, 0f));
+            b.AddBox(hPos + hRot * new Vector3(0f, 0.21f, 0.10f), new Vector3(0.014f, 0.028f, 0.038f), ColChiliBright, hRot);
+            foreach ((float cx, float cz, float cyaw) in new[] { (0.14f, 0.44f, 15f), (0.48f, 0.38f, -65f), (0.26f, 0.84f, 110f) })
+            {
+                Vector3 cPos = P(cx, 0.045f, cz);
+                Quaternion cRot = rot * Quaternion.Euler(0f, cyaw, 0f);
+                AddLowPolyOctahedron(b, cPos, new Vector3(0.040f, 0.038f, 0.048f), ColMaizeGold, ColTurmericGold, cRot);
             }
         }
 
@@ -2582,59 +2993,67 @@ namespace FreeGuy.World
             const float coopH = 0.62f;
 
             // Grounded rattan base hoop + 3 horizontal woven bamboo belly hoops + top carry handle ring (lồng nhốt gà đan tre)
-            b.AddCylinderY(P(0f, -0.18f, 0f), 0.20f, baseR * 1.03f, baseR, 8, ColBuffLimestone, rot);
+            b.AddCylinderY(P(0f, -0.18f, 0f), 0.20f, baseR * 1.03f, baseR, 6, ColBuffLimestone, rot);
             float[] hoopHeights = { 0.03f, 0.25f, 0.48f };
             float[] hoopRadii   = { baseR, baseR * 0.88f, baseR * 0.56f };
             for (int h = 0; h < hoopHeights.Length; h++)
             {
-                b.AddTorusRing(P(0f, hoopHeights[h], 0f), hoopRadii[h], 0.018f, 8, 3, (h % 2 == 0) ? ColRattanCord : ColBambooJade, rot);
+                AddLowPolyCollarRing(b, P(0f, hoopHeights[h], 0f), hoopRadii[h], 0.018f, 6, (h % 2 == 0) ? ColRattanCord : ColBambooJade, rot);
             }
-            b.AddTorusRing(P(0f, coopH + 0.02f, 0f), 0.12f, 0.016f, 6, 3, ColRattanCord, rot);
+            AddLowPolyCollarRing(b, P(0f, coopH + 0.02f, 0f), 0.12f, 0.016f, 5, ColRattanCord, rot);
 
-            // 8 Arched split-bamboo meridian ribs forming the classic open-lattice Vietnamese bell-dome chicken coop!
+            // 8 Arched split-bamboo meridian ribs forming the open-lattice Vietnamese bell-dome chicken coop
             const int ribCount = 8;
             for (int r = 0; r < ribCount; r++)
             {
                 float ang = (r / (float)ribCount) * Mathf.PI * 2f;
                 float ca = Mathf.Cos(ang);
                 float sa = Mathf.Sin(ang);
-                b.AddTubeAlongPolyline(
-                    new[]
-                    {
-                        P(ca * baseR, 0.02f, sa * baseR),
-                        P(ca * baseR * 0.92f, 0.26f, sa * baseR * 0.92f),
-                        P(ca * baseR * 0.66f, 0.48f, sa * baseR * 0.66f),
-                        P(ca * 0.11f, coopH + 0.02f, sa * 0.11f)
-                    },
-                    0.014f, 0.011f, 3, ColBambooWall, ColSedgeLight);
+                Vector3 p0 = P(ca * baseR, 0.02f, sa * baseR);
+                Vector3 p1 = P(ca * baseR * 0.88f, 0.30f, sa * baseR * 0.88f);
+                Vector3 p2 = P(ca * 0.11f, coopH + 0.02f, sa * 0.11f);
+                Vector3 d0 = p1 - p0;
+                Vector3 d1 = p2 - p1;
+                if (d0.magnitude > 0.01f)
+                {
+                    b.AddCylinderY(p0, d0.magnitude, 0.014f, 0.012f, 3, ColBambooWall, Quaternion.FromToRotation(Vector3.up, d0.normalized), capTop: false);
+                }
+                if (d1.magnitude > 0.01f)
+                {
+                    b.AddCylinderY(p1, d1.magnitude, 0.012f, 0.010f, 3, ColSedgeLight, Quaternion.FromToRotation(Vector3.up, d1.normalized), capTop: false);
+                }
             }
-            // Small sliding bamboo coop door frame on +Z front + woven bamboo grain dish + 2 pecking village hens (gà bản)!
+            // Small sliding bamboo coop door frame on +Z front + woven bamboo grain dish + 3 pecking village hens (gà bản)
             b.AddBox(P(0f, 0.18f, baseR * 0.95f), new Vector3(0.24f, 0.26f, 0.035f), ColWarmTimber, rot);
-            b.AddWovenBambooTray(P(0.68f, 0.01f, 0.36f), 0.20f, 0.032f, 8, ColSedgeLight, ColBambooWall, ColRattanCord, rot);
-            b.AddCylinderY(P(0.68f, 0.022f, 0.36f), 0.024f, 0.13f, 0.08f, 6, ColMaizeGold, rot);
+            AddLowPolyBambooTray(b, P(0.68f, 0.01f, 0.36f), 0.22f, 0.034f, 6, ColSedgeLight, ColBambooWall, ColRattanCord, rot);
+            b.AddCylinderY(P(0.68f, 0.022f, 0.36f), 0.026f, 0.15f, 0.09f, 5, ColMaizeGold, rot);
 
-            (Vector3 henPos, float henYaw, Color32 plumage)[] hens =
+            (Vector3 henPos, float henYaw, float headPitch, Color32 plumage)[] hens =
             {
-                (P(0.06f, 0.02f, 0.04f), 25f, ColTerracotta),
-                (P(0.46f, 0.01f, 0.54f), -52f, ColSedgeLight)
+                (P( 0.06f, 0.02f, 0.04f),  25f,  0f, ColTerracotta),
+                (P( 0.48f, 0.01f, 0.56f), -52f, 26f, ColSedgeLight),
+                (P( 0.88f, 0.01f, 0.22f), -128f, 22f, ColEarthenJar)
             };
-            foreach (var (henPos, henYaw, plumage) in hens)
+            foreach (var (henPos, henYaw, headPitch, plumage) in hens)
             {
                 Quaternion hRot = rot * Quaternion.Euler(0f, henYaw, 0f);
-                b.AddGouacheSphere(henPos + Vector3.up * 0.13f, new Vector3(0.085f, 0.075f, 0.115f), 3, 5, ColDarkTimber, plumage, hRot);
-                b.AddGouacheSphere(henPos + hRot * new Vector3(0f, 0.21f, 0.09f), new Vector3(0.045f, 0.045f, 0.048f), 3, 5, plumage, plumage, hRot);
-                b.AddBox(henPos + hRot * new Vector3(0f, 0.26f, 0.09f), new Vector3(0.014f, 0.032f, 0.042f), ColChiliBright, hRot);
-                b.AddCylinderY(henPos + hRot * new Vector3(0f, 0.20f, 0.13f), 0.035f, 0.014f, 0.002f, 4, ColTurmericGold, hRot * Quaternion.Euler(90f, 0f, 0f));
-                b.AddBox(henPos + hRot * new Vector3(0f, 0.18f, -0.11f), new Vector3(0.035f, 0.08f, 0.07f), ColDarkTimber, hRot * Quaternion.Euler(-28f, 0f, 0f));
+                Quaternion nkRot = hRot * Quaternion.Euler(headPitch, 0f, 0f);
+                float hy = headPitch > 10f ? 0.16f : 0.21f;
+                float hz = headPitch > 10f ? 0.11f : 0.09f;
+                AddLowPolyOctahedron(b, henPos + Vector3.up * 0.13f, new Vector3(0.092f, 0.082f, 0.122f), ColDarkTimber, plumage, hRot);
+                AddLowPolyOctahedron(b, henPos + hRot * new Vector3(0f, hy, hz), new Vector3(0.048f, 0.048f, 0.050f), plumage, plumage, nkRot);
+                b.AddBox(henPos + hRot * new Vector3(0f, hy + 0.048f, hz), new Vector3(0.014f, 0.032f, 0.042f), ColChiliBright, nkRot);
+                b.AddCylinderY(henPos + hRot * new Vector3(0f, hy - 0.01f, hz + 0.04f), 0.036f, 0.014f, 0.002f, 3, ColTurmericGold, nkRot * Quaternion.Euler(90f, 0f, 0f), capTop: false);
+                b.AddBox(henPos + hRot * new Vector3(0f, 0.18f, -0.11f), new Vector3(0.038f, 0.085f, 0.075f), ColDarkTimber, hRot * Quaternion.Euler(-28f, 0f, 0f));
             }
         }
 
         private static void AppendHangingMaizeBundle(GhibliMeshBuilder b, Vector3 topAnchor, Quaternion rot, float seed)
         {
             Vector3 P(float x, float y, float z) => topAnchor + rot * new Vector3(x, y, z);
-            // Rattan cord + splayed dry corn-husk crown (lá bi ngô khô) + 4 clustered golden/amber maize cobs!
-            b.AddCylinderY(P(0f, -0.24f, 0f), 0.26f, 0.014f, 0.014f, 4, ColRattanCord, rot);
-            b.AddCylinderY(P(0f, -0.36f, 0f), 0.18f, 0.15f, 0.03f, 6, ColDryCornHusk, rot);
+            // Rattan cord + splayed dry corn-husk crown (lá bi ngô khô) + 4 clustered golden/amber maize cobs
+            b.AddCylinderY(P(0f, -0.24f, 0f), 0.26f, 0.014f, 0.014f, 3, ColRattanCord, rot, capTop: false);
+            b.AddCylinderY(P(0f, -0.36f, 0f), 0.18f, 0.15f, 0.03f, 5, ColDryCornHusk, rot, capTop: false);
             for (int c = 0; c < 4; c++)
             {
                 float ang = (c / 4f) * Mathf.PI * 2f + seed * 0.45f;
@@ -2642,18 +3061,18 @@ namespace FreeGuy.World
                 float dropY = (c % 2 == 0) ? -0.62f : -0.69f;
                 Color32 cobCol = (c % 3 == 0) ? ColMaizeDeep : ColMaizeGold;
                 Quaternion cobRot = rot * Quaternion.Euler(Mathf.Sin(ang) * 16f, 0f, -Mathf.Cos(ang) * 16f);
-                b.AddCylinderY(P(Mathf.Cos(ang) * ringR, dropY, Mathf.Sin(ang) * ringR), 0.32f, 0.038f, 0.052f, 5, cobCol, cobRot);
+                b.AddCylinderY(P(Mathf.Cos(ang) * ringR, dropY, Mathf.Sin(ang) * ringR), 0.32f, 0.038f, 0.052f, 4, cobCol, cobRot);
             }
         }
 
         private static void AppendHangingBambooLantern(GhibliMeshBuilder b, Vector3 topAnchor, Quaternion rot, float scale)
         {
             Vector3 P(float x, float y, float z) => topAnchor + rot * new Vector3(x * scale, y * scale, z * scale);
-            b.AddCylinderY(P(0f, -0.24f, 0f), 0.24f * scale, 0.012f * scale, 0.012f * scale, 4, ColRattanCord, rot);
-            b.AddCylinderY(P(0f, -0.27f, 0f), 0.04f * scale, 0.16f * scale, 0.12f * scale, 8, ColDarkTimber, rot);
-            b.AddCylinderY(P(0f, -0.58f, 0f), 0.32f * scale, 0.12f * scale, 0.135f * scale, 8, ColLanternBulb, rot);
-            b.AddCylinderY(P(0f, -0.61f, 0f), 0.035f * scale, 0.14f * scale, 0.15f * scale, 8, ColDarkTimber, rot);
-            b.AddCylinderY(P(0f, -0.76f, 0f), 0.15f * scale, 0.012f * scale, 0.035f * scale, 5, ColDaoCrimson, rot);
+            b.AddCylinderY(P(0f, -0.24f, 0f), 0.24f * scale, 0.012f * scale, 0.012f * scale, 3, ColRattanCord, rot, capTop: false);
+            b.AddCylinderY(P(0f, -0.27f, 0f), 0.04f * scale, 0.16f * scale, 0.12f * scale, 5, ColDarkTimber, rot);
+            b.AddCylinderY(P(0f, -0.58f, 0f), 0.32f * scale, 0.12f * scale, 0.135f * scale, 5, ColLanternBulb, rot, capTop: false);
+            b.AddCylinderY(P(0f, -0.61f, 0f), 0.035f * scale, 0.14f * scale, 0.15f * scale, 5, ColDarkTimber, rot);
+            b.AddCylinderY(P(0f, -0.76f, 0f), 0.15f * scale, 0.012f * scale, 0.035f * scale, 4, ColDaoCrimson, rot, capTop: false);
         }
 
         private static void AppendSplitFirewoodCrib(GhibliMeshBuilder b, Vector3 origin, Quaternion rot, int rows, int colsPerRow, float logLenM)
@@ -2667,7 +3086,7 @@ namespace FreeGuy.World
             {
                 foreach (float sz in new[] { -logLenM * 0.34f, logLenM * 0.34f })
                 {
-                    b.AddCylinderY(P(sx, -0.25f, sz), cribH + 0.25f, 0.036f, 0.032f, 5, ColDarkTimber, rot);
+                    b.AddCylinderY(P(sx, -0.25f, sz), cribH + 0.25f, 0.036f, 0.032f, 4, ColDarkTimber, rot, capTop: false);
                 }
             }
             for (int r = 0; r < rows; r++)
@@ -2678,12 +3097,12 @@ namespace FreeGuy.World
                 {
                     float xLog = -((cnt - 1) * 0.132f) * 0.5f + c * 0.132f;
                     Color32 logCol = ((r + c) % 2 == 0) ? ColWarmTimber : ColDarkTimber;
-                    b.AddCylinderY(P(xLog, yLog, -logLenM * 0.5f), logLenM, 0.058f, 0.054f, 5, logCol, rot * Quaternion.Euler(90f, 0f, 0f));
+                    b.AddCylinderY(P(xLog, yLog, -logLenM * 0.5f), logLenM, 0.058f, 0.054f, 4, logCol, rot * Quaternion.Euler(90f, 0f, 0f));
                 }
             }
         }
 
-        private static void AppendRedClothSealedWineJar(GhibliMeshBuilder b, Vector3 basePos, Quaternion rot, float scale)
+        private static void AppendRedClothSealedWineJar(GhibliMeshBuilder b, Vector3 basePos, Quaternion rot, float scale, bool includeBambooJacket = false)
         {
             Vector3 P(float x, float y, float z) => basePos + rot * new Vector3(x * scale, y * scale, z * scale);
             Vector2[] prof =
@@ -2696,12 +3115,27 @@ namespace FreeGuy.World
                 new Vector2(0.20f * scale, 0.93f * scale),
                 new Vector2(0.02f * scale, 0.94f * scale)
             };
-            b.AddLatheY(basePos, prof, 10, ColEarthenJar, GhibliMeshBuilder.ScaleRgb(ColEarthenJar, 1.18f), rot);
-            // Draped vibrant madder-red cloth cap + braided bamboo twine tie + diamond red calligraphy wine label!
-            b.AddCylinderY(P(0f, 0.82f, 0f), 0.15f * scale, 0.27f * scale, 0.20f * scale, 10, ColDaoCrimson, rot);
-            b.AddTorusRing(P(0f, 0.88f, 0f), 0.21f * scale, 0.018f * scale, 10, 4, ColBambooWall, rot);
-            b.AddBox(P(0f, 0.54f, 0.355f), new Vector3(0.21f * scale, 0.21f * scale, 0.025f * scale), ColDaoCrimson, rot * Quaternion.Euler(-8f, 0f, 45f));
-            b.AddBox(P(0f, 0.54f, 0.365f), new Vector3(0.13f * scale, 0.13f * scale, 0.020f * scale), ColTurmericGold, rot * Quaternion.Euler(-8f, 0f, 45f));
+            b.AddLatheY(basePos, prof, 6, ColEarthenJar, GhibliMeshBuilder.ScaleRgb(ColEarthenJar, 1.18f), rot);
+            if (includeBambooJacket)
+            {
+                AddLowPolyBambooJarJacket(
+                    b,
+                    basePos,
+                    height: 0.94f * scale,
+                    baseRadius: 0.21f * scale,
+                    bellyRadius: 0.36f * scale,
+                    neckRadius: 0.25f * scale,
+                    meridians: 6,
+                    rattanDark: ColRattanCord,
+                    bambooLight: ColSedgeLight,
+                    rot: rot);
+            }
+            // Draped vibrant madder-red cloth cap + braided bamboo twine tie + diamond red calligraphy wine label
+            b.AddCylinderY(P(0f, 0.82f, 0f), 0.15f * scale, 0.27f * scale, 0.20f * scale, 6, ColDaoCrimson, rot);
+            AddLowPolyCollarRing(b, P(0f, 0.88f, 0f), 0.21f * scale, 0.018f * scale, 6, ColBambooWall, rot);
+            float labelOutZ = includeBambooJacket ? 0.376f : 0.355f;
+            b.AddBox(P(0f, 0.54f, labelOutZ), new Vector3(0.21f * scale, 0.21f * scale, 0.025f * scale), ColDaoCrimson, rot * Quaternion.Euler(-8f, 0f, 45f));
+            b.AddBox(P(0f, 0.54f, labelOutZ + 0.010f), new Vector3(0.13f * scale, 0.13f * scale, 0.020f * scale), ColTurmericGold, rot * Quaternion.Euler(-8f, 0f, 45f));
         }
 
         private static void AppendTayWoodenBrocadeLoom(GhibliMeshBuilder b, Vector3 loomBase, Quaternion rot, float compactScale = 1.0f)
@@ -2709,7 +3143,7 @@ namespace FreeGuy.World
             float s = compactScale;
             Vector3 P(float x, float y, float z) => loomBase + rot * new Vector3(x * s, y * s, z * s);
 
-            // 6 Mortised hardwood loom posts (rear warp posts, tall center castle posts, front cloth posts) + side rails & foot treadles
+            // 6 Mortised hardwood loom posts (rear warp posts, tall center castle posts, front cloth posts) + carved finials
             (float lx, float lh, float lz)[] posts =
             {
                 (-0.56f, 1.38f, -0.82f), ( 0.56f, 1.38f, -0.82f),
@@ -2719,6 +3153,21 @@ namespace FreeGuy.World
             foreach (var (lx, lh, lz) in posts)
             {
                 b.AddBox(P(lx, lh * 0.5f, lz), new Vector3(0.082f * s, lh * s, 0.082f * s), ColDarkTimber, rot);
+                b.AddBox(P(lx, lh + 0.018f, lz), new Vector3(0.106f * s, 0.030f * s, 0.106f * s), ColWarmTimber, rot);
+                if (lh > 1.2f)
+                {
+                    b.AddCylinderY(P(lx, lh + 0.032f, lz), 0.075f * s, 0.036f * s, 0.048f * s, 5, ColWarmTimber, rot);
+                    AddLowPolyOctahedron(b, P(lx, lh + 0.125f, lz), new Vector3(0.044f * s, 0.060f * s, 0.044f * s), ColDaoCrimson, ColTurmericGold, rot);
+                    if (lh > 1.6f)
+                    {
+                        float signX = lx < 0f ? -1f : 1f;
+                        b.AddBox(P(lx + signX * 0.06f, lh + 0.22f, lz - 0.015f), new Vector3(0.14f * s, 0.045f * s, 0.042f * s), ColTurmericGold, rot * Quaternion.Euler(0f, 0f, signX * 38f));
+                    }
+                }
+                else
+                {
+                    AddLowPolyOctahedron(b, P(lx, lh + 0.058f, lz), new Vector3(0.040f * s, 0.044f * s, 0.040f * s), ColDarkTimber, ColWarmTimber, rot);
+                }
             }
             foreach (float sx in new[] { -0.56f, 0.56f })
             {
@@ -2729,12 +3178,17 @@ namespace FreeGuy.World
             b.AddBox(P(-0.14f, 0.14f, 0.34f), new Vector3(0.11f * s, 0.035f * s, 0.68f * s), ColWarmTimber, rot * Quaternion.Euler(10f, 0f, 0f));
             b.AddBox(P( 0.14f, 0.18f, 0.34f), new Vector3(0.11f * s, 0.035f * s, 0.68f * s), ColWarmTimber, rot * Quaternion.Euler(16f, 0f, 0f));
 
-            // Overhead bamboo castle beam + rear ivory cotton warp roller + front chàm-indigo cloth beam roller
-            b.AddCylinderY(P(-0.64f, 1.74f, -0.06f), 1.28f * s, 0.042f * s, 0.042f * s, 7, ColBambooJade, rot * Quaternion.Euler(0f, 0f, -90f));
-            b.AddCylinderY(P(-0.60f, 1.06f, -0.82f), 1.20f * s, 0.068f * s, 0.068f * s, 8, ColCreamMarking, rot * Quaternion.Euler(0f, 0f, -90f));
-            b.AddCylinderY(P(-0.60f, 0.78f,  0.72f), 1.20f * s, 0.072f * s, 0.072f * s, 8, ColTayIndigo, rot * Quaternion.Euler(0f, 0f, -90f));
+            // Overhead bamboo castle beam + carved wooden heddle pulley blocks + rear ivory warp roller + front chàm-indigo cloth roller
+            b.AddCylinderY(P(-0.64f, 1.74f, -0.06f), 1.28f * s, 0.042f * s, 0.042f * s, 5, ColBambooJade, rot * Quaternion.Euler(0f, 0f, -90f));
+            foreach (float px in new[] { -0.28f, 0.28f })
+            {
+                b.AddBox(P(px, 1.64f, -0.06f), new Vector3(0.048f * s, 0.12f * s, 0.075f * s), ColWarmTimber, rot);
+                AddLowPolyCollarRing(b, P(px, 1.61f, -0.06f), 0.034f * s, 0.010f * s, 5, ColDarkTimber, rot * Quaternion.Euler(0f, 0f, 90f));
+            }
+            b.AddCylinderY(P(-0.60f, 1.06f, -0.82f), 1.20f * s, 0.068f * s, 0.068f * s, 6, ColCreamMarking, rot * Quaternion.Euler(0f, 0f, -90f));
+            b.AddCylinderY(P(-0.60f, 0.78f,  0.72f), 1.20f * s, 0.072f * s, 0.072f * s, 6, ColTayIndigo, rot * Quaternion.Euler(0f, 0f, -90f));
 
-            // Smooth continuous multi-station warp-to-cloth sheet (zero step seam!) from rear warp beam -> separator -> fell line -> cloth roller!
+            // Smooth continuous multi-station warp-to-cloth sheet
             const float halfClothW = 0.49f;
             const float halfThick = 0.011f;
             Vector3[] SheetRing(float yCenter, float zCenter)
@@ -2772,7 +3226,7 @@ namespace FreeGuy.World
                 capStart: false,
                 capEnd: true);
 
-            // Selvedge borders, crimson/turmeric/madder weft bands & inlaid 3D geometric 8-pointed Tày sun-diamond star motifs!
+            // Selvedge borders, crimson/turmeric/madder weft bands & 3D sun-diamond motifs
             Quaternion clothSlopeRot = rot * Quaternion.Euler(13.5f, 0f, 0f);
             Quaternion clothTopFaceRot = clothSlopeRot * Quaternion.Euler(-90f, 0f, 0f);
             foreach (float selX in new[] { -0.455f, 0.455f })
@@ -2784,24 +3238,24 @@ namespace FreeGuy.World
             b.AddBox(P(0f, 0.795f, 0.67f), new Vector3(0.88f * s, 0.020f * s, 0.045f * s), ColMadderRose, clothSlopeRot);
             foreach (float starX in new[] { -0.28f, 0f, 0.28f })
             {
-                b.AddTayEightPointStarMedallion(
+                AddLeanTayStarMedallion(
+                    b,
                     P(starX, 0.848f, 0.465f),
                     clothTopFaceRot,
                     0.068f * s,
                     0.014f * s,
                     ColDaoCrimson,
-                    ColTurmericGold,
-                    ColCreamMarking);
+                    ColTurmericGold);
             }
 
-            // Tiered bamboo heddle rods (go cửi), hollow bamboo warp-separator cylinder, reed beater & crimson boat shuttle (con thoi)!
-            for (int h = 0; h < 5; h++)
+            // Tiered bamboo heddle rods (go cửi), hollow bamboo warp-separator cylinder, reed beater & crimson boat shuttle
+            for (int h = 0; h < 4; h++)
             {
-                b.AddCylinderY(P(-0.52f, 1.28f + h * 0.07f, -0.14f + h * 0.03f), 1.04f * s, 0.015f * s, 0.015f * s, 5, ColBambooWall, rot * Quaternion.Euler(0f, 0f, -90f));
+                b.AddCylinderY(P(-0.52f, 1.28f + h * 0.085f, -0.14f + h * 0.035f), 1.04f * s, 0.015f * s, 0.015f * s, 4, ColBambooWall, rot * Quaternion.Euler(0f, 0f, -90f), capTop: false);
             }
-            b.AddCylinderY(P(-0.50f, 1.09f, -0.24f), 1.00f * s, 0.068f * s, 0.068f * s, 10, ColBambooJade, rot * Quaternion.Euler(0f, 0f, -90f));
+            b.AddCylinderY(P(-0.50f, 1.09f, -0.24f), 1.00f * s, 0.068f * s, 0.068f * s, 6, ColBambooJade, rot * Quaternion.Euler(0f, 0f, -90f));
             b.AddBox(P(0f, 0.94f, 0.22f), new Vector3(1.10f * s, 0.12f * s, 0.04f * s), ColWarmTimber, rot * Quaternion.Euler(-12f, 0f, 0f));
-            b.AddCylinderY(P(-0.08f, 0.89f, 0.30f), 0.38f * s, 0.026f * s, 0.012f * s, 6, ColDaoCrimson, rot * Quaternion.Euler(0f, 0f, -90f));
+            b.AddCylinderY(P(-0.08f, 0.89f, 0.30f), 0.38f * s, 0.026f * s, 0.012f * s, 5, ColDaoCrimson, rot * Quaternion.Euler(0f, 0f, -90f));
         }
 
         public static void AppendTayFoothillCraftCourtyard(GhibliMeshBuilder b, float terraceY)
@@ -2815,8 +3269,7 @@ namespace FreeGuy.World
             // 3. Red Dao Ceremonial Barrel Drum & Graduated Bronze Bell Stand at (-608.5, 66.20, -244.0)
             AppendDaoCeremonialBellDrumCourtyard(b, new Vector3(-608.5f, terraceY, -244.0f), Quaternion.Euler(0f, -52f, 0f));
 
-            // 4. Rượu Men Lá Highland Copper/Chõ Gỗ Distillery, Glowing Brick Hearth & Yeast Rack at (-586.5, 66.20, -264.5)
-            AppendRuouMenLaDistilleryPavilion(b, new Vector3(-586.5f, terraceY, -264.5f), Quaternion.Euler(0f, -138f, 0f));
+            // 4. Rượu Men Lá Distillery is instantiated directly from ruou_men_la_distillery.glb by FreeGuyRegionImporter.
 
             // 5. Shan Tuyết Tea Roaster (Cast-Iron Wok + Mẹt Tre Trays) & Tày Hollowed-Log Beehives at (-581.0, 66.20, -243.5)
             AppendShanTuyetTeaAndBeehivePavilion(b, new Vector3(-581.0f, terraceY, -243.5f), Quaternion.Euler(0f, -122f, 0f));
@@ -2843,30 +3296,131 @@ namespace FreeGuy.World
                 p.z += Mathf.Sin(t * Mathf.PI) * curveSagZ;
                 float rad = 0.48f + ((s * 17 + seed) % 5) * 0.035f;
                 Color32 col = (s % 3 == 0) ? ColRiprapLight : ColBuffLimestone;
-                b.AddCylinderY(new Vector3(p.x, p.y - 0.34f, p.z), 0.395f, rad * 1.06f, rad, 7, col, Quaternion.Euler(0f, s * 27f + seed, 0f));
+                b.AddCylinderY(new Vector3(p.x, p.y - 0.34f, p.z), 0.395f, rad * 1.06f, rad, 6, col, Quaternion.Euler(0f, s * 27f + seed, 0f));
             }
+        }
+
+        private static void AppendStoneIncensePedestal(GhibliMeshBuilder b, Vector3 basePos, Quaternion rot, float scale = 1.0f)
+        {
+            float s = scale;
+            Vector3 P(float x, float y, float z) => basePos + rot * new Vector3(x * s, y * s, z * s);
+
+            // Grounded stepped buff-limestone base (-1.1m skirt so zero floating on slopes!), shaft & carved lotus bowl
+            b.AddFrustumBox(P(0f, -1.10f, 0f), new Vector2(0.56f * s, 0.56f * s), new Vector2(0.46f * s, 0.46f * s), 1.22f * s, ColRiprapDark, ColBuffLimestone, rot);
+            b.AddBox(P(0f, 0.16f, 0f), new Vector3(0.38f * s, 0.08f * s, 0.38f * s), ColRiprapLight, rot);
+            b.AddCylinderY(P(0f, 0.20f, 0f), 0.56f * s, 0.115f * s, 0.098f * s, 6, ColBuffLimestone, rot);
+            AddLowPolyCollarRing(b, P(0f, 0.76f, 0f), 0.135f * s, 0.028f * s, 6, ColRiprapLight, rot);
+            // Carved stone lotus-petal capital platform + bronze/stone censer + glowing crimson incense sticks
+            b.AddFrustumBox(P(0f, 0.78f, 0f), new Vector2(0.28f * s, 0.28f * s), new Vector2(0.38f * s, 0.38f * s), 0.11f * s, ColRiprapStone, ColBuffLimestone, rot);
+            b.AddCylinderY(P(0f, 0.89f, 0f), 0.15f * s, 0.095f * s, 0.118f * s, 6, ColCastBronze, rot);
+            AddLowPolyCollarRing(b, P(0f, 1.03f, 0f), 0.118f * s, 0.016f * s, 6, ColTurmericGold, rot);
+            b.AddCylinderY(P(0f, 1.02f, 0f), 0.03f * s, 0.095f * s, 0.095f * s, 5, ColDryCornHusk, rot); // Incense ash bed
+            for (int st = -1; st <= 1; st++)
+            {
+                b.AddCylinderY(P(st * 0.024f, 1.04f, 0f), 0.22f * s, 0.005f * s, 0.005f * s, 3, ColDaoCrimson, rot * Quaternion.Euler(0f, 0f, st * 8f), capTop: false);
+                AddLowPolyOctahedron(b, P(st * 0.052f, 1.26f, 0f), new Vector3(0.012f * s, 0.012f * s, 0.012f * s), ColHearthCoalCore, ColHearthGoldCoal);
+            }
+        }
+
+        private static void AppendCeremonialRitualScrollBanner(
+            GhibliMeshBuilder b,
+            Vector3 topAnchor,
+            Quaternion rot,
+            float width,
+            float height,
+            bool crimsonOuter)
+        {
+            Vector3 P(float x, float y, float z) => topAnchor + rot * new Vector3(x, y, z);
+            Color32 borderCol = crimsonOuter ? ColDaoCrimson : ColTayIndigo;
+            Color32 fieldCol  = crimsonOuter ? ColCreamMarking : ColDaoCrimson;
+
+            // Hanging silk cord + top & bottom turned wooden scroll dowels with golden end-finials
+            Vector3 cordApex = P(0f, 0f, 0f);
+            foreach (float sideSign in new[] { -1f, 1f })
+            {
+                Vector3 cArm = P(sideSign * width * 0.36f, -0.14f, 0f);
+                Vector3 d = cordApex - cArm;
+                if (d.magnitude > 0.005f)
+                {
+                    b.AddCylinderY(cArm, d.magnitude, 0.009f, 0.009f, 3, ColTurmericGold, Quaternion.FromToRotation(Vector3.up, d.normalized), capTop: false);
+                }
+            }
+            foreach (float dy in new[] { -0.15f, -0.15f - height })
+            {
+                b.AddCylinderY(P(-width * 0.58f, dy, 0f), width * 1.16f, 0.020f, 0.020f, 5, ColDarkTimber, rot * Quaternion.Euler(0f, 0f, -90f));
+                AddLowPolyOctahedron(b, P(-width * 0.60f, dy, 0f), new Vector3(0.026f, 0.024f, 0.024f), ColCastBronze, ColTurmericGold, rot);
+                AddLowPolyOctahedron(b, P( width * 0.60f, dy, 0f), new Vector3(0.026f, 0.024f, 0.024f), ColCastBronze, ColTurmericGold, rot);
+            }
+
+            // Brocade scroll backing + painted inner ritual talismanic parchment + sacred geometric Red Dao seals
+            Vector3 mid = P(0f, -0.15f - height * 0.5f, 0f);
+            b.AddBox(mid, new Vector3(width, height, 0.024f), borderCol, rot);
+            b.AddBox(mid, new Vector3(width * 0.74f, height * 0.80f, 0.032f), fieldCol, rot);
+            foreach (float faceSign in new[] { -1f, 1f })
+            {
+                Quaternion fRot = faceSign > 0f ? rot : rot * Quaternion.Euler(0f, 180f, 0f);
+                AddLeanTayStarMedallion(
+                    b,
+                    mid + rot * new Vector3(0f, height * 0.16f, faceSign * 0.018f),
+                    fRot,
+                    width * 0.22f,
+                    0.010f,
+                    ColDaoCrimson,
+                    ColTurmericGold);
+                // Ritual calligraphy / talismanic horizontal seal bars
+                for (int ln = 0; ln < 3; ln++)
+                {
+                    b.AddBox(
+                        mid + rot * new Vector3(0f, -height * (0.06f + ln * 0.11f), faceSign * 0.019f),
+                        new Vector3(width * (0.48f - (ln % 2) * 0.12f), 0.026f, 0.008f),
+                        crimsonOuter ? ColDaoCrimson : ColTurmericGold,
+                        rot);
+                }
+            }
+            // Swaying crimson & gold silk bottom tassels
+            foreach (float tx in new[] { -width * 0.26f, 0f, width * 0.26f })
+            {
+                b.AddCylinderY(P(tx, -0.15f - height - 0.18f, 0f), 0.18f, 0.010f, 0.028f, 4, (Mathf.Abs(tx) < 0.01f) ? ColTurmericGold : ColDaoCrimson, rot, capTop: false);
+            }
+        }
+
+        private static void AppendCrimsonGoldFlameFinial(GhibliMeshBuilder b, Vector3 basePos, Quaternion rot, float scale = 1.0f)
+        {
+            float s = scale;
+            Vector3 P(float x, float y, float z) => basePos + rot * new Vector3(x * s, y * s, z * s);
+
+            // Carved crimson lotus pedestal + golden solar ring + twin upturned flame/phoenix wings + gilded spire
+            b.AddCylinderY(P(0f, 0f, 0f), 0.09f * s, 0.11f * s, 0.08f * s, 5, ColDaoCrimson, rot);
+            AddLowPolyCollarRing(b, P(0f, 0.14f, 0f), 0.105f * s, 0.020f * s, 5, ColTurmericGold, rot * Quaternion.Euler(90f, 0f, 0f));
+            foreach (float sideX in new[] { -1f, 1f })
+            {
+                b.AddBox(P(sideX * 0.14f, 0.22f, 0f), new Vector3(0.052f * s, 0.28f * s, 0.036f * s), ColDaoCrimson, rot * Quaternion.Euler(0f, 0f, -sideX * 30f));
+            }
+            b.AddCylinderY(P(0f, 0.09f, 0f), 0.34f * s, 0.038f * s, 0.010f * s, 4, ColTurmericGold, rot, capTop: false);
+            AddLowPolyOctahedron(b, P(0f, 0.44f, 0f), new Vector3(0.038f * s, 0.054f * s, 0.038f * s), ColDaoCrimson, ColTurmericGold, rot);
         }
 
         private static void AppendCayNeuAndHatThenPlaza(GhibliMeshBuilder b, Vector3 poleOrigin)
         {
-            // Octagonal carved buff-limestone pedestal plunging -3.5m + stone curb collar
+            // Octagonal carved buff-limestone pedestal plunging -3.5m + stone curb collar + ceremonial stone incense pedestal
             b.AddCylinderY(poleOrigin - Vector3.up * 3.5f, 3.88f, 1.95f, 1.72f, 8, ColBuffLimestone);
-            b.AddTorusRing(poleOrigin + Vector3.up * 0.38f, 1.66f, 0.065f, 12, 5, ColRiprapLight);
+            AddLowPolyCollarRing(b, poleOrigin + Vector3.up * 0.38f, 1.66f, 0.065f, 10, ColRiprapLight);
+            AppendStoneIncensePedestal(b, poleOrigin + new Vector3(0.0f, 0.38f, 1.48f), Quaternion.identity, scale: 0.92f);
 
             // 4 marigold & chrysanthemum earthenware planters around collar
             for (int p = 0; p < 4; p++)
             {
                 float ang = (p + 0.5f) * Mathf.PI * 0.5f;
                 Vector3 potPos = poleOrigin + new Vector3(Mathf.Cos(ang) * 1.26f, 0.38f, Mathf.Sin(ang) * 1.26f);
-                b.AddCylinderY(potPos, 0.36f, 0.22f, 0.29f, 7, ColEarthenJar);
-                b.AddOrganicFoliagePuff(potPos + Vector3.up * 0.44f, potPos, new Vector3(0.36f, 0.24f, 0.36f), 4, 6, ColMeadowCrown, 0.08f, p + 0.7f);
-                b.AddOrganicFoliagePuff(potPos + Vector3.up * 0.56f, potPos, new Vector3(0.30f, 0.20f, 0.30f), 4, 6, ColTurmericGold, 0.12f, p + 2.3f);
+                b.AddCylinderY(potPos, 0.36f, 0.22f, 0.29f, 6, ColEarthenJar);
+                b.AddOrganicFoliagePuff(potPos + Vector3.up * 0.44f, potPos, new Vector3(0.36f, 0.24f, 0.36f), 3, 4, ColMeadowCrown, 0.08f, p + 0.7f);
+                b.AddOrganicFoliagePuff(potPos + Vector3.up * 0.56f, potPos, new Vector3(0.30f, 0.20f, 0.30f), 3, 4, ColTurmericGold, 0.12f, p + 2.3f);
             }
 
             // Checkered sedge mat (chiếu cói) & low hardwood Hát Then performance bench beside the plaza
             Vector3 benchPos = poleOrigin + new Vector3(-1.60f, 0.02f, 1.40f);
             Quaternion benchRot = Quaternion.Euler(0f, 22f, 0f);
-            b.AddCheckeredSedgeMat(benchPos, 1.85f, 1.35f, 6, 4, ColSedgeLight, ColSedgeDark, ColDaoCrimson, benchRot);
+            b.AddCheckeredSedgeMat(benchPos, 1.85f, 1.35f, 4, 3, ColSedgeLight, ColSedgeDark, ColDaoCrimson, benchRot);
             b.AddBox(benchPos + benchRot * new Vector3(0f, 0.22f, -0.28f), new Vector3(0.86f, 0.38f, 0.36f), ColWarmTimber, benchRot);
 
             // 9.85m tapering golden-jade bamboo culm with sculpted nodal rings & graceful whip-tip arc
@@ -2878,49 +3432,51 @@ namespace FreeGuy.World
                 poleOrigin + new Vector3(0.68f, 9.1f, 0.28f),
                 poleOrigin + new Vector3(1.25f, 9.85f, 0.48f)
             };
-            b.AddTubeAlongPolyline(culmPts, 0.115f, 0.036f, 7, ColBambooWall, ColBambooJade);
-            for (int nd = 1; nd <= 7; nd++)
+            b.AddTubeAlongPolyline(culmPts, 0.115f, 0.036f, 5, ColBambooWall, ColBambooJade);
+            for (int nd = 1; nd <= 5; nd++)
             {
-                float nt = nd / 8.5f;
+                float nt = nd / 6.2f;
                 Vector3 nPos = Vector3.Lerp(culmPts[0], culmPts[2], Mathf.Clamp01(nt * 1.35f));
-                b.AddTorusRing(nPos, Mathf.Lerp(0.11f, 0.07f, nt), 0.015f, 8, 4, ColRattanCord);
+                AddLowPolyCollarRing(b, nPos, Mathf.Lerp(0.11f, 0.07f, nt), 0.015f, 5, ColRattanCord);
             }
-            b.AddOrganicFoliagePuff(culmPts[4], culmPts[3], new Vector3(0.58f, 0.44f, 0.58f), 5, 7, ColMeadowCrown, 0.4f, 7.7f);
+            b.AddOrganicFoliagePuff(culmPts[4], culmPts[3], new Vector3(0.58f, 0.44f, 0.58f), 4, 5, ColMeadowCrown, 0.4f, 7.7f);
 
-            // Woven cosmic crimson-and-gold sun/moon hoop + bamboo wind-chime tubes (khánh tre) + Lồng Tồng festival banner
+            // Woven cosmic crimson-and-gold sun/moon hoop + carved crimson/gold flame finial + bamboo wind-chime tubes
             Vector3 hoopCenter = poleOrigin + new Vector3(0.35f, 7.85f, 0.15f);
-            b.AddTorusRing(hoopCenter, 0.72f, 0.048f, 14, 5, ColBambooWall, Quaternion.Euler(90f, 0f, 0f));
-            b.AddCylinderY(hoopCenter - Vector3.forward * 0.04f, 0.08f, 0.68f, 0.68f, 12, ColDaoCrimson, Quaternion.Euler(90f, 0f, 0f));
-            b.AddCylinderY(hoopCenter - Vector3.forward * 0.06f, 0.12f, 0.34f, 0.34f, 10, ColTurmericGold, Quaternion.Euler(90f, 0f, 0f));
+            AddLowPolyCollarRing(b, hoopCenter, 0.72f, 0.048f, 10, ColBambooWall, Quaternion.Euler(90f, 0f, 0f));
+            b.AddCylinderY(hoopCenter - Vector3.forward * 0.04f, 0.08f, 0.68f, 0.68f, 8, ColDaoCrimson, Quaternion.Euler(90f, 0f, 0f));
+            b.AddCylinderY(hoopCenter - Vector3.forward * 0.06f, 0.12f, 0.34f, 0.34f, 6, ColTurmericGold, Quaternion.Euler(90f, 0f, 0f));
+            AppendCrimsonGoldFlameFinial(b, hoopCenter + new Vector3(0f, 0.72f, 0f), Quaternion.identity, scale: 1.15f);
             AppendHangingBambooLantern(b, hoopCenter - Vector3.up * 0.68f, Quaternion.identity, 1.15f);
             for (int ch = 0; ch < 5; ch++)
             {
                 float ca = ch * Mathf.PI * 2f / 5f;
-                b.AddCylinderY(hoopCenter + new Vector3(Mathf.Cos(ca) * 0.22f, -1.35f, Mathf.Sin(ca) * 0.22f), 0.34f, 0.018f, 0.018f, 5, ColBambooWall);
+                b.AddCylinderY(hoopCenter + new Vector3(Mathf.Cos(ca) * 0.22f, -1.35f, Mathf.Sin(ca) * 0.22f), 0.34f, 0.018f, 0.018f, 4, ColBambooWall, capTop: false);
             }
 
-            // Vertical crimson-and-gold Lồng Tồng banner at y = 4.85m
+            // Twin vertical crimson-and-gold Lồng Tồng ritual scroll banners at y = 4.95m + carved arm finials
             Vector3 bannerArm = poleOrigin + new Vector3(0.12f, 4.95f, 0.05f);
-            b.AddCylinderY(bannerArm - Vector3.right * 0.68f, 1.36f, 0.026f, 0.026f, 6, ColBambooJade, Quaternion.Euler(0f, 0f, -90f));
-            b.AddBox(bannerArm + new Vector3(-0.44f, -0.82f, 0f), new Vector3(0.42f, 1.56f, 0.03f), ColDaoCrimson);
-            b.AddBox(bannerArm + new Vector3(-0.44f, -0.82f, 0f), new Vector3(0.26f, 1.28f, 0.04f), ColTurmericGold);
-            AppendHangingBambooLantern(b, bannerArm + new Vector3(0.46f, 0f, 0f), Quaternion.identity, 0.95f);
+            b.AddCylinderY(bannerArm - Vector3.right * 0.78f, 1.56f, 0.028f, 0.028f, 5, ColBambooJade, Quaternion.Euler(0f, 0f, -90f));
+            AppendCrimsonGoldFlameFinial(b, bannerArm - Vector3.right * 0.80f, Quaternion.Euler(0f, 0f,  90f), scale: 0.65f);
+            AppendCrimsonGoldFlameFinial(b, bannerArm + Vector3.right * 0.80f, Quaternion.Euler(0f, 0f, -90f), scale: 0.65f);
+            AppendCeremonialRitualScrollBanner(b, bannerArm + new Vector3(-0.46f, 0f, 0f), Quaternion.identity, 0.44f, 1.48f, crimsonOuter: true);
+            AppendCeremonialRitualScrollBanner(b, bannerArm + new Vector3( 0.46f, 0f, 0f), Quaternion.identity, 0.44f, 1.48f, crimsonOuter: false);
 
-            // 5-color flowing silk guy-ribbons + festive triangular bunting pennants + embroidered diamond quả còn tassels!
+            // 5-color flowing silk guy-ribbons + festive triangular bunting pennants + embroidered diamond quả còn tassels
             Color32[] ribbonCols = { ColDaoCrimson, ColTurmericGold, ColTayIndigo, ColBushingGreen, ColMadderRose };
             for (int r = 0; r < 5; r++)
             {
                 float rAng = r * Mathf.PI * 2f / 5f;
                 Vector3 rEnd = poleOrigin + new Vector3(Mathf.Cos(rAng) * 2.45f, 2.25f, Mathf.Sin(rAng) * 2.45f);
-                b.AddCatenaryWire(hoopCenter, rEnd, 0.45f, 0.048f, 7, ribbonCols[r]);
-                b.AddCylinderY(new Vector3(rEnd.x, poleOrigin.y - 1.2f, rEnd.z), 3.55f, 0.036f, 0.030f, 5, ColBambooJade);
+                b.AddCatenaryWire(hoopCenter, rEnd, 0.45f, 0.048f, 4, ribbonCols[r]);
+                b.AddCylinderY(new Vector3(rEnd.x, poleOrigin.y - 1.2f, rEnd.z), 3.55f, 0.036f, 0.030f, 4, ColBambooJade);
                 b.AddBox(rEnd, new Vector3(0.22f, 0.22f, 0.22f), ribbonCols[r], Quaternion.Euler(45f, r * 30f, 45f));
-                b.AddCylinderY(rEnd - Vector3.up * 0.36f, 0.28f, 0.015f, 0.045f, 5, ribbonCols[(r + 1) % 5]);
-                for (int fl = 1; fl <= 4; fl++)
+                b.AddCylinderY(rEnd - Vector3.up * 0.36f, 0.28f, 0.015f, 0.045f, 4, ribbonCols[(r + 1) % 5], capTop: false);
+                for (int fl = 1; fl <= 3; fl++)
                 {
-                    float ft = fl / 5f;
+                    float ft = fl / 4f;
                     Vector3 fp = Vector3.Lerp(hoopCenter, rEnd, ft) - Vector3.up * (4f * 0.45f * ft * (1f - ft) + 0.10f);
-                    b.AddCylinderY(fp, 0.14f, 0.008f, 0.055f, 3, ribbonCols[(r + fl) % 5]);
+                    b.AddCylinderY(fp, 0.14f, 0.008f, 0.055f, 3, ribbonCols[(r + fl) % 5], capTop: false);
                 }
             }
         }
@@ -2934,15 +3490,15 @@ namespace FreeGuy.World
             b.AddBox(LW(0f, 0.20f, -2.32f), new Vector3(6.35f, 0.09f, 0.12f), ColDarkTimber, loomRot);
             b.AddBox(LW(0f, 0.20f,  2.32f), new Vector3(6.35f, 0.09f, 0.12f), ColDarkTimber, loomRot);
 
-            // Checkered woven sedge mat (chiếu cói) right beneath the wooden loom & weaver's bench!
-            b.AddCheckeredSedgeMat(LW(-0.85f, 0.18f, 0.15f), 2.85f, 2.65f, 8, 8, ColSedgeLight, ColSedgeDark, ColDaoCrimson, loomRot);
+            // Checkered woven sedge mat (chiếu cói) right beneath the wooden loom & weaver's bench
+            b.AddCheckeredSedgeMat(LW(-0.85f, 0.18f, 0.15f), 2.85f, 2.65f, 4, 4, ColSedgeLight, ColSedgeDark, ColDaoCrimson, loomRot);
 
-            // 4 Lathe-turned dark-timber pavilion posts + stone collars + diagonal knee braces + hipped palm-thatch roof (carved fascia & exposed rafters!)
+            // 4 Dark-timber pavilion posts + stone collars + diagonal knee braces + hipped palm-thatch roof & eave fringes
             foreach (float px in new[] { -2.55f, 2.25f })
             {
                 foreach (float pz in new[] { -1.85f, 1.85f })
                 {
-                    b.AddCylinderY(LW(px, 0.18f, pz), 2.82f, 0.105f, 0.09f, 7, ColDarkTimber, loomRot);
+                    b.AddCylinderY(LW(px, 0.18f, pz), 2.82f, 0.105f, 0.09f, 6, ColDarkTimber, loomRot, capTop: false);
                     b.AddCylinderY(LW(px, 0.18f, pz), 0.14f, 0.19f, 0.16f, 6, ColRiprapLight, loomRot);
                     float dirX = px < 0f ? 1f : -1f;
                     b.AddBox(LW(px + dirX * 0.28f, 2.68f, pz), new Vector3(0.68f, 0.075f, 0.075f), ColWarmTimber, loomRot * Quaternion.Euler(0f, 0f, dirX * 38f));
@@ -2950,31 +3506,75 @@ namespace FreeGuy.World
             }
             b.AddBox(LW(-0.15f, 2.88f, -1.85f), new Vector3(5.15f, 0.14f, 0.12f), ColDarkTimber, loomRot);
             b.AddBox(LW(-0.15f, 2.88f,  1.85f), new Vector3(5.15f, 0.14f, 0.12f), ColDarkTimber, loomRot);
-            b.AddHippedRoof(LW(-0.15f, 2.95f, 0f), 6.3f, 1.48f, 4.8f, 0.56f, ColPalmThatch, ColDarkTimber, loomRot);
-            // Carved wooden fascia signboard with 3D relief 'THỔ CẨM' lettering!
+            AddLeanHippedRoof(b, LW(-0.15f, 2.95f, 0f), 6.3f, 1.48f, 4.8f, 0.56f, ColPalmThatch, ColDarkTimber, loomRot, includeRafterTails: true);
+            b.AddPalmThatchEaveFringe(LW(-3.26f, 2.98f,  2.38f), LW( 2.96f, 2.98f,  2.38f), loomRot * Vector3.forward, 0.24f, 0.17f, 10, ColSedgeLight, ColPalmThatchDark);
+            b.AddPalmThatchEaveFringe(LW( 2.96f, 2.98f, -2.38f), LW(-3.26f, 2.98f, -2.38f), loomRot * Vector3.back,    0.24f, 0.17f, 10, ColSedgeLight, ColPalmThatchDark);
+            b.AddThatchRidgeSaddleCap(LW(-1.88f, 4.58f, 0f), LW(1.58f, 4.58f, 0f), 0.11f, 4, ColSedgeLight, ColBambooJade, ColRattanCord);
+
+            // Carved wooden fascia signboard with 3D relief 'THỔ CẨM' lettering
             b.AddBox(LW(-0.15f, 2.92f, 2.18f), new Vector3(2.18f, 0.48f, 0.09f), ColDarkTimber, loomRot);
             b.AddBox(LW(-0.15f, 2.92f, 2.23f), new Vector3(1.96f, 0.34f, 0.04f), ColCreamMarking, loomRot);
             AppendSignboardReliefText(b, LW(-0.15f, 2.92f, 2.25f), loomRot, "THỔ CẨM", 1.62f, 0.22f, 0.032f, ColTayIndigo);
             AppendHangingBambooLantern(b, LW(1.25f, 2.86f, 1.85f), loomRot, 0.92f);
 
-            // Articulated Hardwood Tày Frame Loom (khung cửi gỗ) + Weaver Wooden Bench + Woven Rattan Yarn Spool Basket!
+            // Articulated Hardwood Tày Frame Loom + Weaver Wooden Bench + Woven Rattan Yarn Spool Basket
             AppendTayWoodenBrocadeLoom(b, LW(-0.85f, 0.21f, -0.15f), loomRot, compactScale: 1.0f);
-            // Wooden weaver's bench at LW(-0.85, 0.21, 1.06) (leaves LW(-0.85, 0.18, 0.78) unobstructed for Chị Ma Thị Chàm!)
             b.AddBox(LW(-0.85f, 0.58f, 1.08f), new Vector3(0.92f, 0.065f, 0.32f), ColWarmTimber, loomRot);
             b.AddBox(LW(-1.22f, 0.38f, 1.08f), new Vector3(0.065f, 0.36f, 0.26f), ColDarkTimber, loomRot);
             b.AddBox(LW(-0.48f, 0.38f, 1.08f), new Vector3(0.065f, 0.36f, 0.26f), ColDarkTimber, loomRot);
 
+            // Bamboo Wall Rack on Rear Pavilion Bay (-Z) Hung with Looped Skeins of Indigo, Turmeric-Gold & Madder-Red Yarn
+            b.AddCylinderY(LW(-2.45f, 2.24f, -1.82f), 4.60f, 0.034f, 0.034f, 5, ColBambooJade, loomRot * Quaternion.Euler(0f, 0f, -90f));
+            b.AddCylinderY(LW(-2.45f, 1.56f, -1.82f), 4.60f, 0.030f, 0.030f, 5, ColBambooWall, loomRot * Quaternion.Euler(0f, 0f, -90f));
+            Color32[] skeinPalette = { ColTayIndigo, ColTurmericGold, ColDaoCrimson, ColMadderRose, ColCreamMarking, ColTayIndigo, ColTurmericGold, ColDaoCrimson };
+            for (int sk = 0; sk < skeinPalette.Length; sk++)
+            {
+                float sx = Mathf.Lerp(-2.10f, 1.85f, sk / (float)(skeinPalette.Length - 1));
+                float railY = (sk % 2 == 0) ? 2.24f : 1.56f;
+                Color32 yCol = skeinPalette[sk];
+                Vector3 hookPt = LW(sx, railY, -1.82f);
+                b.AddCylinderY(hookPt - Vector3.up * 0.44f, 0.44f, 0.056f, 0.048f, 5, yCol, loomRot);
+                AddLowPolyCollarRing(b, hookPt - Vector3.up * 0.24f, 0.056f, 0.014f, 5, (sk % 2 == 0) ? ColCreamMarking : ColTurmericGold, loomRot);
+            }
+
+            // Woven Rattan Cloth-Bolt Basket Holding Rolled Bolts of Finished Thổ Cẩm Brocade Cloth
+            Vector3 boltBasket = LW(0.58f, 0.19f, -0.48f);
+            b.AddCylinderY(boltBasket, 0.46f, 0.26f, 0.34f, 6, ColSedgeLight, loomRot);
+            AddLowPolyCollarRing(b, boltBasket + Vector3.up * 0.04f, 0.265f, 0.018f, 6, ColRattanCord, loomRot);
+            AddLowPolyCollarRing(b, boltBasket + Vector3.up * 0.24f, 0.305f, 0.016f, 6, ColBambooWall, loomRot);
+            AddLowPolyCollarRing(b, boltBasket + Vector3.up * 0.46f, 0.345f, 0.022f, 6, ColRattanCord, loomRot);
+            (float bx, float bz, float tiltX, float tiltZ, Color32 clothCol, Color32 stripeCol)[] bolts =
+            {
+                (-0.11f, -0.08f, -10f,  12f, ColTayIndigo,    ColDaoCrimson),
+                ( 0.12f, -0.07f,  -8f, -14f, ColDaoCrimson,   ColTurmericGold),
+                (-0.08f,  0.11f,  14f,   9f, ColTurmericGold, ColTayIndigo),
+                ( 0.11f,  0.10f,  12f, -11f, ColMadderRose,   ColCreamMarking),
+                ( 0.00f,  0.00f,   4f,  -4f, ColBoatTeal,     ColTurmericGold)
+            };
+            foreach (var blt in bolts)
+            {
+                Quaternion bRot = loomRot * Quaternion.Euler(blt.tiltX, 0f, blt.tiltZ);
+                Vector3 bOrigin = boltBasket + loomRot * new Vector3(blt.bx, 0.16f, blt.bz);
+                b.AddCylinderY(bOrigin, 0.62f, 0.068f, 0.068f, 5, blt.clothCol, bRot);
+                AddLowPolyCollarRing(b, bOrigin + bRot * new Vector3(0f, 0.38f, 0f), 0.070f, 0.012f, 5, blt.stripeCol, bRot);
+                AddLowPolyCollarRing(b, bOrigin + bRot * new Vector3(0f, 0.50f, 0f), 0.070f, 0.010f, 5, ColCreamMarking, bRot);
+                b.AddCylinderY(bOrigin + bRot * new Vector3(0f, 0.615f, 0f), 0.015f, 0.044f, 0.044f, 5, ColCreamMarking, bRot);
+            }
+            // Partially unrolled indigo-and-crimson brocade tail draping gracefully over front rim of basket
+            b.AddBox(boltBasket + loomRot * new Vector3(0.0f, 0.34f, 0.34f), new Vector3(0.28f, 0.30f, 0.028f), ColTayIndigo, loomRot * Quaternion.Euler(14f, 0f, 0f));
+            b.AddBox(boltBasket + loomRot * new Vector3(0.0f, 0.22f, 0.38f), new Vector3(0.28f, 0.06f, 0.032f), ColDaoCrimson, loomRot * Quaternion.Euler(14f, 0f, 0f));
+
             // Woven rattan yarn spool basket filled with indigo, crimson, turmeric & ivory cotton spools
             Vector3 yarnPos = LW(0.08f, 0.21f, 0.98f);
-            b.AddWovenBambooTray(yarnPos, 0.28f, 0.16f, 10, ColSedgeLight, ColBambooWall, ColRattanCord, loomRot);
+            AddLowPolyBambooTray(b, yarnPos, 0.28f, 0.16f, 6, ColSedgeLight, ColBambooWall, ColRattanCord, loomRot);
             Color32[] yarnCols = { ColDaoCrimson, ColTurmericGold, ColTayIndigo, ColCreamMarking, ColMadderRose };
             for (int ys = 0; ys < 5; ys++)
             {
                 float ya = ys * 1.25f;
-                b.AddCylinderY(yarnPos + loomRot * new Vector3(Mathf.Cos(ya) * 0.09f, 0.08f, Mathf.Sin(ya) * 0.09f), 0.16f, 0.042f, 0.042f, 6, yarnCols[ys], loomRot * Quaternion.Euler(24f, ys * 40f, 18f));
+                b.AddCylinderY(yarnPos + loomRot * new Vector3(Mathf.Cos(ya) * 0.09f, 0.08f, Mathf.Sin(ya) * 0.09f), 0.16f, 0.042f, 0.042f, 5, yarnCols[ys], loomRot * Quaternion.Euler(24f, ys * 40f, 18f));
             }
 
-            // Pair of Glazed Ceramic Chàm Indigo Dye Vats (2 chĩnh nhuộm chàm) with Deep Indigo Dye Bath & Wooden Stirring Sticks!
+            // Pair of Glazed Ceramic Chàm Indigo Dye Vats (2 chĩnh nhuộm chàm) with Deep Indigo Dye Bath & Wooden Stirring Sticks
             (float vx, float vz, float stickTilt)[] vats =
             {
                 (-2.15f, 1.16f, -15f),
@@ -2983,24 +3583,22 @@ namespace FreeGuy.World
             foreach (var (vx, vz, stickTilt) in vats)
             {
                 Vector3 vPos = LW(vx, 0.18f, vz);
-                b.AddLatheY(vPos, IndigoVatProfile, 12, ColTayIndigo, ColEarthenJar, loomRot);
-                b.AddTorusRing(vPos + Vector3.up * 0.79f, 0.28f, 0.026f, 12, 5, ColEarthenJar, loomRot);
-                // Deep chàm indigo dye bath surface disk
-                b.AddCylinderY(vPos + Vector3.up * 0.68f, 0.03f, 0.26f, 0.26f, 10, ColIndigoBath, loomRot);
-                // Angled hardwood stirring stick (gậy khuấy chàm) resting against rim
-                b.AddCylinderY(vPos + loomRot * new Vector3(0.05f, 0.34f, 0f), 0.88f, 0.020f, 0.017f, 6, ColWarmTimber, loomRot * Quaternion.Euler(8f, 0f, stickTilt));
+                b.AddLatheY(vPos, IndigoVatProfile, 7, ColTayIndigo, ColEarthenJar, loomRot);
+                AddLowPolyCollarRing(b, vPos + Vector3.up * 0.79f, 0.28f, 0.026f, 7, ColEarthenJar, loomRot);
+                b.AddCylinderY(vPos + Vector3.up * 0.68f, 0.03f, 0.26f, 0.26f, 7, ColIndigoBath, loomRot);
+                b.AddCylinderY(vPos + loomRot * new Vector3(0.05f, 0.34f, 0f), 0.88f, 0.020f, 0.017f, 4, ColWarmTimber, loomRot * Quaternion.Euler(8f, 0f, stickTilt));
             }
 
-            // 3 Tall Stepped Bamboo Brocade Drying Racks draped with 6 multi-band geometric Tày & Red Dao textiles!
+            // 3 Tall Stepped Bamboo Brocade Drying Racks draped with 6 multi-band geometric Tày & Red Dao textiles
             Color32[] brocades = { ColTayIndigo, ColDaoCrimson, ColTurmericGold, ColMadderRose, ColBushingGreen, ColBoatTeal };
             for (int rk = 0; rk < 3; rk++)
             {
                 float rx = 1.45f + rk * 0.78f;
                 float rz = 0.85f - rk * 0.95f;
                 float rh = 2.08f + rk * 0.38f;
-                b.AddCylinderY(LW(rx, -1.2f, rz - 1.02f), rh + 1.38f, 0.050f, 0.042f, 6, ColBambooJade, loomRot);
-                b.AddCylinderY(LW(rx, -1.2f, rz + 1.02f), rh + 1.38f, 0.050f, 0.042f, 6, ColBambooJade, loomRot);
-                b.AddCylinderY(LW(rx, rh, rz - 1.18f), 2.36f, 0.038f, 0.038f, 6, ColBambooWall, loomRot * Quaternion.Euler(90f, 0f, 0f));
+                b.AddCylinderY(LW(rx, -1.2f, rz - 1.02f), rh + 1.38f, 0.050f, 0.042f, 5, ColBambooJade, loomRot, capTop: false);
+                b.AddCylinderY(LW(rx, -1.2f, rz + 1.02f), rh + 1.38f, 0.050f, 0.042f, 5, ColBambooJade, loomRot, capTop: false);
+                b.AddCylinderY(LW(rx, rh, rz - 1.18f), 2.36f, 0.038f, 0.038f, 5, ColBambooWall, loomRot * Quaternion.Euler(90f, 0f, 0f));
 
                 for (int slot = 0; slot < 2; slot++)
                 {
@@ -3011,16 +3609,15 @@ namespace FreeGuy.World
                     float dropH = rh - 0.52f;
                     Vector3 bannerCenter = LW(rx, rh - dropH * 0.5f - 0.04f, rz + dz);
                     b.AddBox(bannerCenter, new Vector3(0.045f, dropH, 0.74f), mainCloth, loomRot);
-                    // Woven geometric brocade horizontal bands + 8-pointed Tày sun-diamond star medallions on both faces + ivory fringed hem!
                     b.AddBox(bannerCenter + Vector3.up * (dropH * 0.26f), new Vector3(0.055f, 0.09f, 0.74f), bandAccent, loomRot);
                     b.AddBox(bannerCenter - Vector3.up * (dropH * 0.24f), new Vector3(0.055f, 0.09f, 0.74f), ColTurmericGold, loomRot);
                     foreach (float faceSign in new[] { -1f, 1f })
                     {
                         Quaternion starFace = loomRot * Quaternion.Euler(0f, faceSign > 0f ? 90f : -90f, 0f);
                         Vector3 faceOff = loomRot * new Vector3(faceSign * 0.028f, 0f, 0f);
-                        b.AddTayEightPointStarMedallion(bannerCenter + faceOff, starFace, 0.145f, 0.012f, bandAccent, ColTurmericGold, ColCreamMarking);
-                        b.AddTayEightPointStarMedallion(bannerCenter + Vector3.up * (dropH * 0.26f) + faceOff, starFace, 0.072f, 0.012f, ColCreamMarking, ColTurmericGold, mainCloth);
-                        b.AddTayEightPointStarMedallion(bannerCenter - Vector3.up * (dropH * 0.24f) + faceOff, starFace, 0.072f, 0.012f, ColDaoCrimson, ColCreamMarking, mainCloth);
+                        AddLeanTayStarMedallion(b, bannerCenter + faceOff, starFace, 0.145f, 0.012f, bandAccent, ColTurmericGold);
+                        AddLeanTayStarMedallion(b, bannerCenter + Vector3.up * (dropH * 0.26f) + faceOff, starFace, 0.072f, 0.012f, ColCreamMarking, ColTurmericGold);
+                        AddLeanTayStarMedallion(b, bannerCenter - Vector3.up * (dropH * 0.24f) + faceOff, starFace, 0.072f, 0.012f, ColDaoCrimson, ColCreamMarking);
                     }
                     b.AddBox(LW(rx, rh - dropH - 0.09f, rz + dz), new Vector3(0.048f, 0.10f, 0.74f), ColCreamMarking, loomRot);
                 }
@@ -3032,16 +3629,16 @@ namespace FreeGuy.World
             Vector3 DW(float x, float y, float z) => daoOrigin + daoRot * new Vector3(x, y, z);
 
             // Circular dressed-limestone festival courtyard platform (-3.4m skirt to +0.22m) + stone curb ring & crimson sun medallion
-            b.AddCylinderY(DW(0f, -3.4f, 0f), 3.62f, 3.25f, 3.05f, 14, ColBuffLimestone, daoRot);
-            b.AddTorusRing(DW(0f, 0.23f, 0f), 2.98f, 0.065f, 16, 5, ColRiprapLight, daoRot);
-            b.AddCylinderY(DW(0f, 0.22f, 0f), 0.02f, 1.28f, 1.28f, 12, ColDaoCrimson, daoRot);
+            b.AddCylinderY(DW(0f, -3.4f, 0f), 3.62f, 3.25f, 3.05f, 10, ColBuffLimestone, daoRot);
+            AddLowPolyCollarRing(b, DW(0f, 0.23f, 0f), 2.98f, 0.065f, 10, ColRiprapLight, daoRot);
+            b.AddCylinderY(DW(0f, 0.22f, 0f), 0.02f, 1.28f, 1.28f, 10, ColDaoCrimson, daoRot);
             b.AddBox(DW(0f, 0.09f, 2.95f), new Vector3(1.55f, 0.16f, 0.62f), ColBuffLimestone, daoRot);
 
-            // 1. Carved Dragon/Cloud Timber Drum Stand (giá trống chạm khắc) + Barrel-Staved Crimson Cowhide Drum & Mallets!
+            // 1. Carved Dragon/Cloud Timber Drum Stand (giá trống chạm khắc) + Barrel-Staved Crimson Cowhide Drum & Mallets
             foreach (float dz in new[] { -0.76f, 0.76f })
             {
                 b.AddBox(DW(-1.15f, 0.28f, dz), new Vector3(0.92f, 0.11f, 0.14f), ColDarkTimber, daoRot);
-                b.AddCylinderY(DW(-1.15f, 0.28f, dz), 2.04f, 0.068f, 0.056f, 8, ColDaoCrimson, daoRot);
+                b.AddCylinderY(DW(-1.15f, 0.28f, dz), 2.04f, 0.068f, 0.056f, 6, ColDaoCrimson, daoRot, capTop: false);
             }
             b.AddBox(DW(-1.15f, 0.56f, 0f), new Vector3(0.09f, 0.09f, 1.56f), ColWarmTimber, daoRot);
             b.AddBox(DW(-1.15f, 2.28f, 0f), new Vector3(0.18f, 0.20f, 2.08f), ColDaoCrimson, daoRot);
@@ -3055,9 +3652,9 @@ namespace FreeGuy.World
                         DW(-1.15f, 2.38f, signZ * 1.18f),
                         DW(-1.15f, 2.58f, signZ * 1.28f)
                     },
-                    0.052f, 0.022f, 5, ColTurmericGold, ColTurmericGold);
+                    0.052f, 0.022f, 4, ColTurmericGold, ColTurmericGold);
             }
-            // Barrel-staved crimson drum + golden waist band + cowhide drumheads with 12-Ray Golden Sun-Star Motif & 24 Brass Rim Tacks!
+            // Barrel-staved crimson drum + golden waist band + cowhide drumheads with Sun-Star Motif & Brass Rim Tacks
             Vector2[] drumBarrel =
             {
                 new Vector2(0.42f, -0.48f),
@@ -3066,48 +3663,49 @@ namespace FreeGuy.World
                 new Vector2(0.51f,  0.24f),
                 new Vector2(0.42f,  0.48f)
             };
-            b.AddLatheY(DW(-1.15f, 1.42f, 0f), drumBarrel, 14, ColTerracottaDark, ColDaoCrimson, daoRot * Quaternion.Euler(0f, 0f, -90f));
-            b.AddTorusRing(DW(-1.15f, 1.42f, 0f), 0.55f, 0.018f, 14, 4, ColTurmericGold, daoRot * Quaternion.Euler(0f, 0f, -90f));
+            b.AddLatheY(DW(-1.15f, 1.42f, 0f), drumBarrel, 9, ColTerracottaDark, ColDaoCrimson, daoRot * Quaternion.Euler(0f, 0f, -90f));
+            AddLowPolyCollarRing(b, DW(-1.15f, 1.42f, 0f), 0.55f, 0.018f, 9, ColTurmericGold, daoRot * Quaternion.Euler(0f, 0f, -90f));
             foreach (float sideX in new[] { -1.64f, -0.66f })
             {
                 bool posXHead = sideX > -1.15f;
                 float outSign = posXHead ? 1f : -1f;
                 Quaternion headAxisRot = daoRot * Quaternion.Euler(0f, 0f, posXHead ? -90f : 90f);
-                b.AddCylinderY(DW(sideX, 1.42f, 0f), 0.026f, 0.415f, 0.415f, 14, ColDryCornHusk, headAxisRot);
-                // Concentric crimson sun-ring + central crimson/gold sun medallion
-                b.AddTorusRing(DW(sideX + outSign * 0.024f, 1.42f, 0f), 0.255f, 0.012f, 14, 4, ColDaoCrimson, daoRot * Quaternion.Euler(0f, 0f, 90f));
-                b.AddCylinderY(DW(sideX + outSign * 0.025f, 1.42f, 0f), 0.016f, 0.115f, 0.115f, 12, ColDaoCrimson, headAxisRot);
-                b.AddCylinderY(DW(sideX + outSign * 0.036f, 1.42f, 0f), 0.012f, 0.068f, 0.068f, 10, ColTurmericGold, headAxisRot);
+                b.AddCylinderY(DW(sideX, 1.42f, 0f), 0.026f, 0.415f, 0.415f, 10, ColDryCornHusk, headAxisRot);
+                AddLowPolyCollarRing(b, DW(sideX + outSign * 0.024f, 1.42f, 0f), 0.255f, 0.012f, 9, ColDaoCrimson, daoRot * Quaternion.Euler(0f, 0f, 90f));
+                b.AddCylinderY(DW(sideX + outSign * 0.025f, 1.42f, 0f), 0.016f, 0.115f, 0.115f, 8, ColDaoCrimson, headAxisRot);
+                b.AddCylinderY(DW(sideX + outSign * 0.036f, 1.42f, 0f), 0.012f, 0.068f, 0.068f, 6, ColTurmericGold, headAxisRot);
 
-                // 12-Ray Golden Sun-Star Motif radiating across the cowhide drumhead!
-                for (int ray = 0; ray < 12; ray++)
+                for (int ray = 0; ray < 8; ray++)
                 {
-                    float rAng = ray * Mathf.PI * 2f / 12f;
+                    float rAng = ray * Mathf.PI * 2f / 8f;
                     float ry = Mathf.Cos(rAng);
                     float rz = Mathf.Sin(rAng);
                     Vector3 rayBase = DW(sideX + outSign * 0.028f, 1.42f + ry * 0.11f, rz * 0.11f);
                     Vector3 rayTip  = DW(sideX + outSign * 0.028f, 1.42f + ry * 0.245f, rz * 0.245f);
-                    b.AddTubeAlongPolyline(new[] { rayBase, rayTip }, 0.022f, 0.004f, 4, ColTurmericGold, ColTurmericGold);
+                    Vector3 d = rayTip - rayBase;
+                    if (d.magnitude > 0.005f)
+                    {
+                        b.AddCylinderY(rayBase, d.magnitude, 0.022f, 0.004f, 3, ColTurmericGold, Quaternion.FromToRotation(Vector3.up, d.normalized), capTop: false);
+                    }
                 }
 
-                // 24 Gleaming Warm-Brass Rim Tacks studded evenly around the cowhide chime collar!
-                for (int tk = 0; tk < 24; tk++)
+                for (int tk = 0; tk < 16; tk++)
                 {
-                    float tAng = tk * Mathf.PI * 2f / 24f;
+                    float tAng = tk * Mathf.PI * 2f / 16f;
                     Vector3 tackPos = DW(sideX + outSign * 0.022f, 1.42f + Mathf.Cos(tAng) * 0.392f, Mathf.Sin(tAng) * 0.392f);
-                    b.AddGouacheSphere(tackPos, new Vector3(0.014f, 0.014f, 0.014f), 4, 6, ColCastBronze, ColBrassTack);
+                    AddLowPolyOctahedron(b, tackPos, new Vector3(0.015f, 0.015f, 0.015f), ColCastBronze, ColBrassTack);
                 }
             }
-            b.AddCylinderY(DW(-1.15f, 1.88f, -0.32f), 0.40f, 0.016f, 0.016f, 4, ColDaoCrimson, daoRot);
-            b.AddCylinderY(DW(-1.15f, 1.88f,  0.32f), 0.40f, 0.016f, 0.016f, 4, ColDaoCrimson, daoRot);
-            b.AddCylinderY(DW(-1.05f, 1.02f,  0.82f), 0.44f, 0.016f, 0.016f, 5, ColWarmTimber, daoRot * Quaternion.Euler(28f, 0f, 0f));
-            b.AddGouacheSphere(DW(-1.05f, 1.42f, 1.03f), new Vector3(0.036f, 0.036f, 0.036f), 4, 6, ColTerracottaDark, ColDaoCrimson);
+            b.AddCylinderY(DW(-1.15f, 1.88f, -0.32f), 0.40f, 0.016f, 0.016f, 3, ColDaoCrimson, daoRot, capTop: false);
+            b.AddCylinderY(DW(-1.15f, 1.88f,  0.32f), 0.40f, 0.016f, 0.016f, 3, ColDaoCrimson, daoRot, capTop: false);
+            b.AddCylinderY(DW(-1.05f, 1.02f,  0.82f), 0.44f, 0.016f, 0.016f, 4, ColWarmTimber, daoRot * Quaternion.Euler(28f, 0f, 0f), capTop: false);
+            AddLowPolyOctahedron(b, DW(-1.05f, 1.42f, 1.03f), new Vector3(0.038f, 0.038f, 0.038f), ColTerracottaDark, ColDaoCrimson);
 
-            // 2. Carved Timber Bell Rack + 3 Graduated Lathe-Sculpted Cast-Bronze Bells (chuông đồng) + Twin Brass Cymbals!
+            // 2. Carved Timber Bell Rack + 3 Graduated Lathe-Sculpted Cast-Bronze Bells (chuông đồng) + Twin Brass Cymbals
             foreach (float bz in new[] { -1.02f, 1.02f })
             {
                 b.AddBox(DW(1.15f, 0.27f, bz), new Vector3(0.84f, 0.10f, 0.13f), ColDarkTimber, daoRot);
-                b.AddCylinderY(DW(1.15f, 0.27f, bz), 1.98f, 0.062f, 0.052f, 7, ColDarkTimber, daoRot);
+                b.AddCylinderY(DW(1.15f, 0.27f, bz), 1.98f, 0.062f, 0.052f, 5, ColDarkTimber, daoRot, capTop: false);
             }
             b.AddBox(DW(1.15f, 2.22f, 0f), new Vector3(0.16f, 0.18f, 2.42f), ColDaoCrimson, daoRot);
             float[] bellZs = { -0.58f, 0.0f, 0.54f };
@@ -3121,28 +3719,28 @@ namespace FreeGuy.World
                     scaledBell[k] = CastBronzeBellProfile[k] * sc;
                 }
                 Vector3 bellPos = DW(1.15f, 2.18f - 0.74f * sc, bellZs[bl]);
-                b.AddCylinderY(DW(1.15f, 2.20f - 0.24f * sc, bellZs[bl]), 0.24f * sc, 0.012f, 0.012f, 4, ColDaoCrimson, daoRot);
-                b.AddLatheY(bellPos, scaledBell, 10, GhibliMeshBuilder.ScaleRgb(ColCastBronze, 0.88f), ColTurmericGold, daoRot);
-                b.AddTorusRing(bellPos + Vector3.up * (0.52f * sc), 0.05f * sc, 0.014f * sc, 8, 4, ColCastBronze, daoRot * Quaternion.Euler(90f, 0f, 0f));
-                b.AddCylinderY(bellPos - Vector3.up * 0.14f, 0.16f, 0.012f, 0.032f, 5, ColDaoCrimson, daoRot);
+                b.AddCylinderY(DW(1.15f, 2.20f - 0.24f * sc, bellZs[bl]), 0.24f * sc, 0.012f, 0.012f, 3, ColDaoCrimson, daoRot, capTop: false);
+                b.AddLatheY(bellPos, scaledBell, 7, GhibliMeshBuilder.ScaleRgb(ColCastBronze, 0.88f), ColTurmericGold, daoRot);
+                AddLowPolyCollarRing(b, bellPos + Vector3.up * (0.52f * sc), 0.05f * sc, 0.014f * sc, 5, ColCastBronze, daoRot * Quaternion.Euler(90f, 0f, 0f));
+                b.AddCylinderY(bellPos - Vector3.up * 0.14f, 0.16f, 0.012f, 0.032f, 4, ColDaoCrimson, daoRot, capTop: false);
             }
             // Hanging ceremonial brass cymbals (chập chỏa)
-            b.AddCylinderY(DW(1.18f, 1.56f, 0.88f), 0.04f, 0.18f, 0.04f, 10, ColTurmericGold, daoRot * Quaternion.Euler(0f, 0f, -84f));
-            b.AddCylinderY(DW(1.12f, 1.52f, 0.92f), 0.04f, 0.18f, 0.04f, 10, ColTurmericGold, daoRot * Quaternion.Euler(0f, 0f,  84f));
+            b.AddCylinderY(DW(1.18f, 1.56f, 0.88f), 0.04f, 0.18f, 0.04f, 7, ColTurmericGold, daoRot * Quaternion.Euler(0f, 0f, -84f));
+            b.AddCylinderY(DW(1.12f, 1.52f, 0.92f), 0.04f, 0.18f, 0.04f, 7, ColTurmericGold, daoRot * Quaternion.Euler(0f, 0f,  84f));
 
-            // 3. Red-Brocade Draped Ritual Altar Table + Censer + Cấp Sắc Bronze Hand-Bell + Yin-Yang Divination Blocks + Gate-Arch Banner!
+            // 3. Red-Brocade Draped Ritual Altar Table + Censer + Cấp Sắc Bronze Hand-Bell + Yin-Yang Divination Blocks + Gate-Arch Banner
             b.AddBox(DW(0f, 0.62f, -0.78f), new Vector3(1.18f, 0.78f, 0.58f), ColDarkTimber, daoRot);
             b.AddBox(DW(0f, 0.78f, -0.78f), new Vector3(1.24f, 0.52f, 0.64f), ColDaoCrimson, daoRot);
             b.AddBox(DW(0f, 0.56f, -0.45f), new Vector3(0.88f, 0.08f, 0.04f), ColTurmericGold, daoRot);
-            b.AddTayEightPointStarMedallion(DW(0f, 0.76f, -0.45f), daoRot, 0.11f, 0.015f, ColTurmericGold, ColCreamMarking, ColTayIndigo);
+            AddLeanTayStarMedallion(b, DW(0f, 0.76f, -0.45f), daoRot, 0.11f, 0.015f, ColTurmericGold, ColCreamMarking);
             // Brass incense censer + 3 glowing incense sticks
-            b.AddCylinderY(DW(0f, 1.04f, -0.78f), 0.16f, 0.09f, 0.11f, 8, ColCastBronze, daoRot);
+            b.AddCylinderY(DW(0f, 1.04f, -0.78f), 0.16f, 0.09f, 0.11f, 6, ColCastBronze, daoRot);
             for (int st = -1; st <= 1; st++)
             {
-                b.AddCylinderY(DW(st * 0.02f, 1.18f, -0.78f), 0.20f, 0.005f, 0.005f, 4, ColDaoCrimson, daoRot * Quaternion.Euler(0f, 0f, st * 7f));
-                b.AddGouacheSphere(DW(st * 0.045f, 1.38f, -0.78f), new Vector3(0.010f, 0.010f, 0.010f), 4, 5, ColHearthCoalCore, ColHearthGoldCoal);
+                b.AddCylinderY(DW(st * 0.02f, 1.18f, -0.78f), 0.20f, 0.005f, 0.005f, 3, ColDaoCrimson, daoRot * Quaternion.Euler(0f, 0f, st * 7f), capTop: false);
+                AddLowPolyOctahedron(b, DW(st * 0.045f, 1.38f, -0.78f), new Vector3(0.011f, 0.011f, 0.011f), ColHearthCoalCore, ColHearthGoldCoal);
             }
-            // Handheld Red Dao Cấp Sắc ritual bronze bell (chuông lắc Cấp Sắc) with trefoil handle & crimson tassel on left of altar
+            // Handheld Red Dao Cấp Sắc ritual bronze bell (chuông lắc Cấp Sắc)
             Vector2[] capSacBellProf =
             {
                 new Vector2(0.078f, 0.00f),
@@ -3151,266 +3749,45 @@ namespace FreeGuy.World
                 new Vector2(0.032f, 0.165f),
                 new Vector2(0.008f, 0.175f)
             };
-            b.AddLatheY(DW(-0.34f, 1.04f, -0.74f), capSacBellProf, 10, ColCastBronze, ColBrassTack, daoRot);
-            b.AddCylinderY(DW(-0.34f, 1.21f, -0.74f), 0.11f, 0.014f, 0.018f, 6, ColWarmTimber, daoRot);
-            b.AddTorusRing(DW(-0.34f, 1.33f, -0.74f), 0.026f, 0.008f, 8, 4, ColBrassTack, daoRot * Quaternion.Euler(90f, 0f, 0f));
-            b.AddCylinderY(DW(-0.28f, 1.05f, -0.72f), 0.09f, 0.008f, 0.020f, 5, ColDaoCrimson, daoRot * Quaternion.Euler(0f, 0f, -68f));
+            b.AddLatheY(DW(-0.34f, 1.04f, -0.74f), capSacBellProf, 7, ColCastBronze, ColBrassTack, daoRot);
+            b.AddCylinderY(DW(-0.34f, 1.21f, -0.74f), 0.11f, 0.014f, 0.018f, 5, ColWarmTimber, daoRot);
+            AddLowPolyCollarRing(b, DW(-0.34f, 1.33f, -0.74f), 0.026f, 0.008f, 5, ColBrassTack, daoRot * Quaternion.Euler(90f, 0f, 0f));
+            b.AddCylinderY(DW(-0.28f, 1.05f, -0.72f), 0.09f, 0.008f, 0.020f, 4, ColDaoCrimson, daoRot * Quaternion.Euler(0f, 0f, -68f), capTop: false);
 
             // Pair of crescent Yin-Yang wooden divination blocks (quẻ âm dương / xin keo) on right of altar
-            b.AddTorusRing(DW(0.28f, 1.055f, -0.72f), 0.068f, 0.022f, 8, 5, ColDaoCrimson, daoRot * Quaternion.Euler(0f, 18f, 0f), Mathf.PI * 0.85f);
-            b.AddTorusRing(DW(0.41f, 1.060f, -0.76f), 0.068f, 0.022f, 8, 5, ColBambooWall, daoRot * Quaternion.Euler(180f, -24f, 14f), Mathf.PI * 0.85f);
+            b.AddTorusRing(DW(0.28f, 1.055f, -0.72f), 0.068f, 0.022f, 6, 4, ColDaoCrimson, daoRot * Quaternion.Euler(0f, 18f, 0f), Mathf.PI * 0.85f);
+            b.AddTorusRing(DW(0.41f, 1.060f, -0.76f), 0.068f, 0.022f, 6, 4, ColBambooWall, daoRot * Quaternion.Euler(180f, -24f, 14f), Mathf.PI * 0.85f);
 
+            // Carved crimson-and-gold ceremonial finials on Drum Stand & Bell Rack crossbeams
+            AppendCrimsonGoldFlameFinial(b, DW(-1.15f, 2.38f, -0.76f), daoRot * Quaternion.Euler(0f, 90f, 0f), scale: 0.72f);
+            AppendCrimsonGoldFlameFinial(b, DW(-1.15f, 2.38f,  0.76f), daoRot * Quaternion.Euler(0f, 90f, 0f), scale: 0.72f);
+            AppendCrimsonGoldFlameFinial(b, DW( 1.15f, 2.31f, -1.02f), daoRot * Quaternion.Euler(0f, 90f, 0f), scale: 0.72f);
+            AppendCrimsonGoldFlameFinial(b, DW( 1.15f, 2.31f,  1.02f), daoRot * Quaternion.Euler(0f, 90f, 0f), scale: 0.72f);
+
+            // Twin Stepped Stone Incense Pedestals flanking the ceremonial courtyard threshold
+            AppendStoneIncensePedestal(b, DW(-1.42f, 0.22f, 2.32f), daoRot, scale: 0.94f);
+            AppendStoneIncensePedestal(b, DW( 1.42f, 0.22f, 2.32f), daoRot, scale: 0.94f);
+
+            // Ceremonial Gate-Arch + Carved Crimson-and-Gold Apex/Post Finial Motifs + Hanging Red Dao Ritual Scroll Banners
             foreach (float ax in new[] { -1.25f, 1.25f })
             {
-                b.AddCylinderY(DW(ax, 0.22f, -1.95f), 3.45f, 0.075f, 0.062f, 7, ColBambooJade, daoRot);
+                b.AddCylinderY(DW(ax, 0.22f, -1.95f), 3.45f, 0.075f, 0.062f, 5, ColBambooJade, daoRot);
+                AppendCrimsonGoldFlameFinial(b, DW(ax, 3.67f, -1.95f), daoRot, scale: 0.78f);
             }
-            b.AddCylinderY(DW(-1.45f, 3.55f, -1.95f), 2.90f, 0.055f, 0.055f, 6, ColBambooWall, daoRot * Quaternion.Euler(0f, 0f, -90f));
+            b.AddCylinderY(DW(-1.45f, 3.55f, -1.95f), 2.90f, 0.055f, 0.055f, 5, ColBambooWall, daoRot * Quaternion.Euler(0f, 0f, -90f));
+            AppendCrimsonGoldFlameFinial(b, DW(0f, 3.60f, -1.95f), daoRot, scale: 1.05f);
             b.AddBox(DW(0f, 3.12f, -1.95f), new Vector3(2.42f, 0.68f, 0.07f), ColDaoCrimson, daoRot);
             b.AddBox(DW(0f, 3.12f, -1.95f), new Vector3(2.18f, 0.44f, 0.09f), ColTayIndigo, daoRot);
             for (int gm = -2; gm <= 2; gm++)
             {
                 b.AddBox(DW(gm * 0.42f, 3.12f, -1.95f), new Vector3(0.20f, 0.20f, 0.11f), ColTurmericGold, daoRot * Quaternion.Euler(0f, 0f, 45f));
             }
-            AppendHangingBambooLantern(b, DW(-1.08f, 3.48f, -1.90f), daoRot, 1.05f);
-            AppendHangingBambooLantern(b, DW( 1.08f, 3.48f, -1.90f), daoRot, 1.05f);
-        }
+            AppendCeremonialRitualScrollBanner(b, DW(-0.84f, 2.78f, -1.92f), daoRot, 0.42f, 1.38f, crimsonOuter: true);
+            AppendCeremonialRitualScrollBanner(b, DW( 0.84f, 2.78f, -1.92f), daoRot, 0.42f, 1.38f, crimsonOuter: true);
+            AppendCeremonialRitualScrollBanner(b, DW( 0.00f, 2.78f, -1.93f), daoRot, 0.48f, 1.12f, crimsonOuter: false);
 
-        private static void AppendRuouMenLaDistilleryPavilion(GhibliMeshBuilder b, Vector3 distOrigin, Quaternion distRot)
-        {
-            Vector3 RW(float x, float y, float z) => distOrigin + distRot * new Vector3(x, y, z);
-
-            // 1. Battered mountain-stone plinth (-3.6m skirt to +0.22m) + green-slate hearth apron + 3-step front flagstone threshold!
-            b.AddFrustumBox(RW(0f, -3.6f, 0f), new Vector2(12.2f, 9.2f), new Vector2(11.2f, 8.2f), 3.82f, ColRiprapStone, ColBuffLimestone, distRot);
-            b.AddBox(RW(-2.20f, 0.23f, -0.85f), new Vector3(4.6f, 0.04f, 3.6f), ColConcreteWaterline, distRot);
-            for (int st = 0; st < 3; st++)
-            {
-                b.AddBox(RW(0f, 0.16f - st * 0.07f, 4.18f + st * 0.30f), new Vector3(2.85f - st * 0.15f, 0.08f, 0.34f), ColConcreteWaterline, distRot);
-            }
-
-            // 2. Wide-Bay Open Front Portal Columns (px in {-4.8, -2.55, +2.55, +4.8} at pz = +3.3, zero center column!)
-            //    + Rear Columns ({-4.8, 0, +4.8} at pz = -3.3), Carved Front Tie-Beam Truss, Hipped Thatch Roof & Smoke Monitor!
-            foreach (float px in new[] { -4.8f, -2.55f, 2.55f, 4.8f })
-            {
-                b.AddCylinderY(RW(px, 0.22f, 3.3f), 3.12f, 0.150f, 0.132f, 8, ColDarkTimber, distRot);
-                b.AddCylinderY(RW(px, 0.22f, 3.3f), 0.16f, 0.24f, 0.20f, 7, ColConcreteWaterline, distRot);
-                float braceDir = px < 0f ? 1f : -1f;
-                b.AddBox(RW(px + braceDir * 0.32f, 2.95f, 3.3f), new Vector3(0.74f, 0.085f, 0.085f), ColWarmTimber, distRot * Quaternion.Euler(0f, 0f, braceDir * 38f));
-            }
-            foreach (float px in new[] { -4.8f, 0f, 4.8f })
-            {
-                b.AddCylinderY(RW(px, 0.22f, -3.3f), 3.12f, 0.155f, 0.135f, 8, ColDarkTimber, distRot);
-                b.AddCylinderY(RW(px, 0.22f, -3.3f), 0.16f, 0.25f, 0.21f, 7, ColConcreteWaterline, distRot);
-                float braceDir = (px == 0f) ? 1f : (px < 0f ? 1f : -1f);
-                b.AddBox(RW(px + braceDir * 0.34f, 2.95f, -3.3f), new Vector3(0.78f, 0.085f, 0.085f), ColWarmTimber, distRot * Quaternion.Euler(0f, 0f, braceDir * 38f));
-            }
-            // Longitudinal front & rear carved tie-beam trusses + transverse bay rafters
-            b.AddBox(RW(0f, 3.24f,  3.3f), new Vector3(10.0f, 0.20f, 0.18f), ColDarkTimber, distRot);
-            b.AddBox(RW(0f, 3.24f, -3.3f), new Vector3(10.0f, 0.20f, 0.18f), ColDarkTimber, distRot);
-            foreach (float px in new[] { -4.8f, -2.55f, 2.55f, 4.8f })
-            {
-                b.AddBox(RW(px, 3.24f, 0f), new Vector3(0.16f, 0.18f, 7.2f), ColDarkTimber, distRot);
-            }
-            // Low breathable woven-bamboo wainscot half-screens on rear (-Z) and west (-X) bays
-            b.AddBox(RW(0f, 0.72f, -3.3f), new Vector3(9.5f, 0.84f, 0.06f), ColBambooWall, distRot);
-            b.AddBox(RW(-4.8f, 0.72f, 0f), new Vector3(0.06f, 0.84f, 6.5f), ColBambooWall, distRot);
-
-            b.AddHippedRoof(RW(0f, 3.32f, 0f), 12.6f, 2.58f, 9.4f, 0.58f, ColPalmThatch, ColDarkTimber, distRot);
-            // Raised rooftop smoke-vent monitor (lỗ thoát khói) above distillation bay!
-            b.AddBox(RW(-1.4f, 5.86f, 0f), new Vector3(4.4f, 0.48f, 1.35f), ColDarkTimber, distRot);
-            b.AddGableRoof(RW(-1.4f, 6.08f, 0f), 4.9f, 0.58f, 1.75f, ColPalmThatchDark, ColDarkTimber, distRot);
-
-            // Hand-painted 'RƯỢU MEN LÁ' wooden fascia signboard with 3D relief lettering + 6 hanging maize bunches + 4 lanterns!
-            b.AddBox(RW(0f, 3.28f, 3.65f), new Vector3(3.45f, 0.66f, 0.10f), ColDarkTimber, distRot);
-            b.AddBox(RW(0f, 3.28f, 3.71f), new Vector3(3.18f, 0.46f, 0.04f), ColCreamMarking, distRot);
-            b.AddBox(RW(-1.38f, 3.28f, 3.74f), new Vector3(0.16f, 0.16f, 0.04f), ColDaoCrimson, distRot * Quaternion.Euler(0f, 0f, 45f));
-            b.AddBox(RW( 1.38f, 3.28f, 3.74f), new Vector3(0.16f, 0.16f, 0.04f), ColDaoCrimson, distRot * Quaternion.Euler(0f, 0f, 45f));
-            AppendSignboardReliefText(b, RW(0f, 3.27f, 3.73f), distRot, "RƯỢU MEN LÁ", 2.42f, 0.26f, 0.035f, ColDaoCrimson);
-
-            b.AddCylinderY(RW(-4.5f, 3.12f, 3.32f), 9.0f, 0.040f, 0.040f, 6, ColBambooJade, distRot * Quaternion.Euler(0f, 0f, -90f));
-            foreach (float mx in new[] { -4.1f, -3.2f, -2.3f, 2.1f, 3.0f, 3.9f })
-            {
-                AppendHangingMaizeBundle(b, RW(mx, 3.10f, 3.32f), distRot, mx);
-            }
-            AppendHangingBambooLantern(b, RW(-2.45f, 3.22f, 3.55f), distRot, 1.0f);
-            AppendHangingBambooLantern(b, RW( 2.45f, 3.22f, 3.55f), distRot, 1.0f);
-            AppendHangingBambooLantern(b, RW(-5.15f, 3.22f, 0.0f), distRot, 0.92f);
-            AppendHangingBambooLantern(b, RW( 5.15f, 3.22f, 0.0f), distRot, 0.92f);
-
-            // 3. Twin-Chamber Brick Distilling Hearth (bếp lò gạch) with Blazing Glowing Amber-Orange Coal Core + Chimney Flue!
-            b.AddFrustumBox(RW(-2.20f, 0.22f, -1.05f), new Vector2(3.35f, 1.82f), new Vector2(3.12f, 1.62f), 0.78f, ColTerracottaDark, ColTerracotta, distRot);
-            b.AddBox(RW(-2.20f, 1.01f, -1.05f), new Vector3(3.22f, 0.06f, 1.70f), ColSteelDark, distRot);
-            // Brick chimney flue rising behind hearth + rain cap
-            b.AddFrustumBox(RW(-2.20f, 0.22f, -2.02f), new Vector2(0.56f, 0.52f), new Vector2(0.42f, 0.38f), 2.35f, ColSteelDark, ColRiprapDark, distRot);
-            b.AddCylinderY(RW(-2.20f, 2.58f, -2.02f), 0.22f, 0.42f, 0.04f, 4, ColTerracotta, distRot * Quaternion.Euler(0f, 45f, 0f));
-
-            // Twin arched brick firebox portals facing +Z (towards distiller artisan at RW(-2.20, 0.22, +0.85)!) + glowing coals & logs!
-            Vector2[] cauldronProf =
-            {
-                new Vector2(0.02f, 0.00f),
-                new Vector2(0.42f, 0.00f),
-                new Vector2(0.54f, 0.18f),
-                new Vector2(0.50f, 0.34f),
-                new Vector2(0.56f, 0.40f),
-                new Vector2(0.42f, 0.41f)
-            };
-            Vector2[] choGoProf =
-            {
-                new Vector2(0.38f, 0.00f),
-                new Vector2(0.42f, 0.04f),
-                new Vector2(0.45f, 0.44f),
-                new Vector2(0.47f, 0.82f),
-                new Vector2(0.41f, 0.83f)
-            };
-            Vector2[] condenserProf =
-            {
-                new Vector2(0.02f, 0.00f),
-                new Vector2(0.35f, 0.02f),
-                new Vector2(0.52f, 0.24f),
-                new Vector2(0.55f, 0.28f),
-                new Vector2(0.46f, 0.28f)
-            };
-
-            foreach (float sx in new[] { -2.92f, -1.48f })
-            {
-                // Recessed soot firebox + arched brick portal + incandescent glowing coal core + protruding split firewood logs
-                b.AddBox(RW(sx, 0.50f, -0.22f), new Vector3(0.54f, 0.46f, 0.24f), ColSluiceVoid, distRot);
-                b.AddTorusRing(RW(sx, 0.52f, -0.14f), 0.28f, 0.062f, 10, 5, ColTerracottaDark, distRot * Quaternion.Euler(90f, 0f, 0f), Mathf.PI);
-                b.AddCylinderY(RW(sx, 0.26f, -0.20f), 0.14f, 0.26f, 0.20f, 8, ColHearthCoalCore, distRot);
-                b.AddBox(RW(sx - 0.06f, 0.36f, -0.16f), new Vector3(0.14f, 0.12f, 0.14f), ColHearthGoldCoal, distRot * Quaternion.Euler(18f, 25f, 12f));
-                b.AddBox(RW(sx + 0.07f, 0.35f, -0.14f), new Vector3(0.12f, 0.10f, 0.12f), ColHearthGoldCoal, distRot * Quaternion.Euler(-14f, 40f, 20f));
-                b.AddCylinderY(RW(sx, 0.24f, 0.02f), 0.03f, 0.30f, 0.28f, 8, ColRiprapLight, distRot);
-                b.AddCylinderY(RW(sx - 0.06f, 0.30f, -0.18f), 0.56f, 0.042f, 0.038f, 6, ColWarmTimber, distRot * Quaternion.Euler(82f, 8f, 0f));
-                b.AddCylinderY(RW(sx + 0.06f, 0.30f, -0.18f), 0.54f, 0.040f, 0.036f, 6, ColDarkTimber, distRot * Quaternion.Euler(84f, -10f, 0f));
-
-                // 3-Tier Still: Hammered Copper Boiling Cauldron + Clay-Lute Seal + Wooden Stave Chõ Gỗ Barrel + Copper Condenser Pan!
-                Vector3 stillBase = RW(sx, 0.98f, -1.05f);
-                b.AddLatheY(stillBase, cauldronProf, 12, GhibliMeshBuilder.ScaleRgb(ColCopperBoiler, 0.86f), ColCopperBoiler, distRot);
-                b.AddTorusRing(stillBase + Vector3.up * 0.39f, 0.42f, 0.038f, 12, 5, ColBuffLimestone, distRot); // Clay-lute steam collar
-                b.AddLatheY(stillBase + Vector3.up * 0.38f, choGoProf, 12, ColDarkTimber, ColWarmTimber, distRot);
-                b.AddTorusRing(stillBase + Vector3.up * 0.54f, 0.43f, 0.020f, 12, 4, ColBambooWall, distRot);
-                b.AddTorusRing(stillBase + Vector3.up * 0.82f, 0.45f, 0.020f, 12, 4, ColBambooWall, distRot);
-                b.AddTorusRing(stillBase + Vector3.up * 1.08f, 0.46f, 0.020f, 12, 4, ColBambooWall, distRot);
-                b.AddLatheY(stillBase + Vector3.up * 1.18f, condenserProf, 12, ColCopperBoiler, GhibliMeshBuilder.ScaleRgb(ColCopperBoiler, 1.15f), distRot);
-                b.AddCylinderY(stillBase + Vector3.up * 1.42f, 0.03f, 0.48f, 0.48f, 10, ColJadeStream, distRot);
-
-                // Curved copper/bamboo condenser distillate pipe (ống dẫn rượu ngưng tụ) dripping into glazed receiving jar!
-                b.AddTubeAlongPolyline(
-                    new[]
-                    {
-                        RW(sx, 1.88f, -0.64f),
-                        RW(sx, 1.52f, -0.22f),
-                        RW(sx, 1.04f,  0.14f)
-                    },
-                    0.028f, 0.024f, 6, ColCopperBoiler, ColBambooWall);
-                b.AddCylinderY(RW(sx, 0.24f, 0.16f), 0.14f, 0.22f, 0.20f, 8, ColConcreteWaterline, distRot);
-                b.AddLatheY(RW(sx, 0.38f, 0.16f), EarthenJarProfile, 10, ColEarthenJar, ColWarmTimber, distRot * Quaternion.Euler(0f, 15f, 0f));
-                // Note: scale down receiving jar mouth funnel cleanly via woven cone
-                b.AddCylinderY(RW(sx, 0.94f, 0.16f), 0.11f, 0.02f, 0.12f, 8, ColBambooWall, distRot);
-            }
-
-            // Elevated split-bamboo mountain spring cooling-water flume feeding both copper condensers + stacked firewood crib!
-            b.AddTubeAlongPolyline(
-                new[]
-                {
-                    RW(-5.2f, 2.86f, -2.65f),
-                    RW(-3.8f, 2.72f, -1.65f),
-                    RW(-2.92f, 2.62f, -1.05f),
-                    RW(-1.35f, 2.56f, -1.05f)
-                },
-                0.062f, 0.055f, 7, ColBambooJade, ColBambooWall);
-            b.AddCylinderY(RW(-4.15f, 0.22f, -1.92f), 2.52f, 0.048f, 0.042f, 6, ColBambooWall, distRot);
-            AppendSplitFirewoodCrib(b, RW(-4.15f, 0.22f, -0.55f), distRot * Quaternion.Euler(0f, 90f, 0f), rows: 4, colsPerRow: 4, logLenM: 0.78f);
-
-            // 4. 4-Tier Lashed-Bamboo Men Lá Yeast-Ball Drying Rack (giàn phơi nong bánh men lá) at RW(+2.35, 0.22, +0.65)!
-            Vector3 rackCenter = RW(2.35f, 0.22f, 0.65f);
-            foreach (float dx in new[] { -1.12f, 1.12f })
-            {
-                foreach (float dz in new[] { -0.46f, 0.46f })
-                {
-                    b.AddCylinderY(rackCenter + distRot * new Vector3(dx, 0f, dz), 1.98f, 0.042f, 0.038f, 6, ColBambooWall, distRot);
-                }
-                b.AddTubeAlongPolyline(
-                    new[]
-                    {
-                        rackCenter + distRot * new Vector3(dx, 0.25f, -0.44f),
-                        rackCenter + distRot * new Vector3(dx, 1.82f,  0.44f)
-                    },
-                    0.022f, 0.022f, 4, ColBambooJade, ColBambooJade);
-            }
-            float[] tierHeights = { 0.38f, 0.78f, 1.18f, 1.58f };
-            for (int tier = 0; tier < 4; tier++)
-            {
-                float ty = tierHeights[tier];
-                b.AddCylinderY(rackCenter + distRot * new Vector3(-1.18f, ty, -0.44f), 2.36f, 0.028f, 0.028f, 6, ColBambooWall, distRot * Quaternion.Euler(0f, 0f, -90f));
-                b.AddCylinderY(rackCenter + distRot * new Vector3(-1.18f, ty,  0.44f), 2.36f, 0.028f, 0.028f, 6, ColBambooWall, distRot * Quaternion.Euler(0f, 0f, -90f));
-
-                foreach (float trayX in (tier < 3 ? new[] { -0.54f, 0.54f } : new[] { -0.54f }))
-                {
-                    Vector3 trayPos = rackCenter + distRot * new Vector3(trayX, ty + 0.03f, 0f);
-                    b.AddWovenBambooTray(trayPos, 0.44f, 0.038f, 12, ColSedgeLight, ColBambooWall, ColRattanCord, distRot);
-                    // Concentric rings of plump ivory-cream bánh men lá herbal yeast cakes!
-                    b.AddCylinderY(trayPos + Vector3.up * 0.016f, 0.048f, 0.042f, 0.034f, 6, ColYeastIvory, distRot);
-                    for (int ring = 1; ring <= 2; ring++)
-                    {
-                        int cakeCnt = ring * 6;
-                        float rRing = ring * 0.145f;
-                        for (int ck = 0; ck < cakeCnt; ck++)
-                        {
-                            float ca = ck * Mathf.PI * 2f / cakeCnt + ring * 0.3f;
-                            Vector3 cakeP = trayPos + distRot * new Vector3(Mathf.Cos(ca) * rRing, 0.016f, Mathf.Sin(ca) * rRing);
-                            b.AddCylinderY(cakeP, 0.046f, 0.038f, 0.030f, 6, ColYeastIvory, distRot);
-                        }
-                    }
-                }
-            }
-            // Green 20-herb forest leaf bundles drying on top rack tier
-            for (int hb = 0; hb < 3; hb++)
-            {
-                Vector3 herbP = rackCenter + distRot * new Vector3(0.35f + hb * 0.24f, tierHeights[3] + 0.08f, (hb % 2 == 0) ? -0.08f : 0.08f);
-                b.AddOrganicFoliagePuff(herbP, herbP - Vector3.up * 0.1f, new Vector3(0.14f, 0.09f, 0.12f), 4, 6, ColMossStone, 0.05f, hb + 4.1f);
-            }
-
-            // 5. Row of 9 Red-Cloth-Sealed Chum Rượu Earthenware Fermentation Jars on Timber Sleepers!
-            b.AddBox(RW(2.35f, 0.25f, -2.35f), new Vector3(4.25f, 0.05f, 0.44f), ColWarmTimber, distRot);
-            b.AddBox(RW(2.35f, 0.25f, -1.48f), new Vector3(3.65f, 0.05f, 0.44f), ColWarmTimber, distRot);
-            for (int j = 0; j < 5; j++)
-            {
-                float jScale = 0.96f - (j % 3) * 0.08f;
-                AppendRedClothSealedWineJar(b, RW(0.55f + j * 0.88f, 0.27f, -2.35f), distRot * Quaternion.Euler(0f, j * 22f, 0f), jScale);
-            }
-            for (int j = 0; j < 4; j++)
-            {
-                float jScale = 0.84f - (j % 2) * 0.07f;
-                AppendRedClothSealedWineJar(b, RW(0.95f + j * 0.88f, 0.27f, -1.48f), distRot * Quaternion.Euler(0f, -j * 28f, 0f), jScale);
-            }
-
-            // 6. Upright Hardwood Herb Mortar & Pestle, Golden Corn Baskets & Checkered Sedge Mat Tasting Table!
-            b.AddCylinderY(RW(0.25f, 0.22f, 1.95f), 0.62f, 0.20f, 0.24f, 8, ColDarkTimber, distRot);
-            b.AddCylinderY(RW(0.28f, 0.48f, 1.95f), 0.68f, 0.032f, 0.028f, 6, ColWarmTimber, distRot * Quaternion.Euler(0f, 0f, -14f));
-            foreach (var (bx, bz) in new[] { (-0.48f, 2.25f), (0.05f, 2.55f) })
-            {
-                b.AddCylinderY(RW(bx, 0.22f, bz), 0.36f, 0.19f, 0.28f, 8, ColBambooWall, distRot);
-                b.AddCylinderY(RW(bx, 0.56f, bz), 0.12f, 0.25f, 0.08f, 8, ColMaizeGold, distRot);
-            }
-            b.AddCheckeredSedgeMat(RW(2.85f, 0.22f, 2.45f), 2.15f, 1.65f, 6, 5, ColSedgeLight, ColSedgeDark, ColDaoCrimson, distRot);
-            b.AddBox(RW(2.85f, 0.82f, 2.45f), new Vector3(1.42f, 0.065f, 0.72f), ColWarmTimber, distRot);
-            foreach (float lx in new[] { -0.58f, 0.58f })
-            {
-                foreach (float lz in new[] { -0.26f, 0.26f })
-                {
-                    b.AddBox(RW(2.85f + lx, 0.52f, 2.45f + lz), new Vector3(0.07f, 0.56f, 0.07f), ColDarkTimber, distRot);
-                }
-            }
-            b.AddBox(RW(2.85f, 0.52f, 1.92f), new Vector3(1.28f, 0.05f, 0.26f), ColWarmTimber, distRot);
-            b.AddBox(RW(2.85f, 0.52f, 2.98f), new Vector3(1.28f, 0.05f, 0.26f), ColWarmTimber, distRot);
-            // Ceramic wine flagon (nậm rượu) + 4 stoneware cups on tasting table
-            b.AddCylinderY(RW(2.78f, 0.86f, 2.45f), 0.26f, 0.08f, 0.03f, 8, ColCeladonCup, distRot);
-            b.AddTorusRing(RW(2.78f, 1.04f, 2.45f), 0.036f, 0.010f, 8, 4, ColDaoCrimson, distRot);
-            for (int cp = 0; cp < 4; cp++)
-            {
-                float ca = cp * Mathf.PI * 0.5f + 0.4f;
-                b.AddCylinderY(RW(2.94f + Mathf.Cos(ca) * 0.11f, 0.86f, 2.45f + Mathf.Sin(ca) * 0.11f), 0.048f, 0.026f, 0.030f, 6, ColCeladonCup, distRot);
-            }
+            AppendHangingBambooLantern(b, DW(-1.32f, 3.48f, -1.90f), daoRot, 1.02f);
+            AppendHangingBambooLantern(b, DW( 1.32f, 3.48f, -1.90f), daoRot, 1.02f);
         }
 
         private static void AppendShanTuyetTeaAndBeehivePavilion(GhibliMeshBuilder b, Vector3 teaOrigin, Quaternion teaRot)
@@ -3418,7 +3795,7 @@ namespace FreeGuy.World
             Vector3 TW(float x, float y, float z) => teaOrigin + teaRot * new Vector3(x, y, z);
             const float padY = 0.48f; // Elevated dry-stone highland tea terrace plinth (+0.48m above lawn so zero grass pokes through!)
 
-            // 1. Battered Dry-Stone Highland Retaining Terrace (9.6m x 7.4m, -3.6m skirt to +0.48m) + Flagstone Entry Steps!
+            // 1. Battered Dry-Stone Highland Retaining Terrace (9.6m x 7.4m, -3.6m skirt to +0.48m) + Flagstone Entry Steps
             b.AddFrustumBox(TW(0f, -3.6f, 0f), new Vector2(10.6f, 8.4f), new Vector2(9.4f, 7.2f), 3.6f + padY, ColRiprapStone, ColBuffLimestone, teaRot);
             b.AddBox(TW(-0.35f, padY + 0.02f, 0f), new Vector3(5.6f, 0.05f, 5.4f), ColRiprapLight, teaRot);
             for (int st = 0; st < 3; st++)
@@ -3426,32 +3803,34 @@ namespace FreeGuy.World
                 b.AddBox(TW(0f, padY - 0.12f - st * 0.14f, 3.68f + st * 0.36f), new Vector3(2.15f - st * 0.12f, 0.14f, 0.42f), ColBuffLimestone, teaRot);
             }
 
-            // 2. Open Timber & Palm-Thatch Sao Chè Tea Roaster Pavilion (carved fascias & exposed rafters!) + 'CHÈ SHAN TUYẾT' Signboard!
+            // 2. Open Timber & Palm-Thatch Sao Chè Tea Roaster Pavilion + 'CHÈ SHAN TUYẾT' Signboard
             foreach (float px in new[] { -2.45f, 1.85f })
             {
                 foreach (float pz in new[] { -1.95f, 1.95f })
                 {
-                    b.AddCylinderY(TW(px, padY, pz), 2.68f, 0.11f, 0.095f, 7, ColDarkTimber, teaRot);
+                    b.AddCylinderY(TW(px, padY, pz), 2.68f, 0.11f, 0.095f, 6, ColDarkTimber, teaRot, capTop: false);
                     b.AddCylinderY(TW(px, padY, pz), 0.14f, 0.19f, 0.16f, 6, ColBuffLimestone, teaRot);
                 }
             }
-            b.AddHippedRoof(TW(-0.30f, padY + 2.65f, 0f), 5.4f, 1.42f, 4.9f, 0.54f, ColPalmThatch, ColDarkTimber, teaRot);
+            AddLeanHippedRoof(b, TW(-0.30f, padY + 2.65f, 0f), 5.4f, 1.42f, 4.9f, 0.54f, ColPalmThatch, ColDarkTimber, teaRot, includeRafterTails: true);
+            b.AddPalmThatchEaveFringe(TW(-2.96f, padY + 2.68f,  2.42f), TW( 2.36f, padY + 2.68f,  2.42f), teaRot * Vector3.forward, 0.24f, 0.16f, 10, ColSedgeLight, ColPalmThatchDark);
+            b.AddPalmThatchEaveFringe(TW( 2.36f, padY + 2.68f, -2.42f), TW(-2.96f, padY + 2.68f, -2.42f), teaRot * Vector3.back,    0.24f, 0.16f, 10, ColSedgeLight, ColPalmThatchDark);
+            b.AddThatchRidgeSaddleCap(TW(-1.68f, padY + 4.24f, 0f), TW(1.08f, padY + 4.24f, 0f), 0.11f, 4, ColSedgeLight, ColBambooJade, ColRattanCord);
             b.AddBox(TW(-0.30f, padY + 2.62f, 2.28f), new Vector3(2.65f, 0.52f, 0.09f), ColDarkTimber, teaRot);
             b.AddBox(TW(-0.30f, padY + 2.62f, 2.33f), new Vector3(2.42f, 0.36f, 0.04f), ColCreamMarking, teaRot);
             AppendSignboardReliefText(b, TW(-0.30f, padY + 2.61f, 2.35f), teaRot, "CHÈ SHAN TUYẾT", 2.18f, 0.21f, 0.032f, ColTayIndigo);
             AppendHangingBambooLantern(b, TW(-1.82f, padY + 2.58f, 1.85f), teaRot, 0.92f);
 
-            // 3. Masonry Wood-Fired Stove + Tilted 0.86m Concave Cast-Iron Tea-Roasting Wok (chảo gang sao chè) + Glowing Embers!
+            // 3. Masonry Wood-Fired Stove + Tilted 0.86m Concave Cast-Iron Tea-Roasting Wok + Glowing Embers
             Vector3 stoveBase = TW(-1.15f, padY, -0.55f);
             b.AddFrustumBox(stoveBase, new Vector2(1.42f, 1.22f), new Vector2(1.28f, 1.08f), 0.72f, ColRiprapDark, ColConcreteWeathered, teaRot);
-            b.AddCylinderY(TW(-0.68f, padY + 0.68f, -1.02f), 1.92f, 0.14f, 0.11f, 8, ColSteelDark, teaRot);
-            // Firebox opening facing +Z (towards tea roaster artisan at TW(-1.15, 0.48, +0.75)!) + glowing embers & firewood stack
+            b.AddCylinderY(TW(-0.68f, padY + 0.68f, -1.02f), 1.92f, 0.14f, 0.11f, 6, ColSteelDark, teaRot);
             b.AddBox(TW(-1.15f, padY + 0.32f, 0.02f), new Vector3(0.46f, 0.36f, 0.18f), ColSluiceVoid, teaRot);
-            b.AddCylinderY(TW(-1.15f, padY + 0.14f, 0.00f), 0.12f, 0.22f, 0.16f, 8, ColHearthCoalCore, teaRot);
+            b.AddCylinderY(TW(-1.15f, padY + 0.14f, 0.00f), 0.12f, 0.22f, 0.16f, 6, ColHearthCoalCore, teaRot);
             b.AddBox(TW(-1.15f, padY + 0.22f, 0.04f), new Vector3(0.14f, 0.10f, 0.12f), ColHearthGoldCoal, teaRot * Quaternion.Euler(15f, 30f, 10f));
             AppendSplitFirewoodCrib(b, TW(-2.12f, padY, -0.55f), teaRot * Quaternion.Euler(0f, 90f, 0f), rows: 3, colsPerRow: 3, logLenM: 0.66f);
 
-            // Lathe-sculpted concave cast-iron roasting wok tilted 16° toward operator + iron ring handles + dark roasted tea + stirring paddle!
+            // Concave cast-iron roasting wok tilted 16° toward operator
             Quaternion wokRot = teaRot * Quaternion.Euler(16f, 0f, 0f);
             Vector3 wokOrigin = TW(-1.15f, padY + 0.72f, -0.52f);
             Vector2[] wokProfile =
@@ -3463,51 +3842,120 @@ namespace FreeGuy.World
                 new Vector2(0.45f, 0.24f),
                 new Vector2(0.39f, 0.23f)
             };
-            b.AddLatheY(wokOrigin, wokProfile, 14, ColSluiceVoid, ColCastIronWok, wokRot);
-            b.AddTorusRing(wokOrigin + wokRot * new Vector3(-0.44f, 0.22f, 0f), 0.06f, 0.014f, 8, 4, ColCastIronWok, wokRot * Quaternion.Euler(90f, 0f, 0f));
-            b.AddTorusRing(wokOrigin + wokRot * new Vector3( 0.44f, 0.22f, 0f), 0.06f, 0.014f, 8, 4, ColCastIronWok, wokRot * Quaternion.Euler(90f, 0f, 0f));
-            b.AddCylinderY(wokOrigin + wokRot * new Vector3(0f, 0.05f, 0f), 0.06f, 0.28f, 0.22f, 10, ColRoastedTea, wokRot);
-            b.AddOrganicFoliagePuff(wokOrigin + wokRot * new Vector3(0.06f, 0.10f, 0.04f), wokOrigin, new Vector3(0.16f, 0.06f, 0.14f), 4, 6, ColSilverTeaBud, 0.02f, 2.2f);
+            b.AddLatheY(wokOrigin, wokProfile, 8, ColSluiceVoid, ColCastIronWok, wokRot);
+            AddLowPolyCollarRing(b, wokOrigin + wokRot * new Vector3(-0.44f, 0.22f, 0f), 0.06f, 0.014f, 6, ColCastIronWok, wokRot * Quaternion.Euler(90f, 0f, 0f));
+            AddLowPolyCollarRing(b, wokOrigin + wokRot * new Vector3( 0.44f, 0.22f, 0f), 0.06f, 0.014f, 6, ColCastIronWok, wokRot * Quaternion.Euler(90f, 0f, 0f));
+            b.AddCylinderY(wokOrigin + wokRot * new Vector3(0f, 0.05f, 0f), 0.06f, 0.28f, 0.22f, 6, ColRoastedTea, wokRot);
+            b.AddOrganicFoliagePuff(wokOrigin + wokRot * new Vector3(0.06f, 0.10f, 0.04f), wokOrigin, new Vector3(0.16f, 0.06f, 0.14f), 3, 4, ColSilverTeaBud, 0.02f, 2.2f);
             b.AddBox(wokOrigin + wokRot * new Vector3(0.14f, 0.24f, 0.26f), new Vector3(0.07f, 0.025f, 0.58f), ColBambooWall, wokRot * Quaternion.Euler(-24f, 14f, 0f));
 
-            // 4. 3-Tier Bamboo Withering Rack & Courtyard Mẹt Tre Winnowing Trays + Overflowing Gùi Harvest Baskets + Sedge Tea Table!
+            // 4. 3-Tier Bamboo Withering Rack & Courtyard Mẹt Tre Winnowing Trays + Overflowing Gùi Harvest Baskets + Sedge Tea Table
             Vector3 trayRack = TW(1.15f, padY, 0.25f);
             foreach (float dx in new[] { -0.52f, 0.52f })
             {
                 foreach (float dz in new[] { -0.48f, 0.48f })
                 {
-                    b.AddCylinderY(trayRack + teaRot * new Vector3(dx, 0f, dz), 1.32f, 0.034f, 0.030f, 6, ColBambooWall, teaRot);
+                    b.AddCylinderY(trayRack + teaRot * new Vector3(dx, 0f, dz), 1.32f, 0.034f, 0.030f, 5, ColBambooWall, teaRot);
                 }
             }
             for (int tr = 0; tr < 3; tr++)
             {
                 Vector3 tp = trayRack + Vector3.up * (0.34f + tr * 0.40f);
-                b.AddWovenBambooTray(tp, 0.46f, 0.042f, 12, ColSedgeLight, ColBambooWall, ColRattanCord, teaRot);
+                AddLowPolyBambooTray(b, tp, 0.46f, 0.042f, 6, ColSedgeLight, ColBambooWall, ColRattanCord, teaRot);
                 Color32 leafCol = (tr == 0) ? ColRoastedTea : ColBushingGreen;
-                b.AddCylinderY(tp + Vector3.up * 0.016f, 0.045f, 0.34f, 0.24f, 9, leafCol, teaRot);
+                b.AddCylinderY(tp + Vector3.up * 0.016f, 0.045f, 0.34f, 0.24f, 6, leafCol, teaRot);
                 if (tr > 0)
                 {
-                    b.AddOrganicFoliagePuff(tp + Vector3.up * 0.06f, tp, new Vector3(0.22f, 0.05f, 0.20f), 4, 6, ColSilverTeaBud, 0.02f, tr + 5.5f);
+                    b.AddOrganicFoliagePuff(tp + Vector3.up * 0.06f, tp, new Vector3(0.22f, 0.05f, 0.20f), 3, 4, ColSilverTeaBud, 0.02f, tr + 5.5f);
                 }
             }
-            // Sunlit courtyard mẹt tre winnowing trays + 2 woven gùi tea baskets
             foreach (var (gx, gz, isRoasted) in new[] { (0.25f, 1.85f, false), (1.35f, 1.65f, true) })
             {
                 Vector3 gTray = TW(gx, padY + 0.03f, gz);
-                b.AddWovenBambooTray(gTray, 0.48f, 0.044f, 12, ColSedgeLight, ColBambooWall, ColRattanCord, teaRot);
-                b.AddCylinderY(gTray + Vector3.up * 0.018f, 0.048f, 0.36f, 0.26f, 9, isRoasted ? ColRoastedTea : ColBushingGreen, teaRot);
+                AddLowPolyBambooTray(b, gTray, 0.48f, 0.044f, 6, ColSedgeLight, ColBambooWall, ColRattanCord, teaRot);
+                b.AddCylinderY(gTray + Vector3.up * 0.018f, 0.048f, 0.36f, 0.26f, 6, isRoasted ? ColRoastedTea : ColBushingGreen, teaRot);
             }
-            foreach (var (bx, bz) in new[] { (-2.15f, 1.45f), (-1.65f, 1.85f) })
+            foreach (var (bx, bz, gyaw) in new[] { (-2.15f, 1.45f, 18f), (-1.58f, 1.92f, -34f), (-2.58f, 0.86f, 65f) })
             {
-                b.AddCylinderY(TW(bx, padY + 0.02f, bz), 0.56f, 0.16f, 0.25f, 8, ColBambooWall, teaRot);
-                b.AddOrganicFoliagePuff(TW(bx, padY + 0.58f, bz), TW(bx, padY, bz), new Vector3(0.22f, 0.11f, 0.22f), 4, 6, ColSilverTeaBud, 0.04f, bx);
+                Quaternion gRot = teaRot * Quaternion.Euler(0f, gyaw, 0f);
+                Vector3 gBase = TW(bx, padY + 0.02f, bz);
+                b.AddCylinderY(gBase, 0.58f, 0.16f, 0.27f, 6, ColBambooWall, gRot);
+                AddLowPolyCollarRing(b, gBase + Vector3.up * 0.04f, 0.165f, 0.016f, 6, ColRattanCord, gRot);
+                AddLowPolyCollarRing(b, gBase + Vector3.up * 0.32f, 0.220f, 0.014f, 6, ColSedgeDark, gRot);
+                AddLowPolyCollarRing(b, gBase + Vector3.up * 0.58f, 0.272f, 0.020f, 6, ColRattanCord, gRot);
+                for (int st = 0; st < 4; st++)
+                {
+                    float sa = st * Mathf.PI * 0.5f;
+                    Vector3 p0 = gBase + gRot * new Vector3(Mathf.Cos(sa) * 0.16f, 0.04f, Mathf.Sin(sa) * 0.16f);
+                    Vector3 p1 = gBase + gRot * new Vector3(Mathf.Cos(sa) * 0.27f, 0.57f, Mathf.Sin(sa) * 0.27f);
+                    Vector3 d = p1 - p0;
+                    if (d.magnitude > 0.01f)
+                    {
+                        b.AddCylinderY(p0, d.magnitude, 0.011f, 0.010f, 3, ColRattanCord, Quaternion.FromToRotation(Vector3.up, d.normalized), capTop: false);
+                    }
+                }
+                foreach (float strapX in new[] { -0.09f, 0.09f })
+                {
+                    b.AddBox(gBase + gRot * new Vector3(strapX, 0.30f, -0.24f), new Vector3(0.028f, 0.36f, 0.032f), ColRattanCord, gRot * Quaternion.Euler(-12f, 0f, 0f));
+                }
+                b.AddOrganicFoliagePuff(gBase + Vector3.up * 0.58f, gBase, new Vector3(0.28f, 0.14f, 0.28f), 3, 4, ColMeadowCrown, 0.04f, bx * 1.3f);
+                b.AddOrganicFoliagePuff(gBase + gRot * new Vector3(0.01f, 0.69f, 0.01f), gBase, new Vector3(0.18f, 0.09f, 0.18f), 3, 4, ColSilverTeaBud, 0.06f, bx + 4.7f);
             }
-            // Checkered sedge mat & low tea-tasting table
-            b.AddCheckeredSedgeMat(TW(0.95f, padY + 0.03f, -1.45f), 1.75f, 1.25f, 6, 4, ColSedgeLight, ColSedgeDark, ColDaoCrimson, teaRot);
-            b.AddBox(TW(0.95f, padY + 0.22f, -1.45f), new Vector3(0.92f, 0.26f, 0.54f), ColWarmTimber, teaRot);
-            b.AddCylinderY(TW(0.86f, padY + 0.36f, -1.45f), 0.16f, 0.08f, 0.05f, 8, ColTerracotta, teaRot);
 
-            // 5. Three Gnarled Spline-Curved 4.8–6.0m Ancient Shan Tuyết Tea Trees (#b7b2a4 Silver-Lichen Bark, Branch-Fork Orchids & Bamboo Ladder)!
+            // Handcrafted Low Slatted Golden-Bamboo Tea-Tasting Table with Celadon Teapot, 4 Cups, Bamboo Tea Caddy & Sedge Cushions
+            Vector3 teaTablePos = TW(0.95f, padY + 0.03f, -1.42f);
+            b.AddCheckeredSedgeMat(teaTablePos, 1.95f, 1.42f, 4, 3, ColSedgeLight, ColSedgeDark, ColDaoCrimson, teaRot);
+            foreach ((float cx, float cz) in new[] { (-0.68f, -0.28f), (-0.68f, 0.28f), (0.68f, -0.28f), (0.68f, 0.28f) })
+            {
+                b.AddCylinderY(teaTablePos + teaRot * new Vector3(cx, 0.02f, cz), 0.065f, 0.22f, 0.20f, 5, ColSedgeLight, teaRot);
+                AddLowPolyCollarRing(b, teaTablePos + teaRot * new Vector3(cx, 0.055f, cz), 0.205f, 0.015f, 5, ColDaoCrimson, teaRot);
+            }
+            foreach (float lx in new[] { -0.44f, 0.44f })
+            {
+                foreach (float lz in new[] { -0.26f, 0.26f })
+                {
+                    b.AddCylinderY(teaTablePos + teaRot * new Vector3(lx, 0.02f, lz), 0.27f, 0.034f, 0.032f, 5, ColBambooJade, teaRot, capTop: false);
+                    AddLowPolyCollarRing(b, teaTablePos + teaRot * new Vector3(lx, 0.24f, lz), 0.038f, 0.010f, 5, ColRattanCord, teaRot);
+                }
+                b.AddCylinderY(teaTablePos + teaRot * new Vector3(lx, 0.12f, -0.26f), 0.52f, 0.018f, 0.018f, 4, ColBambooWall, teaRot * Quaternion.Euler(90f, 0f, 0f), capTop: false);
+            }
+            for (int sl = 0; sl < 5; sl++)
+            {
+                float sz = Mathf.Lerp(-0.27f, 0.27f, sl / 4f);
+                b.AddCylinderY(teaTablePos + teaRot * new Vector3(-0.52f, 0.29f, sz), 1.04f, 0.028f, 0.028f, 4, (sl % 2 == 0) ? ColBambooWall : ColBambooJade, teaRot * Quaternion.Euler(0f, 0f, -90f));
+            }
+            AddLowPolyBambooTray(b, teaTablePos + teaRot * new Vector3(0.02f, 0.315f, 0f), 0.25f, 0.024f, 6, ColSedgeLight, ColBambooWall, ColRattanCord, teaRot);
+            Vector2[] celadonPotProf =
+            {
+                new Vector2(0.01f, 0.00f),
+                new Vector2(0.068f, 0.00f),
+                new Vector2(0.102f, 0.072f),
+                new Vector2(0.076f, 0.148f),
+                new Vector2(0.050f, 0.168f),
+                new Vector2(0.01f, 0.180f)
+            };
+            Vector3 cPotBase = teaTablePos + teaRot * new Vector3(-0.08f, 0.33f, -0.02f);
+            b.AddLatheY(cPotBase, celadonPotProf, 6, GhibliMeshBuilder.ScaleRgb(ColCeladonCup, 0.88f), ColCeladonCup, teaRot);
+            AddLowPolyOctahedron(b, cPotBase + Vector3.up * 0.192f, new Vector3(0.022f, 0.020f, 0.022f), ColCeladonCup, ColSilverTeaBud, teaRot);
+            Vector3 spoutBase = cPotBase + teaRot * new Vector3(0.07f, 0.08f, 0f);
+            Vector3 spoutTip = cPotBase + teaRot * new Vector3(0.15f, 0.15f, 0f);
+            Vector3 spoutDelta = spoutTip - spoutBase;
+            b.AddCylinderY(spoutBase, spoutDelta.magnitude, 0.018f, 0.010f, 4, ColCeladonCup, Quaternion.FromToRotation(Vector3.up, spoutDelta.normalized));
+            b.AddTorusRing(cPotBase + teaRot * new Vector3(-0.085f, 0.095f, 0f), 0.048f, 0.011f, 6, 4, ColCeladonCup, teaRot * Quaternion.Euler(0f, 90f, 90f), Mathf.PI);
+            // Carved bamboo-node tea caddy (ống tre đựng trà Shan Tuyết)
+            Vector3 caddyBase = teaTablePos + teaRot * new Vector3(-0.34f, 0.315f, 0.08f);
+            b.AddCylinderY(caddyBase, 0.16f, 0.048f, 0.046f, 6, ColBambooJade, teaRot);
+            AddLowPolyCollarRing(b, caddyBase + Vector3.up * 0.08f, 0.049f, 0.008f, 6, ColBambooWall, teaRot);
+            b.AddCylinderY(caddyBase + Vector3.up * 0.155f, 0.036f, 0.051f, 0.048f, 6, ColDarkTimber, teaRot);
+            b.AddBox(caddyBase + teaRot * new Vector3(0f, 0.08f, 0.048f), new Vector3(0.045f, 0.055f, 0.010f), ColDaoCrimson, teaRot);
+            foreach ((float cupX, float cupZ) in new[] { (0.12f, -0.09f), (0.12f, 0.09f), (0.24f, -0.05f), (0.24f, 0.07f) })
+            {
+                Vector3 cCup = teaTablePos + teaRot * new Vector3(cupX, 0.33f, cupZ);
+                b.AddCylinderY(cCup, 0.048f, 0.026f, 0.035f, 5, ColCeladonCup, teaRot);
+                b.AddCylinderY(cCup + Vector3.up * 0.041f, 0.008f, 0.029f, 0.029f, 5, ColJadeStream, teaRot);
+            }
+
+            // 5. Three Gnarled Spline-Curved 4.8–6.0m Ancient Shan Tuyết Tea Trees (#b7b2a4 Silver-Lichen Bark, Orchids & Ladder)
             void AppendGnarledShanTuyetTree(Vector3 rootLocal, float totalHeightM, float trunkBaseR, float yawDeg, float seed)
             {
                 Quaternion tRot = teaRot * Quaternion.Euler(0f, yawDeg, 0f);
@@ -3515,7 +3963,6 @@ namespace FreeGuy.World
                 float forkY = totalHeightM * 0.34f;
                 Color32 barkBase = GhibliMeshBuilder.Hex("#7a7568");
 
-                // Sinuous multi-bend spline-curved ancient trunk plunging -0.65m into terrace stone/earth
                 Vector3[] trunkSpine =
                 {
                     T( 0.00f, -0.65f,  0.00f),
@@ -3523,18 +3970,17 @@ namespace FreeGuy.World
                     T(-0.16f,  forkY * 0.72f,  0.12f),
                     T( 0.06f,  forkY,         -0.05f)
                 };
-                b.AddTubeAlongPolyline(trunkSpine, trunkBaseR * 1.24f, trunkBaseR * 0.72f, 8, barkBase, ColLichenSilver);
+                b.AddTubeAlongPolyline(trunkSpine, trunkBaseR * 1.24f, trunkBaseR * 0.72f, 6, barkBase, ColLichenSilver);
 
-                // Sculpted #b7b2a4 silver-lichen bark patches & mossy burl cushions hugging the gnarled trunk
-                for (int lp = 0; lp < 6; lp++)
+                for (int lp = 0; lp < 5; lp++)
                 {
-                    float lt = 0.18f + lp * 0.14f;
+                    float lt = 0.18f + lp * 0.16f;
                     float la = lp * 2.15f + seed;
                     float rBark = Mathf.Lerp(trunkBaseR * 1.05f, trunkBaseR * 0.72f, lt);
                     Vector3 spinePt = Vector3.Lerp(trunkSpine[1], trunkSpine[3], lt);
                     Vector3 patchPos = spinePt + tRot * new Vector3(Mathf.Cos(la) * rBark * 0.88f, 0f, Mathf.Sin(la) * rBark * 0.88f);
                     Color32 patchCol = (lp % 3 == 0) ? ColMossStone : ColLichenSilver;
-                    b.AddGouacheSphere(patchPos, new Vector3(0.085f, 0.135f, 0.065f), 4, 6, ColSilverBark, patchCol, tRot * Quaternion.Euler(0f, la * Mathf.Rad2Deg, 0f));
+                    AddLowPolyOctahedron(b, patchPos, new Vector3(0.088f, 0.138f, 0.068f), ColSilverBark, patchCol, tRot * Quaternion.Euler(0f, la * Mathf.Rad2Deg, 0f));
                 }
 
                 Vector3 crownCentroid = T(0f, totalHeightM * 0.78f, 0f);
@@ -3549,16 +3995,20 @@ namespace FreeGuy.World
                     Vector3 elbowPt = T(Mathf.Cos(az + 0.18f) * reach * 0.82f, forkY + (boughTopY - forkY) * 0.78f, Mathf.Sin(az + 0.18f) * reach * 0.82f);
                     Vector3 tipPt = T(Mathf.Cos(az + 0.10f) * reach, boughTopY, Mathf.Sin(az + 0.10f) * reach);
 
-                    b.AddTubeAlongPolyline(new[] { forkStart, kneePt, elbowPt, tipPt }, trunkBaseR * 0.54f, 0.072f, 7, ColLichenSilver, ColSilverBark);
+                    b.AddTubeAlongPolyline(new[] { forkStart, kneePt, elbowPt, tipPt }, trunkBaseR * 0.54f, 0.072f, 5, ColLichenSilver, ColSilverBark);
 
                     // Secondary gnarled twig fork + #b7b2a4 lichen patch
                     Vector3 subTip = elbowPt + tRot * new Vector3(-Mathf.Sin(az) * 0.48f, 0.44f, Mathf.Cos(az) * 0.48f);
-                    b.AddTubeAlongPolyline(new[] { kneePt, subTip }, trunkBaseR * 0.28f, 0.048f, 5, ColLichenSilver, ColSilverBark);
-                    b.AddGouacheSphere(kneePt + Vector3.up * 0.05f, new Vector3(0.095f, 0.065f, 0.095f), 4, 6, ColSilverBark, ColLichenSilver, tRot);
+                    Vector3 twigD = subTip - kneePt;
+                    if (twigD.magnitude > 0.01f)
+                    {
+                        b.AddCylinderY(kneePt, twigD.magnitude, trunkBaseR * 0.28f, 0.048f, 4, ColLichenSilver, Quaternion.FromToRotation(Vector3.up, twigD.normalized), capTop: false);
+                    }
+                    AddLowPolyOctahedron(b, kneePt + Vector3.up * 0.05f, new Vector3(0.095f, 0.065f, 0.095f), ColSilverBark, ColLichenSilver, tRot);
 
-                    // Branch-fork epiphytic emerald moss cushion & blooming forest orchids (phong lan rừng)!
+                    // Branch-fork epiphytic emerald moss cushion & blooming forest orchids
                     Vector3 orchidBase = kneePt + Vector3.up * 0.09f;
-                    b.AddGouacheSphere(orchidBase, new Vector3(0.18f, 0.085f, 0.16f), 4, 7, ColNetOlive, ColMossStone, tRot);
+                    AddLowPolyOctahedron(b, orchidBase, new Vector3(0.18f, 0.085f, 0.16f), ColNetOlive, ColMossStone, tRot);
                     for (int lf = 0; lf < 3; lf++)
                     {
                         float lAng = az + (lf - 1) * 0.75f;
@@ -3569,45 +4019,41 @@ namespace FreeGuy.World
                     {
                         float bAng = az + (bl - 1) * 0.62f;
                         Vector3 bloomPos = orchidBase + tRot * new Vector3(Mathf.Cos(bAng) * 0.13f, 0.11f + (bl % 2) * 0.04f, Mathf.Sin(bAng) * 0.13f);
-                        b.AddGouacheSphere(bloomPos, new Vector3(0.048f, 0.036f, 0.048f), 4, 6, ColMadderRose, ColOrchidBlush, tRot);
-                        b.AddGouacheSphere(bloomPos + Vector3.up * 0.018f, new Vector3(0.020f, 0.018f, 0.020f), 4, 5, ColTurmericGold, ColCreamMarking, tRot);
+                        AddLowPolyOctahedron(b, bloomPos, new Vector3(0.050f, 0.038f, 0.050f), ColMadderRose, ColOrchidBlush, tRot);
                     }
 
-                    // Normal-transferred Kazuo Oga emerald tea-leaf crown puffs + silvery-white búp chè tuyết young shoot clusters!
+                    // Normal-transferred Kazuo Oga emerald tea-leaf crown puffs + silvery-white búp chè tuyết young shoot clusters
                     Color32 boughPigment = (bi % 2 == 0) ? ColBushingGreen : ColMeadowCrown;
-                    b.AddOrganicFoliagePuff(tipPt, crownCentroid, new Vector3(0.96f, 0.56f, 0.92f), 5, 8, boughPigment, 0.16f + bi * 0.07f, seed + bi * 1.9f);
-                    b.AddOrganicFoliagePuff(tipPt + Vector3.up * 0.42f, crownCentroid, new Vector3(0.56f, 0.24f, 0.54f), 4, 7, ColSilverTeaBud, 0.24f + bi * 0.07f, seed + bi * 3.1f);
+                    b.AddOrganicFoliagePuff(tipPt, crownCentroid, new Vector3(0.96f, 0.56f, 0.92f), 3, 5, boughPigment, 0.16f + bi * 0.07f, seed + bi * 1.9f);
+                    b.AddOrganicFoliagePuff(tipPt + Vector3.up * 0.42f, crownCentroid, new Vector3(0.56f, 0.24f, 0.54f), 3, 4, ColSilverTeaBud, 0.24f + bi * 0.07f, seed + bi * 3.1f);
                 }
 
-                // Apex crown dome reaching full ancient 4.8–6.0m stature + silvery snow-bud crest
                 Vector3 apexCenter = T(0f, totalHeightM - 0.52f, 0f);
-                b.AddOrganicFoliagePuff(apexCenter, crownCentroid, new Vector3(1.22f, 0.66f, 1.15f), 5, 9, ColBushingGreen, 0.28f, seed + 9.4f);
-                b.AddOrganicFoliagePuff(apexCenter + Vector3.up * 0.48f, crownCentroid, new Vector3(0.72f, 0.28f, 0.68f), 4, 7, ColSilverTeaBud, 0.34f, seed + 11.2f);
+                b.AddOrganicFoliagePuff(apexCenter, crownCentroid, new Vector3(1.22f, 0.66f, 1.15f), 4, 6, ColBushingGreen, 0.28f, seed + 9.4f);
+                b.AddOrganicFoliagePuff(apexCenter + Vector3.up * 0.48f, crownCentroid, new Vector3(0.72f, 0.28f, 0.68f), 3, 5, ColSilverTeaBud, 0.34f, seed + 11.2f);
             }
 
-            // Tree 1 (5.95m Hero Ancient Shan Tuyết on -X side with leaning bamboo ladder), Tree 2 (5.35m SW corner), Tree 3 (4.90m rear terrace)
             AppendGnarledShanTuyetTree(TW(-3.65f, padY, -0.65f), totalHeightM: 5.95f, trunkBaseR: 0.38f, yawDeg:  16f, seed: 3.1f);
             AppendGnarledShanTuyetTree(TW(-3.35f, padY,  2.15f), totalHeightM: 5.35f, trunkBaseR: 0.32f, yawDeg: 118f, seed: 7.4f);
             AppendGnarledShanTuyetTree(TW( 0.85f, padY, -2.75f), totalHeightM: 4.90f, trunkBaseR: 0.29f, yawDeg: -64f, seed: 12.8f);
 
-            // 9-rung lashed bamboo harvesting ladder leaning into the primary fork of the 5.95m hero Shan Tuyết trunk!
+            // 9-rung lashed bamboo harvesting ladder leaning into primary fork of 5.95m hero Shan Tuyết trunk
             Quaternion ladderRot = teaRot * Quaternion.Euler(-21f, 26f, 0f);
             Vector3 ladderFoot = TW(-2.92f, padY, 0.38f);
             foreach (float lx in new[] { -0.21f, 0.21f })
             {
-                b.AddCylinderY(ladderFoot + ladderRot * new Vector3(lx, -0.15f, 0f), 3.35f, 0.036f, 0.030f, 6, ColBambooJade, ladderRot);
+                b.AddCylinderY(ladderFoot + ladderRot * new Vector3(lx, -0.15f, 0f), 3.35f, 0.036f, 0.030f, 4, ColBambooJade, ladderRot, capTop: false);
             }
             for (int rg = 0; rg < 9; rg++)
             {
-                b.AddCylinderY(ladderFoot + ladderRot * new Vector3(-0.23f, 0.28f + rg * 0.33f, 0f), 0.46f, 0.020f, 0.020f, 5, ColBambooWall, ladderRot * Quaternion.Euler(0f, 0f, -90f));
+                b.AddCylinderY(ladderFoot + ladderRot * new Vector3(-0.23f, 0.28f + rg * 0.33f, 0f), 0.46f, 0.020f, 0.020f, 4, ColBambooWall, ladderRot * Quaternion.Euler(0f, 0f, -90f), capTop: false);
             }
 
-            // 6. Traditional Tày Hollowed-Log Beehives (tổ ong / đõ ong) with Hexagonal Beeswax Honeycomb Relief Inside + Wild Crescent Comb!
+            // 6. Traditional Tày Hollowed-Log Beehives (tổ ong / đõ ong) with Hexagonal Beeswax Honeycomb Relief Inside + Wild Crescent Comb
             void AppendHexHoneycombCluster(Vector3 combCenter, Quaternion faceRot, int rings, float cellRadius, float cellDepth)
             {
                 Vector3 uAxis = faceRot * Vector3.right;
                 Vector3 vAxis = faceRot * Vector3.up;
-                Vector3 nAxis = faceRot * Vector3.forward;
                 Quaternion hexPrismRot = faceRot * Quaternion.Euler(90f, 0f, 0f);
                 float dx = cellRadius * 1.82f;
                 float dy = cellRadius * 1.58f;
@@ -3620,9 +4066,8 @@ namespace FreeGuy.World
                         float ox = (col + ((row & 1) != 0 ? 0.5f : 0f)) * dx;
                         float oy = row * dy;
                         Vector3 cellPos = combCenter + uAxis * ox + vAxis * oy;
-                        // 6-sided golden wax cell rim + warm deep honey-amber cell interior!
-                        b.AddCylinderY(cellPos, cellDepth, cellRadius, cellRadius * 0.96f, 6, ColBeeswaxGold, hexPrismRot);
-                        b.AddCylinderY(cellPos + nAxis * (cellDepth * 0.35f), cellDepth * 0.72f, cellRadius * 0.68f, cellRadius * 0.64f, 6, ColHoneyAmberDeep, hexPrismRot);
+                        Color32 cellCol = (((row + col) & 1) == 0) ? ColBeeswaxGold : ColHoneyAmberDeep;
+                        b.AddCylinderY(cellPos, cellDepth, cellRadius, cellRadius * 0.94f, 6, cellCol, hexPrismRot);
                     }
                 }
             }
@@ -3634,24 +4079,22 @@ namespace FreeGuy.World
                 {
                     foreach (float sz in new[] { -0.16f, 0.16f })
                     {
-                        b.AddCylinderY(hiveCenter + teaRot * new Vector3(sx, -2.2f, sz), 2.95f, 0.048f, 0.042f, 6, ColDarkTimber, teaRot);
+                        b.AddCylinderY(hiveCenter + teaRot * new Vector3(sx, -2.2f, sz), 2.95f, 0.048f, 0.042f, 4, ColDarkTimber, teaRot, capTop: false);
                     }
                     b.AddBox(hiveCenter + teaRot * new Vector3(sx, 0.58f, 0f), new Vector3(0.07f, 0.08f, 0.42f), ColWarmTimber, teaRot);
                 }
-                // Horizontal silver-lichen bark hollowed tree-trunk beehive + recessed dark hollow interior + hexagonal beeswax honeycomb relief!
-                b.AddCylinderY(hiveCenter + teaRot * new Vector3(-0.54f, 0.78f, 0f), 1.08f, 0.21f, 0.21f, 10, ColLichenSilver, teaRot * Quaternion.Euler(0f, 0f, -90f));
-                b.AddCylinderY(hiveCenter + teaRot * new Vector3(-0.555f, 0.78f, 0f), 1.11f, 0.158f, 0.158f, 9, ColSluiceVoid, teaRot * Quaternion.Euler(0f, 0f, -90f));
+                b.AddCylinderY(hiveCenter + teaRot * new Vector3(-0.54f, 0.78f, 0f), 1.08f, 0.21f, 0.21f, 7, ColLichenSilver, teaRot * Quaternion.Euler(0f, 0f, -90f));
+                b.AddCylinderY(hiveCenter + teaRot * new Vector3(-0.555f, 0.78f, 0f), 1.11f, 0.158f, 0.158f, 6, ColSluiceVoid, teaRot * Quaternion.Euler(0f, 0f, -90f));
                 foreach (float endSign in new[] { -1f, 1f })
                 {
                     Quaternion endFaceRot = teaRot * Quaternion.Euler(0f, endSign > 0f ? 90f : -90f, 0f);
                     AppendHexHoneycombCluster(
                         hiveCenter + teaRot * new Vector3(endSign * 0.545f, 0.79f, 0f),
                         endFaceRot,
-                        rings: 2,
-                        cellRadius: 0.028f,
+                        rings: 1,
+                        cellRadius: 0.036f,
                         cellDepth: 0.024f);
                 }
-                // Front longitudinal carved inspection/entry slot revealing golden hexagonal beeswax comb inside + bee alighting ledge!
                 b.AddBox(hiveCenter + teaRot * new Vector3(0f, 0.78f, 0.19f), new Vector3(0.46f, 0.13f, 0.04f), ColSluiceVoid, teaRot);
                 AppendHexHoneycombCluster(
                     hiveCenter + teaRot * new Vector3(0f, 0.78f, 0.202f),
@@ -3660,16 +4103,49 @@ namespace FreeGuy.World
                     cellRadius: 0.024f,
                     cellDepth: 0.020f);
                 b.AddBox(hiveCenter + teaRot * new Vector3(0f, 0.70f, 0.225f), new Vector3(0.34f, 0.025f, 0.07f), ColWarmTimber, teaRot);
-                // Pitched palm-thatch rain-shelter cap (mái lá cọ che đõ ong)
                 b.AddGableRoof(hiveCenter + Vector3.up * 1.00f, 0.82f, 0.30f, 1.32f, ColPalmThatch, ColDarkTimber, teaRot * Quaternion.Euler(0f, 90f, 0f));
             }
-            // Glazed earthenware forest-honey jar (hũ mật ong rừng) + bilateral crescent wild honeycomb with hexagonal cell relief beneath arched bough!
-            b.AddLatheY(TW(3.35f, padY + 0.02f, 1.25f), EarthenJarProfile, 8, ColEarthenJar, ColBeeswaxGold, teaRot);
-            b.AddTubeAlongPolyline(new[] { TW(3.95f, padY - 0.3f, -2.05f), TW(3.85f, padY + 2.45f, -1.85f), TW(2.75f, padY + 2.82f, -1.52f) }, 0.22f, 0.09f, 7, ColLichenSilver, ColSilverBark);
+            // Glazed earthenware forest-honey jar + bilateral crescent wild honeycomb with hexagonal cell relief beneath arched bough
+            b.AddLatheY(TW(3.35f, padY + 0.02f, 1.25f), EarthenJarProfile, 6, ColEarthenJar, ColBeeswaxGold, teaRot);
+            b.AddTubeAlongPolyline(new[] { TW(3.95f, padY - 0.3f, -2.05f), TW(3.85f, padY + 2.45f, -1.85f), TW(2.75f, padY + 2.82f, -1.52f) }, 0.22f, 0.09f, 5, ColLichenSilver, ColSilverBark);
             Vector3 wildCombCenter = TW(3.32f, padY + 2.38f, -1.68f);
-            b.AddGouacheSphere(wildCombCenter, new Vector3(0.48f, 0.34f, 0.11f), 5, 10, ColHoneyAmberDeep, ColBeeswaxGold, teaRot);
-            AppendHexHoneycombCluster(wildCombCenter + teaRot * new Vector3(0f, 0f,  0.095f), teaRot, rings: 3, cellRadius: 0.036f, cellDepth: 0.024f);
-            AppendHexHoneycombCluster(wildCombCenter + teaRot * new Vector3(0f, 0f, -0.095f), teaRot * Quaternion.Euler(0f, 180f, 0f), rings: 3, cellRadius: 0.036f, cellDepth: 0.024f);
+            b.AddGouacheSphere(wildCombCenter, new Vector3(0.48f, 0.34f, 0.11f), 4, 6, ColHoneyAmberDeep, ColBeeswaxGold, teaRot);
+            AppendHexHoneycombCluster(wildCombCenter + teaRot * new Vector3(0f, 0f,  0.095f), teaRot, rings: 2, cellRadius: 0.044f, cellDepth: 0.024f);
+            AppendHexHoneycombCluster(wildCombCenter + teaRot * new Vector3(0f, 0f, -0.095f), teaRot * Quaternion.Euler(0f, 180f, 0f), rings: 2, cellRadius: 0.044f, cellDepth: 0.024f);
+
+            // Lush Studio Ghibli Nectar Wildflower Clumps blooming around hollowed-log beehives
+            (float wx, float wz, Color32 bloomA, Color32 bloomB)[] beeWildflowers =
+            {
+                (2.72f, -1.35f, ColTurmericGold, ColGarlicIvory),
+                (3.85f, -1.42f, ColMadderRose,   ColOrchidBlush),
+                (2.76f, -0.32f, ColOrchidBlush,  ColTurmericGold),
+                (3.92f, -0.28f, ColTurmericGold, ColBeeswaxGold),
+                (2.78f,  0.86f, ColMadderRose,   ColGarlicIvory),
+                (3.90f,  0.88f, ColTurmericGold, ColOrchidBlush),
+                (3.02f,  1.62f, ColBeeswaxGold,  ColGarlicIvory),
+                (3.75f,  1.58f, ColOrchidBlush,  ColMadderRose)
+            };
+            for (int wf = 0; wf < beeWildflowers.Length; wf++)
+            {
+                var fl = beeWildflowers[wf];
+                Vector3 clumpPos = TW(fl.wx, padY + 0.01f, fl.wz);
+                b.AddOrganicFoliagePuff(clumpPos + Vector3.up * 0.10f, clumpPos, new Vector3(0.24f, 0.12f, 0.22f), 3, 4, ColMeadowCrown, 0.10f, wf * 2.1f);
+                for (int st = 0; st < 3; st++)
+                {
+                    float sa = st * (Mathf.PI * 2f / 3f) + wf * 0.7f;
+                    float rOff = 0.06f + (st % 2) * 0.07f;
+                    float hStalk = 0.22f + (st % 3) * 0.06f;
+                    Vector3 stalkBase = clumpPos + Vector3.up * 0.02f;
+                    Vector3 tip = clumpPos + teaRot * new Vector3(Mathf.Cos(sa) * rOff, hStalk, Mathf.Sin(sa) * rOff);
+                    Vector3 sd = tip - stalkBase;
+                    if (sd.magnitude > 0.01f)
+                    {
+                        b.AddCylinderY(stalkBase, sd.magnitude, 0.010f, 0.006f, 3, ColBushingGreen, Quaternion.FromToRotation(Vector3.up, sd.normalized), capTop: false);
+                    }
+                    Color32 bCol = (st % 2 == 0) ? fl.bloomA : fl.bloomB;
+                    AddLowPolyOctahedron(b, tip, new Vector3(0.050f, 0.038f, 0.050f), bCol, ColTurmericGold, teaRot);
+                }
+            }
         }
 
         /// <summary>
@@ -3815,9 +4291,77 @@ namespace FreeGuy.World
                     b.AddBox(P(side, deckY + 0.92f, 0.8f), new Vector3(0.12f, 0.10f, 10.6f), ColWarmTimber, rot);
                 }
 
-                // Open-air timber & terracotta-tile café pavilion + espresso/tea bar counter + 'LA CÀ QUÁN' signboard
+                // Open-air timber & terracotta-tile café pavilion + Vietnamese Phin & Espresso Coffee Bar Counter + 'LA CÀ QUÁN' signboard
                 b.AddBox(P(0f, deckY + 1.45f, -4.6f), new Vector3(10.6f, 2.75f, 0.18f), ColBambooWall, rot);
-                b.AddBox(P(-0.8f, deckY + 0.58f, -2.8f), new Vector3(6.2f, 1.08f, 0.92f), ColWarmTimber, rot);
+                // Back-bar wooden coffee/tea bottle shelves & rustic menu chalkboard on rear bamboo wall
+                b.AddBox(P(-0.8f, deckY + 2.05f, -4.46f), new Vector3(4.8f, 0.08f, 0.28f), ColDarkTimber, rot);
+                b.AddBox(P(-0.8f, deckY + 1.55f, -4.46f), new Vector3(4.8f, 0.08f, 0.28f), ColDarkTimber, rot);
+                b.AddBox(P( 2.85f, deckY + 1.92f, -4.48f), new Vector3(1.55f, 0.96f, 0.07f), ColDarkTimber, rot);
+                b.AddBox(P( 2.85f, deckY + 1.92f, -4.44f), new Vector3(1.38f, 0.80f, 0.03f), ColSluiceVoid, rot);
+                AppendSignboardReliefText(b, P(2.85f, deckY + 2.06f, -4.42f), rot, "CÀ PHÊ PHIN", 1.18f, 0.14f, 0.020f, ColCreamMarking);
+                for (int jb = 0; jb < 6; jb++)
+                {
+                    float jx = -2.85f + jb * 0.78f;
+                    Color32 tinCol = (jb % 3 == 0) ? ColDaoCrimson : ((jb % 2 == 0) ? ColBoatTeal : ColTurmericGold);
+                    b.AddCylinderY(P(jx, deckY + 2.09f, -4.45f), 0.24f, 0.075f, 0.072f, 7, tinCol, rot);
+                    b.AddCylinderY(P(jx + 0.22f, deckY + 1.59f, -4.45f), 0.18f, 0.065f, 0.068f, 7, ColCeladonCup, rot);
+                }
+
+                // Artisanal slatted-bamboo & teak coffee bar counter + overhang bartop + brass footrail + 4 high wooden barstools!
+                b.AddBox(P(-0.8f, deckY + 0.58f, -2.8f), new Vector3(6.2f, 1.04f, 0.88f), ColWarmTimber, rot);
+                b.AddPhenNuaWeavePanel(P(-0.8f, deckY + 0.58f, -2.34f), 5.95f, 0.88f, ColSedgeLight, ColBambooWall, ColDarkTimber, rot);
+                b.AddBox(P(-0.8f, deckY + 1.12f, -2.76f), new Vector3(6.48f, 0.08f, 1.08f), ColDarkTimber, rot);
+                b.AddCylinderY(P(-3.85f, deckY + 0.24f, -2.18f), 6.10f, 0.024f, 0.024f, 6, ColBrassTack, rot * Quaternion.Euler(0f, 0f, -90f));
+                for (int bs = 0; bs < 4; bs++)
+                {
+                    float bsx = -2.95f + bs * 1.38f;
+                    b.AddCylinderY(P(bsx, deckY + 0.72f, -1.86f), 0.065f, 0.19f, 0.18f, 8, ColWarmTimber, rot);
+                    foreach (float lx in new[] { -0.11f, 0.11f })
+                        foreach (float lz in new[] { -0.11f, 0.11f })
+                            b.AddCylinderY(P(bsx + lx, deckY + 0.12f, -1.86f + lz), 0.62f, 0.022f, 0.018f, 5, ColDarkTimber, rot);
+                }
+
+                // Twin-Group Copper & Steel Espresso Machine + Bean Grinder + Copper Gooseneck Kettle + 4 Vietnamese Phin Drip Filters & Cups!
+                b.AddBox(P(-2.65f, deckY + 1.38f, -2.86f), new Vector3(0.76f, 0.44f, 0.48f), ColCopperBoiler, rot);
+                b.AddBox(P(-2.65f, deckY + 1.62f, -2.86f), new Vector3(0.80f, 0.05f, 0.50f), ColSteelGalv, rot);
+                foreach (float gx in new[] { -2.82f, -2.48f })
+                {
+                    b.AddCylinderY(P(gx, deckY + 1.30f, -2.58f), 0.08f, 0.045f, 0.042f, 7, ColSteelDark, rot);
+                    b.AddCylinderY(P(gx, deckY + 1.33f, -2.58f), 0.18f, 0.014f, 0.016f, 5, ColDarkTimber, rot * Quaternion.Euler(85f, 18f, 0f));
+                    b.AddCylinderY(P(gx, deckY + 1.16f, -2.56f), 0.09f, 0.036f, 0.042f, 7, ColCreamMarking, rot);
+                }
+                // Coffee grinder + dark-roast bean hopper
+                b.AddCylinderY(P(-1.92f, deckY + 1.16f, -2.86f), 0.28f, 0.095f, 0.088f, 8, ColSteelDark, rot);
+                b.AddCylinderY(P(-1.92f, deckY + 1.44f, -2.86f), 0.20f, 0.065f, 0.115f, 8, ColEarthenJar, rot);
+                b.AddCylinderY(P(-1.92f, deckY + 1.64f, -2.86f), 0.03f, 0.120f, 0.115f, 8, ColDarkTimber, rot);
+
+                // Hammered copper gooseneck pour-over kettle (ấm cổ ngỗng đồng) on bamboo trivet
+                Vector3 kettlePos = P(-1.05f, deckY + 1.16f, -2.72f);
+                b.AddCylinderY(kettlePos, 0.22f, 0.105f, 0.072f, 9, ColCopperBoiler, rot);
+                b.AddGouacheSphere(kettlePos + Vector3.up * 0.23f, new Vector3(0.022f, 0.020f, 0.022f), 4, 6, ColDarkTimber, ColWarmTimber, rot);
+                b.AddTubeAlongPolyline(
+                    new[] { kettlePos + rot * new Vector3(0.08f, 0.06f, 0f), kettlePos + rot * new Vector3(0.16f, 0.14f, 0f), kettlePos + rot * new Vector3(0.22f, 0.21f, 0f) },
+                    0.014f, 0.008f, 5, ColCopperBoiler, ColTurmericGold);
+                b.AddTorusRing(kettlePos + rot * new Vector3(-0.09f, 0.11f, 0f), 0.062f, 0.012f, 7, 4, ColDarkTimber, rot * Quaternion.Euler(0f, 90f, 90f), Mathf.PI);
+
+                // 4 Traditional Vietnamese Phin Coffee Drip Filters (phin cà phê sữa đá) perched atop condensed-milk & coffee glasses + wooden tray!
+                b.AddBox(P(-0.05f, deckY + 1.175f, -2.66f), new Vector3(1.18f, 0.03f, 0.36f), ColBambooWall, rot);
+                for (int ph = 0; ph < 4; ph++)
+                {
+                    Vector3 phPos = P(-0.46f + ph * 0.27f, deckY + 1.19f, -2.66f);
+                    // Condensed milk bottom + dark Na Hang roast coffee + aluminum phin plate, chamber & lid!
+                    b.AddCylinderY(phPos, 0.032f, 0.038f, 0.040f, 7, ColCreamMarking, rot);
+                    b.AddCylinderY(phPos + Vector3.up * 0.032f, 0.068f, 0.040f, 0.044f, 7, ColDarkTimber, rot);
+                    b.AddCylinderY(phPos + Vector3.up * 0.100f, 0.012f, 0.062f, 0.062f, 8, ColSteelGalv, rot);
+                    b.AddCylinderY(phPos + Vector3.up * 0.112f, 0.072f, 0.044f, 0.046f, 8, ColSteelGalv, rot);
+                    b.AddCylinderY(phPos + Vector3.up * 0.184f, 0.014f, 0.050f, 0.046f, 8, ColCreamMarking, rot);
+                }
+                // Stacked ceramic mugs & teapot at right end of counter
+                for (int st = 0; st < 3; st++)
+                {
+                    b.AddCylinderY(P(1.15f + (st % 2) * 0.14f, deckY + 1.16f + (st / 2) * 0.09f, -2.72f), 0.09f, 0.042f, 0.046f, 7, ColCeladonCup, rot);
+                }
+
                 foreach (float px in new[] { -4.8f, -1.6f, 1.6f, 4.8f })
                 {
                     foreach (float pz in new[] { -4.4f, -0.8f })
@@ -3826,14 +4370,18 @@ namespace FreeGuy.World
                     }
                 }
                 b.AddHippedRoof(P(0f, deckY + 3.0f, -2.6f), 12.6f, 2.25f, 6.8f, 0.56f, ColTerracotta, ColDarkTimber, rot);
-                // Hand-painted rustic 'LA CÀ QUÁN' fascia board with 3D relief lettering + twin glowing lanterns
+                // Hand-painted rustic 'LA CÀ QUÁN' fascia board with 3D relief lettering + Hanging Woven Rattan Lantern Shades!
                 b.AddBox(P(0f, deckY + 3.15f, 0.95f), new Vector3(3.8f, 0.92f, 0.14f), ColDarkTimber, rot);
                 b.AddBox(P(0f, deckY + 3.15f, 1.03f), new Vector3(3.4f, 0.62f, 0.06f), ColCreamMarking, rot);
                 AppendSignboardReliefText(b, P(0f, deckY + 3.14f, 1.06f), rot, "LA CÀ QUÁN", 2.92f, 0.36f, 0.045f, ColTerracottaDark);
-                b.AddCylinderY(P(-2.25f, deckY + 2.78f, 0.95f), 0.36f, 0.16f, 0.18f, 8, ColLanternBulb, rot);
-                b.AddCylinderY(P( 2.25f, deckY + 2.78f, 0.95f), 0.36f, 0.16f, 0.18f, 8, ColLanternBulb, rot);
+                foreach (float rlx in new[] { -4.25f, -2.35f, 2.35f, 4.25f })
+                {
+                    AppendWovenRattanLanternShade(b, P(rlx, deckY + 3.02f, 0.72f), rot, scale: 1.05f);
+                }
+                AppendWovenRattanLanternShade(b, P(-2.15f, deckY + 2.96f, -1.85f), rot, scale: 0.92f);
+                AppendWovenRattanLanternShade(b, P( 0.85f, deckY + 2.96f, -1.85f), rot, scale: 0.92f);
 
-                // 4 Octagonal Cream & Terracotta Canvas Parasols over Round Wooden Café Tables + 3 Stools Each
+                // 4 Octagonal Cream & Terracotta Canvas Parasols over Round Wooden Café Tables + 3 Stools + Phin Coffee Cups Each!
                 float[] tableXs = { -5.1f, -1.7f, 1.5f, 5.8f };
                 for (int i = 0; i < tableXs.Length; i++)
                 {
@@ -3842,6 +4390,10 @@ namespace FreeGuy.World
                     b.AddCylinderY(P(tx, deckY + 0.76f, tz), 0.08f, 0.72f, 0.72f, 10, ColWarmTimber, rot);
                     b.AddCylinderY(P(tx, deckY + 0.12f, tz), 2.48f, 0.05f, 0.05f, 6, ColDarkTimber, rot);
                     b.AddCylinderY(P(tx, deckY + 2.22f, tz), 0.58f, 1.56f, 0.08f, 8, (i % 2 == 0) ? ColBoatCream : ColTerracotta, rot);
+                    // Iced cà phê phin cups & tiny wildflower vase on each café table
+                    b.AddCylinderY(P(tx + 0.22f, deckY + 0.84f, tz + 0.14f), 0.09f, 0.036f, 0.042f, 6, ColCreamMarking, rot);
+                    b.AddCylinderY(P(tx + 0.22f, deckY + 0.93f, tz + 0.14f), 0.055f, 0.042f, 0.044f, 6, ColSteelGalv, rot);
+                    b.AddCylinderY(P(tx - 0.20f, deckY + 0.84f, tz - 0.16f), 0.08f, 0.035f, 0.040f, 6, ColCeladonCup, rot);
                     for (int s = 0; s < 3; s++)
                     {
                         float sa = s * Mathf.PI * 2f / 3f + i * 0.4f;
@@ -3910,12 +4462,28 @@ namespace FreeGuy.World
                     b.AddCylinderY(P(stairX + sideOff, pierDeckY + 2.32f, 17.95f), 0.32f, 0.15f, 0.15f, 8, ColLanternBulb, rot);
                     b.AddCylinderY(P(stairX + sideOff, pierDeckY + 2.62f, 17.95f), 0.12f, 0.22f, 0.02f, 8, ColPalmThatch, rot);
                 }
-                // Cast-iron mooring bollards, coiled hemp hawser, rescue lifebuoy & 3 waterline rubber tire fenders
-                foreach (float bxOff in new[] { -1.18f, 1.18f })
+                // Cast-iron & Wooden Moorings at the Riverside Pier Steps: Twin 3-Pile Lashed Timber Mooring Dolphins, T-Cleats & Hawsers!
+                foreach (float dSide in new[] { -2.32f, 2.32f })
                 {
-                    b.AddBox(P(stairX + bxOff, pierDeckY + 0.10f, 18.08f), new Vector3(0.32f, 0.07f, 0.20f), ColSteelDark, rot);
-                    b.AddCylinderY(P(stairX + bxOff, pierDeckY + 0.13f, 18.08f), 0.20f, 0.055f, 0.068f, 7, ColSteelDark, rot);
+                    float dpx = stairX + dSide;
+                    foreach ((float ox, float oz) in new[] { (-0.14f, -0.10f), (0.14f, -0.10f), (0.00f, 0.16f) })
+                    {
+                        b.AddCylinderY(P(dpx + ox, riverPileBotY, 17.55f + oz), pierDeckY + 1.38f - riverPileBotY, 0.125f, 0.108f, 6, ColDarkTimber, rot);
+                    }
+                    b.AddTorusRing(P(dpx, pierDeckY + 0.92f, 17.55f), 0.26f, 0.036f, 9, 5, ColRattanCord, rot);
+                    b.AddTorusRing(P(dpx, pierDeckY + 1.00f, 17.55f), 0.25f, 0.034f, 9, 5, ColRattanCord, rot);
+                    // Mooring line slung from timber dolphin to pier T-post
+                    b.AddCatenaryWire(P(dpx, pierDeckY + 0.88f, 17.55f), P(stairX + Mathf.Sign(dSide) * 1.56f, pierDeckY + 0.38f, 15.25f), 0.18f, 0.024f, 5, ColRattanCord);
                 }
+                // Heavy hardwood T-head mooring cleats (cọc gỗ buộc thuyền) at the foot of the pier steps & outer corners!
+                foreach ((float mx, float mz) in new[] { (-1.56f, 15.25f), (1.56f, 15.25f), (-1.18f, 18.08f), (1.18f, 18.08f) })
+                {
+                    b.AddCylinderY(P(stairX + mx, pierDeckY + 0.06f, mz), 0.44f, 0.095f, 0.085f, 7, ColDarkTimber, rot);
+                    b.AddCylinderY(P(stairX + mx - 0.22f, pierDeckY + 0.36f, mz), 0.44f, 0.048f, 0.048f, 6, ColWarmTimber, rot * Quaternion.Euler(0f, 0f, -90f));
+                    b.AddTorusRing(P(stairX + mx, pierDeckY + 0.24f, mz), 0.105f, 0.022f, 8, 4, ColRattanCord, rot);
+                }
+                // Timber rub-strake wales wrapping the landing stage gunwale
+                b.AddBox(P(stairX, pierDeckY - 0.04f, 18.34f), new Vector3(3.92f, 0.16f, 0.12f), ColDarkTimber, rot);
                 for (int c = 0; c < 3; c++)
                 {
                     b.AddTorusRing(P(stairX - 0.72f, pierDeckY + 0.09f + c * 0.03f, 17.65f), 0.21f - c * 0.04f, 0.024f, 9, 5, ColRattanCord, rot);
@@ -3926,13 +4494,14 @@ namespace FreeGuy.World
                     AppendRubberTireFender(b, P(stairX + fxOff, waterLocalY + 0.22f, 18.36f), rot * Quaternion.Euler(90f, 0f, 0f), lanyardLenM: 0.28f);
                 }
 
-                // Lush riverfront planter boxes + Catenary Festoon Lantern Strings with Spherical Glowing Nocturnal Bulbs!
+                // Potted Tropical Broadleaf Banana & Cascading Sword-Fern Deck Planters + Catenary Festoon Lantern Strings!
                 foreach (float bx in new[] { -6.8f, 0f, 6.8f })
                 {
-                    b.AddBox(P(bx, deckY + 0.38f, 5.65f), new Vector3(1.25f, 0.52f, 0.68f), ColTerracottaDark, rot);
-                    b.AddOrganicFoliagePuff(P(bx, deckY + 0.85f, 5.65f), P(bx, deckY, 5.65f), new Vector3(0.68f, 0.45f, 0.48f), 4, 6, ColMeadowCrown, 0.2f, bx);
+                    AppendBananaAndFernDeckPlanter(b, P(bx, deckY + 0.12f, 5.55f), rot, scale: 1.0f, seed: Mathf.RoundToInt(Mathf.Abs(bx) * 3f) + 1);
                     b.AddCylinderY(P(bx, deckY + 0.12f, 5.85f), 3.75f, 0.06f, 0.05f, 6, ColBambooJade, rot);
                 }
+                AppendBananaAndFernDeckPlanter(b, P(-6.55f, deckY + 0.12f, -1.10f), rot * Quaternion.Euler(0f, 35f, 0f), scale: 0.92f, seed: 11);
+                AppendBananaAndFernDeckPlanter(b, P( 6.55f, deckY + 0.12f, -1.10f), rot * Quaternion.Euler(0f, -35f, 0f), scale: 0.92f, seed: 19);
                 AppendFestoonLanternString(b, P(-6.8f, deckY + 3.8f, 5.85f), P(0f, deckY + 3.85f, 5.85f), 0.52f, 7);
                 AppendFestoonLanternString(b, P(0f, deckY + 3.85f, 5.85f), P(6.8f, deckY + 3.8f, 5.85f), 0.52f, 7);
                 AppendFestoonLanternString(b, P(-4.8f, deckY + 3.1f, -0.8f), P(-6.8f, deckY + 3.8f, 5.85f), 0.42f, 6);
@@ -4009,13 +4578,42 @@ namespace FreeGuy.World
 
                     if (t != 2)
                     {
-                        // Sculpted Warm Linen Canvas Bell Tent + Bamboo Entry Pergola + Warm Glowing Tent Doorway
+                        // Sculpted Warm Sandstone-Linen Canvas Bell/Ridge Tent + Taut Guy-Lines & Tent Pegs + Rolled Canvas Door Flaps!
                         b.AddCylinderY(CP(gx, 0.44f, gz), 1.35f, 2.38f, 2.26f, 12, colTentWall, cRot, capTop: false);
                         b.AddCylinderY(CP(gx, 1.79f, gz), 1.72f, 2.28f, 0.08f, 12, colTentLinen, cRot);
+                        b.AddCylinderY(CP(gx, 3.48f, gz), 0.24f, 0.09f, 0.02f, 8, ColDarkTimber, cRot); // Center pole finial cap
+                        if (t == 1)
+                        {
+                            // Raised sandstone-linen flysheet ridge crest bar & ridge-tent awning hood
+                            b.AddGableRoof(CP(gx, 2.55f, gz + 0.65f), 3.15f, 0.88f, 2.95f, colTentLinen, ColWarmTimber, cRot);
+                        }
                         b.AddBox(CP(gx, 1.12f, gz + 2.22f), new Vector3(0.92f, 1.32f, 0.22f), ColAmberWindow, cRot);
+                        // Rolled-back sandstone-linen tent entry flaps tied with crimson toggles + woven welcome mat!
+                        foreach (float fx in new[] { -0.52f, 0.52f })
+                        {
+                            b.AddCylinderY(CP(gx + fx, 0.48f, gz + 2.34f), 1.32f, 0.075f, 0.068f, 7, colTentLinen, cRot * Quaternion.Euler(0f, 0f, fx < 0f ? -8f : 8f));
+                            b.AddTorusRing(CP(gx + fx * 1.05f, 1.14f, gz + 2.34f), 0.080f, 0.015f, 7, 4, ColDaoCrimson, cRot);
+                        }
+                        b.AddCheckeredSedgeMat(CP(gx, 0.445f, gz + 2.52f), 1.25f, 0.68f, 4, 2, ColSedgeLight, ColSedgeDark, ColDaoCrimson, cRot);
                         b.AddCylinderY(CP(gx - 0.85f, 0.44f, gz + 2.75f), 1.95f, 0.05f, 0.04f, 5, ColBambooWall, cRot);
                         b.AddCylinderY(CP(gx + 0.85f, 0.44f, gz + 2.75f), 1.95f, 0.05f, 0.04f, 5, ColBambooWall, cRot);
                         b.AddBox(CP(gx, 2.35f, gz + 2.50f), new Vector3(2.0f, 0.08f, 0.75f), ColPalmThatch, cRot);
+
+                        // 8 Radial Taut Guy-Lines (dây chằng lều), Brass Tensioners & Angled Wooden/Steel Tent Pegs (cọc ghim lều)!
+                        for (int gl = 0; gl < 8; gl++)
+                        {
+                            float ga = gl * Mathf.PI * 2f / 8f + 0.39f;
+                            if (Mathf.Sin(ga) > 0.82f) continue; // Keep front entry threshold clear
+                            Vector3 eaveAnchor = CP(gx + Mathf.Cos(ga) * 2.26f, 1.78f, gz + Mathf.Sin(ga) * 2.26f);
+                            Vector3 pegPos     = CP(gx + Mathf.Cos(ga) * 2.78f, 0.45f, gz + Mathf.Sin(ga) * 2.78f);
+                            b.AddTubeAlongPolyline(new[] { eaveAnchor, pegPos + Vector3.up * 0.09f }, 0.011f, 0.010f, 4, ColCreamMarking, ColRattanCord);
+                            // Brass/crimson guy-line tensioner slider + angled tent peg driven into deck corner!
+                            Vector3 tensioner = Vector3.Lerp(eaveAnchor, pegPos, 0.68f);
+                            b.AddBox(tensioner, new Vector3(0.036f, 0.058f, 0.024f), ColDaoCrimson, cRot * Quaternion.Euler(0f, -ga * Mathf.Rad2Deg, 0f));
+                            Quaternion pegRot = cRot * Quaternion.Euler(0f, -ga * Mathf.Rad2Deg, 26f);
+                            b.AddCylinderY(pegPos - Vector3.up * 0.04f, 0.22f, 0.022f, 0.028f, 5, ColSteelGalv, pegRot);
+                            b.AddBox(pegPos + pegRot * new Vector3(0f, 0.17f, 0f), new Vector3(0.055f, 0.024f, 0.028f), ColTurmericGold, pegRot);
+                        }
                     }
                     else
                     {
@@ -4070,9 +4668,40 @@ namespace FreeGuy.World
                 for (int lg = 0; lg < 3; lg++)
                 {
                     float la = (lg - 1) * 1.05f;
-                    Vector3 benchPos = fireCenter + cRot * new Vector3(Mathf.Sin(la) * 2.55f, 0.22f, -Mathf.Cos(la) * 2.55f);
-                    b.AddBox(benchPos, new Vector3(1.75f, 0.36f, 0.42f), ColWarmTimber, cRot * Quaternion.Euler(0f, -la * Mathf.Rad2Deg, 0f));
+                    Vector3 benchPos = fireCenter + cRot * new Vector3(Mathf.Sin(la) * 2.65f, 0.22f, -Mathf.Cos(la) * 2.65f);
+                    b.AddBox(benchPos, new Vector3(1.55f, 0.36f, 0.42f), ColWarmTimber, cRot * Quaternion.Euler(0f, -la * Mathf.Rad2Deg, 0f));
                 }
+
+                // 5 Foldable Canvas Camp Chairs (ghế xếp vải bố cắm trại) + Acoustic Guitar + Hiker's Backpack + 2 Wooden Picnic Tables!
+                (float chAng, Color32 canvasCol)[] campChairs =
+                {
+                    (-1.62f, ColBoatCream),
+                    (-0.54f, ColTerracotta),
+                    ( 0.54f, ColMossStone),
+                    ( 1.62f, ColSedgeLight),
+                    ( 2.48f, ColTurmericGold)
+                };
+                for (int cc = 0; cc < campChairs.Length; cc++)
+                {
+                    float ca = campChairs[cc].chAng;
+                    Vector3 chPos = fireCenter + cRot * new Vector3(Mathf.Sin(ca) * 2.32f, 0.0f, -Mathf.Cos(ca) * 2.32f);
+                    Quaternion chRot = cRot * Quaternion.Euler(0f, -ca * Mathf.Rad2Deg, 0f);
+                    AppendFoldableCanvasCampChair(b, chPos, chRot, campChairs[cc].canvasCol);
+                }
+
+                // 3D Spruce-and-Mahogany Acoustic Guitar leaning beside camp chair + Stuffed Olive-Canvas Camp Backpack!
+                AppendCampAcousticGuitar(
+                    b,
+                    fireCenter + cRot * new Vector3(-2.12f, 0.02f, -1.35f),
+                    cRot * Quaternion.Euler(-18f, 42f, -8f));
+                AppendCampHikerBackpack(
+                    b,
+                    fireCenter + cRot * new Vector3(2.15f, 0.02f, -1.28f),
+                    cRot * Quaternion.Euler(0f, -35f, 0f));
+
+                // 2 Rustic A-Frame Wooden Picnic Tables (bàn dã ngoại gỗ chữ A) flanking the campfire lawn!
+                AppendWoodenCampPicnicTable(b, CP(-4.65f, 0.02f, 4.15f), cRot * Quaternion.Euler(0f, 18f, 0f));
+                AppendWoodenCampPicnicTable(b, CP( 4.65f, 0.02f, 4.15f), cRot * Quaternion.Euler(0f, -18f, 0f));
 
                 // Bamboo festoon poles flanking campfire + warm-glowing spherical festoon bulb strings across camp!
                 foreach (float px in new[] { -4.2f, 4.2f })
@@ -4119,6 +4748,162 @@ namespace FreeGuy.World
             }
         }
 
+        private static void AppendWovenRattanLanternShade(GhibliMeshBuilder b, Vector3 topAnchor, Quaternion rot, float scale = 1.0f)
+        {
+            float s = scale;
+            Vector3 P(float x, float y, float z) => topAnchor + rot * new Vector3(x * s, y * s, z * s);
+
+            // Rattan drop cord + lathe-sculpted bell/gourd woven rattan lantern shade (đèn lồng mây đan) + glowing warm bulb core!
+            b.AddCylinderY(P(0f, -0.26f, 0f), 0.26f * s, 0.011f * s, 0.011f * s, 4, ColRattanCord, rot);
+            Vector2[] shadeProf =
+            {
+                new Vector2(0.18f * s, 0.00f),
+                new Vector2(0.24f * s, 0.10f * s),
+                new Vector2(0.22f * s, 0.24f * s),
+                new Vector2(0.13f * s, 0.36f * s),
+                new Vector2(0.05f * s, 0.41f * s)
+            };
+            Vector3 shadeBase = P(0f, -0.66f, 0f);
+            b.AddLatheY(shadeBase, shadeProf, 10, ColRattanCord, ColSedgeLight, rot);
+            b.AddTorusRing(shadeBase + Vector3.up * (0.01f * s), 0.182f * s, 0.016f * s, 10, 4, ColDarkTimber, rot);
+            b.AddTorusRing(shadeBase + Vector3.up * (0.16f * s), 0.235f * s, 0.013f * s, 10, 4, ColRattanCord, rot);
+            b.AddGouacheSphere(shadeBase + Vector3.up * (0.14f * s), new Vector3(0.11f * s, 0.13f * s, 0.11f * s), 5, 8, ColFestoonBulb, ColLanternBulb, rot);
+        }
+
+        private static void AppendBananaAndFernDeckPlanter(GhibliMeshBuilder b, Vector3 baseCenter, Quaternion rot, float scale, int seed)
+        {
+            float s = scale;
+            Vector3 P(float x, float y, float z) => baseCenter + rot * new Vector3(x * s, y * s, z * s);
+
+            // Banded terracotta & dark-timber deck planter tub + rich soil bed
+            b.AddFrustumBox(baseCenter, new Vector2(1.08f * s, 0.62f * s), new Vector2(1.24f * s, 0.74f * s), 0.50f * s, ColTerracottaDark, ColTerracotta, rot);
+            b.AddBox(P(0f, 0.50f, 0f), new Vector3(1.28f * s, 0.045f * s, 0.78f * s), ColWarmTimber, rot);
+            b.AddBox(P(0f, 0.48f, 0f), new Vector3(1.12f * s, 0.03f * s, 0.62f * s), ColDarkTimber, rot);
+
+            //Cascading riverside sword-fern puffs (dương xỉ) & tropical blossoms around planter rim
+            foreach (float fx in new[] { -0.38f, 0f, 0.38f })
+            {
+                b.AddOrganicFoliagePuff(P(fx, 0.60f, 0.06f), baseCenter, new Vector3(0.32f * s, 0.22f * s, 0.28f * s), 3, 6, ColMeadowCrown, 0.14f, seed + fx);
+                b.AddTubeAlongPolyline(
+                    new[] { P(fx, 0.56f, 0.16f), P(fx * 1.1f, 0.48f, 0.42f), P(fx * 1.15f, 0.28f, 0.54f) },
+                    0.035f * s, 0.012f * s, 4, ColBushingGreen, ColMeadowCrown);
+            }
+            b.AddGouacheSphere(P(-0.28f, 0.76f, 0.14f), new Vector3(0.065f * s, 0.055f * s, 0.065f * s), 3, 5, ColDaoCrimson, ColLifebuoyOrange, rot);
+            b.AddGouacheSphere(P( 0.30f, 0.74f, 0.12f), new Vector3(0.060f * s, 0.050f * s, 0.060f * s), 3, 5, ColMaizeDeep, ColTurmericGold, rot);
+
+            // Potted Tropical Banana Pseudostem & 5 Broad Arching Emerald/Chartreuse Paddle Fronds (cây chuối cảnh lá bản rộng)!
+            Vector3 stemTop = P(0.04f, 1.26f, -0.04f);
+            b.AddTubeAlongPolyline(new[] { P(0f, 0.48f, -0.02f), P(0.02f, 0.88f, -0.03f), stemTop }, 0.085f * s, 0.058f * s, 6, ColBushingGreen, ColBambooJade);
+            for (int bf = 0; bf < 5; bf++)
+            {
+                float yaw = bf * 72f + seed * 19f;
+                Quaternion fRot = rot * Quaternion.Euler(0f, yaw, 0f);
+                Vector3 F(float x, float y, float z) => stemTop + fRot * new Vector3(x * s, y * s, z * s);
+                Color32 bladeBase = (bf % 2 == 0) ? ColBushingGreen : ColMeadowCrown;
+                Color32 bladeTip  = GhibliMeshBuilder.ScaleRgb(ColMeadowCrown, 1.08f);
+                Vector3 upHint = (fRot * new Vector3(0f, 0.85f, 0.52f)).normalized;
+
+                b.AddTubeAlongPolyline(new[] { F(0f, 0f, 0f), F(0f, 0.28f, 0.42f), F(0f, 0.12f, 0.88f) }, 0.020f * s, 0.008f * s, 4, ColBambooJade, bladeTip);
+                // Double-sided broad arching banana paddle blade
+                b.AddRibbonQuad(F(-0.11f, 0.08f, 0.14f), F(0.11f, 0.08f, 0.14f), F(0.18f, 0.27f, 0.54f), F(-0.18f, 0.27f, 0.54f),
+                    bladeBase, bladeBase, bladeTip, bladeTip, Vector2.zero, Vector2.right, Vector2.one, Vector2.up, upHint);
+                b.AddShadedTri(F(-0.18f, 0.27f, 0.54f), F(0.18f, 0.27f, 0.54f), F(0f, 0.08f, 0.94f),
+                    bladeTip, bladeTip, bladeTip, Vector2.zero, Vector2.right, Vector2.up, upHint);
+                b.AddQuad(F(0.11f, 0.065f, 0.14f), F(-0.11f, 0.065f, 0.14f), F(-0.18f, 0.255f, 0.54f), F(0.18f, 0.255f, 0.54f), bladeBase, -upHint);
+                b.AddTri(F(0.18f, 0.255f, 0.54f), F(-0.18f, 0.255f, 0.54f), F(0f, 0.065f, 0.94f), bladeBase, -upHint);
+            }
+        }
+
+        private static void AppendFoldableCanvasCampChair(GhibliMeshBuilder b, Vector3 basePos, Quaternion rot, Color32 canvasCol)
+        {
+            Vector3 P(float x, float y, float z) => basePos + rot * new Vector3(x, y, z);
+
+            // Grounded X-frame hardwood/steel folding legs (plunging -0.45m below turf so zero floating on meadow micro-slope!)
+            foreach (float sx in new[] { -0.28f, 0.28f })
+            {
+                b.AddTubeAlongPolyline(new[] { P(sx, -0.45f, -0.26f), P(sx, 0.44f,  0.24f) }, 0.022f, 0.020f, 5, ColDarkTimber, ColWarmTimber);
+                b.AddTubeAlongPolyline(new[] { P(sx, -0.45f,  0.26f), P(sx, 0.44f, -0.24f) }, 0.022f, 0.020f, 5, ColDarkTimber, ColWarmTimber);
+                b.AddTubeAlongPolyline(new[] { P(sx,  0.42f, -0.24f), P(sx, 0.92f, -0.32f) }, 0.022f, 0.019f, 5, ColWarmTimber, ColWarmTimber);
+                b.AddBox(P(sx, 0.60f, 0.0f), new Vector3(0.065f, 0.032f, 0.54f), ColWarmTimber, rot);
+            }
+            // Slung canvas seat & reclined canvas backrest + enamel camp mug on right armrest!
+            b.AddBox(P(0f, 0.43f, 0.0f), new Vector3(0.54f, 0.038f, 0.48f), canvasCol, rot * Quaternion.Euler(-4f, 0f, 0f));
+            b.AddBox(P(0f, 0.74f, -0.29f), new Vector3(0.54f, 0.34f, 0.038f), canvasCol, rot * Quaternion.Euler(-11f, 0f, 0f));
+            b.AddCylinderY(P(0.28f, 0.62f, 0.16f), 0.085f, 0.038f, 0.042f, 7, ColBoatTeal, rot);
+        }
+
+        private static void AppendWoodenCampPicnicTable(GhibliMeshBuilder b, Vector3 basePos, Quaternion rot)
+        {
+            Vector3 P(float x, float y, float z) => basePos + rot * new Vector3(x, y, z);
+
+            // Grounded stone pads + twin A-frame timber leg bents (-1.2m slope-safe skirt!) + attached side benches & plank top!
+            foreach (float tz in new[] { -0.68f, 0.68f })
+            {
+                b.AddTubeAlongPolyline(new[] { P(-0.62f, -1.20f, tz), P(-0.26f, 0.76f, tz) }, 0.052f, 0.046f, 5, ColDarkTimber, ColWarmTimber);
+                b.AddTubeAlongPolyline(new[] { P( 0.62f, -1.20f, tz), P( 0.26f, 0.76f, tz) }, 0.052f, 0.046f, 5, ColDarkTimber, ColWarmTimber);
+                b.AddBox(P(0f, 0.42f, tz), new Vector3(1.62f, 0.065f, 0.08f), ColDarkTimber, rot);
+            }
+            for (int pl = -2; pl <= 2; pl++)
+            {
+                b.AddBox(P(pl * 0.19f, 0.78f, 0f), new Vector3(0.17f, 0.055f, 1.86f), (pl % 2 == 0) ? ColWarmTimber : ColBambooWall, rot);
+            }
+            foreach (float bx in new[] { -0.72f, 0.72f })
+            {
+                b.AddBox(P(bx, 0.46f, 0f), new Vector3(0.28f, 0.05f, 1.82f), ColWarmTimber, rot);
+            }
+            // Camp lantern, stainless thermos & woven fruit basket on picnic tabletop!
+            b.AddCylinderY(P(-0.14f, 0.81f, -0.28f), 0.22f, 0.075f, 0.068f, 7, ColLanternBulb, rot);
+            b.AddCylinderY(P(-0.14f, 1.03f, -0.28f), 0.06f, 0.105f, 0.02f, 7, ColDaoCrimson, rot);
+            b.AddCylinderY(P( 0.16f, 0.81f,  0.22f), 0.26f, 0.048f, 0.045f, 7, ColSteelGalv, rot);
+            b.AddWovenBambooTray(P(0.08f, 0.81f, -0.02f), 0.20f, 0.035f, 8, ColSedgeLight, ColBambooWall, ColRattanCord, rot);
+            b.AddGouacheSphere(P(0.08f, 0.85f, -0.02f), new Vector3(0.09f, 0.05f, 0.09f), 3, 5, ColLifebuoyOrange, ColTurmericGold, rot);
+        }
+
+        private static void AppendCampAcousticGuitar(GhibliMeshBuilder b, Vector3 basePos, Quaternion rot)
+        {
+            Vector3 P(float x, float y, float z) => basePos + rot * new Vector3(x, y, z);
+
+            // Figure-8 spruce soundboard & mahogany body (lower bout + waist + upper bout), dark soundhole, bridge, neck & headstock!
+            Color32 spruceTop = GhibliMeshBuilder.Hex("#dfba78");
+            b.AddCylinderY(P(0f, 0.22f, -0.05f), 0.105f, 0.20f, 0.20f, 10, ColWarmTimber, rot * Quaternion.Euler(90f, 0f, 0f));
+            b.AddCylinderY(P(0f, 0.22f,  0.048f), 0.015f, 0.195f, 0.195f, 10, spruceTop, rot * Quaternion.Euler(90f, 0f, 0f));
+            b.AddCylinderY(P(0f, 0.42f, -0.05f), 0.098f, 0.155f, 0.155f, 10, ColWarmTimber, rot * Quaternion.Euler(90f, 0f, 0f));
+            b.AddCylinderY(P(0f, 0.42f,  0.042f), 0.015f, 0.150f, 0.150f, 10, spruceTop, rot * Quaternion.Euler(90f, 0f, 0f));
+            // Soundhole, ivory rosette ring & rosewood bridge
+            b.AddCylinderY(P(0f, 0.36f, 0.052f), 0.012f, 0.055f, 0.055f, 9, ColSluiceVoid, rot * Quaternion.Euler(90f, 0f, 0f));
+            b.AddTorusRing(P(0f, 0.36f, 0.058f), 0.062f, 0.007f, 9, 4, ColDaoCrimson, rot * Quaternion.Euler(90f, 0f, 0f));
+            b.AddBox(P(0f, 0.20f, 0.062f), new Vector3(0.14f, 0.028f, 0.018f), ColDarkTimber, rot);
+            // Mahogany neck, fretboard, headstock & 6 brass tuning pegs
+            b.AddBox(P(0f, 0.72f, 0.032f), new Vector3(0.055f, 0.48f, 0.032f), ColDarkTimber, rot);
+            b.AddBox(P(0f, 1.02f, 0.020f), new Vector3(0.072f, 0.15f, 0.024f), ColWarmTimber, rot * Quaternion.Euler(-12f, 0f, 0f));
+            foreach (float px in new[] { -0.048f, 0.048f })
+            {
+                for (int pg = 0; pg < 3; pg++)
+                {
+                    b.AddGouacheSphere(P(px, 0.98f + pg * 0.038f, 0.020f), new Vector3(0.012f, 0.010f, 0.010f), 3, 5, ColCastBronze, ColBrassTack, rot);
+                }
+            }
+            b.AddBox(P(0f, 0.56f, 0.064f), new Vector3(0.032f, 0.70f, 0.006f), ColCreamMarking, rot);
+        }
+
+        private static void AppendCampHikerBackpack(GhibliMeshBuilder b, Vector3 basePos, Quaternion rot)
+        {
+            Vector3 P(float x, float y, float z) => basePos + rot * new Vector3(x, y, z);
+
+            // Stuffed olive-sage canvas rucksack + tan leather top flap & twin buckle straps + rolled ochre sleeping mat!
+            b.AddFrustumBox(P(0f, -0.06f, 0f), new Vector2(0.42f, 0.28f), new Vector2(0.38f, 0.24f), 0.54f, ColNetOlive, ColMossStone, rot);
+            b.AddGouacheSphere(P(0f, 0.46f, 0f), new Vector3(0.20f, 0.10f, 0.13f), 4, 7, ColWarmTimber, ColSedgeDark, rot);
+            foreach (float sx in new[] { -0.10f, 0.10f })
+            {
+                b.AddBox(P(sx, 0.30f, 0.135f), new Vector3(0.036f, 0.28f, 0.020f), ColWarmTimber, rot);
+                b.AddBox(P(sx, 0.22f, 0.146f), new Vector3(0.044f, 0.036f, 0.018f), ColBrassTack, rot);
+            }
+            // Rolled sleeping pad strapped horizontally atop the backpack + side water bottle + dangling red enamel mug!
+            b.AddCylinderY(P(-0.24f, 0.55f, 0f), 0.48f, 0.078f, 0.078f, 8, ColTurmericGold, rot * Quaternion.Euler(0f, 0f, -90f));
+            b.AddCylinderY(P( 0.22f, 0.08f, 0f), 0.22f, 0.048f, 0.045f, 7, ColPontoonBlue, rot);
+            b.AddCylinderY(P(-0.22f, 0.26f, 0.06f), 0.08f, 0.036f, 0.040f, 6, ColDaoCrimson, rot * Quaternion.Euler(18f, 0f, 22f));
+        }
+
         public static void AppendStationaryWaterwheelTrestleAndFlume(GhibliMeshBuilder b, Vector3 axleWorldPos, Quaternion rot, float radiusM = 3.4f)
         {
             Vector3 WP(float x, float y, float z) => axleWorldPos + rot * new Vector3(x, y, z);
@@ -4127,8 +4912,10 @@ namespace FreeGuy.World
             //    Cross-Stacked Timber Crib Logs, Stepped Limestone Footing Collars & Twin Dark-Teak A-Frame Trestles!
             foreach (float sideX in new[] { -0.88f, 0.88f })
             {
-                // Deep battered river-stone & mossy-cobble pier plunging deep into riverbed
+                // Deep battered river-stone & mossy-cobble pier plunging deep into riverbed + riverside fern/moss cushions!
                 b.AddFrustumBox(WP(sideX, -8.4f, 0f), new Vector2(1.24f, 3.65f), new Vector2(0.92f, 2.58f), 5.85f, ColRiprapDark, ColMossStone, rot);
+                b.AddOrganicFoliagePuff(WP(sideX, -2.42f, -1.36f), WP(sideX, -2.7f, -1.36f), new Vector3(0.28f, 0.16f, 0.26f), 3, 5, ColMeadowCrown, 0.08f, sideX * 3f);
+                b.AddOrganicFoliagePuff(WP(sideX, -2.44f,  1.36f), WP(sideX, -2.7f,  1.36f), new Vector3(0.26f, 0.15f, 0.25f), 3, 5, ColBushingGreen, 0.08f, sideX * 5f);
 
                 // Waterline timber log-crib collar & mossy boulder shoulders
                 foreach (float cz in new[] { -1.24f, 1.24f })
@@ -4376,6 +5163,13 @@ namespace FreeGuy.World
             {
                 b.AddBox(new Vector3(0f, deckY, rz), new Vector3(16.8f, 0.16f, 1.08f), ColWarmTimber);
                 b.AddBox(new Vector3(0f, deckY - 0.11f, rz), new Vector3(16.6f, 0.10f, 0.84f), ColSteelGalv);
+                // Articulated cross-laid weathered hardwood catwalk planks (ván gỗ mặt cầu bè) + side toe-curbs!
+                for (int pl = 0; pl < 28; pl++)
+                {
+                    float px = Mathf.Lerp(-8.22f, 8.22f, (pl + 0.5f) / 28f);
+                    Color32 pCol = (pl % 3 == 0) ? ColDarkTimber : ((pl % 2 == 0) ? ColBambooWall : ColWarmTimber);
+                    b.AddBox(new Vector3(px, deckY + 0.092f, rz), new Vector3(0.50f, 0.028f, 1.04f), pCol);
+                }
                 for (int d = -3; d <= 3; d++)
                 {
                     Vector3 bPos = new Vector3(d * 2.45f - 0.5f, 0.02f, rz);
@@ -4388,6 +5182,13 @@ namespace FreeGuy.World
             {
                 b.AddBox(new Vector3(cx, deckY, 0f), new Vector3(1.08f, 0.16f, 11.48f), ColWarmTimber);
                 b.AddBox(new Vector3(cx, deckY - 0.11f, 0f), new Vector3(0.84f, 0.10f, 11.30f), ColSteelGalv);
+                for (int pl = 0; pl < 18; pl++)
+                {
+                    float pz = Mathf.Lerp(-4.55f, 4.55f, (pl + 0.5f) / 18f);
+                    if (Mathf.Abs(pz) < 0.58f) continue;
+                    Color32 pCol = (pl % 3 == 0) ? ColDarkTimber : ((pl % 2 == 0) ? ColBambooWall : ColWarmTimber);
+                    b.AddBox(new Vector3(cx, deckY + 0.092f, pz), new Vector3(1.04f, 0.028f, 0.44f), pCol);
+                }
                 for (int d = -1; d <= 1; d += 2)
                 {
                     b.AddCylinderY(new Vector3(cx, 0.02f, d * 2.6f - 0.45f), 0.96f, 0.30f, 0.30f, 9, ColPontoonBlue, Quaternion.Euler(90f, 0f, 0f));
@@ -4524,10 +5325,97 @@ namespace FreeGuy.World
                 b.AddTorusRing(housePos + new Vector3(4.85f, 0.10f + c * 0.035f, 4.25f), 0.26f - c * 0.05f, 0.028f, 9, 5, ColRattanCord);
             }
 
+            // Cleated Timber Plank Bridge Walkway uniting 'Ẩm Thực Làng Chài' Dining Raft cleanly with the Fish-Cage Catwalks!
+            b.AddBox(new Vector3(-4.6f, deckY + 0.08f, -4.65f), new Vector3(1.88f, 0.10f, 1.35f), ColDarkTimber);
+            for (int bp = 0; bp < 5; bp++)
+            {
+                float bz = Mathf.Lerp(-5.18f, -4.12f, (bp + 0.5f) / 5f);
+                b.AddBox(new Vector3(-4.6f, deckY + 0.145f, bz), new Vector3(1.84f, 0.032f, 0.18f), (bp % 2 == 0) ? ColWarmTimber : ColBambooWall);
+            }
+            foreach (float side in new[] { -0.90f, 0.90f })
+            {
+                b.AddBox(new Vector3(-4.6f + side, deckY + 0.68f, -4.65f), new Vector3(0.06f, 0.06f, 1.35f), ColBambooJade);
+            }
+
+            // Potted Flowering Bougainvillea & Marigold Planters on the Floating Veranda & Catwalk Corners!
+            (Vector3 potPos, Color32 flColA, Color32 flColB)[] raftPlanters =
+            {
+                (housePos + new Vector3(-4.85f, 0.08f, 4.35f), ColMadderRose,   ColDaoCrimson),
+                (housePos + new Vector3(-1.85f, 0.08f, 4.65f), ColTurmericGold, ColMaizeDeep),
+                (housePos + new Vector3( 1.85f, 0.08f, 4.65f), ColMadderRose,   ColOrchidBlush),
+                (housePos + new Vector3( 4.85f, 0.08f, 4.35f), ColTurmericGold, ColDaoCrimson),
+                (new Vector3(-7.65f, deckY + 0.08f, 5.15f),    ColDaoCrimson,   ColMadderRose),
+                (new Vector3( 7.65f, deckY + 0.08f, 5.15f),    ColTurmericGold, ColOrchidBlush)
+            };
+            for (int rp = 0; rp < raftPlanters.Length; rp++)
+            {
+                var pt = raftPlanters[rp];
+                b.AddCylinderY(pt.potPos, 0.36f, 0.22f, 0.28f, 8, ColTerracotta, Quaternion.identity);
+                b.AddTorusRing(pt.potPos + Vector3.up * 0.35f, 0.28f, 0.018f, 8, 4, ColTerracottaDark);
+                b.AddOrganicFoliagePuff(pt.potPos + Vector3.up * 0.44f, pt.potPos, new Vector3(0.32f, 0.22f, 0.32f), 3, 6, ColMeadowCrown, 0.10f, rp + 1.4f);
+                b.AddGouacheSphere(pt.potPos + new Vector3(-0.08f, 0.58f,  0.06f), new Vector3(0.11f, 0.08f, 0.11f), 3, 5, pt.flColA, pt.flColB);
+                b.AddGouacheSphere(pt.potPos + new Vector3( 0.09f, 0.56f, -0.05f), new Vector3(0.10f, 0.07f, 0.10f), 3, 5, pt.flColB, pt.flColA);
+            }
+
+            // Bamboo Fishing-Net Drying Frame along West Catwalk (-X) Draped with Olive Gill-Nets, Cork Floats & Lead Sinkers!
+            b.AddCylinderY(new Vector3(-8.12f, deckY + 0.06f, -4.15f), 2.15f, 0.048f, 0.040f, 6, ColBambooJade);
+            b.AddCylinderY(new Vector3(-8.12f, deckY + 0.06f,  1.25f), 2.15f, 0.048f, 0.040f, 6, ColBambooJade);
+            b.AddCylinderY(new Vector3(-8.12f, deckY + 2.12f, -4.35f), 5.80f, 0.036f, 0.036f, 6, ColBambooWall, Quaternion.Euler(90f, 0f, 0f));
+            for (int np = 0; np < 2; np++)
+            {
+                float nz0 = -3.85f + np * 2.55f;
+                float nz1 = nz0 + 2.25f;
+                Vector3 h0 = new Vector3(-8.12f, deckY + 2.10f, nz0);
+                Vector3 h1 = new Vector3(-8.12f, deckY + 2.10f, nz1);
+                b.AddCatenaryWire(h0, h1, 0.16f, 0.020f, 6, ColRattanCord);
+                // Draped aquaculture net curtain + orange/ivory cork floats along headline + dark lead weights on footrope!
+                Vector3 netCenter = new Vector3(-8.12f, deckY + 1.36f, (nz0 + nz1) * 0.5f);
+                b.AddBox(netCenter, new Vector3(0.030f, 1.24f, 2.12f), (np == 0) ? ColNetOlive : ColTayIndigo);
+                for (int fl = 0; fl < 5; fl++)
+                {
+                    float fz = Mathf.Lerp(nz0 + 0.18f, nz1 - 0.18f, fl / 4f);
+                    b.AddGouacheSphere(new Vector3(-8.12f, deckY + 2.02f, fz), new Vector3(0.038f, 0.028f, 0.048f), 3, 5, ColDaoCrimson, ColLifebuoyOrange);
+                    b.AddCylinderY(new Vector3(-8.12f, deckY + 0.68f, fz), 0.05f, 0.016f, 0.016f, 5, ColSteelDark);
+                }
+            }
+
+            // Fluttering Villager Laundry Clothesline (dây phơi quần áo làng chài) on Side Deck of Floating House!
+            Vector3 lPoleA = housePos + new Vector3(-5.35f, 0.06f, -3.20f);
+            Vector3 lPoleB = housePos + new Vector3(-5.35f, 0.06f,  1.20f);
+            b.AddCylinderY(lPoleA, 2.18f, 0.042f, 0.036f, 6, ColBambooJade);
+            b.AddCylinderY(lPoleB, 2.18f, 0.042f, 0.036f, 6, ColBambooJade);
+            Vector3 lineTopA = lPoleA + Vector3.up * 2.08f;
+            Vector3 lineTopB = lPoleB + Vector3.up * 2.08f;
+            b.AddCatenaryWire(lineTopA, lineTopB, 0.22f, 0.014f, 7, ColRattanCord);
+            (float u, float wZ, float hY, Color32 clothCol, bool hasSleeves)[] laundry =
+            {
+                (0.18f, 0.52f, 0.64f, ColTayIndigo,    true),
+                (0.40f, 0.44f, 0.58f, ColBoatCream,    true),
+                (0.62f, 0.48f, 0.72f, ColDaoCrimson,   false),
+                (0.82f, 0.38f, 0.52f, ColTurmericGold, false)
+            };
+            foreach (var gm in laundry)
+            {
+                Vector3 hangPt = Vector3.Lerp(lineTopA, lineTopB, gm.u) - Vector3.up * (4f * 0.22f * gm.u * (1f - gm.u));
+                Quaternion sway = Quaternion.Euler(0f, 0f, (gm.u > 0.5f) ? 8f : -7f);
+                b.AddBox(hangPt - Vector3.up * (gm.hY * 0.5f + 0.02f), new Vector3(0.032f, gm.hY, gm.wZ), gm.clothCol, sway);
+                if (gm.hasSleeves)
+                {
+                    b.AddBox(hangPt + new Vector3(0f, -0.14f, -gm.wZ * 0.62f), new Vector3(0.028f, 0.22f, 0.18f), gm.clothCol, sway * Quaternion.Euler(-18f, 0f, 0f));
+                    b.AddBox(hangPt + new Vector3(0f, -0.14f,  gm.wZ * 0.62f), new Vector3(0.028f, 0.22f, 0.18f), gm.clothCol, sway * Quaternion.Euler( 18f, 0f, 0f));
+                }
+            }
+
             if (includeSecondWing)
             {
                 Vector3 wing = new Vector3(5.2f, deckY, -8.6f);
                 b.AddBox(wing + new Vector3(0f, -0.04f, 0.35f), new Vector3(6.6f, 0.20f, 6.4f), ColWarmTimber);
+                // Articulated plank bridge connecting second wing to main cage catwalk & dining house!
+                for (int wp = 0; wp < 5; wp++)
+                {
+                    float wz = Mathf.Lerp(-5.35f, -4.45f, (wp + 0.5f) / 5f);
+                    b.AddBox(new Vector3(5.2f, deckY + 0.12f, wz), new Vector3(1.56f, 0.045f, 0.16f), (wp % 2 == 0) ? ColWarmTimber : ColBambooWall);
+                }
                 b.AddCylinderY(wing + new Vector3(-1.9f, -0.34f, -1.4f), 1.25f, 0.32f, 0.32f, 9, ColPontoonBlue, Quaternion.Euler(90f, 0f, 0f));
                 b.AddCylinderY(wing + new Vector3( 1.9f, -0.34f, -1.4f), 1.25f, 0.32f, 0.32f, 9, ColPontoonBlue, Quaternion.Euler(90f, 0f, 0f));
                 b.AddCylinderY(wing + new Vector3( 0.0f, -0.34f,  1.8f), 1.25f, 0.32f, 0.32f, 9, ColPontoonBlue, Quaternion.Euler(90f, 0f, 0f));
@@ -4535,10 +5423,16 @@ namespace FreeGuy.World
                 b.AddBox(wing + new Vector3(0f, 0.52f, -0.3f), new Vector3(5.35f, 0.82f, 4.55f), ColWarmTimber);
                 b.AddBox(wing + new Vector3(0f, 1.38f, 1.94f), new Vector3(1.85f, 0.95f, 0.14f), ColAmberWindow);
                 b.AddHippedRoof(wing + new Vector3(0f, 2.42f, 0.15f), 7.0f, 1.88f, 6.4f, 0.52f, ColPalmThatch, ColDarkTimber);
+                b.AddPalmThatchEaveFringe(wing + new Vector3(-3.45f, 2.45f, 3.32f), wing + new Vector3(3.45f, 2.45f, 3.32f), Vector3.forward, 0.24f, 0.16f, 16, ColSedgeLight, ColPalmThatchDark);
                 AppendHangingNomCaFishTrap(b, wing + new Vector3(2.35f, 2.28f, 2.65f), cordLenM: 0.24f);
 
-                // Railed bamboo & timber shore gangplank extending from -Z with twin glowing bamboo lanterns!
+                // Articulated plank shore gangplank extending from -Z with cleated boards & twin glowing bamboo lanterns!
                 b.AddBox(new Vector3(0f, deckY + 0.12f, -13.6f), new Vector3(1.52f, 0.14f, 4.2f), ColWarmTimber);
+                for (int gp = 0; gp < 11; gp++)
+                {
+                    float gz = Mathf.Lerp(-15.5f, -11.7f, (gp + 0.5f) / 11f);
+                    b.AddBox(new Vector3(0f, deckY + 0.205f, gz), new Vector3(1.48f, 0.030f, 0.28f), (gp % 2 == 0) ? ColBambooWall : ColDarkTimber);
+                }
                 foreach (float gx in new[] { -0.72f, 0.72f })
                 {
                     b.AddBox(new Vector3(gx, deckY + 0.86f, -13.6f), new Vector3(0.06f, 0.06f, 4.2f), ColBambooJade);
@@ -4914,9 +5808,11 @@ namespace FreeGuy.World
                 b.AddBox(new Vector3(side, pavDeckY + 0.72f, pavZ), new Vector3(0.065f, 0.065f, 4.25f), ColBambooJade);
                 b.AddBox(new Vector3(side, pavDeckY + 0.38f, pavZ), new Vector3(0.048f, 0.048f, 4.25f), ColBambooWall);
             }
-            // Layered mái cọ palm-thatch hipped shelter roof + sedge mat, low tea table, kettle & glowing bamboo lantern
+            // Layered mái cọ palm-thatch hipped shelter roof + eave fringes + sedge mat, low tea table, kettle & glowing bamboo lantern
             b.AddHippedRoof(new Vector3(0f, pavDeckY + 2.48f, pavZ), 5.25f, 1.56f, 5.25f, 0.52f, ColPalmThatch, ColDarkTimber);
             b.AddHippedRoof(new Vector3(0f, pavDeckY + 3.02f, pavZ), 3.65f, 1.12f, 3.65f, 0.58f, ColPalmThatchDark, ColDarkTimber);
+            b.AddPalmThatchEaveFringe(new Vector3(-2.60f, pavDeckY + 2.51f, pavZ + 2.60f), new Vector3( 2.60f, pavDeckY + 2.51f, pavZ + 2.60f), Vector3.forward, 0.22f, 0.15f, 14, ColSedgeLight, ColPalmThatchDark);
+            b.AddPalmThatchEaveFringe(new Vector3( 2.60f, pavDeckY + 2.51f, pavZ - 2.60f), new Vector3(-2.60f, pavDeckY + 2.51f, pavZ - 2.60f), Vector3.back,    0.22f, 0.15f, 14, ColSedgeLight, ColPalmThatchDark);
             b.AddCheckeredSedgeMat(new Vector3(-0.65f, pavDeckY + 0.06f, pavZ), 2.15f, 1.65f, 6, 4, ColSedgeLight, ColSedgeDark, ColDaoCrimson);
             b.AddBox(new Vector3(-0.65f, pavDeckY + 0.28f, pavZ), new Vector3(0.92f, 0.06f, 0.56f), ColWarmTimber);
             b.AddCylinderY(new Vector3(-0.55f, pavDeckY + 0.31f, pavZ), 0.12f, 0.065f, 0.048f, 7, ColEarthenJar);
@@ -5160,12 +6056,64 @@ namespace FreeGuy.World
                 b.AddCylinderY(new Vector3(side * 0.84f, 1.10f, 7.3f), 0.56f, 0.025f, 0.025f, 5, ColSteelGalv);
             }
 
-            // 2. Raised Forward Wheelhouse Cabin + Glowing Multi-Pane Windshield + Passenger Saloon Benches & Low Sightseeing Tea Tables!
+            // 2. Raised Forward Wheelhouse Cabin + Steering Helm Console + Port/Starboard Navigation Lights + Passenger Saloon!
             b.AddFrustumBox(new Vector3(0f, 0.84f, 3.1f), new Vector2(2.95f, 3.6f), new Vector2(2.75f, 3.2f), 1.52f, ColBoatCream, ColBoatCream);
             b.AddBox(new Vector3(0f, 1.72f, 4.78f), new Vector3(2.35f, 0.78f, 0.16f), ColAmberWindow);
             b.AddBox(new Vector3(0f, 1.72f, 4.86f), new Vector3(0.05f, 0.78f, 0.04f), ColDarkTimber);
-            b.AddBox(new Vector3(-1.42f, 1.68f, 3.1f), new Vector3(0.12f, 0.72f, 2.4f), ColAmberWindow);
-            b.AddBox(new Vector3( 1.42f, 1.68f, 3.1f), new Vector3(0.12f, 0.72f, 2.4f), ColAmberWindow);
+            b.AddBox(new Vector3(-1.42f, 1.68f, 3.45f), new Vector3(0.12f, 0.72f, 1.75f), ColAmberWindow);
+            b.AddBox(new Vector3( 1.42f, 1.68f, 3.45f), new Vector3(0.12f, 0.72f, 1.75f), ColAmberWindow);
+            // Framed teak wheelhouse side companionway doors + brass grab handrails!
+            foreach (float side in new[] { -1f, 1f })
+            {
+                b.AddBox(new Vector3(side * 1.44f, 1.46f, 2.05f), new Vector3(0.08f, 1.16f, 0.68f), ColWarmTimber);
+                b.AddBox(new Vector3(side * 1.46f, 1.72f, 2.05f), new Vector3(0.06f, 0.48f, 0.48f), ColAmberWindow);
+                b.AddCylinderY(new Vector3(side * 1.50f, 1.22f, 2.48f), 0.56f, 0.016f, 0.016f, 5, ColBrassTack);
+            }
+
+            // Wheelhouse Steering Helm (vô lăng tàu gỗ đồng) on Aft/Open Pilot Console + Throttle Levers + Brass Compass Binnacle!
+            // Placed at the forward wheelhouse helm station & protruding crisply above the dash brow + aft fly-helm control stand
+            // so the spoked ship's wheel is unmistakably visible through the windows & from dockside angles!
+            Vector3 helmBase = new Vector3(0f, 0.86f, 1.15f);
+            b.AddFrustumBox(helmBase, new Vector2(0.76f, 0.52f), new Vector2(0.66f, 0.44f), 0.78f, ColDarkTimber, ColWarmTimber);
+            b.AddBox(helmBase + new Vector3(0f, 0.80f, 0f), new Vector3(0.72f, 0.06f, 0.48f), ColDarkTimber);
+            // Brass compass dome + twin chrome/crimson throttle-and-gear levers
+            b.AddCylinderY(helmBase + new Vector3(0f, 0.83f, 0.08f), 0.11f, 0.075f, 0.068f, 8, ColBrassTack);
+            b.AddGouacheSphere(helmBase + new Vector3(0f, 0.95f, 0.08f), new Vector3(0.065f, 0.045f, 0.065f), 4, 7, ColCastBronze, ColTurmericGold);
+            foreach (float lx in new[] { 0.22f, 0.28f })
+            {
+                b.AddCylinderY(helmBase + new Vector3(lx, 0.83f, 0.04f), 0.18f, 0.010f, 0.010f, 5, ColSteelGalv, Quaternion.Euler(-18f, 0f, 0f));
+                b.AddGouacheSphere(helmBase + new Vector3(lx, 1.00f, -0.02f), new Vector3(0.020f, 0.020f, 0.020f), 3, 5, ColDaoCrimson, ColChiliBright);
+            }
+            // 8-Spoked Hardwood & Brass Ship's Steering Wheel (vô lăng tàu du lịch)!
+            Quaternion wheelTilt = Quaternion.Euler(68f, 0f, 0f);
+            Vector3 wheelHub = helmBase + new Vector3(0f, 0.86f, -0.26f);
+            b.AddCylinderY(helmBase + new Vector3(0f, 0.78f, -0.14f), 0.16f, 0.038f, 0.032f, 7, ColBrassTack, Quaternion.Euler(-22f, 0f, 0f));
+            b.AddTorusRing(wheelHub, 0.26f, 0.024f, 14, 6, ColWarmTimber, wheelTilt);
+            b.AddTorusRing(wheelHub, 0.055f, 0.018f, 9, 5, ColBrassTack, wheelTilt);
+            for (int sp = 0; sp < 8; sp++)
+            {
+                float sa = sp * Mathf.PI * 2f / 8f;
+                Vector3 dirLocal = wheelTilt * new Vector3(Mathf.Cos(sa), 0f, Mathf.Sin(sa));
+                b.AddTubeAlongPolyline(new[] { wheelHub, wheelHub + dirLocal * 0.33f }, 0.014f, 0.012f, 4, ColBrassTack, ColDarkTimber);
+            }
+
+            // Marine Navigation Sidelights: Port Red (-X) & Starboard Emerald-Green (+X) in Hooded Shields + Forward Brass Searchlight!
+            Color32 portRedGlow   = GhibliMeshBuilder.Hex("#ff3b30", nightGlow: 250);
+            Color32 stbdGreenGlow = GhibliMeshBuilder.Hex("#2ee675", nightGlow: 250);
+            foreach (float side in new[] { -1f, 1f })
+            {
+                Vector3 navPos = new Vector3(side * 1.44f, 2.24f, 4.18f);
+                b.AddBox(navPos, new Vector3(0.14f, 0.20f, 0.28f), ColSteelDark);
+                b.AddBox(navPos + new Vector3(-side * 0.05f, 0f, -0.12f), new Vector3(0.04f, 0.22f, 0.06f), ColSteelDark);
+                Color32 lampCol = side < 0f ? portRedGlow : stbdGreenGlow;
+                b.AddGouacheSphere(navPos + new Vector3(side * 0.05f, 0f, 0.04f), new Vector3(0.058f, 0.072f, 0.068f), 4, 7, lampCol, lampCol);
+            }
+            // Hooded brass forward searchlight & twin air horns on wheelhouse brow!
+            b.AddCylinderY(new Vector3(0f, 2.36f, 4.42f), 0.14f, 0.032f, 0.028f, 6, ColSteelDark);
+            b.AddCylinderY(new Vector3(0f, 2.52f, 4.30f), 0.28f, 0.095f, 0.115f, 9, ColBrassTack, Quaternion.Euler(84f, 0f, 0f));
+            b.AddGouacheSphere(new Vector3(0f, 2.50f, 4.58f), new Vector3(0.095f, 0.095f, 0.035f), 4, 8, ColFestoonBulb, ColLanternBulb);
+            b.AddCylinderY(new Vector3(-0.52f, 2.40f, 4.25f), 0.34f, 0.022f, 0.055f, 7, ColSteelGalv, Quaternion.Euler(86f, 0f, 0f));
+            b.AddCylinderY(new Vector3( 0.52f, 2.40f, 4.25f), 0.30f, 0.020f, 0.050f, 7, ColSteelGalv, Quaternion.Euler(86f, 0f, 0f));
 
             for (int row = 0; row < 4; row++)
             {
@@ -5197,6 +6145,34 @@ namespace FreeGuy.World
             b.AddBox(new Vector3(0f, 3.06f, 2.86f), new Vector3(2.05f, 0.24f, 0.04f), ColCreamMarking);
             AppendSignboardReliefText(b, new Vector3(0f, 3.06f, 2.88f), Quaternion.identity, "DU LỊCH NA HANG", 1.88f, 0.14f, 0.026f, ColTayIndigo);
 
+            // Galvanized Tubular Roof Luggage Rack (giá chở hành lý trên mui tàu) + Strapped Traveler Suitcases, Rattan Hamper & Dry-Bags!
+            const float rackY = 2.98f;
+            foreach (float rx in new[] { -1.02f, 1.02f })
+            {
+                b.AddBox(new Vector3(rx, rackY + 0.12f, -1.85f), new Vector3(0.042f, 0.042f, 4.65f), ColSteelGalv);
+                for (int rp = 0; rp < 4; rp++)
+                {
+                    float pz = Mathf.Lerp(-4.05f, 0.35f, rp / 3f);
+                    b.AddCylinderY(new Vector3(rx, rackY - 0.16f, pz), 0.29f, 0.022f, 0.022f, 5, ColSteelGalv);
+                }
+            }
+            for (int cb = 0; cb < 6; cb++)
+            {
+                float cz = Mathf.Lerp(-4.05f, 0.35f, cb / 5f);
+                b.AddBox(new Vector3(0f, rackY + 0.02f, cz), new Vector3(2.08f, 0.035f, 0.05f), ColSteelGalv);
+            }
+            b.AddBox(new Vector3(0f, rackY + 0.12f, -4.15f), new Vector3(2.08f, 0.042f, 0.042f), ColSteelGalv);
+            b.AddBox(new Vector3(0f, rackY + 0.12f,  0.45f), new Vector3(2.08f, 0.042f, 0.042f), ColSteelGalv);
+            // Vintage leather suitcase + woven highland bamboo hamper + turmeric duffel + crimson backpack on roof rack!
+            b.AddBox(new Vector3(-0.42f, rackY + 0.19f, -0.65f), new Vector3(0.72f, 0.28f, 0.52f), ColWarmTimber, Quaternion.Euler(0f, 8f, 0f));
+            b.AddBox(new Vector3(-0.42f, rackY + 0.19f, -0.65f), new Vector3(0.74f, 0.29f, 0.08f), ColBrassTack, Quaternion.Euler(0f, 8f, 0f));
+            b.AddCylinderY(new Vector3(0.46f, rackY + 0.04f, -0.75f), 0.44f, 0.26f, 0.28f, 8, ColSedgeLight);
+            b.AddCylinderY(new Vector3(0.46f, rackY + 0.48f, -0.75f), 0.05f, 0.29f, 0.27f, 8, ColRattanCord);
+            b.AddCylinderY(new Vector3(-0.36f, rackY + 0.20f, -2.25f), 0.78f, 0.18f, 0.18f, 8, ColTurmericGold, Quaternion.Euler(90f, 14f, 0f));
+            b.AddBox(new Vector3(0.38f, rackY + 0.22f, -2.05f), new Vector3(0.56f, 0.34f, 0.46f), ColDaoCrimson, Quaternion.Euler(0f, -12f, 0f));
+            b.AddBox(new Vector3(0.05f, rackY + 0.18f, -3.35f), new Vector3(0.86f, 0.26f, 0.58f), ColLifebuoyOrange);
+            b.AddCatenaryWire(new Vector3(-1.02f, rackY + 0.12f, -1.45f), new Vector3(1.02f, rackY + 0.12f, -1.45f), -0.18f, 0.018f, 5, ColRubberTire);
+
             foreach (float side in new[] { -1f, 1f })
             {
                 // Rolled bamboo weather curtains under canopy eaves + crimson tie-up ribbons
@@ -5223,13 +6199,38 @@ namespace FreeGuy.World
             AppendHangingNomCaFishTrap(b, new Vector3(-1.46f, 2.36f, -7.05f), cordLenM: 0.16f);
             AppendHangingNomCaFishTrap(b, new Vector3( 1.46f, 2.36f, -7.05f), cordLenM: 0.16f);
 
-            // 4. Forward Mast Flying 3-Segment Wavy Red Vietnamese National Flag with Golden Star + Stern Lantern
-            b.AddCylinderY(new Vector3(0f, 2.35f, 4.5f), 1.92f, 0.042f, 0.032f, 6, ColSteelGalv);
+            // 4. Forward Mast Flying 3-Segment Wavy Red Vietnamese National Flag + Masthead Navigation Light + Stern Outboard/Marine Motor Housing!
+            b.AddCylinderY(new Vector3(0f, 2.35f, 4.5f), 2.02f, 0.042f, 0.032f, 6, ColSteelGalv);
+            b.AddGouacheSphere(new Vector3(0f, 4.42f, 4.5f), new Vector3(0.075f, 0.095f, 0.075f), 5, 8, ColFestoonBulb, ColLanternBulb); // All-round masthead nav light!
             b.AddBox(new Vector3(0.00f, 3.88f, 4.28f), new Vector3(0.045f, 0.58f, 0.34f), ColDaoCrimson, Quaternion.Euler(0f,  5f, 0f));
             b.AddBox(new Vector3(0.03f, 3.88f, 3.98f), new Vector3(0.045f, 0.58f, 0.34f), ColDaoCrimson, Quaternion.Euler(0f, 14f, 0f));
             b.AddBox(new Vector3(0.08f, 3.87f, 3.68f), new Vector3(0.045f, 0.56f, 0.34f), ColDaoCrimson, Quaternion.Euler(0f,  4f, 0f));
             b.AddBox(new Vector3(0.03f, 3.88f, 4.02f), new Vector3(0.068f, 0.19f, 0.19f), ColTurmericGold, Quaternion.Euler(45f, 11f, 0f));
             b.AddCylinderY(new Vector3(0f, 2.52f, -7.45f), 0.28f, 0.13f, 0.13f, 8, ColLanternBulb);
+
+            // Stern Marine Motor Housing (vỏ máy thủy đuôi tàu) on Aft Deck + Transom Outboard Drive Leg, Cavitation Plate & Bronze Propeller!
+            b.AddFrustumBox(new Vector3(0f, 0.84f, -7.75f), new Vector2(1.18f, 1.05f), new Vector2(1.06f, 0.94f), 0.68f, ColBoatTeal, ColBoatCream);
+            for (int lv = 0; lv < 4; lv++)
+            {
+                b.AddBox(new Vector3(0f, 1.02f + lv * 0.10f, -8.26f), new Vector3(0.78f, 0.036f, 0.04f), ColSteelDark);
+            }
+            // Chrome engine-box grab rail + vertical exhaust stack with rain flap
+            b.AddTubeAlongPolyline(
+                new[] { new Vector3(-0.46f, 1.52f, -7.45f), new Vector3(-0.46f, 1.66f, -7.75f), new Vector3(0.46f, 1.66f, -7.75f), new Vector3(0.46f, 1.52f, -7.45f) },
+                0.018f, 0.018f, 5, ColSteelGalv, ColSteelGalv);
+            b.AddCylinderY(new Vector3(0.42f, 1.50f, -8.05f), 0.58f, 0.042f, 0.038f, 7, ColSteelDark);
+            b.AddCylinderY(new Vector3(0.42f, 2.04f, -8.05f), 0.14f, 0.038f, 0.038f, 7, ColSteelGalv, Quaternion.Euler(-38f, 0f, 0f));
+            // Transom-mounted heavy marine outboard/stern-drive cowling, lower drive leg & 3-blade bronze propeller!
+            b.AddFrustumBox(new Vector3(0f, 0.58f, -8.62f), new Vector2(0.48f, 0.54f), new Vector2(0.42f, 0.46f), 0.56f, ColSteelDark, ColBoatTeal);
+            b.AddBox(new Vector3(0f, 0.96f, -8.64f), new Vector3(0.44f, 0.08f, 0.48f), ColDaoCrimson);
+            b.AddBox(new Vector3(0f, 0.12f, -8.68f), new Vector3(0.14f, 0.92f, 0.24f), ColSteelDark);
+            b.AddBox(new Vector3(0f, -0.18f, -8.72f), new Vector3(0.32f, 0.03f, 0.34f), ColSteelGalv); // Anti-cavitation plate
+            b.AddCylinderY(new Vector3(0f, -0.34f, -8.88f), 0.24f, 0.055f, 0.042f, 7, ColSteelDark, Quaternion.Euler(90f, 0f, 0f));
+            for (int bl = 0; bl < 3; bl++)
+            {
+                Quaternion pRot = Quaternion.Euler(0f, 0f, bl * 120f + 18f);
+                b.AddBox(new Vector3(0f, -0.34f, -8.92f) + pRot * new Vector3(0f, 0.095f, 0f), new Vector3(0.065f, 0.16f, 0.018f), ColCastBronze, pRot * Quaternion.Euler(0f, 28f, 0f));
+            }
 
             if (includeWake)
             {
@@ -5302,15 +6303,37 @@ namespace FreeGuy.World
                 b.AddBox(new Vector3(0f, 0.36f, tz), new Vector3(tw, 0.055f, 0.28f), ColWarmTimber);
             }
 
-            // Carved upturned bow stempost, coiled mooring rope & glowing bamboo bow lantern!
+            // Carved upturned bow stempost, wooden bow cleat, plump 5-turn coiled hemp mooring rope & glowing bamboo bow lantern!
             b.AddBox(new Vector3(0f, 0.88f, 4.38f), new Vector3(0.11f, 0.26f, 0.18f), ColDaoCrimson, Quaternion.Euler(-24f, 0f, 0f));
-            for (int c = 0; c < 3; c++)
+            b.AddBox(new Vector3(0f, 0.56f, 3.38f), new Vector3(0.24f, 0.045f, 0.06f), ColDarkTimber);
+            for (int c = 0; c < 5; c++)
             {
-                b.AddTorusRing(new Vector3(0f, 0.41f + c * 0.024f, 2.55f), 0.16f - c * 0.03f, 0.020f, 8, 4, ColRattanCord);
+                b.AddTorusRing(new Vector3(-0.22f, 0.40f + c * 0.022f, 2.52f), 0.20f - c * 0.028f, 0.022f, 9, 5, ColRattanCord);
             }
+            b.AddTubeAlongPolyline(
+                new[] { new Vector3(-0.18f, 0.48f, 2.68f), new Vector3(-0.06f, 0.54f, 3.35f), new Vector3(0f, 0.78f, 4.26f) },
+                0.018f, 0.016f, 4, ColRattanCord, ColSedgeLight);
             b.AddTubeAlongPolyline(new[] { new Vector3(0f, 0.62f, 3.35f), new Vector3(0f, 1.22f, 3.88f) }, 0.026f, 0.020f, 5, ColBambooJade, ColBambooWall);
             b.AddCylinderY(new Vector3(0f, 0.94f, 3.88f), 0.24f, 0.095f, 0.105f, 7, ColLanternBulb);
             b.AddCylinderY(new Vector3(0f, 1.18f, 3.88f), 0.08f, 0.15f, 0.02f, 7, ColPalmThatch);
+
+            // Folded Circular Casting Net (chài quăng cá xếp gọn) Draped Across Foredeck Thwart with Gathered Hand-Loop & Lead Sinkers!
+            Vector3 netApex = new Vector3(0.20f, 0.49f, 2.96f);
+            b.AddTorusRing(netApex + new Vector3(0f, 0.02f, 0.08f), 0.068f, 0.014f, 8, 4, ColRattanCord);
+            for (int fd = 0; fd < 5; fd++)
+            {
+                float fanAng = (fd - 2) * 11f;
+                Quaternion foldRot = Quaternion.Euler(12f, fanAng, 0f);
+                Color32 foldCol = (fd % 2 == 0) ? ColNetOlive : ColTayIndigo;
+                b.AddCylinderY(netApex, 0.96f, 0.036f, 0.115f, 6, foldCol, foldRot * Quaternion.Euler(-96f, 0f, 0f));
+            }
+            // Gleaming lead sinker weights (viên chì chân chài) along the scalloped hem of the folded casting net!
+            for (int sw = 0; sw < 9; sw++)
+            {
+                float sx = Mathf.Lerp(-0.18f, 0.56f, sw / 8f);
+                float sz = 2.02f + Mathf.Sin(sw * 1.1f) * 0.04f;
+                b.AddCylinderY(new Vector3(sx, 0.39f, sz), 0.042f, 0.015f, 0.015f, 5, ColSteelGalv, Quaternion.Euler(90f, 0f, 0f));
+            }
 
             // 2. Arched Woven-Mat Mui Thuyền Canopy (z = -1.65m .. +1.35m) with 6 Curved Golden-Bamboo Hoop Ribs!
             const int archPanels = 8;
@@ -5368,9 +6391,18 @@ namespace FreeGuy.World
                 Quaternion bladeRot = Quaternion.LookRotation((bladeTip - shaftOut).normalized, Vector3.up);
                 b.AddBox((shaftOut + bladeTip) * 0.5f, new Vector3(0.16f, 0.028f, 0.62f), ColWarmTimber, bladeRot);
             }
-            // 4.2m Golden-bamboo punting pole resting along starboard gunwale + woven fish creel & nơm cá trap on foredeck
+            // 4.2m Golden-bamboo punting pole resting along starboard gunwale + Detailed Woven Fish Creels & Nơm Cá Trap on Foredeck!
             b.AddCylinderY(new Vector3(0.72f, 0.52f, -1.80f), 4.25f, 0.026f, 0.020f, 5, ColBambooJade, Quaternion.Euler(88f, 4f, 0f));
-            b.AddLatheY(new Vector3(-0.28f, 0.17f, 1.82f), WovenFishCreelProfile, 8, ColSedgeDark, ColSedgeLight);
+            foreach (Vector3 creelPos in new[] { new Vector3(-0.32f, 0.17f, 1.66f), new Vector3(0.32f, 0.17f, -1.78f) })
+            {
+                b.AddLatheY(creelPos, WovenFishCreelProfile, 9, ColSedgeDark, ColSedgeLight);
+                b.AddTorusRing(creelPos + Vector3.up * 0.16f, 0.205f, 0.014f, 9, 4, ColRattanCord);
+                b.AddTorusRing(creelPos + Vector3.up * 0.38f, 0.095f, 0.016f, 8, 4, ColDaoCrimson);
+                b.AddTorusRing(creelPos + Vector3.up * 0.28f, 0.16f, 0.012f, 7, 4, ColRattanCord, Quaternion.Euler(0f, 25f, 90f), Mathf.PI);
+            }
+            // Silver-blue Sông Gâm Cá Lăng fish tail peeking out of the forward woven fish creel!
+            b.AddTri(new Vector3(-0.32f, 0.62f, 1.66f), new Vector3(-0.39f, 0.72f, 1.63f), new Vector3(-0.25f, 0.71f, 1.69f), ColSteelGalv, Vector3.forward);
+            b.AddTri(new Vector3(-0.32f, 0.62f, 1.66f), new Vector3(-0.25f, 0.71f, 1.69f), new Vector3(-0.39f, 0.72f, 1.63f), ColSteelGalv, Vector3.back);
             AppendHangingNomCaFishTrap(b, new Vector3(0.28f, 0.92f, 1.38f), cordLenM: 0.04f);
 
             // 4. Seated Tày Boatman in Chàm Indigo Tunic & Conical Nón Lá Palm Hat + Fluttering Crimson Stern Pennant!
@@ -5535,8 +6567,10 @@ namespace FreeGuy.World
                         0.026f, 0.022f, 4, ColBambooWall, ColBambooJade);
                 }
 
-                // Transverse bamboo tie-rung uniting the twin rims
+                // Transverse bamboo tie-rung uniting the twin rims + braided rattan spoke-to-rim lashings!
                 b.AddBox(new Vector3(0f, cy * (radiusM - 0.02f), sz * (radiusM - 0.02f)), new Vector3(halfRimX * 2.04f, 0.045f, 0.045f), ColBambooJade, spokeRot);
+                b.AddTorusRing(new Vector3(-halfRimX, cy * radiusM, sz * radiusM), 0.062f, 0.013f, 6, 4, ColRattanCord, spokeRot);
+                b.AddTorusRing(new Vector3( halfRimX, cy * radiusM, sz * radiusM), 0.062f, 0.013f, 6, 4, ColRattanCord, spokeRot);
 
                 // Framed woven-bamboo current-catching paddle (phên tre cản nước)
                 Vector3 paddlePos = new Vector3(0f, cy * (radiusM - 0.22f), sz * (radiusM - 0.22f));

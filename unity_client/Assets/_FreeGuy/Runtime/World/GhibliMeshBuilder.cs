@@ -877,7 +877,7 @@ namespace FreeGuy.World
 
                     float verticalLift = Mathf.Clamp01(unit.y * 0.5f + 0.5f);
                     float radialDist = Mathf.Clamp01((pos - crownTransferOrigin).magnitude / Mathf.Max(1.2f, radii.magnitude * 1.15f));
-                    float ao = Mathf.Clamp01(0.46f + 0.34f * verticalLift + 0.24f * radialDist);
+                    float ao = Mathf.Clamp01(0.52f + 0.30f * verticalLift + 0.22f * radialDist);
                     float rimFlutter = Mathf.Clamp01(0.32f + 0.68f * Mathf.Max(sinV * 0.85f, radialDist));
 
                     float toneBoost = Mathf.Lerp(0.88f, 1.07f, verticalLift);
@@ -1494,6 +1494,243 @@ namespace FreeGuy.World
             AddBox(center + outN * (depth * 0.16f), new Vector3(sq, sq, depth), starSecondary, faceRot * Quaternion.Euler(0f, 0f, 45f));
             AddBox(center + outN * (depth * 0.34f), new Vector3(innerSq, innerSq, depth), coreCol, faceRot * Quaternion.Euler(0f, 0f, 45f));
             AddBox(center + outN * (depth * 0.50f), new Vector3(coreSq, coreSq, depth), starPrimary, faceRot);
+        }
+
+        /// <summary>
+        /// Layered Tày mái cọ palm-thatch eave fringe (diềm lá cọ xòe) along a roof eave edge.
+        /// Emits double-sided overlapping palm-frond fan scallops with clean outward gouache shading.
+        /// </summary>
+        public void AddPalmThatchEaveFringe(
+            Vector3 eaveStart,
+            Vector3 eaveEnd,
+            Vector3 outwardHoriz,
+            float dropLength,
+            float flareOut,
+            int frondCount,
+            Color32 thatchLight,
+            Color32 thatchDark)
+        {
+            Vector3 span = eaveEnd - eaveStart;
+            float totalLen = span.magnitude;
+            if (totalLen <= 0.10f || frondCount < 2) return;
+
+            Vector3 along = span / totalLen;
+            Vector3 outDir = outwardHoriz;
+            outDir.y = 0f;
+            if (outDir.sqrMagnitude < 1e-6f) outDir = Vector3.Cross(Vector3.up, along);
+            outDir.Normalize();
+
+            Vector3 upperFaceNormal = (outDir * 0.68f + Vector3.up * 0.73f).normalized;
+            Vector3 underFaceNormal = -upperFaceNormal;
+            Color32 underCol = ScaleRgb(thatchDark, 0.84f);
+
+            int cnt = Mathf.Max(2, frondCount);
+            float step = totalLen / cnt;
+
+            for (int i = 0; i < cnt; i++)
+            {
+                float uMid = (i + 0.5f) / cnt;
+                Vector3 rootCenter = Vector3.Lerp(eaveStart, eaveEnd, uMid);
+                float vary = ((i * 7) % 3) * 0.09f;
+                float halfW = step * 0.62f;
+                float dLen = dropLength * (0.90f + vary);
+                float fOut = flareOut * (0.92f + vary * 0.8f);
+                Color32 topCol = (i % 2 == 0) ? thatchLight : Color32.Lerp(thatchLight, thatchDark, 0.55f);
+                Color32 tipCol = ScaleRgb(topCol, 1.08f);
+
+                Vector3 rL = rootCenter - along * halfW + Vector3.up * 0.025f;
+                Vector3 rR = rootCenter + along * halfW + Vector3.up * 0.025f;
+                Vector3 mL = rootCenter - along * (halfW * 0.82f) + outDir * (fOut * 0.62f) - Vector3.up * (dLen * 0.54f);
+                Vector3 mR = rootCenter + along * (halfW * 0.82f) + outDir * (fOut * 0.62f) - Vector3.up * (dLen * 0.54f);
+                Vector3 tip = rootCenter + along * (((i % 2 == 0) ? 1f : -1f) * step * 0.08f) + outDir * fOut - Vector3.up * dLen;
+
+                // Upper sunlit palm-frond fan + pointed frond tip
+                AddRibbonQuad(rL, rR, mR, mL, thatchDark, thatchDark, topCol, topCol, Vector2.zero, Vector2.right, Vector2.one, Vector2.up, upperFaceNormal);
+                AddShadedTri(mL, mR, tip, topCol, topCol, tipCol, Vector2.zero, Vector2.right, Vector2.up, upperFaceNormal);
+
+                // Underside shaded soffit face (thickened by 1.6cm so zero z-fighting)
+                Vector3 off = underFaceNormal * 0.016f;
+                AddQuad(rR + off, rL + off, mL + off, mR + off, underCol, underFaceNormal);
+                AddTri(mR + off, mL + off, tip + off, underCol, underFaceNormal);
+            }
+        }
+
+        /// <summary>
+        /// Woven mái cọ palm-thatch ridge saddle cap (bờ nóc lá cọ) pinned with crossed bamboo saddle-straps (nẹp tre kẹp nóc).
+        /// </summary>
+        public void AddThatchRidgeSaddleCap(
+            Vector3 ridgeStart,
+            Vector3 ridgeEnd,
+            float capRadius,
+            int saddlePairCount,
+            Color32 thatchCapCol,
+            Color32 bambooPinCol,
+            Color32 rattanTieCol)
+        {
+            Vector3 span = ridgeEnd - ridgeStart;
+            float len = span.magnitude;
+            if (len <= 0.12f) return;
+
+            Vector3 axis = span / len;
+            Vector3 side = Vector3.Cross(Vector3.up, axis);
+            if (side.sqrMagnitude < 1e-6f) side = Vector3.forward;
+            side.Normalize();
+            Quaternion ridgeRot = Quaternion.LookRotation(side, Vector3.up);
+
+            // Plump bundled thatch ridge roll along the crest
+            AddTubeAlongPolyline(
+                new[] { ridgeStart - axis * 0.14f, (ridgeStart + ridgeEnd) * 0.5f + Vector3.up * 0.02f, ridgeEnd + axis * 0.14f },
+                capRadius,
+                capRadius,
+                7,
+                ScaleRgb(thatchCapCol, 0.92f),
+                ScaleRgb(thatchCapCol, 1.05f),
+                capEnds: true);
+
+            int pins = Mathf.Clamp(saddlePairCount, 2, 14);
+            float pinLen = capRadius * 5.2f;
+            for (int p = 0; p < pins; p++)
+            {
+                float t = pins == 1 ? 0.5f : Mathf.Lerp(0.08f, 0.92f, p / (float)(pins - 1));
+                Vector3 apex = Vector3.Lerp(ridgeStart, ridgeEnd, t) + Vector3.up * (capRadius * 0.78f);
+                Vector3 footA = apex + side * (pinLen * 0.64f) - Vector3.up * (pinLen * 0.72f);
+                Vector3 footB = apex - side * (pinLen * 0.64f) - Vector3.up * (pinLen * 0.72f);
+                Vector3 hornA = apex - side * (capRadius * 1.15f) + Vector3.up * (capRadius * 1.05f);
+                Vector3 hornB = apex + side * (capRadius * 1.15f) + Vector3.up * (capRadius * 1.05f);
+
+                AddTubeAlongPolyline(new[] { footA, apex, hornA }, 0.024f, 0.018f, 4, bambooPinCol, ScaleRgb(bambooPinCol, 1.12f));
+                AddTubeAlongPolyline(new[] { footB, apex, hornB }, 0.024f, 0.018f, 4, bambooPinCol, ScaleRgb(bambooPinCol, 1.12f));
+                AddTorusRing(apex, capRadius * 0.36f, 0.014f, 6, 4, rattanTieCol, ridgeRot * Quaternion.Euler(90f, 0f, 0f));
+            }
+        }
+
+        /// <summary>
+        /// Traditional Tày / Thái carved crossed-horn gable ridge finial (khau cút) with serrated cloud notches & central lotus pin.
+        /// </summary>
+        public void AddCarvedKhauCutFinial(
+            Vector3 ridgeApexPos,
+            Quaternion roofRot,
+            float endSignX,
+            float scale,
+            Color32 darkTimber,
+            Color32 carvedWarm,
+            Color32 accentTip)
+        {
+            float s = Mathf.Max(0.25f, scale);
+            Quaternion q = roofRot;
+            Vector3 P(float x, float y, float z) => ridgeApexPos + q * new Vector3(x * s, y * s, z * s);
+
+            // Carved saddle pedestal boss straddling the ridge beam end
+            AddBox(P(0f, -0.06f, 0f), new Vector3(0.22f * s, 0.20f * s, 0.28f * s), darkTimber, q);
+            AddBox(P(endSignX * 0.05f, 0.04f, 0f), new Vector3(0.16f * s, 0.14f * s, 0.22f * s), carvedWarm, q);
+
+            // Sweeping crossed buffalo-horn / crescent-bird blades flaring gracefully upward & outward along +-Z
+            float cantX = endSignX * 0.08f;
+            foreach (float dirZ in new[] { -1f, 1f })
+            {
+                Vector3[] hornSpine =
+                {
+                    P(-cantX * 0.4f, -0.26f, -dirZ * 0.22f),
+                    P( 0.00f,         0.06f,  0.00f),
+                    P( cantX * 0.55f, 0.42f,  dirZ * 0.24f),
+                    P( cantX * 0.95f, 0.78f,  dirZ * 0.40f),
+                    P( cantX * 1.18f, 1.06f,  dirZ * 0.34f)
+                };
+                AddTubeAlongPolyline(hornSpine, 0.052f * s, 0.018f * s, 5, darkTimber, carvedWarm);
+
+                // Carved inner cloud/fern serration notches + gilded/painted tip finial
+                for (int n = 0; n < 3; n++)
+                {
+                    float nt = 0.32f + n * 0.24f;
+                    Vector3 basePt = Vector3.Lerp(hornSpine[1], hornSpine[4], nt);
+                    AddBox(
+                        basePt + q * new Vector3(cantX * 0.15f * s, 0.04f * s, -dirZ * 0.045f * s),
+                        new Vector3(0.036f * s, 0.075f * s, 0.065f * s),
+                        carvedWarm,
+                        q * Quaternion.Euler(dirZ * -28f, 0f, 0f));
+                }
+                AddGouacheSphere(hornSpine[4], new Vector3(0.032f * s, 0.044f * s, 0.032f * s), 4, 6, carvedWarm, accentTip, q);
+            }
+
+            // Central carved solar medallion & lotus-bud spire at the X crossing
+            AddTorusRing(P(endSignX * 0.055f, 0.10f, 0f), 0.085f * s, 0.018f * s, 8, 4, accentTip, q * Quaternion.Euler(0f, 0f, 90f));
+            AddCylinderY(P(0f, 0.06f, 0f), 0.52f * s, 0.030f * s, 0.012f * s, 6, carvedWarm, q);
+            AddGouacheSphere(P(0f, 0.60f, 0f), new Vector3(0.042f * s, 0.062f * s, 0.042f * s), 4, 6, carvedWarm, accentTip, q);
+        }
+
+        /// <summary>
+        /// Open-lattice woven bamboo & rattan protective bottle-jacket (rọ tre / áo đan mây bọc chum rượu)
+        /// hugging an earthenware jar with foot ring, belly hoops, meridian staves, and twin braided ear handles.
+        /// </summary>
+        public void AddWovenBambooJarJacket(
+            Vector3 basePos,
+            float height,
+            float baseRadius,
+            float bellyRadius,
+            float neckRadius,
+            int meridians,
+            Color32 rattanDark,
+            Color32 bambooLight,
+            Quaternion? rot = null)
+        {
+            if (height <= 0.08f) return;
+            Quaternion q = rot ?? Quaternion.identity;
+            Vector3 P(float x, float y, float z) => basePos + q * new Vector3(x, y, z);
+
+            float yFoot = height * 0.05f;
+            float yLowBelly = height * 0.34f;
+            float yHighBelly = height * 0.62f;
+            float yShoulder = height * 0.84f;
+
+            float rFoot = baseRadius * 1.04f;
+            float rLow = bellyRadius * 0.96f;
+            float rHigh = bellyRadius * 1.03f;
+            float rShld = neckRadius * 1.06f;
+
+            // 4 Horizontal braided rattan & split-bamboo compression hoops
+            AddTorusRing(P(0f, yFoot, 0f), rFoot, 0.016f, 10, 4, rattanDark, q);
+            AddTorusRing(P(0f, yLowBelly, 0f), rLow, 0.014f, 10, 4, bambooLight, q);
+            AddTorusRing(P(0f, yHighBelly, 0f), rHigh, 0.015f, 10, 4, rattanDark, q);
+            AddTorusRing(P(0f, yShoulder, 0f), rShld, 0.015f, 10, 4, bambooLight, q);
+
+            // Diagonally crossed open-lattice bamboo meridian staves hugging the jar belly
+            int cnt = Mathf.Clamp(meridians, 6, 14);
+            for (int m = 0; m < cnt; m++)
+            {
+                float a0 = (m / (float)cnt) * Mathf.PI * 2f;
+                float twist = (Mathf.PI / cnt) * ((m % 2 == 0) ? 0.85f : -0.85f);
+                float a1 = a0 + twist * 0.45f;
+                float a2 = a0 + twist * 0.85f;
+                float a3 = a0 + twist;
+                Color32 staveCol = (m % 2 == 0) ? bambooLight : rattanDark;
+                AddTubeAlongPolyline(
+                    new[]
+                    {
+                        P(Mathf.Cos(a0) * rFoot, yFoot,      Mathf.Sin(a0) * rFoot),
+                        P(Mathf.Cos(a1) * rLow,  yLowBelly,  Mathf.Sin(a1) * rLow),
+                        P(Mathf.Cos(a2) * rHigh, yHighBelly, Mathf.Sin(a2) * rHigh),
+                        P(Mathf.Cos(a3) * rShld, yShoulder,  Mathf.Sin(a3) * rShld)
+                    },
+                    0.011f,
+                    0.009f,
+                    3,
+                    rattanDark,
+                    staveCol);
+            }
+
+            // Twin braided rattan shoulder carry-handles (quai xách chum rượu)
+            foreach (float sideX in new[] { -1f, 1f })
+            {
+                AddTorusRing(
+                    P(sideX * (rHigh * 0.95f), (yHighBelly + yShoulder) * 0.5f, 0f),
+                    height * 0.095f,
+                    0.013f,
+                    7,
+                    4,
+                    rattanDark,
+                    q * Quaternion.Euler(0f, 90f, sideX > 0f ? -90f : 90f),
+                    Mathf.PI);
+            }
         }
 
         public Mesh ToMesh(string meshName)
