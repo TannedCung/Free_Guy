@@ -79,6 +79,19 @@ namespace FreeGuy.World
         private static readonly Color32 ColCeladonTile       = GhibliMeshBuilder.Hex("#9eb5a5");
         private static readonly Color32 ColAmberWindow       = GhibliMeshBuilder.Hex("#ffbf5e", nightGlow: 225);
         private static readonly Color32 ColLanternBulb       = GhibliMeshBuilder.Hex("#ffd580", nightGlow: 246);
+        private static readonly Color32 ColTurbineGlassBlue  = GhibliMeshBuilder.Hex("#3d5a73", nightGlow: 192);
+        private static readonly Color32 ColAluminumFrame     = GhibliMeshBuilder.Hex("#b8c2cc");
+        private static readonly Color32 ColAluminumBright    = GhibliMeshBuilder.Hex("#d0d9e2");
+        private static readonly Color32 ColQuarryGraniteLt   = GhibliMeshBuilder.Hex("#a1a6aa");
+        private static readonly Color32 ColQuarryGraniteMid  = GhibliMeshBuilder.Hex("#8d9398");
+        private static readonly Color32 ColQuarryGraniteDk   = GhibliMeshBuilder.Hex("#72787e");
+        private static readonly Color32 ColSluiceVoid        = GhibliMeshBuilder.Hex("#1b2a32");
+        private static readonly Color32 ColTerracottaLight   = GhibliMeshBuilder.Hex("#ce6349");
+        private static readonly Color32 ColVnFlagCrimson     = GhibliMeshBuilder.Hex("#d82622");
+        private static readonly Color32 ColVnFlagShade       = GhibliMeshBuilder.Hex("#aa1c19");
+        private static readonly Color32 ColVnStarGold        = GhibliMeshBuilder.Hex("#f7cf36");
+        private static readonly Color32 ColHighwayWhite      = GhibliMeshBuilder.Hex("#faf6ec");
+        private static readonly Color32 ColHighwayYellow     = GhibliMeshBuilder.Hex("#f2c238");
 
         private static readonly Vector2[] PorcelainBushing11ShedProfile =
         {
@@ -192,170 +205,6 @@ namespace FreeGuy.World
                 };
             }
             return placements;
-        }
-
-        /// <summary>
-        /// Cleanly strips the 4 static baked oxide-red Tainter gate proxies (y &lt; 103m) from NWSpillwayHeadworks_Mesh
-        /// while preserving 100% of piers, deep sluices, trunnion bearings, hoist bridge, and the y = 110.5m gantry cabin.
-        /// </summary>
-        public static void StripBakedTainterGatesFromHeadworksMesh(Mesh headworksMesh)
-        {
-            if (headworksMesh == null) return;
-
-            Vector3[] verts = headworksMesh.vertices;
-            Color32[] cols = headworksMesh.colors32;
-            int[] tris = headworksMesh.GetTriangles(0);
-            if (verts == null || cols == null || cols.Length != verts.Length || tris == null || tris.Length == 0)
-            {
-                return;
-            }
-
-            List<int> kept = new List<int>(tris.Length);
-            for (int t = 0; t + 2 < tris.Length; t += 3)
-            {
-                int i0 = tris[t];
-                int i1 = tris[t + 1];
-                int i2 = tris[t + 2];
-                float maxY = Mathf.Max(verts[i0].y, Mathf.Max(verts[i1].y, verts[i2].y));
-                Color32 c = cols[i0];
-                bool isOxideGate = maxY < 103.0f && c.r >= 135 && c.g <= 82 && c.b <= 75;
-                if (!isOxideGate)
-                {
-                    kept.Add(i0);
-                    kept.Add(i1);
-                    kept.Add(i2);
-                }
-            }
-
-            if (kept.Count != tris.Length)
-            {
-                headworksMesh.SetTriangles(kept, 0, calculateBounds: true);
-            }
-        }
-
-        /// <summary>
-        /// Builds an articulated curved oxide-red Tainter radial spillway gate centered at its local trunnion pin axis (0,0,0).
-        /// Local -Z faces upstream into the 92m reservoir; +X rotation lifts the curved skinplate open above the ogee crest.
-        /// </summary>
-        public static Mesh BuildArticulatedTainterGateMesh(
-            float clearBayWidthM = 18.375f,
-            float gateRadiusM = 9.25f)
-        {
-            GhibliMeshBuilder b = new GhibliMeshBuilder();
-            float leafW = Mathf.Max(4.0f, clearBayWidthM - 0.14f);
-            float halfW = leafW * 0.5f;
-            float radius = Mathf.Max(4.5f, gateRadiusM);
-
-            // 1. 9-segment curved cylindrical steel skinplate (-25.5 deg sill -> +32.5 deg top crest)
-            const int arcSegs = 9;
-            const float degMin = -25.5f;
-            const float degMax = 32.5f;
-
-            for (int s = 0; s < arcSegs; s++)
-            {
-                float a0 = Mathf.Lerp(degMin, degMax, s / (float)arcSegs) * Mathf.Deg2Rad;
-                float a1 = Mathf.Lerp(degMin, degMax, (s + 1) / (float)arcSegs) * Mathf.Deg2Rad;
-                Vector3 p0 = new Vector3(0f, Mathf.Sin(a0) * radius, -Mathf.Cos(a0) * radius);
-                Vector3 p1 = new Vector3(0f, Mathf.Sin(a1) * radius, -Mathf.Cos(a1) * radius);
-                Vector3 seg = p1 - p0;
-                float segLen = seg.magnitude;
-                Vector3 mid = (p0 + p1) * 0.5f;
-                Vector3 radInward = new Vector3(0f, -Mathf.Sin((a0 + a1) * 0.5f), Mathf.Cos((a0 + a1) * 0.5f)).normalized;
-                Quaternion panelRot = Quaternion.LookRotation(radInward, seg.normalized);
-
-                Color32 panelCol = Color32.Lerp(ColOxideRedShade, ColOxideRedGate, (s + 0.5f) / arcSegs);
-                b.AddBox(mid, new Vector3(leafW, segLen + 0.08f, 0.42f), panelCol, panelRot);
-
-                // Side black EPDM rubber J-seal strips sliding against pier cheek plates
-                b.AddBox(mid - Vector3.right * (halfW + 0.03f), new Vector3(0.09f, segLen + 0.06f, 0.50f), ColRubberSeal, panelRot);
-                b.AddBox(mid + Vector3.right * (halfW + 0.03f), new Vector3(0.09f, segLen + 0.06f, 0.50f), ColRubberSeal, panelRot);
-            }
-
-            // Bottom sill rubber seal bar & top splash-lip wave deflector + inspection catwalk grating
-            float aBot = degMin * Mathf.Deg2Rad;
-            Vector3 sillCenter = new Vector3(0f, Mathf.Sin(aBot) * radius, -Mathf.Cos(aBot) * radius);
-            b.AddBox(sillCenter - Vector3.up * 0.12f, new Vector3(leafW + 0.08f, 0.22f, 0.54f), ColRubberSeal);
-
-            float aTop = degMax * Mathf.Deg2Rad;
-            Vector3 crestCenter = new Vector3(0f, Mathf.Sin(aTop) * radius, -Mathf.Cos(aTop) * radius);
-            b.AddBox(crestCenter + new Vector3(0f, 0.18f, 0.42f), new Vector3(leafW, 0.18f, 0.92f), ColSteelGalv);
-            b.AddBox(crestCenter + new Vector3(0f, 0.98f, 0.80f), new Vector3(leafW - 0.2f, 0.08f, 0.08f), ColGantryYellow);
-            b.AddBox(crestCenter + new Vector3(0f, 0.58f, 0.80f), new Vector3(leafW - 0.2f, 0.06f, 0.06f), ColGantryYellow);
-            for (int hp = -4; hp <= 4; hp++)
-            {
-                b.AddBox(crestCenter + new Vector3(hp * (leafW * 0.11f), 0.58f, 0.80f), new Vector3(0.07f, 0.84f, 0.07f), ColGantryYellow);
-            }
-
-            // 2. 6 Horizontal Curved H-Beam Circumferential Ribs + 5 Vertical Radial T-Stiffener Diaphragms
-            for (int r = 0; r < 6; r++)
-            {
-                float ang = Mathf.Lerp(degMin + 5.0f, degMax - 4.5f, r / 5.0f) * Mathf.Deg2Rad;
-                Vector3 ribPos = new Vector3(0f, Mathf.Sin(ang) * (radius - 0.46f), -Mathf.Cos(ang) * (radius - 0.46f));
-                Vector3 radIn = new Vector3(0f, -Mathf.Sin(ang), Mathf.Cos(ang)).normalized;
-                Vector3 tangUp = new Vector3(0f, Mathf.Cos(ang), Mathf.Sin(ang)).normalized;
-                Quaternion ribRot = Quaternion.LookRotation(radIn, tangUp);
-                b.AddBox(ribPos, new Vector3(leafW - 0.28f, 0.20f, 0.58f), ColOxideRedShade, ribRot);
-                b.AddBox(ribPos + radIn * 0.28f, new Vector3(leafW - 0.24f, 0.36f, 0.11f), ColOxideRedGate, ribRot);
-            }
-
-            float[] vertWebXs = { -leafW * 0.42f, -leafW * 0.21f, 0f, leafW * 0.21f, leafW * 0.42f };
-            for (int vw = 0; vw < vertWebXs.Length; vw++)
-            {
-                float vx = vertWebXs[vw];
-                for (int s = 0; s < 5; s++)
-                {
-                    float a0 = Mathf.Lerp(degMin + 4f, degMax - 4f, s / 5f) * Mathf.Deg2Rad;
-                    float a1 = Mathf.Lerp(degMin + 4f, degMax - 4f, (s + 1) / 5f) * Mathf.Deg2Rad;
-                    Vector3 w0 = new Vector3(vx, Mathf.Sin(a0) * (radius - 0.48f), -Mathf.Cos(a0) * (radius - 0.48f));
-                    Vector3 w1 = new Vector3(vx, Mathf.Sin(a1) * (radius - 0.48f), -Mathf.Cos(a1) * (radius - 0.48f));
-                    Vector3 seg = w1 - w0;
-                    Quaternion wRot = Quaternion.LookRotation(new Vector3(0f, -Mathf.Sin((a0 + a1) * 0.5f), Mathf.Cos((a0 + a1) * 0.5f)), seg.normalized);
-                    b.AddBox((w0 + w1) * 0.5f, new Vector3(0.18f, seg.magnitude + 0.08f, 0.62f), ColOxideRedShade, wRot);
-                }
-            }
-
-            // 3. Twin Heavy V-Strut Radial Box-Girder Arms, Internal K-Gussets & Cast-Steel Trunnion Pin Hubs at (x, 0, 0)
-            float armX = leafW * 0.42f;
-            float hubX = clearBayWidthM * 0.445f;
-            float aUpper = 21.5f * Mathf.Deg2Rad;
-            float aLower = -16.5f * Mathf.Deg2Rad;
-
-            foreach (float side in new[] { -1f, 1f })
-            {
-                Vector3 trunnionHub = new Vector3(side * hubX, 0f, 0f);
-                Vector3 upperGirderAttach = new Vector3(side * armX, Mathf.Sin(aUpper) * (radius - 0.55f), -Mathf.Cos(aUpper) * (radius - 0.55f));
-                Vector3 lowerGirderAttach = new Vector3(side * armX, Mathf.Sin(aLower) * (radius - 0.55f), -Mathf.Cos(aLower) * (radius - 0.55f));
-
-                // Upper & lower radial box-strut arms
-                AppendStrutBox(b, trunnionHub, upperGirderAttach, 0.52f, 0.62f, ColOxideRedGate);
-                AppendStrutBox(b, trunnionHub, lowerGirderAttach, 0.52f, 0.62f, ColOxideRedGate);
-
-                // Internal K-bracing between V-strut arms
-                Vector3 midUp1 = Vector3.Lerp(trunnionHub, upperGirderAttach, 0.52f);
-                Vector3 midLo1 = Vector3.Lerp(trunnionHub, lowerGirderAttach, 0.52f);
-                Vector3 midV   = (midUp1 + midLo1) * 0.5f;
-                AppendStrutBox(b, midUp1, midLo1, 0.24f, 0.28f, ColOxideRedShade);
-                AppendStrutBox(b, midV, Vector3.Lerp(trunnionHub, upperGirderAttach, 0.82f), 0.18f, 0.22f, ColOxideRedShade);
-                AppendStrutBox(b, midV, Vector3.Lerp(trunnionHub, lowerGirderAttach, 0.82f), 0.18f, 0.22f, ColOxideRedShade);
-
-                // Cylindrical cast-steel trunnion hub, bronze bushing collar & bolted pin end-cap along +X axis
-                Quaternion xCylRot = Quaternion.Euler(0f, 0f, side > 0f ? -90f : 90f);
-                b.AddCylinderY(trunnionHub - Vector3.right * (side * 0.52f), 1.08f, 0.76f, 0.76f, 10, ColSteelDark, xCylRot);
-                b.AddCylinderY(trunnionHub - Vector3.right * (side * 0.58f), 1.20f, 0.48f, 0.48f, 10, ColCopperBusbar, xCylRot);
-                b.AddCylinderY(trunnionHub - Vector3.right * (side * 0.64f), 1.32f, 0.34f, 0.34f, 8, ColOxideRedGate, xCylRot);
-
-                // Upstream hoist wire-rope lug ear + taut steel hoist cable rising toward hoist bridge
-                Vector3 lugPos = new Vector3(side * (leafW * 0.45f), Mathf.Sin(12f * Mathf.Deg2Rad) * (radius + 0.22f), -Mathf.Cos(12f * Mathf.Deg2Rad) * (radius + 0.22f));
-                b.AddBox(lugPos, new Vector3(0.22f, 0.55f, 0.48f), ColSteelGalv);
-                b.AddTubeAlongPolyline(new[] { lugPos, lugPos + new Vector3(0f, 5.4f, -0.35f) }, 0.055f, 0.055f, 4, ColSteelDark, ColSteelDark);
-            }
-
-            // Transverse tie-beam & X-sway brace linking left and right V-struts for torsional rigidity
-            Vector3 tieL = new Vector3(-armX * 0.96f, 0.35f, -radius * 0.48f);
-            Vector3 tieR = new Vector3( armX * 0.96f, 0.35f, -radius * 0.48f);
-            AppendStrutBox(b, tieL, tieR, 0.28f, 0.28f, ColOxideRedShade);
-
-            return b.ToMesh("ArticulatedTainterGate_Mesh");
         }
 
         /// <summary>
@@ -898,16 +747,931 @@ namespace FreeGuy.World
         }
 
         // =====================================================================
+        // 2B. EVN POWERHOUSE EXTERIOR, 3x2 DRAFT-TUBE TAILRACE PORTALS & STEP-UP BAYS (M2 .GLB COMPLEMENT)
+        // =====================================================================
+
+        public static Mesh BuildPowerhouseExteriorAndTailraceMesh(
+            WorldVectorsManifest manifest,
+            LandmarkAnchorManifest phLm = null,
+            WorldHeightSampler sampler = null)
+        {
+            LandmarkAnchorManifest resolvedPh = phLm;
+            if (resolvedPh == null && manifest != null && manifest.landmarks != null)
+            {
+                for (int i = 0; i < manifest.landmarks.Length; i++)
+                {
+                    if (manifest.landmarks[i] != null && manifest.landmarks[i].id == "powerhouse")
+                    {
+                        resolvedPh = manifest.landmarks[i];
+                        break;
+                    }
+                }
+            }
+            float tailraceY = (manifest != null && manifest.hydraulics != null && manifest.hydraulics.tailrace_water_y > 1f)
+                ? manifest.hydraulics.tailrace_water_y
+                : 42.0f;
+            return BuildPowerhouseExteriorAndTailraceMesh(resolvedPh, tailraceY, null, sampler);
+        }
+
+        public static Mesh BuildPowerhouseExteriorAndTailraceMesh(
+            LandmarkAnchorManifest phLm,
+            HydraulicDatumManifest hyd,
+            WorldHeightSampler sampler = null)
+        {
+            float tailraceY = (hyd != null && hyd.tailrace_water_y > 1f) ? hyd.tailrace_water_y : 42.0f;
+            return BuildPowerhouseExteriorAndTailraceMesh(phLm, tailraceY, null, sampler);
+        }
+
+        public static Mesh BuildPowerhouseExteriorAndTailraceMesh(
+            LandmarkAnchorManifest phLm,
+            float tailraceWaterY = 42.0f,
+            Vector2[] dividingMoleXZ = null,
+            WorldHeightSampler sampler = null)
+        {
+            if (phLm == null)
+            {
+                return BuildPowerhouseExteriorAndTailraceMesh(
+                    new Vector3(-26.34f, 48.0f, 55.58f),
+                    Quaternion.Euler(0f, -2.8416f * Mathf.Rad2Deg, 0f),
+                    tailraceWaterY,
+                    dividingMoleXZ,
+                    sampler);
+            }
+            return BuildPowerhouseExteriorAndTailraceMesh(
+                phLm.Position,
+                phLm.Rotation,
+                tailraceWaterY,
+                dividingMoleXZ,
+                sampler);
+        }
+
+        /// <summary>
+        /// Builds the Wave-5 EVN 3x114 MW Powerhouse Exterior &amp; Tailrace Masterpiece Mesh aligned 1:1 with
+        /// <c>evn_powerhouse_342mw.glb</c> (<c>M2_EVNPowerhouse</c> in Unity left-handed space):
+        /// - Clean submerged concrete tailrace apron &amp; 3 dual-bay draft-tube outlet portals (H1, H2, H3)
+        ///   with hydrodynamic splitter piers, stoplog slot guides, safety railings, and flared concrete
+        ///   tailrace training walls connecting smoothly to the 42.0m tailrace channel &amp; Dividing Mole;
+        /// - Upstream/end-gable multi-mullion industrial turbine-hall window bays (blue-tinted glass + aluminum transoms),
+        ///   fixed upstream standing-seam terracotta roof ribs, glazed SE entry portico &amp; EVN safety signage;
+        /// - 3 outdoor step-up transformer bays with curbed crushed-granite oil pits, blast-firewall copings/cabinets,
+        ///   24-fin radiator accents, 220kV surge arresters, and crisp X-braced steel lattice A-frame takeoff portals.
+        /// Keeps the [C] cutaway aperture 100% unobstructed!
+        /// </summary>
+        public static Mesh BuildPowerhouseExteriorAndTailraceMesh(
+            Vector3 powerhouseWorldPos,
+            Quaternion powerhouseWorldRot,
+            float tailraceWaterY = 42.0f,
+            Vector2[] dividingMoleXZ = null,
+            WorldHeightSampler sampler = null)
+        {
+            GhibliMeshBuilder b = new GhibliMeshBuilder();
+            Vector3 pos = powerhouseWorldPos;
+            Quaternion rot = powerhouseWorldRot;
+            Quaternion invRot = Quaternion.Inverse(rot);
+            float waterLocalY = tailraceWaterY - pos.y; // 42.0 - 48.0 = -6.0m
+
+            Vector3 P(float x, float y, float z) => pos + rot * new Vector3(x, y, z);
+
+            // =================================================================
+            // 1. CLEAN CONCRETE TAILRACE APRON, 3x2 DRAFT-TUBE PORTALS (H1, H2, H3) & FLARED TRAINING WALLS
+            //    (Aligned to evn_powerhouse_342mw.glb: deck ends at z = +23.4m, top_y = +0.52m; 6 draft bays span x = -28.5..+43.5m)
+            // =================================================================
+            const float deckJoinZ   = 23.36f;
+            const float portalFaceZ = 27.10f;
+            const float deckTopY    = 0.50f;
+            const float apronFloorY = -8.85f; // 39.15m world Y (2.85m beneath 42.0m Beer-Lambert tailrace water)
+            const float subBotY     = -12.40f;
+
+            // 1A. Forward Downstream Concrete Tailrace Portal Deck Apron (z = 23.36 .. 27.10m, flush with GLB deck!)
+            b.AddBox(P(-1.5f, deckTopY - 0.34f, 25.22f), new Vector3(93.8f, 0.68f, 3.76f), ColConcreteSunlit, rot);
+            b.AddBox(P(-1.5f, deckTopY + 0.03f, 26.86f), new Vector3(94.0f, 0.12f, 0.56f), ColConcreteIvory, rot);
+
+            // Continuous portal lintel header beam (y = -1.78 .. +0.22m) spanning all 3 generating units
+            b.AddFrustumBox(
+                P(7.5f, -1.82f, 25.25f),
+                new Vector2(75.6f, 3.90f),
+                new Vector2(76.2f, 4.15f),
+                2.06f,
+                ColConcreteWeathered,
+                ColConcreteSunlit,
+                rot);
+
+            // Solid flank concrete cheeks outside H3 (-X: -48.2..-28.5) and outside H1 (+X: +43.5..+45.8)
+            b.AddFrustumBox(
+                P(-38.3f, subBotY, 24.8f),
+                new Vector2(20.4f, 5.6f),
+                new Vector2(19.6f, 4.8f),
+                deckTopY - subBotY - 0.04f,
+                ColRiprapDark,
+                ColConcreteWeathered,
+                rot);
+            b.AddFrustumBox(
+                P(44.8f, subBotY, 24.8f),
+                new Vector2(4.2f, 5.6f),
+                new Vector2(3.4f, 4.8f),
+                deckTopY - subBotY - 0.04f,
+                ColRiprapDark,
+                ColConcreteWeathered,
+                rot);
+
+            // 1B. Three Generating Units: H1 (x = +31.5), H2 (x = +7.5), H3 (x = -16.5) — 24.0m draft-tube unit pitch!
+            float[] draftUnitXs = { 31.5f, 7.5f, -16.5f };
+            string[] unitLabels = { "H1", "H2", "H3" };
+
+            // 4 main battered concrete unit-dividing piers at x = +43.5, +19.5, -4.5, -28.5
+            float[] mainPierXs = { 43.5f, 19.5f, -4.5f, -28.5f };
+            for (int mp = 0; mp < mainPierXs.Length; mp++)
+            {
+                float mpx = mainPierXs[mp];
+                b.AddFrustumBox(
+                    P(mpx, subBotY, 25.35f),
+                    new Vector2(2.85f, 4.9f),
+                    new Vector2(2.40f, 4.2f),
+                    -1.72f - subBotY,
+                    ColConcreteWaterline,
+                    ColConcreteSunlit,
+                    rot);
+                b.AddBox(P(mpx, waterLocalY - 0.12f, 25.45f), new Vector3(2.75f, 1.60f, 4.55f), ColMossStone, rot);
+            }
+
+            for (int u = 0; u < 3; u++)
+            {
+                float ux = draftUnitXs[u];
+
+                // Deep dark recessed draft-tube vault backplane so twin rectangular outlet bays read with crisp depth
+                b.AddBox(P(ux, -5.55f, 23.85f), new Vector3(21.8f, 7.7f, 1.85f), ColSluiceVoid, rot);
+
+                // Central hydrodynamic rounded-nose concrete splitter pier (trụ pin giữa ống xả) dividing each unit into 2 bays!
+                b.AddRoundedStadiumPierY(
+                    P(ux, subBotY, 25.60f),
+                    -1.74f - subBotY,
+                    1.95f, 5.15f,
+                    1.65f, 4.55f,
+                    6,
+                    ColConcreteWaterline,
+                    ColConcreteIvory,
+                    rot);
+                b.AddBox(P(ux, waterLocalY - 0.10f, 25.65f), new Vector3(1.90f, 1.52f, 4.75f), ColMossStone, rot);
+
+                // Twin rectangular chamfered concrete draft-tube outlet portals per unit (clear bay width ~9.3m each)
+                foreach (float baySign in new[] { -1f, 1f })
+                {
+                    float bx = ux + baySign * 5.60f;
+
+                    // Chamfered concrete top portal hood & submerged invert sill
+                    b.AddBox(P(bx, -2.02f, 26.45f), new Vector3(9.55f, 0.52f, 1.45f), ColConcreteIvory, rot);
+                    b.AddBox(P(bx, apronFloorY + 0.34f, 25.8f), new Vector3(9.6f, 0.68f, 3.4f), ColConcreteWaterline, rot);
+
+                    // Galvanized steel stoplog slot guide channels (khe phai hạ lưu) + upper dogging brackets on both jambs
+                    foreach (float jambSign in new[] { -1f, 1f })
+                    {
+                        float jx = bx + jambSign * 4.58f;
+                        b.AddBox(P(jx, -5.10f, 27.02f), new Vector3(0.30f, 7.15f, 0.44f), ColSteelGalv, rot);
+                        b.AddBox(P(jx, -5.10f, 27.18f), new Vector3(0.13f, 7.15f, 0.20f), ColSteelDark, rot);
+                        b.AddBox(P(jx, deckTopY + 0.02f, 26.45f), new Vector3(0.44f, 0.14f, 0.80f), ColSteelGalv, rot);
+                    }
+                }
+
+                // 3D EVN Cobalt-Blue & Cream Unit Identification Plaque ('H1', 'H2', 'H3') on portal header lintel
+                Vector3 plaqueCenter = P(ux, -0.74f, portalFaceZ + 0.16f);
+                b.AddBox(plaqueCenter, new Vector3(4.65f, 1.24f, 0.20f), ColCreamMarking, rot);
+                b.AddBox(plaqueCenter + (rot * Vector3.forward) * 0.07f, new Vector3(4.30f, 0.98f, 0.12f), ColEvnBlue, rot);
+                AppendHydroReliefText(
+                    b,
+                    plaqueCenter + (rot * Vector3.forward) * 0.14f,
+                    rot,
+                    unitLabels[u],
+                    maxSpanWidthM: 3.0f,
+                    charHeightM: 0.68f,
+                    reliefDepthM: 0.11f,
+                    ColCreamMarking);
+            }
+
+            // Spare steel draft-tube bulkhead stoplog panel resting on maintenance chocks on SE tailrace deck
+            b.AddBox(P(-41.5f, deckTopY + 0.18f, 25.0f), new Vector3(0.42f, 0.34f, 1.45f), ColDarkTimber, rot);
+            b.AddBox(P(-34.0f, deckTopY + 0.18f, 25.0f), new Vector3(0.42f, 0.34f, 1.45f), ColDarkTimber, rot);
+            b.AddBox(P(-37.75f, deckTopY + 0.68f, 25.0f), new Vector3(9.1f, 0.68f, 1.25f), ColEvnBlue, rot);
+            b.AddBox(P(-37.75f, deckTopY + 1.06f, 25.0f), new Vector3(9.2f, 0.13f, 1.35f), ColGantryYellow, rot);
+
+            // Outer tailrace apron safety-yellow kickplate, double tubular handrails & orange lifebuoys along z = 26.82m
+            const float railEdgeZ = 26.82f;
+            b.AddBox(P(-1.5f, deckTopY + 0.10f, railEdgeZ), new Vector3(93.2f, 0.16f, 0.14f), ColGantryYellow, rot);
+            b.AddBox(P(-1.5f, deckTopY + 0.56f, railEdgeZ), new Vector3(93.2f, 0.065f, 0.065f), ColGantryYellow, rot);
+            b.AddBox(P(-1.5f, deckTopY + 1.02f, railEdgeZ), new Vector3(93.2f, 0.085f, 0.085f), ColGantryYellow, rot);
+            for (int rp = -14; rp <= 14; rp++)
+            {
+                float rpx = -1.5f + rp * 3.30f;
+                b.AddBox(P(rpx, deckTopY + 0.54f, railEdgeZ), new Vector3(0.095f, 1.04f, 0.095f), ColGantryYellow, rot);
+                if (Mathf.Abs(rp) == 3 || Mathf.Abs(rp) == 9)
+                {
+                    b.AddTorusRing(
+                        P(rpx, deckTopY + 0.60f, railEdgeZ + 0.10f),
+                        0.29f, 0.062f, 10, 5, ColBlossomCoral,
+                        rot * Quaternion.Euler(90f, 0f, 0f));
+                }
+            }
+
+            // 1C. Clean Submerged Concrete Tailrace Stilling Apron & Flow-Splitter Sills (z = 25.0 .. 68.5m)
+            const int apronSegs = 8;
+            Vector3[][] apronRings = new Vector3[apronSegs + 1][];
+            Color32[] apronCols = new Color32[apronSegs + 1];
+            for (int s = 0; s <= apronSegs; s++)
+            {
+                float t = s / (float)apronSegs;
+                float az = Mathf.Lerp(25.0f, 68.5f, t);
+                float westX = Mathf.Lerp(44.2f, 43.0f, SmoothStep01(0f, 1f, t));
+                float eastX = Mathf.Lerp(-30.0f, -28.5f, SmoothStep01(0f, 1f, t));
+                float yTop = Mathf.Lerp(apronFloorY, apronFloorY - 0.85f, t);
+                float yBot = subBotY - 1.5f;
+
+                apronRings[s] = new[]
+                {
+                    P(eastX - 2.5f, yTop, az),
+                    P(eastX - 4.0f, yBot, az),
+                    P(westX + 4.0f, yBot, az),
+                    P(westX + 2.5f, yTop, az)
+                };
+                apronCols[s] = (s < 3) ? ColConcreteWaterline : ColConcreteWeathered;
+            }
+            b.AddLoftedCrossSections(apronRings, apronCols, capStart: true, capEnd: true);
+
+            foreach (float sillX in new[] { 19.5f, -4.5f })
+            {
+                b.AddFrustumBox(
+                    P(sillX, apronFloorY - 0.2f, 38.0f),
+                    new Vector2(2.0f, 22.0f),
+                    new Vector2(1.30f, 20.5f),
+                    1.42f,
+                    ColConcreteWaterline,
+                    ColConcreteWeathered,
+                    rot);
+            }
+
+            // 1D. Lateral Flared Concrete Tailrace Training Walls Connecting Smoothly to 42.0m Channel & Dividing Mole!
+            Vector2 moleTieLocal = new Vector2(43.62f, 63.21f);
+            if (dividingMoleXZ != null && dividingMoleXZ.Length >= 2)
+            {
+                Vector3 mWorld = new Vector3(dividingMoleXZ[1].x, pos.y, dividingMoleXZ[1].y);
+                Vector3 mLoc = invRot * (mWorld - pos);
+                if (mLoc.z > 35f && mLoc.z < 95f)
+                {
+                    moleTieLocal = new Vector2(mLoc.x, mLoc.z);
+                }
+            }
+
+            const int wallSlices = 12;
+            Vector3[][] westWallRings = new Vector3[wallSlices + 1][];
+            Color32[] westWallCols = new Color32[wallSlices + 1];
+            Vector3[] westWalkCenters = new Vector3[wallSlices + 1];
+
+            for (int s = 0; s <= wallSlices; s++)
+            {
+                float u = s / (float)wallSlices;
+                float smoothU = SmoothStep01(0f, 1f, u);
+                float wz = Mathf.Lerp(deckJoinZ, moleTieLocal.y + 2.2f, u);
+                float innerX = Mathf.Lerp(43.8f, moleTieLocal.x - 1.6f, smoothU);
+                float outerTopX = Mathf.Lerp(64.0f, moleTieLocal.x + 8.5f, smoothU);
+                float outerBotX = outerTopX + 7.5f;
+                float topY = Mathf.Lerp(deckTopY, 0.60f, smoothU);
+
+                westWalkCenters[s] = P(innerX + 1.35f, topY, wz);
+                westWallRings[s] = new[]
+                {
+                    P(innerX,        topY,           wz),
+                    P(innerX - 1.4f, subBotY - 1.0f, wz),
+                    P(outerBotX,     subBotY - 1.0f, wz),
+                    P(outerTopX,     topY - 0.18f,   wz)
+                };
+                westWallCols[s] = (s % 2 == 0) ? ColConcreteSunlit : ColConcreteWeathered;
+            }
+            b.AddLoftedCrossSections(westWallRings, westWallCols, capStart: true, capEnd: true);
+
+            for (int s = 0; s < wallSlices; s++)
+            {
+                Vector3 a = westWalkCenters[s];
+                Vector3 c = westWalkCenters[s + 1];
+                Vector3 seg = c - a;
+                float segL = seg.magnitude;
+                if (segL < 0.1f) continue;
+                Quaternion sRot = Quaternion.LookRotation(seg / segL, Vector3.up);
+                Vector3 mid = (a + c) * 0.5f;
+
+                b.AddBox(mid + Vector3.up * 0.08f, new Vector3(2.85f, 0.18f, segL + 0.08f), ColConcreteIvory, sRot);
+                b.AddBox(new Vector3(mid.x, tailraceWaterY - 0.10f, mid.z) - (rot * Vector3.right) * 1.45f,
+                    new Vector3(0.65f, 1.55f, segL + 0.12f), ColMossStone, sRot);
+
+                Vector3 railMid = mid - (rot * Vector3.right) * 1.15f;
+                b.AddBox(railMid + Vector3.up * 1.02f, new Vector3(0.08f, 0.08f, segL + 0.08f), ColGantryYellow, sRot);
+                b.AddBox(railMid + Vector3.up * 0.56f, new Vector3(0.06f, 0.06f, segL + 0.08f), ColGantryYellow, sRot);
+                b.AddBox(a - (rot * Vector3.right) * 1.15f + Vector3.up * 0.56f, new Vector3(0.09f, 1.02f, 0.09f), ColGantryYellow, sRot);
+            }
+
+            // West upper quarry-granite retaining berm sealing the NW corner beside Powerhouse (x = +45.5..+65.0, z = -12..+23.5)
+            b.AddFrustumBox(
+                P(54.8f, subBotY, 5.5f),
+                new Vector2(23.5f, 38.0f),
+                new Vector2(18.0f, 35.0f),
+                deckTopY - subBotY - 0.06f,
+                ColQuarryGraniteDk,
+                ColQuarryGraniteMid,
+                rot);
+            b.AddBox(P(54.6f, deckTopY + 0.02f, 5.5f), new Vector3(17.8f, 0.20f, 34.6f), ColConcreteSunlit, rot);
+
+            // East (-X) Flared Concrete Training Wall & Stepped Revetment (z = 23.36 .. 63.0m, flaring x = -30.5 -> -28.0m)
+            Vector3[][] eastWallRings = new Vector3[wallSlices + 1][];
+            Color32[] eastWallCols = new Color32[wallSlices + 1];
+            Vector3[] eastCopingPts = new Vector3[wallSlices + 1];
+
+            for (int s = 0; s <= wallSlices; s++)
+            {
+                float u = s / (float)wallSlices;
+                float smoothU = SmoothStep01(0f, 1f, u);
+                float ez = Mathf.Lerp(deckJoinZ, 63.0f, u);
+                float innerX = Mathf.Lerp(-30.5f, -28.0f, smoothU);
+                float outerTopX = Mathf.Lerp(-48.2f, -34.8f, smoothU);
+                float outerBotX = outerTopX - 6.8f;
+                float topY = Mathf.Lerp(deckTopY, waterLocalY + 2.35f, SmoothStep01(0.18f, 0.95f, u));
+
+                eastCopingPts[s] = P(innerX - 1.10f, topY, ez);
+                eastWallRings[s] = new[]
+                {
+                    P(outerTopX,     topY - 0.22f,   ez),
+                    P(outerBotX,     subBotY - 1.0f, ez),
+                    P(innerX + 1.3f, subBotY - 1.0f, ez),
+                    P(innerX,        topY,           ez)
+                };
+                eastWallCols[s] = (s < 4) ? ColConcreteSunlit : ((s % 2 == 0) ? ColBuffLimestone : ColRiprapLight);
+            }
+            b.AddLoftedCrossSections(eastWallRings, eastWallCols, capStart: true, capEnd: true);
+
+            for (int s = 0; s < wallSlices; s++)
+            {
+                Vector3 a = eastCopingPts[s];
+                Vector3 c = eastCopingPts[s + 1];
+                Vector3 seg = c - a;
+                float segL = seg.magnitude;
+                if (segL < 0.1f) continue;
+                Quaternion sRot = Quaternion.LookRotation(seg / segL, Vector3.up);
+                Vector3 mid = (a + c) * 0.5f;
+
+                b.AddBox(mid + Vector3.up * 0.08f, new Vector3(2.35f, 0.18f, segL + 0.08f), ColConcreteIvory, sRot);
+                b.AddBox(new Vector3(mid.x, tailraceWaterY - 0.10f, mid.z) + (rot * Vector3.right) * 1.25f,
+                    new Vector3(0.62f, 1.55f, segL + 0.12f), ColMossStone, sRot);
+
+                Vector3 railMid = mid + (rot * Vector3.right) * 0.88f;
+                b.AddBox(railMid + Vector3.up * 0.98f, new Vector3(0.08f, 0.08f, segL + 0.08f), ColGantryYellow, sRot);
+                b.AddBox(railMid + Vector3.up * 0.52f, new Vector3(0.06f, 0.06f, segL + 0.08f), ColGantryYellow, sRot);
+                b.AddBox(a + (rot * Vector3.right) * 0.88f + Vector3.up * 0.52f, new Vector3(0.09f, 0.98f, 0.09f), ColGantryYellow, sRot);
+            }
+
+            // Red-and-white enameled EVN 42m Tailrace Water-Level Staff Gauge (thước đo mực nước hạ lưu) on East Training Wall
+            for (int tick = 0; tick < 8; tick++)
+            {
+                float gy = waterLocalY - 0.4f + tick * 0.45f;
+                b.AddBox(P(-29.95f, gy, 29.5f), new Vector3(0.10f, 0.43f, 0.36f),
+                    (tick % 2 == 0) ? ColCreamMarking : ColPhaseRed, rot);
+            }
+
+            // =================================================================
+            // 2. POWERHOUSE EXTERIOR WINDOWS, FIXED STANDING-SEAM ROOF & GLAZED ENTRY PORTICO
+            // =================================================================
+            const float hallBaySpan = 8.60f; // (79.0 - 1.6) / 9.0 in evn_powerhouse_342mw.glb
+            for (int i = 0; i < 9; i++)
+            {
+                float wx = 44.2f - (i + 0.5f) * hallBaySpan;
+
+                // Upstream (-Z = -16.4m in GLB) full-height multi-mullion blue-tinted glass + aluminum transoms
+                AppendIndustrialMullionWindowBay(
+                    b,
+                    P(wx, 6.80f, -16.58f),
+                    rot * Quaternion.Euler(0f, 180f, 0f),
+                    widthX: 7.0f,
+                    heightY: 8.8f,
+                    cols: 3,
+                    rows: 4);
+                AppendIndustrialMullionWindowBay(
+                    b,
+                    P(wx, 14.80f, -16.58f),
+                    rot * Quaternion.Euler(0f, 180f, 0f),
+                    widthX: 7.0f,
+                    heightY: 2.9f,
+                    cols: 4,
+                    rows: 1);
+
+                // Downstream lower dado intake louver grilles (y = 1.95m < 3.2m, cleanly below cutaway shutter!)
+                b.AddBox(P(wx, 1.95f, 14.42f), new Vector3(3.6f, 0.88f, 0.14f), ColSteelDark, rot);
+                for (int lv = -1; lv <= 1; lv++)
+                {
+                    b.AddBox(P(wx, 1.95f + lv * 0.22f, 14.50f), new Vector3(3.42f, 0.065f, 0.12f), ColAluminumFrame, rot);
+                }
+            }
+
+            // NW (+X = +45.0m) & SE (-X = -48.0m) End-Wall Multi-Mullion Industrial Windows
+            foreach (float wz in new[] { -7.5f, 5.5f })
+            {
+                AppendIndustrialMullionWindowBay(
+                    b,
+                    P(45.08f, 10.4f, wz),
+                    rot * Quaternion.Euler(0f, 90f, 0f),
+                    widthX: 5.2f,
+                    heightY: 8.4f,
+                    cols: 3,
+                    rows: 4);
+            }
+            AppendIndustrialMullionWindowBay(
+                b,
+                P(-48.08f, 11.4f, -6.8f),
+                rot * Quaternion.Euler(0f, -90f, 0f),
+                widthX: 5.2f,
+                heightY: 7.4f,
+                cols: 3,
+                rows: 3);
+
+            // SE Erection Bay Upper Front Window (x = -42.8m, clear of GLB guard booth at x = -36.2m!)
+            AppendIndustrialMullionWindowBay(
+                b,
+                P(-42.8f, 11.6f, 14.66f),
+                rot,
+                widthX: 6.4f,
+                heightY: 5.4f,
+                cols: 4,
+                rows: 3);
+
+            // Enrich GLB SE Gable Heavy Crane Roll-Up Door (at Unity x = -48.16, y = 3.3, z = 2.6) with horizontal steel slats + plaque!
+            for (int sl = 0; sl < 10; sl++)
+            {
+                float sy = 0.95f + sl * 0.50f;
+                b.AddBox(P(-48.52f, sy, 2.6f), new Vector3(0.08f, 0.09f, 4.72f), ColTerracottaDark, rot);
+            }
+            foreach (float bzOff in new[] { -2.95f, 2.95f })
+            {
+                b.AddCylinderY(P(-48.65f, 0.50f, 2.6f + bzOff), 1.15f, 0.16f, 0.15f, 6, ColGantryYellow, rot);
+                b.AddCylinderY(P(-48.65f, 0.92f, 2.6f + bzOff), 0.22f, 0.168f, 0.168f, 6, ColSteelDark, rot);
+            }
+            b.AddBox(P(-48.38f, 7.35f, 2.6f), new Vector3(0.18f, 1.02f, 5.8f), ColCreamMarking, rot);
+            b.AddBox(P(-48.46f, 7.35f, 2.6f), new Vector3(0.12f, 0.80f, 5.5f), ColPhaseRed, rot);
+            AppendHydroReliefText(
+                b,
+                P(-48.54f, 7.35f, 2.6f),
+                rot * Quaternion.Euler(0f, -90f, 0f),
+                "AN TOÀN ĐIỆN",
+                maxSpanWidthM: 4.9f,
+                charHeightM: 0.44f,
+                reliefDepthM: 0.08f,
+                ColCreamMarking);
+
+            // Glazed Personnel Entry Portico on SE Erection Bay Front (Unity x = -42.8m, z = 14.6 .. 18.0m — clear of guard booth at -36.2m!)
+            b.AddBox(P(-42.8f, 4.28f, 16.35f), new Vector3(5.2f, 0.26f, 3.50f), ColConcreteIvory, rot);
+            b.AddBox(P(-42.8f, 4.58f, 16.35f), new Vector3(5.4f, 0.34f, 3.70f), ColEvnBlue, rot);
+            b.AddBox(P(-42.8f, 4.10f, 17.15f), new Vector3(0.42f, 0.12f, 0.42f), ColLanternBulb, rot);
+            foreach (float colOff in new[] { -2.20f, 2.20f })
+            {
+                b.AddCylinderY(P(-42.8f + colOff, deckTopY, 17.65f), 3.78f, 0.17f, 0.15f, 8, ColAluminumFrame, rot);
+                b.AddBox(P(-42.8f + colOff, deckTopY + 0.22f, 17.65f), new Vector3(0.48f, 0.44f, 0.48f), ColConcreteIvory, rot);
+            }
+            b.AddBox(P(-42.8f, 2.32f, 14.68f), new Vector3(3.55f, 3.35f, 0.22f), ColAluminumFrame, rot);
+            b.AddBox(P(-43.64f, 2.02f, 14.78f), new Vector3(1.42f, 2.45f, 0.12f), ColTurbineGlassBlue, rot);
+            b.AddBox(P(-41.96f, 2.02f, 14.78f), new Vector3(1.42f, 2.45f, 0.12f), ColTurbineGlassBlue, rot);
+            b.AddBox(P(-42.8f, 3.58f, 14.78f), new Vector3(3.15f, 0.56f, 0.12f), ColTurbineGlassBlue, rot);
+            b.AddBox(P(-43.05f, 1.92f, 14.86f), new Vector3(0.06f, 0.48f, 0.08f), ColAluminumBright, rot);
+            b.AddBox(P(-42.55f, 1.92f, 14.86f), new Vector3(0.06f, 0.48f, 0.08f), ColAluminumBright, rot);
+            b.AddBox(P(-42.8f, deckTopY + 0.09f, 15.55f), new Vector3(4.3f, 0.18f, 1.65f), ColConcreteIvory, rot);
+
+            // EVN Safety & Capacity Plaque ('EVN 342MW') on Glazed Entry Portico Fascia
+            b.AddBox(P(-42.8f, 5.18f, 18.08f), new Vector3(5.0f, 0.84f, 0.18f), ColCreamMarking, rot);
+            b.AddBox(P(-42.8f, 5.18f, 18.16f), new Vector3(4.72f, 0.64f, 0.12f), ColEvnBlue, rot);
+            AppendHydroReliefText(
+                b,
+                P(-42.8f, 5.18f, 18.24f),
+                rot,
+                "EVN 342MW",
+                maxSpanWidthM: 4.1f,
+                charHeightM: 0.42f,
+                reliefDepthM: 0.08f,
+                ColCreamMarking);
+
+            // Fixed Upstream (-Z) Roof Standing-Seam Terracotta Ribs + Galvanized Eave Gutter & Downspouts
+            // (Matches evn_powerhouse_342mw.glb upstream roof x: [-49..+46], (z=-17.6, y=19.2) -> (z=-1.2, y=26.6), thick=0.42)
+            for (int r = 0; r <= 32; r++)
+            {
+                float rx = Mathf.Lerp(-48.2f, 45.2f, r / 32.0f);
+                AppendStrutBox(b, P(rx, 19.48f, -17.52f), P(rx, 26.88f, -1.28f), 0.14f, 0.13f,
+                    (r % 2 == 0) ? ColTerracottaDark : ColTerracottaLight);
+            }
+            foreach (float pf in new[] { 0.28f, 0.56f, 0.82f })
+            {
+                b.AddBox(
+                    P(-1.5f, Mathf.Lerp(19.50f, 26.86f, pf), Mathf.Lerp(-17.50f, -1.30f, pf)),
+                    new Vector3(94.2f, 0.07f, 0.12f),
+                    ColTerracottaDark,
+                    rot);
+            }
+            b.AddBox(P(-1.5f, 19.22f, -17.78f), new Vector3(95.4f, 0.22f, 0.28f), ColAluminumFrame, rot);
+            foreach (float dsX in new[] { -47.6f, -33.8f, 44.6f })
+            {
+                b.AddCylinderY(P(dsX, 0.9f, -16.65f), 18.3f, 0.11f, 0.11f, 6, ColAluminumFrame, rot);
+            }
+
+            // =================================================================
+            // 3. 3 OUTDOOR STEP-UP TRANSFORMER BAYS (ALIGNED TO GLB ux = +31.8, +5.4, -21.0, z = -21.0)
+            // =================================================================
+            b.AddFrustumBox(
+                P(5.5f, -9.8f, -22.2f),
+                new Vector2(86.0f, 14.2f),
+                new Vector2(82.5f, 12.2f),
+                10.66f,
+                ColConcreteWaterline,
+                ColConcreteSunlit,
+                rot);
+
+            // Blast-firewall concrete coping caps, front nose pilasters & red fire-hydrant cabinets (GLB firewalls at +44.0, +18.6, -7.8, -33.0)
+            float[] glbFirewallXs = { 44.0f, 18.6f, -7.8f, -33.0f };
+            for (int fw = 0; fw < glbFirewallXs.Length; fw++)
+            {
+                float fx = glbFirewallXs[fw];
+                b.AddBox(P(fx, 8.58f, -20.8f), new Vector3(0.84f, 0.22f, 8.65f), ColConcreteIvory, rot);
+                b.AddBox(P(fx, 4.68f, -25.05f), new Vector3(0.82f, 7.65f, 0.42f), ColConcreteSunlit, rot);
+                b.AddBox(P(fx + 0.42f, 2.25f, -24.1f), new Vector3(0.22f, 0.92f, 0.68f), ColDelugeFireRed, rot);
+            }
+
+            float[] trUnitXs = { 31.8f, 5.4f, -21.0f };
+            Color32[] evnPhaseCols = { ColPhaseRed, ColPhaseYellow, ColPhaseBlue };
+            for (int t = 0; t < 3; t++)
+            {
+                float tx = trUnitXs[t];
+
+                // Curbed crushed-granite oil-containment basin framing around GLB transformer pad (z = -21.0m)
+                b.AddBox(P(tx, 0.95f, -21.0f), new Vector3(9.2f, 0.16f, 7.2f), ColConcreteIvory, rot);
+                b.AddBox(P(tx, 1.02f, -21.0f), new Vector3(8.6f, 0.08f, 6.6f), ColQuarryGraniteMid, rot);
+
+                // 24-fin cooling radiator plates, red fire-deluge ring pipework & 11-shed porcelain bushing sheds
+                AppendTransformer24FinAndPorcelainAccents(b, P(tx, 0.90f, -21.0f), rot, scale: 0.88f);
+
+                // 3-phase 220kV porcelain lightning surge arresters (z = -23.3m)
+                for (int ph = 0; ph < 3; ph++)
+                {
+                    float px = tx + (ph - 1) * 2.4f;
+                    Vector3 arrBase = P(px, 0.92f, -23.35f);
+                    b.AddBox(arrBase + Vector3.up * 0.95f, new Vector3(0.34f, 1.90f, 0.34f), ColSteelGalv, rot);
+                    b.AddLatheY(arrBase + Vector3.up * 1.90f, ScaleProfile(PorcelainInsulator9ShedProfile, 0.88f), 6, ColPorcelainBrown, ColPorcelainGlaze, rot);
+                    b.AddTorusRing(arrBase + Vector3.up * 3.70f, 0.24f, 0.030f, 8, 4, ColCopperBright, rot);
+                    b.AddBox(P(tx + (ph - 1) * 1.4f, 3.84f, -17.9f), new Vector3(0.24f, 0.12f, 0.24f), evnPhaseCols[ph], rot);
+                }
+
+                // Crisp Galvanized-Steel X-Bracing & Truss Girders enriching GLB's 27.5m HV Takeoff Portal (ux ± 5.2m, z = -24.4m)
+                const int portalTiers = 6;
+                for (int pt = 0; pt < portalTiers; pt++)
+                {
+                    float f0 = pt / (float)portalTiers;
+                    float f1 = (pt + 1) / (float)portalTiers;
+                    float y0 = Mathf.Lerp(1.2f, 26.2f, f0);
+                    float y1 = Mathf.Lerp(1.2f, 26.2f, f1);
+                    foreach (float sx in new[] { -1f, 1f })
+                    {
+                        float cx = tx + sx * 5.2f;
+                        float hw0 = Mathf.Lerp(0.46f, 0.24f, f0);
+                        float hw1 = Mathf.Lerp(0.46f, 0.24f, f1);
+                        AppendStrutBox(b, P(cx - hw0, y0, -24.4f - hw0), P(cx + hw1, y1, -24.4f + hw1), 0.065f, 0.065f, ColSteelGalv);
+                        AppendStrutBox(b, P(cx + hw0, y0, -24.4f - hw0), P(cx - hw1, y1, -24.4f + hw1), 0.065f, 0.065f, ColSteelGalv);
+                    }
+                }
+                // Knee braces & copper corona rings on the 27.5m portal spires
+                foreach (float sx in new[] { -1f, 1f })
+                {
+                    AppendStrutBox(b, P(tx + sx * 5.05f, 24.2f, -24.4f), P(tx + sx * 3.1f, 26.3f, -24.4f), 0.11f, 0.11f, ColSteelGalv);
+                    b.AddTorusRing(P(tx + sx * 5.2f, 29.5f, -24.4f), 0.24f, 0.026f, 8, 4, ColCopperBright, rot);
+                }
+            }
+
+            return b.ToMesh("PowerhouseExteriorAndTailrace_Mesh");
+        }
+
+        /// <summary>
+        /// Builds the 9-bay multi-mullion blue-tinted glass + brushed-aluminum transom curtain-wall overlay
+        /// in <c>Cutaway_LowerFrontShutter</c> local space (pivoted at Powerhouse Unity local (5.5, 19.2, 14.6))
+        /// so the downstream facade is richly detailed when closed and retracts cleanly when [C] opens!
+        /// </summary>
+        public static Mesh BuildPowerhouseCutawayShutterOverlayMesh()
+        {
+            GhibliMeshBuilder b = new GhibliMeshBuilder();
+            const float baySpanX = 8.60f;
+            for (int i = 0; i < 9; i++)
+            {
+                float wx = 38.7f - (i + 0.5f) * baySpanX;
+                AppendIndustrialMullionWindowBay(
+                    b,
+                    new Vector3(wx, -9.60f, 0.24f),
+                    Quaternion.identity,
+                    widthX: 7.0f,
+                    heightY: 10.6f,
+                    cols: 3,
+                    rows: 4);
+            }
+            return b.ToMesh("EVNPowerhouse_CutawayShutterMullions_Mesh");
+        }
+
+        /// <summary>
+        /// Builds 32 standing-seam terracotta roof battens &amp; purlin lap seams in <c>Cutaway_RoofHatchPivot</c>
+        /// local space (pivoted at Powerhouse Unity local (5.5, 26.6, -1.2), spanning x: -54.5..+40.5)
+        /// so the downstream roof has crisp 3D standing-seam ribs and hinges open 76° with [C]!
+        /// </summary>
+        public static Mesh BuildPowerhouseCutawayRoofOverlayMesh()
+        {
+            GhibliMeshBuilder b = new GhibliMeshBuilder();
+            for (int r = 0; r <= 31; r++)
+            {
+                float rx = Mathf.Lerp(-53.6f, 39.6f, r / 31.0f);
+                Vector3 pTop = new Vector3(rx, 0.24f, 0.12f);
+                Vector3 pBot = new Vector3(rx, -6.96f, 16.45f);
+                AppendStrutBox(b, pBot, pTop, 0.14f, 0.13f, (r % 2 == 0) ? ColTerracottaDark : ColTerracottaLight);
+            }
+
+            foreach (float pf in new[] { 0.28f, 0.56f, 0.80f })
+            {
+                b.AddBox(
+                    new Vector3(-7.0f, -7.4f * pf + 0.24f, 17.0f * pf),
+                    new Vector3(93.8f, 0.07f, 0.12f),
+                    ColTerracottaDark);
+            }
+
+            return b.ToMesh("EVNPowerhouse_CutawayRoofRibs_Mesh");
+        }
+
+        /// <summary>
+        /// Builds the 16-bay louvered ridge ventilation monitor storm louvers, monitor standing-seam ribs,
+        /// lightning spires, and 9 upper clerestory window mullions in <c>Cutaway_ClerestoryPivot</c> local space
+        /// (pivoted at Powerhouse Unity local (5.5, 25.4, -1.2)) so they hinge open cleanly with [C]!
+        /// </summary>
+        public static Mesh BuildPowerhouseCutawayClerestoryOverlayMesh()
+        {
+            GhibliMeshBuilder b = new GhibliMeshBuilder();
+
+            // 16 louvered industrial ventilation bays along ridge monitor (local x: -28..+28, y = 1.35, z = ±1.64)
+            const int monBays = 16;
+            for (int mb = 0; mb < monBays; mb++)
+            {
+                float mx = -26.6f + (mb + 0.5f) * (53.2f / monBays);
+                foreach (float mzSide in new[] { -1f, 1f })
+                {
+                    float mz = mzSide * 1.64f;
+                    b.AddBox(new Vector3(mx, 1.35f, mz), new Vector3(3.05f, 0.72f, 0.10f), ColSteelDark);
+                    b.AddBox(new Vector3(mx - 1.65f, 1.35f, mz + mzSide * 0.04f), new Vector3(0.14f, 0.78f, 0.14f), ColAluminumFrame);
+                    for (int bl = -1; bl <= 1; bl++)
+                    {
+                        b.AddBox(
+                            new Vector3(mx, 1.35f + bl * 0.21f, mz + mzSide * 0.06f),
+                            new Vector3(2.98f, 0.055f, 0.16f),
+                            ColAluminumBright,
+                            Quaternion.Euler(mzSide * 24f, 0f, 0f));
+                    }
+                }
+            }
+
+            // Standing-seam ribs on monitor gable roof + 3 rooftop lightning arrestor spires
+            for (int mr = 0; mr <= 20; mr++)
+            {
+                float mrx = Mathf.Lerp(-28.0f, 28.0f, mr / 20.0f);
+                AppendStrutBox(b, new Vector3(mrx, 1.94f, -2.02f), new Vector3(mrx, 2.66f, 0f), 0.10f, 0.09f, ColTerracottaDark);
+                AppendStrutBox(b, new Vector3(mrx, 1.94f,  2.02f), new Vector3(mrx, 2.66f, 0f), 0.10f, 0.09f, ColTerracottaDark);
+            }
+            foreach (float spireX in new[] { -27.5f, 0f, 27.5f })
+            {
+                b.AddCylinderY(new Vector3(spireX, 2.62f, 0f), 2.75f, 0.075f, 0.018f, 6, ColAluminumBright);
+                b.AddBox(new Vector3(spireX, 3.85f, 0f), new Vector3(0.20f, 0.22f, 0.20f), ColLanternBulb);
+            }
+
+            // 9 upper clerestory brushed-aluminum window frames & mullions (local y = -7.6, z = +16.30)
+            const float baySpanX = 8.60f;
+            for (int i = 0; i < 9; i++)
+            {
+                float wx = 38.7f - (i + 0.5f) * baySpanX;
+                AppendIndustrialMullionWindowBay(
+                    b,
+                    new Vector3(wx, -7.60f, 16.30f),
+                    Quaternion.identity,
+                    widthX: 7.0f,
+                    heightY: 2.2f,
+                    cols: 4,
+                    rows: 1);
+            }
+
+            return b.ToMesh("EVNPowerhouse_CutawayClerestoryLouvers_Mesh");
+        }
+
+        /// <summary>
+        /// Attaches standing-seam roof ribs, ridge monitor louvers, and multi-mullion blue-tinted window transoms
+        /// directly onto <paramref name="cutawayRoofHatch"/>, sibling <c>Cutaway_ClerestoryPivot</c>, and
+        /// <paramref name="cutawayLowerFrontShutter"/> using a SRP-Batcher-compatible vertex-color material!
+        /// </summary>
+        public static void AttachPowerhouseCutawayExteriorOverlays(
+            Transform cutawayRoofHatch,
+            Transform cutawayLowerFrontShutter,
+            Material sharedGouacheMat,
+            Func<Mesh, string, Mesh> meshAssetSaver = null)
+        {
+            Func<Mesh, string, Mesh> save = meshAssetSaver ?? ((m, _) => m);
+
+            Material vcolMat = sharedGouacheMat;
+            if (vcolMat == null || (vcolMat.HasProperty("_UseVertexColorAlbedo") && vcolMat.GetFloat("_UseVertexColorAlbedo") < 0.5f))
+            {
+                Shader sh = Shader.Find("FreeGuy/GhibliGouacheLit")
+                    ?? (sharedGouacheMat != null ? sharedGouacheMat.shader : Shader.Find("Universal Render Pipeline/Lit"));
+                if (sh == null) return;
+                vcolMat = new Material(sh)
+                {
+                    name = "Mat_Powerhouse_CutawayVertexColor",
+                    enableInstancing = false
+                };
+                if (vcolMat.HasProperty("_UseVertexColorAlbedo")) vcolMat.SetFloat("_UseVertexColorAlbedo", 1.0f);
+                if (vcolMat.HasProperty("_BaseMap")) vcolMat.SetTexture("_BaseMap", Texture2D.whiteTexture);
+                if (vcolMat.HasProperty("_Roughness")) vcolMat.SetFloat("_Roughness", 0.84f);
+                if (vcolMat.HasProperty("_Metallic")) vcolMat.SetFloat("_Metallic", 0.02f);
+            }
+            else
+            {
+                vcolMat.enableInstancing = false;
+            }
+
+            void AttachChildMesh(Transform targetParent, string childName, Mesh mesh, bool castShadow)
+            {
+                if (targetParent == null || targetParent.Find(childName) != null) return;
+                GameObject go = new GameObject(childName);
+                go.transform.SetParent(targetParent, worldPositionStays: false);
+                go.transform.localPosition = Vector3.zero;
+                go.transform.localRotation = Quaternion.identity;
+                MeshFilter mf = go.AddComponent<MeshFilter>();
+                mf.sharedMesh = mesh;
+                MeshRenderer mr = go.AddComponent<MeshRenderer>();
+                mr.sharedMaterial = vcolMat;
+                mr.SetPropertyBlock(null);
+                mr.shadowCastingMode = castShadow ? ShadowCastingMode.On : ShadowCastingMode.Off;
+                mr.receiveShadows = true;
+            }
+
+            if (cutawayRoofHatch != null)
+            {
+                Mesh ribsMesh = save(BuildPowerhouseCutawayRoofOverlayMesh(), "EVNPowerhouse_CutawayRoofRibs_Mesh");
+                AttachChildMesh(cutawayRoofHatch, "PowerhouseCutawayRoofRibs", ribsMesh, castShadow: true);
+
+                Transform clerestoryPivot = cutawayRoofHatch.parent != null
+                    ? SharedGlbRigBinder.FindDeepChild(cutawayRoofHatch.parent, "Cutaway_ClerestoryPivot")
+                    : null;
+                if (clerestoryPivot != null)
+                {
+                    Mesh louverMesh = save(BuildPowerhouseCutawayClerestoryOverlayMesh(), "EVNPowerhouse_CutawayClerestoryLouvers_Mesh");
+                    AttachChildMesh(clerestoryPivot, "PowerhouseCutawayClerestoryLouvers", louverMesh, castShadow: true);
+                }
+            }
+
+            if (cutawayLowerFrontShutter != null)
+            {
+                Mesh mullionMesh = save(BuildPowerhouseCutawayShutterOverlayMesh(), "EVNPowerhouse_CutawayShutterMullions_Mesh");
+                AttachChildMesh(cutawayLowerFrontShutter, "PowerhouseCutawayShutterMullions", mullionMesh, castShadow: false);
+            }
+        }
+
+        private static void AppendIndustrialMullionWindowBay(
+            GhibliMeshBuilder b,
+            Vector3 faceCenter,
+            Quaternion faceRot,
+            float widthX,
+            float heightY,
+            int cols,
+            int rows)
+        {
+            Vector3 WP(float x, float y, float z) => faceCenter + faceRot * new Vector3(x, y, z);
+            float hx = widthX * 0.5f;
+            float hy = heightY * 0.5f;
+
+            // Blue-tinted architectural glass pane (nightGlow = 192 -> cool slate sky reflection by day, warm amber at night!)
+            b.AddBox(WP(0f, 0f, 0.04f), new Vector3(widthX - 0.16f, heightY - 0.16f, 0.10f), ColTurbineGlassBlue, faceRot);
+
+            // Anodized silver-aluminum outer casing frame + concrete sunshade eyebrow & sloped sill
+            b.AddBox(WP(0f,  hy, 0.11f), new Vector3(widthX + 0.14f, 0.18f, 0.22f), ColAluminumFrame, faceRot);
+            b.AddBox(WP(0f, -hy, 0.13f), new Vector3(widthX + 0.22f, 0.20f, 0.28f), ColConcreteIvory, faceRot);
+            b.AddBox(WP(-hx, 0f, 0.11f), new Vector3(0.18f, heightY, 0.20f), ColAluminumFrame, faceRot);
+            b.AddBox(WP( hx, 0f, 0.11f), new Vector3(0.18f, heightY, 0.20f), ColAluminumFrame, faceRot);
+            if (heightY > 4.0f)
+            {
+                b.AddBox(WP(0f, hy + 0.22f, 0.30f), new Vector3(widthX + 0.44f, 0.16f, 0.58f), ColConcreteIvory, faceRot);
+            }
+
+            // Crisp vertical aluminum mullions & horizontal transoms
+            int safeCols = Mathf.Max(1, cols);
+            for (int c = 1; c < safeCols; c++)
+            {
+                float mx = Mathf.Lerp(-hx, hx, c / (float)safeCols);
+                b.AddBox(WP(mx, 0f, 0.12f), new Vector3(0.11f, heightY - 0.12f, 0.15f), ColAluminumBright, faceRot);
+            }
+            int safeRows = Mathf.Max(1, rows);
+            for (int r = 1; r < safeRows; r++)
+            {
+                float ty = Mathf.Lerp(-hy, hy, r / (float)safeRows);
+                b.AddBox(WP(0f, ty, 0.13f), new Vector3(widthX - 0.08f, 0.13f, 0.17f), ColAluminumBright, faceRot);
+            }
+        }
+
+        private static void AppendXBracedTakeoffAFramePortal(
+            GhibliMeshBuilder b,
+            Vector3 centerPos,
+            Quaternion rot,
+            float spanWidthX,
+            float legSpreadZ,
+            float beamHeightY,
+            float spireHeightM)
+        {
+            Vector3 AP(float x, float y, float z) => centerPos + rot * new Vector3(x, y, z);
+            float halfSpanX = spanWidthX * 0.5f;
+            float halfFootZ = legSpreadZ * 0.5f;
+
+            // 1. Left & Right Inclined X-Braced Steel A-Frame Portal Legs + Concrete Pedestals
+            foreach (float sx in new[] { -1f, 1f })
+            {
+                float baseX = sx * (halfSpanX + 0.45f);
+                float topX  = sx * (halfSpanX - 0.15f);
+
+                foreach (float sz in new[] { -1f, 1f })
+                {
+                    b.AddBox(AP(baseX, 0.28f, sz * halfFootZ), new Vector3(0.76f, 0.56f, 0.76f), ColConcreteIvory, rot);
+                }
+
+                const int tiers = 5;
+                for (int t = 0; t < tiers; t++)
+                {
+                    float f0 = t / (float)tiers;
+                    float f1 = (t + 1) / (float)tiers;
+                    float y0 = Mathf.Lerp(0.50f, beamHeightY, f0);
+                    float y1 = Mathf.Lerp(0.50f, beamHeightY, f1);
+                    float x0 = Mathf.Lerp(baseX, topX, f0);
+                    float x1 = Mathf.Lerp(baseX, topX, f1);
+                    float z0 = Mathf.Lerp(halfFootZ, 0.36f, f0);
+                    float z1 = Mathf.Lerp(halfFootZ, 0.36f, f1);
+
+                    // Front & back inclined chords + horizontal batten + X-diagonals
+                    AppendStrutBox(b, AP(x0, y0, -z0), AP(x1, y1, -z1), 0.14f, 0.14f, ColSteelGalv);
+                    AppendStrutBox(b, AP(x0, y0,  z0), AP(x1, y1,  z1), 0.14f, 0.14f, ColSteelGalv);
+                    AppendStrutBox(b, AP(x1, y1, -z1), AP(x1, y1,  z1), 0.09f, 0.09f, ColSteelGalv);
+                    AppendStrutBox(b, AP(x0, y0, -z0), AP(x1, y1,  z1), 0.075f, 0.075f, ColSteelGalv);
+                    AppendStrutBox(b, AP(x0, y0,  z0), AP(x1, y1, -z1), 0.075f, 0.075f, ColSteelGalv);
+                }
+
+                // Tall tapered lightning arrestor spire + copper corona ring crowning each A-frame peak!
+                if (spireHeightM > 0.2f)
+                {
+                    Vector3 peak = AP(topX, beamHeightY + 0.18f, 0f);
+                    b.AddCylinderY(peak, spireHeightM, 0.11f, 0.018f, 6, ColAluminumBright, rot);
+                    b.AddTorusRing(peak + Vector3.up * (spireHeightM * 0.72f), 0.22f, 0.025f, 8, 4, ColCopperBright, rot);
+                }
+            }
+
+            // 2. Open Box-Truss Overhead Cross-Girder (6 X-Braced Bays) + Knee Gussets + 3 Porcelain Tension Insulator Strings
+            const int bays = 6;
+            float girderSpan = spanWidthX + 1.1f;
+            float botY = beamHeightY - 0.92f;
+            float topYBeam = beamHeightY + 0.16f;
+            const float hz = 0.42f;
+
+            for (int sb = 0; sb < bays; sb++)
+            {
+                float x0 = Mathf.Lerp(-girderSpan * 0.5f, girderSpan * 0.5f, sb / (float)bays);
+                float x1 = Mathf.Lerp(-girderSpan * 0.5f, girderSpan * 0.5f, (sb + 1) / (float)bays);
+                foreach (float sz in new[] { -1f, 1f })
+                {
+                    AppendStrutBox(b, AP(x0, topYBeam, sz * hz), AP(x1, topYBeam, sz * hz), 0.10f, 0.10f, ColSteelGalv);
+                    AppendStrutBox(b, AP(x0, botY,     sz * hz), AP(x1, botY,     sz * hz), 0.10f, 0.10f, ColSteelGalv);
+                    AppendStrutBox(b, AP(x0, botY,     sz * hz), AP(x1, topYBeam, sz * hz), 0.06f, 0.06f, ColSteelGalv);
+                    AppendStrutBox(b, AP(x0, topYBeam, sz * hz), AP(x1, botY,     sz * hz), 0.06f, 0.06f, ColSteelGalv);
+                }
+                AppendStrutBox(b, AP(x0, topYBeam, -hz), AP(x1, topYBeam, hz), 0.055f, 0.055f, ColSteelGalv);
+            }
+
+            // Knee braces & 3-phase 9-shed porcelain suspension/dead-end insulator strings
+            foreach (float sx in new[] { -1f, 1f })
+            {
+                AppendStrutBox(b, AP(sx * (halfSpanX - 0.1f), beamHeightY - 2.6f, 0f), AP(sx * (halfSpanX - 2.0f), botY, 0f), 0.11f, 0.11f, ColSteelGalv);
+            }
+
+            Color32[] phases = { ColPhaseRed, ColPhaseYellow, ColPhaseBlue };
+            for (int p = 0; p < 3; p++)
+            {
+                float ix = (p - 1) * (spanWidthX * 0.28f);
+                Vector3 insOrigin = AP(ix, botY - 1.95f, 0f);
+                b.AddLatheY(insOrigin, ScaleProfile(PorcelainInsulator9ShedProfile, 0.92f), 6, ColPorcelainBrown, ColPorcelainGlaze, rot);
+                b.AddBox(insOrigin + Vector3.up * 1.92f, new Vector3(0.26f, 0.18f, 0.26f), phases[p], rot);
+            }
+        }
+
+        // =====================================================================
         // 3. FAMILY 04 — 220kV SWITCHYARD LATTICE GANTRIES, BUSHINGS & BUSBARS
         // =====================================================================
 
         /// <summary>
         /// Enriches the 220kV Switchyard &amp; Powerhouse transformer deck with:
-        /// - 24-fin transformer cooling radiator banks, oil conservators, Buchholz/explosion vents &amp; red fire-deluge ring pipes
-        /// - 11-shed lathe-turned porcelain bushings with EVN Phase A/B/C Red/Yellow/Blue caps
-        /// - Open 4-chord X-braced steel lattice portal gantries &amp; ±X SE hillside pylon bracing
-        /// - Dual 3-phase copper-gold rigid tubular busbars, vertical droppers, SF6 T-head breakers &amp; rotary disconnectors
-        /// - 2-story SCADA control house entry portico, Vietnamese EVN fascia sign, HVAC units &amp; microwave telemetry mast
+        /// - Curbed crushed-granite switchyard pad framing, oil-containment beds, blast firewalls &amp; internal asphalt road
+        /// - Full 4-side perimeter palisade security fence with barbed-wire outriggers, sliding vehicular gate &amp; guard booth
+        /// - 4 freestanding 24.5m tall lightning arrestor spires + 10 gantry lightning finials with copper corona rings
+        /// - 3 crisp steel X-braced A-frame outgoing line-takeoff portals + 5 open X-braced lattice bus gantries
+        /// - 24-fin transformer cooling radiator banks, 11-shed porcelain bushings, copper-gold rigid busbars &amp; SF6 breakers
         /// </summary>
         public static Mesh BuildSwitchyardMicroDetailsMesh(
             LandmarkAnchorManifest subLm,
@@ -915,19 +1679,6 @@ namespace FreeGuy.World
             WorldHeightSampler sampler = null)
         {
             GhibliMeshBuilder b = new GhibliMeshBuilder();
-
-            // A. Powerhouse 220kV Step-Up Transformer Deck Micro-Details (3 Main Generator Transformers)
-            if (phLm != null)
-            {
-                Vector3 pPos = phLm.Position;
-                Quaternion pRot = phLm.Rotation;
-                for (int t = 0; t < 3; t++)
-                {
-                    float tx = -18.0f + t * 23.5f;
-                    Vector3 trBase = pPos + pRot * new Vector3(tx, 1.2f, -21.5f);
-                    AppendTransformer24FinAndPorcelainAccents(b, trBase, pRot);
-                }
-            }
 
             if (subLm == null)
             {
@@ -938,22 +1689,68 @@ namespace FreeGuy.World
             Quaternion sRot = subLm.Rotation;
             Vector3 SP(float x, float y, float z) => sPos + sRot * new Vector3(x, y, z);
 
+            // A2. Curbed Crushed-Granite Switchyard Pad Framing, Internal Asphalt Access Road & Blast Firewalls!
+            AppendSwitchyardPadFramingAndPerimeterFence(b, sPos, sRot);
+
             // B. Switchyard 220kV Autotransformers (AT1 at x=-6, AT4 at x=+11) + Station Service Transformer (x=+26)
             AppendTransformer24FinAndPorcelainAccents(b, SP(-6.0f, 0.25f, -13.5f), sRot);
             AppendTransformer24FinAndPorcelainAccents(b, SP(11.0f, 0.25f, -13.5f), sRot);
             AppendTransformer24FinAndPorcelainAccents(b, SP(26.5f, 0.25f, -13.5f), sRot, scale: 0.78f);
 
-            // C. 5 Open X-Braced Steel Lattice Portal Gantries + 9-Shed Porcelain Suspension Insulators
+            // C. 5 Open X-Braced Steel Lattice Portal Gantries + 10 Tall Lightning Spires + 3 Crisp X-Braced A-Frame Takeoff Portals!
             for (int g = -2; g <= 2; g++)
             {
                 float gx = g * 14.5f + 10.0f;
                 AppendOpenLatticePortalGantry(b, SP(gx, 0.2f, 0f), sRot, spanZ: 28.0f, heightY: 15.8f);
+
+                // Tall lightning arrestor finials with copper corona rings atop each gantry column
+                foreach (float sz in new[] { -14.0f, 14.0f })
+                {
+                    b.AddCylinderY(SP(gx, 16.0f, sz), 3.6f, 0.11f, 0.018f, 6, ColAluminumBright, sRot);
+                    b.AddTorusRing(SP(gx, 18.5f, sz), 0.22f, 0.024f, 8, 4, ColCopperBright, sRot);
+                }
 
                 if (g < 2)
                 {
                     float bayX = gx + 7.25f;
                     AppendSwitchyardBayApparatus(b, SP(bayX, 0.2f, 0f), sRot);
                 }
+            }
+
+            // 3 Crisp Steel X-Braced A-Frame Outgoing Line-Takeoff Portals along the +Z HV corridor edge (z = +17.6m)
+            foreach (float afX in new[] { -4.5f, 10.0f, 24.5f })
+            {
+                AppendXBracedTakeoffAFramePortal(
+                    b,
+                    SP(afX, 0.26f, 17.6f),
+                    sRot,
+                    spanWidthX: 8.8f,
+                    legSpreadZ: 2.8f,
+                    beamHeightY: 16.4f,
+                    spireHeightM: 3.5f);
+
+                // Overhead copper phase jumpers linking main busbars to outgoing A-frame takeoff portals
+                for (int p = 0; p < 3; p++)
+                {
+                    float px = afX + (p - 1) * 2.45f;
+                    float bz = 3.8f + p * 2.7f;
+                    b.AddTubeAlongPolyline(
+                        new[] { SP(px, 11.95f, bz), SP(px, 13.8f, 13.2f), SP(px, 15.4f, 17.6f) },
+                        0.052f, 0.052f, 5, ColCopperBright, ColCopperBusbar);
+                }
+            }
+
+            // 4 Dedicated 24.5m Tall Freestanding Tapered Lattice Lightning Arrestor Spires (Kim Thu Sét Độc Lập EVN)
+            Vector2[] lightningMastXZ =
+            {
+                new Vector2(-43.2f, -20.2f),
+                new Vector2( 43.5f, -20.2f),
+                new Vector2( 43.5f,  20.2f),
+                new Vector2(-15.5f,  20.2f)
+            };
+            for (int lm = 0; lm < lightningMastXZ.Length; lm++)
+            {
+                AppendTallLightningArrestorSpire(b, SP(lightningMastXZ[lm].x, 0.25f, lightningMastXZ[lm].y), sRot, totalHeightM: 24.5f);
             }
 
             // D. Dual 3-Phase Copper-Gold Rigid Tubular Busbars (Upper 220kV & Lower Transfer Bus) + Post Insulators
@@ -1002,6 +1799,171 @@ namespace FreeGuy.World
             return b.ToMesh("SwitchyardMicroDetails_Mesh");
         }
 
+        private static void AppendSwitchyardPadFramingAndPerimeterFence(
+            GhibliMeshBuilder b,
+            Vector3 sPos,
+            Quaternion sRot)
+        {
+            Vector3 SP(float x, float y, float z) => sPos + sRot * new Vector3(x, y, z);
+
+            // 1. Chamfered Cream-Concrete Perimeter Pad Curb Wall (95.4m x 46.8m)
+            const float padHX = 47.6f;
+            const float padHZ = 23.4f;
+            b.AddBox(SP(0f, 0.36f,  padHZ), new Vector3(padHX * 2f + 0.6f, 0.42f, 0.56f), ColConcreteIvory, sRot);
+            b.AddBox(SP(-41.6f, 0.36f, -padHZ), new Vector3(12.6f, 0.42f, 0.56f), ColConcreteIvory, sRot);
+            b.AddBox(SP( 10.8f, 0.36f, -padHZ), new Vector3(74.2f, 0.42f, 0.56f), ColConcreteIvory, sRot);
+            b.AddBox(SP(-padHX, 0.36f, 0f), new Vector3(0.56f, 0.42f, padHZ * 2f), ColConcreteIvory, sRot);
+            b.AddBox(SP( padHX, 0.36f, 0f), new Vector3(0.56f, 0.42f, padHZ * 2f), ColConcreteIvory, sRot);
+
+            // 2. Curbed Crushed-Granite Switchyard Equipment Beds (catching 240m quarry-granite Voronoi relief!)
+            for (int bay = 0; bay < 4; bay++)
+            {
+                float bx = -11.75f + bay * 14.5f;
+                b.AddBox(SP(bx, 0.28f, 0f), new Vector3(12.8f, 0.10f, 25.6f), ColConcreteSunlit, sRot);
+                b.AddBox(SP(bx, 0.32f, 0f), new Vector3(12.2f, 0.08f, 25.0f), (bay % 2 == 0) ? ColQuarryGraniteMid : ColQuarryGraniteLt, sRot);
+            }
+
+            // Curbed crushed-granite transformer oil-containment pads & reinforced-concrete blast firewall between AT4 and SST
+            foreach (float tx in new[] { -6.0f, 11.0f, 26.5f })
+            {
+                b.AddBox(SP(tx, 0.28f, -13.5f), new Vector3(9.4f, 0.14f, 7.2f), ColConcreteIvory, sRot);
+                b.AddBox(SP(tx, 0.33f, -13.5f), new Vector3(8.8f, 0.09f, 6.6f), ColQuarryGraniteMid, sRot);
+            }
+            b.AddBox(SP(19.2f, 4.15f, -13.5f), new Vector3(0.62f, 7.6f, 8.6f), ColConcreteSunlit, sRot);
+            b.AddBox(SP(19.2f, 8.05f, -13.5f), new Vector3(0.84f, 0.22f, 8.9f), ColConcreteIvory, sRot);
+
+            // Internal asphalt service driveway linking entrance gate (x=-31, z=-22.8) across front of transformer bays
+            b.AddBox(SP(-2.5f, 0.29f, -19.6f), new Vector3(74.0f, 0.08f, 3.8f), ColAsphalt, sRot);
+            b.AddBox(SP(-31.0f, 0.29f, -10.5f), new Vector3(6.2f, 0.08f, 24.5f), ColAsphalt, sRot);
+            b.AddBox(SP(-2.5f, 0.34f, -17.65f), new Vector3(74.0f, 0.06f, 0.16f), ColCreamMarking, sRot);
+
+            // 3. Full 4-Side Perimeter Palisade Security Fence (Concrete Piers + Steel Pickets + Barbed-Wire Outriggers)
+            const float fenceHX = 46.8f;
+            const float fenceHZ = 22.8f;
+            AppendPerimeterFenceRun(b, SP(-fenceHX, 0.35f,  fenceHZ), SP( fenceHX, 0.35f,  fenceHZ), sRot, 16);
+            AppendPerimeterFenceRun(b, SP(-fenceHX, 0.35f, -fenceHZ), SP(-36.0f,   0.35f, -fenceHZ), sRot, 3);
+            AppendPerimeterFenceRun(b, SP(-26.0f,   0.35f, -fenceHZ), SP( fenceHX, 0.35f, -fenceHZ), sRot, 13);
+            AppendPerimeterFenceRun(b, SP(-fenceHX, 0.35f, -fenceHZ), SP(-fenceHX, 0.35f,  fenceHZ), sRot * Quaternion.Euler(0f, 90f, 0f), 8);
+            AppendPerimeterFenceRun(b, SP( fenceHX, 0.35f, -fenceHZ), SP( fenceHX, 0.35f,  fenceHZ), sRot * Quaternion.Euler(0f, 90f, 0f), 8);
+
+            // EVN Security Guardhouse Booth beside Sliding Vehicular Gate + 'CẤM VÀO 220kV' Warning Plaque
+            b.AddBox(SP(-38.6f, 1.65f, -20.2f), new Vector3(3.4f, 2.75f, 2.8f), ColConcreteIvory, sRot);
+            b.AddHippedRoof(SP(-38.6f, 3.02f, -20.2f), 4.1f, 0.72f, 3.5f, 0.55f, ColTerracotta, ColTerracottaDark, sRot);
+            b.AddBox(SP(-38.6f, 1.82f, -21.62f), new Vector3(1.65f, 1.05f, 0.12f), ColTurbineGlassBlue, sRot);
+            b.AddBox(SP(-36.88f, 1.82f, -20.2f), new Vector3(0.12f, 1.05f, 1.35f), ColTurbineGlassBlue, sRot);
+
+            // Upgraded Sliding Steel Vehicular Gate Lattice Bars, Track Rail & Hazard Chevrons (at x = -31.0, z = -22.8)
+            b.AddBox(SP(-28.5f, 0.30f, -22.8f), new Vector3(16.5f, 0.08f, 0.24f), ColSteelDark, sRot);
+            b.AddBox(SP(-31.0f, 2.32f, -22.8f), new Vector3(8.5f, 0.12f, 0.22f), ColSteelDark, sRot);
+            b.AddBox(SP(-31.0f, 0.48f, -22.8f), new Vector3(8.5f, 0.22f, 0.22f), ColSteelDark, sRot);
+            for (int gp = -8; gp <= 8; gp++)
+            {
+                b.AddBox(SP(-31.0f + gp * 0.48f, 1.40f, -22.8f), new Vector3(0.06f, 1.82f, 0.22f), ColSteelDark, sRot);
+            }
+            b.AddBox(SP(-23.2f, 1.55f, -22.92f), new Vector3(2.8f, 0.68f, 0.12f), ColCreamMarking, sRot);
+            b.AddBox(SP(-23.2f, 1.55f, -22.98f), new Vector3(2.6f, 0.52f, 0.08f), ColPhaseRed, sRot);
+            AppendHydroReliefText(
+                b,
+                SP(-23.2f, 1.55f, -23.04f),
+                sRot * Quaternion.Euler(0f, 180f, 0f),
+                "220KV",
+                maxSpanWidthM: 2.1f,
+                charHeightM: 0.34f,
+                reliefDepthM: 0.06f,
+                ColCreamMarking);
+        }
+
+        private static void AppendPerimeterFenceRun(
+            GhibliMeshBuilder b,
+            Vector3 startWorld,
+            Vector3 endWorld,
+            Quaternion panelRot,
+            int bays)
+        {
+            int safeBays = Mathf.Max(1, bays);
+            Vector3 span = endWorld - startWorld;
+            float totalLen = span.magnitude;
+            if (totalLen < 0.5f) return;
+            Quaternion runRot = Quaternion.LookRotation(span / totalLen, Vector3.up);
+
+            // Continuous upper & lower galvanized palisade rails + 3-strand angled barbed-wire security top
+            Vector3 mid = (startWorld + endWorld) * 0.5f;
+            b.AddBox(mid + Vector3.up * 1.86f, new Vector3(0.07f, 0.07f, totalLen), ColSteelDark, runRot);
+            b.AddBox(mid + Vector3.up * 0.36f, new Vector3(0.07f, 0.07f, totalLen), ColSteelDark, runRot);
+            b.AddBox(mid + Vector3.up * 2.24f, new Vector3(0.03f, 0.03f, totalLen), ColAluminumFrame, runRot);
+            b.AddBox(mid + Vector3.up * 2.40f, new Vector3(0.03f, 0.03f, totalLen), ColAluminumFrame, runRot);
+
+            for (int i = 0; i <= safeBays; i++)
+            {
+                Vector3 postBase = Vector3.Lerp(startWorld, endWorld, i / (float)safeBays);
+                b.AddBox(postBase + Vector3.up * 1.05f, new Vector3(0.28f, 2.12f, 0.28f), ColConcreteIvory, panelRot);
+                b.AddBox(postBase + Vector3.up * 2.16f, new Vector3(0.34f, 0.10f, 0.34f), ColConcreteSunlit, panelRot);
+                // Angled barbed-wire steel outrigger arm
+                b.AddBox(postBase + Vector3.up * 2.30f, new Vector3(0.05f, 0.36f, 0.05f), ColSteelGalv, panelRot * Quaternion.Euler(0f, 0f, 28f));
+
+                if (i < safeBays)
+                {
+                    Vector3 nextBase = Vector3.Lerp(startWorld, endWorld, (i + 1) / (float)safeBays);
+                    for (int pk = 1; pk <= 5; pk++)
+                    {
+                        Vector3 pkPos = Vector3.Lerp(postBase, nextBase, pk / 6.0f);
+                        b.AddBox(pkPos + Vector3.up * 1.14f, new Vector3(0.045f, 1.68f, 0.045f), ColSteelGalv, runRot);
+                    }
+                }
+            }
+        }
+
+        private static void AppendTallLightningArrestorSpire(
+            GhibliMeshBuilder b,
+            Vector3 basePos,
+            Quaternion rot,
+            float totalHeightM)
+        {
+            Vector3 LP(float x, float y, float z) => basePos + rot * new Vector3(x, y, z);
+            float latticeH = totalHeightM * 0.56f;
+
+            // Concrete pedestal + 4-chord X-braced lower steel lattice tower
+            b.AddFrustumBox(LP(0f, 0f, 0f), new Vector2(1.65f, 1.65f), new Vector2(1.25f, 1.25f), 0.65f, ColConcreteWeathered, ColConcreteIvory, rot);
+            const int tiers = 4;
+            for (int t = 0; t < tiers; t++)
+            {
+                float f0 = t / (float)tiers;
+                float f1 = (t + 1) / (float)tiers;
+                float y0 = Mathf.Lerp(0.62f, latticeH, f0);
+                float y1 = Mathf.Lerp(0.62f, latticeH, f1);
+                float w0 = Mathf.Lerp(0.52f, 0.22f, f0);
+                float w1 = Mathf.Lerp(0.52f, 0.22f, f1);
+
+                foreach (float sx in new[] { -1f, 1f })
+                {
+                    foreach (float sz in new[] { -1f, 1f })
+                    {
+                        AppendStrutBox(b, LP(sx * w0, y0, sz * w0), LP(sx * w1, y1, sz * w1), 0.065f, 0.065f, ColSteelGalv);
+                    }
+                    AppendStrutBox(b, LP(sx * w0, y0, -w0), LP(sx * w1, y1,  w1), 0.042f, 0.042f, ColSteelGalv);
+                    AppendStrutBox(b, LP(sx * w0, y0,  w0), LP(sx * w1, y1, -w1), 0.042f, 0.042f, ColSteelGalv);
+                }
+            }
+
+            // Red-and-white aviation-banded upper tubular spire + copper corona ring + 3-prong Franklin crown!
+            float upperH = totalHeightM - latticeH;
+            const int bands = 4;
+            for (int bd = 0; bd < bands; bd++)
+            {
+                float bf0 = bd / (float)bands;
+                float bf1 = (bd + 1) / (float)bands;
+                float by = latticeH + bf0 * upperH;
+                float r0 = Mathf.Lerp(0.16f, 0.025f, bf0);
+                float r1 = Mathf.Lerp(0.16f, 0.025f, bf1);
+                Color32 bandCol = (bd % 2 == 0) ? ColPhaseRed : ColCreamMarking;
+                b.AddCylinderY(LP(0f, by, 0f), upperH / bands + 0.04f, r0, r1, 6, bandCol, rot);
+            }
+            b.AddTorusRing(LP(0f, totalHeightM - 1.15f, 0f), 0.26f, 0.026f, 8, 4, ColCopperBright, rot);
+            b.AddCylinderY(LP(0f, totalHeightM - 0.1f, 0f), 1.35f, 0.028f, 0.008f, 5, ColCopperBright, rot);
+            AppendStrutBox(b, LP(0f, totalHeightM + 0.35f, 0f), LP(-0.28f, totalHeightM + 0.95f, 0f), 0.022f, 0.022f, ColCopperBright);
+            AppendStrutBox(b, LP(0f, totalHeightM + 0.35f, 0f), LP( 0.28f, totalHeightM + 0.95f, 0f), 0.022f, 0.022f, ColCopperBright);
+        }
+
         private static void AppendTransformer24FinAndPorcelainAccents(
             GhibliMeshBuilder b,
             Vector3 basePos,
@@ -1017,16 +1979,16 @@ namespace FreeGuy.World
                 b.AddBox(TP(0f, 4.38f, finZ * 0.92f), new Vector3(5.3f * scale, 0.18f * scale, 0.55f * scale), ColSteelGalv, rot);
                 b.AddBox(TP(0f, 1.18f, finZ * 0.92f), new Vector3(5.3f * scale, 0.18f * scale, 0.55f * scale), ColSteelGalv, rot);
 
-                for (int f = 0; f < 12; f++)
+                for (int f = 0; f < 7; f++)
                 {
-                    float fx = Mathf.Lerp(-2.52f, 2.52f, f / 11.0f);
-                    b.AddBox(TP(fx, 2.78f, finZ), new Vector3(0.075f * scale, 3.35f * scale, 0.82f * scale), ColSteelMid, rot);
+                    float fx = Mathf.Lerp(-2.52f, 2.52f, f / 6.0f);
+                    b.AddBox(TP(fx, 2.78f, finZ), new Vector3(0.085f * scale, 3.35f * scale, 0.82f * scale), ColSteelMid, rot);
                 }
 
                 // Twin forced-air cooling fan shrouds per bank
                 foreach (float fanX in new[] { -1.35f, 1.35f })
                 {
-                    b.AddCylinderY(TP(fanX, 2.45f, finZ + sz * 0.44f), 0.18f * scale, 0.46f * scale, 0.46f * scale, 8, ColSteelDark,
+                    b.AddCylinderY(TP(fanX, 2.45f, finZ + sz * 0.44f), 0.18f * scale, 0.46f * scale, 0.46f * scale, 6, ColSteelDark,
                         rot * Quaternion.Euler(sz > 0f ? 90f : -90f, 0f, 0f));
                 }
             }
@@ -1090,11 +2052,11 @@ namespace FreeGuy.World
             float hz = spanZ * 0.5f;
             Vector3 GP(float x, float y, float z) => centerPos + rot * new Vector3(x, y, z);
 
-            // 1. Open 4-Chord Angle-Iron Lattice Columns with 8 Tiers of 4-Face Diagonal X-Bracing
+            // 1. Open 4-Chord Angle-Iron Lattice Columns with 5 Tiers of 4-Face Diagonal X-Bracing
             foreach (float sz in new[] { -1f, 1f })
             {
                 float cz = sz * hz;
-                const int colTiers = 8;
+                const int colTiers = 5;
                 for (int t = 0; t < colTiers; t++)
                 {
                     float f0 = t / (float)colTiers;
@@ -1124,8 +2086,8 @@ namespace FreeGuy.World
                 }
             }
 
-            // 2. Open Box-Truss Overhead Cross-Girder (12 X-Braced Bays) + Knee Gussets + 9-Shed Porcelain Strings
-            const int beamBays = 12;
+            // 2. Open Box-Truss Overhead Cross-Girder (8 X-Braced Bays) + Knee Gussets + 9-Shed Porcelain Strings
+            const int beamBays = 8;
             float beamBotY = heightY - 1.15f;
             float beamTopY = heightY + 0.15f;
             const float beamHalfX = 0.56f;
@@ -1158,7 +2120,7 @@ namespace FreeGuy.World
             for (int iz = 0; iz < stringZs.Length; iz++)
             {
                 Vector3 insTop = GP(0f, beamBotY - 2.12f, stringZs[iz]);
-                b.AddLatheY(insTop, PorcelainInsulator9ShedProfile, 8, ColPorcelainBrown, ColPorcelainGlaze, rot);
+                b.AddLatheY(insTop, PorcelainInsulator9ShedProfile, 5, ColPorcelainBrown, ColPorcelainGlaze, rot);
                 b.AddBox(insTop - Vector3.up * 0.12f, new Vector3(0.32f, 0.16f, 0.18f), ColCopperBright, rot);
             }
         }
@@ -1177,14 +2139,14 @@ namespace FreeGuy.World
                 // 1. SF6 Live-Tank T-Head Horizontal Twin-Interrupter Porcelain Circuit Breaker
                 b.AddBox(BP(0f, 2.15f, pz + 0.65f), new Vector3(0.68f, 0.92f, 0.52f), ColConcreteIvory, rot);
                 b.AddBox(BP(0f, 2.35f, pz + 0.92f), new Vector3(0.24f, 0.24f, 0.06f), phCol, rot);
-                b.AddLatheY(BP(0f, 2.55f, pz), PorcelainInsulator9ShedProfile, 8, ColPorcelainBrown, ColPorcelainGlaze, rot);
+                b.AddLatheY(BP(0f, 2.55f, pz), PorcelainInsulator9ShedProfile, 5, ColPorcelainBrown, ColPorcelainGlaze, rot);
 
                 // Horizontal T-head twin interrupter chambers along local X
                 b.AddBox(BP(0f, 4.82f, pz), new Vector3(0.62f, 0.58f, 0.58f), ColSteelGalv, rot);
-                b.AddLatheY(BP(-0.30f, 4.82f, pz), ScaleProfile(PorcelainInsulator9ShedProfile, 0.68f), 8, ColPorcelainBrown, ColPorcelainGlaze, rot * Quaternion.Euler(0f, 0f, 90f));
-                b.AddLatheY(BP( 0.30f, 4.82f, pz), ScaleProfile(PorcelainInsulator9ShedProfile, 0.68f), 8, ColPorcelainBrown, ColPorcelainGlaze, rot * Quaternion.Euler(0f, 0f, -90f));
-                b.AddCylinderY(BP(-1.85f, 4.82f, pz), 0.28f, 0.20f, 0.20f, 8, ColCopperBright, rot * Quaternion.Euler(0f, 0f, 90f));
-                b.AddCylinderY(BP( 1.85f, 4.82f, pz), 0.28f, 0.20f, 0.20f, 8, ColCopperBright, rot * Quaternion.Euler(0f, 0f, -90f));
+                b.AddLatheY(BP(-0.30f, 4.82f, pz), ScaleProfile(PorcelainInsulator9ShedProfile, 0.68f), 5, ColPorcelainBrown, ColPorcelainGlaze, rot * Quaternion.Euler(0f, 0f, 90f));
+                b.AddLatheY(BP( 0.30f, 4.82f, pz), ScaleProfile(PorcelainInsulator9ShedProfile, 0.68f), 5, ColPorcelainBrown, ColPorcelainGlaze, rot * Quaternion.Euler(0f, 0f, -90f));
+                b.AddCylinderY(BP(-1.85f, 4.82f, pz), 0.28f, 0.20f, 0.20f, 6, ColCopperBright, rot * Quaternion.Euler(0f, 0f, 90f));
+                b.AddCylinderY(BP( 1.85f, 4.82f, pz), 0.28f, 0.20f, 0.20f, 6, ColCopperBright, rot * Quaternion.Euler(0f, 0f, -90f));
 
                 // 2. Rotary Center-Break Disconnector Switch (x = -3.4m) + Copper Contact Blade
                 b.AddBox(BP(-3.4f, 1.35f, pz), new Vector3(0.32f, 2.3f, 2.1f), ColSteelGalv, rot);
@@ -1195,7 +2157,7 @@ namespace FreeGuy.World
 
                 // 3. Current / Capacitive Voltage Transformer (CT/CVT) Column (x = +3.5m)
                 b.AddBox(BP(3.5f, 1.15f, pz), new Vector3(0.78f, 1.9f, 0.78f), ColSteelGalv, rot);
-                b.AddLatheY(BP(3.5f, 2.1f, pz), ScaleProfile(PorcelainInsulator9ShedProfile, 1.05f), 8, ColPorcelainGlaze, ColConcreteIvory, rot);
+                b.AddLatheY(BP(3.5f, 2.1f, pz), ScaleProfile(PorcelainInsulator9ShedProfile, 1.05f), 5, ColPorcelainGlaze, ColConcreteIvory, rot);
                 b.AddBox(BP(3.5f, 4.48f, pz), new Vector3(0.68f, 0.56f, 0.68f), ColSteelDark, rot);
                 b.AddBox(BP(3.5f, 4.82f, pz), new Vector3(0.24f, 0.18f, 0.24f), phCol, rot);
 
@@ -1427,36 +2389,82 @@ namespace FreeGuy.World
             AppendBridgeBankApproachRampAndStairs(
                 b, spanB,  fwdDir, qlKnots, lastDeckIdx,  knotStepDir:  1, riverY, sampler, isWestBank: true);
 
-            // 2. K0 Balanced-Cantilever Pier-Table Capital Collars, Shear Blocks & Maintenance Catwalks
+            // 2. Sculpted Hammerhead Pier Cap Crossheads, Laminated Elastomeric Bearing Pads & K0 Inspection Catwalks
             foreach (float pierT in new[] { pierT0, pierT1 })
             {
                 Vector3 pDeck = Vector3.Lerp(spanA, spanB, pierT);
                 float soffitY = EvalDeckY(pierT) - 0.05f - EvalGirderDepth(pierT);
                 Vector3 k0Pos = new Vector3(pDeck.x, soffitY, pDeck.z);
 
-                // Sculpted K0 concrete capital collar & transverse diaphragm blisters
-                b.AddFrustumBox(k0Pos - Vector3.up * 0.95f, new Vector2(7.6f, 2.85f), new Vector2(6.2f, 3.65f), 1.05f, ColConcreteWeathered, ColConcreteIvory, bridgeRot);
+                // Flared hammerhead reinforced-concrete pier cap crosshead (xà mũ trụ) with beveled cantilever corbel ears
+                b.AddFrustumBox(
+                    k0Pos - Vector3.up * 1.48f,
+                    new Vector2(6.4f, 2.55f),
+                    new Vector2(8.35f, 3.35f),
+                    1.06f,
+                    ColConcreteWeathered,
+                    ColConcreteSunlit,
+                    bridgeRot);
+                // Upper crosshead cap beam & drip-edge coping collar beneath bearing pedestals
+                b.AddBox(k0Pos - Vector3.up * 0.34f, new Vector3(8.55f, 0.24f, 3.52f), ColConcreteIvory, bridgeRot);
                 b.AddBox(k0Pos + Vector3.up * 0.38f, new Vector3(5.65f, 0.72f, 3.85f), ColConcreteSunlit, bridgeRot);
 
-                // Seismic shear arrestor blocks & galvanized steel inspection catwalk with yellow handrail
-                b.AddBox(k0Pos - rightDir * 2.55f - Vector3.up * 0.14f, new Vector3(0.55f, 0.48f, 1.85f), ColConcreteIvory, bridgeRot);
-                b.AddBox(k0Pos + rightDir * 2.55f - Vector3.up * 0.14f, new Vector3(0.55f, 0.48f, 1.85f), ColConcreteIvory, bridgeRot);
-
-                Vector3 catCenter = k0Pos - Vector3.up * 0.68f;
-                b.AddBox(catCenter, new Vector3(8.6f, 0.12f, 3.45f), ColSteelGalv, bridgeRot);
-                foreach (float sz in new[] { -1.68f, 1.68f })
+                // Twin multi-shim laminated elastomeric pot bearing pads (gối cầu cao su cốt bản thép) + concrete pedestals
+                foreach (float bxSide in new[] { -1.62f, 1.62f })
                 {
-                    b.AddBox(catCenter + fwdDir * sz + Vector3.up * 0.92f, new Vector3(8.6f, 0.07f, 0.07f), ColGantryYellow, bridgeRot);
-                    b.AddBox(catCenter + fwdDir * sz + Vector3.up * 0.48f, new Vector3(8.6f, 0.05f, 0.05f), ColGantryYellow, bridgeRot);
+                    foreach (float bzOff in new[] { -0.82f, 0.82f })
+                    {
+                        Vector3 brBase = k0Pos + rightDir * bxSide + fwdDir * bzOff - Vector3.up * 0.22f;
+                        b.AddBox(brBase + Vector3.up * 0.04f, new Vector3(1.12f, 0.08f, 1.02f), ColConcreteIvory, bridgeRot);
+                        b.AddBox(brBase + Vector3.up * 0.11f, new Vector3(0.92f, 0.06f, 0.86f), ColRubberSeal, bridgeRot);
+                        b.AddBox(brBase + Vector3.up * 0.15f, new Vector3(0.94f, 0.025f, 0.88f), ColAluminumBright, bridgeRot);
+                        b.AddBox(brBase + Vector3.up * 0.19f, new Vector3(0.92f, 0.06f, 0.86f), ColRubberSeal, bridgeRot);
+                        b.AddBox(brBase + Vector3.up * 0.24f, new Vector3(0.98f, 0.05f, 0.92f), ColSteelDark, bridgeRot);
+                    }
                 }
-                foreach (float sx in new[] { -4.25f, 4.25f })
+
+                // Transverse seismic shear arrestor blocks & galvanized steel inspection catwalk with yellow handrail
+                b.AddBox(k0Pos - rightDir * 2.68f - Vector3.up * 0.10f, new Vector3(0.58f, 0.52f, 1.95f), ColConcreteIvory, bridgeRot);
+                b.AddBox(k0Pos + rightDir * 2.68f - Vector3.up * 0.10f, new Vector3(0.58f, 0.52f, 1.95f), ColConcreteIvory, bridgeRot);
+
+                Vector3 catCenter = k0Pos - Vector3.up * 0.78f;
+                b.AddBox(catCenter, new Vector3(9.1f, 0.12f, 3.65f), ColSteelGalv, bridgeRot);
+                foreach (float sz in new[] { -1.78f, 1.78f })
                 {
-                    b.AddBox(catCenter + rightDir * sx + Vector3.up * 0.92f, new Vector3(0.07f, 0.07f, 3.45f), ColGantryYellow, bridgeRot);
+                    b.AddBox(catCenter + fwdDir * sz + Vector3.up * 0.92f, new Vector3(9.1f, 0.07f, 0.07f), ColGantryYellow, bridgeRot);
+                    b.AddBox(catCenter + fwdDir * sz + Vector3.up * 0.48f, new Vector3(9.1f, 0.05f, 0.05f), ColGantryYellow, bridgeRot);
+                }
+                foreach (float sx in new[] { -4.50f, 4.50f })
+                {
+                    b.AddBox(catCenter + rightDir * sx + Vector3.up * 0.92f, new Vector3(0.07f, 0.07f, 3.65f), ColGantryYellow, bridgeRot);
                     b.AddBox(catCenter + rightDir * sx + Vector3.up * 0.46f, new Vector3(0.07f, 0.95f, 0.07f), ColGantryYellow, bridgeRot);
                 }
             }
 
-            // 3. 12 Pairs of Deck Curb Scupper Grates & Under-Deck Rainwater Drain Spouts
+            // 3. 18 Pairs of Cantilevered Sidewalk Corbels + 12 Pairs of Scupper Grates & Drain Spouts
+            const int corbelPairs = 18;
+            for (int cb = 0; cb < corbelPairs; cb++)
+            {
+                float t = Mathf.Lerp(0.03f, 0.97f, cb / (float)(corbelPairs - 1));
+                Vector3 baseXZ = Vector3.Lerp(spanA, spanB, t);
+                float yDeck = EvalDeckY(t);
+                float gDepth = EvalGirderDepth(t);
+
+                foreach (float side in new[] { -1f, 1f })
+                {
+                    // Tapered concrete cantilever sidewalk corbel bracket bracing web -> outer sidewalk edge!
+                    Vector3 corbelRoot = new Vector3(baseXZ.x, yDeck - Mathf.Min(1.22f, 0.42f + gDepth * 0.36f), baseXZ.z)
+                        + rightDir * (side * (topWebHalfW - 0.18f));
+                    Vector3 corbelTip  = new Vector3(baseXZ.x, yDeck - 0.30f, baseXZ.z)
+                        + rightDir * (side * (halfDeckW - 0.12f));
+                    AppendStrutBox(b, corbelRoot, corbelTip, 0.24f, 0.26f, ColConcreteIvory);
+
+                    Vector3 upperTie = new Vector3(baseXZ.x, yDeck - 0.46f, baseXZ.z)
+                        + rightDir * (side * (topWebHalfW - 0.05f));
+                    AppendStrutBox(b, upperTie, corbelTip, 0.22f, 0.20f, ColConcreteSunlit);
+                }
+            }
+
             const int scupperPairs = 12;
             for (int sc = 0; sc < scupperPairs; sc++)
             {
@@ -1466,22 +2474,78 @@ namespace FreeGuy.World
 
                 foreach (float side in new[] { -1f, 1f })
                 {
-                    // Cast-iron drainage scupper grate along inner curb line
-                    Vector3 gratePos = new Vector3(baseXZ.x, yDeck + 0.025f, baseXZ.z) + rightDir * (side * 4.02f);
+                    Vector3 gratePos = new Vector3(baseXZ.x, yDeck + 0.028f, baseXZ.z) + rightDir * (side * 4.02f);
                     b.AddBox(gratePos, new Vector3(0.34f, 0.04f, 0.52f), ColSteelDark, bridgeRot);
 
-                    // Projecting galvanized rainwater drain pipe spout beneath cantilever wing soffit
                     Vector3 spoutTop = new Vector3(baseXZ.x, yDeck - 0.24f, baseXZ.z) + rightDir * (side * (halfDeckW - 0.35f));
                     Vector3 spoutTip = spoutTop + rightDir * (side * 0.32f) - Vector3.up * 0.62f;
                     b.AddTubeAlongPolyline(new[] { spoutTop, spoutTip }, 0.068f, 0.062f, 5, ColSteelDark, ColSteelGalv);
 
-                    // Vertical segmental box-girder web blister rib accent every 2nd scupper
                     if (sc % 2 == 1)
                     {
                         float gDepth = EvalGirderDepth(t);
                         Vector3 webRib = new Vector3(baseXZ.x, yDeck - 0.35f - gDepth * 0.42f, baseXZ.z) + rightDir * (side * (topWebHalfW - 0.22f));
-                        b.AddBox(webRib, new Vector3(0.14f, gDepth * 0.68f, 0.18f), ColConcreteWeathered, bridgeRot);
+                        b.AddBox(webRib, new Vector3(0.16f, gDepth * 0.70f, 0.20f), ColConcreteWeathered, bridgeRot);
                     }
+                }
+            }
+
+            // 4. Crisp Highway White Edge Lines, Dashed Yellow Centerline, Expansion Joints & Barrier Delineators (ref_05.jpg!)
+            const float approachDeckExt = 8.5f;
+            const int markSegs = 28;
+            for (int m = 0; m < markSegs; m++)
+            {
+                float u0 = Mathf.Lerp(-approachDeckExt / spanLen, 1f + approachDeckExt / spanLen, m / (float)markSegs);
+                float u1 = Mathf.Lerp(-approachDeckExt / spanLen, 1f + approachDeckExt / spanLen, (m + 1) / (float)markSegs);
+                float cU0 = Mathf.Clamp01(u0);
+                float cU1 = Mathf.Clamp01(u1);
+
+                Vector3 p0 = new Vector3(spanA.x + fwdDir.x * (u0 * spanLen), EvalDeckY(cU0), spanA.z + fwdDir.z * (u0 * spanLen));
+                Vector3 p1 = new Vector3(spanA.x + fwdDir.x * (u1 * spanLen), EvalDeckY(cU1), spanA.z + fwdDir.z * (u1 * spanLen));
+                Vector3 seg = p1 - p0;
+                float segL = seg.magnitude;
+                if (segL < 0.1f) continue;
+
+                Quaternion sRot = Quaternion.LookRotation(seg / segL, Vector3.up);
+                Vector3 mid = (p0 + p1) * 0.5f;
+
+                // Crisp 0.24m thermoplastic highway white edge lines & bold yellow centerline dashes (proud at +0.042m -> zero z-fight!)
+                b.AddBox(mid - rightDir * 3.88f + Vector3.up * 0.042f, new Vector3(0.24f, 0.036f, segL + 0.04f), ColHighwayWhite, sRot);
+                b.AddBox(mid + rightDir * 3.88f + Vector3.up * 0.042f, new Vector3(0.24f, 0.036f, segL + 0.04f), ColHighwayWhite, sRot);
+                if (m % 2 == 0)
+                {
+                    b.AddBox(mid + Vector3.up * 0.046f, new Vector3(0.24f, 0.038f, segL * 0.62f), ColHighwayYellow, sRot);
+                }
+
+                // Retroreflective amber/red crash-barrier delineator reflectors along New Jersey parapet (ref_05.jpg)
+                if (m % 2 == 1)
+                {
+                    b.AddBox(mid - rightDir * 4.24f + Vector3.up * 0.66f, new Vector3(0.05f, 0.11f, 0.16f), ColHighwayYellow, sRot);
+                    b.AddBox(mid + rightDir * 4.24f + Vector3.up * 0.66f, new Vector3(0.05f, 0.11f, 0.16f), ColPhaseRed, sRot);
+                }
+            }
+
+            // Galvanized steel finger-plate roadway expansion joints (khe co giãn răng lược) at spanA & spanB abutments
+            foreach (Vector3 expPt in new[] { spanA, spanB })
+            {
+                b.AddBox(expPt + Vector3.up * 0.038f, new Vector3(8.52f, 0.042f, 0.44f), ColSteelGalv, bridgeRot);
+                b.AddBox(expPt + Vector3.up * 0.044f, new Vector3(8.48f, 0.038f, 0.08f), ColSteelDark, bridgeRot);
+            }
+
+            // 5. Paired Festive Crimson Vietnamese Flags Fluttering on Angled V-Brackets Along All 5 Pairs of Bridge Lamp Posts (ref_01.jpg!)
+            for (int l = 0; l <= 4; l++)
+            {
+                float lt = l / 4.0f;
+                Vector3 lp = new Vector3(Mathf.Lerp(spanA.x, spanB.x, lt), EvalDeckY(lt), Mathf.Lerp(spanA.z, spanB.z, lt));
+                foreach (float side in new[] { -1f, 1f })
+                {
+                    Vector3 poleBase = lp + rightDir * (side * 5.45f) + Vector3.up * 0.22f;
+                    AppendBridgeLampPairedVietnameseFlags(
+                        b,
+                        poleBase,
+                        fwdDir,
+                        rightDir * side,
+                        phaseSeed: l * 1.37f + (side > 0f ? 0.55f : 0f));
                 }
             }
 
@@ -1631,11 +2695,11 @@ namespace FreeGuy.World
                 Vector3 rDir = (rights[s] + rights[s + 1]).normalized;
                 float hw = (halfWidths[s] + halfWidths[s + 1]) * 0.5f;
 
-                b.AddBox(mid - rDir * (hw - 0.35f) + Vector3.up * 0.04f, new Vector3(0.16f, 0.03f, segL), ColCreamMarking, sRot);
-                b.AddBox(mid + rDir * (hw - 0.35f) + Vector3.up * 0.04f, new Vector3(0.16f, 0.03f, segL), ColCreamMarking, sRot);
+                b.AddBox(mid - rDir * (hw - 0.37f) + Vector3.up * 0.044f, new Vector3(0.24f, 0.036f, segL + 0.04f), ColHighwayWhite, sRot);
+                b.AddBox(mid + rDir * (hw - 0.37f) + Vector3.up * 0.044f, new Vector3(0.24f, 0.036f, segL + 0.04f), ColHighwayWhite, sRot);
                 if (s % 2 == 0)
                 {
-                    b.AddBox(mid + Vector3.up * 0.045f, new Vector3(0.22f, 0.03f, segL * 0.58f), ColAmberDash, sRot);
+                    b.AddBox(mid + Vector3.up * 0.048f, new Vector3(0.24f, 0.038f, segL * 0.60f), ColHighwayYellow, sRot);
                 }
 
                 float railFade = 1.0f - SmoothStep01(0.72f, 1.0f, s / (float)slices);
@@ -1647,6 +2711,59 @@ namespace FreeGuy.World
                         b.AddBox(mid + rDir * (side * (hw + 0.84f)) + Vector3.up * 0.58f, new Vector3(0.10f, 0.22f, segL + 0.06f), ColSteelGalv, sRot);
                         b.AddBox(a + rDir * (side * (hw + 0.88f)) + Vector3.up * 0.42f, new Vector3(0.12f, 0.84f, 0.12f), ColSteelDark, sRot);
                     }
+                }
+            }
+
+            // 1B-ii. Splayed 24° Battered Stone-Masonry Abutment Wingwalls (tường cánh mố cầu xây đá hộc + gờ mũ bê tông)
+            foreach (float side in new[] { -1f, 1f })
+            {
+                Quaternion wingRot = abRot * Quaternion.Euler(0f, side * 24f, 0f);
+                Vector3 wingFwd = wingRot * Vector3.forward;
+                Vector3 wingOut = wingRot * (Vector3.right * side);
+                Vector3 wingRoot = abutmentDeckPt + bankOutDir * 1.35f + abRight * (side * 5.95f);
+
+                const int wingSteps = 6;
+                const float wingLenM = 11.4f;
+                Vector3[][] wingRings = new Vector3[wingSteps + 1][];
+                Color32[] wingCols = new Color32[wingSteps + 1];
+
+                for (int ws = 0; ws <= wingSteps; ws++)
+                {
+                    float wu = ws / (float)wingSteps;
+                    Vector3 wc = wingRoot + wingFwd * (wu * wingLenM);
+                    float yTop = Mathf.Lerp(abutmentDeckPt.y + 0.42f, Mathf.Max(riverY + 2.2f, abutmentDeckPt.y - 4.6f), wu);
+                    float yBot = riverY - 2.4f;
+
+                    wingRings[ws] = new[]
+                    {
+                        new Vector3(wc.x, yTop, wc.z) - wingOut * 0.45f,
+                        new Vector3(wc.x, yBot, wc.z) - wingOut * 0.55f,
+                        new Vector3(wc.x, yBot, wc.z) + wingOut * 1.55f,
+                        new Vector3(wc.x, yTop, wc.z) + wingOut * 0.48f
+                    };
+                    wingCols[ws] = (ws % 2 == 0) ? ColBuffLimestone : ColRiprapLight;
+                }
+                b.AddLoftedCrossSections(wingRings, wingCols, capStart: true, capEnd: true);
+
+                // Sloped cream-concrete wingwall coping cap, ashlar corner quoins & cast-iron weep-hole drainage pipes
+                Vector3 copeA = wingRoot + Vector3.up * 0.46f;
+                Vector3 copeB = wingRoot + wingFwd * wingLenM + Vector3.up * (Mathf.Max(riverY + 2.24f, abutmentDeckPt.y - 4.56f) - abutmentDeckPt.y);
+                AppendStrutBox(b, copeA, copeB, 1.12f, 0.22f, ColConcreteIvory);
+
+                for (int q = 0; q < 5; q++)
+                {
+                    float qy = abutmentDeckPt.y - 0.35f - q * 1.15f;
+                    if (qy < riverY + 0.5f) break;
+                    Vector3 quoinPos = new Vector3(wingRoot.x, qy, wingRoot.z) + wingOut * 0.58f + wingFwd * 0.45f;
+                    b.AddBox(quoinPos, new Vector3((q % 2 == 0) ? 0.95f : 0.65f, 0.48f, 0.92f), ColConcreteSunlit, wingRot);
+                }
+
+                for (int wp = 1; wp <= 3; wp++)
+                {
+                    Vector3 weepPos = wingRoot + wingFwd * (wp * 2.65f) + wingOut * 0.85f;
+                    weepPos.y = Mathf.Max(riverY + 1.35f, abutmentDeckPt.y - 3.2f - wp * 0.45f);
+                    b.AddCylinderY(weepPos, 0.38f, 0.055f, 0.055f, 6, ColSteelDark,
+                        Quaternion.LookRotation(wingOut, Vector3.up) * Quaternion.Euler(90f, 0f, 0f));
                 }
             }
 
@@ -2043,6 +3160,239 @@ namespace FreeGuy.World
 
             outPosXZ = curP;
             outTanXZ = lastTan;
+        }
+
+        private static void AppendBridgeLampPairedVietnameseFlags(
+            GhibliMeshBuilder b,
+            Vector3 poleBasePos,
+            Vector3 bridgeFwdDir,
+            Vector3 outwardRiverDir,
+            float phaseSeed)
+        {
+            Vector3 bracketPos = poleBasePos + Vector3.up * 3.35f;
+
+            // Galvanized steel mounting collar clamp & V-socket gusset around lamp pole
+            b.AddCylinderY(bracketPos - Vector3.up * 0.14f, 0.28f, 0.145f, 0.140f, 8, ColSteelDark);
+            b.AddCylinderY(bracketPos - Vector3.up * 0.05f, 0.10f, 0.165f, 0.165f, 8, ColAluminumFrame);
+
+            const float staffLen = 2.05f;
+            const float flagHoistH = 0.90f;
+            const float flagFlyW = 1.34f;
+            const int waveSegs = 5;
+
+            // Twin angled flagstaffs splaying symmetrically (+fwd & -fwd along bridge span + slight riverward rake)
+            foreach (float branchSign in new[] { -1f, 1f })
+            {
+                Vector3 staffAxis = (Vector3.up * 0.84f + bridgeFwdDir * (branchSign * 0.50f) + outwardRiverDir * 0.21f).normalized;
+                Vector3 staffTip = bracketPos + staffAxis * staffLen;
+
+                // Brushed aluminum/white flagstaff + golden spearhead ball finial
+                b.AddTubeAlongPolyline(new[] { bracketPos, staffTip }, 0.028f, 0.022f, 6, ColAluminumFrame, ColAluminumBright);
+                b.AddGouacheSphere(staffTip + staffAxis * 0.045f, new Vector3(0.055f, 0.068f, 0.055f), 5, 8, ColCopperBusbar, ColVnStarGold);
+
+                // Flag fly direction streams gracefully outward & along the span so flags read boldly from BOTH river & highway views!
+                Vector3 rawFly = (bridgeFwdDir * (branchSign * 0.88f) + outwardRiverDir * 0.44f - Vector3.up * 0.16f);
+                rawFly -= staffAxis * Vector3.Dot(rawFly, staffAxis);
+                Vector3 flyDir = rawFly.sqrMagnitude > 1e-4f ? rawFly.normalized : bridgeFwdDir * branchSign;
+                Vector3 waveBinorm = Vector3.Cross(staffAxis, flyDir).normalized;
+
+                Vector3 hoistTop = staffTip - staffAxis * 0.08f;
+                Vector3 hoistBot = hoistTop - staffAxis * flagHoistH;
+
+                Vector3 EvalFlagPt(float uFly, float vUp)
+                {
+                    Vector3 basePt = Vector3.Lerp(hoistBot, hoistTop, vUp) + flyDir * (uFly * flagFlyW);
+                    float flutter = Mathf.Sin(uFly * 4.35f + phaseSeed + branchSign * 0.85f) * (0.14f * uFly)
+                        + Mathf.Sin(uFly * 8.2f + vUp * 1.9f + phaseSeed) * (0.032f * uFly);
+                    float gravitySag = -0.09f * uFly * uFly;
+                    return basePt + waveBinorm * flutter + Vector3.up * gravitySag;
+                }
+
+                // Double-sided S-curved fluttering crimson cloth (5 wave segments)
+                for (int s = 0; s < waveSegs; s++)
+                {
+                    float u0 = s / (float)waveSegs;
+                    float u1 = (s + 1) / (float)waveSegs;
+
+                    Vector3 p00 = EvalFlagPt(u0, 0f);
+                    Vector3 p10 = EvalFlagPt(u1, 0f);
+                    Vector3 p11 = EvalFlagPt(u1, 1f);
+                    Vector3 p01 = EvalFlagPt(u0, 1f);
+
+                    Vector3 segN = Vector3.Cross(p01 - p00, p10 - p00);
+                    if (segN.sqrMagnitude < 1e-6f) segN = waveBinorm;
+                    segN.Normalize();
+
+                    float foldTone0 = 0.5f + 0.5f * Mathf.Cos(u0 * 4.35f + phaseSeed);
+                    float foldTone1 = 0.5f + 0.5f * Mathf.Cos(u1 * 4.35f + phaseSeed);
+                    Color32 c0 = Color32.Lerp(ColVnFlagShade, ColVnFlagCrimson, foldTone0);
+                    Color32 c1 = Color32.Lerp(ColVnFlagShade, ColVnFlagCrimson, foldTone1);
+
+                    Vector3 off = segN * 0.008f;
+                    b.AddRibbonQuad(p00 + off, p10 + off, p11 + off, p01 + off, c0, c1, c1, c0,
+                        Vector2.zero, Vector2.right, Vector2.one, Vector2.up, segN);
+                    b.AddRibbonQuad(p10 - off, p00 - off, p01 - off, p11 - off, c1, c0, c0, c1,
+                        Vector2.zero, Vector2.right, Vector2.one, Vector2.up, -segN);
+                }
+
+                // Crisp 5-Pointed Golden Star (Ngôi sao vàng năm cánh) centered on BOTH faces of each fluttering flag!
+                Vector3 starCenter = EvalFlagPt(0.46f, 0.50f);
+                Vector3 dU = (EvalFlagPt(0.56f, 0.50f) - EvalFlagPt(0.36f, 0.50f)).normalized;
+                Vector3 dV = (EvalFlagPt(0.46f, 0.62f) - EvalFlagPt(0.46f, 0.38f)).normalized;
+                Vector3 starN = Vector3.Cross(dV, dU).normalized;
+                if (starN.sqrMagnitude < 1e-4f) starN = waveBinorm;
+
+                const float outerR = 0.235f;
+                const float innerR = 0.092f;
+                foreach (float faceSign in new[] { 1f, -1f })
+                {
+                    Vector3 fCenter = starCenter + starN * (faceSign * 0.015f);
+                    Vector3 fOut = starN * faceSign;
+                    for (int pt = 0; pt < 5; pt++)
+                    {
+                        float aTip   = Mathf.PI * 0.5f + pt * (Mathf.PI * 2f / 5f);
+                        float aLeft  = aTip + Mathf.PI / 5f;
+                        float aRight = aTip - Mathf.PI / 5f;
+
+                        Vector3 vTip   = fCenter + (dU * Mathf.Cos(aTip)   + dV * Mathf.Sin(aTip))   * outerR;
+                        Vector3 vLeft  = fCenter + (dU * Mathf.Cos(aLeft)  + dV * Mathf.Sin(aLeft))  * innerR;
+                        Vector3 vRight = fCenter + (dU * Mathf.Cos(aRight) + dV * Mathf.Sin(aRight)) * innerR;
+
+                        b.AddTri(fCenter, vTip, vLeft, ColVnStarGold, fOut);
+                        b.AddTri(fCenter, vRight, vTip, ColVnStarGold, fOut);
+                    }
+                }
+            }
+        }
+
+        private static void AppendHydroReliefText(
+            GhibliMeshBuilder b,
+            Vector3 faceCenter,
+            Quaternion boardRot,
+            string inscription,
+            float maxSpanWidthM,
+            float charHeightM,
+            float reliefDepthM,
+            Color32 strokeColor)
+        {
+            if (string.IsNullOrEmpty(inscription)) return;
+
+            // Outward normal is boardRot * +Z; standing in front looking -Z, left-to-right reading axis is -(boardRot * +X)!
+            Vector3 outN = boardRot * Vector3.forward;
+            Vector3 upDir = boardRot * Vector3.up;
+            Vector3 rightDir = -(boardRot * Vector3.right);
+
+            float units = 0f;
+            for (int i = 0; i < inscription.Length; i++)
+            {
+                units += inscription[i] == ' ' ? 0.55f : 1.0f;
+                if (i + 1 < inscription.Length && inscription[i] != ' ' && inscription[i + 1] != ' ')
+                {
+                    units += 0.24f;
+                }
+            }
+            if (units < 0.1f) return;
+
+            float cw = Mathf.Min(charHeightM * 0.76f, maxSpanWidthM / units);
+            float totalW = units * cw;
+            float strokeW = Mathf.Max(0.020f, charHeightM * 0.165f);
+            float cursorX = -totalW * 0.5f;
+            float baseOffsetY = -charHeightM * 0.44f;
+
+            for (int i = 0; i < inscription.Length; i++)
+            {
+                char ch = inscription[i];
+                if (ch == ' ')
+                {
+                    cursorX += 0.55f * cw;
+                    continue;
+                }
+
+                Vector3 charOrigin = faceCenter + rightDir * cursorX + upDir * baseOffsetY + outN * (reliefDepthM * 0.5f);
+                float[] segs = GetHydroGlyphStrokes(ch);
+                for (int s = 0; s + 3 < segs.Length; s += 4)
+                {
+                    Vector3 a = charOrigin + rightDir * (segs[s] * cw) + upDir * (segs[s + 1] * charHeightM);
+                    Vector3 c = charOrigin + rightDir * (segs[s + 2] * cw) + upDir * (segs[s + 3] * charHeightM);
+                    Vector3 delta = c - a;
+                    float len = delta.magnitude;
+                    if (len > 0.004f)
+                    {
+                        Quaternion sRot = Quaternion.LookRotation(delta / len, outN);
+                        b.AddBox((a + c) * 0.5f, new Vector3(strokeW, reliefDepthM, len + strokeW * 0.34f), strokeColor, sRot);
+                    }
+                }
+
+                cursorX += cw;
+                if (i + 1 < inscription.Length && inscription[i + 1] != ' ')
+                {
+                    cursorX += 0.24f * cw;
+                }
+            }
+        }
+
+        private static float[] GetHydroGlyphStrokes(char ch)
+        {
+            switch (char.ToUpperInvariant(ch))
+            {
+                case '0':
+                case 'O':
+                    return new[] { 0.14f, 0.18f, 0.14f, 0.68f,  0.14f, 0.68f, 0.32f, 0.84f,  0.32f, 0.84f, 0.68f, 0.84f,  0.68f, 0.84f, 0.86f, 0.68f,
+                                   0.86f, 0.68f, 0.86f, 0.18f,  0.86f, 0.18f, 0.68f, 0.02f,  0.68f, 0.02f, 0.32f, 0.02f,  0.32f, 0.02f, 0.14f, 0.18f };
+                case '1':
+                    return new[] { 0.52f, 0.02f, 0.52f, 0.84f,  0.28f, 0.66f, 0.52f, 0.84f,  0.26f, 0.02f, 0.78f, 0.02f };
+                case '2':
+                    return new[] { 0.14f, 0.68f, 0.32f, 0.84f,  0.32f, 0.84f, 0.70f, 0.84f,  0.70f, 0.84f, 0.86f, 0.66f,
+                                   0.86f, 0.66f, 0.14f, 0.02f,  0.14f, 0.02f, 0.88f, 0.02f };
+                case '3':
+                    return new[] { 0.16f, 0.70f, 0.32f, 0.84f,  0.32f, 0.84f, 0.70f, 0.84f,  0.70f, 0.84f, 0.86f, 0.66f,  0.86f, 0.66f, 0.66f, 0.44f,
+                                   0.40f, 0.44f, 0.66f, 0.44f,  0.66f, 0.44f, 0.88f, 0.22f,  0.88f, 0.22f, 0.68f, 0.02f,  0.68f, 0.02f, 0.28f, 0.02f,  0.28f, 0.02f, 0.14f, 0.16f };
+                case '4':
+                    return new[] { 0.70f, 0.00f, 0.70f, 0.84f,  0.70f, 0.84f, 0.12f, 0.28f,  0.12f, 0.28f, 0.90f, 0.28f };
+                case 'A':
+                    return new[] { 0.08f, 0.00f, 0.50f, 0.84f,  0.50f, 0.84f, 0.92f, 0.00f,  0.24f, 0.30f, 0.76f, 0.30f };
+                case 'À':
+                    return new[] { 0.08f, 0.00f, 0.50f, 0.76f,  0.50f, 0.76f, 0.92f, 0.00f,  0.24f, 0.28f, 0.76f, 0.28f,  0.52f, 0.84f, 0.26f, 1.02f };
+                case 'Á':
+                    return new[] { 0.08f, 0.00f, 0.50f, 0.76f,  0.50f, 0.76f, 0.92f, 0.00f,  0.24f, 0.28f, 0.76f, 0.28f,  0.48f, 0.84f, 0.74f, 1.02f };
+                case 'Ấ':
+                    return new[] { 0.08f, 0.00f, 0.50f, 0.70f,  0.50f, 0.70f, 0.92f, 0.00f,  0.24f, 0.26f, 0.76f, 0.26f,
+                                   0.26f, 0.78f, 0.50f, 0.92f,  0.50f, 0.92f, 0.74f, 0.78f,  0.62f, 0.92f, 0.86f, 1.04f };
+                case 'C':
+                    return new[] { 0.86f, 0.68f, 0.68f, 0.84f,  0.68f, 0.84f, 0.30f, 0.84f,  0.30f, 0.84f, 0.14f, 0.66f,
+                                   0.14f, 0.66f, 0.14f, 0.18f,  0.14f, 0.18f, 0.30f, 0.02f,  0.30f, 0.02f, 0.68f, 0.02f,  0.68f, 0.02f, 0.86f, 0.18f };
+                case 'D':
+                    return new[] { 0.16f, 0.02f, 0.16f, 0.84f,  0.16f, 0.84f, 0.64f, 0.84f,  0.64f, 0.84f, 0.88f, 0.64f,
+                                   0.88f, 0.64f, 0.88f, 0.22f,  0.88f, 0.22f, 0.64f, 0.02f,  0.64f, 0.02f, 0.16f, 0.02f };
+                case 'Đ':
+                    return new[] { 0.20f, 0.02f, 0.20f, 0.84f,  0.20f, 0.84f, 0.68f, 0.84f,  0.68f, 0.84f, 0.90f, 0.64f,  0.90f, 0.64f, 0.90f, 0.22f,
+                                   0.90f, 0.22f, 0.68f, 0.02f,  0.68f, 0.02f, 0.20f, 0.02f,  0.02f, 0.45f, 0.54f, 0.45f };
+                case 'E':
+                    return new[] { 0.16f, 0.02f, 0.16f, 0.84f,  0.16f, 0.84f, 0.86f, 0.84f,  0.16f, 0.44f, 0.76f, 0.44f,  0.16f, 0.02f, 0.86f, 0.02f };
+                case 'Ệ':
+                    return new[] { 0.16f, 0.14f, 0.16f, 0.78f,  0.16f, 0.78f, 0.86f, 0.78f,  0.16f, 0.46f, 0.76f, 0.46f,  0.16f, 0.14f, 0.86f, 0.14f,
+                                   0.26f, 0.86f, 0.52f, 1.02f,  0.52f, 1.02f, 0.78f, 0.86f,  0.43f, -0.02f, 0.59f, -0.02f };
+                case 'H':
+                    return new[] { 0.12f, 0.00f, 0.12f, 0.84f,  0.88f, 0.00f, 0.88f, 0.84f,  0.12f, 0.44f, 0.88f, 0.44f };
+                case 'I':
+                    return new[] { 0.50f, 0.02f, 0.50f, 0.84f,  0.24f, 0.84f, 0.76f, 0.84f,  0.24f, 0.02f, 0.76f, 0.02f };
+                case 'K':
+                    return new[] { 0.16f, 0.00f, 0.16f, 0.84f,  0.86f, 0.84f, 0.16f, 0.42f,  0.34f, 0.52f, 0.88f, 0.00f };
+                case 'M':
+                    return new[] { 0.10f, 0.00f, 0.10f, 0.84f,  0.10f, 0.84f, 0.50f, 0.34f,  0.50f, 0.34f, 0.90f, 0.84f,  0.90f, 0.84f, 0.90f, 0.00f };
+                case 'N':
+                    return new[] { 0.12f, 0.00f, 0.12f, 0.84f,  0.12f, 0.84f, 0.88f, 0.00f,  0.88f, 0.00f, 0.88f, 0.84f };
+                case 'T':
+                    return new[] { 0.04f, 0.84f, 0.96f, 0.84f,  0.50f, 0.00f, 0.50f, 0.84f };
+                case 'V':
+                    return new[] { 0.10f, 0.84f, 0.50f, 0.00f,  0.50f, 0.00f, 0.90f, 0.84f };
+                case 'W':
+                    return new[] { 0.06f, 0.84f, 0.26f, 0.02f,  0.26f, 0.02f, 0.50f, 0.52f,  0.50f, 0.52f, 0.74f, 0.02f,  0.74f, 0.02f, 0.94f, 0.84f };
+                case '-':
+                    return new[] { 0.20f, 0.44f, 0.80f, 0.44f };
+                default:
+                    return new[] { 0.16f, 0.02f, 0.84f, 0.82f };
+            }
         }
     }
 }

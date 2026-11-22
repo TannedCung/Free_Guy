@@ -44,6 +44,30 @@ Shader "FreeGuy/GhibliGouacheLit"
             #define GHIBLI_GET_BASE_COLOR() _BaseColor
         #endif
 
+        float3 ApplyGhibliVertexWindSway(float3 positionOS, float4 color, float2 uv2)
+        {
+            if (_UseVertexColorAlbedo > 0.5)
+            {
+                return positionOS;
+            }
+            float windWeight = saturate(color.g);
+            if (windWeight <= 0.001)
+            {
+                return positionOS;
+            }
+            float3 posWS = TransformObjectToWorld(positionOS);
+            float windPhase = uv2.x * 6.2831853;
+            float2 windDirXZ = _FreeGuyWindParams.xy;
+            float windLenSq = dot(windDirXZ, windDirXZ);
+            windDirXZ = (windLenSq > 0.0001) ? windDirXZ * rsqrt(windLenSq) : float2(0.84, 0.54);
+            float windStrength = (_FreeGuyAtmosphereExtra.w > 0.5) ? saturate(_FreeGuyWindParams.z) : 0.35;
+            float gust = sin(_FreeGuyTime * (1.85 + 1.15 * windStrength) + windPhase + posWS.x * 0.14 + posWS.z * 0.11);
+            float flutter = sin(_FreeGuyTime * 4.3 + windPhase * 2.1 + posWS.y * 0.45) * 0.25;
+            float swayAmp = windWeight * (0.04 + 0.16 * windStrength) * (gust + flutter);
+            float3 worldOffset = float3(windDirXZ.x * swayAmp, abs(swayAmp) * 0.12, windDirXZ.y * swayAmp);
+            return TransformWorldToObject(posWS + worldOffset);
+        }
+
         float EvaluateCoursedQuarryBlockPlane(
             float2 planeUV,
             out float outBlockHash,
@@ -105,8 +129,9 @@ Shader "FreeGuy/GhibliGouacheLit"
             return topArch * (0.80 + 0.20 * crossTuck) * (0.88 + 0.16 * culmFiber);
         }
 
-        // Enriches close-up (< 35m) architectural quarry riprap / dry-stone embankments with coursed stone blocks
-        // and vertical golden bamboo walls (#c8ac74 / #ccb06a) with warm 45-degree herringbone weave.
+        // Enriches architectural quarry riprap / CFRD rockfill / buff-limestone masonry with crisp coursed &
+        // interlocking quarry-granite boulder relief out to 240m (plus anti-aliased macro boulder clusters for
+        // wide 240m-700m hero presets), and vertical golden bamboo walls (#c8ac74 / #ccb06a) with 45-deg weave (< 29m).
         void ApplyGhibliRiprapAndBambooWeaveDetail(
             inout half3 baseAlbedoLinear,
             inout float3 normalWS,
@@ -120,12 +145,12 @@ Shader "FreeGuy/GhibliGouacheLit"
             }
 
             float camDist = length(_WorldSpaceCameraPos.xyz - positionWS);
-            float range35Fade = 1.0 - smoothstep(18.0, 35.0, camDist);
+            float maxRangeFade = 1.0 - smoothstep(540.0, 720.0, camDist);
             float glowGuard = 1.0 - smoothstep(0.18, 0.45, nightGlowMask);
             float tintDelta = abs(instTint.r - 1.0) + abs(instTint.g - 1.0) + abs(instTint.b - 1.0);
             float instGuard = 1.0 - smoothstep(0.06, 0.25, tintDelta);
-            float env = range35Fade * glowGuard * instGuard;
-            if (env <= 0.002)
+            float baseGuards = maxRangeFade * glowGuard * instGuard;
+            if (baseGuards <= 0.002)
             {
                 return;
             }
@@ -142,10 +167,10 @@ Shader "FreeGuy/GhibliGouacheLit"
             float3 triW = pow(max(absN, float3(0.001, 0.001, 0.001)), 4.0);
             triW /= max(0.0001, triW.x + triW.y + triW.z);
 
-            // 1. Warm Herringbone Split-Bamboo Weave (phên nứa walls on stilt houses, pavilions & kiosks)
+            // 1. Warm Herringbone Split-Bamboo Weave (< 29m: phên nứa walls on stilt houses, pavilions & kiosks)
             float vertWallGate = 1.0 - smoothstep(0.32, 0.50, absN.y);
             float weaveFade = 1.0 - smoothstep(12.0, 29.0, camDist);
-            float bambooMask = env * weaveFade * vertWallGate
+            float bambooMask = baseGuards * weaveFade * vertWallGate
                 * smoothstep(2.10, 2.85, rbRatio)
                 * smoothstep(1.55, 2.15, gbRatio)
                 * smoothstep(0.22, 0.34, baseLuma)
@@ -182,48 +207,113 @@ Shader "FreeGuy/GhibliGouacheLit"
                 normalWS = normalize(normalWS + weavePerturb);
             }
 
-            // 2. Coursed Quarry Riprap & Dry-Stone Plinth Blocks (< 35m: CFRD dam face, embankments, stone plinths)
-            float stoneNeutral = smoothstep(1.03, 1.18, rbRatio)
-                * (1.0 - smoothstep(2.10, 2.60, rbRatio))
-                * smoothstep(1.00, 1.08, gbRatio)
-                * (1.0 - smoothstep(1.28, 1.42, rgRatio));
-            float stoneLuma = smoothstep(0.075, 0.125, baseLuma) * (1.0 - smoothstep(0.55, 0.68, baseLuma));
-            float riprapMask = env * stoneNeutral * stoneLuma * (1.0 - saturate(bambooMask * 2.0));
+            // 2. Interlocking Quarry-Granite Riprap & Coursed Buff-Limestone Masonry (0..240m block detail + wide hero boulder relief)
+            //    Matches ColRiprapLight/Stone/Dark (#9c9589/#888277/#69655d), ColBuffLimestone (#cbb896), and cool-silver
+            //    quarry granite (#8d9398/#a1a6aa/#72787e), while excluding smooth ConcreteIvory/Sunlit, Asphalt & SteelGalv!
+            float stoneChroma = smoothstep(0.74, 0.80, rbRatio)
+                * (1.0 - smoothstep(2.15, 2.55, rbRatio))
+                * smoothstep(0.85, 0.90, gbRatio)
+                * smoothstep(0.85, 0.89, rgRatio)
+                * (1.0 - smoothstep(1.30, 1.42, rgRatio));
+            float stoneLuma = smoothstep(0.105, 0.132, baseLuma) * (1.0 - smoothstep(0.53, 0.60, baseLuma));
+
+            // Keep vertical poured-concrete spillway/intake piers (#a6a094, absN.y < 0.14) sleek beyond 40m,
+            // while sloped CFRD rockfill tiers (absN.y ~ 0.55..0.85), battered stone wingwalls, cool granite & buff limestone stay 100% active!
+            float isVertWeatheredConc = (1.0 - smoothstep(0.06, 0.16, absN.y))
+                * smoothstep(1.20, 1.25, rbRatio)
+                * (1.0 - smoothstep(1.32, 1.42, rbRatio))
+                * smoothstep(0.32, 0.35, baseLuma);
+            float concDistGate = lerp(1.0, 1.0 - smoothstep(28.0, 44.0, camDist), isVertWeatheredConc);
+
+            float riprapMask = baseGuards * stoneChroma * stoneLuma * concDistGate * (1.0 - saturate(bambooMask * 2.0));
 
             if (riprapMask > 0.004)
             {
-                float hX, hZ, jX, jZ;
-                float2 gX, gZ;
-                float blkX = EvaluateCoursedQuarryBlockPlane(positionWS.zy, hX, jX, gX);
-                float blkZ = EvaluateCoursedQuarryBlockPlane(positionWS.xy + float2(5.1, -2.3), hZ, jZ, gZ);
+                // Layer A: Crisp coursed & polygonal quarry blocks out to 240m viewing distance!
+                float fine240Fade = 1.0 - smoothstep(165.0, 240.0, camDist);
+                float ultraClose38 = 1.0 - smoothstep(18.0, 38.0, camDist);
+                // Layer B: Anti-aliased macro interlocking quarry-granite boulders (2.5m-4.6m) for 25m..720m hero views
+                //          (powerhouse_grid, dam_spillway, overview) so CFRD dam tiers never flatten into solid grey-brown!
+                float macroBoulderWeight = smoothstep(14.0, 48.0, camDist);
 
-                float cobEdge, cobHash;
-                float2 cobGrad;
-                GhibliCobbleVoronoi(positionWS.xz * 1.18 + float2(2.7, -4.1), 0.76, cobEdge, cobHash, cobGrad);
-                float topJoint = smoothstep(0.03, 0.16, cobEdge);
-                float blkY = topJoint * (0.78 + 0.22 * GhibliBrushGrain(positionWS.xz * 1.9));
+                float combinedShade = 1.0;
+                float combinedHash = 0.5;
+                float3 stonePerturb = float3(0.0, 0.0, 0.0);
 
-                float courseRelief = blkX * triW.x + blkY * triW.y + blkZ * triW.z;
-                float jointCrevice = jX * triW.x + topJoint * triW.y + jZ * triW.z;
-                float stoneHash = hX * triW.x + cobHash * triW.y + hZ * triW.z;
+                if (fine240Fade > 0.003)
+                {
+                    float2 scalePlane = lerp(float2(0.56, 0.56), float2(0.92, 0.92), ultraClose38);
+                    float hX, hZ, jX, jZ;
+                    float2 gX, gZ;
+                    float blkX = EvaluateCoursedQuarryBlockPlane(positionWS.zy * scalePlane, hX, jX, gX);
+                    float blkZ = EvaluateCoursedQuarryBlockPlane(positionWS.xy * scalePlane + float2(5.1, -2.3), hZ, jZ, gZ);
 
-                // Subtle warm-buff vs cool-slate quarry block variety + recessed dry-stone mortar joints
+                    float cobEdge, cobHash;
+                    float2 cobGrad;
+                    float cobFreq = lerp(0.62, 1.12, ultraClose38);
+                    GhibliCobbleVoronoi(positionWS.xz * cobFreq + float2(2.7, -4.1), 0.80, cobEdge, cobHash, cobGrad);
+                    float topJoint = smoothstep(0.025, 0.165, cobEdge);
+                    float blkY = topJoint * (0.76 + 0.24 * GhibliBrushGrain(positionWS.xz * 1.45));
+
+                    float courseRelief = blkX * triW.x + blkY * triW.y + blkZ * triW.z;
+                    float jointCrevice = jX * triW.x + topJoint * triW.y + jZ * triW.z;
+                    float fineHash = hX * triW.x + cobHash * triW.y + hZ * triW.z;
+
+                    float fineShade = lerp(0.76, 1.10, courseRelief) * lerp(0.82, 1.02, jointCrevice);
+                    combinedShade = lerp(1.0, fineShade, fine240Fade);
+                    combinedHash = lerp(0.5, fineHash, fine240Fade);
+
+                    stonePerturb += float3(
+                        (gZ.x * triW.z + cobGrad.x * triW.y),
+                        (gX.y * triW.x + gZ.y * triW.z),
+                        (gX.x * triW.x + cobGrad.y * triW.y)) * (0.105 * fine240Fade);
+                }
+
+                if (macroBoulderWeight > 0.003)
+                {
+                    // Triplanar-projected interlocking quarry-granite rockfill Voronoi (zero grid repetition)
+                    float2 macroUV = positionWS.xz * 0.24 + float2(positionWS.y * 0.19, -positionWS.y * 0.15);
+                    float2 macroWarp = float2(
+                        GhibliFbm2D(macroUV * 0.35 + float2(3.1, -6.4)) - 0.5,
+                        GhibliFbm2D(macroUV * 0.35 + float2(-8.2, 4.7)) - 0.5) * 0.42;
+
+                    float mEdge1, mHash1;
+                    float2 mGrad1;
+                    float mDist1 = GhibliCobbleVoronoi(macroUV + macroWarp, 0.84, mEdge1, mHash1, mGrad1);
+
+                    float mEdge2, mHash2;
+                    float2 mGrad2;
+                    GhibliCobbleVoronoi(macroUV * 2.15 - macroWarp * 1.3 + float2(7.4, 2.9), 0.80, mEdge2, mHash2, mGrad2);
+
+                    float medFade = 1.0 - smoothstep(320.0, 520.0, camDist);
+                    float boulderJoint1 = smoothstep(0.028, 0.175, mEdge1);
+                    float boulderJoint2 = smoothstep(0.030, 0.180, mEdge2);
+                    float boulderCrown  = 1.0 - smoothstep(0.12, 0.46, mDist1);
+
+                    float macroCrevice = lerp(boulderJoint1, boulderJoint1 * (0.76 + 0.30 * boulderJoint2), medFade);
+                    float macroShade   = lerp(0.75, 1.13, macroCrevice * (0.78 + 0.26 * boulderCrown));
+                    float macroHash    = lerp(mHash1, mHash1 * 0.62 + mHash2 * 0.38, medFade);
+
+                    float macroBlend = macroBoulderWeight * lerp(0.58, 0.92, 1.0 - fine240Fade);
+                    combinedShade = lerp(combinedShade, combinedShade * macroShade, macroBlend);
+                    combinedHash  = lerp(combinedHash, macroHash, macroBlend);
+
+                    float2 mGrad = mGrad1 + mGrad2 * (0.55 * medFade);
+                    stonePerturb += float3(mGrad.x, (boulderCrown - 0.45) * 0.65, mGrad.y) * (0.115 * macroBlend);
+                }
+
+                // Authentic Kazuo Oga cool-silver granite (#8b95a0) vs warm-buff feldspathic boulder (#b5ab98) variety
                 half3 stoneVariety = lerp(
-                    half3(0.93h, 0.95h, 0.99h),
-                    half3(1.07h, 1.04h, 0.96h),
-                    (half)stoneHash);
-                float creviceShade = lerp(0.82, 1.06, courseRelief) * lerp(0.88, 1.0, jointCrevice);
+                    half3(0.89h, 0.94h, 1.02h),
+                    half3(1.10h, 1.05h, 0.94h),
+                    (half)combinedHash);
 
                 baseAlbedoLinear = lerp(
                     baseAlbedoLinear,
-                    baseAlbedoLinear * stoneVariety * (half)creviceShade,
-                    (half)(riprapMask * 0.72));
+                    baseAlbedoLinear * stoneVariety * (half)combinedShade,
+                    (half)(riprapMask * 0.82));
 
-                float3 stonePerturb = float3(
-                    (gZ.x * triW.z + cobGrad.x * triW.y) * 0.085,
-                    (gX.y * triW.x + gZ.y * triW.z) * 0.085,
-                    (gX.x * triW.x + cobGrad.y * triW.y) * 0.085) * riprapMask;
-                normalWS = normalize(normalWS + stonePerturb);
+                normalWS = normalize(normalWS + stonePerturb * riprapMask);
             }
         }
         ENDHLSL
@@ -246,6 +336,7 @@ Shader "FreeGuy/GhibliGouacheLit"
                 float4 positionOS : POSITION;
                 float3 normalOS   : NORMAL;
                 float2 uv         : TEXCOORD0;
+                float2 uv2        : TEXCOORD1;
                 float4 color      : COLOR;
                 UNITY_VERTEX_INPUT_INSTANCE_ID
             };
@@ -256,6 +347,7 @@ Shader "FreeGuy/GhibliGouacheLit"
                 float3 positionWS : TEXCOORD0;
                 float3 normalWS   : TEXCOORD1;
                 float2 uv         : TEXCOORD2;
+                float2 uv2        : TEXCOORD3;
                 float4 vcol       : COLOR;
                 UNITY_VERTEX_INPUT_INSTANCE_ID
             };
@@ -266,11 +358,13 @@ Shader "FreeGuy/GhibliGouacheLit"
                 UNITY_SETUP_INSTANCE_ID(IN);
                 UNITY_TRANSFER_INSTANCE_ID(IN, OUT);
 
-                VertexPositionInputs posInputs = GetVertexPositionInputs(IN.positionOS.xyz);
+                float3 swayedOS = ApplyGhibliVertexWindSway(IN.positionOS.xyz, IN.color, IN.uv2);
+                VertexPositionInputs posInputs = GetVertexPositionInputs(swayedOS);
                 OUT.positionCS = posInputs.positionCS;
                 OUT.positionWS = posInputs.positionWS;
                 OUT.normalWS = TransformObjectToWorldNormal(IN.normalOS);
                 OUT.uv = TRANSFORM_TEX(IN.uv, _BaseMap);
+                OUT.uv2 = IN.uv2;
                 OUT.vcol = IN.color;
                 return OUT;
             }
@@ -319,6 +413,8 @@ Shader "FreeGuy/GhibliGouacheLit"
                 // 2. Linear-accurate sRGB vertex-color albedos + nocturnal window/lantern glow decoding
                 half3 baseAlbedo;
                 float nightGlowMask = 0.0;
+                half subsurfaceWeight = 0.0h;
+                half craftMatId = 0.0h;
                 if (_UseVertexColorAlbedo > 0.5)
                 {
                     // GhibliMeshBuilder.Hex() stores sRGB Color32 bytes in vertex COLOR -> convert sRGB to Linear!
@@ -339,9 +435,11 @@ Shader "FreeGuy/GhibliGouacheLit"
                 }
                 else
                 {
-                    half ao = max(0.45h, (half)IN.vcol.r);
-                    baseAlbedo = texCol * (half3)instTint.rgb * ao;
-                    nightGlowMask = saturate(IN.vcol.g);
+                    half bakedAO = max(0.38h, (half)IN.vcol.r);
+                    subsurfaceWeight = (half)saturate(IN.vcol.b);
+                    nightGlowMask = saturate(IN.vcol.a);
+                    craftMatId = (half)IN.uv2.y;
+                    baseAlbedo = texCol * (half3)instTint.rgb * bakedAO;
                 }
 
                 // During bright midday, glass casement/turbine windows (0.45 < nightGlowMask < 0.92) read as
@@ -356,12 +454,21 @@ Shader "FreeGuy/GhibliGouacheLit"
                     baseAlbedo = lerp(dayGlassSlate, baseAlbedo, (half)saturate(nocturnalGlow * 1.35 + 0.12));
                 }
 
-                // Close-up hand-painted gouache wood-grain, coursed quarry riprap blocks (< 35m) & bamboo herringbone weave.
+                // Hand-painted gouache wood-grain (< 25m), bamboo herringbone weave (< 29m), and interlocking
+                // quarry-granite riprap / masonry stone blocks (0..240m fine blocks + wide hero boulder relief).
                 // Humanoid characters & sockets encode IN.uv.x >= 2.0 so portraits, skin & eyes remain 100% velvety smooth!
                 if (IN.uv.x < 1.5)
                 {
-                    ApplyGhibliCloseUpArchMicroDetail(baseAlbedo, nWS, IN.positionWS, nightGlowMask, instTint);
-                    ApplyGhibliRiprapAndBambooWeaveDetail(baseAlbedo, nWS, IN.positionWS, nightGlowMask, instTint);
+                    float archCamDist = length(_WorldSpaceCameraPos.xyz - IN.positionWS);
+                    float effQuality = GhibliEffectiveQuality();
+                    if ((effQuality >= 1.5 || archCamDist < 20.0) && archCamDist < 26.0)
+                    {
+                        ApplyGhibliCloseUpArchMicroDetail(baseAlbedo, nWS, IN.positionWS, nightGlowMask, instTint);
+                    }
+                    if (effQuality >= 0.5 && archCamDist < 720.0)
+                    {
+                        ApplyGhibliRiprapAndBambooWeaveDetail(baseAlbedo, nWS, IN.positionWS, nightGlowMask, instTint);
+                    }
                 }
 
                 // 3. Soft 4-cascade realtime shadows + Kazuo Oga matte gouache lighting
@@ -375,6 +482,34 @@ Shader "FreeGuy/GhibliGouacheLit"
                     shadowAtten,
                     (half)_BrushScale,
                     (half)_BrushStrength);
+
+                if (_UseVertexColorAlbedo <= 0.5)
+                {
+                    float3 sunDir = GhibliResolveSunDir();
+                    half3 sunCol = GhibliResolveSunColor();
+                    float3 viewDir = normalize(_WorldSpaceCameraPos.xyz - IN.positionWS);
+                    if (subsurfaceWeight > 0.01h)
+                    {
+                        float backLight = pow(max(saturate(dot(-viewDir, sunDir)), 0.0001), 3.0) * 0.72
+                            + saturate(dot(-nWS, sunDir) * 0.5 + 0.5) * 0.28;
+                        half3 sssTint = lerp(GhibliSRGB(0.76, 0.92, 0.36), sunCol, 0.35h);
+                        lit += baseAlbedo * sssTint * (half)(subsurfaceWeight * backLight * (0.28 + 0.52 * dayF));
+                    }
+                    if (abs((float)craftMatId - 0.25) < 0.08)
+                    {
+                        float omNdv = 1.0 - saturate(dot(nWS, viewDir));
+                        float sheen = omNdv * omNdv * saturate(nWS.y * 0.65 + 0.35);
+                        lit += lerp(GhibliResolveSkyHorizon(), sunCol, 0.25h) * (half)(sheen * (0.14 + 0.16 * dayF));
+                    }
+                    else if (abs((float)craftMatId - 0.50) < 0.08)
+                    {
+                        float3 halfVec = normalize(sunDir + viewDir);
+                        float ironSpec = pow(max(saturate(dot(nWS, halfVec)), 0.0001), 22.0) * (0.30 + 0.70 * dayF);
+                        float rim = pow(1.0 - saturate(dot(nWS, viewDir)), 3.0) * 0.14;
+                        lit += lerp(GhibliSRGB(0.62, 0.70, 0.80), sunCol, 0.45h) * (half)(ironSpec * 0.24 + rim);
+                    }
+                    lit = SoftGouacheHighlightRollOff(lit);
+                }
 
                 // 4. Warm Miyazaki amber hearthlight / powerhouse turbine hall / bridge streetlamp glow (HDR -> Bloom!)
                 if (nightGlowMask > 0.01)
@@ -413,10 +548,12 @@ Shader "FreeGuy/GhibliGouacheLit"
             float3 _LightDirection;
             float3 _LightPosition;
 
-            struct Attributes
+            struct ShadowAttributes
             {
                 float4 positionOS : POSITION;
                 float3 normalOS   : NORMAL;
+                float2 uv2        : TEXCOORD1;
+                float4 color      : COLOR;
                 UNITY_VERTEX_INPUT_INSTANCE_ID
             };
 
@@ -426,12 +563,13 @@ Shader "FreeGuy/GhibliGouacheLit"
                 UNITY_VERTEX_INPUT_INSTANCE_ID
             };
 
-            Varyings ShadowVert(Attributes IN)
+            Varyings ShadowVert(ShadowAttributes IN)
             {
                 Varyings OUT;
                 UNITY_SETUP_INSTANCE_ID(IN);
                 UNITY_TRANSFER_INSTANCE_ID(IN, OUT);
-                float3 posWS = TransformObjectToWorld(IN.positionOS.xyz);
+                float3 swayedOS = ApplyGhibliVertexWindSway(IN.positionOS.xyz, IN.color, IN.uv2);
+                float3 posWS = TransformObjectToWorld(swayedOS);
                 float3 normWS = TransformObjectToWorldNormal(IN.normalOS);
             #if _CASTING_PUNCTUAL_LIGHT_SHADOW
                 float3 lightDirWS = normalize(_LightPosition - posWS);
@@ -467,6 +605,8 @@ Shader "FreeGuy/GhibliGouacheLit"
             struct Attributes
             {
                 float4 positionOS : POSITION;
+                float2 uv2        : TEXCOORD1;
+                float4 color      : COLOR;
                 UNITY_VERTEX_INPUT_INSTANCE_ID
             };
 
@@ -481,7 +621,8 @@ Shader "FreeGuy/GhibliGouacheLit"
                 Varyings OUT;
                 UNITY_SETUP_INSTANCE_ID(IN);
                 UNITY_TRANSFER_INSTANCE_ID(IN, OUT);
-                OUT.positionCS = TransformObjectToHClip(IN.positionOS.xyz);
+                float3 swayedOS = ApplyGhibliVertexWindSway(IN.positionOS.xyz, IN.color, IN.uv2);
+                OUT.positionCS = TransformObjectToHClip(swayedOS);
                 return OUT;
             }
 
