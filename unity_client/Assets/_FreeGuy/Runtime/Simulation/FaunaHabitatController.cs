@@ -79,6 +79,8 @@ namespace FreeGuy.Simulation
             public Transform PerchedWingL;
             public Transform PerchedWingR;
             public Transform PreyMinnow;
+            public Transform WadingRipple;
+            public Transform StrikeRipple;
 
             public Vector3 AnchorXZ;
             public float OrbitPhase;
@@ -96,6 +98,8 @@ namespace FreeGuy.Simulation
             public float SmoothedNeckPitchDeg;
             public int MotherIndex;
             public byte SubKind; // 1 = hive bee swarm, 2 = river swallow
+            public bool IsDistanceCulled;
+            public bool CullStateInitialized;
         }
 
         private sealed class HabitatFlockRuntime
@@ -108,8 +112,11 @@ namespace FreeGuy.Simulation
             public float PatrolRadiusM;
             public float SpeedMps;
             public float BaseAltitudeOffsetM;
+            public Vector3[] PatrolWaypoints;
             public FaunaMemberState[] Members;
+            public bool IsWaterBuffalo;
             public bool IsSubtreeVisible = true;
+            public bool CullStateInitialized;
         }
 
         private static readonly int IdDayFactor = Shader.PropertyToID("_FreeGuyDayFactor");
@@ -130,6 +137,9 @@ namespace FreeGuy.Simulation
 
         private static Mesh _sharedPerchedEgretBodyMesh;
         private static Mesh _sharedPerchedEgretNeckHeadMesh;
+        private static Mesh _sharedPerchedEgretWingLMesh;
+        private static Mesh _sharedPerchedEgretWingRMesh;
+        private static Mesh _sharedWadingRippleMesh;
 
         private static Mesh _sharedSongbirdBodyMesh;
         private static Mesh _sharedSongbirdWingLMesh;
@@ -148,14 +158,26 @@ namespace FreeGuy.Simulation
         private static Mesh _sharedHoneybeeWingRMesh;
 
         [SerializeField] private GameObject buffaloPrefab;
+        [SerializeField] private GameObject bacHaDogPrefab;
+        [SerializeField] private GameObject tonkinMonkeyPrefab;
         [SerializeField] private GameObject egretPrefab;
+        [SerializeField] private GameObject riverSwallowPrefab;
+        [SerializeField] private GameObject streamDuckPrefab;
+        [SerializeField] private GameObject butterflyPrefab;
+        [SerializeField] private Material vertexColorFallbackMaterial;
 
         private readonly Dictionary<string, HabitatFlockRuntime> _flocks = new Dictionary<string, HabitatFlockRuntime>(28);
         private readonly List<HabitatFlockRuntime> _flockList = new List<HabitatFlockRuntime>(28);
         private WorldHeightSampler _heightSampler;
         private Material _cachedRuntimeMat;
+        private Camera _mainCam;
+        private int _camLookupCounter;
         private bool _supplementalZonesSpawned;
         private int _qualityLevel = 1;
+        private float _cullShowDistM = 220.0f;
+        private float _cullHideDistM = 240.0f;
+        private bool _hasCustomCullBudget;
+        private bool _anyDistanceCulled;
         private bool _isHeadlessMode;
 
         public int HabitatCount => _flockList.Count;
@@ -164,6 +186,10 @@ namespace FreeGuy.Simulation
         public void ApplyHeadlessState(bool headless)
         {
             _isHeadlessMode = headless;
+            if (headless)
+            {
+                RestoreAllCulledFauna();
+            }
         }
 
         public void SetHeightSampler(WorldHeightSampler sampler)
@@ -174,13 +200,85 @@ namespace FreeGuy.Simulation
         public void SetQualityLevel(int level)
         {
             _qualityLevel = Mathf.Clamp(level, 0, 2);
+            if (!_hasCustomCullBudget)
+            {
+                if (_qualityLevel == 0)
+                {
+                    _cullShowDistM = 185.0f;
+                    _cullHideDistM = 205.0f;
+                }
+                else if (_qualityLevel == 1)
+                {
+                    _cullShowDistM = 220.0f;
+                    _cullHideDistM = 240.0f;
+                }
+                else
+                {
+                    _cullShowDistM = 360.0f;
+                    _cullHideDistM = 380.0f;
+                }
+            }
+            if (_isHeadlessMode || _qualityLevel >= 2)
+            {
+                RestoreAllCulledFauna();
+            }
+            else
+            {
+                ApplyDistanceCulling();
+            }
         }
 
-        public void SyncEcologicalZones(EcologicalZoneManifest[] zones)
+        public void SetDistanceCullBudget(float maxVisibleDistM, float hysteresisM = 20.0f)
+        {
+            _hasCustomCullBudget = true;
+            _cullShowDistM = Mathf.Max(20.0f, maxVisibleDistM);
+            _cullHideDistM = _cullShowDistM + Mathf.Max(0.0f, hysteresisM);
+            if (_isHeadlessMode || _qualityLevel >= 2)
+            {
+                RestoreAllCulledFauna();
+            }
+            else
+            {
+                ApplyDistanceCulling();
+            }
+        }
+
+        public void AssignGlbPrefabs(
+            GameObject buffalo,
+            GameObject bacHaDog,
+            GameObject tonkinMonkey,
+            GameObject egret,
+            GameObject riverSwallow,
+            GameObject streamDuck,
+            GameObject butterfly)
+        {
+            if (buffalo != null) buffaloPrefab = buffalo;
+            if (bacHaDog != null) bacHaDogPrefab = bacHaDog;
+            if (tonkinMonkey != null) tonkinMonkeyPrefab = tonkinMonkey;
+            if (egret != null) egretPrefab = egret;
+            if (riverSwallow != null) riverSwallowPrefab = riverSwallow;
+            if (streamDuck != null) streamDuckPrefab = streamDuck;
+            if (butterfly != null) butterflyPrefab = butterfly;
+        }
+
+        public void SyncEcologicalZones(EcologicalZoneManifest[] zones, KineticCorridorManifest[] corridors = null)
         {
             if (zones == null)
             {
                 return;
+            }
+
+            if (corridors == null)
+            {
+                TextAsset wvAsset = Resources.Load<TextAsset>("world_vectors");
+                if (wvAsset != null && !string.IsNullOrEmpty(wvAsset.text))
+                {
+                    WorldVectorsManifest wv = JsonUtility.FromJson<WorldVectorsManifest>(wvAsset.text);
+                    if (wv != null && wv.kinetic_corridors != null && wv.kinetic_corridors.Length > 0)
+                    {
+                        corridors = wv.kinetic_corridors;
+                    }
+                }
             }
 
             for (int i = 0; i < zones.Length; i++)
@@ -201,9 +299,36 @@ namespace FreeGuy.Simulation
                 flock.TargetCenter = new Vector3(z.center_x, z.center_y, z.center_z);
                 flock.PatrolRadiusM = Mathf.Max(1.5f, z.patrol_radius_m);
                 flock.SpeedMps = Mathf.Max(0.35f, z.speed_m_per_s);
+                flock.PatrolWaypoints = MatchFaunaCorridorWaypoints(z.zone_id, corridors);
             }
 
             EnsureSupplementalGhibliEcologyZones();
+        }
+
+        private static Vector3[] MatchFaunaCorridorWaypoints(string zoneId, KineticCorridorManifest[] corridors)
+        {
+            if (string.IsNullOrEmpty(zoneId) || corridors == null || corridors.Length == 0)
+            {
+                return null;
+            }
+            string zLow = zoneId.ToLowerInvariant();
+            for (int i = 0; i < corridors.Length; i++)
+            {
+                KineticCorridorManifest c = corridors[i];
+                if (c == null || c.knots == null || c.knots.Length < 2 || string.IsNullOrEmpty(c.id)) continue;
+                string cLow = c.id.ToLowerInvariant();
+                if (!cLow.Contains("fauna") && !cLow.Contains(zLow)) continue;
+                if (cLow == zLow || cLow.Contains(zLow) || zLow.Contains(cLow))
+                {
+                    Vector3[] pts = new Vector3[c.knots.Length];
+                    for (int k = 0; k < c.knots.Length; k++)
+                    {
+                        pts[k] = c.knots[k].ToVector3();
+                    }
+                    return pts;
+                }
+            }
+            return null;
         }
 
         private void EnsureSupplementalGhibliEcologyZones()
@@ -436,7 +561,8 @@ namespace FreeGuy.Simulation
                 PatrolRadiusM = patrolR,
                 SpeedMps = Mathf.Max(0.35f, z.speed_m_per_s),
                 BaseAltitudeOffsetM = baseAltOffset,
-                Members = members
+                Members = members,
+                IsWaterBuffalo = isWaterBuffaloHerd
             };
         }
 
@@ -466,7 +592,15 @@ namespace FreeGuy.Simulation
 
                 case FaunaBehaviorKind.FlutteringButterfly:
                 {
-                    if (sharedMat != null)
+                    if (butterflyPrefab != null)
+                    {
+                        inst = InstantiateGlbFaunaPrefab(butterflyPrefab, transform);
+                        float sc = 0.90f + (memberIndex % 3) * 0.10f;
+                        inst.transform.localScale = Vector3.one * sc;
+                        state.LeftWing = SharedGlbRigBinder.FindDeepChild(inst.transform, "WingLeft");
+                        state.RightWing = SharedGlbRigBinder.FindDeepChild(inst.transform, "WingRight");
+                    }
+                    else if (sharedMat != null)
                     {
                         inst = BuildPapilioButterflyObject(sharedMat, memberIndex);
                     }
@@ -475,7 +609,14 @@ namespace FreeGuy.Simulation
 
                 case FaunaBehaviorKind.WadingShoreline:
                 {
-                    if (sharedMat != null)
+                    if (egretPrefab != null)
+                    {
+                        inst = InstantiateGlbFaunaPrefab(egretPrefab, transform);
+                        state.NeckHead = SharedGlbRigBinder.FindDeepChild(inst.transform, "NeckPivot");
+                        state.LeftWing = SharedGlbRigBinder.FindDeepChild(inst.transform, "WingLeft");
+                        state.RightWing = SharedGlbRigBinder.FindDeepChild(inst.transform, "WingRight");
+                    }
+                    else if (sharedMat != null)
                     {
                         inst = BuildArticulatedWadingEgretObject(sharedMat, transform, memberIndex, ref state);
                     }
@@ -484,7 +625,14 @@ namespace FreeGuy.Simulation
 
                 case FaunaBehaviorKind.SoaringAerial:
                 {
-                    if (isRiverSwallow && sharedMat != null)
+                    if (isRiverSwallow && riverSwallowPrefab != null)
+                    {
+                        inst = InstantiateGlbFaunaPrefab(riverSwallowPrefab, transform);
+                        state.LeftWing = SharedGlbRigBinder.FindDeepChild(inst.transform, "WingLeft");
+                        state.RightWing = SharedGlbRigBinder.FindDeepChild(inst.transform, "WingRight");
+                        state.Tail = SharedGlbRigBinder.FindDeepChild(inst.transform, "TailFork");
+                    }
+                    else if (isRiverSwallow && sharedMat != null)
                     {
                         inst = BuildRiverSwallowObject(sharedMat, memberIndex);
                     }
@@ -496,7 +644,10 @@ namespace FreeGuy.Simulation
                     {
                         if (egretPrefab != null)
                         {
-                            inst = Instantiate(egretPrefab, transform);
+                            inst = InstantiateGlbFaunaPrefab(egretPrefab, transform);
+                            state.NeckHead = SharedGlbRigBinder.FindDeepChild(inst.transform, "NeckPivot");
+                            state.LeftWing = SharedGlbRigBinder.FindDeepChild(inst.transform, "WingLeft");
+                            state.RightWing = SharedGlbRigBinder.FindDeepChild(inst.transform, "WingRight");
                         }
                         else if (sharedMat != null)
                         {
@@ -513,7 +664,16 @@ namespace FreeGuy.Simulation
 
                 case FaunaBehaviorKind.SwimmingWaterfowl:
                 {
-                    if (sharedMat != null)
+                    if (streamDuckPrefab != null)
+                    {
+                        inst = InstantiateGlbFaunaPrefab(streamDuckPrefab, transform);
+                        float sc = memberIndex == 0 ? 1.12f : (0.90f + (memberIndex % 3) * 0.08f);
+                        inst.transform.localScale = Vector3.one * sc;
+                        state.NeckHead = SharedGlbRigBinder.FindDeepChild(inst.transform, "HeadPivot");
+                        state.LeftWing = SharedGlbRigBinder.FindDeepChild(inst.transform, "WingLeft");
+                        state.RightWing = SharedGlbRigBinder.FindDeepChild(inst.transform, "WingRight");
+                    }
+                    else if (sharedMat != null)
                     {
                         inst = new GameObject();
                         inst.transform.SetParent(transform, worldPositionStays: false);
@@ -521,10 +681,17 @@ namespace FreeGuy.Simulation
                         inst.AddComponent<MeshRenderer>().sharedMaterial = sharedMat;
                         float sc = memberIndex == 0 ? 1.12f : (0.90f + (memberIndex % 3) * 0.08f);
                         inst.transform.localScale = Vector3.one * sc;
+                        state.WadingRipple = CreateArticulatedPart(
+                            inst.transform,
+                            "WadingRipple",
+                            new Vector3(0f, -0.012f, -0.04f),
+                            GetOrCreateWadingRippleMesh(),
+                            sharedMat,
+                            castShadows: false);
                     }
                     else if (egretPrefab != null)
                     {
-                        inst = Instantiate(egretPrefab, transform);
+                        inst = InstantiateGlbFaunaPrefab(egretPrefab, transform);
                         inst.transform.localScale = Vector3.one * 0.48f;
                     }
                     break;
@@ -554,11 +721,27 @@ namespace FreeGuy.Simulation
                 }
             }
 
+            if (sharedMat != null && state.WadingRipple == null)
+            {
+                // Cleanly ensure no stale MPB; fallback helper for GLB fauna
+            }
             if (inst != null)
             {
                 inst.name = $"{z.zone_id}_{memberIndex}";
             }
             return inst;
+        }
+
+        private static GameObject InstantiateGlbFaunaPrefab(GameObject prefab, Transform parent)
+        {
+            GameObject go = Instantiate(prefab, parent);
+            go.SetActive(true);
+            MeshRenderer[] mrs = go.GetComponentsInChildren<MeshRenderer>(includeInactive: true);
+            for (int i = 0; i < mrs.Length; i++)
+            {
+                if (mrs[i] != null) mrs[i].SetPropertyBlock(null);
+            }
+            return go;
         }
 
         private GameObject InstantiateArticulatedQuadrupedVisual(
@@ -603,6 +786,75 @@ namespace FreeGuy.Simulation
             {
                 species = isBuffaloCalf ? TerrestrialSpeciesId.WaterBuffaloCalf : TerrestrialSpeciesId.WaterBuffaloAdult;
                 scaleMul = isBuffaloCalf ? 0.64f : (0.96f + (idx % 3) * 0.06f);
+            }
+
+            // Use distinct M3 .glb prefabs for WaterBuffalo, BacHaDog & TonkinMonkey (never mix species!)
+            GameObject glbPrefab = null;
+            if ((species == TerrestrialSpeciesId.WaterBuffaloAdult || species == TerrestrialSpeciesId.WaterBuffaloCalf) && buffaloPrefab != null)
+            {
+                glbPrefab = buffaloPrefab;
+                state.StrideLengthM = 1.35f * scaleMul;
+                state.SwingAmpDeg = 22f;
+                state.GrazeNeckPitchDeg = 32f;
+            }
+            else if (species == TerrestrialSpeciesId.BacHaDog && bacHaDogPrefab != null)
+            {
+                glbPrefab = bacHaDogPrefab;
+                state.StrideLengthM = 0.72f * scaleMul;
+                state.SwingAmpDeg = 28f;
+                state.GrazeNeckPitchDeg = 16f;
+            }
+            else if (species == TerrestrialSpeciesId.TonkinMonkey && tonkinMonkeyPrefab != null)
+            {
+                glbPrefab = tonkinMonkeyPrefab;
+                state.StrideLengthM = 0.65f * scaleMul;
+                state.SwingAmpDeg = 26f;
+                state.GrazeNeckPitchDeg = 12f;
+            }
+
+            if (glbPrefab != null)
+            {
+                GameObject glbInst = InstantiateGlbFaunaPrefab(glbPrefab, transform);
+                glbInst.transform.localScale = Vector3.one * scaleMul;
+                Transform tr = glbInst.transform;
+                state.NeckHead = SharedGlbRigBinder.FindDeepChild(tr, "HeadPivot") ?? SharedGlbRigBinder.FindDeepChild(tr, "NeckHead");
+                state.Tail = SharedGlbRigBinder.FindDeepChild(tr, "TailPivot") ?? SharedGlbRigBinder.FindDeepChild(tr, "Tail");
+                if (species == TerrestrialSpeciesId.TonkinMonkey)
+                {
+                    state.LegFL = SharedGlbRigBinder.FindDeepChild(tr, "ArmL");
+                    state.LegFR = SharedGlbRigBinder.FindDeepChild(tr, "ArmR");
+                    state.LegBL = SharedGlbRigBinder.FindDeepChild(tr, "LegL");
+                    state.LegBR = SharedGlbRigBinder.FindDeepChild(tr, "LegR");
+                }
+                else
+                {
+                    state.LegFL = SharedGlbRigBinder.FindDeepChild(tr, "FrontLegL") ?? SharedGlbRigBinder.FindDeepChild(tr, "LegFL");
+                    state.LegFR = SharedGlbRigBinder.FindDeepChild(tr, "FrontLegR") ?? SharedGlbRigBinder.FindDeepChild(tr, "LegFR");
+                    state.LegBL = SharedGlbRigBinder.FindDeepChild(tr, "BackLegL") ?? SharedGlbRigBinder.FindDeepChild(tr, "LegBL");
+                    state.LegBR = SharedGlbRigBinder.FindDeepChild(tr, "BackLegR") ?? SharedGlbRigBinder.FindDeepChild(tr, "LegBR");
+                }
+                if (hasPerchedEgret && species == TerrestrialSpeciesId.WaterBuffaloAdult)
+                {
+                    Transform perch = SharedGlbRigBinder.FindDeepChild(tr, "EgretPerchSocket");
+                    if (perch != null && egretPrefab != null)
+                    {
+                        GameObject pBird = InstantiateGlbFaunaPrefab(egretPrefab, perch);
+                        pBird.name = "PerchedCattleEgret";
+                        pBird.transform.localPosition = Vector3.zero;
+                        pBird.transform.localScale = Vector3.one * 0.62f;
+                        state.PerchedBird = pBird.transform;
+                        state.PerchedBirdNeck = SharedGlbRigBinder.FindDeepChild(pBird.transform, "NeckPivot");
+                        state.PerchedWingL = SharedGlbRigBinder.FindDeepChild(pBird.transform, "WingLeft");
+                        state.PerchedWingR = SharedGlbRigBinder.FindDeepChild(pBird.transform, "WingRight");
+                        if (state.PerchedWingL != null) state.PerchedWingL.localRotation = Quaternion.Euler(0f, -82f, 14f);
+                        if (state.PerchedWingR != null) state.PerchedWingR.localRotation = Quaternion.Euler(0f, 82f, -14f);
+                    }
+                    else
+                    {
+                        AttachSymbioticCattleEgret(tr, new Vector3(0f, 1.38f, 0.08f), sharedMat, ref state);
+                    }
+                }
+                return glbInst;
             }
 
             QuadrupedRigSpec kit = GetOrCreateQuadrupedKit(species);
@@ -652,29 +904,29 @@ namespace FreeGuy.Simulation
             state.PerchedBirdNeck = CreateArticulatedPart(
                 egretRoot.transform,
                 "NeckHead",
-                new Vector3(0f, 0.36f, 0.16f),
+                new Vector3(0f, 0.34f, 0.14f),
                 _sharedPerchedEgretNeckHeadMesh,
                 sharedMat,
                 castShadows: false);
 
-            EnsureWadingEgretMeshes();
             state.PerchedWingL = CreateArticulatedPart(
                 egretRoot.transform,
                 "WingLeft",
-                new Vector3(-0.085f, 0.36f, 0.02f),
-                _sharedWadingEgretWingLMesh,
+                new Vector3(-0.078f, 0.34f, 0.03f),
+                _sharedPerchedEgretWingLMesh,
                 sharedMat,
                 castShadows: false);
             state.PerchedWingR = CreateArticulatedPart(
                 egretRoot.transform,
                 "WingRight",
-                new Vector3(0.085f, 0.36f, 0.02f),
-                _sharedWadingEgretWingRMesh,
+                new Vector3(0.078f, 0.34f, 0.03f),
+                _sharedPerchedEgretWingRMesh,
                 sharedMat,
                 castShadows: false);
 
-            if (state.PerchedWingL != null) state.PerchedWingL.localRotation = Quaternion.Euler(0f, 74f, -70f);
-            if (state.PerchedWingR != null) state.PerchedWingR.localRotation = Quaternion.Euler(0f, -74f, 70f);
+            // Fold wings sleekly backward (-Z) and gently downward along the egret's flanks!
+            if (state.PerchedWingL != null) state.PerchedWingL.localRotation = Quaternion.Euler(0f, -82f, 14f);
+            if (state.PerchedWingR != null) state.PerchedWingR.localRotation = Quaternion.Euler(0f,  82f, -14f);
         }
 
         private void Update()
@@ -698,14 +950,18 @@ namespace FreeGuy.Simulation
                 return;
             }
 
-            Camera cam = Camera.main;
+            Camera cam = ResolveActiveMainCamera();
             bool hasCam = cam != null;
+            bool shouldCull = hasCam && !_isHeadlessMode && _qualityLevel <= 1;
+            if (!shouldCull)
+            {
+                RestoreAllCulledFauna();
+            }
+
             Vector3 camPos = hasCam ? cam.transform.position : Vector3.zero;
             int frameCount = Time.frameCount;
             const float farThrottleSq = 155f * 155f;
-            float cullDistM = _qualityLevel <= 0 ? 125f : (_qualityLevel == 1 ? 210f : 360f);
-            float cullDistSq = cullDistM * cullDistM;
-            float beeCullDistSq = _qualityLevel <= 0 ? 75f * 75f : 125f * 125f;
+            bool anyCulledNow = false;
 
             for (int i = 0; i < _flockList.Count; i++)
             {
@@ -713,36 +969,48 @@ namespace FreeGuy.Simulation
                 FaunaMemberState[] members = flock.Members;
                 int count = members.Length;
                 float stepDt = dt;
+                float showSq = 0f;
+                float hideSq = 0f;
+
                 if (hasCam)
                 {
                     float distSq = (flock.TargetCenter - camPos).sqrMagnitude;
-                    float maxSq = flock.Behavior == FaunaBehaviorKind.BuzzingHoneybee ? beeCullDistSq : cullDistSq;
-                    if (distSq > maxSq)
+                    if (shouldCull)
                     {
-                        if (flock.IsSubtreeVisible)
+                        ResolveFlockCullRadii(flock, out float showM, out float hideM);
+                        showSq = showM * showM;
+                        hideSq = hideM * hideM;
+
+                        float zoneOuterShow = showM + flock.PatrolRadiusM + 4.0f;
+                        float zoneOuterHide = hideM + flock.PatrolRadiusM + 4.0f;
+                        bool zoneCulled;
+                        if (!flock.CullStateInitialized)
                         {
-                            flock.IsSubtreeVisible = false;
-                            for (int m = 0; m < count; m++)
-                            {
-                                if (members[m].Root != null)
-                                {
-                                    members[m].Root.gameObject.SetActive(false);
-                                }
-                            }
+                            flock.CullStateInitialized = true;
+                            zoneCulled = distSq > zoneOuterShow * zoneOuterShow;
                         }
-                        continue;
-                    }
-                    if (!flock.IsSubtreeVisible)
-                    {
+                        else if (!flock.IsSubtreeVisible)
+                        {
+                            zoneCulled = distSq > zoneOuterShow * zoneOuterShow;
+                        }
+                        else
+                        {
+                            zoneCulled = distSq > zoneOuterHide * zoneOuterHide;
+                        }
+
+                        if (zoneCulled)
+                        {
+                            DeactivateFlockMembers(flock);
+                            anyCulledNow = true;
+                            continue;
+                        }
                         flock.IsSubtreeVisible = true;
-                        for (int m = 0; m < count; m++)
-                        {
-                            if (members[m].Root != null)
-                            {
-                                members[m].Root.gameObject.SetActive(true);
-                            }
-                        }
                     }
+                    else if (!flock.IsSubtreeVisible)
+                    {
+                        RestoreFlockMembers(flock);
+                    }
+
                     if (distSq > farThrottleSq)
                     {
                         if ((frameCount + i) % 3 != 0)
@@ -759,6 +1027,16 @@ namespace FreeGuy.Simulation
                     if (st.Root == null)
                     {
                         continue;
+                    }
+
+                    if (shouldCull)
+                    {
+                        UpdateMemberDistanceCulling(ref st, camPos, showSq, hideSq);
+                        if (st.IsDistanceCulled)
+                        {
+                            anyCulledNow = true;
+                            continue;
+                        }
                     }
 
                     switch (flock.Behavior)
@@ -786,6 +1064,178 @@ namespace FreeGuy.Simulation
                             break;
                     }
                 }
+            }
+
+            if (shouldCull)
+            {
+                _anyDistanceCulled = anyCulledNow;
+            }
+        }
+
+        private Camera ResolveActiveMainCamera()
+        {
+            if (_isHeadlessMode)
+            {
+                return null;
+            }
+            if (_mainCam != null && !_mainCam.isActiveAndEnabled)
+            {
+                _mainCam = null;
+            }
+            if (_mainCam == null && (++_camLookupCounter & 15) == 1)
+            {
+                _mainCam = Camera.main;
+            }
+            return _mainCam;
+        }
+
+        private void ResolveFlockCullRadii(HabitatFlockRuntime flock, out float showDistM, out float hideDistM)
+        {
+            if (flock.Behavior == FaunaBehaviorKind.BuzzingHoneybee)
+            {
+                showDistM = _qualityLevel <= 0 ? 75.0f : 115.0f;
+                hideDistM = showDistM + 15.0f;
+                return;
+            }
+
+            float hyst = Mathf.Max(15.0f, _cullHideDistM - _cullShowDistM);
+            if (flock.IsWaterBuffalo)
+            {
+                showDistM = Mathf.Max(_cullShowDistM, _qualityLevel <= 0 ? 220.0f : 260.0f);
+                hideDistM = showDistM + hyst;
+                return;
+            }
+
+            showDistM = _cullShowDistM;
+            hideDistM = _cullHideDistM;
+        }
+
+        private void ApplyDistanceCulling()
+        {
+            Camera cam = ResolveActiveMainCamera();
+            if (cam == null || _isHeadlessMode || _qualityLevel >= 2)
+            {
+                RestoreAllCulledFauna();
+                return;
+            }
+
+            Vector3 camPos = cam.transform.position;
+            bool anyCulledNow = false;
+            for (int i = 0; i < _flockList.Count; i++)
+            {
+                HabitatFlockRuntime flock = _flockList[i];
+                FaunaMemberState[] members = flock.Members;
+                int count = members.Length;
+                ResolveFlockCullRadii(flock, out float showM, out float hideM);
+                float showSq = showM * showM;
+                float hideSq = hideM * hideM;
+                float zoneOuterShow = showM + flock.PatrolRadiusM + 4.0f;
+                float zoneOuterHide = hideM + flock.PatrolRadiusM + 4.0f;
+                float distSq = (flock.TargetCenter - camPos).sqrMagnitude;
+
+                bool zoneCulled = (!flock.CullStateInitialized || !flock.IsSubtreeVisible)
+                    ? distSq > zoneOuterShow * zoneOuterShow
+                    : distSq > zoneOuterHide * zoneOuterHide;
+                flock.CullStateInitialized = true;
+
+                if (zoneCulled)
+                {
+                    DeactivateFlockMembers(flock);
+                    anyCulledNow = true;
+                    continue;
+                }
+
+                flock.IsSubtreeVisible = true;
+                for (int m = 0; m < count; m++)
+                {
+                    ref FaunaMemberState st = ref members[m];
+                    if (st.Root == null) continue;
+                    UpdateMemberDistanceCulling(ref st, camPos, showSq, hideSq);
+                    if (st.IsDistanceCulled)
+                    {
+                        anyCulledNow = true;
+                    }
+                }
+            }
+            _anyDistanceCulled = anyCulledNow;
+        }
+
+        private void RestoreAllCulledFauna()
+        {
+            if (!_anyDistanceCulled)
+            {
+                return;
+            }
+            _anyDistanceCulled = false;
+            for (int i = 0; i < _flockList.Count; i++)
+            {
+                RestoreFlockMembers(_flockList[i]);
+            }
+        }
+
+        private static void DeactivateFlockMembers(HabitatFlockRuntime flock)
+        {
+            if (!flock.IsSubtreeVisible)
+            {
+                return;
+            }
+            flock.IsSubtreeVisible = false;
+            FaunaMemberState[] members = flock.Members;
+            for (int m = 0; m < members.Length; m++)
+            {
+                ref FaunaMemberState st = ref members[m];
+                st.CullStateInitialized = true;
+                if (!st.IsDistanceCulled)
+                {
+                    st.IsDistanceCulled = true;
+                    if (st.Root != null)
+                    {
+                        st.Root.gameObject.SetActive(false);
+                    }
+                }
+            }
+        }
+
+        private static void RestoreFlockMembers(HabitatFlockRuntime flock)
+        {
+            flock.IsSubtreeVisible = true;
+            FaunaMemberState[] members = flock.Members;
+            for (int m = 0; m < members.Length; m++)
+            {
+                ref FaunaMemberState st = ref members[m];
+                if (st.IsDistanceCulled)
+                {
+                    st.IsDistanceCulled = false;
+                    if (st.Root != null)
+                    {
+                        st.Root.gameObject.SetActive(true);
+                    }
+                }
+            }
+        }
+
+        private static void UpdateMemberDistanceCulling(ref FaunaMemberState st, Vector3 camPos, float showSq, float hideSq)
+        {
+            float mDistSq = (st.Root.position - camPos).sqrMagnitude;
+            bool wantCulled;
+            if (!st.CullStateInitialized)
+            {
+                st.CullStateInitialized = true;
+                wantCulled = mDistSq > showSq;
+            }
+            else if (st.IsDistanceCulled)
+            {
+                wantCulled = mDistSq > showSq;
+            }
+            else
+            {
+                wantCulled = mDistSq > hideSq;
+            }
+
+            if (wantCulled != st.IsDistanceCulled)
+            {
+                st.IsDistanceCulled = wantCulled;
+                st.Root.gameObject.SetActive(!wantCulled);
             }
         }
 
@@ -938,11 +1388,12 @@ namespace FreeGuy.Simulation
             float wz = st.AnchorXZ.z + Mathf.Sin(st.OrbitPhase) * (wanderR * 0.65f);
             float wy = st.AnchorXZ.y;
 
+            float waterSurfaceY = wy + 0.08f;
             if (_heightSampler != null)
             {
                 float bedY = _heightSampler.SampleTerrainHeight(wx, wz);
-                float waterY = _heightSampler.SampleWaterSurfaceY(wx, wz);
-                wy = Mathf.Clamp(bedY, waterY - 0.18f, bedY);
+                waterSurfaceY = _heightSampler.SampleWaterSurfaceY(wx, wz);
+                wy = Mathf.Clamp(bedY, waterSurfaceY - 0.18f, bedY);
             }
 
             float targetYaw = st.OrbitPhase + Mathf.PI * 0.5f;
@@ -1026,10 +1477,45 @@ namespace FreeGuy.Simulation
                 st.PreyMinnow.localScale = showMinnow ? Vector3.one : Vector3.zero;
             }
 
-            // Folded wings tucked neatly at sides (slight balance flick during strike!)
-            float strikeWingFlick = (cycle >= 0.68f && cycle < 0.78f) ? 14f : 0f;
-            if (st.LeftWing != null) st.LeftWing.localRotation = Quaternion.Euler(0f, 72f - strikeWingFlick, -68f + strikeWingFlick);
-            if (st.RightWing != null) st.RightWing.localRotation = Quaternion.Euler(0f, -72f + strikeWingFlick, 68f - strikeWingFlick);
+            // Folded wings tucked sleekly backward (-Z) along sides (slight balance flick during strike!)
+            float strikeWingFlick = (cycle >= 0.68f && cycle < 0.78f) ? 16f : 0f;
+            if (st.LeftWing != null) st.LeftWing.localRotation = Quaternion.Euler(0f, -82f + strikeWingFlick, 14f - strikeWingFlick * 1.4f);
+            if (st.RightWing != null) st.RightWing.localRotation = Quaternion.Euler(0f, 82f - strikeWingFlick, -14f + strikeWingFlick * 1.4f);
+
+            // Zero-GC concentric shallow-water wading ripples & ballistic fish-spear strike splash ring!
+            float wadeDepth = waterSurfaceY - nextPos.y;
+            bool inShallowWater = wadeDepth > -0.04f;
+            float rippleY = Mathf.Clamp(wadeDepth + 0.022f, 0.015f, 0.34f);
+            Quaternion levelRippleRot = Quaternion.Euler(-st.SmoothedPitchDeg, 0f, 0f);
+            if (st.WadingRipple != null)
+            {
+                if (inShallowWater)
+                {
+                    float anklePulse = 0.78f + 0.28f * Mathf.Abs(Mathf.Sin(st.WalkPhase + st.PhaseSeed)) * (0.35f + 0.65f * st.GaitBlend);
+                    st.WadingRipple.localPosition = new Vector3(0f, rippleY, 0f);
+                    st.WadingRipple.localRotation = levelRippleRot;
+                    st.WadingRipple.localScale = new Vector3(anklePulse, 1f, anklePulse);
+                }
+                else
+                {
+                    st.WadingRipple.localScale = Vector3.zero;
+                }
+            }
+            if (st.StrikeRipple != null)
+            {
+                if (inShallowWater && cycle >= 0.69f && cycle < 0.94f)
+                {
+                    float su = (cycle - 0.69f) / 0.25f;
+                    float splashR = Mathf.Lerp(0.32f, 1.58f, su) * (1.0f - su * 0.28f);
+                    st.StrikeRipple.localPosition = new Vector3(0f, rippleY, 0.48f);
+                    st.StrikeRipple.localRotation = levelRippleRot;
+                    st.StrikeRipple.localScale = su < 0.92f ? new Vector3(splashR, 1f, splashR) : Vector3.zero;
+                }
+                else
+                {
+                    st.StrikeRipple.localScale = Vector3.zero;
+                }
+            }
         }
 
         private void StepSwimmingWaterfowl(HabitatFlockRuntime flock, ref FaunaMemberState st, int index, float t, float dt)
@@ -1058,6 +1544,14 @@ namespace FreeGuy.Simulation
 
             Vector3 nextPos = Vector3.Lerp(st.Root.position, new Vector3(wx, waterY + 0.03f + bobY, wz), 1.0f - Mathf.Exp(-5.0f * dt));
             st.Root.SetPositionAndRotation(nextPos, Quaternion.Euler(0f, st.SmoothedYawRad * Mathf.Rad2Deg, roll));
+
+            if (st.WadingRipple != null)
+            {
+                float wakePulse = 0.88f + 0.16f * Mathf.Sin(t * 4.2f + st.PhaseSeed);
+                st.WadingRipple.localPosition = new Vector3(0f, -0.012f - bobY * 0.6f, -0.06f);
+                st.WadingRipple.localRotation = Quaternion.Euler(0f, 0f, -roll);
+                st.WadingRipple.localScale = new Vector3(wakePulse, 1f, wakePulse * 1.25f);
+            }
         }
 
         private void StepAquaticFish(HabitatFlockRuntime flock, ref FaunaMemberState st, int index, float t, float dt)
@@ -1145,13 +1639,31 @@ namespace FreeGuy.Simulation
                     st.OrbitPhase = Mathf.Repeat(st.OrbitPhase + angVel * dt, Mathf.PI * 2.0f);
                 }
 
-                float targetX = st.AnchorXZ.x + Mathf.Cos(st.OrbitPhase) * radius;
-                float targetZ = st.AnchorXZ.z + Mathf.Sin(st.OrbitPhase) * (radius * 0.78f);
+                float targetX;
+                float targetZ;
+                if (flock.PatrolWaypoints != null && flock.PatrolWaypoints.Length >= 2)
+                {
+                    float u = st.OrbitPhase / (Mathf.PI * 2.0f);
+                    float fIdx = u * flock.PatrolWaypoints.Length;
+                    int i0 = Mathf.Clamp(Mathf.FloorToInt(fIdx) % flock.PatrolWaypoints.Length, 0, flock.PatrolWaypoints.Length - 1);
+                    int i1 = (i0 + 1) % flock.PatrolWaypoints.Length;
+                    float frac = fIdx - Mathf.Floor(fIdx);
+                    Vector3 wpA = flock.PatrolWaypoints[i0];
+                    Vector3 wpB = flock.PatrolWaypoints[i1];
+                    targetX = wpA.x + (wpB.x - wpA.x) * frac;
+                    targetZ = wpA.z + (wpB.z - wpA.z) * frac;
+                    moveTangent = new Vector3(wpB.x - wpA.x, 0f, wpB.z - wpA.z);
+                }
+                else
+                {
+                    targetX = st.AnchorXZ.x + Mathf.Cos(st.OrbitPhase) * radius;
+                    targetZ = st.AnchorXZ.z + Mathf.Sin(st.OrbitPhase) * (radius * 0.78f);
+                    moveTangent = new Vector3(-Mathf.Sin(st.OrbitPhase), 0f, Mathf.Cos(st.OrbitPhase) * 0.78f);
+                }
                 float lerpAlpha = 1.0f - Mathf.Exp(-4.2f * dt);
                 wx = Mathf.Lerp(cur.x, targetX, lerpAlpha);
                 wz = Mathf.Lerp(cur.z, targetZ, lerpAlpha);
 
-                moveTangent = new Vector3(-Mathf.Sin(st.OrbitPhase), 0f, Mathf.Cos(st.OrbitPhase) * 0.78f);
                 if (moveTangent.sqrMagnitude > 1e-6f) moveTangent.Normalize();
                 else moveTangent = Vector3.forward;
             }
@@ -1259,10 +1771,10 @@ namespace FreeGuy.Simulation
                 }
 
                 float balanceFlutter = Mathf.Repeat(t * 0.19f + st.PhaseSeed, 1.0f) > 0.90f
-                    ? Mathf.Abs(Mathf.Sin(t * 18.0f)) * 22.0f
+                    ? Mathf.Abs(Mathf.Sin(t * 18.0f)) * 28.0f
                     : 0f;
-                if (st.PerchedWingL != null) st.PerchedWingL.localRotation = Quaternion.Euler(0f, 74f - balanceFlutter, -70f + balanceFlutter);
-                if (st.PerchedWingR != null) st.PerchedWingR.localRotation = Quaternion.Euler(0f, -74f + balanceFlutter, 70f - balanceFlutter);
+                if (st.PerchedWingL != null) st.PerchedWingL.localRotation = Quaternion.Euler(0f, -82f + balanceFlutter * 1.8f, 14f - balanceFlutter * 1.3f);
+                if (st.PerchedWingR != null) st.PerchedWingR.localRotation = Quaternion.Euler(0f,  82f - balanceFlutter * 1.8f, -14f + balanceFlutter * 1.3f);
             }
         }
 
@@ -1526,12 +2038,43 @@ namespace FreeGuy.Simulation
             if (st.RightWing != null) st.RightWing.localRotation = Quaternion.Euler(0f, 0f, wingDeg);
         }
 
+        private static bool IsVertexColorAlbedoMaterial(Material mat)
+        {
+            return mat != null
+                && mat.HasProperty("_UseVertexColorAlbedo")
+                && mat.GetFloat("_UseVertexColorAlbedo") > 0.5f;
+        }
+
+        private void OnDestroy()
+        {
+            if (_cachedRuntimeMat != null)
+            {
+                if (Application.isPlaying)
+                {
+                    Destroy(_cachedRuntimeMat);
+                }
+                else
+                {
+                    DestroyImmediate(_cachedRuntimeMat);
+                }
+                _cachedRuntimeMat = null;
+            }
+        }
+
         private Material ResolveSharedGouacheMaterial()
         {
+            if (IsVertexColorAlbedoMaterial(vertexColorFallbackMaterial))
+            {
+                if (vertexColorFallbackMaterial.enableInstancing)
+                {
+                    vertexColorFallbackMaterial.enableInstancing = false;
+                }
+                return vertexColorFallbackMaterial;
+            }
             if (egretPrefab != null)
             {
                 MeshRenderer r = egretPrefab.GetComponentInChildren<MeshRenderer>();
-                if (r != null && r.sharedMaterial != null)
+                if (r != null && IsVertexColorAlbedoMaterial(r.sharedMaterial))
                 {
                     if (r.sharedMaterial.enableInstancing) r.sharedMaterial.enableInstancing = false;
                     return r.sharedMaterial;
@@ -1540,7 +2083,7 @@ namespace FreeGuy.Simulation
             if (buffaloPrefab != null)
             {
                 MeshRenderer r = buffaloPrefab.GetComponentInChildren<MeshRenderer>();
-                if (r != null && r.sharedMaterial != null)
+                if (r != null && IsVertexColorAlbedoMaterial(r.sharedMaterial))
                 {
                     if (r.sharedMaterial.enableInstancing) r.sharedMaterial.enableInstancing = false;
                     return r.sharedMaterial;
@@ -1569,6 +2112,7 @@ namespace FreeGuy.Simulation
             go.AddComponent<MeshFilter>().sharedMesh = mesh;
             MeshRenderer mr = go.AddComponent<MeshRenderer>();
             mr.sharedMaterial = mat;
+            mr.SetPropertyBlock(null);
             mr.shadowCastingMode = castShadows ? ShadowCastingMode.On : ShadowCastingMode.Off;
             mr.receiveShadows = true;
         }
@@ -1634,85 +2178,132 @@ namespace FreeGuy.Simulation
             return root;
         }
 
+        private static Mesh GetOrCreateWadingRippleMesh()
+        {
+            if (_sharedWadingRippleMesh != null) return _sharedWadingRippleMesh;
+
+            OrganicFaunaSculptor s = new OrganicFaunaSculptor();
+            Color32 innerFoam = GhibliMeshBuilder.Hex("#eefaf7");
+            Color32 outerJade = GhibliMeshBuilder.Hex("#78ddd0");
+            s.AddHorizontalRippleRing(0.11f, 0.155f, innerFoam, 20);
+            s.AddHorizontalRippleRing(0.24f, 0.285f, outerJade, 24);
+            _sharedWadingRippleMesh = s.ToMesh("RuntimeFaunaWadingRipple_Mesh");
+            return _sharedWadingRippleMesh;
+        }
+
         private static void EnsureWadingEgretMeshes()
         {
             if (_sharedWadingEgretBodyMesh != null) return;
 
-            Color32 ivoryPlumage = GhibliMeshBuilder.Hex("#f9f8f2");
-            Color32 shadowPlume  = GhibliMeshBuilder.Hex("#e6e8ec");
+            Color32 ivoryPlumage = GhibliMeshBuilder.Hex("#faf9f4");
+            Color32 shadowPlume  = GhibliMeshBuilder.Hex("#e4e8ee");
             Color32 beakGold     = GhibliMeshBuilder.Hex("#e8a526");
-            Color32 eyeDark      = GhibliMeshBuilder.Hex("#1f2429");
             Color32 legSlate     = GhibliMeshBuilder.Hex("#475159");
             Color32 toeYellow    = GhibliMeshBuilder.Hex("#d4b43b");
             Color32 silverFish   = GhibliMeshBuilder.Hex("#dce6ef");
 
-            // 1. Streamlined teardrop wading egret body
-            GhibliMeshBuilder body = new GhibliMeshBuilder();
-            body.AddCylinderY(new Vector3(0f, 0.42f, -0.34f), 0.56f, 0.045f, 0.145f, 8, ivoryPlumage, Quaternion.Euler(86f, 0f, 0f));
-            body.AddCylinderY(new Vector3(0f, 0.44f,  0.22f), 0.18f, 0.145f, 0.065f, 8, ivoryPlumage, Quaternion.Euler(84f, 0f, 0f));
-            body.AddBox(new Vector3(0f, 0.46f, -0.32f), new Vector3(0.09f, 0.03f, 0.22f), shadowPlume, Quaternion.Euler(-8f, 0f, 0f));
+            // 1. Smooth teardrop wading egret body
+            OrganicFaunaSculptor body = new OrganicFaunaSculptor();
+            body.AddAnatomicalLoft(
+                new[]
+                {
+                    new LoftStation(new Vector3(0f, 0.43f, -0.36f), 0.025f, 0.020f, 0.018f, shadowPlume, shadowPlume),
+                    new LoftStation(new Vector3(0f, 0.44f, -0.22f), 0.075f, 0.055f, 0.055f, ivoryPlumage, shadowPlume),
+                    new LoftStation(new Vector3(0f, 0.44f, -0.04f), 0.128f, 0.105f, 0.115f, ivoryPlumage, shadowPlume),
+                    new LoftStation(new Vector3(0f, 0.45f,  0.14f), 0.136f, 0.115f, 0.120f, ivoryPlumage, shadowPlume),
+                    new LoftStation(new Vector3(0f, 0.46f,  0.27f), 0.088f, 0.082f, 0.085f, ivoryPlumage, shadowPlume),
+                    new LoftStation(new Vector3(0f, 0.47f,  0.34f), 0.036f, 0.038f, 0.038f, ivoryPlumage, ivoryPlumage)
+                },
+                14);
             _sharedWadingEgretBodyMesh = body.ToMesh("RuntimeWadingEgretBody_Mesh");
 
-            // 2. Lower S-curve neck segment (pivots at breast (0, 0.46, 0.24) up to (0, 0.24, -0.05))
-            GhibliMeshBuilder neckLo = new GhibliMeshBuilder();
-            neckLo.AddTubeAlongPolyline(
+            // 2. Smooth lower S-curve neck segment (pivots at breast (0, 0.46, 0.24) up to (0, 0.24, -0.05))
+            OrganicFaunaSculptor neckLo = new OrganicFaunaSculptor();
+            neckLo.AddSmoothSweptTube(
                 new[]
                 {
                     new Vector3(0f, -0.03f, -0.02f),
-                    new Vector3(0f,  0.11f,  0.04f),
+                    new Vector3(0f,  0.05f,  0.03f),
+                    new Vector3(0f,  0.15f,  0.02f),
                     new Vector3(0f,  0.25f, -0.05f)
                 },
-                0.052f, 0.038f, 7, ivoryPlumage, ivoryPlumage);
+                new[] { new Vector2(0.054f, 0.056f), new Vector2(0.046f, 0.048f), new Vector2(0.041f, 0.042f), new Vector2(0.038f, 0.038f) },
+                new[] { ivoryPlumage, ivoryPlumage, ivoryPlumage, ivoryPlumage },
+                10);
             _sharedWadingEgretNeckLowerMesh = neckLo.ToMesh("RuntimeWadingEgretNeckLo_Mesh");
 
-            // 3. Upper S-curve neck + head + occipital plume + golden dagger beak (pivots at (0, 0.24, -0.05))
-            GhibliMeshBuilder headBeak = new GhibliMeshBuilder();
-            headBeak.AddTubeAlongPolyline(
+            // 3. Smooth upper S-curve neck + rounded head + occipital plume + golden dagger beak (pivots at (0, 0.24, -0.05))
+            OrganicFaunaSculptor headBeak = new OrganicFaunaSculptor();
+            headBeak.AddSmoothSweptTube(
                 new[]
                 {
                     new Vector3(0f, -0.02f,  0.00f),
-                    new Vector3(0f,  0.09f,  0.03f),
-                    new Vector3(0f,  0.14f,  0.11f)
+                    new Vector3(0f,  0.07f,  0.02f),
+                    new Vector3(0f,  0.14f,  0.09f)
                 },
-                0.038f, 0.034f, 7, ivoryPlumage, ivoryPlumage);
-            headBeak.AddCylinderY(new Vector3(0f, 0.14f, 0.08f), 0.10f, 0.040f, 0.032f, 7, ivoryPlumage, Quaternion.Euler(88f, 0f, 0f));
-            headBeak.AddBox(new Vector3(-0.034f, 0.15f, 0.13f), new Vector3(0.012f, 0.016f, 0.018f), eyeDark);
-            headBeak.AddBox(new Vector3( 0.034f, 0.15f, 0.13f), new Vector3(0.012f, 0.016f, 0.018f), eyeDark);
-            headBeak.AddTubeAlongPolyline(
-                new[] { new Vector3(0f, 0.16f, 0.07f), new Vector3(0f, 0.19f, -0.06f) },
-                0.012f, 0.004f, 5, ivoryPlumage, shadowPlume);
-            headBeak.AddCylinderY(new Vector3(0f, 0.13f, 0.17f), 0.26f, 0.026f, 0.004f, 6, beakGold, Quaternion.Euler(96f, 0f, 0f));
+                new[] { new Vector2(0.038f, 0.038f), new Vector2(0.035f, 0.036f), new Vector2(0.036f, 0.036f) },
+                new[] { ivoryPlumage, ivoryPlumage, ivoryPlumage },
+                10);
+            headBeak.AddSmoothEllipsoid(new Vector3(0f, 0.145f, 0.125f), new Vector3(0.042f, 0.040f, 0.056f), 6, 10, shadowPlume, ivoryPlumage);
+            AppendSmoothCreatureEyes(headBeak, 0.036f, 0.152f, 0.142f, 0.011f);
+            headBeak.AddSmoothSweptTube(
+                new[] { new Vector3(0f, 0.165f, 0.08f), new Vector3(0f, 0.185f, 0.01f), new Vector3(0f, 0.195f, -0.06f) },
+                new[] { new Vector2(0.012f, 0.010f), new Vector2(0.008f, 0.007f), new Vector2(0.003f, 0.003f) },
+                new[] { ivoryPlumage, ivoryPlumage, shadowPlume },
+                6);
+            headBeak.AddSmoothSweptTube(
+                new[] { new Vector3(0f, 0.138f, 0.165f), new Vector3(0f, 0.125f, 0.30f), new Vector3(0f, 0.112f, 0.42f) },
+                new[] { new Vector2(0.024f, 0.022f), new Vector2(0.013f, 0.012f), new Vector2(0.003f, 0.003f) },
+                new[] { beakGold, beakGold, beakGold },
+                8);
             _sharedWadingEgretHeadBeakMesh = headBeak.ToMesh("RuntimeWadingEgretHeadBeak_Mesh");
 
             // 4. Articulated wading stilt leg (pivots at hip y = 0.41 -> yellow wading toes flush at y = -0.41)
-            GhibliMeshBuilder leg = new GhibliMeshBuilder();
-            leg.AddTubeAlongPolyline(
+            OrganicFaunaSculptor leg = new OrganicFaunaSculptor();
+            leg.AddSmoothSweptTube(
                 new[]
                 {
                     new Vector3(0f,  0.03f,  0.00f),
                     new Vector3(0f, -0.18f, -0.03f),
                     new Vector3(0f, -0.40f,  0.01f)
                 },
-                0.022f, 0.014f, 5, legSlate, legSlate);
-            leg.AddBox(new Vector3( 0.00f, -0.405f, 0.045f), new Vector3(0.014f, 0.012f, 0.085f), toeYellow);
-            leg.AddBox(new Vector3(-0.022f, -0.405f, 0.038f), new Vector3(0.012f, 0.012f, 0.072f), toeYellow, Quaternion.Euler(0f, -22f, 0f));
-            leg.AddBox(new Vector3( 0.022f, -0.405f, 0.038f), new Vector3(0.012f, 0.012f, 0.072f), toeYellow, Quaternion.Euler(0f,  22f, 0f));
+                new[] { new Vector2(0.022f, 0.024f), new Vector2(0.016f, 0.017f), new Vector2(0.013f, 0.013f) },
+                new[] { legSlate, legSlate, legSlate },
+                7);
+            for (int tIdx = -1; tIdx <= 1; tIdx++)
+            {
+                float yaw = tIdx * 24f;
+                Vector3 dir = Quaternion.Euler(0f, yaw, 0f) * Vector3.forward;
+                leg.AddSmoothSweptTube(
+                    new[] { new Vector3(0f, -0.404f, 0.01f), new Vector3(0f, -0.406f, 0.01f) + dir * 0.078f },
+                    new[] { new Vector2(0.008f, 0.006f), new Vector2(0.005f, 0.004f) },
+                    new[] { toeYellow, toeYellow },
+                    5);
+            }
             _sharedWadingEgretLegMesh = leg.ToMesh("RuntimeWadingEgretLeg_Mesh");
 
-            // 5. Wings & tiny silver prey minnow
-            GhibliMeshBuilder wL = new GhibliMeshBuilder();
-            wL.AddBox(new Vector3(-0.32f, 0f,  0.02f), new Vector3(0.64f, 0.040f, 0.32f), GhibliMeshBuilder.Hex("#ffffff"));
-            wL.AddBox(new Vector3(-0.72f, 0f, -0.04f), new Vector3(0.38f, 0.028f, 0.22f), ivoryPlumage, Quaternion.Euler(0f, 12f, 0f));
-            _sharedWadingEgretWingLMesh = wL.ToMesh("RuntimeWadingEgretWingL_Mesh");
+            // 5. Rounded cambered wings & silver prey minnow
+            for (int side = -1; side <= 1; side += 2)
+            {
+                OrganicFaunaSculptor w = new OrganicFaunaSculptor();
+                w.AddSmoothSweptTube(
+                    new[]
+                    {
+                        new Vector3(side * 0.02f, 0f,  0.03f),
+                        new Vector3(side * 0.34f, 0.01f,  0.01f),
+                        new Vector3(side * 0.68f, 0.005f, -0.03f),
+                        new Vector3(side * 0.90f, 0f, -0.08f)
+                    },
+                    new[] { new Vector2(0.14f, 0.024f), new Vector2(0.15f, 0.020f), new Vector2(0.11f, 0.014f), new Vector2(0.035f, 0.008f) },
+                    new[] { ivoryPlumage, GhibliMeshBuilder.Hex("#ffffff"), ivoryPlumage, shadowPlume },
+                    10);
+                if (side < 0) _sharedWadingEgretWingLMesh = w.ToMesh("RuntimeWadingEgretWingL_Mesh");
+                else _sharedWadingEgretWingRMesh = w.ToMesh("RuntimeWadingEgretWingR_Mesh");
+            }
 
-            GhibliMeshBuilder wR = new GhibliMeshBuilder();
-            wR.AddBox(new Vector3(0.32f, 0f,  0.02f), new Vector3(0.64f, 0.040f, 0.32f), GhibliMeshBuilder.Hex("#ffffff"));
-            wR.AddBox(new Vector3(0.72f, 0f, -0.04f), new Vector3(0.38f, 0.028f, 0.22f), ivoryPlumage, Quaternion.Euler(0f, -12f, 0f));
-            _sharedWadingEgretWingRMesh = wR.ToMesh("RuntimeWadingEgretWingR_Mesh");
-
-            GhibliMeshBuilder fish = new GhibliMeshBuilder();
-            fish.AddCylinderY(new Vector3(-0.06f, 0f, 0f), 0.12f, 0.014f, 0.010f, 5, silverFish, Quaternion.Euler(0f, 0f, -90f));
-            fish.AddBox(new Vector3(0.07f, 0f, 0f), new Vector3(0.035f, 0.024f, 0.006f), silverFish);
+            OrganicFaunaSculptor fish = new OrganicFaunaSculptor();
+            fish.AddSmoothEllipsoid(Vector3.zero, new Vector3(0.065f, 0.016f, 0.011f), 5, 8, silverFish, silverFish);
+            fish.AddSmoothEllipsoid(new Vector3(0.072f, 0f, 0f), new Vector3(0.022f, 0.018f, 0.004f), 4, 6, silverFish, silverFish);
             _sharedPreyMinnowMesh = fish.ToMesh("RuntimePreyMinnow_Mesh");
         }
 
@@ -1730,12 +2321,20 @@ namespace FreeGuy.Simulation
 
             state.LegBL = CreateArticulatedPart(root.transform, "LegBL", new Vector3(-0.052f, 0.41f, -0.02f), _sharedWadingEgretLegMesh, mat, true);
             state.LegBR = CreateArticulatedPart(root.transform, "LegBR", new Vector3( 0.052f, 0.41f, -0.02f), _sharedWadingEgretLegMesh, mat, true);
-            state.LeftWing = CreateArticulatedPart(root.transform, "WingLeft", new Vector3(-0.11f, 0.46f, 0.02f), _sharedWadingEgretWingLMesh, mat, false);
-            state.RightWing = CreateArticulatedPart(root.transform, "WingRight", new Vector3(0.11f, 0.46f, 0.02f), _sharedWadingEgretWingRMesh, mat, false);
+            state.LeftWing = CreateArticulatedPart(root.transform, "WingLeft", new Vector3(-0.105f, 0.46f, 0.04f), _sharedWadingEgretWingLMesh, mat, false);
+            state.RightWing = CreateArticulatedPart(root.transform, "WingRight", new Vector3(0.105f, 0.46f, 0.04f), _sharedWadingEgretWingRMesh, mat, false);
+            if (state.LeftWing != null) state.LeftWing.localRotation = Quaternion.Euler(0f, -82f, 14f);
+            if (state.RightWing != null) state.RightWing.localRotation = Quaternion.Euler(0f,  82f, -14f);
+
             state.NeckHead = CreateArticulatedPart(root.transform, "NeckHead", new Vector3(0f, 0.46f, 0.24f), _sharedWadingEgretNeckLowerMesh, mat, true);
             state.UpperHeadBeak = CreateArticulatedPart(state.NeckHead, "UpperHeadBeak", new Vector3(0f, 0.24f, -0.05f), _sharedWadingEgretHeadBeakMesh, mat, true);
             state.PreyMinnow = CreateArticulatedPart(state.UpperHeadBeak, "PreyMinnow", new Vector3(0f, 0.11f, 0.36f), _sharedPreyMinnowMesh, mat, false);
             if (state.PreyMinnow != null) state.PreyMinnow.localScale = Vector3.zero;
+
+            Mesh rippleMesh = GetOrCreateWadingRippleMesh();
+            state.WadingRipple = CreateArticulatedPart(root.transform, "WadingRipple", new Vector3(0f, 0.04f, 0f), rippleMesh, mat, false);
+            state.StrikeRipple = CreateArticulatedPart(root.transform, "StrikeRipple", new Vector3(0f, 0.04f, 0.48f), rippleMesh, mat, false);
+            if (state.StrikeRipple != null) state.StrikeRipple.localScale = Vector3.zero;
 
             float sc = 0.94f + (memberIndex % 3) * 0.07f;
             root.transform.localScale = Vector3.one * sc;
@@ -1747,31 +2346,76 @@ namespace FreeGuy.Simulation
             if (_sharedPerchedEgretBodyMesh != null) return;
 
             Color32 ivory = GhibliMeshBuilder.Hex("#fcfbf7");
+            Color32 plumeShade = GhibliMeshBuilder.Hex("#e5e8ee");
+            Color32 buffCrown = GhibliMeshBuilder.Hex("#f4dfb6");
             Color32 beakGold = GhibliMeshBuilder.Hex("#e8a526");
-            Color32 legYellow = GhibliMeshBuilder.Hex("#6e7652");
-            Color32 eyeDark = GhibliMeshBuilder.Hex("#1f2429");
+            Color32 legYellow = GhibliMeshBuilder.Hex("#636b48");
 
-            GhibliMeshBuilder b = new GhibliMeshBuilder();
-            b.AddCylinderY(new Vector3(0f, 0.34f, -0.24f), 0.44f, 0.04f, 0.115f, 8, ivory, Quaternion.Euler(80f, 0f, 0f));
-            b.AddCylinderY(new Vector3(0f, 0.36f,  0.14f), 0.14f, 0.115f, 0.05f, 8, ivory, Quaternion.Euler(78f, 0f, 0f));
-            b.AddCylinderY(new Vector3(-0.045f, 0f, 0f), 0.32f, 0.015f, 0.018f, 5, legYellow);
-            b.AddCylinderY(new Vector3( 0.045f, 0f, 0f), 0.32f, 0.015f, 0.018f, 5, legYellow);
+            // Plump rounded Studio Ghibli Cattle Egret (Cò Trắng) body & dainty gripping legs
+            OrganicFaunaSculptor b = new OrganicFaunaSculptor();
+            b.AddAnatomicalLoft(
+                new[]
+                {
+                    new LoftStation(new Vector3(0f, 0.29f, -0.26f), 0.022f, 0.018f, 0.016f, plumeShade, plumeShade),
+                    new LoftStation(new Vector3(0f, 0.31f, -0.14f), 0.068f, 0.052f, 0.052f, ivory, plumeShade),
+                    new LoftStation(new Vector3(0f, 0.33f,  0.00f), 0.104f, 0.088f, 0.095f, ivory, plumeShade),
+                    new LoftStation(new Vector3(0f, 0.34f,  0.12f), 0.098f, 0.085f, 0.090f, ivory, plumeShade),
+                    new LoftStation(new Vector3(0f, 0.35f,  0.20f), 0.052f, 0.052f, 0.052f, ivory, ivory)
+                },
+                14);
+            foreach (float lx in new[] { -0.042f, 0.042f })
+            {
+                b.AddSmoothSweptTube(
+                    new[] { new Vector3(lx, 0.28f, 0.00f), new Vector3(lx, 0.14f, -0.015f), new Vector3(lx, 0.005f, 0.005f) },
+                    new[] { new Vector2(0.018f, 0.018f), new Vector2(0.012f, 0.012f), new Vector2(0.010f, 0.010f) },
+                    new[] { legYellow, legYellow, legYellow },
+                    6);
+                b.AddSmoothSweptTube(
+                    new[] { new Vector3(lx, 0.008f, -0.02f), new Vector3(lx, 0.006f, 0.055f) },
+                    new[] { new Vector2(0.012f, 0.006f), new Vector2(0.008f, 0.005f) },
+                    new[] { legYellow, legYellow },
+                    5);
+            }
             _sharedPerchedEgretBodyMesh = b.ToMesh("RuntimePerchedCattleEgretBody_Mesh");
 
-            GhibliMeshBuilder nh = new GhibliMeshBuilder();
-            nh.AddTubeAlongPolyline(
+            // Graceful S-tucked cattle egret neck, warm buff breeding crown tint & tapered golden beak
+            OrganicFaunaSculptor nh = new OrganicFaunaSculptor();
+            nh.AddSmoothSweptTube(
                 new[]
                 {
                     new Vector3(0f, -0.02f,  0.00f),
-                    new Vector3(0f,  0.14f, -0.03f),
-                    new Vector3(0f,  0.24f,  0.06f)
+                    new Vector3(0f,  0.09f, -0.03f),
+                    new Vector3(0f,  0.19f,  0.03f)
                 },
-                0.042f, 0.032f, 7, ivory, ivory);
-            nh.AddCylinderY(new Vector3(0f, 0.24f, 0.04f), 0.08f, 0.036f, 0.028f, 7, ivory, Quaternion.Euler(88f, 0f, 0f));
-            nh.AddBox(new Vector3(-0.030f, 0.25f, 0.08f), new Vector3(0.010f, 0.014f, 0.014f), eyeDark);
-            nh.AddBox(new Vector3( 0.030f, 0.25f, 0.08f), new Vector3(0.010f, 0.014f, 0.014f), eyeDark);
-            nh.AddCylinderY(new Vector3(0f, 0.23f, 0.11f), 0.18f, 0.022f, 0.004f, 6, beakGold, Quaternion.Euler(95f, 0f, 0f));
+                new[] { new Vector2(0.042f, 0.044f), new Vector2(0.034f, 0.036f), new Vector2(0.032f, 0.032f) },
+                new[] { ivory, ivory, ivory },
+                10);
+            nh.AddSmoothEllipsoid(new Vector3(0f, 0.215f, 0.058f), new Vector3(0.038f, 0.038f, 0.048f), 6, 10, ivory, buffCrown);
+            AppendSmoothCreatureEyes(nh, 0.032f, 0.222f, 0.076f, 0.009f);
+            nh.AddSmoothSweptTube(
+                new[] { new Vector3(0f, 0.208f, 0.095f), new Vector3(0f, 0.196f, 0.225f) },
+                new[] { new Vector2(0.020f, 0.018f), new Vector2(0.003f, 0.003f) },
+                new[] { beakGold, beakGold },
+                8);
             _sharedPerchedEgretNeckHeadMesh = nh.ToMesh("RuntimePerchedCattleEgretNeck_Mesh");
+
+            // Proportionate teardrop cattle-egret wings (tucked backward along -Z at rest, opening gracefully on balance flutter!)
+            for (int side = -1; side <= 1; side += 2)
+            {
+                OrganicFaunaSculptor w = new OrganicFaunaSculptor();
+                w.AddSmoothSweptTube(
+                    new[]
+                    {
+                        new Vector3(side * 0.01f, 0f,  0.01f),
+                        new Vector3(side * 0.15f, 0.005f,  0.00f),
+                        new Vector3(side * 0.30f, 0f, -0.02f)
+                    },
+                    new[] { new Vector2(0.075f, 0.018f), new Vector2(0.072f, 0.015f), new Vector2(0.024f, 0.007f) },
+                    new[] { ivory, ivory, plumeShade },
+                    9);
+                if (side < 0) _sharedPerchedEgretWingLMesh = w.ToMesh("RuntimePerchedCattleEgretWingL_Mesh");
+                else _sharedPerchedEgretWingRMesh = w.ToMesh("RuntimePerchedCattleEgretWingR_Mesh");
+            }
         }
 
         private GameObject BuildRiverSwallowObject(Material mat, int memberIndex)
@@ -1849,11 +2493,31 @@ namespace FreeGuy.Simulation
         private static Mesh GetOrCreateDuckMesh()
         {
             if (_sharedDuckMesh != null) return _sharedDuckMesh;
-            GhibliMeshBuilder b = new GhibliMeshBuilder();
-            b.AddBox(new Vector3(0f, 0.12f, 0f), new Vector3(0.32f, 0.20f, 0.52f), GhibliMeshBuilder.Hex("#d8cec0"));
-            b.AddBox(new Vector3(0f, 0.28f, 0.20f), new Vector3(0.16f, 0.20f, 0.16f), GhibliMeshBuilder.Hex("#2b737a"));
-            b.AddBox(new Vector3(0f, 0.30f, 0.34f), new Vector3(0.10f, 0.06f, 0.16f), GhibliMeshBuilder.Hex("#e3a329"));
-            _sharedDuckMesh = b.ToMesh("RuntimeMallardDuck_Mesh");
+            Color32 bodyBuff  = GhibliMeshBuilder.Hex("#dcd2c3");
+            Color32 wingBrown = GhibliMeshBuilder.Hex("#8c735b");
+            Color32 headTeal  = GhibliMeshBuilder.Hex("#246f75");
+            Color32 neckRing  = GhibliMeshBuilder.Hex("#f7f4ec");
+            Color32 billGold  = GhibliMeshBuilder.Hex("#e5a528");
+
+            OrganicFaunaSculptor s = new OrganicFaunaSculptor();
+            s.AddAnatomicalLoft(
+                new[]
+                {
+                    new LoftStation(new Vector3(0f, 0.16f, -0.28f), 0.032f, 0.026f, 0.020f, wingBrown, bodyBuff),
+                    new LoftStation(new Vector3(0f, 0.13f, -0.14f), 0.125f, 0.088f, 0.075f, wingBrown, bodyBuff),
+                    new LoftStation(new Vector3(0f, 0.12f,  0.02f), 0.155f, 0.105f, 0.092f, wingBrown, bodyBuff),
+                    new LoftStation(new Vector3(0f, 0.13f,  0.16f), 0.132f, 0.098f, 0.085f, bodyBuff, bodyBuff),
+                    new LoftStation(new Vector3(0f, 0.15f,  0.25f), 0.068f, 0.062f, 0.058f, bodyBuff, bodyBuff)
+                },
+                14);
+            s.AddSmoothSweptTube(
+                new[] { new Vector3(0f, 0.16f, 0.18f), new Vector3(0f, 0.24f, 0.21f), new Vector3(0f, 0.30f, 0.20f) },
+                new[] { new Vector2(0.062f, 0.062f), new Vector2(0.052f, 0.052f), new Vector2(0.055f, 0.055f) },
+                new[] { bodyBuff, neckRing, headTeal },
+                10);
+            s.AddSmoothEllipsoid(new Vector3(0f, 0.32f, 0.22f), new Vector3(0.068f, 0.065f, 0.078f), 6, 10, headTeal, headTeal);
+            s.AddSmoothEllipsoid(new Vector3(0f, 0.30f, 0.33f), new Vector3(0.042f, 0.020f, 0.068f), 5, 8, billGold, billGold);
+            _sharedDuckMesh = s.ToMesh("RuntimeMallardDuck_Mesh");
             return _sharedDuckMesh;
         }
 
@@ -1949,6 +2613,7 @@ namespace FreeGuy.Simulation
 
         // =====================================================================
         // Articulated 4-Limb + NeckHead + Tail Quadruped Species Kit Builders
+        // (Smooth-normal Studio Ghibli / Hayao Miyazaki anatomical lofts!)
         // =====================================================================
 
         private static Mesh BuildArticulatedLimbMesh(
@@ -1961,29 +2626,166 @@ namespace FreeGuy.Simulation
             Color32 coatCol,
             Color32 hoofCol)
         {
-            GhibliMeshBuilder b = new GhibliMeshBuilder();
+            OrganicFaunaSculptor s = new OrganicFaunaSculptor();
             float hoofH = Mathf.Min(0.11f, pivotHeight * 0.16f);
-            Vector3[] legSpine =
-            {
-                new Vector3(0f,  rShoulder * 0.65f, 0f),
-                new Vector3(0f,  0f, 0f),
-                new Vector3(0f, -pivotHeight * 0.52f, kneeBendZ),
-                new Vector3(0f, -pivotHeight + hoofH * 0.85f, 0.008f)
-            };
-            b.AddTubeAlongPolyline(legSpine, rShoulder, rKnee, 7, coatCol, coatCol, capEnds: true);
-            b.AddCylinderY(new Vector3(0f, -pivotHeight, 0.012f), hoofH, rHoof * 1.06f, rHoof * 0.95f, 7, hoofCol);
-            return b.ToMesh(name);
+            Color32 upperShade = GhibliMeshBuilder.ScaleRgb(coatCol, 1.05f);
+            Color32 pasternCol = GhibliMeshBuilder.ScaleRgb(coatCol, 0.90f);
+
+            s.AddSmoothSweptTube(
+                new[]
+                {
+                    new Vector3(0f,  rShoulder * 0.72f, -0.01f),
+                    new Vector3(0f,  0.02f, 0f),
+                    new Vector3(0f, -pivotHeight * 0.28f, kneeBendZ * 0.45f),
+                    new Vector3(0f, -pivotHeight * 0.52f, kneeBendZ),
+                    new Vector3(0f, -pivotHeight * 0.78f, kneeBendZ * 0.35f + 0.005f),
+                    new Vector3(0f, -pivotHeight + hoofH * 0.88f, 0.010f)
+                },
+                new[]
+                {
+                    new Vector2(rShoulder * 0.92f, rShoulder * 1.12f),
+                    new Vector2(rShoulder,         rShoulder * 1.18f),
+                    new Vector2(rShoulder * 0.78f, rShoulder * 0.86f),
+                    new Vector2(rKnee * 1.04f,     rKnee * 1.08f),
+                    new Vector2(rKnee * 0.82f,     rKnee * 0.84f),
+                    new Vector2(rHoof * 0.94f,     rHoof * 0.96f)
+                },
+                new[] { upperShade, coatCol, coatCol, coatCol, pasternCol, pasternCol },
+                10);
+
+            // Smooth rounded cloven/ungulate hoof resting flush at y = -pivotHeight
+            s.AddAnatomicalLoft(
+                new[]
+                {
+                    new LoftStation(new Vector3(0f, -pivotHeight + 0.006f, -rHoof * 0.85f), rHoof * 0.55f, hoofH * 0.48f, 0.005f, hoofCol, hoofCol),
+                    new LoftStation(new Vector3(0f, -pivotHeight + hoofH * 0.44f, 0.005f),  rHoof * 1.06f, hoofH * 0.56f, hoofH * 0.42f, hoofCol, hoofCol),
+                    new LoftStation(new Vector3(0f, -pivotHeight + hoofH * 0.36f, rHoof * 1.05f), rHoof * 0.72f, hoofH * 0.48f, hoofH * 0.34f, hoofCol, hoofCol)
+                },
+                10);
+            return s.ToMesh(name);
         }
 
-        private static void AppendCreatureEyes(GhibliMeshBuilder b, float halfX, float y, float z)
+        private static void AppendSmoothCreatureEyes(
+            OrganicFaunaSculptor s,
+            float halfX,
+            float y,
+            float z,
+            float radius = 0.020f)
         {
-            Color32 darkEye = GhibliMeshBuilder.Hex("#1c1918");
+            Color32 darkEye = GhibliMeshBuilder.Hex("#1b1817");
             Color32 sparkle = GhibliMeshBuilder.Hex("#ffffff");
-            for (int s = -1; s <= 1; s += 2)
+            for (int side = -1; side <= 1; side += 2)
             {
-                b.AddBox(new Vector3(s * halfX, y, z), new Vector3(0.018f, 0.026f, 0.028f), darkEye);
-                b.AddBox(new Vector3(s * (halfX + 0.004f), y + 0.005f, z + 0.006f), new Vector3(0.012f, 0.010f, 0.010f), sparkle);
+                Vector3 eyeCenter = new Vector3(side * halfX, y, z);
+                s.AddSmoothEllipsoid(eyeCenter, new Vector3(radius * 0.68f, radius, radius * 1.08f), 5, 8, darkEye, darkEye);
+                s.AddSmoothEllipsoid(
+                    eyeCenter + new Vector3(side * radius * 0.48f, radius * 0.28f, radius * 0.34f),
+                    new Vector3(radius * 0.28f, radius * 0.32f, radius * 0.32f),
+                    4, 6, sparkle, sparkle);
             }
+        }
+
+        private static void AppendSmoothCuppedEar(
+            OrganicFaunaSculptor s,
+            Vector3 rootPos,
+            Vector3 tipPos,
+            float earWidth,
+            float earDepth,
+            Color32 outerHideCol,
+            Color32 innerCupCol,
+            Vector3 cupForwardOffset)
+        {
+            Vector3 mid1 = Vector3.Lerp(rootPos, tipPos, 0.38f) - cupForwardOffset * 0.25f;
+            Vector3 mid2 = Vector3.Lerp(rootPos, tipPos, 0.74f) - cupForwardOffset * 0.15f;
+            s.AddSmoothSweptTube(
+                new[] { rootPos, mid1, mid2, tipPos },
+                new[]
+                {
+                    new Vector2(earWidth * 0.55f, earDepth * 0.65f),
+                    new Vector2(earWidth * 1.00f, earDepth * 0.75f),
+                    new Vector2(earWidth * 0.86f, earDepth * 0.60f),
+                    new Vector2(earWidth * 0.24f, earDepth * 0.28f)
+                },
+                new[] { outerHideCol, outerHideCol, outerHideCol, outerHideCol },
+                9);
+
+            // Warm cupped inner ear hollow nestled on the forward-facing pinna concavity
+            Vector3 innerStart = Vector3.Lerp(rootPos, tipPos, 0.22f) + cupForwardOffset * 0.55f;
+            Vector3 innerMid   = Vector3.Lerp(rootPos, tipPos, 0.58f) + cupForwardOffset * 0.65f;
+            Vector3 innerEnd   = Vector3.Lerp(rootPos, tipPos, 0.84f) + cupForwardOffset * 0.45f;
+            s.AddSmoothSweptTube(
+                new[] { innerStart, innerMid, innerEnd },
+                new[]
+                {
+                    new Vector2(earWidth * 0.42f, earDepth * 0.32f),
+                    new Vector2(earWidth * 0.62f, earDepth * 0.34f),
+                    new Vector2(earWidth * 0.22f, earDepth * 0.20f)
+                },
+                new[] { innerCupCol, innerCupCol, innerCupCol },
+                8);
+        }
+
+        private static void AppendCurvedRibbedBuffaloHorn(
+            OrganicFaunaSculptor s,
+            float sideSign,
+            Color32 hornBaseCol,
+            Color32 hornBoneCol,
+            Color32 hornTipCol)
+        {
+            // Authentic wide-swept Vietnamese swamp-buffalo (Trâu Bản Tày) ribbed crescent horn:
+            // 16 smooth spline stations with 8 transverse keratin growth ridges (ngấn sừng) along basal 68%!
+            Vector3[] anchors =
+            {
+                new Vector3(sideSign * 0.135f, 0.185f, 0.46f),
+                new Vector3(sideSign * 0.360f, 0.195f, 0.41f),
+                new Vector3(sideSign * 0.575f, 0.235f, 0.29f),
+                new Vector3(sideSign * 0.685f, 0.315f, 0.13f),
+                new Vector3(sideSign * 0.635f, 0.405f, -0.01f),
+                new Vector3(sideSign * 0.495f, 0.470f, -0.09f)
+            };
+
+            const int samples = 16;
+            Vector3[] spine = new Vector3[samples];
+            Vector2[] radii = new Vector2[samples];
+            Color32[] cols = new Color32[samples];
+
+            for (int i = 0; i < samples; i++)
+            {
+                float u = i / (float)(samples - 1);
+                float segF = u * (anchors.Length - 1);
+                int idx0 = Mathf.Clamp(Mathf.FloorToInt(segF), 0, anchors.Length - 2);
+                float lt = segF - idx0;
+                Vector3 pPrev = anchors[Mathf.Max(0, idx0 - 1)];
+                Vector3 p0 = anchors[idx0];
+                Vector3 p1 = anchors[idx0 + 1];
+                Vector3 pNext = anchors[Mathf.Min(anchors.Length - 1, idx0 + 2)];
+
+                // Catmull-Rom smooth 3D crescent interpolation
+                float t2 = lt * lt;
+                float t3 = t2 * lt;
+                spine[i] = 0.5f * (
+                    (2f * p0) +
+                    (-pPrev + p1) * lt +
+                    (2f * pPrev - 5f * p0 + 4f * p1 - pNext) * t2 +
+                    (-pPrev + 3f * p0 - 3f * p1 + pNext) * t3);
+
+                float baseR = Mathf.Lerp(0.074f, 0.013f, Mathf.Pow(u, 0.86f));
+                float ribEnv = u < 0.70f ? (1.0f - u / 0.70f) : 0f;
+                float keratinRib = 1.0f + 0.095f * ribEnv * Mathf.Sin(u * Mathf.PI * 16.0f);
+                // Slightly compressed triangular-oval buffalo horn section
+                radii[i] = new Vector2(baseR * 1.08f * keratinRib, baseR * 0.82f * keratinRib);
+
+                Color32 baseC = u < 0.28f
+                    ? Color32.Lerp(hornBaseCol, hornBoneCol, u / 0.28f)
+                    : Color32.Lerp(hornBoneCol, hornTipCol, Mathf.Pow((u - 0.28f) / 0.72f, 1.35f));
+                if (ribEnv > 0.05f && Mathf.Sin(u * Mathf.PI * 16.0f) < -0.25f)
+                {
+                    baseC = GhibliMeshBuilder.ScaleRgb(baseC, 0.89f);
+                }
+                cols[i] = baseC;
+            }
+
+            s.AddSmoothSweptTube(spine, radii, cols, 11);
         }
 
         private static QuadrupedRigSpec GetOrCreateQuadrupedKit(TerrestrialSpeciesId id)
@@ -2001,84 +2803,161 @@ namespace FreeGuy.Simulation
                 case TerrestrialSpeciesId.WaterBuffaloCalf:
                 {
                     bool calf = id == TerrestrialSpeciesId.WaterBuffaloCalf;
-                    Color32 hide = calf ? GhibliMeshBuilder.Hex("#7d7368") : GhibliMeshBuilder.Hex("#4d555e");
-                    Color32 hideDark = calf ? GhibliMeshBuilder.Hex("#635a51") : GhibliMeshBuilder.Hex("#394047");
-                    Color32 muzzleCol = GhibliMeshBuilder.Hex("#2e3338");
-                    Color32 hornBone = calf ? GhibliMeshBuilder.Hex("#bfb5a2") : GhibliMeshBuilder.Hex("#d6cdba");
+                    Color32 hideSun   = calf ? GhibliMeshBuilder.Hex("#8f8071") : GhibliMeshBuilder.Hex("#56606b");
+                    Color32 hideMid   = calf ? GhibliMeshBuilder.Hex("#7c6e61") : GhibliMeshBuilder.Hex("#464f58");
+                    Color32 hideBelly = calf ? GhibliMeshBuilder.Hex("#665a4f") : GhibliMeshBuilder.Hex("#373e46");
+                    Color32 muzzleCol = calf ? GhibliMeshBuilder.Hex("#3d3734") : GhibliMeshBuilder.Hex("#2a2f35");
+                    Color32 earInner  = GhibliMeshBuilder.Hex("#9c7e76");
+                    Color32 chevron   = calf ? GhibliMeshBuilder.Hex("#b8aa98") : GhibliMeshBuilder.Hex("#8b9196");
+                    Color32 hornBase  = GhibliMeshBuilder.Hex("#827968");
+                    Color32 hornBone  = calf ? GhibliMeshBuilder.Hex("#c8beaa") : GhibliMeshBuilder.Hex("#dfd6c3");
+                    Color32 hornTip   = GhibliMeshBuilder.Hex("#363330");
 
-                    // Sculpted barrel ribcage, shoulder withers hump & rounded haunches
-                    GhibliMeshBuilder body = new GhibliMeshBuilder();
-                    body.AddTubeAlongPolyline(
+                    // 1. Plump, Multi-Station Rounded Miyazaki Trâu / Nghé Barrel Ribcage, Haunches, Withers & Brisket!
+                    //    Zero flat cylindrical end-caps — closes smoothly into rounded rump & rounded brisket domes!
+                    OrganicFaunaSculptor body = new OrganicFaunaSculptor();
+                    body.AddAnatomicalLoft(
                         new[]
                         {
-                            new Vector3(0f, 1.04f, -0.82f),
-                            new Vector3(0f, 1.06f, -0.25f),
-                            new Vector3(0f, 1.12f,  0.34f),
-                            new Vector3(0f, 1.06f,  0.68f)
+                            new LoftStation(new Vector3(0f, 1.07f, -0.94f), 0.14f, 0.13f, 0.13f, hideMid,   hideBelly),
+                            new LoftStation(new Vector3(0f, 1.06f, -0.82f), 0.32f, 0.27f, 0.28f, hideSun,   hideBelly),
+                            new LoftStation(new Vector3(0f, 1.05f, -0.62f), 0.43f, 0.36f, 0.36f, hideSun,   hideBelly),
+                            new LoftStation(new Vector3(0f, 1.04f, -0.36f), 0.47f, 0.37f, 0.40f, hideSun,   hideBelly),
+                            new LoftStation(new Vector3(0f, 1.03f, -0.04f), 0.50f, 0.38f, 0.43f, hideSun,   hideBelly),
+                            new LoftStation(new Vector3(0f, 1.05f,  0.22f), 0.47f, 0.39f, 0.41f, hideSun,   hideBelly),
+                            new LoftStation(new Vector3(0f, 1.08f,  0.40f), 0.43f, 0.41f, 0.39f, hideSun,   hideBelly),
+                            new LoftStation(new Vector3(0f, 1.05f,  0.58f), 0.37f, 0.34f, 0.36f, hideMid,   hideBelly),
+                            new LoftStation(new Vector3(0f, 1.02f,  0.72f), 0.24f, 0.22f, 0.25f, hideMid,   hideBelly),
+                            new LoftStation(new Vector3(0f, 1.00f,  0.80f), 0.10f, 0.11f, 0.12f, hideBelly, hideBelly)
                         },
-                        0.44f, 0.46f, 10, hideDark, hide, capEnds: true);
-                    // Thoracic shoulder hump
-                    body.AddCylinderY(new Vector3(0f, 1.18f, 0.36f), 0.28f, 0.36f, 0.20f, 8, hide, Quaternion.Euler(14f, 0f, 0f));
+                        20);
 
-                    // Articulated NeckHead (pivots at (0, 1.08, 0.58))
-                    GhibliMeshBuilder nh = new GhibliMeshBuilder();
-                    nh.AddTubeAlongPolyline(
+                    // Sculpted upper-thigh haunch muscles & upper-shoulder scapula fullness blending into the 4 walking legs
+                    foreach (float side in new[] { -1f, 1f })
+                    {
+                        body.AddSmoothEllipsoid(new Vector3(side * 0.28f, 0.94f, -0.60f), new Vector3(0.18f, 0.24f, 0.23f), 6, 10, hideBelly, hideMid);
+                        body.AddSmoothEllipsoid(new Vector3(side * 0.27f, 0.94f,  0.55f), new Vector3(0.17f, 0.23f, 0.21f), 6, 10, hideBelly, hideMid);
+                    }
+
+                    // 2. Articulated NeckHead (pivots at (0, 1.08, 0.60)): Neck + Draped Dewlap + Rounded Skull/Muzzle + Cupped Ears + Crescent Horns!
+                    OrganicFaunaSculptor nh = new OrganicFaunaSculptor();
+                    nh.AddAnatomicalLoft(
                         new[]
                         {
-                            new Vector3(0f, -0.04f, -0.06f),
-                            new Vector3(0f,  0.08f,  0.24f),
-                            new Vector3(0f,  0.04f,  0.48f)
+                            new LoftStation(new Vector3(0f, -0.03f, -0.12f), 0.31f, 0.26f, 0.28f, hideMid, hideBelly),
+                            new LoftStation(new Vector3(0f,  0.01f,  0.06f), 0.29f, 0.25f, 0.27f, hideSun, hideBelly),
+                            new LoftStation(new Vector3(0f,  0.05f,  0.25f), 0.25f, 0.22f, 0.24f, hideSun, hideBelly),
+                            new LoftStation(new Vector3(0f,  0.07f,  0.42f), 0.21f, 0.19f, 0.20f, hideMid, hideBelly)
                         },
-                        0.32f, 0.23f, 8, hide, hide, capEnds: true);
-                    nh.AddFrustumBox(new Vector3(0f, -0.10f, 0.62f), new Vector2(0.38f, 0.46f), new Vector2(0.28f, 0.38f), 0.34f, hideDark, hide, Quaternion.Euler(22f, 0f, 0f));
-                    nh.AddBox(new Vector3(0f, -0.02f, 0.86f), new Vector3(0.28f, 0.18f, 0.14f), muzzleCol, Quaternion.Euler(18f, 0f, 0f));
-                    AppendCreatureEyes(nh, 0.18f, 0.14f, 0.60f);
+                        16);
 
+                    // Hanging throat dewlap fold (yếm cổ trâu) + signature pale Southeast Asian swamp-buffalo throat chevron
+                    nh.AddSmoothSweptTube(
+                        new[]
+                        {
+                            new Vector3(0f, -0.25f, -0.02f),
+                            new Vector3(0f, -0.24f,  0.16f),
+                            new Vector3(0f, -0.19f,  0.34f),
+                            new Vector3(0f, -0.09f,  0.50f)
+                        },
+                        new[]
+                        {
+                            new Vector2(0.085f, 0.095f),
+                            new Vector2(0.072f, 0.105f),
+                            new Vector2(0.058f, 0.085f),
+                            new Vector2(0.038f, 0.048f)
+                        },
+                        new[] { hideBelly, hideBelly, chevron, hideBelly },
+                        10);
+
+                    // Rounded bovine poll, forehead boss, wide expressive cheeks & plump moist muzzle pad (mõm trâu)
+                    nh.AddAnatomicalLoft(
+                        new[]
+                        {
+                            new LoftStation(new Vector3(0f,  0.13f, 0.36f), 0.15f, 0.12f, 0.13f, hideSun,   hideBelly),
+                            new LoftStation(new Vector3(0f,  0.10f, 0.48f), 0.21f, 0.15f, 0.17f, hideSun,   hideBelly),
+                            new LoftStation(new Vector3(0f,  0.05f, 0.62f), 0.19f, 0.14f, 0.16f, hideMid,   hideBelly),
+                            new LoftStation(new Vector3(0f,  0.00f, 0.76f), 0.155f, 0.115f, 0.125f, hideMid, muzzleCol),
+                            new LoftStation(new Vector3(0f, -0.03f, 0.87f), 0.145f, 0.098f, 0.098f, muzzleCol, muzzleCol),
+                            new LoftStation(new Vector3(0f, -0.04f, 0.93f), 0.092f, 0.062f, 0.062f, muzzleCol, muzzleCol)
+                        },
+                        16);
+
+                    // Flared comma nostrils & gentle fuzzy poll tuft on Nghé calf
                     for (int s = -1; s <= 1; s += 2)
                     {
-                        nh.AddBox(new Vector3(s * 0.26f, 0.10f, 0.44f), new Vector3(0.18f, 0.07f, 0.09f), hideDark, Quaternion.Euler(0f, -s * 18f, -s * 22f));
+                        nh.AddSmoothEllipsoid(
+                            new Vector3(s * 0.082f, -0.015f, 0.905f),
+                            new Vector3(0.022f, 0.026f, 0.024f),
+                            4, 7, GhibliMeshBuilder.Hex("#181b1f"), muzzleCol);
+                    }
+                    if (calf)
+                    {
+                        nh.AddSmoothEllipsoid(new Vector3(0f, 0.24f, 0.48f), new Vector3(0.095f, 0.048f, 0.085f), 5, 8, hideMid, hideSun);
+                    }
+                    AppendSmoothCreatureEyes(nh, 0.182f, 0.115f, 0.59f, calf ? 0.026f : 0.022f);
+
+                    // Cupped lateral ears + curved ribbed crescent horns (adult) or rounded fuzzy horn buds (calf)
+                    for (int s = -1; s <= 1; s += 2)
+                    {
+                        AppendSmoothCuppedEar(
+                            nh,
+                            new Vector3(s * 0.18f, 0.10f, 0.45f),
+                            new Vector3(s * 0.39f, 0.05f, 0.36f),
+                            0.048f,
+                            0.024f,
+                            hideBelly,
+                            earInner,
+                            new Vector3(0f, -0.008f, 0.022f));
+
                         if (calf)
                         {
-                            // Cute short budding calf horn nubs!
-                            nh.AddTubeAlongPolyline(
-                                new[] { new Vector3(s * 0.14f, 0.20f, 0.48f), new Vector3(s * 0.25f, 0.26f, 0.42f) },
-                                0.042f, 0.018f, 6, hornBone, hornBone);
+                            nh.AddSmoothSweptTube(
+                                new[]
+                                {
+                                    new Vector3(s * 0.13f, 0.19f, 0.47f),
+                                    new Vector3(s * 0.21f, 0.24f, 0.44f),
+                                    new Vector3(s * 0.26f, 0.28f, 0.39f)
+                                },
+                                new[] { new Vector2(0.044f, 0.038f), new Vector2(0.032f, 0.028f), new Vector2(0.016f, 0.015f) },
+                                new[] { hornBase, hornBone, hornTip },
+                                8);
                         }
                         else
                         {
-                            // Authentic wide swept crescent Trâu Bản Tày horns!
-                            nh.AddTubeAlongPolyline(
-                                new[]
-                                {
-                                    new Vector3(s * 0.15f, 0.21f, 0.48f),
-                                    new Vector3(s * 0.48f, 0.22f, 0.38f),
-                                    new Vector3(s * 0.66f, 0.34f, 0.16f),
-                                    new Vector3(s * 0.58f, 0.44f, 0.02f)
-                                },
-                                0.072f, 0.020f, 7, hornBone, hornBone);
+                            AppendCurvedRibbedBuffaloHorn(nh, s, hornBase, hornBone, hornTip);
                         }
                     }
 
-                    GhibliMeshBuilder tail = new GhibliMeshBuilder();
-                    tail.AddTubeAlongPolyline(
-                        new[] { Vector3.zero, new Vector3(0f, -0.34f, -0.10f), new Vector3(0f, -0.58f, -0.14f) },
-                        0.042f, 0.022f, 6, hideDark, hideDark);
-                    tail.AddCylinderY(new Vector3(0f, -0.68f, -0.15f), 0.14f, 0.016f, 0.042f, 6, muzzleCol);
+                    // 3. Smooth Flexible Tail + Plump Teardrop Hair Switch Tuft
+                    OrganicFaunaSculptor tail = new OrganicFaunaSculptor();
+                    tail.AddSmoothSweptTube(
+                        new[]
+                        {
+                            Vector3.zero,
+                            new Vector3(0f, -0.18f, -0.07f),
+                            new Vector3(0f, -0.38f, -0.11f),
+                            new Vector3(0f, -0.58f, -0.13f)
+                        },
+                        new[] { new Vector2(0.044f, 0.044f), new Vector2(0.032f, 0.032f), new Vector2(0.024f, 0.024f), new Vector2(0.018f, 0.018f) },
+                        new[] { hideMid, hideBelly, hideBelly, muzzleCol },
+                        8);
+                    tail.AddSmoothEllipsoid(new Vector3(0f, -0.66f, -0.14f), new Vector3(0.038f, 0.095f, 0.038f), 6, 9, muzzleCol, hideBelly);
 
                     string tag = calf ? "BuffaloCalf" : "BuffaloAdult";
                     spec = new QuadrupedRigSpec
                     {
                         BodyMesh = body.ToMesh($"Runtime{tag}_Body"),
                         NeckHeadMesh = nh.ToMesh($"Runtime{tag}_NeckHead"),
-                        FrontLegMesh = BuildArticulatedLimbMesh($"Runtime{tag}_LegF", 0.78f, 0.135f, 0.088f, 0.092f, -0.02f, hideDark, muzzleCol),
-                        BackLegMesh = BuildArticulatedLimbMesh($"Runtime{tag}_LegB", 0.78f, 0.150f, 0.090f, 0.092f, -0.05f, hideDark, muzzleCol),
+                        FrontLegMesh = BuildArticulatedLimbMesh($"Runtime{tag}_LegF", 0.78f, 0.142f, 0.088f, 0.092f, -0.02f, hideBelly, muzzleCol),
+                        BackLegMesh = BuildArticulatedLimbMesh($"Runtime{tag}_LegB", 0.78f, 0.158f, 0.092f, 0.094f, -0.05f, hideBelly, muzzleCol),
                         TailMesh = tail.ToMesh($"Runtime{tag}_Tail"),
-                        NeckPivot = new Vector3(0f, 1.08f, 0.58f),
-                        TailPivot = new Vector3(0f, 1.12f, -0.88f),
-                        EgretPerchOffset = new Vector3(0f, 1.38f, 0.06f),
-                        LegX = 0.30f,
-                        FrontLegZ = 0.58f,
-                        BackLegZ = -0.62f,
+                        NeckPivot = new Vector3(0f, 1.08f, 0.60f),
+                        TailPivot = new Vector3(0f, 1.15f, -0.88f),
+                        EgretPerchOffset = new Vector3(0f, 1.40f, 0.06f),
+                        LegX = 0.29f,
+                        FrontLegZ = 0.56f,
+                        BackLegZ = -0.60f,
                         LegPivotY = 0.78f,
                         StrideLengthM = 1.45f,
                         SwingAmpDeg = 24f,
@@ -2091,58 +2970,134 @@ namespace FreeGuy.Simulation
                 case TerrestrialSpeciesId.SpottedDeerStag:
                 {
                     bool stag = id == TerrestrialSpeciesId.SpottedDeerStag;
-                    Color32 fawnCoat = GhibliMeshBuilder.Hex("#ba743e");
-                    Color32 creamCoat = GhibliMeshBuilder.Hex("#f4ecda");
-                    Color32 hoofDark = GhibliMeshBuilder.Hex("#3d2d22");
-                    Color32 antlerIvory = GhibliMeshBuilder.Hex("#dfd4be");
+                    Color32 fawnDorsal = GhibliMeshBuilder.Hex("#ad6530");
+                    Color32 fawnCoat   = GhibliMeshBuilder.Hex("#c67b42");
+                    Color32 creamCoat  = GhibliMeshBuilder.Hex("#f5eddc");
+                    Color32 earInner   = GhibliMeshBuilder.Hex("#ebd8c5");
+                    Color32 hoofDark   = GhibliMeshBuilder.Hex("#36271d");
+                    Color32 antlerIvory = GhibliMeshBuilder.Hex("#e3d8c2");
 
-                    GhibliMeshBuilder body = new GhibliMeshBuilder();
-                    body.AddTubeAlongPolyline(
-                        new[] { new Vector3(0f, 0.78f, -0.42f), new Vector3(0f, 0.80f, 0.0f), new Vector3(0f, 0.82f, 0.38f) },
-                        0.21f, 0.22f, 9, fawnCoat, fawnCoat, capEnds: true);
-                    body.AddBox(new Vector3(0f, 0.65f, 0.0f), new Vector3(0.26f, 0.10f, 0.76f), creamCoat);
-                    foreach (float sz in new[] { -0.24f, 0.0f, 0.22f })
-                    {
-                        body.AddBox(new Vector3(-0.20f, 0.84f, sz), new Vector3(0.036f, 0.042f, 0.052f), creamCoat);
-                        body.AddBox(new Vector3( 0.20f, 0.84f, sz + 0.05f), new Vector3(0.036f, 0.042f, 0.052f), creamCoat);
-                    }
-
-                    GhibliMeshBuilder nh = new GhibliMeshBuilder();
-                    nh.AddTubeAlongPolyline(
-                        new[] { new Vector3(0f, -0.02f, -0.02f), new Vector3(0f, 0.24f, 0.12f), new Vector3(0f, 0.42f, 0.20f) },
-                        0.12f, 0.082f, 7, fawnCoat, fawnCoat, capEnds: true);
-                    nh.AddFrustumBox(new Vector3(0f, 0.36f, 0.32f), new Vector2(0.18f, 0.28f), new Vector2(0.11f, 0.22f), 0.17f, fawnCoat, fawnCoat, Quaternion.Euler(14f, 0f, 0f));
-                    nh.AddBox(new Vector3(0f, 0.40f, 0.45f), new Vector3(0.08f, 0.07f, 0.06f), hoofDark);
-                    AppendCreatureEyes(nh, 0.088f, 0.46f, 0.28f);
-                    nh.AddBox(new Vector3(-0.13f, 0.54f, 0.18f), new Vector3(0.12f, 0.05f, 0.06f), fawnCoat, Quaternion.Euler(0f, -20f, 28f));
-                    nh.AddBox(new Vector3( 0.13f, 0.54f, 0.18f), new Vector3(0.12f, 0.05f, 0.06f), fawnCoat, Quaternion.Euler(0f,  20f, -28f));
-
-                    if (stag)
-                    {
-                        for (int s = -1; s <= 1; s += 2)
+                    // Smooth Miyazaki Yakul-inspired rounded Spotted Deer torso + creamy underbelly & white rump patch
+                    OrganicFaunaSculptor body = new OrganicFaunaSculptor();
+                    body.AddAnatomicalLoft(
+                        new[]
                         {
-                            nh.AddTubeAlongPolyline(
-                                new[] { new Vector3(s * 0.05f, 0.52f, 0.20f), new Vector3(s * 0.15f, 0.78f, 0.16f), new Vector3(s * 0.19f, 0.94f, 0.24f) },
-                                0.022f, 0.008f, 5, antlerIvory, antlerIvory);
-                            nh.AddTubeAlongPolyline(
-                                new[] { new Vector3(s * 0.12f, 0.70f, 0.18f), new Vector3(s * 0.08f, 0.84f, 0.30f) },
-                                0.015f, 0.007f, 4, antlerIvory, antlerIvory);
+                            new LoftStation(new Vector3(0f, 0.80f, -0.48f), 0.08f, 0.09f, 0.09f, creamCoat,  creamCoat),
+                            new LoftStation(new Vector3(0f, 0.80f, -0.38f), 0.19f, 0.19f, 0.19f, fawnDorsal, creamCoat),
+                            new LoftStation(new Vector3(0f, 0.79f, -0.18f), 0.21f, 0.20f, 0.21f, fawnDorsal, creamCoat),
+                            new LoftStation(new Vector3(0f, 0.79f,  0.04f), 0.22f, 0.21f, 0.23f, fawnCoat,   creamCoat),
+                            new LoftStation(new Vector3(0f, 0.81f,  0.26f), 0.21f, 0.22f, 0.22f, fawnDorsal, creamCoat),
+                            new LoftStation(new Vector3(0f, 0.82f,  0.40f), 0.16f, 0.17f, 0.18f, fawnCoat,   creamCoat),
+                            new LoftStation(new Vector3(0f, 0.81f,  0.47f), 0.07f, 0.08f, 0.09f, fawnCoat,   creamCoat)
+                        },
+                        16);
+
+                    // Smooth organic cream Hươu Sao dapples nestled softly along both rounded flanks
+                    Vector2[] spotCoords =
+                    {
+                        new Vector2(0.86f, -0.28f), new Vector2(0.90f, -0.08f), new Vector2(0.88f, 0.12f),
+                        new Vector2(0.79f, -0.18f), new Vector2(0.80f,  0.04f), new Vector2(0.82f, 0.24f)
+                    };
+                    for (int sp = 0; sp < spotCoords.Length; sp++)
+                    {
+                        for (int side = -1; side <= 1; side += 2)
+                        {
+                            float zOff = spotCoords[sp].y + (side > 0 ? 0.03f : 0f);
+                            body.AddSmoothEllipsoid(
+                                new Vector3(side * 0.195f, spotCoords[sp].x, zOff),
+                                new Vector3(0.022f, 0.024f, 0.032f),
+                                4, 7, creamCoat, creamCoat);
                         }
                     }
 
-                    GhibliMeshBuilder tail = new GhibliMeshBuilder();
-                    tail.AddBox(new Vector3(0f, 0.04f, -0.06f), new Vector3(0.08f, 0.14f, 0.10f), creamCoat, Quaternion.Euler(-28f, 0f, 0f));
+                    // Graceful S-curved deer neck, tapered rounded doe/stag head, wet nose button, cupped leaf ears & branching stag antlers
+                    OrganicFaunaSculptor nh = new OrganicFaunaSculptor();
+                    nh.AddSmoothSweptTube(
+                        new[]
+                        {
+                            new Vector3(0f, -0.03f, -0.04f),
+                            new Vector3(0f,  0.14f,  0.06f),
+                            new Vector3(0f,  0.32f,  0.14f),
+                            new Vector3(0f,  0.43f,  0.20f)
+                        },
+                        new[]
+                        {
+                            new Vector2(0.125f, 0.135f),
+                            new Vector2(0.102f, 0.110f),
+                            new Vector2(0.086f, 0.092f),
+                            new Vector2(0.078f, 0.082f)
+                        },
+                        new[] { fawnCoat, fawnCoat, fawnCoat, fawnCoat },
+                        12);
+
+                    nh.AddAnatomicalLoft(
+                        new[]
+                        {
+                            new LoftStation(new Vector3(0f, 0.45f, 0.15f), 0.065f, 0.065f, 0.065f, fawnDorsal, creamCoat),
+                            new LoftStation(new Vector3(0f, 0.44f, 0.24f), 0.092f, 0.082f, 0.082f, fawnDorsal, creamCoat),
+                            new LoftStation(new Vector3(0f, 0.42f, 0.34f), 0.068f, 0.062f, 0.064f, fawnCoat,   creamCoat),
+                            new LoftStation(new Vector3(0f, 0.40f, 0.43f), 0.044f, 0.042f, 0.042f, fawnCoat,   creamCoat),
+                            new LoftStation(new Vector3(0f, 0.40f, 0.47f), 0.030f, 0.028f, 0.028f, hoofDark,   hoofDark)
+                        },
+                        14);
+                    AppendSmoothCreatureEyes(nh, 0.086f, 0.455f, 0.27f, 0.019f);
+
+                    for (int s = -1; s <= 1; s += 2)
+                    {
+                        AppendSmoothCuppedEar(
+                            nh,
+                            new Vector3(s * 0.068f, 0.50f, 0.19f),
+                            new Vector3(s * 0.195f, 0.58f, 0.13f),
+                            0.036f,
+                            0.018f,
+                            fawnDorsal,
+                            earInner,
+                            new Vector3(0f, 0.005f, 0.018f));
+
+                        if (stag)
+                        {
+                            // Smooth branching ivory stag antlers (main beam + brow tine + royal crown fork)
+                            nh.AddSmoothSweptTube(
+                                new[]
+                                {
+                                    new Vector3(s * 0.048f, 0.51f, 0.21f),
+                                    new Vector3(s * 0.125f, 0.68f, 0.16f),
+                                    new Vector3(s * 0.185f, 0.84f, 0.18f),
+                                    new Vector3(s * 0.165f, 0.96f, 0.26f)
+                                },
+                                new[] { new Vector2(0.022f, 0.022f), new Vector2(0.017f, 0.017f), new Vector2(0.012f, 0.012f), new Vector2(0.006f, 0.006f) },
+                                new[] { antlerIvory, antlerIvory, antlerIvory, GhibliMeshBuilder.Hex("#fbf7ee") },
+                                7);
+                            nh.AddSmoothSweptTube(
+                                new[] { new Vector3(s * 0.088f, 0.60f, 0.19f), new Vector3(s * 0.065f, 0.70f, 0.30f) },
+                                new[] { new Vector2(0.014f, 0.014f), new Vector2(0.005f, 0.005f) },
+                                new[] { antlerIvory, GhibliMeshBuilder.Hex("#fbf7ee") },
+                                6);
+                            nh.AddSmoothSweptTube(
+                                new[] { new Vector3(s * 0.165f, 0.78f, 0.17f), new Vector3(s * 0.235f, 0.90f, 0.12f) },
+                                new[] { new Vector2(0.012f, 0.012f), new Vector2(0.005f, 0.005f) },
+                                new[] { antlerIvory, GhibliMeshBuilder.Hex("#fbf7ee") },
+                                6);
+                        }
+                    }
+
+                    OrganicFaunaSculptor tail = new OrganicFaunaSculptor();
+                    tail.AddSmoothSweptTube(
+                        new[] { Vector3.zero, new Vector3(0f, 0.03f, -0.07f), new Vector3(0f, -0.04f, -0.13f) },
+                        new[] { new Vector2(0.042f, 0.045f), new Vector2(0.048f, 0.052f), new Vector2(0.022f, 0.024f) },
+                        new[] { fawnCoat, creamCoat, creamCoat },
+                        8);
 
                     string tag = stag ? "DeerStag" : "DeerDoe";
                     spec = new QuadrupedRigSpec
                     {
                         BodyMesh = body.ToMesh($"Runtime{tag}_Body"),
                         NeckHeadMesh = nh.ToMesh($"Runtime{tag}_NeckHead"),
-                        FrontLegMesh = BuildArticulatedLimbMesh($"Runtime{tag}_LegF", 0.72f, 0.062f, 0.036f, 0.038f, 0.0f, fawnCoat, hoofDark),
-                        BackLegMesh = BuildArticulatedLimbMesh($"Runtime{tag}_LegB", 0.72f, 0.072f, 0.038f, 0.038f, -0.04f, fawnCoat, hoofDark),
+                        FrontLegMesh = BuildArticulatedLimbMesh($"Runtime{tag}_LegF", 0.72f, 0.066f, 0.036f, 0.038f, 0.0f, fawnCoat, hoofDark),
+                        BackLegMesh = BuildArticulatedLimbMesh($"Runtime{tag}_LegB", 0.72f, 0.078f, 0.038f, 0.038f, -0.04f, fawnCoat, hoofDark),
                         TailMesh = tail.ToMesh($"Runtime{tag}_Tail"),
                         NeckPivot = new Vector3(0f, 0.84f, 0.36f),
-                        TailPivot = new Vector3(0f, 0.84f, -0.46f),
+                        TailPivot = new Vector3(0f, 0.84f, -0.45f),
                         LegX = 0.14f,
                         FrontLegZ = 0.34f,
                         BackLegZ = -0.34f,
@@ -2158,37 +3113,122 @@ namespace FreeGuy.Simulation
                 case TerrestrialSpeciesId.HorseWhiteNguaBach:
                 {
                     bool white = id == TerrestrialSpeciesId.HorseWhiteNguaBach;
-                    Color32 coat = white ? GhibliMeshBuilder.Hex("#f0ebe0") : GhibliMeshBuilder.Hex("#8f5334");
-                    Color32 mane = white ? GhibliMeshBuilder.Hex("#dcd4c2") : GhibliMeshBuilder.Hex("#2b1d15");
-                    Color32 hoof = GhibliMeshBuilder.Hex("#2e2622");
+                    Color32 coatSun   = white ? GhibliMeshBuilder.Hex("#f5f1e7") : GhibliMeshBuilder.Hex("#9c5c3a");
+                    Color32 coatBelly = white ? GhibliMeshBuilder.Hex("#dfd8ca") : GhibliMeshBuilder.Hex("#754228");
+                    Color32 mane      = white ? GhibliMeshBuilder.Hex("#e5decb") : GhibliMeshBuilder.Hex("#281a12");
+                    Color32 muzzle    = white ? GhibliMeshBuilder.Hex("#cbbba8") : GhibliMeshBuilder.Hex("#3d2d25");
+                    Color32 hoof      = GhibliMeshBuilder.Hex("#2c2521");
 
-                    GhibliMeshBuilder body = new GhibliMeshBuilder();
-                    body.AddTubeAlongPolyline(
-                        new[] { new Vector3(0f, 1.04f, -0.60f), new Vector3(0f, 1.02f, 0.0f), new Vector3(0f, 1.08f, 0.56f) },
-                        0.31f, 0.32f, 9, coat, coat, capEnds: true);
+                    // Smooth rounded Highland Horse (Ngựa Vùng Cao / Ngựa Bạch) muscular croup, saddle back & deep barrel chest
+                    OrganicFaunaSculptor body = new OrganicFaunaSculptor();
+                    body.AddAnatomicalLoft(
+                        new[]
+                        {
+                            new LoftStation(new Vector3(0f, 1.06f, -0.70f), 0.11f, 0.12f, 0.12f, coatSun, coatBelly),
+                            new LoftStation(new Vector3(0f, 1.05f, -0.56f), 0.28f, 0.27f, 0.28f, coatSun, coatBelly),
+                            new LoftStation(new Vector3(0f, 1.03f, -0.30f), 0.31f, 0.27f, 0.30f, coatSun, coatBelly),
+                            new LoftStation(new Vector3(0f, 1.01f,  0.02f), 0.32f, 0.28f, 0.33f, coatSun, coatBelly),
+                            new LoftStation(new Vector3(0f, 1.05f,  0.32f), 0.30f, 0.31f, 0.32f, coatSun, coatBelly),
+                            new LoftStation(new Vector3(0f, 1.04f,  0.54f), 0.25f, 0.26f, 0.28f, coatSun, coatBelly),
+                            new LoftStation(new Vector3(0f, 1.01f,  0.66f), 0.11f, 0.13f, 0.14f, coatSun, coatBelly)
+                        },
+                        18);
 
-                    GhibliMeshBuilder nh = new GhibliMeshBuilder();
-                    nh.AddTubeAlongPolyline(
-                        new[] { new Vector3(0f, -0.02f, -0.04f), new Vector3(0f, 0.28f, 0.16f), new Vector3(0f, 0.50f, 0.28f) },
-                        0.21f, 0.13f, 8, coat, coat, capEnds: true);
-                    nh.AddBox(new Vector3(0f, 0.28f, 0.06f), new Vector3(0.06f, 0.48f, 0.14f), mane, Quaternion.Euler(28f, 0f, 0f));
-                    nh.AddFrustumBox(new Vector3(0f, 0.38f, 0.46f), new Vector2(0.22f, 0.40f), new Vector2(0.14f, 0.32f), 0.22f, coat, coat, Quaternion.Euler(26f, 0f, 0f));
-                    AppendCreatureEyes(nh, 0.105f, 0.52f, 0.36f);
-                    nh.AddBox(new Vector3(-0.08f, 0.62f, 0.28f), new Vector3(0.05f, 0.12f, 0.05f), coat, Quaternion.Euler(10f, 0f, 10f));
-                    nh.AddBox(new Vector3( 0.08f, 0.62f, 0.28f), new Vector3(0.05f, 0.12f, 0.05f), coat, Quaternion.Euler(10f, 0f, -10f));
+                    foreach (float side in new[] { -1f, 1f })
+                    {
+                        body.AddSmoothEllipsoid(new Vector3(side * 0.20f, 0.96f, -0.48f), new Vector3(0.13f, 0.19f, 0.19f), 5, 9, coatBelly, coatSun);
+                        body.AddSmoothEllipsoid(new Vector3(side * 0.19f, 0.96f,  0.46f), new Vector3(0.12f, 0.18f, 0.17f), 5, 9, coatBelly, coatSun);
+                    }
 
-                    GhibliMeshBuilder tail = new GhibliMeshBuilder();
-                    tail.AddTubeAlongPolyline(
-                        new[] { Vector3.zero, new Vector3(0f, -0.36f, -0.18f), new Vector3(0f, -0.68f, -0.22f) },
-                        0.075f, 0.035f, 6, mane, mane);
+                    // Arched equine neck + sculpted flowing mane crest + rounded equine skull, velvety muzzle & pricked ears
+                    OrganicFaunaSculptor nh = new OrganicFaunaSculptor();
+                    nh.AddAnatomicalLoft(
+                        new[]
+                        {
+                            new LoftStation(new Vector3(0f, -0.04f, -0.06f), 0.21f, 0.22f, 0.23f, coatSun, coatBelly),
+                            new LoftStation(new Vector3(0f,  0.16f,  0.09f), 0.17f, 0.19f, 0.18f, coatSun, coatBelly),
+                            new LoftStation(new Vector3(0f,  0.36f,  0.20f), 0.14f, 0.16f, 0.15f, coatSun, coatBelly),
+                            new LoftStation(new Vector3(0f,  0.50f,  0.28f), 0.115f, 0.13f, 0.12f, coatSun, coatBelly)
+                        },
+                        14);
+
+                    // Flowing multi-lock dorsal mane crest & forelock
+                    nh.AddSmoothSweptTube(
+                        new[]
+                        {
+                            new Vector3(0f, 0.08f, -0.10f),
+                            new Vector3(0f, 0.26f,  0.01f),
+                            new Vector3(0f, 0.44f,  0.11f),
+                            new Vector3(0f, 0.58f,  0.22f),
+                            new Vector3(0f, 0.56f,  0.33f)
+                        },
+                        new[]
+                        {
+                            new Vector2(0.042f, 0.085f),
+                            new Vector2(0.046f, 0.095f),
+                            new Vector2(0.044f, 0.090f),
+                            new Vector2(0.040f, 0.075f),
+                            new Vector2(0.032f, 0.042f)
+                        },
+                        new[] { mane, mane, mane, mane, mane },
+                        9);
+
+                    // Noble rounded equine head tapering down to velvety muzzle & nostrils
+                    nh.AddAnatomicalLoft(
+                        new[]
+                        {
+                            new LoftStation(new Vector3(0f, 0.53f, 0.22f), 0.095f, 0.095f, 0.095f, coatSun, coatBelly),
+                            new LoftStation(new Vector3(0f, 0.50f, 0.33f), 0.115f, 0.105f, 0.115f, coatSun, coatBelly),
+                            new LoftStation(new Vector3(0f, 0.44f, 0.46f), 0.086f, 0.082f, 0.088f, coatSun, coatBelly),
+                            new LoftStation(new Vector3(0f, 0.39f, 0.58f), 0.068f, 0.066f, 0.068f, muzzle,  muzzle),
+                            new LoftStation(new Vector3(0f, 0.37f, 0.63f), 0.046f, 0.044f, 0.045f, muzzle,  muzzle)
+                        },
+                        14);
+                    AppendSmoothCreatureEyes(nh, 0.104f, 0.515f, 0.36f, 0.021f);
+
+                    for (int s = -1; s <= 1; s += 2)
+                    {
+                        nh.AddSmoothEllipsoid(new Vector3(s * 0.048f, 0.395f, 0.60f), new Vector3(0.015f, 0.020f, 0.018f), 4, 6, hoof, muzzle);
+                        AppendSmoothCuppedEar(
+                            nh,
+                            new Vector3(s * 0.072f, 0.58f, 0.26f),
+                            new Vector3(s * 0.095f, 0.71f, 0.29f),
+                            0.028f,
+                            0.018f,
+                            coatSun,
+                            muzzle,
+                            new Vector3(0f, 0f, 0.014f));
+                    }
+
+                    // Lush flowing equine plume tail
+                    OrganicFaunaSculptor tail = new OrganicFaunaSculptor();
+                    tail.AddSmoothSweptTube(
+                        new[]
+                        {
+                            Vector3.zero,
+                            new Vector3(0f, -0.14f, -0.11f),
+                            new Vector3(0f, -0.38f, -0.18f),
+                            new Vector3(0f, -0.62f, -0.20f),
+                            new Vector3(0f, -0.76f, -0.18f)
+                        },
+                        new[]
+                        {
+                            new Vector2(0.052f, 0.052f),
+                            new Vector2(0.082f, 0.088f),
+                            new Vector2(0.088f, 0.095f),
+                            new Vector2(0.064f, 0.068f),
+                            new Vector2(0.022f, 0.024f)
+                        },
+                        new[] { mane, mane, mane, mane, mane },
+                        10);
 
                     string tag = white ? "HorseWhite" : "HorseChestnut";
                     spec = new QuadrupedRigSpec
                     {
                         BodyMesh = body.ToMesh($"Runtime{tag}_Body"),
                         NeckHeadMesh = nh.ToMesh($"Runtime{tag}_NeckHead"),
-                        FrontLegMesh = BuildArticulatedLimbMesh($"Runtime{tag}_LegF", 0.94f, 0.092f, 0.052f, 0.058f, 0.0f, coat, hoof),
-                        BackLegMesh = BuildArticulatedLimbMesh($"Runtime{tag}_LegB", 0.94f, 0.108f, 0.055f, 0.058f, -0.05f, coat, hoof),
+                        FrontLegMesh = BuildArticulatedLimbMesh($"Runtime{tag}_LegF", 0.94f, 0.096f, 0.052f, 0.058f, 0.0f, coatSun, hoof),
+                        BackLegMesh = BuildArticulatedLimbMesh($"Runtime{tag}_LegB", 0.94f, 0.114f, 0.056f, 0.058f, -0.05f, coatSun, hoof),
                         TailMesh = tail.ToMesh($"Runtime{tag}_Tail"),
                         NeckPivot = new Vector3(0f, 1.08f, 0.50f),
                         TailPivot = new Vector3(0f, 1.08f, -0.66f),
@@ -2205,38 +3245,73 @@ namespace FreeGuy.Simulation
 
                 case TerrestrialSpeciesId.MountainGoat:
                 {
-                    Color32 goatCoat = GhibliMeshBuilder.Hex("#dfd9cc");
-                    Color32 goatDark = GhibliMeshBuilder.Hex("#5e574e");
+                    Color32 goatCoat  = GhibliMeshBuilder.Hex("#e3ddd0");
+                    Color32 goatShade = GhibliMeshBuilder.Hex("#c4bcab");
+                    Color32 goatDark  = GhibliMeshBuilder.Hex("#585148");
 
-                    GhibliMeshBuilder body = new GhibliMeshBuilder();
-                    body.AddTubeAlongPolyline(
-                        new[] { new Vector3(0f, 0.58f, -0.32f), new Vector3(0f, 0.60f, 0.0f), new Vector3(0f, 0.62f, 0.30f) },
-                        0.19f, 0.20f, 8, goatCoat, goatCoat, capEnds: true);
+                    OrganicFaunaSculptor body = new OrganicFaunaSculptor();
+                    body.AddAnatomicalLoft(
+                        new[]
+                        {
+                            new LoftStation(new Vector3(0f, 0.59f, -0.36f), 0.08f, 0.08f, 0.08f, goatCoat, goatShade),
+                            new LoftStation(new Vector3(0f, 0.59f, -0.24f), 0.18f, 0.17f, 0.18f, goatCoat, goatShade),
+                            new LoftStation(new Vector3(0f, 0.60f,  0.02f), 0.20f, 0.19f, 0.21f, goatCoat, goatShade),
+                            new LoftStation(new Vector3(0f, 0.62f,  0.24f), 0.19f, 0.20f, 0.19f, goatCoat, goatShade),
+                            new LoftStation(new Vector3(0f, 0.61f,  0.34f), 0.09f, 0.10f, 0.10f, goatCoat, goatShade)
+                        },
+                        14);
 
-                    GhibliMeshBuilder nh = new GhibliMeshBuilder();
-                    nh.AddTubeAlongPolyline(new[] { Vector3.zero, new Vector3(0f, 0.28f, 0.16f) }, 0.11f, 0.08f, 6, goatCoat, goatCoat, capEnds: true);
-                    nh.AddBox(new Vector3(0f, 0.28f, 0.24f), new Vector3(0.15f, 0.15f, 0.23f), goatCoat, Quaternion.Euler(18f, 0f, 0f));
-                    nh.AddCylinderY(new Vector3(0f, 0.10f, 0.28f), 0.12f, 0.014f, 0.034f, 5, goatCoat);
-                    AppendCreatureEyes(nh, 0.075f, 0.31f, 0.24f);
+                    OrganicFaunaSculptor nh = new OrganicFaunaSculptor();
+                    nh.AddSmoothSweptTube(
+                        new[] { new Vector3(0f, -0.02f, -0.02f), new Vector3(0f, 0.15f, 0.08f), new Vector3(0f, 0.28f, 0.16f) },
+                        new[] { new Vector2(0.115f, 0.120f), new Vector2(0.092f, 0.096f), new Vector2(0.078f, 0.082f) },
+                        new[] { goatCoat, goatCoat, goatCoat },
+                        10);
+                    nh.AddAnatomicalLoft(
+                        new[]
+                        {
+                            new LoftStation(new Vector3(0f, 0.30f, 0.15f), 0.075f, 0.072f, 0.072f, goatCoat, goatShade),
+                            new LoftStation(new Vector3(0f, 0.28f, 0.25f), 0.072f, 0.068f, 0.072f, goatCoat, goatShade),
+                            new LoftStation(new Vector3(0f, 0.25f, 0.35f), 0.045f, 0.045f, 0.045f, goatDark, goatDark)
+                        },
+                        12);
+                    // Classic mountain-goat chin beard + swept scimitar horns
+                    nh.AddSmoothSweptTube(
+                        new[] { new Vector3(0f, 0.22f, 0.29f), new Vector3(0f, 0.11f, 0.28f) },
+                        new[] { new Vector2(0.028f, 0.032f), new Vector2(0.010f, 0.012f) },
+                        new[] { goatShade, goatCoat },
+                        6);
+                    AppendSmoothCreatureEyes(nh, 0.072f, 0.305f, 0.24f, 0.015f);
                     for (int s = -1; s <= 1; s += 2)
                     {
-                        nh.AddTubeAlongPolyline(
-                            new[] { new Vector3(s * 0.045f, 0.36f, 0.20f), new Vector3(s * 0.075f, 0.52f, 0.06f) },
-                            0.024f, 0.008f, 5, goatDark, goatDark);
+                        nh.AddSmoothSweptTube(
+                            new[]
+                            {
+                                new Vector3(s * 0.042f, 0.35f, 0.19f),
+                                new Vector3(s * 0.068f, 0.47f, 0.13f),
+                                new Vector3(s * 0.082f, 0.53f, 0.03f)
+                            },
+                            new[] { new Vector2(0.026f, 0.028f), new Vector2(0.017f, 0.018f), new Vector2(0.007f, 0.007f) },
+                            new[] { goatDark, goatDark, goatDark },
+                            7);
                     }
 
-                    GhibliMeshBuilder tail = new GhibliMeshBuilder();
-                    tail.AddBox(new Vector3(0f, 0.05f, -0.04f), new Vector3(0.06f, 0.12f, 0.07f), goatCoat, Quaternion.Euler(26f, 0f, 0f));
+                    OrganicFaunaSculptor tail = new OrganicFaunaSculptor();
+                    tail.AddSmoothSweptTube(
+                        new[] { Vector3.zero, new Vector3(0f, 0.09f, -0.06f) },
+                        new[] { new Vector2(0.036f, 0.038f), new Vector2(0.018f, 0.020f) },
+                        new[] { goatCoat, goatCoat },
+                        7);
 
                     spec = new QuadrupedRigSpec
                     {
                         BodyMesh = body.ToMesh("RuntimeGoat_Body"),
                         NeckHeadMesh = nh.ToMesh("RuntimeGoat_NeckHead"),
-                        FrontLegMesh = BuildArticulatedLimbMesh("RuntimeGoat_LegF", 0.54f, 0.056f, 0.035f, 0.038f, 0.0f, goatCoat, goatDark),
-                        BackLegMesh = BuildArticulatedLimbMesh("RuntimeGoat_LegB", 0.54f, 0.064f, 0.036f, 0.038f, -0.03f, goatCoat, goatDark),
+                        FrontLegMesh = BuildArticulatedLimbMesh("RuntimeGoat_LegF", 0.54f, 0.058f, 0.035f, 0.038f, 0.0f, goatCoat, goatDark),
+                        BackLegMesh = BuildArticulatedLimbMesh("RuntimeGoat_LegB", 0.54f, 0.066f, 0.036f, 0.038f, -0.03f, goatCoat, goatDark),
                         TailMesh = tail.ToMesh("RuntimeGoat_Tail"),
                         NeckPivot = new Vector3(0f, 0.62f, 0.28f),
-                        TailPivot = new Vector3(0f, 0.64f, -0.36f),
+                        TailPivot = new Vector3(0f, 0.64f, -0.35f),
                         LegX = 0.12f,
                         FrontLegZ = 0.25f,
                         BackLegZ = -0.25f,
@@ -2250,38 +3325,52 @@ namespace FreeGuy.Simulation
 
                 case TerrestrialSpeciesId.BacHaDog:
                 {
-                    Color32 rufousFur = GhibliMeshBuilder.Hex("#b86436");
-                    Color32 creamRuff = GhibliMeshBuilder.Hex("#f2e6cf");
+                    Color32 rufousFur = GhibliMeshBuilder.Hex("#bf6939");
+                    Color32 creamRuff = GhibliMeshBuilder.Hex("#f4e8d2");
                     Color32 darkNose  = GhibliMeshBuilder.Hex("#26201d");
 
-                    GhibliMeshBuilder body = new GhibliMeshBuilder();
-                    body.AddTubeAlongPolyline(
-                        new[] { new Vector3(0f, 0.36f, -0.22f), new Vector3(0f, 0.37f, 0.0f), new Vector3(0f, 0.39f, 0.20f) },
-                        0.135f, 0.145f, 8, rufousFur, rufousFur, capEnds: true);
-                    body.AddCylinderY(new Vector3(0f, 0.40f, 0.18f), 0.14f, 0.165f, 0.135f, 8, creamRuff, Quaternion.Euler(65f, 0f, 0f));
+                    OrganicFaunaSculptor body = new OrganicFaunaSculptor();
+                    body.AddAnatomicalLoft(
+                        new[]
+                        {
+                            new LoftStation(new Vector3(0f, 0.37f, -0.26f), 0.07f, 0.07f, 0.07f, rufousFur, creamRuff),
+                            new LoftStation(new Vector3(0f, 0.37f, -0.16f), 0.13f, 0.13f, 0.13f, rufousFur, creamRuff),
+                            new LoftStation(new Vector3(0f, 0.38f,  0.02f), 0.145f, 0.14f, 0.15f, rufousFur, creamRuff),
+                            new LoftStation(new Vector3(0f, 0.40f,  0.18f), 0.160f, 0.16f, 0.16f, creamRuff, creamRuff),
+                            new LoftStation(new Vector3(0f, 0.40f,  0.26f), 0.095f, 0.10f, 0.10f, creamRuff, creamRuff)
+                        },
+                        14);
 
-                    GhibliMeshBuilder nh = new GhibliMeshBuilder();
-                    nh.AddCylinderY(new Vector3(0f, 0.04f, 0.02f), 0.12f, 0.11f, 0.09f, 8, creamRuff, Quaternion.Euler(42f, 0f, 0f));
-                    nh.AddBox(new Vector3(0f, 0.13f, 0.12f), new Vector3(0.15f, 0.14f, 0.16f), rufousFur);
-                    nh.AddBox(new Vector3(0f, 0.10f, 0.23f), new Vector3(0.08f, 0.075f, 0.10f), darkNose);
-                    AppendCreatureEyes(nh, 0.068f, 0.15f, 0.17f);
-                    nh.AddCylinderY(new Vector3(-0.055f, 0.20f, 0.10f), 0.085f, 0.034f, 0.006f, 4, rufousFur);
-                    nh.AddCylinderY(new Vector3( 0.055f, 0.20f, 0.10f), 0.085f, 0.034f, 0.006f, 4, rufousFur);
+                    OrganicFaunaSculptor nh = new OrganicFaunaSculptor();
+                    nh.AddSmoothEllipsoid(new Vector3(0f, 0.06f, 0.05f), new Vector3(0.115f, 0.115f, 0.105f), 6, 10, creamRuff, creamRuff);
+                    nh.AddSmoothEllipsoid(new Vector3(0f, 0.13f, 0.12f), new Vector3(0.088f, 0.082f, 0.095f), 6, 10, creamRuff, rufousFur);
+                    nh.AddSmoothEllipsoid(new Vector3(0f, 0.105f, 0.21f), new Vector3(0.046f, 0.042f, 0.062f), 5, 8, creamRuff, darkNose);
+                    AppendSmoothCreatureEyes(nh, 0.056f, 0.145f, 0.175f, 0.014f);
+                    for (int s = -1; s <= 1; s += 2)
+                    {
+                        nh.AddSmoothSweptTube(
+                            new[] { new Vector3(s * 0.052f, 0.18f, 0.10f), new Vector3(s * 0.062f, 0.27f, 0.11f) },
+                            new[] { new Vector2(0.032f, 0.022f), new Vector2(0.008f, 0.006f) },
+                            new[] { rufousFur, rufousFur },
+                            6);
+                    }
 
-                    GhibliMeshBuilder tail = new GhibliMeshBuilder();
-                    tail.AddTubeAlongPolyline(
-                        new[] { Vector3.zero, new Vector3(0f, 0.16f, -0.10f), new Vector3(0f, 0.15f, 0.02f) },
-                        0.044f, 0.030f, 6, rufousFur, creamRuff);
+                    OrganicFaunaSculptor tail = new OrganicFaunaSculptor();
+                    tail.AddSmoothSweptTube(
+                        new[] { Vector3.zero, new Vector3(0f, 0.12f, -0.09f), new Vector3(0f, 0.20f, -0.04f), new Vector3(0f, 0.17f, 0.04f) },
+                        new[] { new Vector2(0.042f, 0.042f), new Vector2(0.048f, 0.048f), new Vector2(0.042f, 0.042f), new Vector2(0.022f, 0.022f) },
+                        new[] { rufousFur, rufousFur, creamRuff, creamRuff },
+                        8);
 
                     spec = new QuadrupedRigSpec
                     {
                         BodyMesh = body.ToMesh("RuntimeBacHaDog_Body"),
                         NeckHeadMesh = nh.ToMesh("RuntimeBacHaDog_NeckHead"),
-                        FrontLegMesh = BuildArticulatedLimbMesh("RuntimeBacHaDog_LegF", 0.35f, 0.044f, 0.028f, 0.032f, 0.0f, rufousFur, creamRuff),
-                        BackLegMesh = BuildArticulatedLimbMesh("RuntimeBacHaDog_LegB", 0.35f, 0.050f, 0.030f, 0.032f, -0.025f, rufousFur, creamRuff),
+                        FrontLegMesh = BuildArticulatedLimbMesh("RuntimeBacHaDog_LegF", 0.35f, 0.046f, 0.028f, 0.032f, 0.0f, rufousFur, creamRuff),
+                        BackLegMesh = BuildArticulatedLimbMesh("RuntimeBacHaDog_LegB", 0.35f, 0.052f, 0.030f, 0.032f, -0.025f, rufousFur, creamRuff),
                         TailMesh = tail.ToMesh("RuntimeBacHaDog_Tail"),
                         NeckPivot = new Vector3(0f, 0.41f, 0.22f),
-                        TailPivot = new Vector3(0f, 0.41f, -0.26f),
+                        TailPivot = new Vector3(0f, 0.41f, -0.25f),
                         LegX = 0.09f,
                         FrontLegZ = 0.18f,
                         BackLegZ = -0.18f,
@@ -2293,26 +3382,32 @@ namespace FreeGuy.Simulation
                     break;
                 }
 
-                default: // TonkinMonkey (Voọc Mũi Hếch)
+                default: // TonkinMonkey (Voọc Mũi Hếch Na Hang — critically endangered Na Hang Snub-Nosed Monkey!)
                 {
                     Color32 charcoalFur = GhibliMeshBuilder.Hex("#2c313a");
-                    Color32 creamRuff   = GhibliMeshBuilder.Hex("#f2e3c2");
-                    Color32 snubFace    = GhibliMeshBuilder.Hex("#e8b998");
-                    Color32 throatGold  = GhibliMeshBuilder.Hex("#df823b");
+                    Color32 creamRuff   = GhibliMeshBuilder.Hex("#f5e7c8");
+                    Color32 snubFace    = GhibliMeshBuilder.Hex("#eabba0");
+                    Color32 throatGold  = GhibliMeshBuilder.Hex("#e3863e");
 
-                    GhibliMeshBuilder body = new GhibliMeshBuilder();
-                    body.AddCylinderY(new Vector3(0f, 0.34f, -0.06f), 0.42f, 0.145f, 0.135f, 8, charcoalFur, Quaternion.Euler(46f, 0f, 0f));
-                    body.AddBox(new Vector3(0f, 0.46f, 0.11f), new Vector3(0.22f, 0.24f, 0.12f), creamRuff, Quaternion.Euler(40f, 0f, 0f));
-                    body.AddBox(new Vector3(0f, 0.54f, 0.18f), new Vector3(0.14f, 0.08f, 0.08f), throatGold);
+                    OrganicFaunaSculptor body = new OrganicFaunaSculptor();
+                    body.AddAnatomicalLoft(
+                        new[]
+                        {
+                            new LoftStation(new Vector3(0f, 0.35f, -0.16f), 0.09f, 0.09f, 0.09f, charcoalFur, charcoalFur),
+                            new LoftStation(new Vector3(0f, 0.40f, -0.04f), 0.145f, 0.14f, 0.14f, charcoalFur, creamRuff),
+                            new LoftStation(new Vector3(0f, 0.48f,  0.10f), 0.140f, 0.14f, 0.14f, charcoalFur, throatGold),
+                            new LoftStation(new Vector3(0f, 0.55f,  0.18f), 0.095f, 0.10f, 0.10f, creamRuff,   throatGold)
+                        },
+                        14);
 
-                    GhibliMeshBuilder nh = new GhibliMeshBuilder();
-                    nh.AddCylinderY(new Vector3(0f, 0.02f, 0.02f), 0.18f, 0.122f, 0.110f, 8, creamRuff);
-                    nh.AddCylinderY(new Vector3(0f, 0.06f, 0.00f), 0.15f, 0.115f, 0.102f, 8, charcoalFur);
-                    nh.AddBox(new Vector3(0f, 0.10f, 0.11f), new Vector3(0.13f, 0.11f, 0.06f), snubFace);
-                    AppendCreatureEyes(nh, 0.036f, 0.11f, 0.135f);
+                    OrganicFaunaSculptor nh = new OrganicFaunaSculptor();
+                    nh.AddSmoothEllipsoid(new Vector3(0f, 0.09f, 0.03f), new Vector3(0.118f, 0.122f, 0.115f), 7, 12, creamRuff, creamRuff);
+                    nh.AddSmoothEllipsoid(new Vector3(0f, 0.13f, 0.00f), new Vector3(0.108f, 0.095f, 0.105f), 6, 10, charcoalFur, charcoalFur);
+                    nh.AddSmoothEllipsoid(new Vector3(0f, 0.095f, 0.098f), new Vector3(0.072f, 0.068f, 0.048f), 6, 10, snubFace, snubFace);
+                    AppendSmoothCreatureEyes(nh, 0.034f, 0.108f, 0.132f, 0.014f);
 
-                    GhibliMeshBuilder tail = new GhibliMeshBuilder();
-                    tail.AddTubeAlongPolyline(
+                    OrganicFaunaSculptor tail = new OrganicFaunaSculptor();
+                    tail.AddSmoothSweptTube(
                         new[]
                         {
                             Vector3.zero,
@@ -2320,14 +3415,16 @@ namespace FreeGuy.Simulation
                             new Vector3(0f, 0.42f, -0.48f),
                             new Vector3(0f, 0.34f, -0.66f)
                         },
-                        0.036f, 0.022f, 6, charcoalFur, creamRuff);
+                        new[] { new Vector2(0.036f, 0.036f), new Vector2(0.032f, 0.032f), new Vector2(0.028f, 0.028f), new Vector2(0.018f, 0.018f) },
+                        new[] { charcoalFur, charcoalFur, creamRuff, creamRuff },
+                        8);
 
                     spec = new QuadrupedRigSpec
                     {
                         BodyMesh = body.ToMesh("RuntimeMonkey_Body"),
                         NeckHeadMesh = nh.ToMesh("RuntimeMonkey_NeckHead"),
-                        FrontLegMesh = BuildArticulatedLimbMesh("RuntimeMonkey_LegF", 0.44f, 0.045f, 0.032f, 0.034f, 0.02f, charcoalFur, creamRuff),
-                        BackLegMesh = BuildArticulatedLimbMesh("RuntimeMonkey_LegB", 0.38f, 0.050f, 0.034f, 0.036f, -0.02f, charcoalFur, creamRuff),
+                        FrontLegMesh = BuildArticulatedLimbMesh("RuntimeMonkey_LegF", 0.44f, 0.046f, 0.032f, 0.034f, 0.02f, charcoalFur, creamRuff),
+                        BackLegMesh = BuildArticulatedLimbMesh("RuntimeMonkey_LegB", 0.38f, 0.052f, 0.034f, 0.036f, -0.02f, charcoalFur, creamRuff),
                         TailMesh = tail.ToMesh("RuntimeMonkey_Tail"),
                         NeckPivot = new Vector3(0f, 0.58f, 0.16f),
                         TailPivot = new Vector3(0f, 0.36f, -0.16f),
@@ -2359,6 +3456,385 @@ namespace FreeGuy.Simulation
             float diff = Mathf.Atan2(Mathf.Sin(targetRad - currentRad), Mathf.Cos(targetRad - currentRad));
             float alpha = 1.0f - Mathf.Exp(-stiffness * dt);
             return currentRad + diff * alpha;
+        }
+
+        // =====================================================================
+        // Smooth-Normal Manifold Studio Ghibli Organic Fauna Mesh Sculptor
+        // - Welded circumferential rings & rounded polar domes (ZERO flat cylinder lids!)
+        // - Guaranteed 100% outward left-handed Unity face winding
+        // - Area-weighted smooth vertex normals + uv = (2, 0) for velvety gouache hide
+        // =====================================================================
+
+        private struct LoftStation
+        {
+            public Vector3 Center;
+            public float Rx;
+            public float DorsalY;
+            public float VentralY;
+            public Color32 DorsalCol;
+            public Color32 VentralCol;
+
+            public LoftStation(
+                Vector3 center,
+                float rx,
+                float dorsalY,
+                float ventralY,
+                Color32 dorsalCol,
+                Color32 ventralCol)
+            {
+                Center = center;
+                Rx = rx;
+                DorsalY = dorsalY;
+                VentralY = ventralY;
+                DorsalCol = dorsalCol;
+                VentralCol = ventralCol;
+            }
+        }
+
+        private sealed class OrganicFaunaSculptor
+        {
+            private readonly List<Vector3> _verts = new List<Vector3>(1024);
+            private readonly List<Vector3> _norms = new List<Vector3>(1024);
+            private readonly List<Vector2> _uvs = new List<Vector2>(1024);
+            private readonly List<Color32> _cols = new List<Color32>(1024);
+            private readonly List<int> _tris = new List<int>(3072);
+
+            private static readonly Vector2 SmoothGouacheUV = new Vector2(2.0f, 0.0f);
+
+            private int AddVert(Vector3 pos, Color32 col)
+            {
+                int idx = _verts.Count;
+                _verts.Add(pos);
+                _norms.Add(Vector3.zero);
+                _uvs.Add(SmoothGouacheUV);
+                _cols.Add(col);
+                return idx;
+            }
+
+            private void EmitOutwardTri(int a, int b, int c, Vector3 outwardHint)
+            {
+                Vector3 fn = Vector3.Cross(_verts[b] - _verts[a], _verts[c] - _verts[a]);
+                if (fn.sqrMagnitude < 1e-12f)
+                {
+                    return;
+                }
+                if (Vector3.Dot(fn, outwardHint) < 0f)
+                {
+                    int tmp = b;
+                    b = c;
+                    c = tmp;
+                    fn = -fn;
+                }
+                _tris.Add(a);
+                _tris.Add(b);
+                _tris.Add(c);
+                _norms[a] += fn;
+                _norms[b] += fn;
+                _norms[c] += fn;
+            }
+
+            public void AddAnatomicalLoft(IReadOnlyList<LoftStation> stations, int radialSegs)
+            {
+                if (stations == null || stations.Count < 2) return;
+                int n = stations.Count;
+                int k = Mathf.Max(6, radialSegs);
+
+                int ringStartBase = _verts.Count;
+                Vector3 firstTang = Vector3.forward;
+                Vector3 lastTang = Vector3.forward;
+
+                for (int s = 0; s < n; s++)
+                {
+                    Vector3 tang = s == 0
+                        ? (stations[1].Center - stations[0].Center)
+                        : (s == n - 1 ? (stations[n - 1].Center - stations[n - 2].Center) : (stations[s + 1].Center - stations[s - 1].Center));
+                    if (tang.sqrMagnitude < 1e-8f) tang = Vector3.forward;
+                    tang.Normalize();
+                    if (s == 0) firstTang = tang;
+                    if (s == n - 1) lastTang = tang;
+
+                    Vector3 refRight = Mathf.Abs(Vector3.Dot(tang, Vector3.right)) < 0.92f ? Vector3.right : Vector3.forward;
+                    Vector3 basisUp = Vector3.Cross(tang, refRight).normalized;
+                    Vector3 basisRight = Vector3.Cross(basisUp, tang).normalized;
+
+                    LoftStation st = stations[s];
+                    float rx = Mathf.Max(0.004f, st.Rx);
+                    float dy = Mathf.Max(0.004f, st.DorsalY);
+                    float vy = Mathf.Max(0.004f, st.VentralY);
+
+                    for (int j = 0; j < k; j++)
+                    {
+                        float u = (j * Mathf.PI * 2.0f) / k;
+                        float cu = Mathf.Cos(u);
+                        float su = Mathf.Sin(u);
+                        float ry = su >= 0f ? dy : vy;
+                        Vector3 pos = st.Center + basisRight * (cu * rx) + basisUp * (su * ry);
+                        Color32 col = Color32.Lerp(st.VentralCol, st.DorsalCol, Mathf.Clamp01(su * 0.5f + 0.5f));
+                        AddVert(pos, col);
+                    }
+                }
+
+                // Rounded rear & front polar dome apexes (eliminates flat planar end-caps!)
+                LoftStation st0 = stations[0];
+                float capDepth0 = Mathf.Min(st0.Rx, (st0.DorsalY + st0.VentralY) * 0.5f) * 0.52f;
+                int startApex = AddVert(
+                    st0.Center - firstTang * capDepth0,
+                    Color32.Lerp(st0.VentralCol, st0.DorsalCol, 0.5f));
+
+                LoftStation stEnd = stations[n - 1];
+                float capDepthEnd = Mathf.Min(stEnd.Rx, (stEnd.DorsalY + stEnd.VentralY) * 0.5f) * 0.52f;
+                int endApex = AddVert(
+                    stEnd.Center + lastTang * capDepthEnd,
+                    Color32.Lerp(stEnd.VentralCol, stEnd.DorsalCol, 0.5f));
+
+                for (int s = 0; s < n - 1; s++)
+                {
+                    Vector3 cA = stations[s].Center;
+                    Vector3 cB = stations[s + 1].Center;
+                    int rA = ringStartBase + s * k;
+                    int rB = ringStartBase + (s + 1) * k;
+                    for (int j = 0; j < k; j++)
+                    {
+                        int jNext = (j + 1) % k;
+                        int a0 = rA + j;
+                        int a1 = rA + jNext;
+                        int b0 = rB + j;
+                        int b1 = rB + jNext;
+
+                        Vector3 hint1 = (_verts[a0] + _verts[a1] + _verts[b1]) * (1f / 3f) - (cA * 2f + cB) * (1f / 3f);
+                        Vector3 hint2 = (_verts[a0] + _verts[b1] + _verts[b0]) * (1f / 3f) - (cA + cB * 2f) * (1f / 3f);
+                        EmitOutwardTri(a0, a1, b1, hint1);
+                        EmitOutwardTri(a0, b1, b0, hint2);
+                    }
+                }
+
+                int firstRing = ringStartBase;
+                int lastRing = ringStartBase + (n - 1) * k;
+                for (int j = 0; j < k; j++)
+                {
+                    int jNext = (j + 1) % k;
+                    int f0 = firstRing + j;
+                    int f1 = firstRing + jNext;
+                    Vector3 startRad = ((_verts[f0] + _verts[f1]) * 0.5f - st0.Center).normalized;
+                    EmitOutwardTri(startApex, f1, f0, startRad * 0.55f - firstTang);
+
+                    int l0 = lastRing + j;
+                    int l1 = lastRing + jNext;
+                    Vector3 endRad = ((_verts[l0] + _verts[l1]) * 0.5f - stEnd.Center).normalized;
+                    EmitOutwardTri(endApex, l0, l1, endRad * 0.55f + lastTang);
+                }
+            }
+
+            public void AddSmoothSweptTube(
+                IReadOnlyList<Vector3> spine,
+                IReadOnlyList<Vector2> radiiXY,
+                IReadOnlyList<Color32> colors,
+                int radialSegs)
+            {
+                if (spine == null || spine.Count < 2) return;
+                int n = spine.Count;
+                int k = Mathf.Max(5, radialSegs);
+
+                Vector3 prevTang = spine[1] - spine[0];
+                if (prevTang.sqrMagnitude < 1e-8f) prevTang = Vector3.up;
+                prevTang.Normalize();
+                Vector3 firstTang = prevTang;
+                Vector3 lastTang = prevTang;
+
+                Vector3 refAxis = Mathf.Abs(prevTang.y) < 0.9f ? Vector3.up : Vector3.right;
+                Vector3 normalU = Vector3.Cross(refAxis, prevTang).normalized;
+
+                int ringStartBase = _verts.Count;
+                for (int i = 0; i < n; i++)
+                {
+                    Vector3 tang = i == 0
+                        ? (spine[1] - spine[0])
+                        : (i == n - 1 ? (spine[n - 1] - spine[n - 2]) : (spine[i + 1] - spine[i - 1]));
+                    if (tang.sqrMagnitude < 1e-8f) tang = prevTang;
+                    tang.Normalize();
+                    if (i == n - 1) lastTang = tang;
+
+                    Quaternion transport = Quaternion.FromToRotation(prevTang, tang);
+                    normalU = transport * normalU;
+                    normalU -= tang * Vector3.Dot(normalU, tang);
+                    if (normalU.sqrMagnitude < 1e-6f)
+                    {
+                        normalU = Vector3.Cross(Mathf.Abs(tang.y) < 0.9f ? Vector3.up : Vector3.right, tang);
+                    }
+                    normalU.Normalize();
+                    Vector3 binormV = Vector3.Cross(tang, normalU).normalized;
+                    prevTang = tang;
+
+                    Vector2 rad = radiiXY != null && radiiXY.Count > 0
+                        ? radiiXY[Mathf.Clamp(i, 0, radiiXY.Count - 1)]
+                        : new Vector2(0.04f, 0.04f);
+                    float rx = Mathf.Max(0.002f, rad.x);
+                    float ry = Mathf.Max(0.002f, rad.y);
+                    Color32 col = colors != null && colors.Count > 0
+                        ? colors[Mathf.Clamp(i, 0, colors.Count - 1)]
+                        : new Color32(220, 215, 205, 255);
+
+                    for (int j = 0; j < k; j++)
+                    {
+                        float ang = (j * Mathf.PI * 2.0f) / k;
+                        Vector3 pos = spine[i] + normalU * (Mathf.Cos(ang) * rx) + binormV * (Mathf.Sin(ang) * ry);
+                        AddVert(pos, col);
+                    }
+                }
+
+                Vector2 r0 = radiiXY != null && radiiXY.Count > 0 ? radiiXY[0] : new Vector2(0.04f, 0.04f);
+                Vector2 rEnd = radiiXY != null && radiiXY.Count > 0 ? radiiXY[radiiXY.Count - 1] : new Vector2(0.04f, 0.04f);
+                Color32 c0 = colors != null && colors.Count > 0 ? colors[0] : new Color32(220, 215, 205, 255);
+                Color32 cEnd = colors != null && colors.Count > 0 ? colors[colors.Count - 1] : c0;
+
+                int startApex = AddVert(spine[0] - firstTang * (Mathf.Min(r0.x, r0.y) * 0.48f), c0);
+                int endApex = AddVert(spine[n - 1] + lastTang * (Mathf.Min(rEnd.x, rEnd.y) * 0.48f), cEnd);
+
+                for (int i = 0; i < n - 1; i++)
+                {
+                    int rA = ringStartBase + i * k;
+                    int rB = ringStartBase + (i + 1) * k;
+                    for (int j = 0; j < k; j++)
+                    {
+                        int jNext = (j + 1) % k;
+                        int a0 = rA + j;
+                        int a1 = rA + jNext;
+                        int b0 = rB + j;
+                        int b1 = rB + jNext;
+
+                        Vector3 hint1 = (_verts[a0] + _verts[a1] + _verts[b1]) * (1f / 3f) - (spine[i] * 2f + spine[i + 1]) * (1f / 3f);
+                        Vector3 hint2 = (_verts[a0] + _verts[b1] + _verts[b0]) * (1f / 3f) - (spine[i] + spine[i + 1] * 2f) * (1f / 3f);
+                        EmitOutwardTri(a0, a1, b1, hint1);
+                        EmitOutwardTri(a0, b1, b0, hint2);
+                    }
+                }
+
+                int firstRing = ringStartBase;
+                int lastRing = ringStartBase + (n - 1) * k;
+                for (int j = 0; j < k; j++)
+                {
+                    int jNext = (j + 1) % k;
+                    int f0 = firstRing + j;
+                    int f1 = firstRing + jNext;
+                    Vector3 sRad = ((_verts[f0] + _verts[f1]) * 0.5f - spine[0]).normalized;
+                    EmitOutwardTri(startApex, f1, f0, sRad * 0.55f - firstTang);
+
+                    int l0 = lastRing + j;
+                    int l1 = lastRing + jNext;
+                    Vector3 eRad = ((_verts[l0] + _verts[l1]) * 0.5f - spine[n - 1]).normalized;
+                    EmitOutwardTri(endApex, l0, l1, eRad * 0.55f + lastTang);
+                }
+            }
+
+            public void AddSmoothEllipsoid(
+                Vector3 center,
+                Vector3 radii,
+                int latRings,
+                int lonSegs,
+                Color32 bottomCol,
+                Color32 topCol)
+            {
+                int rings = Mathf.Max(4, latRings);
+                int segs = Mathf.Max(6, lonSegs);
+                float rx = Mathf.Max(0.001f, radii.x);
+                float ry = Mathf.Max(0.001f, radii.y);
+                float rz = Mathf.Max(0.001f, radii.z);
+
+                int northPole = AddVert(center + new Vector3(0f, ry, 0f), topCol);
+                int ringBase = _verts.Count;
+
+                for (int r = 1; r < rings; r++)
+                {
+                    float vAng = Mathf.PI * r / rings;
+                    float sinV = Mathf.Sin(vAng);
+                    float cosV = Mathf.Cos(vAng);
+                    Color32 col = Color32.Lerp(bottomCol, topCol, Mathf.Clamp01(cosV * 0.5f + 0.5f));
+                    for (int s = 0; s < segs; s++)
+                    {
+                        float uAng = (Mathf.PI * 2.0f * s) / segs;
+                        Vector3 pos = center + new Vector3(
+                            sinV * Mathf.Cos(uAng) * rx,
+                            cosV * ry,
+                            sinV * Mathf.Sin(uAng) * rz);
+                        AddVert(pos, col);
+                    }
+                }
+
+                int southPole = AddVert(center - new Vector3(0f, ry, 0f), bottomCol);
+
+                for (int s = 0; s < segs; s++)
+                {
+                    int sNext = (s + 1) % segs;
+                    int top0 = ringBase + s;
+                    int top1 = ringBase + sNext;
+                    EmitOutwardTri(northPole, top0, top1, (_verts[top0] + _verts[top1]) * 0.5f - center);
+
+                    int botRing = ringBase + (rings - 2) * segs;
+                    int bot0 = botRing + s;
+                    int bot1 = botRing + sNext;
+                    EmitOutwardTri(southPole, bot1, bot0, (_verts[bot0] + _verts[bot1]) * 0.5f - center);
+                }
+
+                for (int r = 0; r < rings - 2; r++)
+                {
+                    int rA = ringBase + r * segs;
+                    int rB = ringBase + (r + 1) * segs;
+                    for (int s = 0; s < segs; s++)
+                    {
+                        int sNext = (s + 1) % segs;
+                        int a0 = rA + s;
+                        int a1 = rA + sNext;
+                        int b0 = rB + s;
+                        int b1 = rB + sNext;
+                        EmitOutwardTri(a0, a1, b1, (_verts[a0] + _verts[a1] + _verts[b1]) * (1f / 3f) - center);
+                        EmitOutwardTri(a0, b1, b0, (_verts[a0] + _verts[b1] + _verts[b0]) * (1f / 3f) - center);
+                    }
+                }
+            }
+
+            public void AddHorizontalRippleRing(float innerR, float outerR, Color32 col, int segs)
+            {
+                int k = Mathf.Max(8, segs);
+                int baseIdx = _verts.Count;
+                for (int i = 0; i < k; i++)
+                {
+                    float a = (Mathf.PI * 2.0f * i) / k;
+                    float ca = Mathf.Cos(a);
+                    float sa = Mathf.Sin(a);
+                    AddVert(new Vector3(ca * innerR, 0f, sa * innerR), col);
+                    AddVert(new Vector3(ca * outerR, 0f, sa * outerR), col);
+                }
+                for (int i = 0; i < k; i++)
+                {
+                    int iNext = (i + 1) % k;
+                    int in0 = baseIdx + i * 2;
+                    int out0 = in0 + 1;
+                    int in1 = baseIdx + iNext * 2;
+                    int out1 = in1 + 1;
+                    EmitOutwardTri(in0, out0, out1, Vector3.up);
+                    EmitOutwardTri(in0, out1, in1, Vector3.up);
+                }
+            }
+
+            public Mesh ToMesh(string meshName)
+            {
+                for (int i = 0; i < _norms.Count; i++)
+                {
+                    Vector3 n = _norms[i];
+                    _norms[i] = n.sqrMagnitude > 1e-12f ? n.normalized : Vector3.up;
+                }
+                Mesh m = new Mesh { name = meshName };
+                if (_verts.Count > 65000)
+                {
+                    m.indexFormat = IndexFormat.UInt32;
+                }
+                m.SetVertices(_verts);
+                m.SetNormals(_norms);
+                m.SetUVs(0, _uvs);
+                m.SetColors(_cols);
+                m.SetTriangles(_tris, 0, calculateBounds: true);
+                return m;
+            }
         }
     }
 }

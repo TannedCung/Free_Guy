@@ -40,6 +40,8 @@ namespace FreeGuy.Characters
         private static Mesh _unitGlowCylinderMesh;
         private static Mesh _unitSphereMesh;
         private static Mesh _unitTorusMesh;
+        private static Mesh _unitFineHoopTorusMesh;
+        private static Mesh _unitNeckTorqueTorusMesh;
         private static Mesh _unitHalfTorusArchMesh;
 
         [SerializeField] private Transform hipsTransform;
@@ -326,6 +328,15 @@ namespace FreeGuy.Characters
                 return;
             }
 
+            string glbHatPrimary = ResolveGlbHatNodeName(CanonicalHatType);
+            string glbHatFallback = CanonicalHatType == "conical_non_la" ? "ConicalNonLaMesh" : null;
+            Transform glbChild = FindMatchingGlbDirectChild(headHatSocket, glbHatPrimary, glbHatFallback);
+            if (glbChild != null)
+            {
+                ActivateOnlyDirectChild(headHatSocket, glbChild.name);
+                return;
+            }
+
             string procName = $"ProcHat_{CanonicalHatType}_{ColorUtility.ToHtmlStringRGB(hatTint)}";
             EnsureProceduralHatMesh(headHatSocket, CanonicalHatType, hatTint, procName);
             ActivateMatchingChild(headHatSocket, CanonicalHatType, ActiveHatType, procName);
@@ -414,8 +425,16 @@ namespace FreeGuy.Characters
                 rightHandPropSocket.gameObject.SetActive(hasProp);
                 if (hasProp)
                 {
-                    EnsureProceduralRightHandProp(rightHandPropSocket, CanonicalHandProp);
-                    ActivateOnlyDirectChild(rightHandPropSocket, $"ProcPropR_{CanonicalHandProp}", ActiveHandProp);
+                    Transform glbProp = FindMatchingGlbDirectChild(rightHandPropSocket, ResolveGlbHandPropNodeName(CanonicalHandProp), null);
+                    if (glbProp != null)
+                    {
+                        ActivateOnlyDirectChild(rightHandPropSocket, glbProp.name);
+                    }
+                    else
+                    {
+                        EnsureProceduralRightHandProp(rightHandPropSocket, CanonicalHandProp);
+                        ActivateOnlyDirectChild(rightHandPropSocket, $"ProcPropR_{CanonicalHandProp}", ActiveHandProp);
+                    }
                 }
             }
 
@@ -435,8 +454,18 @@ namespace FreeGuy.Characters
                 if (usesBackPack)
                 {
                     string bpType = CanonicalHandProp == "school_satchel_pinwheel" ? "school_satchel" : "shan_tea_gui_basket";
-                    EnsureProceduralBackPack(backPackSocket, bpType);
-                    ActivateOnlyDirectChild(backPackSocket, $"ProcBack_{bpType}");
+                    Transform glbBack = bpType == "shan_tea_gui_basket"
+                        ? FindMatchingGlbDirectChild(backPackSocket, "Prop_GuiTeaBasket", "DefaultTeaBasketProp")
+                        : null;
+                    if (glbBack != null)
+                    {
+                        ActivateOnlyDirectChild(backPackSocket, glbBack.name);
+                    }
+                    else
+                    {
+                        EnsureProceduralBackPack(backPackSocket, bpType);
+                        ActivateOnlyDirectChild(backPackSocket, $"ProcBack_{bpType}");
+                    }
                 }
             }
 
@@ -588,27 +617,48 @@ namespace FreeGuy.Characters
                     break;
 
                 case "conical_non_la":
-                    // Double-sided open palm-leaf Nón lá cone (tilted -7 deg back to frame face & catchlights!) + 3 bamboo hoops + 8 ribs + silk chin-ribbon!
+                    // Double-sided open palm-leaf Nón lá cone (tilted -7 deg back to frame face & catchlights!)
+                    // + 10 concentric split-bamboo hoop rings (vòng khung tre) + 12 nan tre ribs + silk chin-ribbon!
                     Matrix4x4 coneTiltMat = Matrix4x4.Rotate(Quaternion.Euler(-7f, 0f, 0f));
                     AddPart(_socketPartsScratch, GetOpenConeShellMesh(), new Vector3(0f, 0.052f, 0f), Vector3.zero, new Vector3(0.58f, 0.190f, 0.58f), thatch, coneTiltMat);
-                    AddPart(_socketPartsScratch, GetLatheConeMesh(), new Vector3(0f, 0.140f, 0f), Vector3.zero, new Vector3(0.068f, 0.032f, 0.068f), smokedBamboo, coneTiltMat);
-                    AddPart(_socketPartsScratch, GetTorusMesh(), new Vector3(0f, -0.040f, 0f), Vector3.zero, new Vector3(0.290f, 0.018f, 0.290f), smokedBamboo, coneTiltMat);
-                    AddPart(_socketPartsScratch, GetTorusMesh(), new Vector3(0f, 0.022f, 0f), Vector3.zero, new Vector3(0.192f, 0.014f, 0.192f), bamboo, coneTiltMat);
-                    AddPart(_socketPartsScratch, GetTorusMesh(), new Vector3(0f, 0.074f, 0f), Vector3.zero, new Vector3(0.114f, 0.016f, 0.114f), smokedBamboo, coneTiltMat);
+                    AddPart(_socketPartsScratch, GetLatheConeMesh(), new Vector3(0f, 0.142f, 0f), Vector3.zero, new Vector3(0.064f, 0.036f, 0.064f), smokedBamboo, coneTiltMat);
+                    AddPart(_socketPartsScratch, GetFineHoopTorusMesh(), new Vector3(0f, 0.125f, 0f), Vector3.zero, new Vector3(0.034f, 0.038f, 0.034f), scarlet, coneTiltMat);
 
-                    // 8 radiating split-bamboo ribs (nan tre) along cone slope
-                    for (int r = 0; r < 8; r++)
+                    // Double rattan brim binding (cạp nón) + 9 finely graduated concentric bamboo hoop rings (vòng nón)
+                    AddPart(_socketPartsScratch, GetFineHoopTorusMesh(), new Vector3(0f, -0.043f, 0f), Vector3.zero, new Vector3(0.292f, 0.240f, 0.292f), smokedBamboo, coneTiltMat);
+                    AddPart(_socketPartsScratch, GetFineHoopTorusMesh(), new Vector3(0f, -0.040f, 0f), Vector3.zero, new Vector3(0.284f, 0.180f, 0.284f), bamboo, coneTiltMat);
+                    for (int h = 1; h <= 9; h++)
                     {
-                        float angDeg = r * 45f;
-                        Quaternion q = Quaternion.Euler(0f, angDeg, 0f);
-                        Vector3 ribMid = q * new Vector3(0f, 0.050f, 0.143f);
-                        AddPart(_socketPartsScratch, GetCylinderMesh(), ribMid, new Vector3(-56.5f, angDeg, 0f), new Vector3(0.0055f, 0.335f, 0.0055f), smokedBamboo, coneTiltMat);
+                        float frac = h / 10.0f;
+                        float hoopY = Mathf.Lerp(-0.043f, 0.147f, frac);
+                        float hoopR = Mathf.Lerp(0.286f, 0.012f, frac);
+                        Color hoopCol = (h % 2 == 0) ? bamboo : smokedBamboo;
+                        // Crisp concentric bamboo hoop lining the open palm-leaf underside
+                        AddPart(_socketPartsScratch, GetFineHoopTorusMesh(), new Vector3(0f, hoopY - 0.003f, 0f), Vector3.zero, new Vector3(hoopR * 0.985f, 0.145f, hoopR * 0.985f), hoopCol, coneTiltMat);
+                        // Subtle stitched bamboo palm-course ring on outer sunlit slope every second hoop
+                        if (h % 2 == 0)
+                        {
+                            Color stitchRingCol = Color.Lerp(thatch, smokedBamboo, 0.42f);
+                            AddPart(_socketPartsScratch, GetFineHoopTorusMesh(), new Vector3(0f, hoopY + 0.0015f, 0f), Vector3.zero, new Vector3(hoopR * 1.006f, 0.085f, hoopR * 1.006f), stitchRingCol, coneTiltMat);
+                        }
                     }
 
-                    // Soft crimson silk chin-ribbon (quai nón lụa) framing cheeks & tying beneath chin
-                    AddPart(_socketPartsScratch, GetCylinderMesh(), new Vector3(-0.084f, -0.124f, 0.028f), new Vector3(14f, 0f, 22f), new Vector3(0.006f, 0.172f, 0.004f), scarlet);
-                    AddPart(_socketPartsScratch, GetCylinderMesh(), new Vector3(0.084f, -0.124f, 0.028f), new Vector3(14f, 0f, -22f), new Vector3(0.006f, 0.172f, 0.004f), scarlet);
-                    AddPart(_socketPartsScratch, GetSphereMesh(), new Vector3(0f, -0.208f, 0.052f), Vector3.zero, new Vector3(0.022f, 0.015f, 0.016f), scarlet);
+                    // 12 slender radiating split-bamboo ribs (nan tre) along underside cone slope
+                    for (int r = 0; r < 12; r++)
+                    {
+                        float angDeg = r * 30f;
+                        Quaternion q = Quaternion.Euler(0f, angDeg, 0f);
+                        Vector3 ribMid = q * new Vector3(0f, 0.049f, 0.142f);
+                        AddPart(_socketPartsScratch, GetCylinderMesh(), ribMid, new Vector3(-56.5f, angDeg, 0f), new Vector3(0.0046f, 0.334f, 0.0046f), smokedBamboo, coneTiltMat);
+                    }
+
+                    // Soft crimson silk chin-ribbon (quai nón lụa) with twin side silk bow-rosettes & chin tie
+                    for (int s = -1; s <= 1; s += 2)
+                    {
+                        AddPart(_socketPartsScratch, GetSphereMesh(), new Vector3(s * 0.118f, -0.042f, 0.012f), Vector3.zero, new Vector3(0.018f, 0.014f, 0.018f), scarlet, coneTiltMat);
+                        AddPart(_socketPartsScratch, GetCylinderMesh(), new Vector3(s * 0.084f, -0.124f, 0.028f), new Vector3(14f, 0f, s * -22f), new Vector3(0.006f, 0.172f, 0.004f), scarlet);
+                    }
+                    AddPart(_socketPartsScratch, GetSphereMesh(), new Vector3(0f, -0.208f, 0.052f), Vector3.zero, new Vector3(0.024f, 0.016f, 0.018f), scarlet);
                     break;
 
                 case "engineer_helmet":
@@ -647,7 +697,8 @@ namespace FreeGuy.Characters
         {
             Transform root = CreateSocketGroup(socket, nodeName);
             _socketPartsScratch.Clear();
-            Color silver = new Color(0.85f, 0.87f, 0.90f);
+            Color silver = new Color(0.84f, 0.87f, 0.92f);
+            Color silverGleam = new Color(0.99f, 0.995f, 1.00f);
             Color brass = new Color(0.86f, 0.68f, 0.28f);
             Color crimson = new Color(0.79f, 0.16f, 0.16f);
             Color cream = new Color(0.95f, 0.91f, 0.82f);
@@ -658,11 +709,22 @@ namespace FreeGuy.Characters
             {
                 case "tay_cham_indigo_tunic":
                 case "shan_tea_harvester_tunic":
-                    // Silver Kiềng cổ neck torque + sculpted indigo-selvedge frog loops & 5 brass button toggles (cúc đồng) + Xà tích hip chain
+                    // Gleaming forged-silver Vòng cổ / Kiềng bạc neck torque + khánh bạc pendant + indigo-selvedge frog loops & 5 brass toggles + Xà tích hip chain
                     Color selvedgeBlue = new Color(0.58f, 0.69f, 0.84f);
-                    AddPart(_socketPartsScratch, GetTorusMesh(), new Vector3(0f, 0.244f, 0.012f), new Vector3(10f, 0f, 0f), new Vector3(0.078f, 0.022f, 0.078f), silver);
-                    AddPart(_socketPartsScratch, GetSphereMesh(), new Vector3(-0.024f, 0.238f, 0.082f), Vector3.zero, new Vector3(0.015f, 0.015f, 0.015f), silver);
-                    AddPart(_socketPartsScratch, GetSphereMesh(), new Vector3(0.024f, 0.238f, 0.082f), Vector3.zero, new Vector3(0.015f, 0.015f, 0.015f), silver);
+                    AddPart(_socketPartsScratch, GetNeckTorqueTorusMesh(), new Vector3(0f, 0.244f, 0.016f), new Vector3(16f, 0f, 0f), new Vector3(0.084f, 0.082f, 0.086f), silver);
+                    // Sunlit Kazuo Oga silver catchlight gleam riding along the upper-front collarbone curve!
+                    AddPart(_socketPartsScratch, GetHalfTorusArchMesh(), new Vector3(0f, 0.248f, 0.021f), new Vector3(-74f, 180f, 0f), new Vector3(0.084f, 0.084f, 0.036f), silverGleam);
+                    for (int s = -1; s <= 1; s += 2)
+                    {
+                        AddPart(_socketPartsScratch, GetSphereMesh(), new Vector3(s * 0.025f, 0.232f, 0.092f), Vector3.zero, new Vector3(0.016f, 0.016f, 0.016f), silverGleam);
+                    }
+                    // Engraved silver crescent/lotus pendant (khánh bạc) & 3 tiny silver chime drops on upper indigo collar
+                    AddPart(_socketPartsScratch, GetBoxMesh(), new Vector3(0f, 0.214f, 0.104f), new Vector3(-6f, 0f, 45f), new Vector3(0.024f, 0.024f, 0.008f), silver);
+                    AddPart(_socketPartsScratch, GetSphereMesh(), new Vector3(0f, 0.214f, 0.108f), Vector3.zero, new Vector3(0.011f, 0.011f, 0.008f), silverGleam);
+                    for (int d = -1; d <= 1; d++)
+                    {
+                        AddPart(_socketPartsScratch, GetSphereMesh(), new Vector3(d * 0.011f, 0.194f - Mathf.Abs(d) * 0.002f, 0.106f), Vector3.zero, new Vector3(0.006f, 0.010f, 0.006f), silverGleam);
+                    }
 
                     Vector3[] tayTogglePts =
                     {
@@ -680,11 +742,24 @@ namespace FreeGuy.Characters
                         AddPart(_socketPartsScratch, GetSphereMesh(), tp + new Vector3(0.002f, 0f, 0.003f), Vector3.zero, new Vector3(0.0135f, 0.0135f, 0.0115f), brass);
                     }
                     AddPart(_socketPartsScratch, GetCylinderMesh(), new Vector3(0.142f, -0.078f, 0.032f), new Vector3(0f, 0f, -10f), new Vector3(0.008f, 0.175f, 0.008f), silver);
-                    AddPart(_socketPartsScratch, GetLatheConeMesh(), new Vector3(0.156f, -0.168f, 0.036f), Vector3.zero, new Vector3(0.020f, 0.036f, 0.014f), silver);
+                    AddPart(_socketPartsScratch, GetSphereMesh(), new Vector3(0.136f, -0.018f, 0.034f), Vector3.zero, new Vector3(0.014f, 0.014f, 0.014f), silverGleam);
+                    AddPart(_socketPartsScratch, GetLatheConeMesh(), new Vector3(0.156f, -0.168f, 0.036f), Vector3.zero, new Vector3(0.020f, 0.036f, 0.014f), silverGleam);
                     break;
 
                 case "dao_do_ceremonial_tunic":
-                    // Embroidered cross-stitch V-lapels + 14 crimson wool pom-poms (chùm bông đỏ) & silver beads + 7 silver nẹp bạc clasps + dorsal ấn hậu patch
+                    // Triple graduated gleaming silver Vòng cổ bạc neck torques + engraved Khánh bạc plaque + 14 crimson wool pom-poms & 7 nẹp bạc clasps
+                    for (int tq = 0; tq < 3; tq++)
+                    {
+                        float tqR = 0.080f + tq * 0.008f;
+                        float tqY = 0.248f - tq * 0.013f;
+                        float tqPitch = 16f + tq * 5f;
+                        AddPart(_socketPartsScratch, GetNeckTorqueTorusMesh(), new Vector3(0f, tqY, 0.016f), new Vector3(tqPitch, 0f, 0f), new Vector3(tqR, 0.068f, tqR + 0.004f), silver);
+                        AddPart(_socketPartsScratch, GetHalfTorusArchMesh(), new Vector3(0f, tqY + 0.003f, 0.020f), new Vector3(-90f + tqPitch, 180f, 0f), new Vector3(tqR, tqR + 0.004f, 0.030f), silverGleam);
+                    }
+                    // Engraved silver Khánh bạc chest plaque & bead drops nested between the crimson lapels
+                    AddPart(_socketPartsScratch, GetBoxMesh(), new Vector3(0f, 0.224f, 0.114f), new Vector3(-6f, 0f, 0f), new Vector3(0.052f, 0.026f, 0.009f), silver);
+                    AddPart(_socketPartsScratch, GetBoxMesh(), new Vector3(0f, 0.224f, 0.118f), new Vector3(-6f, 0f, 45f), new Vector3(0.018f, 0.018f, 0.006f), silverGleam);
+
                     for (int s = -1; s <= 1; s += 2)
                     {
                         AddPart(_socketPartsScratch, GetBoxMesh(), new Vector3(s * 0.056f, 0.115f, 0.106f), new Vector3(-4f, 0f, s * -6f), new Vector3(0.038f, 0.235f, 0.012f), cream);
@@ -695,21 +770,23 @@ namespace FreeGuy.Characters
                             AddPart(_socketPartsScratch, GetSphereMesh(), new Vector3(s * 0.084f, py, 0.112f), Vector3.zero, new Vector3(0.025f, 0.025f, 0.024f), crimson);
                             if (p < 6)
                             {
-                                AddPart(_socketPartsScratch, GetSphereMesh(), new Vector3(s * 0.084f, py - 0.018f, 0.112f), Vector3.zero, new Vector3(0.010f, 0.010f, 0.010f), silver);
+                                AddPart(_socketPartsScratch, GetSphereMesh(), new Vector3(s * 0.084f, py - 0.018f, 0.112f), Vector3.zero, new Vector3(0.010f, 0.010f, 0.010f), silverGleam);
                             }
                         }
                     }
                     for (int c = 0; c < 7; c++)
                     {
-                        float cy = 0.212f - c * 0.032f;
-                        AddPart(_socketPartsScratch, GetBoxMesh(), new Vector3(0f, cy, 0.112f), Vector3.zero, new Vector3(0.046f, 0.022f, 0.010f), silver);
+                        float cy = 0.200f - c * 0.030f;
+                        AddPart(_socketPartsScratch, GetBoxMesh(), new Vector3(0f, cy, 0.112f), Vector3.zero, new Vector3(0.046f, 0.020f, 0.010f), (c % 2 == 0) ? silverGleam : silver);
                     }
                     AddPart(_socketPartsScratch, GetBoxMesh(), new Vector3(0f, 0.145f, -0.108f), Vector3.zero, new Vector3(0.135f, 0.135f, 0.010f), cream);
                     AddPart(_socketPartsScratch, GetBoxMesh(), new Vector3(0f, 0.145f, -0.113f), new Vector3(0f, 0f, 45f), new Vector3(0.082f, 0.082f, 0.006f), crimson);
                     break;
 
                 case "dao_shaman_ritual_robe":
-                    // Sacred Thầy Tào tapestry panels + Yin-Yang medallion + 4 brocade streamers
+                    // Sacred Thầy Tào silver Vòng cổ torque + tapestry panels + Yin-Yang medallion + 4 brocade streamers
+                    AddPart(_socketPartsScratch, GetNeckTorqueTorusMesh(), new Vector3(0f, 0.246f, 0.016f), new Vector3(16f, 0f, 0f), new Vector3(0.085f, 0.080f, 0.088f), silver);
+                    AddPart(_socketPartsScratch, GetHalfTorusArchMesh(), new Vector3(0f, 0.250f, 0.020f), new Vector3(-74f, 180f, 0f), new Vector3(0.085f, 0.088f, 0.034f), silverGleam);
                     AddPart(_socketPartsScratch, GetBoxMesh(), new Vector3(0f, 0.105f, 0.106f), Vector3.zero, new Vector3(0.245f, 0.255f, 0.010f), gold);
                     AddPart(_socketPartsScratch, GetBoxMesh(), new Vector3(0f, 0.105f, 0.111f), Vector3.zero, new Vector3(0.215f, 0.225f, 0.006f), darkIndigo);
                     AddPart(_socketPartsScratch, GetCylinderMesh(), new Vector3(0f, 0.135f, 0.116f), new Vector3(90f, 0f, 0f), new Vector3(0.095f, 0.006f, 0.115f), crimson);
@@ -787,28 +864,73 @@ namespace FreeGuy.Characters
             switch (propType)
             {
                 case "dan_tinh_lute":
-                    // Tày 3-string bottle-gourd Đàn Tính: lathe gourd resonator + paulownia soundboard + bridge + long ironwood neck + dragon scroll + 3 pegs + 3 strings + crimson tassel!
+                    // Tày 3-string bottle-gourd Đàn Tính: gourd resonator (with dorsal stem & carved flower sound-holes)
+                    // + paulownia soundboard + sun-rosette sound-holes + bridge + long ironwood neck + 3 lateral tuning pegs + lush crimson/gold silk tassel!
+                    Color acousticCavity = new Color(0.11f, 0.07f, 0.05f);
                     AddPart(_socketPartsScratch, GetGourdBodyMesh(), new Vector3(0.01f, -0.035f, 0.045f), new Vector3(90f, 0f, 0f), new Vector3(0.155f, 0.135f, 0.155f), gourd);
-                    AddPart(_socketPartsScratch, GetCylinderMesh(), new Vector3(0.01f, -0.035f, 0.104f), new Vector3(90f, 0f, 0f), new Vector3(0.132f, 0.008f, 0.132f), soundboard);
-                    AddPart(_socketPartsScratch, GetTorusMesh(), new Vector3(0.01f, -0.015f, 0.109f), Vector3.zero, new Vector3(0.018f, 0.018f, 0.012f), darkIronwood);
-                    AddPart(_socketPartsScratch, GetBoxMesh(), new Vector3(0.01f, -0.058f, 0.111f), Vector3.zero, new Vector3(0.044f, 0.009f, 0.012f), darkIronwood);
-                    AddPart(_socketPartsScratch, GetCylinderMesh(), new Vector3(-0.175f, 0.195f, 0.068f), new Vector3(0f, 0f, 38f), new Vector3(0.020f, 0.64f, 0.020f), darkIronwood);
-                    AddPart(_socketPartsScratch, GetHalfTorusArchMesh(), new Vector3(-0.378f, 0.452f, 0.082f), new Vector3(0f, 90f, 38f), new Vector3(0.028f, 0.032f, 0.024f), darkIronwood);
+                    // Natural dried bottle-gourd stem button (cuống bầu) & dorsal flower sound-hole rosette on gourd back
+                    AddPart(_socketPartsScratch, GetCylinderMesh(), new Vector3(0.01f, -0.035f, -0.024f), new Vector3(90f, 0f, 0f), new Vector3(0.022f, 0.018f, 0.022f), smokedRattan);
+                    AddPart(_socketPartsScratch, GetCylinderMesh(), new Vector3(0.01f, -0.010f, -0.019f), new Vector3(90f, 0f, 0f), new Vector3(0.028f, 0.006f, 0.028f), acousticCavity);
+                    AddPart(_socketPartsScratch, GetFineHoopTorusMesh(), new Vector3(0.01f, -0.010f, -0.021f), new Vector3(90f, 0f, 0f), new Vector3(0.018f, 0.180f, 0.018f), brass);
 
+                    // Paulownia soundboard (mặt đàn ngô đồng) + dark-ironwood purfling rim + carved 8-petal sun-rosette & twin lower sound-holes!
+                    AddPart(_socketPartsScratch, GetCylinderMesh(), new Vector3(0.01f, -0.035f, 0.104f), new Vector3(90f, 0f, 0f), new Vector3(0.132f, 0.008f, 0.132f), soundboard);
+                    AddPart(_socketPartsScratch, GetFineHoopTorusMesh(), new Vector3(0.01f, -0.035f, 0.108f), new Vector3(90f, 0f, 0f), new Vector3(0.065f, 0.160f, 0.065f), darkIronwood);
+                    // Central soundhole cavity + brass rosette ring + 6 flower-petal acoustic vents
+                    AddPart(_socketPartsScratch, GetCylinderMesh(), new Vector3(0.01f, -0.010f, 0.108f), new Vector3(90f, 0f, 0f), new Vector3(0.028f, 0.005f, 0.028f), acousticCavity);
+                    AddPart(_socketPartsScratch, GetFineHoopTorusMesh(), new Vector3(0.01f, -0.010f, 0.110f), new Vector3(90f, 0f, 0f), new Vector3(0.016f, 0.220f, 0.016f), brass);
+                    for (int sh = 0; sh < 6; sh++)
+                    {
+                        float sa = sh * Mathf.PI / 3f;
+                        Vector3 petalHole = new Vector3(0.01f + Mathf.Cos(sa) * 0.024f, -0.010f + Mathf.Sin(sa) * 0.024f, 0.1085f);
+                        AddPart(_socketPartsScratch, GetCylinderMesh(), petalHole, new Vector3(90f, 0f, 0f), new Vector3(0.0075f, 0.005f, 0.0075f), acousticCavity);
+                    }
+                    // Twin lower sound-holes flanking the bridge + tailpiece pin + crimson silk neck-heel binding
+                    for (int ls = -1; ls <= 1; ls += 2)
+                    {
+                        AddPart(_socketPartsScratch, GetCylinderMesh(), new Vector3(0.01f + ls * 0.031f, -0.048f, 0.1085f), new Vector3(90f, 0f, 0f), new Vector3(0.013f, 0.005f, 0.013f), acousticCavity);
+                    }
+                    AddPart(_socketPartsScratch, GetBoxMesh(), new Vector3(0.01f, -0.058f, 0.112f), Vector3.zero, new Vector3(0.046f, 0.010f, 0.014f), darkIronwood);
+                    AddPart(_socketPartsScratch, GetSphereMesh(), new Vector3(0.050f, -0.088f, 0.098f), Vector3.zero, new Vector3(0.014f, 0.014f, 0.014f), brass);
+                    AddPart(_socketPartsScratch, GetTorusMesh(), new Vector3(-0.026f, 0.012f, 0.068f), new Vector3(0f, 0f, 38f), new Vector3(0.014f, 0.020f, 0.014f), crimson);
+
+                    // Slender ironwood neck + carved pegbox slot + bone nut (lược đàn) + dragon/phoenix scroll finial
+                    AddPart(_socketPartsScratch, GetCylinderMesh(), new Vector3(-0.175f, 0.195f, 0.068f), new Vector3(0f, 0f, 38f), new Vector3(0.020f, 0.64f, 0.020f), darkIronwood);
+                    AddPart(_socketPartsScratch, GetBoxMesh(), new Vector3(-0.342f, 0.408f, 0.068f), new Vector3(0f, 0f, 38f), new Vector3(0.026f, 0.115f, 0.024f), wood);
+                    AddPart(_socketPartsScratch, GetBoxMesh(), new Vector3(-0.305f, 0.362f, 0.082f), new Vector3(0f, 0f, 38f), new Vector3(0.024f, 0.007f, 0.012f), cream);
+                    AddPart(_socketPartsScratch, GetHalfTorusArchMesh(), new Vector3(-0.382f, 0.458f, 0.082f), new Vector3(0f, 90f, 38f), new Vector3(0.030f, 0.034f, 0.024f), darkIronwood);
+
+                    // 3 Lateral Turned Tuning Pegs (3 trục lên dây: 2 on upper cheek, 1 on lower cheek) with brass ferrules & carved paddle knobs!
+                    Vector3 neckAxis = new Vector3(-0.6157f, 0.7880f, 0f);
+                    Vector3 pegLatAxis = new Vector3(0.7880f, 0.6157f, 0f);
+                    Vector3 pegBoxBase = new Vector3(-0.318f, 0.378f, 0.068f);
                     for (int p = 0; p < 3; p++)
                     {
-                        float d = p * 0.032f;
                         float side = (p == 1) ? -1f : 1f;
-                        Vector3 pegPos = new Vector3(-0.320f - d * 0.62f, 0.378f + d * 0.78f, 0.068f + side * 0.022f);
-                        AddPart(_socketPartsScratch, GetCylinderMesh(), pegPos, new Vector3(90f, 0f, 0f), new Vector3(0.007f, 0.054f, 0.007f), wood);
+                        Vector3 anchor = pegBoxBase + neckAxis * (p * 0.030f);
+                        Vector3 shaftCenter = anchor + pegLatAxis * (side * 0.026f);
+                        Vector3 collarCenter = anchor + pegLatAxis * (side * 0.014f);
+                        Vector3 knobCenter = anchor + pegLatAxis * (side * 0.052f);
+                        AddPart(_socketPartsScratch, GetCylinderMesh(), shaftCenter, new Vector3(0f, 0f, 128f), new Vector3(0.0085f, 0.056f, 0.0085f), darkIronwood);
+                        AddPart(_socketPartsScratch, GetCylinderMesh(), collarCenter, new Vector3(0f, 0f, 128f), new Vector3(0.0125f, 0.008f, 0.0125f), brass);
+                        AddPart(_socketPartsScratch, GetSphereMesh(), knobCenter, new Vector3(0f, 0f, 38f), new Vector3(0.018f, 0.026f, 0.011f), p == 1 ? cream : gourd);
                     }
+
+                    // 3 taut silk strings (dây tơ tằm) spanning from tailpiece over bridge to pegbox
                     for (int s = -1; s <= 1; s++)
                     {
-                        AddPart(_socketPartsScratch, GetCylinderMesh(), new Vector3(-0.165f + s * 0.006f, 0.178f, 0.106f), new Vector3(4f, 0f, 38f), new Vector3(0.0025f, 0.58f, 0.0025f), cream);
+                        AddPart(_socketPartsScratch, GetCylinderMesh(), new Vector3(-0.165f + s * 0.0065f, 0.178f, 0.108f), new Vector3(4f, 0f, 38f), new Vector3(0.0028f, 0.59f, 0.0028f), cream);
                     }
-                    AddPart(_socketPartsScratch, GetSphereMesh(), new Vector3(-0.392f, 0.432f, 0.095f), Vector3.zero, new Vector3(0.016f, 0.016f, 0.016f), brass);
-                    AddPart(_socketPartsScratch, GetLatheConeMesh(), new Vector3(-0.395f, 0.372f, 0.095f), Vector3.zero, new Vector3(0.032f, 0.105f, 0.032f), crimson);
-                    AddPart(_socketPartsScratch, GetLatheConeMesh(), Vector3.zero, new Vector3(90f, 0f, 0f), new Vector3(0.012f, 0.032f, 0.006f), bamboo);
+
+                    // Lush Multi-Tier Crimson & Gold Hát Then Silk Tassel hanging plumb from scroll!
+                    AddPart(_socketPartsScratch, GetCylinderMesh(), new Vector3(-0.394f, 0.442f, 0.092f), Vector3.zero, new Vector3(0.004f, 0.032f, 0.004f), brass);
+                    AddPart(_socketPartsScratch, GetSphereMesh(), new Vector3(-0.394f, 0.422f, 0.092f), Vector3.zero, new Vector3(0.020f, 0.018f, 0.020f), crimson);
+                    AddPart(_socketPartsScratch, GetCylinderMesh(), new Vector3(-0.394f, 0.406f, 0.092f), Vector3.zero, new Vector3(0.022f, 0.012f, 0.022f), brass);
+                    AddPart(_socketPartsScratch, GetLatheConeMesh(), new Vector3(-0.394f, 0.376f, 0.092f), Vector3.zero, new Vector3(0.030f, 0.056f, 0.030f), crimson);
+                    AddPart(_socketPartsScratch, GetFineHoopTorusMesh(), new Vector3(-0.394f, 0.354f, 0.092f), Vector3.zero, new Vector3(0.014f, 0.220f, 0.014f), brass);
+                    AddPart(_socketPartsScratch, GetLatheConeMesh(), new Vector3(-0.394f, 0.318f, 0.092f), Vector3.zero, new Vector3(0.038f, 0.088f, 0.038f), crimson);
+                    // Tortoiseshell/bamboo plectrum gripped at palm (0,0,0)
+                    AddPart(_socketPartsScratch, GetLatheConeMesh(), Vector3.zero, new Vector3(90f, 0f, 0f), new Vector3(0.014f, 0.034f, 0.006f), bamboo);
                     break;
 
                 case "shan_tea_gui_basket":
@@ -913,11 +1035,27 @@ namespace FreeGuy.Characters
                     break;
 
                 case "loom_shuttle_beater":
-                    // Polished boat-shaped hardwood brocade shuttle (con thoi thổ cẩm) + recessed slot + wound crimson yarn bobbin + weft thread
-                    AddPart(_socketPartsScratch, GetBoatShuttleMesh(), new Vector3(0f, 0f, 0.025f), new Vector3(0f, 90f, 0f), new Vector3(0.23f, 0.036f, 0.054f), wood);
-                    AddPart(_socketPartsScratch, GetBoxMesh(), new Vector3(0f, 0.010f, 0.025f), Vector3.zero, new Vector3(0.115f, 0.014f, 0.028f), darkIronwood);
-                    AddPart(_socketPartsScratch, GetCylinderMesh(), new Vector3(0f, 0.012f, 0.025f), new Vector3(0f, 0f, 90f), new Vector3(0.022f, 0.098f, 0.022f), crimson);
-                    AddPart(_socketPartsScratch, GetCylinderMesh(), new Vector3(-0.065f, -0.012f, 0.045f), new Vector3(0f, 24f, 65f), new Vector3(0.003f, 0.11f, 0.003f), crimson);
+                    // Polished boat-shaped hardwood brocade shuttle (con thoi thổ cẩm) + brass nose tips + recessed chamber + wound Tày indigo thread bobbin + weft thread!
+                    Color deepIndigoYarn = new Color(0.11f, 0.19f, 0.36f);
+                    Color brightIndigoYarn = new Color(0.22f, 0.36f, 0.60f);
+                    AddPart(_socketPartsScratch, GetBoatShuttleMesh(), new Vector3(0f, 0f, 0.025f), new Vector3(0f, 90f, 0f), new Vector3(0.24f, 0.038f, 0.056f), wood);
+                    // Gleaming brass conical nose caps on bow & stern of the boat shuttle
+                    AddPart(_socketPartsScratch, GetLatheConeMesh(), new Vector3(-0.116f, 0f, 0.025f), new Vector3(0f, 0f, 90f), new Vector3(0.016f, 0.026f, 0.016f), brass);
+                    AddPart(_socketPartsScratch, GetLatheConeMesh(), new Vector3( 0.116f, 0f, 0.025f), new Vector3(0f, 0f, -90f), new Vector3(0.016f, 0.026f, 0.016f), brass);
+                    // Recessed dark-ironwood bobbin chamber + steel spindle pin + bamboo bobbin end-flanges
+                    AddPart(_socketPartsScratch, GetBoxMesh(), new Vector3(0f, 0.010f, 0.025f), Vector3.zero, new Vector3(0.124f, 0.016f, 0.030f), new Color(0.12f, 0.08f, 0.05f));
+                    AddPart(_socketPartsScratch, GetCylinderMesh(), new Vector3(0f, 0.013f, 0.025f), new Vector3(0f, 0f, 90f), new Vector3(0.005f, 0.118f, 0.005f), silver);
+                    AddPart(_socketPartsScratch, GetCylinderMesh(), new Vector3(-0.044f, 0.013f, 0.025f), new Vector3(0f, 0f, 90f), new Vector3(0.024f, 0.006f, 0.024f), bamboo);
+                    AddPart(_socketPartsScratch, GetCylinderMesh(), new Vector3( 0.044f, 0.013f, 0.025f), new Vector3(0f, 0f, 90f), new Vector3(0.024f, 0.006f, 0.024f), bamboo);
+                    // Plump multi-band wound Tày indigo thread bobbin (suốt chỉ chàm) seated inside the boat shuttle!
+                    AddPart(_socketPartsScratch, GetCylinderMesh(), new Vector3(0f, 0.013f, 0.025f), new Vector3(0f, 0f, 90f), new Vector3(0.021f, 0.084f, 0.021f), deepIndigoYarn);
+                    for (int wr = -1; wr <= 1; wr++)
+                    {
+                        AddPart(_socketPartsScratch, GetTorusMesh(), new Vector3(wr * 0.022f, 0.013f, 0.025f), new Vector3(0f, 0f, 90f), new Vector3(0.0115f, 0.018f, 0.0115f), (wr == 0) ? brightIndigoYarn : indigo);
+                    }
+                    // Brass side yarn-eyelet (mắt luồn chỉ) + trailing indigo weft thread tail
+                    AddPart(_socketPartsScratch, GetFineHoopTorusMesh(), new Vector3(-0.018f, 0.004f, 0.053f), new Vector3(90f, 0f, 0f), new Vector3(0.006f, 0.220f, 0.006f), brass);
+                    AddPart(_socketPartsScratch, GetCylinderMesh(), new Vector3(-0.062f, -0.010f, 0.062f), new Vector3(0f, 22f, 68f), new Vector3(0.0032f, 0.115f, 0.0032f), brightIndigoYarn);
                     break;
 
                 case "forging_tongs_hammer":
@@ -986,10 +1124,12 @@ namespace FreeGuy.Characters
                     break;
 
                 case "loom_shuttle_beater":
-                    // Carved ironwood weaver's beater sword (dao dệt) + bamboo reed comb strip gripped at (0,0,0)
-                    AddPart(_socketPartsScratch, GetCylinderMesh(), Vector3.zero, new Vector3(0f, 0f, 90f), new Vector3(0.020f, 0.105f, 0.020f), darkIronwood);
-                    AddPart(_socketPartsScratch, GetBoxMesh(), new Vector3(0.165f, 0f, 0.025f), Vector3.zero, new Vector3(0.36f, 0.016f, 0.052f), wood);
-                    AddPart(_socketPartsScratch, GetBoxMesh(), new Vector3(0.165f, 0.010f, 0.025f), Vector3.zero, new Vector3(0.32f, 0.008f, 0.032f), bamboo);
+                    // Carved ironwood weaver's beater sword (dao dệt thổ cẩm) + chamfered pale-hardwood blade edge + bamboo reed comb strip gripped at (0,0,0)
+                    AddPart(_socketPartsScratch, GetCylinderMesh(), Vector3.zero, new Vector3(0f, 0f, 90f), new Vector3(0.021f, 0.110f, 0.021f), darkIronwood);
+                    AddPart(_socketPartsScratch, GetSphereMesh(), new Vector3(-0.058f, 0f, 0f), Vector3.zero, new Vector3(0.026f, 0.026f, 0.026f), brass);
+                    AddPart(_socketPartsScratch, GetBoxMesh(), new Vector3(0.168f, 0f, 0.025f), Vector3.zero, new Vector3(0.36f, 0.015f, 0.052f), wood);
+                    AddPart(_socketPartsScratch, GetBoxMesh(), new Vector3(0.172f, 0f, 0.048f), Vector3.zero, new Vector3(0.35f, 0.007f, 0.014f), bamboo);
+                    AddPart(_socketPartsScratch, GetBoxMesh(), new Vector3(0.168f, 0.010f, 0.018f), Vector3.zero, new Vector3(0.32f, 0.008f, 0.028f), bamboo);
                     break;
 
                 case "forging_tongs_hammer":
@@ -1160,6 +1300,58 @@ namespace FreeGuy.Characters
 
         private static Color thatchColor(Color baseC) => new Color(baseC.r * 0.90f, baseC.g * 0.88f, baseC.b * 0.84f);
 
+        private static bool IsVertexColorAlbedoMaterial(Material mat)
+        {
+            if (mat == null) return false;
+            return !mat.HasProperty(IdUseVertexColor) || mat.GetFloat(IdUseVertexColor) > 0.5f;
+        }
+
+        private static string ResolveGlbHatNodeName(string canonicalHat)
+        {
+            switch (canonicalHat)
+            {
+                case "conical_non_la": return "Hat_NonLa";
+                case "khan_do_dao_turban":
+                case "red_dao_headdress": return "Hat_DaoTurban";
+                case "dao_ritual_crown": return "Hat_DaoCrown";
+                case "khan_cham_tay":
+                case "tay_indigo_headscarf": return "Hat_TayIndigoScarf";
+                case "engineer_helmet":
+                case "skipper_visored_cap": return "Hat_HardHat";
+                default: return null;
+            }
+        }
+
+        private static string ResolveGlbHandPropNodeName(string canonicalProp)
+        {
+            switch (canonicalProp)
+            {
+                case "dan_tinh_lute": return "Prop_DanTinh";
+                case "forging_tongs_hammer": return "Prop_ForgeHammer";
+                case "tea_roasting_paddle": return "Prop_TeaPaddle";
+                case "river_fishing_rod": return "Prop_BambooFishingRod";
+                case "wine_ladle": return "Prop_WineLadle";
+                case "night_lantern": return "Prop_NightLantern";
+                default: return null;
+            }
+        }
+
+        private static Transform FindMatchingGlbDirectChild(Transform socket, string primaryName, string secondaryName)
+        {
+            if (socket == null) return null;
+            if (!string.IsNullOrEmpty(primaryName))
+            {
+                Transform hit = FindDirectChild(socket, primaryName);
+                if (hit != null) return hit;
+            }
+            if (!string.IsNullOrEmpty(secondaryName))
+            {
+                Transform hit = FindDirectChild(socket, secondaryName);
+                if (hit != null) return hit;
+            }
+            return null;
+        }
+
         private void ApplyColorBlock(Renderer[] renderers, Color color)
         {
             if (renderers == null)
@@ -1173,10 +1365,6 @@ namespace FreeGuy.Characters
                 {
                     continue;
                 }
-                if (_cachedCharacterMat == null && r.sharedMaterial != null)
-                {
-                    _cachedCharacterMat = r.sharedMaterial;
-                }
                 if (r.sharedMaterial == null)
                 {
                     r.sharedMaterial = GetSharedMatteGouacheMaterial();
@@ -1186,6 +1374,16 @@ namespace FreeGuy.Characters
                     r.sharedMaterial.enableInstancing = false;
                 }
                 r.SetPropertyBlock(null);
+
+                // Never overwrite baked COLOR_0 AO/SSS/nightGlow or uv2 on M1 atlas-textured .glb meshes!
+                if (!IsVertexColorAlbedoMaterial(r.sharedMaterial))
+                {
+                    continue;
+                }
+                if (_cachedCharacterMat == null)
+                {
+                    _cachedCharacterMat = r.sharedMaterial;
+                }
 
                 MeshFilter mf = r.GetComponent<MeshFilter>();
                 if (mf == null)
@@ -1228,6 +1426,7 @@ namespace FreeGuy.Characters
             Vector3[] srcVerts = srcMesh.vertices;
             Vector3[] srcNorms = srcMesh.normals;
             Vector2[] srcUVs = srcMesh.uv;
+            Vector2[] srcUV2 = srcMesh.uv2;
             Color32[] srcCols = srcMesh.colors32;
 
             Color32[] dstCols = new Color32[vCount];
@@ -1263,6 +1462,7 @@ namespace FreeGuy.Characters
             tinted.SetVertices(srcVerts);
             if (srcNorms != null && srcNorms.Length == vCount) tinted.SetNormals(srcNorms);
             if (srcUVs != null && srcUVs.Length == vCount) tinted.SetUVs(0, srcUVs);
+            if (srcUV2 != null && srcUV2.Length == vCount) tinted.SetUVs(1, srcUV2);
             tinted.SetColors(dstCols);
             int subCount = srcMesh.subMeshCount;
             tinted.subMeshCount = subCount;
@@ -1355,7 +1555,7 @@ namespace FreeGuy.Characters
                     {
                         Renderer r = all[i];
                         if (r == null || IsUnderAnySocket(r.transform)) continue;
-                        if (_cachedCharacterMat == null && r.sharedMaterial != null)
+                        if (_cachedCharacterMat == null && IsVertexColorAlbedoMaterial(r.sharedMaterial))
                         {
                             _cachedCharacterMat = r.sharedMaterial;
                         }
@@ -1556,7 +1756,9 @@ namespace FreeGuy.Characters
 
             MeshRenderer mr = targetNode.gameObject.GetComponent<MeshRenderer>();
             if (mr == null) mr = targetNode.gameObject.AddComponent<MeshRenderer>();
-            Material matShared = _cachedCharacterMat != null ? _cachedCharacterMat : GetSharedMatteGouacheMaterial();
+            Material matShared = IsVertexColorAlbedoMaterial(_cachedCharacterMat)
+                ? _cachedCharacterMat
+                : GetSharedMatteGouacheMaterial();
             if (matShared != null && matShared.enableInstancing)
             {
                 matShared.enableInstancing = false;
@@ -1866,20 +2068,21 @@ namespace FreeGuy.Characters
         {
             if (_unitOpenConeShellMesh == null)
             {
-                const int segs = 20;
-                List<Vector3> verts = new List<Vector3>((segs + 1) * 4);
-                List<Vector3> norms = new List<Vector3>((segs + 1) * 4);
-                List<Color32> cols = new List<Color32>((segs + 1) * 4);
-                List<int> tris = new List<int>(segs * 12);
+                const int segs = 24;
+                const int rings = 6;
+                List<Vector3> verts = new List<Vector3>((segs + 1) * rings * 2);
+                List<Vector3> norms = new List<Vector3>((segs + 1) * rings * 2);
+                List<Color32> cols = new List<Color32>((segs + 1) * rings * 2);
+                List<int> tris = new List<int>(segs * (rings - 1) * 12);
 
-                Color32 outerSun = new Color32(255, 255, 255, 255);
-                Color32 innerShade = new Color32(226, 212, 188, 255);
-
-                // Outer slope (y = -0.5 -> +0.5, r = 0.5 -> 0.015)
-                for (int ring = 0; ring < 2; ring++)
+                // Outer slope (y = -0.5 -> +0.5, r = 0.5 -> 0.015) with subtle palm-leaf course gradation
+                for (int ring = 0; ring < rings; ring++)
                 {
-                    float r = ring == 0 ? 0.50f : 0.015f;
-                    float y = ring == 0 ? -0.50f : 0.50f;
+                    float frac = ring / (float)(rings - 1);
+                    float r = Mathf.Lerp(0.50f, 0.015f, frac);
+                    float y = Mathf.Lerp(-0.50f, 0.50f, frac);
+                    byte sunTone = (byte)Mathf.RoundToInt(Mathf.Lerp(246f, 255f, frac) - ((ring % 2 == 1) ? 6f : 0f));
+                    Color32 outerCol = new Color32(sunTone, (byte)Mathf.Max(220, sunTone - 4), (byte)Mathf.Max(205, sunTone - 12), 255);
                     for (int s = 0; s <= segs; s++)
                     {
                         float a = (s / (float)segs) * Mathf.PI * 2f;
@@ -1887,16 +2090,20 @@ namespace FreeGuy.Characters
                         float sa = Mathf.Sin(a);
                         verts.Add(new Vector3(ca * r, y, sa * r));
                         norms.Add(new Vector3(ca, 0.485f, sa).normalized);
-                        cols.Add(outerSun);
+                        cols.Add(outerCol);
                     }
                 }
 
-                // Inner underside slope (inset slightly by 0.012)
+                // Inner underside slope (inset slightly by 0.010)
                 int innerBase = verts.Count;
-                for (int ring = 0; ring < 2; ring++)
+                for (int ring = 0; ring < rings; ring++)
                 {
-                    float r = ring == 0 ? 0.492f : 0.012f;
-                    float y = ring == 0 ? -0.50f : 0.482f;
+                    float frac = ring / (float)(rings - 1);
+                    float r = Mathf.Lerp(0.492f, 0.012f, frac);
+                    float y = Mathf.Lerp(-0.50f, 0.482f, frac);
+                    Color32 innerCol = (ring % 2 == 0)
+                        ? new Color32(228, 214, 188, 255)
+                        : new Color32(214, 198, 170, 255);
                     for (int s = 0; s <= segs; s++)
                     {
                         float a = (s / (float)segs) * Mathf.PI * 2f;
@@ -1904,43 +2111,46 @@ namespace FreeGuy.Characters
                         float sa = Mathf.Sin(a);
                         verts.Add(new Vector3(ca * r, y, sa * r));
                         norms.Add(new Vector3(-ca, -0.485f, -sa).normalized);
-                        cols.Add(innerShade);
+                        cols.Add(innerCol);
                     }
                 }
 
                 int stride = segs + 1;
-                for (int s = 0; s < segs; s++)
+                for (int ring = 0; ring < rings - 1; ring++)
                 {
-                    int o0 = s;
-                    int o1 = s + 1;
-                    int o2 = o1 + stride;
-                    int o3 = o0 + stride;
-                    // Verify left-handed outward (+radial, +Y) winding
-                    Vector3 midOut = (verts[o0] + verts[o1] + verts[o2]) * (1f / 3f);
-                    if (Vector3.Dot(Vector3.Cross(verts[o1] - verts[o0], verts[o2] - verts[o0]), new Vector3(midOut.x, 0.5f, midOut.z)) >= 0f)
+                    int rBase = ring * stride;
+                    for (int s = 0; s < segs; s++)
                     {
-                        tris.Add(o0); tris.Add(o1); tris.Add(o2);
-                        tris.Add(o0); tris.Add(o2); tris.Add(o3);
-                    }
-                    else
-                    {
-                        tris.Add(o0); tris.Add(o3); tris.Add(o2);
-                        tris.Add(o0); tris.Add(o2); tris.Add(o1);
-                    }
+                        int o0 = rBase + s;
+                        int o1 = o0 + 1;
+                        int o2 = o1 + stride;
+                        int o3 = o0 + stride;
+                        Vector3 midOut = (verts[o0] + verts[o1] + verts[o2]) * (1f / 3f);
+                        if (Vector3.Dot(Vector3.Cross(verts[o1] - verts[o0], verts[o2] - verts[o0]), new Vector3(midOut.x, 0.5f, midOut.z)) >= 0f)
+                        {
+                            tris.Add(o0); tris.Add(o1); tris.Add(o2);
+                            tris.Add(o0); tris.Add(o2); tris.Add(o3);
+                        }
+                        else
+                        {
+                            tris.Add(o0); tris.Add(o3); tris.Add(o2);
+                            tris.Add(o0); tris.Add(o2); tris.Add(o1);
+                        }
 
-                    int i0 = innerBase + s;
-                    int i1 = i0 + 1;
-                    int i2 = i1 + stride;
-                    int i3 = i0 + stride;
-                    if (Vector3.Dot(Vector3.Cross(verts[i1] - verts[i0], verts[i2] - verts[i0]), Vector3.down) >= 0f)
-                    {
-                        tris.Add(i0); tris.Add(i1); tris.Add(i2);
-                        tris.Add(i0); tris.Add(i2); tris.Add(i3);
-                    }
-                    else
-                    {
-                        tris.Add(i0); tris.Add(i3); tris.Add(i2);
-                        tris.Add(i0); tris.Add(i2); tris.Add(i1);
+                        int i0 = innerBase + rBase + s;
+                        int i1 = i0 + 1;
+                        int i2 = i1 + stride;
+                        int i3 = i0 + stride;
+                        if (Vector3.Dot(Vector3.Cross(verts[i1] - verts[i0], verts[i2] - verts[i0]), Vector3.down) >= 0f)
+                        {
+                            tris.Add(i0); tris.Add(i1); tris.Add(i2);
+                            tris.Add(i0); tris.Add(i2); tris.Add(i3);
+                        }
+                        else
+                        {
+                            tris.Add(i0); tris.Add(i3); tris.Add(i2);
+                            tris.Add(i0); tris.Add(i2); tris.Add(i1);
+                        }
                     }
                 }
 
@@ -1960,6 +2170,24 @@ namespace FreeGuy.Characters
                 _unitTorusMesh = BuildTorusArcMesh("CleanSocketTorus", Mathf.PI * 2f, 16, 7, 1.0f, 0.18f);
             }
             return _unitTorusMesh;
+        }
+
+        private static Mesh GetFineHoopTorusMesh()
+        {
+            if (_unitFineHoopTorusMesh == null)
+            {
+                _unitFineHoopTorusMesh = BuildTorusArcMesh("CleanSocketFineHoopTorus", Mathf.PI * 2f, 24, 6, 1.0f, 0.032f);
+            }
+            return _unitFineHoopTorusMesh;
+        }
+
+        private static Mesh GetNeckTorqueTorusMesh()
+        {
+            if (_unitNeckTorqueTorusMesh == null)
+            {
+                _unitNeckTorqueTorusMesh = BuildTorusArcMesh("CleanSocketNeckTorqueTorus", Mathf.PI * 2f, 22, 8, 1.0f, 0.085f);
+            }
+            return _unitNeckTorqueTorusMesh;
         }
 
         private static Mesh GetHalfTorusArchMesh()
