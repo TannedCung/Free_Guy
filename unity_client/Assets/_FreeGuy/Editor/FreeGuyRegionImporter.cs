@@ -69,13 +69,30 @@ namespace FreeGuy.Editor
             string bathyAssetPath   = $"{GeneratedDir}/bathymetry_flow.png";
             string scatterAssetPath = $"{GeneratedDir}/scatter_density.png";
 
-            File.Copy(vectorsPath, Path.Combine(projectRoot, vectorsAssetPath), overwrite: true);
-            File.Copy(coreRawPath, Path.Combine(projectRoot, coreRawAssetPath), overwrite: true);
+            string jsonText = File.ReadAllText(vectorsPath);
+            WorldVectorsManifest manifest = JsonUtility.FromJson<WorldVectorsManifest>(jsonText);
+            Vector2[] damCrestXZ = WorldVectorsManifest.ParsePolyline2D(jsonText, "dam_crest_polyline_xz");
+            Vector2[] dividingMoleXZ = WorldVectorsManifest.ParsePolyline2D(jsonText, "dividing_mole_polygon_xz");
+
+            File.WriteAllText(Path.Combine(projectRoot, vectorsAssetPath), jsonText);
             CopyIfExists(Path.Combine(bundleDir, "splatmap_0.png"), Path.Combine(projectRoot, splat0AssetPath));
             CopyIfExists(Path.Combine(bundleDir, "splatmap_1.png"), Path.Combine(projectRoot, splat1AssetPath));
             CopyIfExists(Path.Combine(bundleDir, "sentinel2_biome.png"), Path.Combine(projectRoot, biomeAssetPath));
             CopyIfExists(Path.Combine(bundleDir, "bathymetry_flow.png"), Path.Combine(projectRoot, bathyAssetPath));
             CopyIfExists(Path.Combine(bundleDir, "scatter_density.png"), Path.Combine(projectRoot, scatterAssetPath));
+
+            byte[] rawCoreBytes = File.ReadAllBytes(coreRawPath);
+            byte[] skirtRawBytes = File.Exists(skirtRawPath) ? File.ReadAllBytes(skirtRawPath) : null;
+            WorldHeightSampler rawSampler = new WorldHeightSampler(rawCoreBytes, manifest);
+            byte[] coreRawBytes = BakeExcavatedDamTerrainBathyAndScatter(
+                manifest,
+                rawCoreBytes,
+                damCrestXZ,
+                dividingMoleXZ,
+                Path.Combine(projectRoot, coreRawAssetPath),
+                Path.Combine(projectRoot, bathyAssetPath),
+                Path.Combine(projectRoot, scatterAssetPath));
+            WorldHeightSampler sampler = new WorldHeightSampler(coreRawBytes, manifest);
 
             AssetDatabase.Refresh();
             ConfigureDataMapTexture(splat0AssetPath, linearData: true, readable: false);
@@ -83,19 +100,6 @@ namespace FreeGuy.Editor
             ConfigureDataMapTexture(biomeAssetPath,  linearData: false, readable: false);
             ConfigureDataMapTexture(bathyAssetPath,  linearData: true, readable: true);
             ConfigureDataMapTexture(scatterAssetPath, linearData: true, readable: true);
-
-            string jsonText = File.ReadAllText(vectorsPath);
-            WorldVectorsManifest manifest = JsonUtility.FromJson<WorldVectorsManifest>(jsonText);
-            Vector2[] damCrestXZ = WorldVectorsManifest.ParsePolyline2D(jsonText, "dam_crest_polyline_xz");
-            Vector2[] dividingMoleXZ = WorldVectorsManifest.ParsePolyline2D(jsonText, "dividing_mole_polygon_xz");
-
-            // Write GeneratedBundle/world_vectors.json with Wave-4 close-up inspection presets appended
-            // (preserving regions/na_hang/bundle/world_vectors.json untouched at 6 presets for EditMode tests)
-            File.WriteAllText(Path.Combine(projectRoot, vectorsAssetPath), BuildAugmentedWorldVectorsJson(jsonText));
-
-            byte[] coreRawBytes = File.ReadAllBytes(coreRawPath);
-            byte[] skirtRawBytes = File.Exists(skirtRawPath) ? File.ReadAllBytes(skirtRawPath) : null;
-            WorldHeightSampler sampler = new WorldHeightSampler(coreRawBytes, manifest);
 
             // 3. Bake 2048x2048 C1 Catmull-Rom Road, Rutted Country Lane, Lane Marking & Courtyard Overlay PNG + 256x256 seamless Noise LUT
             string roadOverlayAssetPath = $"{GeneratedDir}/road_courtyard_overlay.png";
@@ -123,34 +127,15 @@ namespace FreeGuy.Editor
             string vividPondsAssetPath = "Assets/_FreeGuy/Resources/ghibli_vivid_ponds.json";
             if (!File.Exists(Path.Combine(projectRoot, detailPlacementsAssetPath)))
             {
-                string detailPlacementsSrcPath = Path.Combine(repoRootDir, "regions/na_hang/ghibli_detail_placements.json");
-                if (!File.Exists(detailPlacementsSrcPath))
-                {
-                    detailPlacementsSrcPath = Path.Combine(repoRootDir, "frontend/src/world3d_nahang/data/ghibli_detail_placements.json");
-                }
-                CopyIfExists(detailPlacementsSrcPath, Path.Combine(projectRoot, detailPlacementsAssetPath));
+                CopyIfExists(Path.Combine(repoRootDir, "regions/na_hang/ghibli_detail_placements.json"), Path.Combine(projectRoot, detailPlacementsAssetPath));
             }
             if (!File.Exists(Path.Combine(projectRoot, fieldsSpecAssetPath)))
             {
-                string fieldsSpecSrcPath = Path.Combine(repoRootDir, "regions/na_hang/nahang_fields_spec.json");
-                if (!File.Exists(fieldsSpecSrcPath))
-                {
-                    fieldsSpecSrcPath = Path.Combine(repoRootDir, "frontend/src/world3d_nahang/data/nahang_fields_spec.json");
-                }
-                CopyIfExists(fieldsSpecSrcPath, Path.Combine(projectRoot, fieldsSpecAssetPath));
+                CopyIfExists(Path.Combine(repoRootDir, "regions/na_hang/nahang_fields_spec.json"), Path.Combine(projectRoot, fieldsSpecAssetPath));
             }
             if (!File.Exists(Path.Combine(projectRoot, vividPondsAssetPath)))
             {
-                string vividPondsSrcPath = Path.Combine(repoRootDir, "regions/na_hang/ghibli_vivid_ponds.json");
-                if (!File.Exists(vividPondsSrcPath))
-                {
-                    vividPondsSrcPath = Path.Combine(repoRootDir, "frontend/src/world3d_nahang/data/ghibli_vivid_ponds.json");
-                }
-                if (File.Exists(vividPondsSrcPath))
-                {
-                    string vividPondsJson = StripOpenReservoirShoalFromVividPondsJson(File.ReadAllText(vividPondsSrcPath));
-                    File.WriteAllText(Path.Combine(projectRoot, vividPondsAssetPath), vividPondsJson);
-                }
+                CopyIfExists(Path.Combine(repoRootDir, "regions/na_hang/ghibli_vivid_ponds.json"), Path.Combine(projectRoot, vividPondsAssetPath));
             }
             AssetDatabase.Refresh();
 
@@ -318,6 +303,15 @@ namespace FreeGuy.Editor
             Material sharedGlbGouacheMat = CreateAndSaveMaterial(
                 $"{GeneratedDir}/Mat_SharedGlbGouache.mat",
                 "FreeGuy/GhibliGouacheLit",
+                m =>
+                {
+                    SharedGhibliDetailDirector.ConfigureSharedGlbMaterial(m, paletteAtlasTex, doubleSided: false);
+                    m.enableInstancing = false;
+                });
+
+            Material sharedGlbInstancedMat = CreateAndSaveMaterial(
+                $"{GeneratedDir}/Mat_SharedGlbGouacheInstanced.mat",
+                "FreeGuy/GhibliGouacheLit",
                 m => SharedGhibliDetailDirector.ConfigureSharedGlbMaterial(m, paletteAtlasTex, doubleSided: false));
 
             Material sharedGlbWireMat = CreateAndSaveMaterial(
@@ -329,6 +323,39 @@ namespace FreeGuy.Editor
                     m.SetFloat("_UseVertexColorAlbedo", 1.0f);
                     m.SetFloat("_Roughness", 0.86f);
                     m.SetFloat("_Metallic", 0.04f);
+                });
+
+            string paddyBathyAssetPath = $"{GeneratedDir}/paddy_constant_bathy.png";
+            {
+                Texture2D paddyBathyTmp = new Texture2D(4, 4, TextureFormat.RGBA32, mipChain: false, linear: true);
+                Color32 cPaddyBathy = new Color32(38, 38, 128, 128);
+                Color32[] paddyPixels = new Color32[16];
+                for (int p = 0; p < 16; p++) paddyPixels[p] = cPaddyBathy;
+                paddyBathyTmp.SetPixels32(paddyPixels);
+                paddyBathyTmp.Apply(updateMipmaps: false, makeNoLongerReadable: false);
+                File.WriteAllBytes(Path.Combine(projectRoot, paddyBathyAssetPath), paddyBathyTmp.EncodeToPNG());
+                UnityEngine.Object.DestroyImmediate(paddyBathyTmp);
+                AssetDatabase.Refresh();
+                ConfigureDataMapTexture(paddyBathyAssetPath, linearData: true, readable: false);
+            }
+            Texture2D paddyBathyAssetTex = AssetDatabase.LoadAssetAtPath<Texture2D>(paddyBathyAssetPath);
+
+            Material sharedPaddyWaterMat = CreateAndSaveMaterial(
+                $"{GeneratedDir}/Mat_SharedPaddyWater.mat",
+                "FreeGuy/GhibliWaterBeerLambert",
+                m =>
+                {
+                    m.renderQueue = (int)RenderQueue.Transparent - 6;
+                    m.SetTexture("_BathymetryFlow", paddyBathyAssetTex);
+                    m.SetColor("_ShallowColor", new Color(0.337f, 0.722f, 0.620f, 0.86f));
+                    m.SetColor("_MidColor", new Color(0.208f, 0.518f, 0.471f, 0.90f));
+                    m.SetColor("_DeepColor", new Color(0.110f, 0.333f, 0.337f, 0.92f));
+                    m.SetFloat("_IsReservoir", 1.0f);
+                    m.SetVector("_WorldBounds", new Vector4(
+                        manifest.meta.world_width_m,
+                        manifest.meta.world_depth_m,
+                        -manifest.meta.world_width_m * 0.5f,
+                        -manifest.meta.world_depth_m * 0.5f));
                 });
 
             Material vividPondBedMat = CreateAndSaveMaterial(
@@ -408,7 +435,7 @@ namespace FreeGuy.Editor
 
             // 6. Welded 4x4 Core Terrain Meshes (257x257 stride-2 valley grid) + Seamless Downsampled Horizon Mountain Skirt
             GameObject terrainRoot = new GameObject("TerrainAndHorizonSkirt");
-            BuildCoreTerrainMeshTiles(sampler, coreTerrainMat, terrainRoot.transform, FindLandmark(manifest, "powerhouse"));
+            BuildCoreTerrainMeshTiles(sampler, coreTerrainMat, terrainRoot.transform, FindLandmark(manifest, "powerhouse"), damCrestXZ);
             if (skirtRawBytes != null && skirtRawBytes.Length >= manifest.meta.skirt_heightmap_res * manifest.meta.skirt_heightmap_res * 2)
             {
                 Mesh skirtMesh = SaveGeneratedMesh(
@@ -423,62 +450,130 @@ namespace FreeGuy.Editor
             BuildBoundedWaterSurface("ReservoirWater_92m", manifest, bathyTex, bathyAssetPath, manifest.hydraulics.reservoir_water_y, isReservoir: true, hydrologyRoot.transform);
             BuildBoundedWaterSurface("TailraceRiverWater_42m", manifest, bathyTex, bathyAssetPath, manifest.hydraulics.tailrace_water_y, isReservoir: false, hydrologyRoot.transform);
 
-            // 8. Sculpted Hero Engineering & Vernacular Landmarks
+            // 8. Sculpted Wave-5 Hydroelectric Dam Masterpiece & Vernacular Landmarks
             GameObject landmarksRoot = new GameObject("Landmarks_21");
-            Mesh damMesh = SaveGeneratedMesh(
-                NaHangLandmarkSynthesizer.BuildDoglegCfrdDamMesh(damCrestXZ, manifest.spillway, manifest.hydraulics),
-                "DoglegCFRDDam_Mesh");
-            SpawnStaticMeshObject("CFRD_Dam_Embankment", damMesh, gouacheArchMat, landmarksRoot.transform, addCollider: true);
+            Mesh intakeHeadwallMesh = SaveGeneratedMesh(
+                DamMasterpieceSynthesizer.BuildGravityIntakeHeadwallAndGantryMesh(manifest, damCrestXZ, rawSampler),
+                "DamGravityIntakeHeadwall_Mesh");
+            SpawnStaticMeshObject("Dam_Gravity_Intake_Headwall_And_Gantry", intakeHeadwallMesh, gouacheArchMat, landmarksRoot.transform, addCollider: true);
 
-            Mesh damAccentsMesh = SaveGeneratedMesh(
-                HydroAndCivilDetailSynthesizer.BuildDamAndCrestAccentsMesh(manifest, damCrestXZ, sampler),
-                "DamAndCrestAccents_Mesh");
-            SpawnStaticMeshObject("CFRD_Dam_Abutments_Gantry_And_Planters", damAccentsMesh, gouacheArchMat, landmarksRoot.transform, addCollider: true);
+            Mesh cfrdDamMesh = SaveGeneratedMesh(
+                DamMasterpieceSynthesizer.BuildMasterCfrdEmbankmentMesh(manifest, damCrestXZ, rawSampler),
+                "MasterQuarryGraniteCFRDDam_Mesh");
+            SpawnStaticMeshObject("CFRD_Dam_Embankment", cfrdDamMesh, gouacheArchMat, landmarksRoot.transform, addCollider: true);
 
-            NaHangLandmarkSynthesizer.BuildSpillwayMeshes(
+            DamMasterpieceSynthesizer.BuildMasterSpillwayAndSkiJumpMeshes(
                 manifest.spillway,
                 manifest.hydraulics,
                 out Mesh spillwayConcMesh,
-                out Mesh spillwayWhitewaterMesh);
-            HydroAndCivilDetailSynthesizer.StripBakedTainterGatesFromHeadworksMesh(spillwayConcMesh);
+                out Mesh spillwayChuteFoamMesh,
+                out Mesh skiJumpJetMesh);
             SaveGeneratedMesh(spillwayConcMesh, "NWSpillwayHeadworks_Mesh");
-            SaveGeneratedMesh(spillwayWhitewaterMesh, "SpillwayWhitewater_Mesh");
+            SaveGeneratedMesh(spillwayChuteFoamMesh, "SpillwayWhitewater_Mesh");
+            SaveGeneratedMesh(skiJumpJetMesh, "SpillwaySkiJumpJet_Mesh");
             SpawnStaticMeshObject("NW_Spillway_Headworks_And_Chute", spillwayConcMesh, gouacheArchMat, landmarksRoot.transform, addCollider: true);
-            SpawnStaticMeshObject("Spillway_Aerated_Whitewater_Jet", spillwayWhitewaterMesh, spillwayFoamMat, hydrologyRoot.transform, addCollider: false, castShadows: false);
+            SpawnStaticMeshObject("Spillway_Aerated_Whitewater_Jet", spillwayChuteFoamMesh, spillwayFoamMat, hydrologyRoot.transform, addCollider: false, castShadows: false);
+            SpawnStaticMeshObject("Spillway_Parabolic_SkiJump_Jet", skiJumpJetMesh, spillwayFoamMat, hydrologyRoot.transform, addCollider: false, castShadows: false);
 
-            // 4 Articulated Oxide-Red Tainter Radial Spillway Gates rotating around true trunnion pin axes
+            // 4 Articulated Oxide-Red RadialGate_0..3 extracted from M2 spillway_headworks_4bay.glb and aligned 1:1 to Master Spillway bays
             List<Transform> tainterGatePivots = new List<Transform>(4);
             var gatePlacements = HydroAndCivilDetailSynthesizer.GetSpillwayTainterGatePlacements(manifest.spillway, manifest.hydraulics);
-            float clearBayWidthM = gatePlacements.Length > 0 ? gatePlacements[0].clearBayWidthM : 18.375f;
-            float gateRadiusM = gatePlacements.Length > 0 ? gatePlacements[0].gateRadiusM : 9.25f;
-            Mesh tainterGateMesh = SaveGeneratedMesh(
-                HydroAndCivilDetailSynthesizer.BuildArticulatedTainterGateMesh(clearBayWidthM, gateRadiusM),
-                "ArticulatedTainterGate_Mesh");
-            for (int g = 0; g < gatePlacements.Length; g++)
+            GameObject spillwayHeadworksGlb = InstantiateImportedGlbPrefab(
+                "Assets/_FreeGuy/Art/Models/spillway_headworks_4bay.glb",
+                landmarksRoot.transform,
+                sharedGlbGouacheMat,
+                "M2_SpillwayHeadworks_Temp");
+            if (spillwayHeadworksGlb != null)
             {
-                GameObject gateGo = SpawnStaticMeshObject($"SpillwayTainterGate_{g}", tainterGateMesh, gouacheArchMat, landmarksRoot.transform, addCollider: false);
-                gateGo.transform.SetPositionAndRotation(gatePlacements[g].trunnionWorldPos, gatePlacements[g].trunnionWorldRot);
-                tainterGatePivots.Add(gateGo.transform);
+                for (int g = 0; g < 4; g++)
+                {
+                    Transform gatePivot = SharedGlbRigBinder.FindDeepChild(spillwayHeadworksGlb.transform, $"RadialGate_{g}");
+                    if (gatePivot != null)
+                    {
+                        gatePivot.SetParent(landmarksRoot.transform, worldPositionStays: false);
+                        gatePivot.name = $"SpillwayTainterGate_{g}";
+                        if (g < gatePlacements.Length)
+                        {
+                            gatePivot.SetPositionAndRotation(gatePlacements[g].trunnionWorldPos, gatePlacements[g].trunnionWorldRot);
+                            gatePivot.localScale = new Vector3(gatePlacements[g].clearBayWidthM / 14.7f, 1.0f, 1.0f);
+                        }
+                        tainterGatePivots.Add(gatePivot);
+                    }
+                }
+                UnityEngine.Object.DestroyImmediate(spillwayHeadworksGlb);
             }
 
-            Mesh moleMesh = SaveGeneratedMesh(NaHangLandmarkSynthesizer.BuildDividingMoleMesh(dividingMoleXZ), "DividingMole_Mesh");
-            SpawnStaticMeshObject("Downstream_Dividing_Mole", moleMesh, gouacheArchMat, landmarksRoot.transform, addCollider: true);
+            Mesh nwBenchesAndMoleMesh = SaveGeneratedMesh(
+                DamMasterpieceSynthesizer.BuildNwExcavationBenchesAndDividingMoleMesh(manifest, dividingMoleXZ, rawSampler),
+                "NwExcavationBenchesAndDividingMole_Mesh");
+            SpawnStaticMeshObject("NW_Excavation_Benches_And_Dividing_Mole", nwBenchesAndMoleMesh, gouacheArchMat, landmarksRoot.transform, addCollider: true);
 
             LandmarkAnchorManifest phLm = FindLandmark(manifest, "powerhouse");
             LandmarkAnchorManifest subLm = FindLandmark(manifest, "substation_220kv");
             PowerhouseCutawayRig phCutawayRig = null;
+            Vector3[] phTakeoffSockets = null;
             if (phLm != null)
             {
-                Mesh phRawMesh = NaHangLandmarkSynthesizer.BuildPowerhouseAndGridMesh(phLm, subLm, sampler);
+                GameObject phGlb = InstantiateImportedGlbPrefab(
+                    "Assets/_FreeGuy/Art/Models/evn_powerhouse_342mw.glb",
+                    landmarksRoot.transform,
+                    sharedGlbGouacheMat,
+                    "M2_EVNPowerhouse");
                 phCutawayRig = TayWatermillForgeSynthesizer.BuildPowerhouseCutawayRig(
                     phLm.Position,
                     phLm.Rotation,
+                    sharedGlbGouacheMat,
+                    landmarksRoot.transform,
+                    existingGlbInstance: phGlb,
+                    meshAssetSaver: SaveGeneratedMesh);
+
+                if (phCutawayRig != null)
+                {
+                    HydroAndCivilDetailSynthesizer.AttachPowerhouseCutawayExteriorOverlays(
+                        phCutawayRig.CutawayRoofHatch,
+                        phCutawayRig.CutawayLowerFrontShutter,
+                        gouacheArchMat,
+                        SaveGeneratedMesh);
+                    RebindTransientVertexColorMaterials(phCutawayRig.RootObject, gouacheArchMat);
+                }
+
+                Mesh phExtTailraceMesh = SaveGeneratedMesh(
+                    HydroAndCivilDetailSynthesizer.BuildPowerhouseExteriorAndTailraceMesh(
+                        phLm,
+                        manifest.hydraulics.tailrace_water_y,
+                        dividingMoleXZ,
+                        sampler),
+                    "EVNPowerhouseExteriorAndTailrace_Mesh");
+                SpawnStaticMeshObject(
+                    "EVN_Powerhouse_Exterior_And_Tailrace_Portals",
+                    phExtTailraceMesh,
                     gouacheArchMat,
                     landmarksRoot.transform,
-                    optionalStaticPowerhouseMeshToCarve: phRawMesh,
-                    meshAssetSaver: SaveGeneratedMesh);
-                Mesh phGridMesh = SaveGeneratedMesh(phRawMesh, "PowerhouseAnd220kVGrid_Mesh");
-                SpawnStaticMeshObject("EVN_Powerhouse_And_220kV_Grid", phGridMesh, gouacheArchMat, landmarksRoot.transform, addCollider: true);
+                    addCollider: true);
+
+                if (phCutawayRig != null && phCutawayRig.RootObject != null)
+                {
+                    phTakeoffSockets = new Vector3[9];
+                    int resolvedCount = 0;
+                    for (int u = 1; u <= 3; u++)
+                    {
+                        for (int p = 0; p < 3; p++)
+                        {
+                            Transform sockTr = SharedGlbRigBinder.FindDeepChild(phCutawayRig.RootObject.transform, $"TakeoffSocket_U{u}_P{p}");
+                            if (sockTr != null)
+                            {
+                                phTakeoffSockets[(u - 1) * 3 + p] = sockTr.position;
+                                resolvedCount++;
+                            }
+                        }
+                    }
+                    if (resolvedCount < 9) phTakeoffSockets = null;
+                }
+
+                Mesh phGridMesh = SaveGeneratedMesh(
+                    NaHangLandmarkSynthesizer.BuildPowerhouseAndGridMesh(phLm, subLm, sampler, phTakeoffSockets),
+                    "PowerhouseAnd220kVGrid_Mesh");
+                SpawnStaticMeshObject("EVN_220kV_Substation_And_Grid", phGridMesh, gouacheArchMat, landmarksRoot.transform, addCollider: true);
             }
             if (subLm != null || phLm != null)
             {
@@ -488,13 +583,23 @@ namespace FreeGuy.Editor
                 SpawnStaticMeshObject("Switchyard_220kV_MicroDetails", switchyardMicroMesh, gouacheArchMat, landmarksRoot.transform, addCollider: false, castShadows: false);
             }
 
-            // Riverside Tày Watermill Sawmill & Cam-Drop Trip-Hammer Forge Compound (with [C] Cutaway Roof/Shutters)
+            // Riverside Tày Watermill Sawmill & Cam-Drop Trip-Hammer Forge Compound (.glb + [C] Cutaway + Tier-3 particle pools)
+            GameObject millGlb = InstantiateImportedGlbPrefab(
+                "Assets/_FreeGuy/Art/Models/tay_watermill_forge.glb",
+                landmarksRoot.transform,
+                sharedGlbGouacheMat,
+                "M2_TayWatermillForge");
             TayWatermillForgeRig millRig = TayWatermillForgeSynthesizer.BuildWatermillForgeCompound(
-                gouacheArchMat,
+                sharedGlbGouacheMat,
                 landmarksRoot.transform,
                 TayWatermillForgeSynthesizer.DefaultMillWorldPosition,
                 TayWatermillForgeSynthesizer.DefaultMillWorldRotation,
-                SaveGeneratedMesh);
+                SaveGeneratedMesh,
+                existingGlbInstance: millGlb);
+            if (millRig != null)
+            {
+                RebindTransientVertexColorMaterials(millRig.RootObject, gouacheArchMat);
+            }
 
             LandmarkAnchorManifest bridgeLm = FindLandmark(manifest, "gam_river_bridge");
             if (bridgeLm != null)
@@ -581,6 +686,25 @@ namespace FreeGuy.Editor
                 SpawnStaticMeshObject("NaHangCamping_Glamping", campMesh, gouacheArchMat, vernacularRoot.transform, addCollider: false);
             }
 
+            // M2 Rượu Men Lá Distillery .glb instantiated cleanly at foothill terrace + live SteamEmitterSocket anchoring
+            GameObject distilleryGlb = InstantiateImportedGlbPrefab(
+                "Assets/_FreeGuy/Art/Models/ruou_men_la_distillery.glb",
+                vernacularRoot.transform,
+                sharedGlbGouacheMat,
+                "M2_RuouMenLaDistillery");
+            Transform[] distSteamSockets = null;
+            if (distilleryGlb != null)
+            {
+                distilleryGlb.transform.SetPositionAndRotation(
+                    new Vector3(-586.5f, 66.20f, -264.5f),
+                    Quaternion.Euler(0f, -138f, 0f));
+                distSteamSockets = new[]
+                {
+                    SharedGlbRigBinder.FindDeepChild(distilleryGlb.transform, "SteamEmitterSocket_0"),
+                    SharedGlbRigBinder.FindDeepChild(distilleryGlb.transform, "SteamEmitterSocket_1")
+                };
+            }
+
             // Rising Gouache Steam Wisps over Rượu Men Lá Copper Stills & Shan Tuyết Tea-Roasting Wok (layered twin wisps!)
             Mesh craftSteamMesh = SaveGeneratedMesh(NaHangLandmarkSynthesizer.BuildCraftSteamWispClusterMesh(), "CraftSteamWispCluster_Mesh");
             GameObject steamRoot = new GameObject("CraftCourtyardSteamWisps");
@@ -588,13 +712,25 @@ namespace FreeGuy.Editor
             var steamPlacements = NaHangLandmarkSynthesizer.GetCraftSteamWispPlacements(66.20f);
             for (int sw = 0; sw < steamPlacements.Length; sw++)
             {
+                Vector3 emitPos = steamPlacements[sw].worldPos;
+                if (distSteamSockets != null)
+                {
+                    if (steamPlacements[sw].id == "ruou_men_la_still_steam_0" && distSteamSockets[0] != null)
+                    {
+                        emitPos = distSteamSockets[0].position;
+                    }
+                    else if (steamPlacements[sw].id == "ruou_men_la_still_steam_1" && distSteamSockets[1] != null)
+                    {
+                        emitPos = distSteamSockets[1].position;
+                    }
+                }
                 GameObject sGo = SpawnStaticMeshObject(steamPlacements[sw].id, craftSteamMesh, craftSteamMat, steamRoot.transform, addCollider: false, castShadows: false);
-                sGo.transform.SetPositionAndRotation(steamPlacements[sw].worldPos, steamPlacements[sw].rotation);
+                sGo.transform.SetPositionAndRotation(emitPos, steamPlacements[sw].rotation);
                 sGo.transform.localScale = steamPlacements[sw].scale * 1.48f;
 
                 GameObject sUpperGo = SpawnStaticMeshObject($"{steamPlacements[sw].id}_upper", craftSteamMesh, craftSteamMat, steamRoot.transform, addCollider: false, castShadows: false);
                 sUpperGo.transform.SetPositionAndRotation(
-                    steamPlacements[sw].worldPos + new Vector3(0.08f, 0.72f, -0.06f),
+                    emitPos + new Vector3(0.08f, 0.72f, -0.06f),
                     steamPlacements[sw].rotation * Quaternion.Euler(0f, 118f, 0f));
                 sUpperGo.transform.localScale = Vector3.Scale(steamPlacements[sw].scale, new Vector3(1.85f, 1.55f, 1.85f));
             }
@@ -684,22 +820,22 @@ namespace FreeGuy.Editor
                 waterwheelRotors.Add(wRotor.transform);
             }
 
-            // 48-Puff Multi-Tier Billowing Waterfall Vapor Plume in Sunlit Plunge Pool (-176, 44.5, 42) + 28 Cumulus Cloud Clusters
+            // 64-Puff Multi-Tier Billowing Waterfall Vapor Plume in Parabolic Ski-Jump Impact Cauldron (-194.95, 43.40, 7.38) + Cumulus Cloud Ring
             Mesh[] mistPuffVariants =
             {
-                SaveGeneratedMesh(HydroAndCivilDetailSynthesizer.BuildBillowingMistPuffMesh(0), "SpillwayBillowingMistPuff_0_Mesh"),
-                SaveGeneratedMesh(HydroAndCivilDetailSynthesizer.BuildBillowingMistPuffMesh(1), "SpillwayBillowingMistPuff_1_Mesh"),
-                SaveGeneratedMesh(HydroAndCivilDetailSynthesizer.BuildBillowingMistPuffMesh(2), "SpillwayBillowingMistPuff_2_Mesh")
+                SaveGeneratedMesh(DamMasterpieceSynthesizer.BuildMasterMistPuffMesh(0), "SpillwayBillowingMistPuff_0_Mesh"),
+                SaveGeneratedMesh(DamMasterpieceSynthesizer.BuildMasterMistPuffMesh(1), "SpillwayBillowingMistPuff_1_Mesh"),
+                SaveGeneratedMesh(DamMasterpieceSynthesizer.BuildMasterMistPuffMesh(2), "SpillwayBillowingMistPuff_2_Mesh")
             };
             GameObject mistRoot = new GameObject("SpillwayMistPlume");
             mistRoot.transform.SetParent(hydrologyRoot.transform);
-            Transform[] mistPuffs = new Transform[HydroAndCivilDetailSynthesizer.DefaultMistPlumePuffCount];
-            Vector3 plungeCenter = HydroAndCivilDetailSynthesizer.DefaultPlungePlumeOrigin;
+            Transform[] mistPuffs = new Transform[DamMasterpieceSynthesizer.MasterPlumePuffCount];
+            Vector3 plungeCenter = DamMasterpieceSynthesizer.DefaultSkiJumpImpactPlumeOrigin;
             for (int m = 0; m < mistPuffs.Length; m++)
             {
                 Mesh puffMesh = mistPuffVariants[m % mistPuffVariants.Length];
                 GameObject pGo = SpawnStaticMeshObject($"MistPuff_{m}", puffMesh, spillwayMistMat, mistRoot.transform, addCollider: false, castShadows: false);
-                HydroAndCivilDetailSynthesizer.EvaluateMistPuffTransform(
+                DamMasterpieceSynthesizer.EvaluateMasterPlumePuffTransform(
                     m,
                     mistPuffs.Length,
                     0f,
@@ -784,12 +920,22 @@ namespace FreeGuy.Editor
             Mesh livistonaFanPalmGlbMesh    = LoadAndBakeImportedGlbMesh("Assets/_FreeGuy/Art/Models/vn_livistona_fan_palm.glb", "SharedGlb_VnLivistonaFanPalm_Mesh");
             Mesh papayaFruitingTreeGlbMesh  = LoadAndBakeImportedGlbMesh("Assets/_FreeGuy/Art/Models/vn_papaya_fruiting_tree.glb", "SharedGlb_VnPapayaFruitingTree_Mesh");
 
-            GameObject scooterPrefab  = SaveMeshPrefab("CorridorScooter.prefab", scooterMesh, gouacheArchMat);
-            GameObject boatPrefab     = SaveMeshPrefab("CorridorTourCruiser.prefab", cruiserMesh, gouacheArchMat);
-            SaveMeshPrefab("CorridorWoodenSampan.prefab", sampanMesh, gouacheArchMat);
-            GameObject villagerPrefab = BuildAndSaveVillagerHumanoidPrefab(gouacheArchMat);
-            GameObject buffaloPrefab  = BuildAndSaveFaunaPrefab("WaterBuffalo.prefab", isEgret: false, gouacheArchMat);
-            GameObject egretPrefab    = BuildAndSaveFaunaPrefab("MountainEgret.prefab", isEgret: true, gouacheArchMat);
+            GameObject scooterPrefab        = SaveGlbPrefab("CorridorScooter.prefab",       "Assets/_FreeGuy/Art/Models/vehicle_mountain_scooter.glb", sharedGlbGouacheMat, "M3_VehicleScooter")
+                                         ?? SaveMeshPrefab("CorridorScooter.prefab", scooterMesh, gouacheArchMat);
+            GameObject boatPrefab           = SaveGlbPrefab("CorridorTourCruiser.prefab",   "Assets/_FreeGuy/Art/Models/boat_hao_nam_cruiser.glb",     sharedGlbGouacheMat, "M3_BoatCruiser")
+                                         ?? SaveMeshPrefab("CorridorTourCruiser.prefab", cruiserMesh, gouacheArchMat);
+            GameObject sampanPrefab         = SaveGlbPrefab("CorridorWoodenSampan.prefab",  "Assets/_FreeGuy/Art/Models/boat_wooden_sampan.glb",       sharedGlbGouacheMat, "M3_BoatSampan")
+                                         ?? SaveMeshPrefab("CorridorWoodenSampan.prefab", sampanMesh, gouacheArchMat);
+
+            GameObject villagerPrefab       = BuildAndSaveVillagerHumanoidPrefab(sharedGlbGouacheMat);
+
+            GameObject buffaloPrefab        = SaveGlbPrefab("WaterBuffalo.prefab",          "Assets/_FreeGuy/Art/Models/fauna_water_buffalo.glb",      sharedGlbGouacheMat, "M3_FaunaBuffalo");
+            GameObject bacHaDogPrefab       = SaveGlbPrefab("BacHaDog.prefab",              "Assets/_FreeGuy/Art/Models/fauna_bac_ha_dog.glb",         sharedGlbGouacheMat, "M3_FaunaBacHaDog");
+            GameObject tonkinMonkeyPrefab   = SaveGlbPrefab("TonkinMonkey.prefab",          "Assets/_FreeGuy/Art/Models/fauna_tonkin_monkey.glb",      sharedGlbGouacheMat, "M3_FaunaTonkinMonkey");
+            GameObject egretPrefab          = SaveGlbPrefab("MountainEgret.prefab",         "Assets/_FreeGuy/Art/Models/fauna_mountain_egret.glb",     sharedGlbGouacheMat, "M3_FaunaMountainEgret");
+            GameObject riverSwallowPrefab   = SaveGlbPrefab("RiverSwallow.prefab",          "Assets/_FreeGuy/Art/Models/fauna_river_swallow.glb",      sharedGlbGouacheMat, "M3_FaunaRiverSwallow");
+            GameObject streamDuckPrefab     = SaveGlbPrefab("StreamDuck.prefab",            "Assets/_FreeGuy/Art/Models/fauna_stream_duck.glb",        sharedGlbGouacheMat, "M3_FaunaStreamDuck");
+            GameObject butterflyPrefab      = SaveGlbPrefab("PapilioButterfly.prefab",      "Assets/_FreeGuy/Art/Models/fauna_papilio_butterfly.glb",  sharedGlbGouacheMat, "M3_FaunaPapilioButterfly");
 
             // 10. SimulationBridge Root & Serialized Component Wiring
             GameObject bridgeGo = new GameObject("SimulationBridge");
@@ -830,8 +976,18 @@ namespace FreeGuy.Editor
 
             SerializedObject faunaSo = new SerializedObject(fauna);
             faunaSo.FindProperty("buffaloPrefab").objectReferenceValue = buffaloPrefab;
+            faunaSo.FindProperty("bacHaDogPrefab").objectReferenceValue = bacHaDogPrefab;
+            faunaSo.FindProperty("tonkinMonkeyPrefab").objectReferenceValue = tonkinMonkeyPrefab;
             faunaSo.FindProperty("egretPrefab").objectReferenceValue = egretPrefab;
+            faunaSo.FindProperty("riverSwallowPrefab").objectReferenceValue = riverSwallowPrefab;
+            faunaSo.FindProperty("streamDuckPrefab").objectReferenceValue = streamDuckPrefab;
+            faunaSo.FindProperty("butterflyPrefab").objectReferenceValue = butterflyPrefab;
+            faunaSo.FindProperty("vertexColorFallbackMaterial").objectReferenceValue = gouacheArchMat;
             faunaSo.ApplyModifiedPropertiesWithoutUndo();
+
+            SerializedObject corridorsSo = new SerializedObject(corridors);
+            corridorsSo.FindProperty("defaultSampanPrefab").objectReferenceValue = sampanPrefab;
+            corridorsSo.ApplyModifiedPropertiesWithoutUndo();
 
             SerializedObject biomeSo = new SerializedObject(biome);
             biomeSo.FindProperty("broadleafMesh").objectReferenceValue = broadleafMesh;
@@ -870,28 +1026,30 @@ namespace FreeGuy.Editor
             sharedDetailSo.FindProperty("worldVectorsJsonAsset").objectReferenceValue = vectorsTextAsset;
             sharedDetailSo.FindProperty("terrainCoreRawAsset").objectReferenceValue = coreRawTextAsset;
             sharedDetailSo.FindProperty("poppyCosmosTapestryMesh").objectReferenceValue = poppyTapestryGlbMesh;
-            sharedDetailSo.FindProperty("poppyCosmosTapestryMaterial").objectReferenceValue = sharedGlbGouacheMat;
+            sharedDetailSo.FindProperty("poppyCosmosTapestryMaterial").objectReferenceValue = sharedGlbInstancedMat;
             sharedDetailSo.FindProperty("daylilyClumpMesh").objectReferenceValue = daylilyClumpGlbMesh;
-            sharedDetailSo.FindProperty("daylilyClumpMaterial").objectReferenceValue = sharedGlbGouacheMat;
+            sharedDetailSo.FindProperty("daylilyClumpMaterial").objectReferenceValue = sharedGlbInstancedMat;
             sharedDetailSo.FindProperty("sunflowerClusterMesh").objectReferenceValue = sunflowerGlbMesh;
-            sharedDetailSo.FindProperty("sunflowerClusterMaterial").objectReferenceValue = sharedGlbGouacheMat;
+            sharedDetailSo.FindProperty("sunflowerClusterMaterial").objectReferenceValue = sharedGlbInstancedMat;
             sharedDetailSo.FindProperty("weepingWillowMesh").objectReferenceValue = weepingWillowGlbMesh;
-            sharedDetailSo.FindProperty("weepingWillowMaterial").objectReferenceValue = sharedGlbGouacheMat;
+            sharedDetailSo.FindProperty("weepingWillowMaterial").objectReferenceValue = sharedGlbInstancedMat;
             sharedDetailSo.FindProperty("slenderCypressMesh").objectReferenceValue = slenderCypressGlbMesh;
-            sharedDetailSo.FindProperty("slenderCypressMaterial").objectReferenceValue = sharedGlbGouacheMat;
+            sharedDetailSo.FindProperty("slenderCypressMaterial").objectReferenceValue = sharedGlbInstancedMat;
             sharedDetailSo.FindProperty("riceSeedlingRowMesh").objectReferenceValue = riceSeedlingGlbMesh;
-            sharedDetailSo.FindProperty("riceSeedlingRowMaterial").objectReferenceValue = sharedGlbGouacheMat;
+            sharedDetailSo.FindProperty("riceSeedlingRowMaterial").objectReferenceValue = sharedGlbInstancedMat;
             sharedDetailSo.FindProperty("countrysideUtilityPoleMesh").objectReferenceValue = utilityPoleGlbMesh;
-            sharedDetailSo.FindProperty("countrysideUtilityPoleMaterial").objectReferenceValue = sharedGlbGouacheMat;
+            sharedDetailSo.FindProperty("countrysideUtilityPoleMaterial").objectReferenceValue = sharedGlbInstancedMat;
             sharedDetailSo.FindProperty("flowerPondIsletStepsMesh").objectReferenceValue = flowerPondIsletGlbMesh;
-            sharedDetailSo.FindProperty("flowerPondIsletStepsMaterial").objectReferenceValue = sharedGlbGouacheMat;
+            sharedDetailSo.FindProperty("flowerPondIsletStepsMaterial").objectReferenceValue = sharedGlbInstancedMat;
             sharedDetailSo.FindProperty("bananaGroveFruitingMesh").objectReferenceValue = bananaGroveFruitingGlbMesh;
-            sharedDetailSo.FindProperty("bananaGroveFruitingMaterial").objectReferenceValue = sharedGlbGouacheMat;
+            sharedDetailSo.FindProperty("bananaGroveFruitingMaterial").objectReferenceValue = sharedGlbInstancedMat;
             sharedDetailSo.FindProperty("livistonaFanPalmMesh").objectReferenceValue = livistonaFanPalmGlbMesh;
-            sharedDetailSo.FindProperty("livistonaFanPalmMaterial").objectReferenceValue = sharedGlbGouacheMat;
+            sharedDetailSo.FindProperty("livistonaFanPalmMaterial").objectReferenceValue = sharedGlbInstancedMat;
             sharedDetailSo.FindProperty("papayaFruitingTreeMesh").objectReferenceValue = papayaFruitingTreeGlbMesh;
-            sharedDetailSo.FindProperty("papayaFruitingTreeMaterial").objectReferenceValue = sharedGlbGouacheMat;
+            sharedDetailSo.FindProperty("papayaFruitingTreeMaterial").objectReferenceValue = sharedGlbInstancedMat;
             sharedDetailSo.FindProperty("catenaryWireMaterial").objectReferenceValue = sharedGlbWireMat;
+            sharedDetailSo.FindProperty("paddyBundMaterial").objectReferenceValue = gouacheArchMat;
+            sharedDetailSo.FindProperty("paddyWaterMaterial").objectReferenceValue = sharedPaddyWaterMat;
             sharedDetailSo.ApplyModifiedPropertiesWithoutUndo();
 
             vividPonds.ConfigureAssets(
@@ -1021,20 +1179,343 @@ namespace FreeGuy.Editor
             vol.sharedProfile = profile;
         }
 
+        private static byte[] BakeExcavatedDamTerrainBathyAndScatter(
+            WorldVectorsManifest manifest,
+            byte[] rawCoreBytes,
+            Vector2[] damCrestXZ,
+            Vector2[] dividingMoleXZ,
+            string outCoreRawPath,
+            string outBathyPngPath,
+            string outScatterPngPath)
+        {
+            int res = Mathf.Max(2, manifest.meta.core_heightmap_res);
+            float worldW = Mathf.Max(1f, manifest.meta.world_width_m);
+            float worldD = Mathf.Max(1f, manifest.meta.world_depth_m);
+            float halfW = worldW * 0.5f;
+            float halfD = worldD * 0.5f;
+            float elevMin = manifest.meta.elev_min_m;
+            float elevSpan = Mathf.Max(0.01f, manifest.meta.elev_span_m);
+            float tailraceY = manifest.hydraulics != null ? manifest.hydraulics.tailrace_water_y : 42.0f;
+            LandmarkAnchorManifest phLm = FindLandmark(manifest, "powerhouse");
+
+            int totalSamples = res * res;
+            ushort[] samples = new ushort[totalSamples];
+            if (rawCoreBytes != null && rawCoreBytes.Length >= totalSamples * 2)
+            {
+                Buffer.BlockCopy(rawCoreBytes, 0, samples, 0, totalSamples * 2);
+            }
+
+            for (int r = 0; r < res; r++)
+            {
+                float wz = -halfD + (r / (float)(res - 1)) * worldD;
+                for (int c = 0; c < res; c++)
+                {
+                    float wx = -halfW + (c / (float)(res - 1)) * worldW;
+                    int idx = r * res + c;
+                    float rawWy = elevMin + (samples[idx] / 65535.0f) * elevSpan;
+                    float excavWy = ExcavateDamAndTailraceTerrainHeight(wx, wz, rawWy, damCrestXZ, phLm);
+                    float norm = Mathf.Clamp01((excavWy - elevMin) / elevSpan);
+                    samples[idx] = (ushort)Mathf.RoundToInt(norm * 65535.0f);
+                }
+            }
+
+            byte[] outBytes = new byte[totalSamples * 2];
+            Buffer.BlockCopy(samples, 0, outBytes, 0, outBytes.Length);
+            File.WriteAllBytes(outCoreRawPath, outBytes);
+
+            WorldHeightSampler excavSampler = new WorldHeightSampler(outBytes, manifest);
+
+            // Update GeneratedBundle/bathymetry_flow.png green channel across excavated tailrace forebay & plunge cauldron
+            // so TailraceRiverWater_42m & GhibliWaterBeerLambert.shader meet all 3x2 Powerhouse draft-tube portals cleanly!
+            if (File.Exists(outBathyPngPath))
+            {
+                Texture2D bathyTmp = new Texture2D(2, 2, TextureFormat.RGBA32, mipChain: false, linear: true);
+                if (ImageConversion.LoadImage(bathyTmp, File.ReadAllBytes(outBathyPngPath)))
+                {
+                    int bw = bathyTmp.width;
+                    int bh = bathyTmp.height;
+                    Color32[] bPixels = bathyTmp.GetPixels32();
+                    for (int py = 0; py < bh; py++)
+                    {
+                        float wz = -halfD + (py / (float)Mathf.Max(1, bh - 1)) * worldD;
+                        for (int px = 0; px < bw; px++)
+                        {
+                            float wx = -halfW + (px / (float)Mathf.Max(1, bw - 1)) * worldW;
+                            if (wz > SampleDamCrestZAtX(wx, damCrestXZ) - 4.0f) continue;
+
+                            float wy = excavSampler.SampleTerrainHeight(wx, wz);
+                            if (wy < tailraceY - 0.12f)
+                            {
+                                float depthM = tailraceY - wy;
+                                byte targetG = (byte)Mathf.Clamp(Mathf.RoundToInt(((depthM + 4.0f) / 30.0f) * 255.0f), 0, 255);
+                                int pIdx = py * bw + px;
+                                Color32 cur = bPixels[pIdx];
+                                if (targetG > cur.g)
+                                {
+                                    bPixels[pIdx] = new Color32(cur.r, targetG, cur.b, cur.a);
+                                }
+                            }
+                        }
+                    }
+                    bathyTmp.SetPixels32(bPixels);
+                    bathyTmp.Apply(updateMipmaps: false, makeNoLongerReadable: false);
+                    File.WriteAllBytes(outBathyPngPath, ImageConversion.EncodeToPNG(bathyTmp));
+                }
+                UnityEngine.Object.DestroyImmediate(bathyTmp);
+            }
+
+            // Suppress stray biome tree/grass/wildflower scatter inside concrete dam, intake, spillway, NW benches & tailrace!
+            if (File.Exists(outScatterPngPath))
+            {
+                Texture2D scatterTmp = new Texture2D(2, 2, TextureFormat.RGBA32, mipChain: false, linear: true);
+                if (ImageConversion.LoadImage(scatterTmp, File.ReadAllBytes(outScatterPngPath)))
+                {
+                    int sw = scatterTmp.width;
+                    int sh = scatterTmp.height;
+                    Color32[] sPixels = scatterTmp.GetPixels32();
+                    for (int py = 0; py < sh; py++)
+                    {
+                        float wz = -halfD + (py / (float)Mathf.Max(1, sh - 1)) * worldD;
+                        for (int px = 0; px < sw; px++)
+                        {
+                            float wx = -halfW + (px / (float)Mathf.Max(1, sw - 1)) * worldW;
+                            if (IsInsideDamInfrastructureScatterSuppression(wx, wz, damCrestXZ, dividingMoleXZ, phLm))
+                            {
+                                sPixels[py * sw + px] = new Color32(0, 0, 0, 0);
+                            }
+                        }
+                    }
+                    scatterTmp.SetPixels32(sPixels);
+                    scatterTmp.Apply(updateMipmaps: false, makeNoLongerReadable: false);
+                    File.WriteAllBytes(outScatterPngPath, ImageConversion.EncodeToPNG(scatterTmp));
+                }
+                UnityEngine.Object.DestroyImmediate(scatterTmp);
+            }
+
+            return outBytes;
+        }
+
+        private static float ExcavateDamAndTailraceTerrainHeight(
+            float wx,
+            float wz,
+            float rawWy,
+            Vector2[] damCrestXZ,
+            LandmarkAnchorManifest powerhouseLm)
+        {
+            float wy = DamMasterpieceSynthesizer.ClampTerrainHeightForDamAndTailrace(wx, wz, rawWy, powerhouseLm);
+
+            // Spillway local coordinates: weir (-103.02, 154.59), flow (-0.5297, -0.8482), NW right (-0.8482, +0.5297)
+            float relSpX = wx - (-103.02f);
+            float relSpZ = wz - 154.59f;
+            float spAlong = relSpX * (-0.5297f) + relSpZ * (-0.8482f);
+            float spAcross = relSpX * (-0.8482f) + relSpZ * 0.5297f;
+
+            // 1. Spillway Chute, Cantilevered Flip-Bucket Cliff & 38m Parabolic Ski-Jump Impact Cauldron
+            if (spAlong >= -10.0f && spAlong <= 145.0f)
+            {
+                float hw = Mathf.Lerp(45.55f, 26.0f, Mathf.Clamp01(spAlong / 139.54f));
+                if (spAcross >= -(hw + 8.5f) && spAcross <= (hw + 5.2f))
+                {
+                    float chuteFloorCap = spAlong >= 96.0f
+                        ? 36.2f
+                        : Mathf.Lerp(82.0f, 36.2f, Mathf.Clamp01(spAlong / 120.0f));
+                    wy = Mathf.Min(wy, chuteFloorCap);
+                }
+            }
+            if (spAlong >= 130.0f && spAlong <= 248.0f && Mathf.Abs(spAcross) <= 38.0f)
+            {
+                wy = Mathf.Min(wy, 35.5f);
+            }
+
+            // 2. Concrete Gravity Intake Headwall & West Intake Courtyard Pocket (x ~ -156..+43.5):
+            //    Extend excavation +5.5m upstream of crest centerline (under 92m reservoir & inside 96.5m concrete monolith)
+            //    so zero diagonal 5.6m x 4.4m terrain triangles can ever poke through the 6 buttress piers or penstock bays!
+            float crestZ = SampleDamCrestZAtX(wx, damCrestXZ);
+            if (wx >= -156.0f && wx <= 43.5f && spAcross <= 4.0f && wz >= 28.0f && wz <= crestZ + 5.5f)
+            {
+                wy = Mathf.Min(wy, 42.8f);
+            }
+
+            // 3. Spillway SE Wall -> Dividing Mole Saddle (x ~ -162..-72, south of West Courtyard front retaining wall):
+            //    Eliminates the 48..58m DEM mound between Spillway SE wall and Dividing Mole so 42.0m water & stone revetment meet cleanly!
+            if (wx >= -162.0f && wx <= -72.0f && spAcross <= -18.0f && wz >= -26.0f)
+            {
+                float courtyardFrontZ = Mathf.Lerp(39.75f, 54.0f, Mathf.InverseLerp(-138.13f, -75.0f, wx));
+                if (wz <= courtyardFrontZ + 1.5f)
+                {
+                    wy = Mathf.Min(wy, 37.8f);
+                }
+            }
+
+            // 4. CFRD Quarry-Granite Embankment Envelope (x ~ +38..+372): guarantee zero DEM humps poke through rockfill tiers!
+            if (wx >= 38.0f && wx <= 372.0f && damCrestXZ != null && damCrestXZ.Length >= 2)
+            {
+                if (TryEvaluateDownstreamDistFromCrest(wx, wz, damCrestXZ, out float dnDist) && dnDist >= -5.5f && dnDist <= 86.0f)
+                {
+                    float cfrdCapY = Mathf.Max(44.5f, 94.0f - Mathf.Max(0f, dnDist - 4.0f) * 0.66f);
+                    wy = Mathf.Min(wy, cfrdCapY);
+                }
+            }
+
+            // 5. EVN Powerhouse Footprint & Downstream 42.0m Draft-Tube Tailrace Channel (<= 38.2m <= 39.5m!)
+            Vector3 phPos = powerhouseLm != null ? powerhouseLm.Position : new Vector3(-26.34f, 48.0f, 55.58f);
+            Quaternion invPhRot = powerhouseLm != null
+                ? Quaternion.Inverse(powerhouseLm.Rotation)
+                : Quaternion.Inverse(Quaternion.Euler(0f, -2.8416f * Mathf.Rad2Deg, 0f));
+            Vector3 lp = invPhRot * (new Vector3(wx, phPos.y, wz) - phPos);
+
+            if (lp.x >= -54.5f && lp.x <= 50.5f && lp.z >= -34.0f && lp.z <= 20.5f)
+            {
+                wy = Mathf.Min(wy, phPos.y - 4.85f);
+            }
+            if (lp.x >= -52.0f && lp.x <= 54.0f && lp.z > 16.0f && lp.z <= 146.0f)
+            {
+                float latOver = lp.x < 0f
+                    ? Mathf.InverseLerp(-40.5f, -52.0f, lp.x)
+                    : Mathf.InverseLerp(47.5f, 54.0f, lp.x);
+                float latMask = 1.0f - Mathf.SmoothStep(0f, 1f, latOver);
+                float longMask = 1.0f - Mathf.SmoothStep(116.0f, 146.0f, lp.z);
+                float mask = latMask * longMask;
+                if (mask > 0.001f)
+                {
+                    wy = Mathf.Min(wy, Mathf.Lerp(wy, 38.2f, mask));
+                }
+            }
+
+            return wy;
+        }
+
+        private static bool IsInsideDamInfrastructureScatterSuppression(
+            float wx,
+            float wz,
+            Vector2[] damCrestXZ,
+            Vector2[] dividingMoleXZ,
+            LandmarkAnchorManifest powerhouseLm)
+        {
+            if (DamMasterpieceSynthesizer.IsInsideDamConcreteOrTailraceFootprint(wx, wz, powerhouseLm))
+            {
+                return true;
+            }
+
+            // 4-Tier NW Canyon Excavation Retaining Benches (spAlong in [-12..216], spAcross in [hw..hw+112])
+            float relSpX = wx - (-103.02f);
+            float relSpZ = wz - 154.59f;
+            float spAlong = relSpX * (-0.5297f) + relSpZ * (-0.8482f);
+            float spAcross = relSpX * (-0.8482f) + relSpZ * 0.5297f;
+            float hw = Mathf.Lerp(45.55f, 26.0f, Mathf.Clamp01(spAlong / 139.54f));
+            if (spAlong >= -14.0f && spAlong <= 216.0f && spAcross >= -12.0f && spAcross <= hw + 112.0f)
+            {
+                return true;
+            }
+
+            // CFRD Quarry-Granite Embankment & Crest Highway
+            if (damCrestXZ != null && damCrestXZ.Length >= 2 &&
+                TryEvaluateDownstreamDistFromCrest(wx, wz, damCrestXZ, out float dnDist) &&
+                dnDist >= -18.0f && dnDist <= 96.0f)
+            {
+                return true;
+            }
+
+            // Stone-Pitched Dividing Mole polygon
+            if (dividingMoleXZ != null && dividingMoleXZ.Length >= 3 && IsPointInsidePolygon2D(new Vector2(wx, wz), dividingMoleXZ))
+            {
+                return true;
+            }
+
+            return false;
+        }
+
+        private static float SampleDamCrestZAtX(float wx, Vector2[] damCrestXZ)
+        {
+            if (damCrestXZ != null && damCrestXZ.Length >= 2)
+            {
+                for (int i = 0; i < damCrestXZ.Length - 1; i++)
+                {
+                    Vector2 a = damCrestXZ[i];
+                    Vector2 b = damCrestXZ[i + 1];
+                    if ((wx >= a.x && wx <= b.x) || (wx <= a.x && wx >= b.x))
+                    {
+                        float t = Mathf.Abs(b.x - a.x) > 1e-4f ? (wx - a.x) / (b.x - a.x) : 0f;
+                        return Mathf.Lerp(a.y, b.y, Mathf.Clamp01(t));
+                    }
+                }
+                if (wx < damCrestXZ[0].x) return damCrestXZ[0].y;
+                return damCrestXZ[damCrestXZ.Length - 1].y;
+            }
+            return 115.0f;
+        }
+
+        private static bool TryEvaluateDownstreamDistFromCrest(float wx, float wz, Vector2[] damCrestXZ, out float signedDnDist)
+        {
+            signedDnDist = 9999f;
+            if (damCrestXZ == null || damCrestXZ.Length < 2) return false;
+
+            Vector2 p = new Vector2(wx, wz);
+            float bestDistSq = float.MaxValue;
+            float bestSigned = 9999f;
+            for (int i = 0; i < damCrestXZ.Length - 1; i++)
+            {
+                Vector2 a = damCrestXZ[i];
+                Vector2 b = damCrestXZ[i + 1];
+                Vector2 ab = b - a;
+                float lenSq = ab.sqrMagnitude;
+                if (lenSq < 1e-4f) continue;
+                float t = Mathf.Clamp01(Vector2.Dot(p - a, ab) / lenSq);
+                Vector2 closest = a + ab * t;
+                Vector2 diff = p - closest;
+                float dSq = diff.sqrMagnitude;
+                if (dSq < bestDistSq)
+                {
+                    bestDistSq = dSq;
+                    Vector2 tang = ab / Mathf.Sqrt(lenSq);
+                    Vector2 dn = new Vector2(tang.y, -tang.x); // SW downstream normal
+                    bestSigned = Vector2.Dot(diff, dn);
+                }
+            }
+            signedDnDist = bestSigned;
+            return bestDistSq < 160.0f * 160.0f;
+        }
+
+        private static void RebindTransientVertexColorMaterials(GameObject root, Material persistedVertexColorMat)
+        {
+            if (root == null || persistedVertexColorMat == null) return;
+            MeshRenderer[] renderers = root.GetComponentsInChildren<MeshRenderer>(includeInactive: true);
+            for (int i = 0; i < renderers.Length; i++)
+            {
+                Material m = renderers[i].sharedMaterial;
+                if (m != null && !AssetDatabase.Contains(m))
+                {
+                    renderers[i].sharedMaterial = persistedVertexColorMat;
+                }
+            }
+        }
+
+        private static bool IsPointInsidePolygon2D(Vector2 pt, Vector2[] poly)
+        {
+            bool inside = false;
+            for (int i = 0, j = poly.Length - 1; i < poly.Length; j = i++)
+            {
+                if (((poly[i].y > pt.y) != (poly[j].y > pt.y)) &&
+                    (pt.x < (poly[j].x - poly[i].x) * (pt.y - poly[i].y) / (poly[j].y - poly[i].y + 1e-6f) + poly[i].x))
+                {
+                    inside = !inside;
+                }
+            }
+            return inside;
+        }
+
         private static void BuildCoreTerrainMeshTiles(
             WorldHeightSampler sampler,
             Material mat,
             Transform parent,
-            LandmarkAnchorManifest powerhouseLm = null)
+            LandmarkAnchorManifest powerhouseLm = null,
+            Vector2[] damCrestXZ = null)
         {
             const int tilesX = 4;
             const int tilesZ = 4;
             const int vertsPerTile = 65; // 4 * 64 + 1 = 257 stride-2 samples matching Three.js with 0.00m seams!
             float halfW = sampler.WorldWidthM * 0.5f;
             float halfD = sampler.WorldDepthM * 0.5f;
-            bool hasPh = powerhouseLm != null;
-            Vector3 phPos = hasPh ? powerhouseLm.Position : Vector3.zero;
-            Quaternion invPhRot = hasPh ? Quaternion.Inverse(powerhouseLm.Rotation) : Quaternion.identity;
 
             for (int tz = 0; tz < tilesZ; tz++)
             {
@@ -1056,16 +1537,12 @@ namespace FreeGuy.Editor
                         {
                             float gx = ((startSampleX + cx) * 2) / 512.0f;
                             float wx = -halfW + gx * sampler.WorldWidthM;
-                            float wy = sampler.SampleTerrainHeight(wx, wz);
-
-                            if (hasPh)
-                            {
-                                Vector3 lp = invPhRot * (new Vector3(wx, phPos.y, wz) - phPos);
-                                if (lp.x >= -38.5f && lp.x <= 49.5f && lp.z >= -21.5f && lp.z <= 18.5f)
-                                {
-                                    wy = Mathf.Min(wy, phPos.y - 4.50f);
-                                }
-                            }
+                            float wy = ExcavateDamAndTailraceTerrainHeight(
+                                wx,
+                                wz,
+                                sampler.SampleTerrainHeight(wx, wz),
+                                damCrestXZ,
+                                powerhouseLm);
 
                             int vi = rz * vertsPerTile + cx;
                             verts[vi] = new Vector3(wx, wy, wz);
@@ -1635,104 +2112,130 @@ namespace FreeGuy.Editor
             UnityEngine.Object.DestroyImmediate(tex);
         }
 
-        private static GameObject BuildAndSaveVillagerHumanoidPrefab(Material mat)
+        private static GameObject BuildAndSaveVillagerHumanoidPrefab(Material sharedGlbMat)
         {
             string prefabPath = $"{GeneratedPrefabsDir}/VillagerHumanoid.prefab";
             AssetDatabase.DeleteAsset(prefabPath);
 
+            GameObject baseInst = InstantiateImportedGlbPrefab(
+                "Assets/_FreeGuy/Art/Models/character_ghibli_villager_base.glb",
+                null,
+                sharedGlbMat,
+                "M3_VillagerBase");
+            GameObject propsPackInst = InstantiateImportedGlbPrefab(
+                "Assets/_FreeGuy/Art/Models/character_headgear_props_pack.glb",
+                null,
+                sharedGlbMat,
+                "M3_HeadgearProps");
+
             GameObject root = GhibliHumanoidMeshSynthesizer.CreateHumanoidRoot(
                 "VillagerHumanoid",
-                mat,
-                SaveGeneratedMesh);
+                sharedGlbMat,
+                SaveGeneratedMesh,
+                baseInst,
+                propsPackInst);
+
+            if (propsPackInst != null)
+            {
+                UnityEngine.Object.DestroyImmediate(propsPackInst);
+            }
 
             GameObject saved = PrefabUtility.SaveAsPrefabAsset(root, prefabPath);
             UnityEngine.Object.DestroyImmediate(root);
             return saved;
         }
 
-        private static GameObject BuildAndSaveFaunaPrefab(string fileName, bool isEgret, Material mat)
+        private static GameObject SaveGlbPrefab(string fileName, string glbAssetPath, Material sharedGlbMat, string meshPrefix)
         {
             string prefabPath = $"{GeneratedPrefabsDir}/{fileName}";
             AssetDatabase.DeleteAsset(prefabPath);
 
-            GameObject root = new GameObject(Path.GetFileNameWithoutExtension(fileName));
-            if (isEgret)
-            {
-                GhibliMeshBuilder body = new GhibliMeshBuilder();
-                Color32 ivoryPlumage = GhibliMeshBuilder.Hex("#f9f8f2");
-                Color32 beakGold     = GhibliMeshBuilder.Hex("#e5a529");
-                Color32 legSlate     = GhibliMeshBuilder.Hex("#475159");
+            GameObject inst = InstantiateImportedGlbPrefab(glbAssetPath, null, sharedGlbMat, meshPrefix);
+            if (inst == null) return null;
 
-                // Streamlined teardrop egret body + S-curved slender neck + tapered golden beak + trailing legs
-                body.AddCylinderY(new Vector3(0f, 0.42f, -0.34f), 0.68f, 0.05f, 0.14f, 7, ivoryPlumage, Quaternion.Euler(88f, 0f, 0f));
-                body.AddCylinderY(new Vector3(0f, 0.42f,  0.34f), 0.24f, 0.14f, 0.04f, 7, ivoryPlumage, Quaternion.Euler(90f, 0f, 0f));
-                body.AddTubeAlongPolyline(
-                    new[]
-                    {
-                        new Vector3(0f, 0.48f, 0.26f),
-                        new Vector3(0f, 0.66f, 0.34f),
-                        new Vector3(0f, 0.80f, 0.30f),
-                        new Vector3(0f, 0.88f, 0.40f)
-                    },
-                    0.052f, 0.036f, 6, ivoryPlumage, ivoryPlumage);
-                body.AddCylinderY(new Vector3(0f, 0.87f, 0.43f), 0.28f, 0.032f, 0.006f, 5, beakGold, Quaternion.Euler(94f, 0f, 0f));
-                body.AddCylinderY(new Vector3(-0.05f, 0.02f, -0.04f), 0.40f, 0.016f, 0.020f, 4, legSlate);
-                body.AddCylinderY(new Vector3( 0.05f, 0.02f, -0.04f), 0.40f, 0.016f, 0.020f, 4, legSlate);
-
-                Mesh bodyMesh = SaveGeneratedMesh(body.ToMesh("EgretBody_Mesh"), "EgretBody_Mesh");
-                root.AddComponent<MeshFilter>().sharedMesh = bodyMesh;
-                root.AddComponent<MeshRenderer>().sharedMaterial = mat;
-
-                GhibliMeshBuilder wL = new GhibliMeshBuilder();
-                wL.AddBox(new Vector3(-0.34f, 0f,  0.02f), new Vector3(0.68f, 0.045f, 0.36f), GhibliMeshBuilder.Hex("#ffffff"));
-                wL.AddBox(new Vector3(-0.78f, 0f, -0.04f), new Vector3(0.42f, 0.032f, 0.24f), ivoryPlumage, Quaternion.Euler(0f, 12f, 0f));
-                Mesh wLMesh = SaveGeneratedMesh(wL.ToMesh("EgretWingL_Mesh"), "EgretWingL_Mesh");
-                GameObject goL = SpawnStaticMeshObject("WingLeft", wLMesh, mat, root.transform, addCollider: false);
-                goL.transform.localPosition = new Vector3(-0.11f, 0.46f, 0.02f);
-
-                GhibliMeshBuilder wR = new GhibliMeshBuilder();
-                wR.AddBox(new Vector3(0.34f, 0f,  0.02f), new Vector3(0.68f, 0.045f, 0.36f), GhibliMeshBuilder.Hex("#ffffff"));
-                wR.AddBox(new Vector3(0.78f, 0f, -0.04f), new Vector3(0.42f, 0.032f, 0.24f), ivoryPlumage, Quaternion.Euler(0f, -12f, 0f));
-                Mesh wRMesh = SaveGeneratedMesh(wR.ToMesh("EgretWingR_Mesh"), "EgretWingR_Mesh");
-                GameObject goR = SpawnStaticMeshObject("WingRight", wRMesh, mat, root.transform, addCollider: false);
-                goR.transform.localPosition = new Vector3(0.11f, 0.46f, 0.02f);
-            }
-            else
-            {
-                GhibliMeshBuilder buf = new GhibliMeshBuilder();
-                Color32 slateHide = GhibliMeshBuilder.Hex("#4d555e");
-                Color32 hideDark  = GhibliMeshBuilder.Hex("#394047");
-                Color32 hornBone  = GhibliMeshBuilder.Hex("#d4cbb8");
-
-                // Rounded barrel ribcage, shoulder hump, neck, head/muzzle, swept crescent Trâu Bản Tày horns, 4 tapered legs & tail!
-                buf.AddCylinderY(new Vector3(0f, 1.02f, -0.88f), 1.78f, 0.44f, 0.48f, 8, slateHide, Quaternion.Euler(90f, 0f, 0f));
-                buf.AddCylinderY(new Vector3(0f, 1.24f,  0.48f), 0.56f, 0.38f, 0.26f, 7, slateHide, Quaternion.Euler(68f, 0f, 0f));
-                buf.AddFrustumBox(new Vector3(0f, 0.96f, 1.18f), new Vector2(0.46f, 0.58f), new Vector2(0.36f, 0.48f), 0.44f, hideDark, slateHide, Quaternion.Euler(18f, 0f, 0f));
-                // Swept crescent buffalo horns
-                buf.AddTubeAlongPolyline(
-                    new[] { new Vector3(-0.18f, 1.32f, 1.12f), new Vector3(-0.56f, 1.34f, 1.02f), new Vector3(-0.68f, 1.48f, 0.82f) },
-                    0.075f, 0.022f, 6, hornBone, hornBone);
-                buf.AddTubeAlongPolyline(
-                    new[] { new Vector3( 0.18f, 1.32f, 1.12f), new Vector3( 0.56f, 1.34f, 1.02f), new Vector3( 0.68f, 1.48f, 0.82f) },
-                    0.075f, 0.022f, 6, hornBone, hornBone);
-                // 4 sturdy tapered legs + hooves + tail
-                foreach (float lx in new[] { -0.32f, 0.32f })
-                {
-                    foreach (float lz in new[] { -0.66f, 0.64f })
-                    {
-                        buf.AddCylinderY(new Vector3(lx, 0.0f, lz), 0.78f, 0.085f, 0.125f, 6, hideDark);
-                    }
-                }
-                buf.AddTubeAlongPolyline(new[] { new Vector3(0f, 1.12f, -0.92f), new Vector3(0f, 0.58f, -1.08f) }, 0.045f, 0.025f, 5, hideDark, hideDark);
-
-                Mesh bufMesh = SaveGeneratedMesh(buf.ToMesh("WaterBuffalo_Mesh"), "WaterBuffalo_Mesh");
-                root.AddComponent<MeshFilter>().sharedMesh = bufMesh;
-                root.AddComponent<MeshRenderer>().sharedMaterial = mat;
-            }
-
-            GameObject saved = PrefabUtility.SaveAsPrefabAsset(root, prefabPath);
-            UnityEngine.Object.DestroyImmediate(root);
+            inst.name = Path.GetFileNameWithoutExtension(fileName);
+            GameObject saved = PrefabUtility.SaveAsPrefabAsset(inst, prefabPath);
+            UnityEngine.Object.DestroyImmediate(inst);
             return saved;
+        }
+
+        /// <summary>
+        /// Instantiates a Blender-exported .glb prefab asset, clones &amp; persists every extracted
+        /// <see cref="Mesh"/> into <c>GeneratedBundle/Meshes/*.asset</c> (preserving WebGL durability when
+        /// Art/ sources change or are excluded), and binds the URP SRP-Batcher material cleanly.
+        /// </summary>
+        private static GameObject InstantiateImportedGlbPrefab(
+            string glbPath,
+            Transform parent,
+            Material sharedGlbMat,
+            string meshPrefix)
+        {
+            GameObject srcAsset = AssetDatabase.LoadAssetAtPath<GameObject>(glbPath);
+            if (srcAsset == null)
+            {
+                Debug.LogWarning($"[FreeGuyRegionImporter] Missing .glb prefab asset at '{glbPath}'.");
+                return null;
+            }
+
+            GameObject inst = UnityEngine.Object.Instantiate(srcAsset, parent, worldPositionStays: false);
+            inst.name = Path.GetFileNameWithoutExtension(glbPath);
+
+            Dictionary<Mesh, Mesh> savedBySrcMesh = new Dictionary<Mesh, Mesh>(32);
+            int counter = 0;
+
+            MeshFilter[] filters = inst.GetComponentsInChildren<MeshFilter>(includeInactive: true);
+            for (int i = 0; i < filters.Length; i++)
+            {
+                MeshFilter mf = filters[i];
+                if (mf == null || mf.sharedMesh == null) continue;
+                Mesh srcMesh = mf.sharedMesh;
+                if (!savedBySrcMesh.TryGetValue(srcMesh, out Mesh persisted))
+                {
+                    Mesh clone = UnityEngine.Object.Instantiate(srcMesh);
+                    string safeNode = SanitizeAssetToken(mf.gameObject.name);
+                    string assetName = $"{meshPrefix}_{counter++}_{safeNode}";
+                    clone.name = assetName;
+                    persisted = SaveGeneratedMesh(clone, assetName);
+                    savedBySrcMesh[srcMesh] = persisted;
+                }
+                mf.sharedMesh = persisted;
+            }
+
+            SkinnedMeshRenderer[] skinned = inst.GetComponentsInChildren<SkinnedMeshRenderer>(includeInactive: true);
+            for (int i = 0; i < skinned.Length; i++)
+            {
+                SkinnedMeshRenderer smr = skinned[i];
+                if (smr == null || smr.sharedMesh == null) continue;
+                Mesh srcMesh = smr.sharedMesh;
+                if (!savedBySrcMesh.TryGetValue(srcMesh, out Mesh persisted))
+                {
+                    Mesh clone = UnityEngine.Object.Instantiate(srcMesh);
+                    string safeNode = SanitizeAssetToken(smr.gameObject.name);
+                    string assetName = $"{meshPrefix}_Skinned_{counter++}_{safeNode}";
+                    clone.name = assetName;
+                    persisted = SaveGeneratedMesh(clone, assetName);
+                    savedBySrcMesh[srcMesh] = persisted;
+                }
+                smr.sharedMesh = persisted;
+            }
+
+            if (sharedGlbMat != null)
+            {
+                SharedGlbRigBinder.ApplyGhibliGlbMaterialToHierarchy(inst, sharedGlbMat);
+            }
+            return inst;
+        }
+
+        private static string SanitizeAssetToken(string raw)
+        {
+            if (string.IsNullOrEmpty(raw)) return "Node";
+            char[] buf = new char[raw.Length];
+            for (int i = 0; i < raw.Length; i++)
+            {
+                char ch = raw[i];
+                buf[i] = char.IsLetterOrDigit(ch) || ch == '_' || ch == '-' ? ch : '_';
+            }
+            return new string(buf);
         }
 
         private static GameObject SaveMeshPrefab(string fileName, Mesh mesh, Material mat)
@@ -1834,62 +2337,6 @@ namespace FreeGuy.Editor
             return ((t2 - t) / Mathf.Max(1e-5f, t2 - t1)) * b1 + ((t - t1) / Mathf.Max(1e-5f, t2 - t1)) * b2;
         }
 
-        private static string BuildAugmentedWorldVectorsJson(string rawJson)
-        {
-            const string anchor = "\"id\": \"tay_foothill_terraces\"";
-            int idIdx = rawJson.IndexOf(anchor, StringComparison.Ordinal);
-            if (idIdx < 0)
-            {
-                idIdx = rawJson.IndexOf("\"tay_foothill_terraces\"", StringComparison.Ordinal);
-            }
-            if (idIdx < 0) return rawJson;
-
-            int objEnd = rawJson.IndexOf('}', idIdx);
-            if (objEnd < 0) return rawJson;
-
-            const string extraPresetsJson =
-                ",\n" +
-                "    {\"id\": \"closeup_spillway_plume\", \"key_label\": \"\", \"short_label\": \"Spillway Plume\", \"pos_xyz\": [-198.0, 66.5, -26.0], \"target_xyz\": [-144.0, 63.5, 84.0]},\n" +
-                "    {\"id\": \"closeup_tay_house_shan_tea\", \"key_label\": \"\", \"short_label\": \"Tay House & Tea\", \"pos_xyz\": [-575.2, 70.2, -254.2], \"target_xyz\": [-592.5, 68.5, -238.0]},\n" +
-                "    {\"id\": \"closeup_hao_nam_pier\", \"key_label\": \"\", \"short_label\": \"Hao Nam Pier\", \"pos_xyz\": [-222.5, 99.2, 312.5], \"target_xyz\": [-249.5, 93.4, 291.5]},\n" +
-                "    {\"id\": \"closeup_bridge_approach\", \"key_label\": \"\", \"short_label\": \"Bridge & Cafe Steps\", \"pos_xyz\": [-546.5, 53.6, -374.5], \"target_xyz\": [-612.0, 46.8, -424.0]},\n" +
-                "    {\"id\": \"closeup_buffalo_egret\", \"key_label\": \"\", \"short_label\": \"Buffalo & Egret\", \"pos_xyz\": [-560.2, 68.75, -279.8], \"target_xyz\": [-568.2, 66.95, -273.8]},\n" +
-                "    {\"id\": \"closeup_grass_bees\", \"key_label\": \"\", \"short_label\": \"Meadow Bees & Parting\", \"pos_xyz\": [-587.6, 68.85, -255.8], \"target_xyz\": [-595.6, 66.70, -250.2]}";
-
-            return rawJson.Substring(0, objEnd + 1) + extraPresetsJson + rawJson.Substring(objEnd + 1);
-        }
-
-        private static string StripOpenReservoirShoalFromVividPondsJson(string rawJson)
-        {
-            const string shoalKey = "\"id\": \"hao_nam_crystal_cove_shoal\"";
-            int keyIdx = rawJson.IndexOf(shoalKey, StringComparison.Ordinal);
-            if (keyIdx < 0) return rawJson;
-
-            // Walk backward to the ',' preceding the hao_nam_crystal_cove_shoal object in "ponds": [...]
-            int objStart = rawJson.LastIndexOf('{', keyIdx);
-            if (objStart < 0) return rawJson;
-            int commaBefore = rawJson.LastIndexOf(',', objStart);
-            if (commaBefore < 0) return rawJson;
-
-            int depth = 0;
-            int objEnd = -1;
-            for (int i = objStart; i < rawJson.Length; i++)
-            {
-                if (rawJson[i] == '{') depth++;
-                else if (rawJson[i] == '}')
-                {
-                    depth--;
-                    if (depth == 0)
-                    {
-                        objEnd = i;
-                        break;
-                    }
-                }
-            }
-            if (objEnd < 0) return rawJson;
-            return rawJson.Substring(0, commaBefore) + rawJson.Substring(objEnd + 1);
-        }
-
         private static void ConfigureDataMapTexture(
             string assetPath,
             bool linearData,
@@ -1975,7 +2422,9 @@ namespace FreeGuy.Editor
             importer.mipmapEnabled = true;
             importer.alphaIsTransparency = false;
             importer.wrapMode = TextureWrapMode.Clamp;
-            importer.filterMode = FilterMode.Bilinear;
+            importer.maxTextureSize = 2048;
+            importer.filterMode = FilterMode.Trilinear;
+            importer.anisoLevel = 4;
             importer.textureCompression = TextureImporterCompression.Uncompressed;
             importer.SaveAndReimport();
         }

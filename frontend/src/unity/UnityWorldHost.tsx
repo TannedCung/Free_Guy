@@ -1,12 +1,52 @@
 import { useEffect, useRef, useState, useCallback } from 'react'
-import type { World3DCanvasProps, NaHangPresetId } from '../world3d_nahang/World3DCanvas'
-import type { DiurnalPresetId, NaHangWeatherId } from '../world3d_nahang/contracts'
+import {
+  CAMERA_PRESET_BUTTONS,
+  CRAFT_STATION_METAS,
+  DEFAULT_NA_HANG_ROSTER,
+  DIURNAL_PRESETS,
+  SIM_PACE_BUTTONS,
+  WEATHER_PRESETS,
+  findCraftStationMeta,
+  type CraftStationMeta,
+  type CraftTourStationId,
+  type DiurnalPresetId,
+  type FreeGuyPendingListenerPoseState,
+  type FreeGuyPendingSoundscapeState,
+  type FreeGuyPendingWorkshopState,
+  type FreeGuyWebAudioHandle,
+  type NaHangPresetId,
+  type NaHangWeatherId,
+  type RenderQualityTier,
+  type SelectedUnityVillager,
+  type SimulationPaceMultiplier,
+  type UnityGraphicsApiKind,
+  type UnityMusicMode,
+  type UnitySimRosterEntry,
+  type UnityTelemetryState,
+  type UnityVillagerBubble,
+  type World3DCanvasProps,
+} from '../world_shared/contracts'
+import { WorldHudShell } from '../world_shared/WorldHudShell'
+import {
+  installUnityWebAudioBridge,
+  type UnityWebAudioBridgeHandle,
+} from '../world_shared/unityWebAudioBridge'
 import {
   AUTO_ADAPTIVE_BALANCED_SUBSCALE_FPS,
   AUTO_DOWNGRADE_BALANCED_TO_FAST_FPS,
   computeTargetPixelRatio,
-  type RenderQualityTier,
 } from '../utils/renderQuality'
+
+export type {
+  CraftStationMeta,
+  CraftTourStationId,
+  SelectedUnityVillager,
+  SimulationPaceMultiplier,
+  UnityGraphicsApiKind,
+  UnityMusicMode,
+  UnitySimRosterEntry,
+  UnityVillagerBubble,
+}
 
 export interface UnityInstanceHandle {
   SendMessage(gameObjectName: string, methodName: string, value?: string | number): void
@@ -24,28 +64,6 @@ interface UnityInstanceConfig {
   devicePixelRatio?: number
 }
 
-interface FreeGuyWebAudioHandle {
-  unlock: () => boolean
-  setMode: (mode: string) => void
-  getMode: () => string
-  isUnlocked: () => boolean
-  updateParams: (
-    spillway01: number,
-    wind01: number,
-    submerged: boolean,
-    diurnalCode: number,
-  ) => void
-  updateWorkshop?: (
-    proximity01: number,
-    sluice01: number,
-    wheelSpeed01: number,
-    hammerStrikeCount: number,
-    cutawayOpen: boolean,
-  ) => void
-  setHeadless?: (headless: boolean) => void
-  dispose: () => void
-}
-
 declare global {
   interface Window {
     createUnityInstance?: (
@@ -57,256 +75,16 @@ declare global {
     __freeGuyEnsureWebAudio?: () => FreeGuyWebAudioHandle
     __freeGuyWebAudioEngine?: FreeGuyWebAudioHandle | null
     __freeGuyPendingMusicMode?: string
-    __freeGuyPendingWorkshop?: {
-      proximity01: number
-      sluice01: number
-      wheelSpeed01: number
-      hammerStrikeCount: number
-      cutawayOpen: boolean
-    }
+    __freeGuyPendingAudioUnlock?: boolean
+    __freeGuyPendingWorkshop?: FreeGuyPendingWorkshopState
+    __freeGuyPendingSoundscape?: FreeGuyPendingSoundscapeState
+    __freeGuyPendingListenerPose?: FreeGuyPendingListenerPoseState
   }
 }
-
-export type UnityGraphicsApiKind = 'WebGPU' | 'WebGL2'
-export type UnityMusicMode = 'auto' | 'muted'
-
-export type CraftTourStationId =
-  | 'watermill_sawmill'
-  | 'powerhouse_rotors'
-  | 'artisan_brocade'
-  | 'artisan_distillery'
-  | 'artisan_tea'
-  | 'artisan_dao_ritual'
-  | 'artisan_hat_then'
-  | 'artisan_blacksmith'
-  | 'cafe_waterwheel'
-  | 'wildflower_meadow'
 
 interface UnityCustomEventDetail {
   type: string
   payload: Record<string, unknown>
-}
-
-interface UnityTelemetryState {
-  fps: number
-  agents: number
-  spatialVoices: number
-}
-
-export interface SelectedUnityVillager {
-  id: string
-  name: string
-  occupation: string
-  activity: string
-  pronunciatio: string
-  utterance: string
-  chattingWith?: string
-  tileX?: number
-  tileY?: number
-  ethnicGroup?: string
-  stationId?: string
-  stationName?: string
-  heritageNote?: string
-  acousticCue?: string
-  isArtisan?: boolean
-}
-
-export type SimulationPaceMultiplier = 0 | 1 | 2
-
-export interface UnityVillagerBubble {
-  id: string
-  name: string
-  emoji: string
-  activity: string
-  utterance: string
-  chattingWith: string
-  nx: number
-  ny: number
-  dist: number
-  isArtisan: boolean
-  isWhispered: boolean
-}
-
-export interface UnitySimRosterEntry {
-  id: string
-  name: string
-  role: string
-  emoji: string
-  activity: string
-  utterance: string
-  chattingWith: string
-  stationId: string
-  isArtisan: boolean
-}
-
-interface CraftStationMeta {
-  id: CraftTourStationId
-  shortLabel: string
-  personaId: string
-  name: string
-  occupation: string
-  ethnicGroup: string
-  stationName: string
-  activity: string
-  pronunciatio: string
-  utterance: string
-  heritageNote: string
-  acousticCue: string
-  autoCutaway?: boolean
-}
-
-const DIURNAL_BUTTONS: ReadonlyArray<{ id: DiurnalPresetId; label: string }> = [
-  { id: 'dawn', label: 'Dawn' },
-  { id: 'day', label: 'Day' },
-  { id: 'golden_sunset', label: 'Sunset' },
-  { id: 'night', label: 'Night' },
-]
-
-const WEATHER_BUTTONS: ReadonlyArray<{ id: NaHangWeatherId; label: string }> = [
-  { id: 'clear', label: 'Clear' },
-  { id: 'sunny_breeze', label: 'Breeze' },
-  { id: 'morning_valley_mist', label: 'Valley Mist' },
-  { id: 'sun_shower_rainbow', label: 'Sun Shower' },
-  { id: 'tropical_rain', label: 'Tropical Rain' },
-  { id: 'monsoon_storm', label: 'Monsoon' },
-]
-
-const CAMERA_PRESETS: ReadonlyArray<{ id: NaHangPresetId; key: string; label: string }> = [
-  { id: 'overview', key: '1', label: 'Overview' },
-  { id: 'dam_spillway', key: '2', label: 'Dam & Spillway' },
-  { id: 'powerhouse_grid', key: '3', label: '220kV Grid' },
-  { id: 'riverside_bridge_cafe', key: '4', label: 'Bridge & Cafe' },
-  { id: 'floating_village_cove', key: '5', label: 'Floating Cove' },
-  { id: 'tay_foothill_terraces', key: '6', label: 'Tày Terraces' },
-]
-
-const CRAFT_TOUR_STATIONS: ReadonlyArray<CraftStationMeta> = [
-  {
-    id: 'watermill_sawmill',
-    shortLabel: 'Watermill & Forge',
-    personaId: 'artisan_blacksmith',
-    name: 'Ông Bàn Văn Rèn',
-    occupation: 'Nghệ nhân Lò Rèn Búa Nước & Cưa Khung',
-    ethnicGroup: 'Dao Đỏ (Red Dao)',
-    stationName: 'Xưởng Cưa Nước & Lò Rèn Búa Máy Tày – Dao',
-    activity: 'Coupled overshot waterwheel driving 24T-to-10T frame-saw, bellows & 4-cam trip-hammer',
-    pronunciatio: '🪚',
-    utterance: 'Nước Sông Gâm quay bánh xe gỗ, kéo cưa xẻ ván nghiến và giã búa máy rèn thép sắc bền!',
-    heritageNote:
-      'Ingenious highland waterpower coupling an overshot timber millwheel to pegged gears, a frame-saw, and a 4-cam trip-hammer.',
-    acousticCue: 'Wooden waterwheel splash, frame-saw swish & cam-drop anvil chime',
-    autoCutaway: true,
-  },
-  {
-    id: 'powerhouse_rotors',
-    shortLabel: '342MW Rotors',
-    personaId: 'chu_hung',
-    name: 'Chú Hùng',
-    occupation: '342 MW Hydro Turbine Hall',
-    ethnicGroup: 'EVN Tuyên Quang',
-    stationName: 'Nhà máy Thủy điện Tuyên Quang (3 × 114 MW)',
-    activity: 'Three vertical-shaft Francis hydro-generators spinning in phase with penstock discharge',
-    pronunciatio: '⚡',
-    utterance: 'Ba tổ máy Francis 342 MW vận hành đồng bộ đưa điện sạch lên lưới 220kV!',
-    heritageNote:
-      'Three 114 MW vertical Francis turbines on the Gâm River pair flood regulation with clean Northern Vietnam hydropower.',
-    acousticCue: '342 MW Francis generator hum & tailrace draft-tube surge',
-    autoCutaway: true,
-  },
-  {
-    id: 'artisan_brocade',
-    shortLabel: 'Brocade Loom',
-    personaId: 'artisan_brocade',
-    name: 'Chị Ma Thị Chàm',
-    occupation: 'Nghệ nhân Dệt Thổ Cẩm',
-    ethnicGroup: 'Tày Na Hang',
-    stationName: 'Xưởng Dệt Vải Thổ Cẩm Tày – Dao',
-    activity: 'Weaving geometric Tày Thổ Cẩm indigo brocade & throwing wooden boat shuttle on the frame loom',
-    pronunciatio: '🧶',
-    utterance: 'Từng sợi bông nhuộm chàm rừng Na Hang dệt nên hoa văn mặt trời của người Tày mình đấy!',
-    heritageNote:
-      'Hand-spun cotton dyed in wild forest chàm indigo vats and woven into sacred Tày sun-and-diamond brocade.',
-    acousticCue: 'Wooden boat shuttle slide & bamboo loom-beater clack',
-  },
-  {
-    id: 'artisan_distillery',
-    shortLabel: 'Men Lá Still',
-    personaId: 'artisan_distillery',
-    name: 'Ông Hoàng Văn Mèn',
-    occupation: 'Nghệ nhân Rượu Ngô Men Lá',
-    ethnicGroup: 'Tày Na Hang',
-    stationName: 'Lò Nấu Rượu Ngô Men Lá 20 Vị',
-    activity: 'Distilling highland corn liquor over glowing hearth coals & tending 20-herb forest men lá cakes',
-    pronunciatio: '🍶',
-    utterance: 'Rượu ngô Na Hang êm dịu nhờ hai mươi lá thuốc rừng ủ men truyền đời bên bếp củi hồng.',
-    heritageNote:
-      'Slow wood-fired copper-and-timber chõ still distilling mountain maize fermented with 20 wild forest medicinal leaves.',
-    acousticCue: 'Glowing wood hearth crackle & copper condenser trickle',
-  },
-  {
-    id: 'artisan_tea',
-    shortLabel: 'Shan Tuyết Tea',
-    personaId: 'artisan_tea',
-    name: 'Cụ Triệu Văn Tuyết',
-    occupation: 'Nghệ nhân Sao Chè Shan Tuyết Cổ Thụ',
-    ethnicGroup: 'Tày Na Hang',
-    stationName: 'Lò Sao Chè Shan Tuyết & Đõ Ong Rừng',
-    activity: 'Hand-roasting silver-tip Shan Tuyết ancient mountain tea leaves in a cast-iron wok',
-    pronunciatio: '🍵',
-    utterance: 'Búp chè Shan Tuyết ngậm sương núi Sinh Long sao trên chảo gang giữ trọn hương cốm non.',
-    heritageNote:
-      'Centuries-old high-mist Camellia sinensis buds hand-tossed in cast-iron woks and cooled on woven bamboo mẹt trays.',
-    acousticCue: 'Cast-iron wok leaf-tossing sizzle & mountain breeze',
-  },
-  {
-    id: 'artisan_dao_ritual',
-    shortLabel: 'Red Dao Drum',
-    personaId: 'artisan_dao_ritual',
-    name: 'Thầy Bàn Văn Lễ',
-    occupation: 'Nghệ nhân Trống & Chuông Lễ Hội Dao Đỏ',
-    ethnicGroup: 'Dao Đỏ (Red Dao)',
-    stationName: 'Sân Chuông Trống Lễ Hội Người Dao',
-    activity: 'Striking crimson cowhide festival barrel drum & ringing bronze Chuông Dao ceremonial bells',
-    pronunciatio: '🥁',
-    utterance: 'Tiếng trống lễ Cấp Sắc hòa nhịp chuông đồng cầu mùa màng bình an cho khắp bản làng Na Hang!',
-    heritageNote:
-      'Sacred Red Dao Cấp Sắc & harvest festival choreography uniting painted barrel drums, bronze bells, and embroidered vestments.',
-    acousticCue: 'Ceremonial cowhide barrel drum & bronze Chuông Dao chime',
-  },
-]
-
-const EXTRA_STATION_META: Readonly<Record<string, CraftStationMeta>> = {
-  artisan_hat_then: {
-    id: 'artisan_hat_then',
-    shortLabel: 'Hát Then Lute',
-    personaId: 'artisan_hat_then',
-    name: 'Bà Nông Thị Then',
-    occupation: 'Nghệ nhân Hát Then – Đàn Tính',
-    ethnicGroup: 'Tày Na Hang',
-    stationName: 'Sân Lễ Hội Cây Nêu Bản Tày',
-    activity: 'Playing two-string gourd Đàn Tính lute & singing UNESCO Hát Then ballad beneath the Cây Nêu',
-    pronunciatio: '🎶',
-    utterance: 'Điệu Then bên cây nêu ngày hội đưa lời chúc phúc vượt núi vượt sông Gâm xanh biếc.',
-    heritageNote:
-      'UNESCO-inscribed Intangible Cultural Heritage: Tày Hát Then ritual poetry accompanied by the gourd-resonator Đàn Tính.',
-    acousticCue: 'Pentatonic Đàn Tính gourd lute & Chùm Xóc Nhạc brass jingles',
-  },
-  artisan_blacksmith: {
-    id: 'artisan_blacksmith',
-    shortLabel: 'Trip-Hammer Anvil',
-    personaId: 'artisan_blacksmith',
-    name: 'Ông Bàn Văn Rèn',
-    occupation: 'Nghệ nhân Lò Rèn Búa Nước & Cưa Khung',
-    ethnicGroup: 'Dao Đỏ (Red Dao)',
-    stationName: 'Xưởng Cưa Nước & Lò Rèn Búa Máy Tày – Dao',
-    activity: 'Forging highland dao quắm blades on the iron anvil beside the water-driven cam trip-hammer',
-    pronunciatio: '⚒️',
-    utterance: 'Nước Sông Gâm quay bánh xe gỗ, kéo cưa xẻ ván nghiến và giã búa máy rèn thép sắc bền!',
-    heritageNote:
-      'Waterwheel-coupled highland blacksmithing forging tempered mountain tools beneath a 4-cam helve hammer.',
-    acousticCue: 'Wooden waterwheel splash, frame-saw swish & cam-drop anvil chime',
-    autoCutaway: true,
-  },
 }
 
 const UNITY_BUILD_BASE_URL = (
@@ -322,7 +100,7 @@ const UNITY_LOADER_URL = `${UNITY_BUILD_BASE_URL}/FreeGuyWeb.loader.js?v=2.10.0`
 function normalizePresetParam(raw: string | null | undefined): NaHangPresetId | null {
   if (!raw) return null
   const trimmed = raw.trim().toLowerCase()
-  const byIdOrKey = CAMERA_PRESETS.find(
+  const byIdOrKey = CAMERA_PRESET_BUTTONS.find(
     (p) => p.id === trimmed || p.key === trimmed,
   )
   return byIdOrKey ? byIdOrKey.id : null
@@ -332,7 +110,7 @@ function normalizeDiurnalParam(raw: string | null | undefined): DiurnalPresetId 
   if (!raw) return null
   const trimmed = raw.trim().toLowerCase()
   if (trimmed === 'sunset') return 'golden_sunset'
-  const match = DIURNAL_BUTTONS.find((d) => d.id === trimmed)
+  const match = DIURNAL_PRESETS.find((d) => d.id === trimmed)
   return match ? match.id : null
 }
 
@@ -347,7 +125,7 @@ function normalizeWeatherParam(raw: string | null | undefined): NaHangWeatherId 
     storm: 'monsoon_storm',
   }
   if (trimmed in aliases) return aliases[trimmed]
-  const match = WEATHER_BUTTONS.find((w) => w.id === trimmed)
+  const match = WEATHER_PRESETS.find((w) => w.id === trimmed)
   return match ? match.id : null
 }
 
@@ -366,6 +144,51 @@ function normalizeSluiceParam(raw: number | string | null | undefined): number |
   if (!Number.isFinite(num)) return null
   const ratio = num > 1.001 && num <= 100 ? num / 100 : num
   return Math.max(0, Math.min(1, ratio))
+}
+
+const CRAFT_TOUR_STATIONS: ReadonlyArray<CraftStationMeta> = [
+  ...CRAFT_STATION_METAS,
+  {
+    id: 'dam_intake_spillway' as CraftTourStationId,
+    shortLabel: 'Dam Intake & Spillway',
+    personaId: 'ky_su_minh',
+    name: 'Kỹ Sư Minh',
+    occupation: 'Kỹ sư Vận hành Đập & Tràn Xả Lũ',
+    ethnicGroup: 'EVN Tuyên Quang',
+    stationName: 'Đập Dâng Cửa Nhận Nước & Tràn Mũi Phun 4 Khoang',
+    activity:
+      'Inspecting 6-buttress gravity intake headwall, 8 deep sluices & parabolic ski-jump trajectory jet',
+    pronunciatio: '🌊',
+    utterance:
+      'Tràn xả lũ mũi phun phóng vòm nước trắng xóa ra xa 34 mét xuống bể tiêu năng!',
+    heritageNote:
+      'Smooth-walled 4-bay / 8-deep-sluice WES ogee spillway and 6-buttress reinforced-concrete gravity intake dam.',
+    acousticCue: 'Roaring parabolic ski-jump cascade & 64-puff plunge cauldron mist',
+  },
+  {
+    id: 'dam_crest_emblem' as CraftTourStationId,
+    shortLabel: 'CFRD Crest & Emblem',
+    personaId: 'ky_su_minh',
+    name: 'Kỹ Sư Minh',
+    occupation: 'Kỹ sư Quan trắc Thân Đập Đá Đổ Bản Mặt',
+    ethnicGroup: 'EVN Tuyên Quang',
+    stationName: 'Đập Đá Đổ Bản Mặt Bê Tông — THỦY ĐIỆN TUYÊN QUANG',
+    activity:
+      'Surveying quarry-granite 3D boulder riprap tiers, white berm gutters & framed slope emblem',
+    pronunciatio: '🏔️',
+    utterance:
+      'Mái đập đá đổ granit xám bạc vững chãi giữ trọn mặt hồ Na Hang xanh ngọc!',
+    heritageNote:
+      '718m-long concrete-faced quarry-granite rockfill dam (CFRD) with 3 drainage berms and monumental slope emblem.',
+    acousticCue: 'Reservoir breeze across 96.5m crest parapet & distant valley echoes',
+  },
+]
+
+function findTourStationMeta(
+  stationId: CraftTourStationId | string | null | undefined,
+): CraftStationMeta | null {
+  if (!stationId) return null
+  return CRAFT_TOUR_STATIONS.find((s) => s.id === stationId) ?? findCraftStationMeta(stationId)
 }
 
 function normalizeStationParam(raw: string | null | undefined): CraftTourStationId | null {
@@ -403,15 +226,14 @@ function normalizeStationParam(raw: string | null | undefined): CraftTourStation
     la_ca_quan_waterwheel: 'cafe_waterwheel',
     wildflower_meadow: 'wildflower_meadow',
     firefly_meadow: 'wildflower_meadow',
+    dam_intake_spillway: 'dam_intake_spillway' as CraftTourStationId,
+    dam_intake: 'dam_intake_spillway' as CraftTourStationId,
+    spillway_ski_jump: 'dam_intake_spillway' as CraftTourStationId,
+    dam_crest_emblem: 'dam_crest_emblem' as CraftTourStationId,
+    dam_crest: 'dam_crest_emblem' as CraftTourStationId,
+    dam_emblem: 'dam_crest_emblem' as CraftTourStationId,
   }
   return aliases[trimmed] ?? null
-}
-
-function findStationMeta(stationId: string | null | undefined): CraftStationMeta | null {
-  if (!stationId) return null
-  const fromTour = CRAFT_TOUR_STATIONS.find((s) => s.id === stationId)
-  if (fromTour) return fromTour
-  return EXTRA_STATION_META[stationId] ?? null
 }
 
 function buildSelectedFromStationMeta(meta: CraftStationMeta): SelectedUnityVillager {
@@ -430,169 +252,6 @@ function buildSelectedFromStationMeta(meta: CraftStationMeta): SelectedUnityVill
     isArtisan: true,
   }
 }
-
-const DEFAULT_NA_HANG_ROSTER: ReadonlyArray<UnitySimRosterEntry> = [
-  {
-    id: 'ba_luyen',
-    name: 'Bà Luyến',
-    role: 'Shan Tuyết Tea Elder',
-    emoji: '🍵',
-    activity: 'Carrying fresh Shan Tuyết tea buds across the Tày terrace',
-    utterance: 'Chè Shan Tuyết cổ thụ sương sớm nay thơm ngọt lắm cháu ơi!',
-    chattingWith: '',
-    stationId: '',
-    isArtisan: false,
-  },
-  {
-    id: 'em_linh',
-    name: 'Em Linh',
-    role: 'Tày Indigo Brocade Weaver',
-    emoji: '🧶',
-    activity: 'Bringing hand-dyed chàm indigo cloth rolls to the drying rack',
-    utterance: 'Vải chàm phơi nắng chiều Na Hang lên màu xanh thẫm đẹp lắm.',
-    chattingWith: '',
-    stationId: '',
-    isArtisan: false,
-  },
-  {
-    id: 'artisan_brocade',
-    name: 'Chị Ma Thị Chàm',
-    role: 'Nghệ nhân Dệt Thổ Cẩm',
-    emoji: '🧶',
-    activity: 'Weaving geometric Tày Thổ Cẩm indigo brocade & throwing boat shuttle',
-    utterance: 'Từng sợi bông nhuộm chàm rừng Na Hang dệt nên hoa văn mặt trời!',
-    chattingWith: '',
-    stationId: 'artisan_brocade',
-    isArtisan: true,
-  },
-  {
-    id: 'artisan_distillery',
-    name: 'Ông Hoàng Văn Mèn',
-    role: 'Nghệ nhân Rượu Ngô Men Lá',
-    emoji: '🍶',
-    activity: 'Distilling highland corn liquor over glowing hearth coals',
-    utterance: 'Rượu ngô Na Hang êm dịu nhờ hai mươi lá thuốc rừng ủ men.',
-    chattingWith: '',
-    stationId: 'artisan_distillery',
-    isArtisan: true,
-  },
-  {
-    id: 'artisan_tea',
-    name: 'Cụ Triệu Văn Tuyết',
-    role: 'Nghệ nhân Sao Chè Shan Tuyết Cổ Thụ',
-    emoji: '🍵',
-    activity: 'Hand-roasting silver-tip Shan Tuyết mountain tea leaves',
-    utterance: 'Búp chè Shan Tuyết ngậm sương núi Sinh Long sao trên chảo gang.',
-    chattingWith: '',
-    stationId: 'artisan_tea',
-    isArtisan: true,
-  },
-  {
-    id: 'artisan_dao_ritual',
-    name: 'Thầy Bàn Văn Lễ',
-    role: 'Nghệ nhân Trống & Chuông Lễ Hội Dao Đỏ',
-    emoji: '🥁',
-    activity: 'Striking crimson cowhide festival drum & bronze Chuông Dao bells',
-    utterance: 'Tiếng trống lễ Cấp Sắc hòa nhịp chuông đồng cầu mùa màng bình an!',
-    chattingWith: '',
-    stationId: 'artisan_dao_ritual',
-    isArtisan: true,
-  },
-  {
-    id: 'artisan_hat_then',
-    name: 'Bà Nông Thị Then',
-    role: 'Nghệ nhân Hát Then – Đàn Tính',
-    emoji: '🎶',
-    activity: 'Playing gourd Đàn Tính lute & singing UNESCO Hát Then ballad',
-    utterance: 'Điệu Then bên cây nêu ngày hội đưa lời chúc phúc vượt sông Gâm.',
-    chattingWith: '',
-    stationId: 'artisan_hat_then',
-    isArtisan: true,
-  },
-  {
-    id: 'artisan_blacksmith',
-    name: 'Ông Bàn Văn Rèn',
-    role: 'Nghệ nhân Lò Rèn Búa Nước & Cưa Khung',
-    emoji: '⚒️',
-    activity: 'Forging highland blades beside the water-driven cam trip-hammer',
-    utterance: 'Nước Sông Gâm quay bánh xe gỗ, kéo cưa và giã búa máy rèn thép!',
-    chattingWith: '',
-    stationId: 'watermill_sawmill',
-    isArtisan: true,
-  },
-  {
-    id: 'chi_ha',
-    name: 'Chị Hà',
-    role: 'La Cà Quán Riverside Barista',
-    emoji: '☕',
-    activity: 'Serving fragrant mountain phin coffee by the Sông Gâm river',
-    utterance: 'Mời bạn ghé La Cà Quán thưởng thức cà phê phin bên bờ Sông Gâm!',
-    chattingWith: '',
-    stationId: '',
-    isArtisan: false,
-  },
-  {
-    id: 'co_mai',
-    name: 'Cô Mai',
-    role: 'Hát Then Musician & Cove Guide',
-    emoji: '🪕',
-    activity: 'Strolling from Na Hang Camping onto Cầu Sông Gâm bridge',
-    utterance: 'Tiếng đàn Tính vang trên mặt nước Sông Gâm nghe bình yên quá!',
-    chattingWith: '',
-    stationId: '',
-    isArtisan: false,
-  },
-  {
-    id: 'ong_phuc',
-    name: 'Ông Phúc',
-    role: 'Rượu Men Lá Master',
-    emoji: '🍶',
-    activity: 'Tending 20-leaf forest men lá trays in the stilt courtyard',
-    utterance: 'Men lá rừng ủ đủ hai mươi vị thảo mộc vùng cao Na Hang đấy!',
-    chattingWith: '',
-    stationId: '',
-    isArtisan: false,
-  },
-  {
-    id: 'anh_tuan',
-    name: 'Anh Tuấn',
-    role: 'Hào Nam Boat Skipper',
-    emoji: '🛥️',
-    activity: 'Walking Hào Nam pier overlook before reservoir cruise departure',
-    utterance: 'Tàu du lịch Hào Nam sắp rời bến đi thăm Cọc Vài Phạ rồi nhé!',
-    chattingWith: '',
-    stationId: '',
-    isArtisan: false,
-  },
-  {
-    id: 'ky_su_minh',
-    name: 'Kỹ sư Minh',
-    role: 'EVN Dam & Spillway Inspector',
-    emoji: '📋',
-    activity: 'Walking CFRD dam crest toward radial floodgates',
-    utterance: 'Mực nước hồ 92m ổn định, cửa xả tràn vận hành êm!',
-    chattingWith: '',
-    stationId: '',
-    isArtisan: false,
-  },
-  {
-    id: 'chu_hung',
-    name: 'Chú Hùng',
-    role: '220kV Grid Technician',
-    emoji: '⚡',
-    activity: 'Patrolling 342 MW turbine hall & 220kV switchyard road',
-    utterance: 'Ba tổ máy phát đủ công suất lên lưới 220kV Tuyên Quang.',
-    chattingWith: '',
-    stationId: 'powerhouse_rotors',
-    isArtisan: false,
-  },
-]
-
-const SIM_PACE_BUTTONS: ReadonlyArray<{ mult: SimulationPaceMultiplier; label: string; title: string }> = [
-  { mult: 0, label: '⏸', title: 'Pause Generative Agent Simulation (0×)' },
-  { mult: 1, label: '1×', title: 'Normal Village Simulation Pace (1×)' },
-  { mult: 2, label: '2×', title: 'Brisk Double Simulation Pace (2×)' },
-]
 
 function normalizeSimSpeedParam(raw: number | string | null | undefined): SimulationPaceMultiplier | null {
   if (raw === null || raw === undefined || String(raw).trim() === '') return null
@@ -841,6 +500,7 @@ export default function UnityWorldHost({
 }: UnityWorldHostProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const instanceRef = useRef<UnityInstanceHandle | null>(null)
+  const installedBridgeRef = useRef<UnityWebAudioBridgeHandle | null>(null)
   const unityReadyPendingRef = useRef<boolean>(false)
   const unityReadyCompletedRef = useRef<boolean>(false)
   const qualityTierRef = useRef<RenderQualityTier>(qualityTier ?? 'balanced')
@@ -863,7 +523,9 @@ export default function UnityWorldHost({
       initialStation,
     ),
   )
-  const isCaptureMode = Boolean(captureMode) || initialBoot.capture
+  const [isCaptureMode] = useState<boolean>(
+    () => Boolean(captureMode) || readUrlBootParams(captureMode).capture,
+  )
   const isSimHudMode = initialBoot.simHud
   const isCaptureModeRef = useRef<boolean>(isCaptureMode)
   const headlessRef = useRef<boolean>(Boolean(headless) && !isCaptureMode)
@@ -889,7 +551,7 @@ export default function UnityWorldHost({
   const [musicMode, setMusicMode] = useState<UnityMusicMode>(isCaptureMode ? 'muted' : 'auto')
   const [audioUnlocked, setAudioUnlocked] = useState(false)
   const [selectedVillager, setSelectedVillager] = useState<SelectedUnityVillager | null>(() => {
-    const bootMeta = findStationMeta(initialBoot.station)
+    const bootMeta = findTourStationMeta(initialBoot.station)
     return bootMeta ? buildSelectedFromStationMeta(bootMeta) : null
   })
   const [controlledPersonaId, setControlledPersonaId] = useState<string | null>(null)
@@ -969,7 +631,7 @@ export default function UnityWorldHost({
     }
     if (bp.station) {
       setActiveStationId(bp.station)
-      const meta = findStationMeta(bp.station)
+      const meta = findTourStationMeta(bp.station)
       if (meta) {
         setSelectedVillager(buildSelectedFromStationMeta(meta))
       }
@@ -981,7 +643,6 @@ export default function UnityWorldHost({
       lastSentHeadlessRef.current = true
       sendToBridge('SetHeadlessMode', '1')
     }
-    window.__freeGuyWebAudioEngine?.setHeadless?.(headlessRef.current)
   }, [
     captureMode,
     initialPreset,
@@ -993,9 +654,18 @@ export default function UnityWorldHost({
     sendToBridge,
   ])
 
-  // Mount Unity 6 Web (WebGPU primary + WebGL2 fallback) instance
+  // Mount Unity 6 Web (WebGPU primary + WebGL2 fallback) instance + shared 5-specialist WebAudio bridge
   useEffect(() => {
     let cancelled = false
+
+    if (!window.__freeGuyWebAudioEngine) {
+      installedBridgeRef.current = installUnityWebAudioBridge({
+        isCaptureMode: isCaptureModeRef.current,
+      })
+    }
+    ;(installedBridgeRef.current ?? window.__freeGuyWebAudioEngine)?.setHeadless?.(
+      headlessRef.current,
+    )
 
     async function bootUnity() {
       const available = await probeUnityBundleAvailable()
@@ -1074,7 +744,11 @@ export default function UnityWorldHost({
       const active = instanceRef.current
       instanceRef.current = null
       window.__freeGuyUnityInstance = null
-      if (window.__freeGuyWebAudioEngine) {
+      if (installedBridgeRef.current) {
+        installedBridgeRef.current.dispose()
+        installedBridgeRef.current = null
+        delete window.__freeGuyEnsureWebAudio
+      } else if (window.__freeGuyWebAudioEngine) {
         window.__freeGuyWebAudioEngine.dispose()
         window.__freeGuyWebAudioEngine = null
       }
@@ -1258,7 +932,7 @@ export default function UnityWorldHost({
   useEffect(() => {
     const effective = Boolean(headless) && !isCaptureMode
     headlessRef.current = effective
-    window.__freeGuyWebAudioEngine?.setHeadless?.(effective)
+    ;(installedBridgeRef.current ?? window.__freeGuyWebAudioEngine)?.setHeadless?.(effective)
     if (status !== 'ready' || !unityReadyCompletedRef.current) return
     if (lastSentHeadlessRef.current === effective) return
     lastSentHeadlessRef.current = effective
@@ -1365,9 +1039,8 @@ export default function UnityWorldHost({
     if (isCaptureMode) return
     setAudioUnlocked(true)
     try {
-      const handle = window.__freeGuyEnsureWebAudio?.()
+      const handle = window.__freeGuyEnsureWebAudio?.() ?? window.__freeGuyWebAudioEngine
       handle?.unlock()
-      handle?.setHeadless?.(headlessRef.current)
     } catch {
       // Safe no-op in non-WebAudio test environments
     }
@@ -1382,7 +1055,7 @@ export default function UnityWorldHost({
     })
   }, [unlockBrowserWebAudio, sendToBridge])
 
-  // Keep HUD preset & [C] cutaway synchronized when user presses [1]..[6], [C], or [Escape]
+  // Keep HUD preset & [C] cutaway synchronized when user presses [1]..[7], [C], or [Escape]
   useEffect(() => {
     if (status !== 'ready') return
     const handleKeyDown = (ev: KeyboardEvent) => {
@@ -1396,7 +1069,7 @@ export default function UnityWorldHost({
       if (ev.ctrlKey || ev.metaKey || ev.altKey) {
         return
       }
-      const presetMatch = CAMERA_PRESETS.find((p) => p.key === ev.key)
+      const presetMatch = CAMERA_PRESET_BUTTONS.find((p) => p.key === ev.key)
       if (presetMatch) {
         setActivePreset(presetMatch.id)
         setActiveStationId(null)
@@ -1488,7 +1161,8 @@ export default function UnityWorldHost({
       unlockBrowserWebAudio()
     }
     try {
-      window.__freeGuyEnsureWebAudio?.().setMode(nextMode)
+      const handle = window.__freeGuyEnsureWebAudio?.() ?? window.__freeGuyWebAudioEngine
+      handle?.setMode(nextMode)
     } catch {
       // Safe no-op in non-WebAudio test environments
     }
@@ -1547,7 +1221,7 @@ export default function UnityWorldHost({
   const handleFocusRosterVillager = (entry: UnitySimRosterEntry, flyCamera: boolean) => {
     unlockBrowserWebAudio()
     setWhisperTargetId(entry.id)
-    const stationMeta = entry.stationId ? findStationMeta(entry.stationId) : null
+    const stationMeta = entry.stationId ? findTourStationMeta(entry.stationId) : null
     if (flyCamera && stationMeta && entry.isArtisan) {
       handleFocusCraftStation(stationMeta)
       return
@@ -1620,10 +1294,10 @@ export default function UnityWorldHost({
     setWhisperDraft('')
   }
 
-  const activeStationMeta = findStationMeta(activeStationId)
+  const activeStationMeta = findTourStationMeta(activeStationId)
   const sluicePct = Math.round(sluiceRatio * 100)
-  const effectiveHeadless = Boolean(headless) && !isCaptureMode
   const showHud = status === 'ready' && (!isCaptureMode || isSimHudMode)
+  const effectiveHeadless = Boolean(headless) && !isCaptureMode
   const renderedBubbles =
     showHud && !effectiveHeadless
       ? deoverlapViewportBubbles(villagerBubbles, selectedVillager?.id ?? null)
@@ -1700,11 +1374,42 @@ export default function UnityWorldHost({
         </div>
       )}
 
-      {/* Studio Ghibli HUD & World-Space Parchment Thought/Speech Bubbles (hidden when ?capture=1 UNLESS ?simhud=1) */}
-      {showHud && (
-        <>
-          {/* World-Space Studio Ghibli Parchment Thought & Speech Bubbles (< 105m viewport-projected) */}
-          {renderedBubbles.length > 0 && (
+      {/* Shared Studio Ghibli HUD & World-Space Parchment Thought/Speech Bubbles (hidden when ?capture=1 UNLESS ?simhud=1) */}
+      <WorldHudShell
+        visible={showHud}
+        rendererName="Unity 6 URP"
+        graphicsApi={graphicsApi}
+        diurnal={diurnal}
+        onSelectDiurnal={handleSelectDiurnal}
+        weather={weather}
+        onSelectWeather={handleSelectWeather}
+        musicMuted={musicMode === 'muted'}
+        audioUnlocked={audioUnlocked}
+        onToggleMusic={handleToggleMusicMode}
+        cutawayOpen={cutawayOpen}
+        onToggleCutaway={handleToggleCutaway}
+        sluicePct={sluicePct}
+        onSluiceChange={handleSluiceChange}
+        activeStationId={activeStationId}
+        activeStationLabel={activeStationMeta?.shortLabel ?? null}
+        craftStations={CRAFT_TOUR_STATIONS}
+        onCycleCraftTour={handleCycleCraftTour}
+        onClickCraftTour={() =>
+          activeStationMeta
+            ? handleFocusCraftStation(activeStationMeta)
+            : handleCycleCraftTour(1)
+        }
+        activePreset={activePreset}
+        suppressPresetHighlight={Boolean(controlledPersonaId || followedPersonaId || activeStationId)}
+        onSelectPreset={handleSelectCameraPreset}
+        telemetry={telemetry}
+        telemetryText={
+          effectiveHeadless
+            ? `Unity 6 URP (${graphicsApi}) · Headless 10 Hz (0 GPU) · ${telemetry.agents} Villagers · ${telemetry.spatialVoices}/24 Voices`
+            : undefined
+        }
+        worldBubblesSlot={
+          renderedBubbles.length > 0 ? (
             <div
               data-testid="unity-villager-bubbles-layer"
               className="pointer-events-none absolute inset-0 z-[8] overflow-hidden"
@@ -1759,206 +1464,54 @@ export default function UnityWorldHost({
                 )
               })}
             </div>
-          )}
-
-          {/* Top-Left Compact Atmosphere, Audio, [C] Cutaway, Sluice Flow, Craft Tour & Village Sim Bar */}
-          <div className="pointer-events-auto absolute top-2.5 left-3 z-10 flex max-w-[496px] flex-col gap-1 rounded-xl border border-[#e6dfd0]/20 bg-[#1b2c33]/94 px-2.5 py-1.5 text-[10px] shadow-lg">
-            <div className="flex flex-wrap items-center justify-between gap-1.5">
-              <div className="flex flex-wrap items-center gap-1">
-                <span className="mr-0.5 text-[9px] font-semibold uppercase tracking-wider text-[#b9c7c2]">
-                  Sun
-                </span>
-                {DIURNAL_BUTTONS.map((opt) => (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => handleSelectDiurnal(opt.id)}
-                    className={`rounded px-1.5 py-0.5 font-semibold transition ${
-                      diurnal === opt.id
-                        ? 'bg-[#ffb65c] text-[#1d2b32]'
-                        : 'bg-[#263d46] text-[#e6dfd0] hover:bg-[#314f5b]'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
-
-              <div className="flex items-center gap-1">
-                <span
-                  data-testid="unity-graphics-api"
-                  className={`rounded border px-1.5 py-0.5 text-[9px] font-bold tracking-wide ${
-                    graphicsApi === 'WebGPU'
-                      ? 'border-[#8bc44a]/45 bg-[#243b27]/85 text-[#b8eb7c]'
-                      : 'border-[#4cb8a8]/45 bg-[#1d393c]/85 text-[#8ce8d8]'
-                  }`}
-                  title="Active Unity 6 Web Graphics Backend"
-                >
-                  {graphicsApi}
-                </span>
-
-                <button
-                  type="button"
-                  data-testid="unity-music-toggle"
-                  onClick={handleToggleMusicMode}
-                  title="Toggle Regional Tày Đàn Tính & Sáo Trúc Soundscape [M]"
-                  className={`rounded border px-1.5 py-0.5 text-[9px] font-semibold transition ${
-                    musicMode === 'auto'
-                      ? 'border-[#4cb8a8]/50 bg-[#21454a]/90 text-[#9ff0e2] hover:bg-[#2a575d]'
-                      : 'border-[#e6dfd0]/20 bg-[#263840]/80 text-[#b9ae98] hover:bg-[#324954]'
-                  }`}
-                >
-                  {musicMode === 'muted'
-                    ? '🔇 Muted'
-                    : audioUnlocked
-                      ? '🔊 Tày: Auto'
-                      : '🔈 Tày: Auto'}
-                </button>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-1">
+          ) : null
+        }
+        topLeftExtraSlot={
+          <div className="flex flex-wrap items-center justify-between gap-1.5 border-t border-[#e6dfd0]/15 pt-1">
+            <div className="flex items-center gap-1">
               <span className="mr-0.5 text-[9px] font-semibold uppercase tracking-wider text-[#b9c7c2]">
-                Sky
+                Pace
               </span>
-              {WEATHER_BUTTONS.map((opt) => (
+              {SIM_PACE_BUTTONS.map((btn) => (
                 <button
-                  key={opt.id}
+                  key={btn.mult}
                   type="button"
-                  onClick={() => handleSelectWeather(opt.id)}
-                  className={`rounded px-1.5 py-0.5 font-semibold transition ${
-                    weather === opt.id
-                      ? 'bg-[#4cb8a8] text-[#132524]'
+                  data-testid={`unity-sim-speed-${btn.mult}`}
+                  title={btn.title}
+                  onClick={() => handleSetSimulationPace(btn.mult)}
+                  className={`rounded px-1.5 py-0.5 text-[9.5px] font-bold transition ${
+                    simSpeed === btn.mult
+                      ? 'bg-[#f7f0dc] text-[#23333d] shadow-sm'
                       : 'bg-[#263d46] text-[#e6dfd0] hover:bg-[#314f5b]'
                   }`}
                 >
-                  {opt.label}
+                  {btn.label}
                 </button>
               ))}
             </div>
 
-            {/* Row 3: [C] Architectural Cutaway + Sluice Flow 0-100% + Craft & Artisans ◀ ▶ Tour */}
-            <div className="flex flex-wrap items-center justify-between gap-1.5 border-t border-[#e6dfd0]/15 pt-1">
-              <button
-                type="button"
-                data-testid="unity-cutaway-toggle"
-                onClick={handleToggleCutaway}
-                title="Toggle Open-Shell Architectural Cutaway [C]"
-                className={`rounded border px-1.5 py-0.5 text-[9.5px] font-semibold transition ${
-                  cutawayOpen
-                    ? 'border-[#ffb65c]/70 bg-[#ffb65c] text-[#1d2b32]'
-                    : 'border-[#e6dfd0]/20 bg-[#263d46] text-[#f2ecdc] hover:bg-[#314f5b]'
-                }`}
-              >
-                {cutawayOpen ? '🪟 [C] Cutaway: On' : '🏠 [C] Cutaway'}
-              </button>
-
-              <label className="flex items-center gap-1 text-[9.5px] font-medium text-[#b9c7c2]">
-                <span className="text-[#8ce8d8]">Sluice</span>
-                <input
-                  type="range"
-                  min={0}
-                  max={100}
-                  value={sluicePct}
-                  aria-label="Sluice Flow"
-                  data-testid="unity-sluice-slider"
-                  onChange={(e) => handleSluiceChange(Number(e.target.value))}
-                  className="h-1.5 w-16 cursor-pointer accent-[#4cb8a8]"
-                />
-                <span
-                  data-testid="unity-sluice-value"
-                  className="w-7 text-right font-mono text-[9px] text-[#f2ecdc]"
-                >
-                  {sluicePct}%
+            <button
+              type="button"
+              data-testid="unity-sim-drawer-toggle"
+              onClick={() => setSimDrawerOpen((prev) => !prev)}
+              title="Open Studio Ghibli Generative Village Field-Journal & Whisper Prompt"
+              className={`flex items-center gap-1 rounded border px-2 py-0.5 text-[9.5px] font-bold transition ${
+                simDrawerOpen
+                  ? 'border-[#8c6d46] bg-[#f7f0dc] text-[#23333d]'
+                  : 'border-[#e6dfd0]/25 bg-[#263d46] text-[#f7f0dc] hover:bg-[#314f5b]'
+              }`}
+            >
+              <span>🏘️ Village Sim ({villagerTotal})</span>
+              {activeChatCount > 0 && (
+                <span className="rounded-full bg-[#bd563e] px-1.5 text-[8.5px] text-[#fff8eb]">
+                  💬 {activeChatCount}
                 </span>
-              </label>
-
-              <div className="flex items-center gap-0.5">
-                <button
-                  type="button"
-                  data-testid="unity-craft-prev"
-                  aria-label="Previous craft station"
-                  onClick={() => handleCycleCraftTour(-1)}
-                  className="rounded-l border border-[#e6dfd0]/20 bg-[#263d46] px-1.5 py-0.5 text-[9.5px] font-bold text-[#ffe29e] hover:bg-[#314f5b]"
-                >
-                  ◀
-                </button>
-                <button
-                  type="button"
-                  data-testid="unity-craft-tour"
-                  onClick={() =>
-                    activeStationMeta
-                      ? handleFocusCraftStation(activeStationMeta)
-                      : handleCycleCraftTour(1)
-                  }
-                  title="1.8m Close-Up Master Artisans & Cutaway Workshops Tour"
-                  className={`border-y px-1.5 py-0.5 text-[9.5px] font-semibold transition ${
-                    activeStationMeta
-                      ? 'border-[#8bc44a]/60 bg-[#2c472c] text-[#d6f5a6]'
-                      : 'border-[#e6dfd0]/20 bg-[#263d46] text-[#ffe29e] hover:bg-[#314f5b]'
-                  }`}
-                >
-                  {activeStationMeta ? activeStationMeta.shortLabel : 'Craft & Artisans'}
-                </button>
-                <button
-                  type="button"
-                  data-testid="unity-craft-next"
-                  aria-label="Next craft station"
-                  onClick={() => handleCycleCraftTour(1)}
-                  className="rounded-r border border-[#e6dfd0]/20 bg-[#263d46] px-1.5 py-0.5 text-[9.5px] font-bold text-[#ffe29e] hover:bg-[#314f5b]"
-                >
-                  ▶
-                </button>
-              </div>
-            </div>
-
-            {/* Row 4: Generative Village Sim Pace (⏸ / 1× / 2×) + Collapsible Field-Journal Drawer Toggle */}
-            <div className="flex flex-wrap items-center justify-between gap-1.5 border-t border-[#e6dfd0]/15 pt-1">
-              <div className="flex items-center gap-1">
-                <span className="mr-0.5 text-[9px] font-semibold uppercase tracking-wider text-[#b9c7c2]">
-                  Pace
-                </span>
-                {SIM_PACE_BUTTONS.map((btn) => (
-                  <button
-                    key={btn.mult}
-                    type="button"
-                    data-testid={`unity-sim-speed-${btn.mult}`}
-                    title={btn.title}
-                    onClick={() => handleSetSimulationPace(btn.mult)}
-                    className={`rounded px-1.5 py-0.5 text-[9.5px] font-bold transition ${
-                      simSpeed === btn.mult
-                        ? 'bg-[#f7f0dc] text-[#23333d] shadow-sm'
-                        : 'bg-[#263d46] text-[#e6dfd0] hover:bg-[#314f5b]'
-                    }`}
-                  >
-                    {btn.label}
-                  </button>
-                ))}
-              </div>
-
-              <button
-                type="button"
-                data-testid="unity-sim-drawer-toggle"
-                onClick={() => setSimDrawerOpen((prev) => !prev)}
-                title="Open Studio Ghibli Generative Village Field-Journal & Whisper Prompt"
-                className={`flex items-center gap-1 rounded border px-2 py-0.5 text-[9.5px] font-bold transition ${
-                  simDrawerOpen
-                    ? 'border-[#8c6d46] bg-[#f7f0dc] text-[#23333d]'
-                    : 'border-[#e6dfd0]/25 bg-[#263d46] text-[#f7f0dc] hover:bg-[#314f5b]'
-                }`}
-              >
-                <span>🏘️ Village Sim ({villagerTotal})</span>
-                {activeChatCount > 0 && (
-                  <span className="rounded-full bg-[#bd563e] px-1.5 text-[8.5px] text-[#fff8eb]">
-                    💬 {activeChatCount}
-                  </span>
-                )}
-              </button>
-            </div>
+              )}
+            </button>
           </div>
-
-          {/* Collapsible Studio Ghibli Field-Journal Drawer (Roster + Social Pulse + Whisper Prompt) */}
-          {simDrawerOpen && (
+        }
+        leftDrawerSlot={
+          simDrawerOpen ? (
             <div
               data-testid="unity-sim-drawer"
               className="pointer-events-auto absolute top-[168px] left-3 z-10 flex w-76 flex-col gap-1.5 rounded-xl border-[1.5px] border-[#8c6d46]/85 bg-[#f7f0dc]/96 p-2.5 text-[10px] text-[#23333d] shadow-[0_8px_24px_rgba(18,28,34,0.42)]"
@@ -2073,10 +1626,10 @@ export default function UnityWorldHost({
                 </div>
               </form>
             </div>
-          )}
-
-          {/* Top-Right Selected Villager / Master Artisan & Workshop Heritage Card */}
-          {selectedVillager && (
+          ) : null
+        }
+        topRightSlot={
+          selectedVillager ? (
             <div
               data-testid="unity-villager-card"
               className="pointer-events-auto absolute top-2.5 right-3 z-10 flex w-68 flex-col gap-1 rounded-xl border border-[#e6dfd0]/25 bg-[#1d2b32]/94 px-3 py-2 text-[10.5px] shadow-xl"
@@ -2229,41 +1782,9 @@ export default function UnityWorldHost({
                 )}
               </div>
             </div>
-          )}
-
-          {/* Bottom-Center [1]..[6] Camera Preset Dock */}
-          <div className="pointer-events-auto absolute bottom-2.5 left-1/2 z-10 flex -translate-x-1/2 flex-wrap items-center gap-1 rounded-xl border border-[#e6dfd0]/20 bg-[#1b2c33]/94 px-2.5 py-1 text-[10.5px] shadow-lg">
-            {CAMERA_PRESETS.map((p) => (
-              <button
-                key={p.id}
-                type="button"
-                onClick={() => handleSelectCameraPreset(p.id)}
-                className={`rounded-md px-2 py-0.5 font-semibold transition ${
-                  activePreset === p.id &&
-                  !controlledPersonaId &&
-                  !followedPersonaId &&
-                  !activeStationId
-                    ? 'bg-[#8bc44a] text-[#172617]'
-                    : 'bg-[#253b44] text-[#ece5d5] hover:bg-[#32505c]'
-                }`}
-              >
-                <span className="mr-1 opacity-70">[{p.key}]</span>
-                {p.label}
-              </button>
-            ))}
-          </div>
-
-          {/* Bottom-Right Live Telemetry Pill */}
-          <div
-            data-testid="unity-telemetry-pill"
-            className="pointer-events-none absolute bottom-2.5 right-3 z-10 rounded-lg border border-[#e6dfd0]/15 bg-[#1b2c33]/92 px-2.5 py-1 text-[10px] text-[#cfd8d3]"
-          >
-            {effectiveHeadless
-              ? `Unity 6 URP (${graphicsApi}) · Headless 10 Hz (0 GPU) · ${telemetry.agents} Villagers · ${telemetry.spatialVoices}/24 Voices`
-              : `Unity 6 URP (${graphicsApi}) · ${Math.round(telemetry.fps)} FPS · ${telemetry.agents} Villagers · ${telemetry.spatialVoices}/24 Voices`}
-          </div>
-        </>
-      )}
+          ) : null
+        }
+      />
     </div>
   )
 }

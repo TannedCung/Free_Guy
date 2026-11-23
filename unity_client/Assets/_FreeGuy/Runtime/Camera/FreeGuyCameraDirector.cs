@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using FreeGuy.Gameplay;
 using FreeGuy.World;
 using UnityEngine;
@@ -30,10 +31,194 @@ namespace FreeGuy.CameraSystem
         [SerializeField] private float orbitDampingLambda = 14.5f;
         [SerializeField] private float followDampingLambda = 11.5f;
 
+        private const string CameraPresetsResourceKey = "camera_presets";
         private const float DragThresholdPx = 4.0f;
-        private const float MinOrbitClearanceM = 2.4f;
-        private const float MinFollowClearanceM = 1.65f;
-        private const float MinCloseUpClearanceM = 0.50f;
+
+        [Serializable]
+        private sealed class CameraControllerConfigJson
+        {
+            public float flyTransitionDuration = 1.15f;
+            public float orbitYawSpeed = 135.0f;
+            public float zoomSpeed = 48.0f;
+            public float presetDampingLambda = 6.2f;
+            public float orbitDampingLambda = 14.5f;
+            public float followDampingLambda = 11.5f;
+            public float minOrbitClearanceM = 2.4f;
+            public float minFollowClearanceM = 1.65f;
+            public float minCloseUpClearanceM = 0.50f;
+            public float[] overviewDefaultPivot;
+            public float overviewDefaultDistance = 522.0f;
+            public float overviewDefaultYawDeg = 42.2f;
+            public float overviewDefaultPitchDeg = 14.9f;
+            public float defaultFollowPitchDeg = 18.0f;
+            public float defaultFollowDist = 6.8f;
+        }
+
+        [Serializable]
+        private sealed class CameraStationPoseJson
+        {
+            public string id = "";
+            public string[] aliases;
+            public float[] pos_xyz;
+            public float[] target_xyz;
+        }
+
+        [Serializable]
+        private sealed class CameraPresetsResourceJson
+        {
+            public string coordinateSystem = "unity_left_handed_y_up";
+            public CameraControllerConfigJson controllerConfig = new CameraControllerConfigJson();
+            public CameraPresetManifest[] presets;
+            public CameraPresetManifest[] extraPresets;
+            public CameraPresetManifest[] closeupPresets;
+            public CameraStationPoseJson[] stationPoses;
+        }
+
+        private float _minOrbitClearanceM = 2.4f;
+        private float _minFollowClearanceM = 1.65f;
+        private float _minCloseUpClearanceM = 0.50f;
+
+        private static bool _specLoaded;
+        private static CameraPresetsResourceJson _cachedSpec;
+        private static readonly Dictionary<string, string> _stationAliases =
+            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        private static readonly Dictionary<string, CameraStationPoseJson> _stationPoseMap =
+            new Dictionary<string, CameraStationPoseJson>(StringComparer.OrdinalIgnoreCase);
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ResetCameraSpecCache()
+        {
+            _specLoaded = false;
+            _cachedSpec = null;
+            _stationAliases.Clear();
+            _stationPoseMap.Clear();
+        }
+
+        private static CameraPresetsResourceJson EnsureCameraSpecLoaded()
+        {
+            if (_specLoaded)
+            {
+                return _cachedSpec;
+            }
+
+            _specLoaded = true;
+            _stationAliases.Clear();
+            _stationPoseMap.Clear();
+
+            TextAsset asset = Resources.Load<TextAsset>(CameraPresetsResourceKey);
+            if (asset == null || string.IsNullOrEmpty(asset.text))
+            {
+                Debug.LogWarning(
+                    "[FreeGuyCameraDirector] Resources/camera_presets.json not found; using minimal default camera configuration.");
+                return null;
+            }
+
+            _cachedSpec = JsonUtility.FromJson<CameraPresetsResourceJson>(asset.text);
+            if (_cachedSpec == null)
+            {
+                return null;
+            }
+
+            bool isThreeRh = string.Equals(
+                _cachedSpec.coordinateSystem,
+                "three_right_handed_y_up",
+                StringComparison.OrdinalIgnoreCase);
+
+            if (_cachedSpec.stationPoses != null)
+            {
+                for (int i = 0; i < _cachedSpec.stationPoses.Length; i++)
+                {
+                    CameraStationPoseJson pose = _cachedSpec.stationPoses[i];
+                    if (pose == null || string.IsNullOrEmpty(pose.id)) continue;
+                    if (isThreeRh)
+                    {
+                        if (pose.pos_xyz != null && pose.pos_xyz.Length >= 3) pose.pos_xyz[2] = -pose.pos_xyz[2];
+                        if (pose.target_xyz != null && pose.target_xyz.Length >= 3) pose.target_xyz[2] = -pose.target_xyz[2];
+                    }
+                    _stationPoseMap[pose.id] = pose;
+                    _stationAliases[pose.id] = pose.id;
+                    if (pose.aliases != null)
+                    {
+                        for (int a = 0; a < pose.aliases.Length; a++)
+                        {
+                            string alias = pose.aliases[a];
+                            if (!string.IsNullOrEmpty(alias))
+                            {
+                                _stationAliases[alias] = pose.id;
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (isThreeRh)
+            {
+                if (_cachedSpec.controllerConfig?.overviewDefaultPivot != null &&
+                    _cachedSpec.controllerConfig.overviewDefaultPivot.Length >= 3)
+                {
+                    _cachedSpec.controllerConfig.overviewDefaultPivot[2] =
+                        -_cachedSpec.controllerConfig.overviewDefaultPivot[2];
+                }
+                ConvertPresetArrayRhToLh(_cachedSpec.presets);
+                ConvertPresetArrayRhToLh(_cachedSpec.extraPresets);
+                ConvertPresetArrayRhToLh(_cachedSpec.closeupPresets);
+                _cachedSpec.coordinateSystem = "unity_left_handed_y_up";
+            }
+
+            return _cachedSpec;
+        }
+
+        private static void ConvertPresetArrayRhToLh(CameraPresetManifest[] arr)
+        {
+            if (arr == null) return;
+            for (int i = 0; i < arr.Length; i++)
+            {
+                CameraPresetManifest p = arr[i];
+                if (p == null) continue;
+                if (p.pos_xyz != null && p.pos_xyz.Length >= 3) p.pos_xyz[2] = -p.pos_xyz[2];
+                if (p.target_xyz != null && p.target_xyz.Length >= 3) p.target_xyz[2] = -p.target_xyz[2];
+            }
+        }
+
+        private void ApplyControllerConfigFromResources()
+        {
+            CameraPresetsResourceJson spec = EnsureCameraSpecLoaded();
+            CameraControllerConfigJson cfg = spec?.controllerConfig;
+            if (cfg == null) return;
+
+            flyTransitionDuration = cfg.flyTransitionDuration;
+            orbitYawSpeed = cfg.orbitYawSpeed;
+            zoomSpeed = cfg.zoomSpeed;
+            presetDampingLambda = cfg.presetDampingLambda;
+            orbitDampingLambda = cfg.orbitDampingLambda;
+            followDampingLambda = cfg.followDampingLambda;
+            _minOrbitClearanceM = cfg.minOrbitClearanceM;
+            _minFollowClearanceM = cfg.minFollowClearanceM;
+            _minCloseUpClearanceM = cfg.minCloseUpClearanceM;
+            _desiredFollowPitchDeg = cfg.defaultFollowPitchDeg;
+            _currentFollowPitchDeg = cfg.defaultFollowPitchDeg;
+            _desiredFollowDist = cfg.defaultFollowDist;
+            _currentFollowDist = cfg.defaultFollowDist;
+
+            if (!_hasCustomPoseApplied && !_isPresetFlying)
+            {
+                if (cfg.overviewDefaultPivot != null && cfg.overviewDefaultPivot.Length >= 3)
+                {
+                    Vector3 pivot = new Vector3(
+                        cfg.overviewDefaultPivot[0],
+                        cfg.overviewDefaultPivot[1],
+                        cfg.overviewDefaultPivot[2]);
+                    _desiredPivot = pivot;
+                    _currentPivot = pivot;
+                }
+                _desiredDistance = cfg.overviewDefaultDistance;
+                _currentDistance = cfg.overviewDefaultDistance;
+                _desiredYawDeg = cfg.overviewDefaultYawDeg;
+                _currentYawDeg = cfg.overviewDefaultYawDeg;
+                _desiredPitchDeg = cfg.overviewDefaultPitchDeg;
+                _currentPitchDeg = cfg.overviewDefaultPitchDeg;
+            }
+        }
 
         private CameraPresetManifest[] _presets = Array.Empty<CameraPresetManifest>();
         private WorldHeightSampler _heightSampler;
@@ -106,6 +291,7 @@ namespace FreeGuy.CameraSystem
             {
                 targetCamera = Camera.main;
             }
+            ApplyControllerConfigFromResources();
             _playerController = GetComponent<PlayerAvatarController>();
             DetectUrlBootFlags(out _isCaptureUrl, out string urlPreset, out string urlStation);
             if (!string.IsNullOrEmpty(urlStation))
@@ -121,7 +307,18 @@ namespace FreeGuy.CameraSystem
 
         public void ConfigurePresets(CameraPresetManifest[] presets, WorldHeightSampler heightSampler)
         {
-            _presets = presets ?? Array.Empty<CameraPresetManifest>();
+            ApplyControllerConfigFromResources();
+            if (presets != null && presets.Length > 0)
+            {
+                _presets = presets;
+            }
+            else
+            {
+                CameraPresetsResourceJson spec = EnsureCameraSpecLoaded();
+                _presets = (spec != null && spec.presets != null)
+                    ? spec.presets
+                    : Array.Empty<CameraPresetManifest>();
+            }
             _heightSampler = heightSampler;
             if (_playerController == null)
             {
@@ -234,7 +431,7 @@ namespace FreeGuy.CameraSystem
             _followTarget = null;
             targetCamera.nearClipPlane = 0.50f;
 
-            Vector3 safeEndPos = ClampCameraPosition(chosen.Position, MinOrbitClearanceM);
+            Vector3 safeEndPos = ClampCameraPosition(chosen.Position, _minOrbitClearanceM);
             Vector3 safeTarget = chosen.Target;
             DecomposeOrbitOffset(safeEndPos - safeTarget, out float dist, out float yawDeg, out float pitchDeg);
 
@@ -280,7 +477,7 @@ namespace FreeGuy.CameraSystem
             _hasCustomPoseApplied = true;
             targetCamera.nearClipPlane = 0.20f;
 
-            Vector3 safeEndPos = ClampCameraPosition(camPos, MinCloseUpClearanceM);
+            Vector3 safeEndPos = ClampCameraPosition(camPos, _minCloseUpClearanceM);
             DecomposeOrbitOffset(safeEndPos - lookTarget, out float dist, out float yawDeg, out float pitchDeg);
 
             _desiredPivot = lookTarget;
@@ -347,50 +544,18 @@ namespace FreeGuy.CameraSystem
             string key = cleaned.ToLowerInvariant();
             switch (key)
             {
-                case "sawmill":
-                case "watermill":
-                case "watermill_forge":
-                case "sawmill_cutaway":
-                case "watermill_sawmill":
-                    return "watermill_sawmill";
-                case "powerhouse":
-                case "turbines":
-                case "powerhouse_cutaway":
-                case "powerhouse_rotors":
-                    return "powerhouse_rotors";
-                case "brocade":
-                case "artisan_tho_cam":
-                case "artisan_brocade":
-                    return "artisan_brocade";
-                case "distillery":
-                case "artisan_ruou_men_la":
-                case "artisan_distillery":
-                    return "artisan_distillery";
-                case "tea":
-                case "artisan_shan_tea":
-                case "artisan_tea":
-                    return "artisan_tea";
-                case "dao":
-                case "artisan_dao_drummer":
-                case "artisan_dao_ritual":
-                    return "artisan_dao_ritual";
-                case "hat_then":
-                case "artisan_hat_then":
-                    return "artisan_hat_then";
-                case "blacksmith":
-                case "forge_anvil":
-                case "artisan_blacksmith":
-                    return "artisan_blacksmith";
-                case "cafe_waterwheel":
-                case "con_nuoc_cafe":
-                case "la_ca_quan_waterwheel":
-                    return "cafe_waterwheel";
-                case "wildflower_meadow":
-                case "firefly_meadow":
-                    return "wildflower_meadow";
-                default:
-                    return key;
+                case "dam_intake_spillway":
+                case "dam_intake":
+                case "spillway_ski_jump":
+                    return "dam_intake_spillway";
+                case "dam_crest_emblem":
+                case "dam_crest":
+                case "dam_emblem":
+                    return "dam_crest_emblem";
             }
+
+            EnsureCameraSpecLoaded();
+            return _stationAliases.TryGetValue(key, out string canonical) ? canonical : key;
         }
 
         public static bool TryResolveDefaultStationPose(
@@ -398,63 +563,89 @@ namespace FreeGuy.CameraSystem
             out Vector3 camPos,
             out Vector3 lookTarget)
         {
+            if (string.IsNullOrEmpty(canonicalStationId))
+            {
+                camPos = Vector3.zero;
+                lookTarget = Vector3.zero;
+                return false;
+            }
+
             switch (canonicalStationId)
             {
-                case "watermill_sawmill":
-                    camPos = new Vector3(-494.89f, 45.65f, -374.01f);
-                    lookTarget = new Vector3(-491.63f, 44.22f, -380.22f);
+                case "dam_intake_spillway":
+                    camPos = new Vector3(-226.00f, 74.50f, -52.00f);
+                    lookTarget = new Vector3(-136.00f, 67.50f, 88.00f);
                     return true;
 
-                case "powerhouse_rotors":
-                    camPos = new Vector3(-31.84f, 69.50f, 17.50f);
-                    lookTarget = new Vector3(-32.09f, 52.20f, 55.27f);
+                case "dam_crest_emblem":
+                    camPos = new Vector3(69.50f, 88.50f, -92.00f);
+                    lookTarget = new Vector3(153.50f, 76.80f, -36.50f);
                     return true;
 
-                case "artisan_brocade":
-                    camPos = new Vector3(-608.54f, 67.16f, -260.95f);
-                    lookTarget = new Vector3(-610.12f, 67.26f, -261.36f);
+                case "dam_powerhouse_tailrace":
+                    camPos = new Vector3(-68.50f, 67.50f, -42.50f);
+                    lookTarget = new Vector3(-19.50f, 63.50f, 66.00f);
                     return true;
 
-                case "artisan_distillery":
-                    camPos = new Vector3(-587.73f, 67.72f, -266.69f);
-                    lookTarget = new Vector3(-585.45f, 67.24f, -264.30f);
+                case "dam_crest_highway":
+                    camPos = new Vector3(222.50f, 99.15f, -78.40f);
+                    lookTarget = new Vector3(145.00f, 97.60f, 42.30f);
                     return true;
 
-                case "artisan_tea":
-                    camPos = new Vector3(-578.50f, 67.98f, -244.95f);
-                    lookTarget = new Vector3(-580.50f, 67.58f, -243.96f);
+                case "dam_switchyard_220kv":
+                    camPos = new Vector3(-224.00f, 86.50f, -442.00f);
+                    lookTarget = new Vector3(-178.00f, 75.00f, -398.00f);
                     return true;
 
-                case "artisan_dao_ritual":
-                    camPos = new Vector3(-609.98f, 67.84f, -242.56f);
-                    lookTarget = new Vector3(-608.33f, 67.52f, -244.19f);
+                case "dam_bridge_flags":
+                    camPos = new Vector3(-614.00f, 56.50f, -396.00f);
+                    lookTarget = new Vector3(-656.50f, 51.80f, -431.00f);
                     return true;
 
-                case "artisan_hat_then":
-                    camPos = new Vector3(-605.15f, 67.68f, -250.35f);
-                    lookTarget = new Vector3(-602.55f, 67.35f, -252.65f);
+                case "village_nha_san_close":
+                    camPos = new Vector3(-607.50f, 70.20f, -287.50f);
+                    lookTarget = new Vector3(-622.50f, 68.80f, -275.00f);
                     return true;
 
-                case "artisan_blacksmith":
-                    camPos = new Vector3(-490.45f, 44.95f, -376.85f);
-                    lookTarget = new Vector3(-489.15f, 44.10f, -379.85f);
+                case "village_craft_courtyard":
+                    camPos = new Vector3(-574.20f, 71.20f, -254.50f);
+                    lookTarget = new Vector3(-593.50f, 67.60f, -256.50f);
                     return true;
 
-                case "cafe_waterwheel":
-                    camPos = new Vector3(-574.50f, 51.20f, -385.50f);
-                    lookTarget = new Vector3(-562.50f, 46.80f, -408.50f);
+                case "village_hao_nam_pier":
+                    camPos = new Vector3(-224.00f, 98.40f, 309.50f);
+                    lookTarget = new Vector3(-251.00f, 93.40f, 289.50f);
                     return true;
 
-                case "wildflower_meadow":
-                    camPos = new Vector3(-596.00f, 68.40f, -279.50f);
-                    lookTarget = new Vector3(-602.00f, 67.10f, -255.00f);
+                case "village_buffalo_egret":
+                    camPos = new Vector3(-560.20f, 68.75f, -279.80f);
+                    lookTarget = new Vector3(-568.20f, 66.95f, -273.80f);
                     return true;
 
-                default:
-                    camPos = Vector3.zero;
-                    lookTarget = Vector3.zero;
-                    return false;
+                case "village_cafe_camping":
+                    camPos = new Vector3(-603.50f, 53.60f, -468.50f);
+                    lookTarget = new Vector3(-617.20f, 50.60f, -487.10f);
+                    return true;
+
+                case "village_la_ca_quan":
+                    camPos = new Vector3(-535.50f, 50.60f, -392.00f);
+                    lookTarget = new Vector3(-551.60f, 48.20f, -405.30f);
+                    return true;
             }
+
+            EnsureCameraSpecLoaded();
+            if (_stationPoseMap.TryGetValue(canonicalStationId, out CameraStationPoseJson pose) &&
+                pose.pos_xyz != null && pose.pos_xyz.Length >= 3 &&
+                pose.target_xyz != null && pose.target_xyz.Length >= 3)
+            {
+                camPos = new Vector3(pose.pos_xyz[0], pose.pos_xyz[1], pose.pos_xyz[2]);
+                lookTarget = new Vector3(pose.target_xyz[0], pose.target_xyz[1], pose.target_xyz[2]);
+                return true;
+            }
+
+            camPos = Vector3.zero;
+            lookTarget = Vector3.zero;
+            return false;
         }
 
         private void LateUpdate()
@@ -575,7 +766,7 @@ namespace FreeGuy.CameraSystem
 
             Quaternion rot = Quaternion.Euler(_currentFollowPitchDeg, _currentFollowYawDeg, 0f);
             Vector3 desiredCamPos = _smoothedFollowAnchor + rot * new Vector3(0f, 0f, -_currentFollowDist);
-            Vector3 clampedPos = ClampCameraPosition(desiredCamPos, MinFollowClearanceM);
+            Vector3 clampedPos = ClampCameraPosition(desiredCamPos, _minFollowClearanceM);
 
             ApplyLookTransform(clampedPos, _smoothedFollowAnchor);
         }
@@ -723,7 +914,7 @@ namespace FreeGuy.CameraSystem
 
             Quaternion orbitRot = Quaternion.Euler(_currentPitchDeg, _currentYawDeg, 0f);
             Vector3 orbitPos = _currentPivot + orbitRot * new Vector3(0f, 0f, -_currentDistance);
-            float clearanceM = _isCloseUpInspection ? MinCloseUpClearanceM : MinOrbitClearanceM;
+            float clearanceM = _isCloseUpInspection ? _minCloseUpClearanceM : _minOrbitClearanceM;
             orbitPos = ClampCameraPosition(orbitPos, clearanceM);
             ApplyLookTransform(orbitPos, _currentPivot);
         }
