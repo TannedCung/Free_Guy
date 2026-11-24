@@ -26,6 +26,8 @@ namespace FreeGuy.Simulation
             public string ChattingWith;
             public bool IsPlayerControlled;
             public bool IsSeededOfflineDefault;
+            public bool IsDistanceCulled;
+            public bool CullStateInitialized;
             public Vector3 TargetPosition;
             public float TargetYawDeg;
             public float TargetSpeedMps;
@@ -45,6 +47,13 @@ namespace FreeGuy.Simulation
         private string _locallyControlledPersonaId = "";
         private string _selectedPersonaId = "";
         private Transform _selectionRingTransform;
+        private Camera _mainCam;
+        private int _camLookupCounter;
+        private int _qualityLevel = 1;
+        private float _cullShowDistM = 195.0f;
+        private float _cullHideDistM = 210.0f;
+        private bool _hasCustomCullBudget;
+        private bool _anyDistanceCulled;
         private bool _isHeadlessMode;
 
         public int ActiveAgentCount => _agentList.Count;
@@ -56,6 +65,56 @@ namespace FreeGuy.Simulation
         public void ApplyHeadlessState(bool headless)
         {
             _isHeadlessMode = headless;
+            if (headless)
+            {
+                RestoreAllCulledAgents();
+            }
+        }
+
+        public void SetQualityLevel(int level)
+        {
+            _qualityLevel = Mathf.Clamp(level, 0, 2);
+            if (!_hasCustomCullBudget)
+            {
+                if (_qualityLevel == 0)
+                {
+                    _cullShowDistM = 175.0f;
+                    _cullHideDistM = 190.0f;
+                }
+                else if (_qualityLevel == 1)
+                {
+                    _cullShowDistM = 195.0f;
+                    _cullHideDistM = 210.0f;
+                }
+                else
+                {
+                    _cullShowDistM = 450.0f;
+                    _cullHideDistM = 480.0f;
+                }
+            }
+            if (_qualityLevel >= 2 || _isHeadlessMode)
+            {
+                RestoreAllCulledAgents();
+            }
+            else
+            {
+                ApplyDistanceCulling();
+            }
+        }
+
+        public void SetDistanceCullBudget(float maxVisibleDistM, float hysteresisM = 15.0f)
+        {
+            _hasCustomCullBudget = true;
+            _cullShowDistM = Mathf.Max(20.0f, maxVisibleDistM);
+            _cullHideDistM = _cullShowDistM + Mathf.Max(0.0f, hysteresisM);
+            if (_qualityLevel >= 2 || _isHeadlessMode)
+            {
+                RestoreAllCulledAgents();
+            }
+            else
+            {
+                ApplyDistanceCulling();
+            }
         }
 
         public void ConfigureWorld(WorldHeightSampler sampler, in GeoProjector projector)
@@ -221,6 +280,11 @@ namespace FreeGuy.Simulation
                 bool wasControlled = ent.IsPlayerControlled;
                 ent.IsPlayerControlled = !string.IsNullOrEmpty(_locallyControlledPersonaId) &&
                     string.Equals(ent.PersonaId, _locallyControlledPersonaId, StringComparison.Ordinal);
+                if (ent.IsPlayerControlled && ent.IsDistanceCulled && ent.RootTransform != null)
+                {
+                    ent.IsDistanceCulled = false;
+                    ent.RootTransform.gameObject.SetActive(true);
+                }
                 if (wasControlled && !ent.IsPlayerControlled && ent.RootTransform != null)
                 {
                     ent.TargetPosition = ent.RootTransform.position;
@@ -245,6 +309,13 @@ namespace FreeGuy.Simulation
             if (_selectionRingTransform != null)
             {
                 _selectionRingTransform.gameObject.SetActive(true);
+            }
+            if (_agentsById.TryGetValue(_selectedPersonaId, out VillagerEntity selectedEnt) &&
+                selectedEnt.IsDistanceCulled &&
+                selectedEnt.RootTransform != null)
+            {
+                selectedEnt.IsDistanceCulled = false;
+                selectedEnt.RootTransform.gameObject.SetActive(true);
             }
         }
 
@@ -570,25 +641,46 @@ namespace FreeGuy.Simulation
 
         public void StepAgents(float dt)
         {
-            dt = Mathf.Clamp(dt, 0f, 0.1f);
             if (dt <= 0f)
             {
                 return;
             }
 
-            Camera cam = Camera.main;
+            Camera cam = ResolveActiveMainCamera();
             bool hasCam = cam != null;
+            bool shouldCull = hasCam && _qualityLevel <= 1;
+            if (!shouldCull)
+            {
+                RestoreAllCulledAgents();
+            }
+
             Vector3 camPos = hasCam ? cam.transform.position : Vector3.zero;
             int frameCount = Time.frameCount;
             const float farThrottleSq = 145f * 145f;
             const float cullAnimSq = 320f * 320f;
+            float showSq = _cullShowDistM * _cullShowDistM;
+            float hideSq = _cullHideDistM * _cullHideDistM;
+            bool anyCulledNow = false;
 
             int count = _agentList.Count;
             for (int i = 0; i < count; i++)
             {
                 VillagerEntity ent = _agentList[i];
-                if (ent.RootTransform == null || ent.IsPlayerControlled)
+                if (ent.RootTransform == null)
                 {
+                    continue;
+                }
+
+                bool isSelected = !string.IsNullOrEmpty(_selectedPersonaId) &&
+                                  string.Equals(ent.PersonaId, _selectedPersonaId, StringComparison.Ordinal);
+
+                if (ent.IsPlayerControlled)
+                {
+                    if (ent.IsDistanceCulled)
+                    {
+                        ent.IsDistanceCulled = false;
+                        ent.RootTransform.gameObject.SetActive(true);
+                    }
                     continue;
                 }
 
@@ -603,6 +695,16 @@ namespace FreeGuy.Simulation
                 }
                 ent.RootTransform.position = next;
 
+                if (shouldCull)
+                {
+                    UpdateAgentDistanceCulling(ent, next, camPos, showSq, hideSq, isSelected);
+                    if (ent.IsDistanceCulled)
+                    {
+                        anyCulledNow = true;
+                        continue;
+                    }
+                }
+
                 float horizMoved = Vector2.Distance(new Vector2(cur.x, cur.z), new Vector2(next.x, next.z));
                 float movedSpeed = dt > 1e-4f ? horizMoved / dt : 0f;
 
@@ -616,7 +718,7 @@ namespace FreeGuy.Simulation
                     {
                         if (j == i) continue;
                         VillagerEntity other = _agentList[j];
-                        if (other.RootTransform == null) continue;
+                        if (other.RootTransform == null || other.IsDistanceCulled) continue;
                         Vector3 diff = other.RootTransform.position - next;
                         diff.y = 0f;
                         float distSq = diff.sqrMagnitude;
@@ -640,8 +742,6 @@ namespace FreeGuy.Simulation
 
                 if (!_isHeadlessMode && ent.AnimatorDriver != null)
                 {
-                    bool isSelected = !string.IsNullOrEmpty(_selectedPersonaId) &&
-                                      string.Equals(ent.PersonaId, _selectedPersonaId, StringComparison.Ordinal);
                     if (!hasCam || isSelected)
                     {
                         ent.AnimatorDriver.TickLocomotion(movedSpeed, animActivity, _heightSampler, dt);
@@ -661,6 +761,11 @@ namespace FreeGuy.Simulation
                 }
             }
 
+            if (shouldCull)
+            {
+                _anyDistanceCulled = anyCulledNow;
+            }
+
             if (!_isHeadlessMode && _selectionRingTransform != null && _selectionRingTransform.gameObject.activeSelf)
             {
                 if (!string.IsNullOrEmpty(_selectedPersonaId) &&
@@ -675,6 +780,116 @@ namespace FreeGuy.Simulation
                 {
                     _selectionRingTransform.gameObject.SetActive(false);
                 }
+            }
+        }
+
+        private Camera ResolveActiveMainCamera()
+        {
+            if (_isHeadlessMode)
+            {
+                return null;
+            }
+            if (_mainCam != null && !_mainCam.isActiveAndEnabled)
+            {
+                _mainCam = null;
+            }
+            if (_mainCam == null && (++_camLookupCounter & 15) == 1)
+            {
+                _mainCam = Camera.main;
+            }
+            return _mainCam;
+        }
+
+        private void ApplyDistanceCulling()
+        {
+            Camera cam = ResolveActiveMainCamera();
+            if (cam == null || _qualityLevel >= 2)
+            {
+                RestoreAllCulledAgents();
+                return;
+            }
+
+            Vector3 camPos = cam.transform.position;
+            float showSq = _cullShowDistM * _cullShowDistM;
+            float hideSq = _cullHideDistM * _cullHideDistM;
+            bool anyCulledNow = false;
+            int count = _agentList.Count;
+            for (int i = 0; i < count; i++)
+            {
+                VillagerEntity ent = _agentList[i];
+                if (ent.RootTransform == null) continue;
+                bool isSelected = !string.IsNullOrEmpty(_selectedPersonaId) &&
+                                  string.Equals(ent.PersonaId, _selectedPersonaId, StringComparison.Ordinal);
+                UpdateAgentDistanceCulling(ent, ent.RootTransform.position, camPos, showSq, hideSq, isSelected);
+                if (ent.IsDistanceCulled)
+                {
+                    anyCulledNow = true;
+                }
+            }
+            _anyDistanceCulled = anyCulledNow;
+        }
+
+        private void RestoreAllCulledAgents()
+        {
+            if (!_anyDistanceCulled)
+            {
+                return;
+            }
+            _anyDistanceCulled = false;
+            int count = _agentList.Count;
+            for (int i = 0; i < count; i++)
+            {
+                VillagerEntity ent = _agentList[i];
+                if (ent.IsDistanceCulled)
+                {
+                    ent.IsDistanceCulled = false;
+                    if (ent.RootTransform != null)
+                    {
+                        ent.RootTransform.gameObject.SetActive(true);
+                    }
+                }
+            }
+        }
+
+        private static void UpdateAgentDistanceCulling(
+            VillagerEntity ent,
+            Vector3 worldPos,
+            Vector3 camPos,
+            float showSq,
+            float hideSq,
+            bool isSelected)
+        {
+            if (ent.IsPlayerControlled || isSelected)
+            {
+                if (ent.IsDistanceCulled)
+                {
+                    ent.IsDistanceCulled = false;
+                    ent.RootTransform.gameObject.SetActive(true);
+                }
+                ent.CullStateInitialized = true;
+                return;
+            }
+
+            float distSq = (worldPos - camPos).sqrMagnitude;
+            bool wantCulled;
+            if (!ent.CullStateInitialized)
+            {
+                ent.CullStateInitialized = true;
+                wantCulled = distSq > showSq;
+            }
+            else if (ent.IsDistanceCulled)
+            {
+                wantCulled = distSq > showSq;
+            }
+            else
+            {
+                wantCulled = distSq > hideSq;
+            }
+
+            if (wantCulled != ent.IsDistanceCulled)
+            {
+                ent.IsDistanceCulled = wantCulled;
+                ent.RootTransform.gameObject.SetActive(!wantCulled);
             }
         }
     }

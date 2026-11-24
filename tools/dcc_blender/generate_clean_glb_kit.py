@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Pure-Python clean-slate glTF 2.0 (.glb) & Kazuo Oga palette atlas generator.
+"""Pure-Python clean-slate glTF 2.0 (.glb) & Kazuo Oga 1024x1024 Craft/Signboard Atlas generator.
 
-Generates standards-compliant glTF 2.0 binary `.glb` starter assets and a 512x512
-hand-painted gouache swatch atlas (`KazuoOgaPaletteAtlas.png`) directly into
-`unity_client/Assets/_FreeGuy/Art/` so CI and Unity 6 LTS (`6000.0.38f1`) builds
-have complete, clean-topology meshes, articulated child nodes, Humanoid sockets,
-baked foliage crown normals, and foundation skirts without requiring Blender in CI.
+Generates standards-compliant glTF 2.0 binary `.glb` assets and a 1024x1024 8x8
+hand-painted gouache swatch, craft weave, and Vietnamese calligraphy signboard atlas
+(`KazuoOgaPaletteAtlas.png`) simultaneously into `unity_client/Assets/_FreeGuy/Art/`
+and `frontend/public/ghibli-kit/` so Unity 6 LTS (`glTFast`) and Three.js (`GLTFLoader`)
+render identical geometry, textures, `COLOR_0`, and `TEXCOORD_1` attributes.
 """
 
 from __future__ import annotations
@@ -14,19 +14,29 @@ import json
 import math
 import shutil
 import struct
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageDraw, ImageFont
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+from tools.dcc_blender.m2_hero_landmarks import build_m2_hero_assets
+from tools.dcc_blender.m3_characters_fauna_vehicles import build_m3_assets
 MODELS_DIR = REPO_ROOT / "unity_client" / "Assets" / "_FreeGuy" / "Art" / "Models"
 TEXTURES_DIR = REPO_ROOT / "unity_client" / "Assets" / "_FreeGuy" / "Art" / "Textures"
 WEB_KIT_DIR = REPO_ROOT / "frontend" / "public" / "ghibli-kit"
 
-# 4x4 Kazuo Oga gouache swatch grid (col, row) -> (name, hex)
+ATLAS_SIZE = 1024
+CELL_SIZE = 128
+GUTTER_PX = 8
+SIGNBOARD_FONT_PATH = "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf"
+
+# Rows 0-1 (16 legacy 128x128 swatches in 8x8 atlas) -> (col, row) -> (name, hex)
 PALETTE_SWATCHES: list[tuple[str, str]] = [
     ("spring_meadow", "#8bc44a"),
     ("golden_chartreuse", "#a6cf52"),
@@ -46,36 +56,130 @@ PALETTE_SWATCHES: list[tuple[str, str]] = [
     ("lantern_amber", "#ffb65c"),
 ]
 
-# Mip-safe 64x32 px botanical & countryside sub-swatches tucked into outer strips of row 3
-# (y = 480..512 and x = 256..512, y = 384..416), preserving 100% of existing 4x4 cell centers!
+# Row 2 (8 extended 128x128 architectural/craft swatches)
+EXTENDED_PALETTE_SWATCHES: list[tuple[str, str]] = [
+    ("sandstone_linen", "#cbb58b"),
+    ("evn_stator_blue", "#24588a"),
+    ("copper_winding", "#b86835"),
+    ("forged_charcoal_iron", "#2c3034"),
+    ("scenic_bridge_teal", "#2f7a78"),
+    ("hdpe_pontoon_blue", "#2668a8"),
+    ("river_moss_collar", "#446b3c"),
+    ("terrazzo_cream_check", "#dfd8c6"),
+]
+
+# Row 3 sub-row 0 (y = 384..448): 12 dedicated 64x64 botanical & countryside sub-swatches (no overlap!)
 BOTANICAL_SUB_SWATCHES: list[tuple[str, str, int, int, int, int]] = [
-    ("poppy_scarlet", "#e64536", 0, 480, 64, 512),
-    ("cosmos_coral_pink", "#f2889b", 64, 480, 128, 512),
-    ("daylily_orange", "#f08a2b", 128, 480, 192, 512),
-    ("sunflower_gold", "#f5c63c", 192, 480, 256, 512),
-    ("lupine_lavender", "#8974c9", 256, 480, 320, 512),
-    ("blossom_ivory", "#f8faf0", 320, 480, 384, 512),
-    ("sunflower_umber", "#432b1d", 384, 480, 448, 512),
-    ("emerald_rice_blade", "#4aa33e", 448, 480, 512, 512),
-    ("willow_chartreuse", "#b2d856", 256, 384, 320, 416),
-    ("cypress_viridian", "#2b6e44", 320, 384, 384, 416),
-    ("mossy_cobble_ochre", "#a8987a", 384, 384, 448, 416),
-    ("weathered_pole_bark", "#4b382a", 448, 384, 512, 416),
+    ("poppy_scarlet", "#e64536", 0, 384, 64, 448),
+    ("cosmos_coral_pink", "#f2889b", 64, 384, 128, 448),
+    ("daylily_orange", "#f08a2b", 128, 384, 192, 448),
+    ("sunflower_gold", "#f5c63c", 192, 384, 256, 448),
+    ("lupine_lavender", "#8974c9", 256, 384, 320, 448),
+    ("blossom_ivory", "#f8faf0", 320, 384, 384, 448),
+    ("sunflower_umber", "#432b1d", 384, 384, 448, 448),
+    ("emerald_rice_blade", "#4aa33e", 448, 384, 512, 448),
+    ("willow_chartreuse", "#b2d856", 512, 384, 576, 448),
+    ("cypress_viridian", "#2b6e44", 576, 384, 640, 448),
+    ("mossy_cobble_ochre", "#a8987a", 640, 384, 704, 448),
+    ("weathered_pole_bark", "#4b382a", 704, 384, 768, 448),
+]
+
+# Row 3 sub-row 1 (y = 448..512): 16 dedicated 64x64 M2 mechanical/engineering/craft sub-swatches
+M2_CRAFT_SUB_SWATCHES: list[tuple[str, str, int, int, int, int]] = [
+    ("safety_yellow", "#e3a62c", 0, 448, 64, 512),
+    ("rotor_orange", "#cf6238", 64, 448, 128, 512),
+    ("soot_charcoal", "#2b2725", 128, 448, 192, 512),
+    ("jade_water", "#52cfc0", 192, 448, 256, 512),
+    ("water_foam", "#f4f7f2", 256, 448, 320, 512),
+    ("scada_cyan", "#7be6d8", 320, 448, 384, 512),
+    ("cabinet_slate", "#2e4152", 384, 448, 448, 512),
+    ("aluminum_bus", "#b8c2cc", 448, 448, 512, 512),
+    ("golden_maize", "#e69524", 512, 448, 576, 512),
+    ("hearth_brick", "#9a4e38", 576, 448, 640, 512),
+    ("oiled_leather", "#634029", 640, 448, 704, 512),
+    ("green_slate", "#667178", 704, 448, 768, 512),
+    ("porcelain_brown", "#6b4232", 768, 448, 832, 512),
+    ("phase_green", "#3b8c5a", 832, 448, 896, 512),
+    ("turmeric_gold", "#e3b33b", 896, 448, 960, 512),
+    ("terrazzo_sage", "#bbc5c1", 960, 448, 1024, 512),
 ]
 
 SWATCH_UV_LOOKUP: dict[str, tuple[float, float]] = {}
 SWATCH_UV_HALF_EXTENT: dict[str, tuple[float, float]] = {}
-for _idx, (_name, _hex) in enumerate(PALETTE_SWATCHES):
-    _col = _idx % 4
-    _row = _idx // 4
-    # Standard glTF 2.0 top-left (0, 0) UV convention: both Three.js GLTFLoader (flipY=false)
-    # and Unity 6 glTFast (uv.y = 1 - uv.y) resolve row 0 (top) at v = 0.125 identically!
-    SWATCH_UV_LOOKUP[_name] = ((_col + 0.5) / 4.0, (_row + 0.5) / 4.0)
-    SWATCH_UV_HALF_EXTENT[_name] = (0.035, 0.035)
 
-for _sub_name, _sub_hex, _x0, _y0, _x1, _y1 in BOTANICAL_SUB_SWATCHES:
-    SWATCH_UV_LOOKUP[_sub_name] = (0.5 * (_x0 + _x1) / 512.0, 0.5 * (_y0 + _y1) / 512.0)
-    SWATCH_UV_HALF_EXTENT[_sub_name] = (0.012, 0.008)
+for _idx, (_name, _hex) in enumerate(PALETTE_SWATCHES):
+    _col = _idx % 8
+    _row = _idx // 8
+    # Standard glTF 2.0 top-left (0, 0) UV convention: both Three.js GLTFLoader (flipY=false)
+    # and Unity 6 glTFast (uv.y = 1 - uv.y) resolve row 0 (top) identically.
+    SWATCH_UV_LOOKUP[_name] = ((_col + 0.5) / 8.0, (_row + 0.5) / 8.0)
+    SWATCH_UV_HALF_EXTENT[_name] = (0.045, 0.045)
+
+for _col, (_name, _hex) in enumerate(EXTENDED_PALETTE_SWATCHES):
+    SWATCH_UV_LOOKUP[_name] = ((_col + 0.5) / 8.0, (2 + 0.5) / 8.0)
+    SWATCH_UV_HALF_EXTENT[_name] = (0.045, 0.045)
+
+for _sub_name, _sub_hex, _x0, _y0, _x1, _y1 in (*BOTANICAL_SUB_SWATCHES, *M2_CRAFT_SUB_SWATCHES):
+    SWATCH_UV_LOOKUP[_sub_name] = (0.5 * (_x0 + _x1) / ATLAS_SIZE, 0.5 * (_y0 + _y1) / ATLAS_SIZE)
+    SWATCH_UV_HALF_EXTENT[_sub_name] = (0.018, 0.018)
+
+# Rows 4-5 (y = 512..768): 16 procedural 128x128 Tày-Dao gouache craft weave tiles (8px mip-safe gutters)
+CRAFT_TILE_NAMES: tuple[str, ...] = (
+    "phen_nua_herringbone",
+    "nong_tre_radial",
+    "chieu_coi_checker",
+    "tay_dao_brocade_star",
+    "palm_thatch_fronds",
+    "yin_yang_terracotta",
+    "log_endgrain_rings",
+    "dao_sun_drumhead",
+    "coursed_quarry_riprap",
+    "silver_lichen_bark",
+    "hex_honeycomb",
+    "woven_rattan_gui",
+    "terrazzo_sage_tile",
+    "sluice_dark_void",
+    "ember_glow_core",
+    "window_warm_amber",
+)
+
+TILE_UV_RECTS: dict[str, tuple[float, float, float, float]] = {}
+for _t_idx, _t_name in enumerate(CRAFT_TILE_NAMES):
+    _col = _t_idx % 8
+    _row = 4 + (_t_idx // 8)
+    _px0, _py0 = _col * CELL_SIZE, _row * CELL_SIZE
+    _px1, _py1 = _px0 + CELL_SIZE, _py0 + CELL_SIZE
+    TILE_UV_RECTS[_t_name] = (
+        (_px0 + GUTTER_PX) / ATLAS_SIZE,
+        (_py0 + GUTTER_PX) / ATLAS_SIZE,
+        (_px1 - GUTTER_PX) / ATLAS_SIZE,
+        (_py1 - GUTTER_PX) / ATLAS_SIZE,
+    )
+
+# Rows 6-7 (y = 768..1024): 8 256x128 (2x1) Vietnamese calligraphy signboard plaques (8px mip-safe gutters)
+SIGNBOARD_SPECS: list[tuple[str, str, str, str, str, str]] = [
+    ("sign_evn_powerhouse", "NHÀ MÁY THỦY ĐIỆN TUYÊN QUANG", "CÔNG SUẤT 342 MW  •  EVN", "#1f365c", "#efe7d4", "#fffaf0"),
+    ("sign_tay_watermill_forge", "CƯA NƯỚC & LÒ RÈN BẢN TÀY", "THỦ CÔNG TRUYỀN THỐNG", "#f0e2c4", "#b83232", "#1b2b48"),
+    ("sign_ruou_men_la", "RƯỢU NGÔ MEN LÁ NA HANG", "Ủ MEN 20 VỊ LÁ RỪNG", "#533521", "#d8ae58", "#f5ebd2"),
+    ("sign_che_shan_tuyet", "CHÈ SHAN TUYẾT CỔ THỤ", "HỒNG THÁI  •  NA HANG", "#264d36", "#d8ae58", "#f5f0dc"),
+    ("sign_la_ca_quan", "LA CÀ QUÁN", "ẨM THỰC BẢN TÀY", "#f2e7cf", "#2f7a78", "#1b2b48"),
+    ("sign_na_hang_camping", "NA HANG CAMPING", "BẾN SÔNG GÂM", "#2b5c42", "#ffb65c", "#fffaf0"),
+    ("sign_du_lich_na_hang", "DU LỊCH NA HANG", "SINH THÁI HỒ LÒNG CHẢO", "#2f7a78", "#efe7d4", "#fffaf0"),
+    ("sign_ruou_jar_diamond", "RƯỢU MEN LÁ", "Ủ CHUM SÀNH", "#b83232", "#e3b33b", "#fffaf0"),
+]
+
+SIGNBOARD_UV_RECTS: dict[str, tuple[float, float, float, float]] = {}
+for _s_idx, (_s_name, *_rest) in enumerate(SIGNBOARD_SPECS):
+    _col = _s_idx % 4
+    _row = 6 + (_s_idx // 4)
+    _px0, _py0 = _col * 256, _row * CELL_SIZE
+    _px1, _py1 = _px0 + 256, _py0 + CELL_SIZE
+    SIGNBOARD_UV_RECTS[_s_name] = (
+        (_px0 + GUTTER_PX) / ATLAS_SIZE,
+        (_py0 + GUTTER_PX) / ATLAS_SIZE,
+        (_px1 - GUTTER_PX) / ATLAS_SIZE,
+        (_py1 - GUTTER_PX) / ATLAS_SIZE,
+    )
 
 
 def _hex_to_rgb01(hex_str: str) -> tuple[float, float, float]:
@@ -83,14 +187,261 @@ def _hex_to_rgb01(hex_str: str) -> tuple[float, float, float]:
     return (int(h[0:2], 16) / 255.0, int(h[2:4], 16) / 255.0, int(h[4:6], 16) / 255.0)
 
 
+def _hex_to_rgb255(hex_str: str) -> tuple[int, int, int]:
+    h = hex_str.lstrip("#")
+    return (int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16))
+
+
+def _render_craft_tile_112(tile_name: str, grain_112: np.ndarray) -> tuple[np.ndarray, bool]:
+    """Render an interior 112x112 RGB float32 [0..1] tile + flag whether gutter pads via wrap (True) or edge (False)."""
+    w = CELL_SIZE - 2 * GUTTER_PX  # 112
+    yy, xx = np.mgrid[0:w, 0:w].astype(np.float32)
+    u = xx / w
+    v = yy / w
+    rgb = np.zeros((w, w, 3), dtype=np.float32)
+    wrap_pad = True
+
+    if tile_name == "phen_nua_herringbone":
+        s1 = (u + v) * 8.0
+        s2 = (u - v) * 8.0
+        i1, i2 = np.floor(s1), np.floor(s2)
+        f1, f2 = s1 - i1, s2 - i2
+        over1 = ((i1 + np.floor(i2 * 0.5)) % 2.0) < 1.0
+        arch = np.where(over1, np.sin(f1 * np.pi), np.sin(f2 * np.pi))
+        tone = 0.80 + 0.25 * arch + 0.08 * np.sin((i1 * 1.7 + i2 * 2.3))
+        base = np.array(_hex_to_rgb01("#c7a263"), dtype=np.float32)
+        rgb = base[None, None, :] * tone[..., None]
+    elif tile_name == "nong_tre_radial":
+        wrap_pad = False
+        dx, dy = u - 0.5, v - 0.5
+        rad = np.sqrt(dx * dx + dy * dy)
+        ang = np.arctan2(dy, dx)
+        base = np.array(_hex_to_rgb01("#c8ae74"), dtype=np.float32)
+        rib = 0.5 + 0.5 * np.cos(ang * 24.0)
+        ring = np.exp(-((np.sin(rad * np.pi * 10.0)) ** 2) / 0.08)
+        weave = 0.90 + 0.14 * ((np.floor(u * 16.0) + np.floor(v * 16.0)) % 2.0 - 0.5)
+        shade = weave * (1.0 - 0.20 * ring) * (0.94 + 0.10 * rib)
+        rgb = base[None, None, :] * shade[..., None]
+    elif tile_name == "chieu_coi_checker":
+        ix = np.floor(u * 14.0).astype(np.int32)
+        iy = np.floor(v * 14.0).astype(np.int32)
+        odd = ((ix + iy) % 2) == 0
+        c_light = np.array(_hex_to_rgb01("#dccb99"), dtype=np.float32)
+        c_dark = np.array(_hex_to_rgb01("#b29659"), dtype=np.float32)
+        reed = np.where(odd, 0.92 + 0.10 * np.sin(u * np.pi * 56.0), 0.90 + 0.10 * np.sin(v * np.pi * 56.0))
+        rgb = np.where(odd[..., None], c_light, c_dark) * reed[..., None]
+    elif tile_name == "tay_dao_brocade_star":
+        c_indigo = np.array(_hex_to_rgb01("#293b63"), dtype=np.float32)
+        c_crimson = np.array(_hex_to_rgb01("#b83232"), dtype=np.float32)
+        c_cream = np.array(_hex_to_rgb01("#f0e2c4"), dtype=np.float32)
+        c_gold = np.array(_hex_to_rgb01("#e3b33b"), dtype=np.float32)
+        fx = np.abs((u * 2.0) % 1.0 - 0.5) * 2.0
+        fy = np.abs((v * 2.0) % 1.0 - 0.5) * 2.0
+        manh = fx + fy
+        rgb[:] = c_indigo
+        rgb[manh < 0.78] = c_crimson
+        rgb[(manh >= 0.48) & (manh < 0.58)] = c_cream
+        rgb[manh < 0.24] = c_gold
+    elif tile_name == "palm_thatch_fronds":
+        row_v = (v * 6.0) % 1.0
+        row_id = np.floor(v * 6.0)
+        frond = np.sin(u * np.pi * 24.0 + row_id * 1.1)
+        base = np.array(_hex_to_rgb01("#b89655"), dtype=np.float32)
+        shadow = np.where(row_v > 0.80, 0.68, 0.86 + 0.16 * row_v)
+        rgb = base[None, None, :] * (shadow * (0.92 + 0.10 * frond))[..., None]
+    elif tile_name == "yin_yang_terracotta":
+        wave = np.cos(u * np.pi * 12.0)
+        course_v = (v * 5.0) % 1.0
+        lap_dark = np.where(course_v > 0.84, 0.66, 0.90 + 0.12 * course_v)
+        base = np.array(_hex_to_rgb01("#b85c3e"), dtype=np.float32)
+        rgb = base[None, None, :] * ((0.88 + 0.20 * wave) * lap_dark)[..., None]
+    elif tile_name == "log_endgrain_rings":
+        wrap_pad = False
+        dx, dy = u - 0.5, v - 0.5
+        rad = np.sqrt(dx * dx + dy * dy)
+        ang = np.arctan2(dy, dx)
+        warp = 0.015 * np.sin(ang * 5.0) + 0.008 * np.cos(ang * 9.0)
+        rings = 0.5 + 0.5 * np.sin((rad + warp) * np.pi * 22.0)
+        c_sap = np.array(_hex_to_rgb01("#cfa268"), dtype=np.float32)
+        c_heart = np.array(_hex_to_rgb01("#8c562c"), dtype=np.float32)
+        c_bark = np.array(_hex_to_rgb01("#4b382a"), dtype=np.float32)
+        heart_mix = np.clip((0.38 - rad) * 3.2, 0.0, 1.0)[..., None]
+        rgb = c_sap[None, None, :] * (1.0 - heart_mix * 0.55) + c_heart[None, None, :] * (heart_mix * 0.55)
+        rgb *= (0.82 + 0.24 * rings)[..., None]
+        rgb[rad > 0.44] = c_bark
+    elif tile_name == "dao_sun_drumhead":
+        wrap_pad = False
+        dx, dy = u - 0.5, v - 0.5
+        rad = np.sqrt(dx * dx + dy * dy)
+        ang = np.arctan2(dy, dx)
+        c_bronze = np.array(_hex_to_rgb01("#a87036"), dtype=np.float32)
+        c_patina = np.array(_hex_to_rgb01("#5c4228"), dtype=np.float32)
+        c_gold = np.array(_hex_to_rgb01("#e3b33b"), dtype=np.float32)
+        star_r = 0.14 + 0.06 * np.maximum(0.0, np.cos(ang * 12.0))
+        rgb[:] = c_bronze
+        rgb[rad < star_r] = c_gold
+        band = (np.abs(rad - 0.27) < 0.025) | (np.abs(rad - 0.39) < 0.025)
+        rgb[band] = c_gold
+        rgb[(rad > 0.30) & (rad < 0.36) & (np.cos(ang * 24.0) > 0.0)] = c_patina
+    elif tile_name == "coursed_quarry_riprap":
+        row_h = 4.0
+        ry = v * row_h
+        r_idx = np.floor(ry)
+        fy = ry - r_idx
+        rx = u * 3.0 + (r_idx % 2.0) * 0.5
+        b_idx = np.floor(rx)
+        fx = rx - b_idx
+        mortar = (fx < 0.08) | (fx > 0.92) | (fy < 0.10) | (fy > 0.90)
+        b_hash = np.mod(np.sin(b_idx * 17.3 + r_idx * 31.7) * 4375.5, 1.0)
+        c_stone = np.array(_hex_to_rgb01("#94968c"), dtype=np.float32)
+        c_mortar = np.array(_hex_to_rgb01("#595b56"), dtype=np.float32)
+        c_moss = np.array(_hex_to_rgb01("#4e7642"), dtype=np.float32)
+        rgb = c_stone[None, None, :] * (0.84 + 0.26 * b_hash)[..., None]
+        rgb[mortar] = c_mortar
+        moss_fleck = mortar & (np.sin(u * 29.0 + v * 17.0) > 0.65)
+        rgb[moss_fleck] = c_moss
+    elif tile_name == "silver_lichen_bark":
+        c_bark = np.array(_hex_to_rgb01("#4b382a"), dtype=np.float32)
+        c_ridge = np.array(_hex_to_rgb01("#6a5644"), dtype=np.float32)
+        c_lichen = np.array(_hex_to_rgb01("#a8b59c"), dtype=np.float32)
+        furrow = 0.5 + 0.5 * np.sin(u * np.pi * 16.0 + 0.6 * np.sin(v * np.pi * 6.0))
+        rgb = c_bark[None, None, :] * (1.0 - furrow[..., None]) + c_ridge[None, None, :] * furrow[..., None]
+        lichen = (np.sin(u * 13.0 + 1.2) * np.cos(v * 11.0 - 0.5)) > 0.55
+        rgb[lichen] = c_lichen
+    elif tile_name == "hex_honeycomb":
+        sc_x = u * 8.0
+        sc_y = v * 8.0 / 0.866
+        row_h = np.floor(sc_y)
+        col_h = np.floor(sc_x + 0.5 * (row_h % 2.0))
+        dx = (sc_x + 0.5 * (row_h % 2.0)) - col_h - 0.5
+        dy = sc_y - row_h - 0.5
+        d_hex = np.maximum(np.abs(dx), 0.5 * np.abs(dx) + 0.866 * np.abs(dy))
+        c_comb = np.array(_hex_to_rgb01("#f5c63c"), dtype=np.float32)
+        c_wall = np.array(_hex_to_rgb01("#9a5818"), dtype=np.float32)
+        rgb = np.where((d_hex > 0.40)[..., None], c_wall, c_comb * (1.05 - 0.30 * d_hex)[..., None])
+    elif tile_name == "woven_rattan_gui":
+        s1 = np.floor(u * 12.0)
+        s2 = np.floor(v * 12.0)
+        alt = ((s1 + s2) % 2.0) < 1.0
+        fu = (u * 12.0) - s1
+        fv = (v * 12.0) - s2
+        arch = np.where(alt, np.sin(fu * np.pi), np.sin(fv * np.pi))
+        base = np.array(_hex_to_rgb01("#b89254"), dtype=np.float32)
+        rgb = base[None, None, :] * (0.72 + 0.36 * arch)[..., None]
+    elif tile_name == "terrazzo_sage_tile":
+        cx = np.floor(u * 4.0).astype(np.int32)
+        cy = np.floor(v * 4.0).astype(np.int32)
+        fx = (u * 4.0) - cx
+        fy = (v * 4.0) - cy
+        grout = (fx < 0.05) | (fx > 0.95) | (fy < 0.05) | (fy > 0.95)
+        warm = ((cx + cy) % 2) == 0
+        c_cream = np.array(_hex_to_rgb01("#ece3cf"), dtype=np.float32)
+        c_sage = np.array(_hex_to_rgb01("#bbc5c1"), dtype=np.float32)
+        c_grout = np.array(_hex_to_rgb01("#8b928e"), dtype=np.float32)
+        rgb = np.where(warm[..., None], c_cream, c_sage)
+        fleck = ((np.sin(u * 97.0) * np.cos(v * 83.0)) > 0.72) & (~grout)
+        rgb[fleck] *= 0.84
+        rgb[grout] = c_grout
+    elif tile_name == "sluice_dark_void":
+        wrap_pad = False
+        edge = np.minimum(np.minimum(u, 1.0 - u), np.minimum(v, 1.0 - v))
+        t_rim = np.clip(edge / 0.14, 0.0, 1.0)[..., None]
+        c_void = np.array(_hex_to_rgb01("#162028"), dtype=np.float32)
+        c_edge = np.array(_hex_to_rgb01("#2d3e48"), dtype=np.float32)
+        rgb = c_edge * (1.0 - t_rim) + c_void * t_rim
+    elif tile_name == "ember_glow_core":
+        wrap_pad = False
+        rad = np.sqrt((u - 0.5) ** 2 + (v - 0.5) ** 2) * 2.0
+        t_r = np.clip(rad, 0.0, 1.0)
+        c_hot = np.array(_hex_to_rgb01("#ffd875"), dtype=np.float32)
+        c_mid = np.array(_hex_to_rgb01("#e85618"), dtype=np.float32)
+        c_rim = np.array(_hex_to_rgb01("#4a160c"), dtype=np.float32)
+        mix1 = np.clip(t_r / 0.55, 0.0, 1.0)[..., None]
+        mix2 = np.clip((t_r - 0.55) / 0.45, 0.0, 1.0)[..., None]
+        rgb = np.where(t_r[..., None] < 0.55, c_hot * (1.0 - mix1) + c_mid * mix1, c_mid * (1.0 - mix2) + c_rim * mix2)
+    elif tile_name == "window_warm_amber":
+        wrap_pad = False
+        c_core = np.array(_hex_to_rgb01("#ffe28a"), dtype=np.float32)
+        c_edge = np.array(_hex_to_rgb01("#f09b3a"), dtype=np.float32)
+        c_mull = np.array(_hex_to_rgb01("#4a3221"), dtype=np.float32)
+        rad = np.clip(np.sqrt((u - 0.5) ** 2 + (v - 0.5) ** 2) * 1.6, 0.0, 1.0)[..., None]
+        rgb = c_core * (1.0 - rad) + c_edge * rad
+        mullion = (np.abs(u - 0.5) < 0.035) | (np.abs(v - 0.5) < 0.035) | (u < 0.04) | (u > 0.96) | (v < 0.04) | (v > 0.96)
+        rgb[mullion] = c_mull
+
+    rgb = np.clip(rgb + grain_112[..., None] * 0.45, 0.0, 1.0)
+    return rgb, wrap_pad
+
+
+def _fit_font(draw: ImageDraw.ImageDraw, text: str, max_w: int, max_size: int = 24, min_size: int = 8) -> ImageFont.FreeTypeFont:
+    for sz in range(max_size, min_size - 1, -1):
+        font = ImageFont.truetype(SIGNBOARD_FONT_PATH, sz)
+        bbox = draw.textbbox((0, 0), text, font=font)
+        if (bbox[2] - bbox[0]) <= max_w:
+            return font
+    return ImageFont.truetype(SIGNBOARD_FONT_PATH, min_size)
+
+
+def _render_signboard_256x128(
+    sign_id: str,
+    headline: str,
+    subline: str,
+    bg_hex: str,
+    border_hex: str,
+    text_hex: str,
+) -> np.ndarray:
+    """Render a 256x128 Vietnamese calligraphy signboard plaque with 8px edge-clamped mip-safe gutter."""
+    inner_w, inner_h = 256 - 2 * GUTTER_PX, CELL_SIZE - 2 * GUTTER_PX  # 240x112
+    plaque = Image.new("RGBA", (inner_w, inner_h), _hex_to_rgb255(bg_hex) + (255,))
+    draw = ImageDraw.Draw(plaque)
+
+    b_col = _hex_to_rgb255(border_hex)
+    t_col = _hex_to_rgb255(text_hex)
+    accent_gold = _hex_to_rgb255("#e3b33b")
+    crimson = _hex_to_rgb255("#b83232")
+
+    if sign_id == "sign_ruou_jar_diamond":
+        draw.polygon(
+            [(inner_w * 0.5, 6), (inner_w - 14, inner_h * 0.5), (inner_w * 0.5, inner_h - 6), (14, inner_h * 0.5)],
+            fill=crimson,
+            outline=accent_gold,
+        )
+        draw.polygon(
+            [(inner_w * 0.5, 11), (inner_w - 22, inner_h * 0.5), (inner_w * 0.5, inner_h - 11), (22, inner_h * 0.5)],
+            outline=b_col,
+        )
+        max_w = inner_w - 72
+    else:
+        draw.rectangle([4, 4, inner_w - 5, inner_h - 5], outline=b_col, width=3)
+        draw.rectangle([9, 9, inner_w - 10, inner_h - 10], outline=accent_gold, width=1)
+        for mx in (22, inner_w - 23):
+            draw.polygon([(mx, 44), (mx + 9, 56), (mx, 68), (mx - 9, 56)], fill=crimson, outline=accent_gold)
+        max_w = inner_w - 64
+
+    font_main = _fit_font(draw, headline, max_w=max_w, max_size=22, min_size=8)
+    mb = draw.textbbox((0, 0), headline, font=font_main)
+    mw, mh = mb[2] - mb[0], mb[3] - mb[1]
+    main_y = (inner_h * 0.40 - mh * 0.5) if subline else (inner_h * 0.5 - mh * 0.5)
+    draw.text(((inner_w - mw) * 0.5 - mb[0], main_y - mb[1]), headline, fill=t_col, font=font_main)
+
+    if subline:
+        font_sub = _fit_font(draw, subline, max_w=max_w, max_size=13, min_size=7)
+        sb = draw.textbbox((0, 0), subline, font=font_sub)
+        sw, sh = sb[2] - sb[0], sb[3] - sb[1]
+        sub_col = accent_gold if bg_hex != "#f0e2c4" else _hex_to_rgb255("#7d3824")
+        draw.text(((inner_w - sw) * 0.5 - sb[0], inner_h * 0.72 - sh * 0.5 - sb[1]), subline, fill=sub_col, font=font_sub)
+
+    arr = np.asarray(plaque, dtype=np.uint8)
+    return np.pad(arr, ((GUTTER_PX, GUTTER_PX), (GUTTER_PX, GUTTER_PX), (0, 0)), mode="edge")
+
+
 def generate_palette_atlas(out_path: Path) -> Path:
-    """Render a 512x512 RGBA8 Kazuo Oga gouache 4x4 swatch + floral sub-swatch atlas with brush grain."""
+    """Render a 1024x1024 RGBA8 8x8 Kazuo Oga gouache, craft weave & signboard atlas with 8px mip-safe gutters."""
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    size = 512
-    cell = size // 4
-    xs = np.linspace(0.0, 16.0, size, dtype=np.float32)[None, :]
-    ys = np.linspace(0.0, 16.0, size, dtype=np.float32)[:, None]
-    # Domain-rotated multi-frequency gouache paper grain
+    size = ATLAS_SIZE
+    cell = CELL_SIZE
+    xs = np.linspace(0.0, 24.0, size, dtype=np.float32)[None, :]
+    ys = np.linspace(0.0, 24.0, size, dtype=np.float32)[:, None]
     rx = 0.8 * xs - 0.6 * ys
     ry = 0.6 * xs + 0.8 * ys
     grain = (
@@ -98,30 +449,61 @@ def generate_palette_atlas(out_path: Path) -> Path:
         + 0.30 * np.cos(ry * 11.7 - rx * 6.9)
         + 0.20 * np.sin((rx + ry) * 23.0)
     )
-    grain_variation = grain * 0.045  # subtle +/- 4.5% pigment variation
+    grain_variation = grain * 0.042
 
     img = np.zeros((size, size, 4), dtype=np.uint8)
     img[..., 3] = 255
-    for idx, (_name, hex_code) in enumerate(PALETTE_SWATCHES):
-        col = idx % 4
-        row = idx // 4
+
+    def _fill_solid_rect(x0: int, y0: int, x1: int, y1: int, hex_code: str, g_scale: float = 1.0) -> None:
         r0, g0, b0 = _hex_to_rgb01(hex_code)
-        y0, y1 = row * cell, (row + 1) * cell
-        x0, x1 = col * cell, (col + 1) * cell
-        patch_grain = grain_variation[y0:y1, x0:x1]
+        patch_grain = grain_variation[y0:y1, x0:x1] * g_scale
         img[y0:y1, x0:x1, 0] = np.clip((r0 + patch_grain) * 255.0, 0, 255).astype(np.uint8)
         img[y0:y1, x0:x1, 1] = np.clip((g0 + patch_grain * 0.9) * 255.0, 0, 255).astype(np.uint8)
         img[y0:y1, x0:x1, 2] = np.clip((b0 - patch_grain * 0.6) * 255.0, 0, 255).astype(np.uint8)
 
-    for _sub_name, hex_code, x0, y0, x1, y1 in BOTANICAL_SUB_SWATCHES:
-        r0, g0, b0 = _hex_to_rgb01(hex_code)
-        patch_grain = grain_variation[y0:y1, x0:x1] * 0.85
-        img[y0:y1, x0:x1, 0] = np.clip((r0 + patch_grain) * 255.0, 0, 255).astype(np.uint8)
-        img[y0:y1, x0:x1, 1] = np.clip((g0 + patch_grain * 0.9) * 255.0, 0, 255).astype(np.uint8)
-        img[y0:y1, x0:x1, 2] = np.clip((b0 - patch_grain * 0.6) * 255.0, 0, 255).astype(np.uint8)
+    for idx, (_name, hex_code) in enumerate(PALETTE_SWATCHES):
+        col, row = idx % 8, idx // 8
+        _fill_solid_rect(col * cell, row * cell, (col + 1) * cell, (row + 1) * cell, hex_code, 1.0)
+
+    for col, (_name, hex_code) in enumerate(EXTENDED_PALETTE_SWATCHES):
+        _fill_solid_rect(col * cell, 2 * cell, (col + 1) * cell, 3 * cell, hex_code, 0.9)
+
+    for _sub_name, hex_code, x0, y0, x1, y1 in (*BOTANICAL_SUB_SWATCHES, *M2_CRAFT_SUB_SWATCHES):
+        _fill_solid_rect(x0, y0, x1, y1, hex_code, 0.85)
+
+    for t_idx, tile_name in enumerate(CRAFT_TILE_NAMES):
+        col = t_idx % 8
+        row = 4 + (t_idx // 8)
+        x0, y0 = col * cell, row * cell
+        x1, y1 = x0 + cell, y0 + cell
+        tile_rgb, wrap_pad = _render_craft_tile_112(
+            tile_name, grain_variation[y0 + GUTTER_PX : y1 - GUTTER_PX, x0 + GUTTER_PX : x1 - GUTTER_PX]
+        )
+        tile_u8 = np.clip(tile_rgb * 255.0, 0, 255).astype(np.uint8)
+        padded = np.pad(tile_u8, ((GUTTER_PX, GUTTER_PX), (GUTTER_PX, GUTTER_PX), (0, 0)), mode="wrap" if wrap_pad else "edge")
+        img[y0:y1, x0:x1, :3] = padded
+
+    for s_idx, (sign_id, headline, subline, bg_hex, border_hex, text_hex) in enumerate(SIGNBOARD_SPECS):
+        col = s_idx % 4
+        row = 6 + (s_idx // 4)
+        x0, y0 = col * 256, row * cell
+        img[y0 : y0 + cell, x0 : x0 + 256] = _render_signboard_256x128(sign_id, headline, subline, bg_hex, border_hex, text_hex)
 
     Image.fromarray(img, mode="RGBA").save(out_path)
     return out_path
+
+
+def _rotate_vec_quat(v: tuple[float, float, float], q: tuple[float, float, float, float]) -> tuple[float, float, float]:
+    qx, qy, qz, qw = q
+    vx, vy, vz = v
+    tx = 2.0 * (qy * vz - qz * vy)
+    ty = 2.0 * (qz * vx - qx * vz)
+    tz = 2.0 * (qx * vy - qy * vx)
+    return (
+        vx + qw * tx + (qy * tz - qz * ty),
+        vy + qw * ty + (qz * tx - qx * tz),
+        vz + qw * tz + (qx * ty - qy * tx),
+    )
 
 
 @dataclass
@@ -130,19 +512,19 @@ class MeshPart:
     normals: list[tuple[float, float, float]] = field(default_factory=list)
     uvs: list[tuple[float, float]] = field(default_factory=list)
     colors: list[tuple[float, float, float, float]] = field(default_factory=list)
+    uv1s: list[tuple[float, float]] = field(default_factory=list)
     indices: list[int] = field(default_factory=list)
 
-    def add_quad(
+    def add_uv_quad(
         self,
         p0: tuple[float, float, float],
         p1: tuple[float, float, float],
         p2: tuple[float, float, float],
         p3: tuple[float, float, float],
-        swatch: str,
+        quad_uvs: list[tuple[float, float]] | tuple[tuple[float, float], tuple[float, float], tuple[float, float], tuple[float, float]],
         vcol: tuple[float, float, float, float] = (1.0, 0.0, 0.0, 0.0),
+        uv1: tuple[float, float] = (0.0, 0.0),
     ) -> None:
-        ux, uy = SWATCH_UV_LOOKUP[swatch]
-        hu, hv = SWATCH_UV_HALF_EXTENT[swatch]
         e1 = (p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2])
         e2 = (p3[0] - p0[0], p3[1] - p0[1], p3[2] - p0[2])
         nx = e1[1] * e2[2] - e1[2] * e2[1]
@@ -153,9 +535,99 @@ class MeshPart:
         base = len(self.positions)
         self.positions.extend([p0, p1, p2, p3])
         self.normals.extend([n, n, n, n])
-        self.uvs.extend([(ux - hu, uy - hv), (ux + hu, uy - hv), (ux + hu, uy + hv), (ux - hu, uy + hv)])
+        self.uvs.extend(list(quad_uvs))
         self.colors.extend([vcol, vcol, vcol, vcol])
+        self.uv1s.extend([uv1, uv1, uv1, uv1])
         self.indices.extend([base, base + 1, base + 2, base, base + 2, base + 3])
+
+    def add_uv_rect_quad(
+        self,
+        p0: tuple[float, float, float],
+        p1: tuple[float, float, float],
+        p2: tuple[float, float, float],
+        p3: tuple[float, float, float],
+        u0: float,
+        v0: float,
+        u1: float,
+        v1: float,
+        vcol: tuple[float, float, float, float] = (1.0, 0.0, 0.0, 0.0),
+        uv1: tuple[float, float] = (0.0, 0.0),
+        sub_u: int = 1,
+        sub_v: int = 1,
+    ) -> None:
+        su = max(1, int(sub_u))
+        sv = max(1, int(sub_v))
+        if su == 1 and sv == 1:
+            self.add_uv_quad(p0, p1, p2, p3, [(u0, v1), (u1, v1), (u1, v0), (u0, v0)], vcol=vcol, uv1=uv1)
+            return
+
+        def _bilerp(s: float, t: float) -> tuple[float, float, float]:
+            oms, omt = 1.0 - s, 1.0 - t
+            return (
+                omt * (oms * p0[0] + s * p1[0]) + t * (oms * p3[0] + s * p2[0]),
+                omt * (oms * p0[1] + s * p1[1]) + t * (oms * p3[1] + s * p2[1]),
+                omt * (oms * p0[2] + s * p1[2]) + t * (oms * p3[2] + s * p2[2]),
+            )
+
+        for iv in range(sv):
+            t0, t1 = iv / sv, (iv + 1) / sv
+            for iu in range(su):
+                s0, s1 = iu / su, (iu + 1) / su
+                self.add_uv_quad(
+                    _bilerp(s0, t0),
+                    _bilerp(s1, t0),
+                    _bilerp(s1, t1),
+                    _bilerp(s0, t1),
+                    [(u0, v1), (u1, v1), (u1, v0), (u0, v0)],
+                    vcol=vcol,
+                    uv1=uv1,
+                )
+
+    def add_signboard_quad(
+        self,
+        cx: float,
+        cy: float,
+        cz: float,
+        width: float,
+        height: float,
+        signboard_name: str,
+        vcol: tuple[float, float, float, float] = (1.0, 0.0, 0.0, 0.0),
+        uv1: tuple[float, float] = (0.0, 0.0),
+    ) -> None:
+        """Front-facing (+Z) signboard with glTF->glTFast unmirrored UVs: du/dx > 0, dv/dy < 0, CCW normal (0,0,+1)."""
+        u0, v0, u1, v1 = SIGNBOARD_UV_RECTS[signboard_name]
+        hw, hh = width * 0.5, height * 0.5
+        self.add_uv_quad(
+            (cx - hw, cy - hh, cz),
+            (cx + hw, cy - hh, cz),
+            (cx + hw, cy + hh, cz),
+            (cx - hw, cy + hh, cz),
+            [(u0, v1), (u1, v1), (u1, v0), (u0, v0)],
+            vcol=vcol,
+            uv1=uv1,
+        )
+
+    def add_quad(
+        self,
+        p0: tuple[float, float, float],
+        p1: tuple[float, float, float],
+        p2: tuple[float, float, float],
+        p3: tuple[float, float, float],
+        swatch: str,
+        vcol: tuple[float, float, float, float] = (1.0, 0.0, 0.0, 0.0),
+        uv1: tuple[float, float] = (0.0, 0.0),
+    ) -> None:
+        ux, uy = SWATCH_UV_LOOKUP[swatch]
+        hu, hv = SWATCH_UV_HALF_EXTENT[swatch]
+        self.add_uv_quad(
+            p0,
+            p1,
+            p2,
+            p3,
+            [(ux - hu, uy - hv), (ux + hu, uy - hv), (ux + hu, uy + hv), (ux - hu, uy + hv)],
+            vcol=vcol,
+            uv1=uv1,
+        )
 
     def add_box(
         self,
@@ -167,18 +639,125 @@ class MeshPart:
         sz: float,
         swatch: str,
         vcol: tuple[float, float, float, float] = (1.0, 0.0, 0.0, 0.0),
+        uv1: tuple[float, float] = (0.0, 0.0),
     ) -> None:
         hx, hy, hz = sx * 0.5, sy * 0.5, sz * 0.5
         x0, x1 = cx - hx, cx + hx
         y0, y1 = cy - hy, cy + hy
         z0, z1 = cz - hz, cz + hz
         # +Z front, -Z back, +X right, -X left, +Y top, -Y bottom (CCW outward)
-        self.add_quad((x0, y0, z1), (x1, y0, z1), (x1, y1, z1), (x0, y1, z1), swatch, vcol)
-        self.add_quad((x1, y0, z0), (x0, y0, z0), (x0, y1, z0), (x1, y1, z0), swatch, vcol)
-        self.add_quad((x1, y0, z1), (x1, y0, z0), (x1, y1, z0), (x1, y1, z1), swatch, vcol)
-        self.add_quad((x0, y0, z0), (x0, y0, z1), (x0, y1, z1), (x0, y1, z0), swatch, vcol)
-        self.add_quad((x0, y1, z1), (x1, y1, z1), (x1, y1, z0), (x0, y1, z0), swatch, vcol)
-        self.add_quad((x0, y0, z0), (x1, y0, z0), (x1, y0, z1), (x0, y0, z1), swatch, vcol)
+        self.add_quad((x0, y0, z1), (x1, y0, z1), (x1, y1, z1), (x0, y1, z1), swatch, vcol, uv1)
+        self.add_quad((x1, y0, z0), (x0, y0, z0), (x0, y1, z0), (x1, y1, z0), swatch, vcol, uv1)
+        self.add_quad((x1, y0, z1), (x1, y0, z0), (x1, y1, z0), (x1, y1, z1), swatch, vcol, uv1)
+        self.add_quad((x0, y0, z0), (x0, y0, z1), (x0, y1, z1), (x0, y1, z0), swatch, vcol, uv1)
+        self.add_quad((x0, y1, z1), (x1, y1, z1), (x1, y1, z0), (x0, y1, z0), swatch, vcol, uv1)
+        self.add_quad((x0, y0, z0), (x1, y0, z0), (x1, y0, z1), (x0, y0, z1), swatch, vcol, uv1)
+
+    def add_tile_box(
+        self,
+        cx: float,
+        cy: float,
+        cz: float,
+        sx: float,
+        sy: float,
+        sz: float,
+        tile_name: str,
+        repeat_m: float = 2.0,
+        vcol: tuple[float, float, float, float] = (1.0, 0.0, 0.0, 0.0),
+        uv1: tuple[float, float] = (0.0, 0.0),
+    ) -> None:
+        u0, v0, u1, v1 = TILE_UV_RECTS[tile_name]
+        hx, hy, hz = sx * 0.5, sy * 0.5, sz * 0.5
+        x0, x1 = cx - hx, cx + hx
+        y0, y1 = cy - hy, cy + hy
+        z0, z1 = cz - hz, cz + hz
+        rm = max(0.35, repeat_m)
+        nx = max(1, min(8, int(round(sx / rm))))
+        ny = max(1, min(8, int(round(sy / rm))))
+        nz = max(1, min(8, int(round(sz / rm))))
+        self.add_uv_rect_quad((x0, y0, z1), (x1, y0, z1), (x1, y1, z1), (x0, y1, z1), u0, v0, u1, v1, vcol=vcol, uv1=uv1, sub_u=nx, sub_v=ny)
+        self.add_uv_rect_quad((x1, y0, z0), (x0, y0, z0), (x0, y1, z0), (x1, y1, z0), u0, v0, u1, v1, vcol=vcol, uv1=uv1, sub_u=nx, sub_v=ny)
+        self.add_uv_rect_quad((x1, y0, z1), (x1, y0, z0), (x1, y1, z0), (x1, y1, z1), u0, v0, u1, v1, vcol=vcol, uv1=uv1, sub_u=nz, sub_v=ny)
+        self.add_uv_rect_quad((x0, y0, z0), (x0, y0, z1), (x0, y1, z1), (x0, y1, z0), u0, v0, u1, v1, vcol=vcol, uv1=uv1, sub_u=nz, sub_v=ny)
+        self.add_uv_rect_quad((x0, y1, z1), (x1, y1, z1), (x1, y1, z0), (x0, y1, z0), u0, v0, u1, v1, vcol=vcol, uv1=uv1, sub_u=nx, sub_v=nz)
+        self.add_uv_rect_quad((x0, y0, z0), (x1, y0, z0), (x1, y0, z1), (x0, y0, z1), u0, v0, u1, v1, vcol=vcol, uv1=uv1, sub_u=nx, sub_v=nz)
+
+    def add_oriented_box(
+        self,
+        center: tuple[float, float, float],
+        size: tuple[float, float, float],
+        swatch_or_tile: str,
+        quat: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 1.0),
+        vcol: tuple[float, float, float, float] = (1.0, 0.0, 0.0, 0.0),
+        uv1: tuple[float, float] = (0.0, 0.0),
+        is_tile: bool = False,
+        repeat_m: float = 2.0,
+    ) -> None:
+        sx, sy, sz = size
+        hx, hy, hz = sx * 0.5, sy * 0.5, sz * 0.5
+        cx, cy, cz = center
+
+        def _xf(lx: float, ly: float, lz: float) -> tuple[float, float, float]:
+            rx, ry, rz = _rotate_vec_quat((lx, ly, lz), quat)
+            return (cx + rx, cy + ry, cz + rz)
+
+        faces = [
+            (_xf(-hx, -hy, hz), _xf(hx, -hy, hz), _xf(hx, hy, hz), _xf(-hx, hy, hz), sx, sy),
+            (_xf(hx, -hy, -hz), _xf(-hx, -hy, -hz), _xf(-hx, hy, -hz), _xf(hx, hy, -hz), sx, sy),
+            (_xf(hx, -hy, hz), _xf(hx, -hy, -hz), _xf(hx, hy, -hz), _xf(hx, hy, hz), sz, sy),
+            (_xf(-hx, -hy, -hz), _xf(-hx, -hy, hz), _xf(-hx, hy, hz), _xf(-hx, hy, -hz), sz, sy),
+            (_xf(-hx, hy, hz), _xf(hx, hy, hz), _xf(hx, hy, -hz), _xf(-hx, hy, -hz), sx, sz),
+            (_xf(-hx, -hy, -hz), _xf(hx, -hy, -hz), _xf(hx, -hy, hz), _xf(-hx, -hy, hz), sx, sz),
+        ]
+        if is_tile:
+            u0, v0, u1, v1 = TILE_UV_RECTS[swatch_or_tile]
+            rm = max(0.35, repeat_m)
+            for p0, p1, p2, p3, fw, fh in faces:
+                su = max(1, min(6, int(round(fw / rm))))
+                sv = max(1, min(6, int(round(fh / rm))))
+                self.add_uv_rect_quad(p0, p1, p2, p3, u0, v0, u1, v1, vcol=vcol, uv1=uv1, sub_u=su, sub_v=sv)
+        else:
+            for p0, p1, p2, p3, _fw, _fh in faces:
+                self.add_quad(p0, p1, p2, p3, swatch_or_tile, vcol=vcol, uv1=uv1)
+
+    def add_frustum_box(
+        self,
+        base_center: tuple[float, float, float],
+        bot_xz: tuple[float, float],
+        top_xz: tuple[float, float],
+        height: float,
+        swatch_or_tile: str,
+        is_tile: bool = False,
+        repeat_m: float = 4.0,
+        cap_top: bool = True,
+        vcol: tuple[float, float, float, float] = (1.0, 0.0, 0.0, 0.0),
+        uv1: tuple[float, float] = (0.0, 0.0),
+    ) -> None:
+        cx, y0, cz = base_center
+        y1 = y0 + height
+        bw, bd = bot_xz[0] * 0.5, bot_xz[1] * 0.5
+        tw, td = top_xz[0] * 0.5, top_xz[1] * 0.5
+        bx0, bx1, bz0, bz1 = cx - bw, cx + bw, cz - bd, cz + bd
+        tx0, tx1, tz0, tz1 = cx - tw, cx + tw, cz - td, cz + td
+        faces = [
+            ((bx0, y0, bz1), (bx1, y0, bz1), (tx1, y1, tz1), (tx0, y1, tz1), bot_xz[0], height),
+            ((bx1, y0, bz0), (bx0, y0, bz0), (tx0, y1, tz0), (tx1, y1, tz0), bot_xz[0], height),
+            ((bx1, y0, bz1), (bx1, y0, bz0), (tx1, y1, tz0), (tx1, y1, tz1), bot_xz[1], height),
+            ((bx0, y0, bz0), (bx0, y0, bz1), (tx0, y1, tz1), (tx0, y1, tz0), bot_xz[1], height),
+            ((bx0, y0, bz0), (bx1, y0, bz0), (bx1, y0, bz1), (bx0, y0, bz1), bot_xz[0], bot_xz[1]),
+        ]
+        if cap_top:
+            faces.append(((tx0, y1, tz1), (tx1, y1, tz1), (tx1, y1, tz0), (tx0, y1, tz0), top_xz[0], top_xz[1]))
+        if is_tile:
+            u0, v0, u1, v1 = TILE_UV_RECTS[swatch_or_tile]
+            rm = max(0.35, repeat_m)
+            for p0, p1, p2, p3, fw, fh in faces:
+                su = max(1, min(6, int(round(fw / rm))))
+                sv = max(1, min(6, int(round(fh / rm))))
+                self.add_uv_rect_quad(p0, p1, p2, p3, u0, v0, u1, v1, vcol=vcol, uv1=uv1, sub_u=su, sub_v=sv)
+        else:
+            for p0, p1, p2, p3, _fw, _fh in faces:
+                self.add_quad(p0, p1, p2, p3, swatch_or_tile, vcol=vcol, uv1=uv1)
 
     def add_gable_roof(
         self,
@@ -189,6 +768,8 @@ class MeshPart:
         ridge_h: float,
         length_z: float,
         swatch: str,
+        vcol: tuple[float, float, float, float] = (1.0, 0.0, 0.0, 0.0),
+        uv1: tuple[float, float] = (0.0, 0.0),
     ) -> None:
         hx = width_x * 0.5
         hz = length_z * 0.5
@@ -200,6 +781,8 @@ class MeshPart:
             (cx, y_top, cz - hz),
             (cx - hx, base_y, cz - hz),
             swatch,
+            vcol=vcol,
+            uv1=uv1,
         )
         self.add_quad(
             (cx, y_top, cz + hz),
@@ -207,6 +790,8 @@ class MeshPart:
             (cx + hx, base_y, cz - hz),
             (cx, y_top, cz - hz),
             swatch,
+            vcol=vcol,
+            uv1=uv1,
         )
         # Front & back gable caps
         ux, uy = SWATCH_UV_LOOKUP[swatch]
@@ -219,7 +804,8 @@ class MeshPart:
             self.positions.extend(pts)
             self.normals.extend([(0.0, 0.0, z_sign)] * 3)
             self.uvs.extend([(ux, uy)] * 3)
-            self.colors.extend([(1.0, 0.0, 0.0, 0.0)] * 3)
+            self.colors.extend([vcol] * 3)
+            self.uv1s.extend([uv1] * 3)
             self.indices.extend([b, b + 1, b + 2])
 
     def add_cylinder_y(
@@ -233,6 +819,7 @@ class MeshPart:
         segments: int,
         swatch: str,
         vcol: tuple[float, float, float, float] = (1.0, 0.0, 0.0, 0.0),
+        uv1: tuple[float, float] = (0.0, 0.0),
     ) -> None:
         for i in range(segments):
             a0 = (2.0 * math.pi * i) / segments
@@ -241,7 +828,69 @@ class MeshPart:
             p1 = (cx + math.cos(a1) * r_bottom, y0, cz + math.sin(a1) * r_bottom)
             p2 = (cx + math.cos(a1) * r_top, y1, cz + math.sin(a1) * r_top)
             p3 = (cx + math.cos(a0) * r_top, y1, cz + math.sin(a0) * r_top)
-            self.add_quad(p0, p3, p2, p1, swatch, vcol)
+            self.add_quad(p0, p3, p2, p1, swatch, vcol, uv1)
+
+    def add_hollow_cylinder_y(
+        self,
+        cx: float,
+        y0: float,
+        y1: float,
+        cz: float,
+        r_in: float,
+        r_out: float,
+        segments: int,
+        swatch: str,
+        vcol: tuple[float, float, float, float] = (1.0, 0.0, 0.0, 0.0),
+        uv1: tuple[float, float] = (0.0, 0.0),
+    ) -> None:
+        for i in range(segments):
+            a0 = (2.0 * math.pi * i) / segments
+            a1 = (2.0 * math.pi * (i + 1)) / segments
+            ca0, sa0 = math.cos(a0), math.sin(a0)
+            ca1, sa1 = math.cos(a1), math.sin(a1)
+            ob0 = (cx + ca0 * r_out, y0, cz + sa0 * r_out)
+            ob1 = (cx + ca1 * r_out, y0, cz + sa1 * r_out)
+            ot1 = (cx + ca1 * r_out, y1, cz + sa1 * r_out)
+            ot0 = (cx + ca0 * r_out, y1, cz + sa0 * r_out)
+            ib0 = (cx + ca0 * r_in, y0, cz + sa0 * r_in)
+            ib1 = (cx + ca1 * r_in, y0, cz + sa1 * r_in)
+            it1 = (cx + ca1 * r_in, y1, cz + sa1 * r_in)
+            it0 = (cx + ca0 * r_in, y1, cz + sa0 * r_in)
+            self.add_quad(ob0, ot0, ot1, ob1, swatch, vcol, uv1)
+            self.add_quad(ib0, ib1, it1, it0, swatch, vcol, uv1)
+            self.add_quad(ot0, it0, it1, ot1, swatch, vcol, uv1)
+            self.add_quad(ob0, ob1, ib1, ib0, swatch, vcol, uv1)
+
+    def add_hollow_cylinder_x(
+        self,
+        x0: float,
+        x1: float,
+        cy: float,
+        cz: float,
+        r_in: float,
+        r_out: float,
+        segments: int,
+        swatch: str,
+        vcol: tuple[float, float, float, float] = (1.0, 0.0, 0.0, 0.0),
+        uv1: tuple[float, float] = (0.0, 0.0),
+    ) -> None:
+        for i in range(segments):
+            a0 = (2.0 * math.pi * i) / segments
+            a1 = (2.0 * math.pi * (i + 1)) / segments
+            ca0, sa0 = math.cos(a0), math.sin(a0)
+            ca1, sa1 = math.cos(a1), math.sin(a1)
+            ob0 = (x0, cy + ca0 * r_out, cz + sa0 * r_out)
+            ob1 = (x0, cy + ca1 * r_out, cz + sa1 * r_out)
+            ot1 = (x1, cy + ca1 * r_out, cz + sa1 * r_out)
+            ot0 = (x1, cy + ca0 * r_out, cz + sa0 * r_out)
+            ib0 = (x0, cy + ca0 * r_in, cz + sa0 * r_in)
+            ib1 = (x0, cy + ca1 * r_in, cz + sa1 * r_in)
+            it1 = (x1, cy + ca1 * r_in, cz + sa1 * r_in)
+            it0 = (x1, cy + ca0 * r_in, cz + sa0 * r_in)
+            self.add_quad(ob0, ob1, ot1, ot0, swatch, vcol, uv1)
+            self.add_quad(ib0, it0, it1, ib1, swatch, vcol, uv1)
+            self.add_quad(ot0, ot1, it1, it0, swatch, vcol, uv1)
+            self.add_quad(ob0, ib0, ib1, ob1, swatch, vcol, uv1)
 
     def add_lathe_y(
         self,
@@ -255,6 +904,7 @@ class MeshPart:
         cap_bottom: bool = False,
         cap_top: bool = False,
         vcol: tuple[float, float, float, float] = (1.0, 0.0, 0.0, 0.0),
+        uv1: tuple[float, float] = (0.0, 0.0),
     ) -> None:
         """Smooth-normal revolved surface around +Y (ordered from bottom y to top y) with CCW outward winding."""
         if len(profile_ry) < 2 or segments < 3:
@@ -293,6 +943,7 @@ class MeshPart:
                 self.normals.append((nx / nlen, ny_w / nlen, nz / nlen))
                 self.uvs.append((ux + (u_frac - 0.5) * 2.0 * hu, uy + (v_frac - 0.5) * 2.0 * hv))
                 self.colors.append(vcol)
+                self.uv1s.append(uv1)
 
         stride = segments + 1
         for r_idx in range(n_rings - 1):
@@ -311,6 +962,7 @@ class MeshPart:
             self.normals.append((0.0, -1.0, 0.0))
             self.uvs.append((ux, uy))
             self.colors.append(vcol)
+            self.uv1s.append(uv1)
             ring_start = len(self.positions)
             for s_idx in range(segments + 1):
                 ang = 2.0 * math.pi * s_idx / segments
@@ -318,6 +970,7 @@ class MeshPart:
                 self.normals.append((0.0, -1.0, 0.0))
                 self.uvs.append((ux, uy))
                 self.colors.append(vcol)
+                self.uv1s.append(uv1)
             for s_idx in range(segments):
                 self.indices.extend([c_idx, ring_start + s_idx, ring_start + s_idx + 1])
 
@@ -328,6 +981,7 @@ class MeshPart:
             self.normals.append((0.0, 1.0, 0.0))
             self.uvs.append((ux, uy))
             self.colors.append(vcol)
+            self.uv1s.append(uv1)
             ring_start = len(self.positions)
             for s_idx in range(segments + 1):
                 ang = 2.0 * math.pi * s_idx / segments
@@ -335,6 +989,7 @@ class MeshPart:
                 self.normals.append((0.0, 1.0, 0.0))
                 self.uvs.append((ux, uy))
                 self.colors.append(vcol)
+                self.uv1s.append(uv1)
             for s_idx in range(segments):
                 self.indices.extend([c_idx, ring_start + s_idx + 1, ring_start + s_idx])
 
@@ -351,6 +1006,7 @@ class MeshPart:
         swatch: str,
         cheek_fullness: float = 0.0,
         vcol: tuple[float, float, float, float] = (1.0, 0.0, 0.0, 0.0),
+        uv1: tuple[float, float] = (0.0, 0.0),
     ) -> None:
         """Smooth organic Studio Ghibli ellipsoid (with optional cheek fullness & chin taper) with outward CCW normals."""
         ux, uy = SWATCH_UV_LOOKUP[swatch]
@@ -382,6 +1038,7 @@ class MeshPart:
                 self.normals.append((nx / nlen, ny / nlen, nz / nlen))
                 self.uvs.append((ux + (s / sectors - 0.5) * 2.0 * hu, uy + (r / rings - 0.5) * 2.0 * hv))
                 self.colors.append(vcol)
+                self.uv1s.append(uv1)
 
         stride = sectors + 1
         for r in range(rings):
@@ -468,8 +1125,9 @@ class MeshPart:
         crown_center: tuple[float, float, float] | None = None,
         flutter_min: float = 0.15,
         flutter_max: float = 1.0,
+        craft_mat_id: float = 0.0,
     ) -> None:
-        """Foliage cluster with baked 75% spherized + 25% +Y normals & COLOR_0 [AO, SSS, phase, flutter]."""
+        """Foliage cluster with 75/25 normals, COLOR_0 [AO, windWeight, SSS, 0] & TEXCOORD_1 [phase, craftMatId]."""
         ux, uy = SWATCH_UV_LOOKUP[swatch]
         hu, hv = SWATCH_UV_HALF_EXTENT[swatch]
         ccx, ccy, ccz = crown_center if crown_center is not None else (cx, cy, cz)
@@ -498,11 +1156,12 @@ class MeshPart:
                 nlen = max(1e-6, math.sqrt(nx * nx + ny * ny + nz * nz))
                 ao = max(0.38, min(1.0, 0.55 + 0.45 * dy))
                 sss = max(0.0, min(1.0, (0.65 + 0.35 * sin_v) * sss_scale))
-                flutter = 0.0 if py <= 0.0 else max(flutter_min, min(flutter_max, flutter_min + (flutter_max - flutter_min) * (0.45 + 0.55 * sin_v)))
+                flutter = 0.0 if py <= 0.005 else max(flutter_min, min(flutter_max, flutter_min + (flutter_max - flutter_min) * (0.45 + 0.55 * sin_v)))
                 self.positions.append((px, py, pz))
                 self.normals.append((nx / nlen, ny / nlen, nz / nlen))
                 self.uvs.append((ux + (s / sectors - 0.5) * 2.0 * hu, uy + (r / rings - 0.5) * 2.0 * hv))
-                self.colors.append((ao, sss, wind_phase, flutter))
+                self.colors.append((ao, flutter, sss, 0.0))
+                self.uv1s.append((wind_phase, craft_mat_id))
 
         stride = sectors + 1
         for r in range(rings):
@@ -527,6 +1186,8 @@ class MeshPart:
         thickness: float = 0.008,
         up_normal_blend: float = 0.60,
         crown_center: tuple[float, float, float] | None = None,
+        sss_val: float = 0.55,
+        craft_mat_id: float = 0.0,
     ) -> None:
         """Two-sided cambered botanical ribbon/petal/frond tapering to a crisp tip (4*(N-1)-2 tris for N spine_pts)."""
         n_pts = len(spine_pts)
@@ -580,7 +1241,9 @@ class MeshPart:
                 camber = side_sign * hw * 0.16
                 ao = ao_start + (ao_end - ao_start) * t
                 flut = 0.0 if cy <= 0.005 else (flutter_start + (flutter_end - flutter_start) * (t**1.35))
-                vcol = (ao, 0.0, wind_phase, max(0.0, min(1.0, flut)))
+                sss_cur = max(0.0, min(1.0, sss_val * (0.55 + 0.45 * t)))
+                vcol = (ao, max(0.0, min(1.0, flut)), sss_cur, 0.0)
+                uv1_cur = (wind_phase, craft_mat_id)
                 n_baked = _baked_normal(cx, cy, cz, fnx * side_sign, fny * side_sign, fnz * side_sign)
 
                 p_left = (
@@ -603,6 +1266,7 @@ class MeshPart:
                     ]
                 )
                 self.colors.extend([vcol, vcol])
+                self.uv1s.extend([uv1_cur, uv1_cur])
                 ring_pairs.append((i_l, i_l + 1))
 
             # Crisp pointed tip vertex
@@ -618,7 +1282,8 @@ class MeshPart:
             self.positions.append(tip_pos)
             self.normals.append(_baked_normal(tx_p, ty_p, tz_p, fnx_t * side_sign, fny_t * side_sign, fnz_t * side_sign))
             self.uvs.append((ux, uy + 0.8 * hv))
-            self.colors.append((ao_end, 0.0, wind_phase, max(0.0, min(1.0, tip_flut))))
+            self.colors.append((ao_end, max(0.0, min(1.0, tip_flut)), max(0.0, min(1.0, sss_val)), 0.0))
+            self.uv1s.append((wind_phase, craft_mat_id))
 
             for seg_i in range(len(ring_pairs) - 1):
                 l0, r0 = ring_pairs[seg_i]
@@ -645,6 +1310,8 @@ class MeshPart:
         midrib_swatch: str = "backlit_foliage",
         wind_phase: float = 0.0,
         crown_center: tuple[float, float, float] | None = None,
+        sss_val: float = 0.65,
+        craft_mat_id: float = 0.0,
     ) -> None:
         """Broad tropical Vietnamese banana paddle frond (tàu lá chuối) with pale-chartreuse midrib & V-notched wind splits."""
         ca, sa = math.cos(azim_rad), math.sin(azim_rad)
@@ -681,6 +1348,8 @@ class MeshPart:
             flutter_end=0.98,
             ao_start=0.58,
             ao_end=0.98,
+            sss_val=sss_val * 0.65,
+            craft_mat_id=craft_mat_id,
         )
 
         # 2. Broad gull-wing oblong paddle half-laminas split by staggered V-shaped wind-tear clefts
@@ -705,9 +1374,7 @@ class MeshPart:
                 tx, ty, tz = p_b[0] - p_a[0], p_b[1] - p_a[1], p_b[2] - p_a[2]
                 tl = max(1e-6, math.sqrt(tx * tx + ty * ty + tz * tz))
                 tx, ty, tz = tx / tl, ty / tl, tz / tl
-                # Lateral vector tilted downward by dihedral_rad: L = lat_sign * cos_d * side - sin_d * Y
                 lx_v, ly_v, lz_v = lat_sign * cos_d * sx, -sin_d, lat_sign * cos_d * sz
-                # Cross product: for right (+side) T x L points down unless reversed -> ensure +Y upper face
                 fnx = ty * lz_v - tz * ly_v
                 fny = tz * lx_v - tx * lz_v
                 fnz = tx * ly_v - ty * lx_v
@@ -721,7 +1388,6 @@ class MeshPart:
                     out_ref = (fnx * face_sign, fny * face_sign, fnz * face_sign)
                     off = face_sign * 0.0038
                     for idx_s, sm in enumerate(s_samples):
-                        # Narrower cleft gap at midrib, wider V-notch at outer margin
                         s_in = max(0.0, min(1.0, sm + (-0.012 if idx_s == 0 and s0 > 0.0 else (0.012 if idx_s == 2 and s1 < 1.0 else 0.0))))
                         u_in = 0.17 + 0.83 * s_in
                         u_out = 0.17 + 0.83 * sm
@@ -744,6 +1410,8 @@ class MeshPart:
                         ao_out = 0.68 + 0.32 * u_out
                         flut_in = 0.0 if pin[1] <= 0.005 else min(1.0, 0.22 + 0.74 * (u_in**1.20))
                         flut_out = 0.0 if pout[1] <= 0.005 else min(1.0, 0.62 + 0.38 * (min(1.0, u_out / 0.72) ** 0.70))
+                        sss_in = max(0.0, min(1.0, sss_val * (0.65 + 0.25 * u_in)))
+                        sss_out = max(0.0, min(1.0, sss_val * (0.75 + 0.25 * u_out)))
 
                         n_in = _crown_normal(*pin)
                         n_out = _crown_normal(*pout)
@@ -758,8 +1426,14 @@ class MeshPart:
                         )
                         self.colors.extend(
                             [
-                                (ao_in, 0.0, wind_phase, flut_in),
-                                (ao_out, 0.0, wind_phase, flut_out),
+                                (ao_in, flut_in, sss_in, 0.0),
+                                (ao_out, flut_out, sss_out, 0.0),
+                            ]
+                        )
+                        self.uv1s.extend(
+                            [
+                                (wind_phase, craft_mat_id),
+                                (wind_phase, craft_mat_id),
                             ]
                         )
                         ring_pairs.append((base_v, base_v + 1))
@@ -783,6 +1457,10 @@ class MeshPart:
         ao_end: float = 0.92,
         rib_amp: float = 0.0,
         cap_end: bool = False,
+        sss_val: float = 0.0,
+        craft_mat_id: float = 0.0,
+        night_glow: float = 0.0,
+        cap_start: bool = False,
     ) -> None:
         """Smooth parallel-transported 3D tube along curved spine (2*(len(pts)-1)*sides tris)."""
         n_rings = len(pts)
@@ -823,7 +1501,8 @@ class MeshPart:
             rad_base = radii[k]
             ao = ao_start + (ao_end - ao_start) * v_frac
             flut = 0.0 if cy <= 0.005 else (flutter_start + (flutter_end - flutter_start) * (v_frac**1.4))
-            vcol = (ao, 0.0, wind_phase, max(0.0, min(1.0, flut)))
+            vcol = (ao, max(0.0, min(1.0, flut)), max(0.0, min(1.0, sss_val)), night_glow)
+            uv1_cur = (wind_phase, craft_mat_id)
 
             r_start = len(self.positions)
             ring_bases.append(r_start)
@@ -842,6 +1521,7 @@ class MeshPart:
                 self.normals.append((gnx / gnl, gny / gnl, gnz / gnl))
                 self.uvs.append((ux + (s / sides - 0.5) * 1.6 * hu, uy + (v_frac - 0.5) * 1.6 * hv))
                 self.colors.append(vcol)
+                self.uv1s.append(uv1_cur)
 
         for k in range(n_rings - 1):
             b0 = ring_bases[k]
@@ -862,6 +1542,21 @@ class MeshPart:
                 self._emit_tri_outward(i0, i3, i2, out_ref)
                 self._emit_tri_outward(i0, i2, i1, out_ref)
 
+        if cap_start and radii[0] > 1e-4:
+            cx_s, cy_s, cz_s = pts[0]
+            tk_s = (-tangents[0][0], -tangents[0][1], -tangents[0][2])
+            flut_s = 0.0 if cy_s <= 0.005 else flutter_start
+            c_idx = len(self.positions)
+            self.positions.append((cx_s, cy_s, cz_s))
+            self.normals.append(tk_s)
+            self.uvs.append((ux, uy))
+            self.colors.append((ao_start, max(0.0, min(1.0, flut_s)), max(0.0, min(1.0, sss_val)), night_glow))
+            self.uv1s.append((wind_phase, craft_mat_id))
+            b_first = ring_bases[0]
+            for s in range(sides):
+                s_next = (s + 1) % sides
+                self._emit_tri_outward(c_idx, b_first + s_next, b_first + s, tk_s)
+
         if cap_end and radii[-1] > 1e-4:
             cx_e, cy_e, cz_e = pts[-1]
             tk_e = tangents[-1]
@@ -870,11 +1565,45 @@ class MeshPart:
             self.positions.append((cx_e, cy_e, cz_e))
             self.normals.append(tk_e)
             self.uvs.append((ux, uy))
-            self.colors.append((ao_end, 0.0, wind_phase, max(0.0, min(1.0, flut_e))))
+            self.colors.append((ao_end, max(0.0, min(1.0, flut_e)), max(0.0, min(1.0, sss_val)), night_glow))
+            self.uv1s.append((wind_phase, craft_mat_id))
             b_last = ring_bases[-1]
             for s in range(sides):
                 s_next = (s + 1) % sides
                 self._emit_tri_outward(c_idx, b_last + s, b_last + s_next, tk_e)
+
+    def add_tube_along_polyline(
+        self,
+        pts: list[tuple[float, float, float]],
+        r_start: float,
+        r_end: float,
+        sides: int,
+        swatch: str,
+        vcol: tuple[float, float, float, float] = (1.0, 0.0, 0.0, 0.0),
+        uv1: tuple[float, float] = (0.0, 0.0),
+        cap_ends: bool = False,
+    ) -> None:
+        """Rigid/articulated polyline tube with exact vcol and uv1 propagation and optional end caps."""
+        n_pts = len(pts)
+        if n_pts < 2 or sides < 3:
+            return
+        radii = [r_start + (r_end - r_start) * (i / (n_pts - 1)) for i in range(n_pts)]
+        self.add_curved_tube(
+            pts=pts,
+            radii=radii,
+            sides=sides,
+            swatch=swatch,
+            wind_phase=uv1[0],
+            flutter_start=vcol[1],
+            flutter_end=vcol[1],
+            ao_start=vcol[0],
+            ao_end=vcol[0],
+            cap_end=cap_ends,
+            sss_val=vcol[2],
+            craft_mat_id=uv1[1],
+            night_glow=vcol[3],
+            cap_start=cap_ends,
+        )
 
 
 @dataclass
@@ -955,16 +1684,30 @@ def export_glb(
             nrm_arr = np.asarray(spec.mesh.normals, dtype=np.float32)
             uv_arr = np.asarray(spec.mesh.uvs, dtype=np.float32)
             col_arr = np.asarray(spec.mesh.colors, dtype=np.float32)
-            idx_arr = np.asarray(spec.mesh.indices, dtype=np.uint16)
+            uv1_list = spec.mesh.uv1s if len(spec.mesh.uv1s) == len(spec.mesh.positions) else [(0.0, 0.0)] * len(spec.mesh.positions)
+            uv1_arr = np.asarray(uv1_list, dtype=np.float32)
+            n_verts = int(pos_arr.shape[0])
+            if not (n_verts == nrm_arr.shape[0] == uv_arr.shape[0] == col_arr.shape[0] == uv1_arr.shape[0]):
+                raise ValueError(
+                    f"Mesh attribute length mismatch in {out_path.name}:{spec.name}: "
+                    f"pos={n_verts}, nrm={nrm_arr.shape[0]}, uv0={uv_arr.shape[0]}, col={col_arr.shape[0]}, uv1={uv1_arr.shape[0]}"
+                )
+            if n_verts > 65535 or max(spec.mesh.indices) >= 65535:
+                idx_arr = np.asarray(spec.mesh.indices, dtype=np.uint32)
+                idx_ctype = 5125
+            else:
+                idx_arr = np.asarray(spec.mesh.indices, dtype=np.uint16)
+                idx_ctype = 5123
 
-            total_verts += int(pos_arr.shape[0])
+            total_verts += n_verts
             total_tris += int(idx_arr.shape[0]) // 3
 
             pos_acc = _append_accessor(pos_arr, 5126, "VEC3", 34962, include_minmax=True)
             nrm_acc = _append_accessor(nrm_arr, 5126, "VEC3", 34962)
             uv_acc = _append_accessor(uv_arr, 5126, "VEC2", 34962)
+            uv1_acc = _append_accessor(uv1_arr, 5126, "VEC2", 34962)
             col_acc = _append_accessor(col_arr, 5126, "VEC4", 34962)
-            idx_acc = _append_accessor(idx_arr, 5123, "SCALAR", 34963)
+            idx_acc = _append_accessor(idx_arr, idx_ctype, "SCALAR", 34963)
 
             mesh_idx = len(meshes_json)
             meshes_json.append(
@@ -976,6 +1719,7 @@ def export_glb(
                                 "POSITION": pos_acc,
                                 "NORMAL": nrm_acc,
                                 "TEXCOORD_0": uv_acc,
+                                "TEXCOORD_1": uv1_acc,
                                 "COLOR_0": col_acc,
                             },
                             "indices": idx_acc,
@@ -997,7 +1741,7 @@ def export_glb(
     gltf_dict: dict[str, Any] = {
         "asset": {
             "version": "2.0",
-            "generator": "FreeGuy Clean-Slate GLB Builder v1.0 (Kazuo Oga URP)",
+            "generator": "FreeGuy Clean-Slate GLB Builder v2.0 (Kazuo Oga URP)",
         },
         "scene": 0,
         "scenes": [{"name": out_path.stem, "nodes": root_indices}],
@@ -1134,7 +1878,7 @@ def _build_all_assets() -> list[tuple[str, str, list[GlbNodeSpec]]]:
     stilt.add_box(0.0, 3.9, 0.0, 8.8, 2.9, 6.8, "dark_teak_timber")
     stilt.add_gable_roof(0.0, 5.3, 0.0, 10.8, 2.8, 8.8, "palm_thatch")
     win_glow = MeshPart()
-    win_glow.add_box(0.0, 3.9, 3.45, 2.4, 1.1, 0.12, "lantern_amber", vcol=(1.0, 1.0, 0.0, 0.0))
+    win_glow.add_box(0.0, 3.9, 3.45, 2.4, 1.1, 0.12, "lantern_amber", vcol=(1.0, 0.0, 0.0, 0.92))
     stair = MeshPart()
     stair.add_box(3.2, 1.1, 4.6, 1.4, 2.4, 1.8, "warm_bamboo")
     assets.append(
@@ -1163,7 +1907,7 @@ def _build_all_assets() -> list[tuple[str, str, list[GlbNodeSpec]]]:
     raft.add_gable_roof(0.0, 2.95, -0.6, 5.6, 1.3, 6.2, "terracotta_roof")
     lantern = MeshPart()
     lantern.add_box(0.0, 1.4, 0.0, 0.14, 2.4, 0.14, "dark_teak_timber")
-    lantern.add_box(0.0, 2.5, 0.25, 0.38, 0.48, 0.38, "lantern_amber", vcol=(1.0, 1.0, 0.0, 0.0))
+    lantern.add_box(0.0, 2.5, 0.25, 0.38, 0.48, 0.38, "lantern_amber", vcol=(1.0, 0.0, 0.0, 0.95))
     assets.append(
         (
             "floating_fish_raft.glb",
@@ -1259,7 +2003,19 @@ def _build_all_assets() -> list[tuple[str, str, list[GlbNodeSpec]]]:
     # 9. Foliage Bamboo & Ancient Shan Tuyết Tea
     culms = MeshPart()
     for bx, bz, h_top in ((-0.35, -0.2, 6.2), (0.32, -0.15, 6.8), (0.0, 0.35, 5.8)):
-        culms.add_cylinder_y(bx, -0.4, h_top, bz, 0.11, 0.06, 6, "warm_bamboo", vcol=(0.75, 0.2, 0.3, 0.25))
+        culms.add_curved_tube(
+            pts=[(bx, -0.4, bz), (bx, 0.0, bz), (bx, h_top * 0.5, bz), (bx, h_top, bz)],
+            radii=[0.11, 0.105, 0.085, 0.06],
+            sides=6,
+            swatch="warm_bamboo",
+            wind_phase=0.30,
+            flutter_start=0.0,
+            flutter_end=0.35,
+            ao_start=0.55,
+            ao_end=0.90,
+            sss_val=0.18,
+            cap_end=True,
+        )
     leaves = MeshPart()
     leaves.add_crown_ellipsoid(0.0, 5.8, 0.0, 1.8, 1.6, 1.8, 6, 8, "backlit_foliage", 0.33)
     assets.append(
@@ -1281,7 +2037,7 @@ def _build_all_assets() -> list[tuple[str, str, list[GlbNodeSpec]]]:
     # 10. Karst Limestone Outcrop / Boulder (-2.0m embed skirt)
     boulder = MeshPart()
     boulder.add_cylinder_y(0.0, -2.0, 2.8, 0.0, 2.4, 1.3, 7, "karst_limestone")
-    boulder.add_crown_ellipsoid(0.0, 2.7, 0.0, 1.4, 0.65, 1.3, 4, 7, "spring_meadow", 0.0)
+    boulder.add_crown_ellipsoid(0.0, 2.7, 0.0, 1.4, 0.65, 1.3, 4, 7, "spring_meadow", 0.0, sss_scale=0.0, flutter_min=0.0, flutter_max=0.0)
     assets.append(
         (
             "karst_limestone_boulder.glb",
@@ -1315,459 +2071,27 @@ def _build_all_assets() -> list[tuple[str, str, list[GlbNodeSpec]]]:
         )
     )
 
-    # 12. Vehicle: Mountain Scooter (+Z forward, articulated wheels & fork)
-    sc_body = MeshPart()
-    sc_body.add_box(0.0, 0.58, -0.1, 0.48, 0.46, 1.35, "dao_crimson_trim")
-    sc_body.add_box(0.0, 0.84, -0.25, 0.42, 0.16, 0.75, "dark_teak_timber")  # seat
-    wheel_f = MeshPart()
-    wheel_f.add_cylinder_y(0.0, -0.08, 0.08, 0.0, 0.28, 0.28, 10, "oxide_steel")
-    wheel_r = MeshPart()
-    wheel_r.add_cylinder_y(0.0, -0.08, 0.08, 0.0, 0.28, 0.28, 10, "oxide_steel")
-    fork = MeshPart()
-    fork.add_box(0.0, 0.35, 0.0, 0.68, 0.10, 0.12, "oxide_steel")
-    hlight = MeshPart()
-    hlight.add_box(0.0, 0.0, 0.12, 0.18, 0.16, 0.12, "lantern_amber", vcol=(1.0, 1.0, 0.0, 0.0))
-    assets.append(
-        (
-            "vehicle_mountain_scooter.glb",
-            "docs/na_hang_ghibli_refs/gam_river_bridge",
-            [
-                GlbNodeSpec(
-                    name="MountainScooterRoot",
-                    mesh=sc_body,
-                    children=[
-                        GlbNodeSpec(name="WheelFront", translation=(0.0, 0.28, 0.65), mesh=wheel_f),
-                        GlbNodeSpec(name="WheelRear", translation=(0.0, 0.28, -0.62), mesh=wheel_r),
-                        GlbNodeSpec(
-                            name="SteeringFork",
-                            translation=(0.0, 0.72, 0.52),
-                            mesh=fork,
-                            children=[GlbNodeSpec(name="HeadlightCone", translation=(0.0, 0.34, 0.05), mesh=hlight)],
-                        ),
-                    ],
-                )
-            ],
-        )
-    )
-
-    # 13. Clean-Slate 24+ Bone Humanoid Ghibli Villager Rig + 5-Panel Áo Chàm + 7D Sockets
-    def _build_upturned_slipper_foot() -> tuple[MeshPart, MeshPart]:
-        """Sculpted Tày/Dao embroidered cloth slipper (hài thêu, ref_01.jpg) flush at world y = 0.000m."""
-        foot_m = MeshPart()
-        # Flat grounded sole pad: local y in [-0.060, -0.044] -> world y = 0.000m at ankle y = 0.060m
-        foot_m.add_box(0.0, -0.052, 0.018, 0.092, 0.016, 0.146, "dark_teak_timber")
-        # Contoured cloth slipper heel & vamp upper (clamped strictly >= -0.048 locally)
-        foot_m.add_lathe_y(
-            0.0,
-            0.012,
-            [(0.045, -0.046), (0.048, -0.022), (0.041, 0.004), (0.036, 0.016)],
-            10,
-            "dao_crimson_trim",
-            scale_x=0.96,
-            scale_z=1.55,
-            cap_top=True,
-        )
-
-        # Upturned slipper toe cap (LeftToes / RightToes at (0, -0.045, 0.090) -> world y = 0.015m)
-        # Sole starts at local y = -0.015m (world y = 0.000m) and sweeps gracefully upward to +0.022m at tip
-        toe_m = MeshPart()
-        segs_z = 4
-        for iz in range(segs_z):
-            t0 = iz / segs_z
-            t1 = (iz + 1) / segs_z
-
-            def _ring(t: float) -> tuple[float, float, float, float]:
-                z = t * 0.062
-                hw = 0.044 * (1.0 - 0.72 * (t**1.25))
-                y_bot = -0.015 + (t**1.7) * 0.028
-                y_top = 0.014 + (t**1.35) * 0.018 * (1.0 - 0.25 * t)
-                return hw, y_bot, y_top, z
-
-            hw0, yb0, yt0, z0 = _ring(t0)
-            hw1, yb1, yt1, z1 = _ring(t1)
-            sw_top = "dao_crimson_trim" if iz < 2 else "industrial_ochre"
-            # Top arch, bottom upturned sole, left & right sides (CCW outward)
-            toe_m.add_quad((-hw0, yt0, z0), (-hw1, yt1, z1), (hw1, yt1, z1), (hw0, yt0, z0), sw_top)
-            toe_m.add_quad((-hw0, yb0, z0), (hw0, yb0, z0), (hw1, yb1, z1), (-hw1, yb1, z1), "dark_teak_timber")
-            toe_m.add_quad((hw0, yb0, z0), (hw0, yt0, z0), (hw1, yt1, z1), (hw1, yb1, z1), sw_top)
-            toe_m.add_quad((-hw0, yb0, z0), (-hw1, yb1, z1), (-hw1, yt1, z1), (-hw0, yt0, z0), sw_top)
-        return foot_m, toe_m
-
-    def _build_sculpted_hand(side_sign: float) -> MeshPart:
-        """Organic Studio Ghibli warm-skin palm with articulated thumb silhouette."""
-        hm = MeshPart()
-        hm.add_sculpted_ellipsoid(0.0, -0.042, 0.004, 0.030, 0.044, 0.022, 6, 8, "warm_skin_tone")
-        hm.add_sculpted_ellipsoid(
-            -side_sign * 0.024, -0.028, 0.018, 0.013, 0.022, 0.013, 5, 6, "warm_skin_tone"
-        )
-        return hm
-
-    # Socket default meshes (clean lathe/sculpted topology)
-    hat_non_la = MeshPart()
-    hat_non_la.add_lathe_y(
-        0.0,
-        0.0,
-        [(0.31, -0.01), (0.22, 0.055), (0.11, 0.12), (0.012, 0.175)],
-        16,
-        "palm_thatch",
-        cap_top=True,
-    )
-    hat_non_la.add_lathe_y(0.0, 0.0, [(0.312, -0.016), (0.315, -0.004)], 16, "warm_bamboo")
-
-    glasses = MeshPart()
-    for gx in (-0.040, 0.040):
-        glasses.add_lathe_y(gx, 0.0, [(0.024, -0.006), (0.026, 0.006)], 10, "oxide_steel")
-    glasses.add_box(0.0, 0.0, 0.0, 0.032, 0.008, 0.008, "oxide_steel")
-
-    prop_basket = MeshPart()
-    prop_basket.add_lathe_y(
-        0.0,
-        0.0,
-        [(0.075, -0.17), (0.105, -0.10), (0.128, -0.01), (0.138, 0.06)],
-        12,
-        "warm_bamboo",
-        cap_bottom=True,
-    )
-    prop_basket.add_sculpted_ellipsoid(0.0, 0.055, 0.0, 0.115, 0.038, 0.115, 5, 8, "spring_meadow")
-
-    # Sculpted Ghibli Head + Nose Bridge + Bilateral Ears + Hair Chignon + Jaw + Eyes
-    head_mesh = MeshPart()
-    # Cranium + soft Ghibli cheeks
-    head_mesh.add_sculpted_ellipsoid(
-        0.0, 0.112, 0.0, 0.106, 0.120, 0.110, 8, 12, "warm_skin_tone", cheek_fullness=0.09
-    )
-    # 3D sculpted nose bridge & rosy Ghibli cheeks
-    head_mesh.add_sculpted_ellipsoid(0.0, 0.098, 0.110, 0.015, 0.022, 0.022, 4, 6, "warm_skin_tone")
-    for s_ear in (-1.0, 1.0):
-        # Sculpted outer ear + subtle silver Tày hoop earring
-        head_mesh.add_sculpted_ellipsoid(
-            s_ear * 0.104, 0.102, -0.006, 0.015, 0.028, 0.020, 4, 6, "warm_skin_tone"
-        )
-        head_mesh.add_box(s_ear * 0.108, 0.074, -0.006, 0.006, 0.020, 0.020, "weathered_concrete")
-        # Gouache eyebrow arc
-        head_mesh.add_box(s_ear * 0.038, 0.146, 0.098, 0.030, 0.007, 0.008, "dark_teak_timber")
-    # Sculpted dark indigo-black hair cap + rear Tày chignon bun (búi tóc)
-    head_mesh.add_sculpted_ellipsoid(0.0, 0.138, -0.014, 0.111, 0.106, 0.114, 7, 10, "tay_indigo_cloth")
-    head_mesh.add_sculpted_ellipsoid(0.0, 0.118, -0.122, 0.048, 0.046, 0.046, 5, 7, "dark_teak_timber")
-
-    jaw_mesh = MeshPart()
-    jaw_mesh.add_sculpted_ellipsoid(0.0, -0.008, 0.032, 0.048, 0.026, 0.042, 4, 7, "warm_skin_tone")
-    jaw_mesh.add_box(0.0, 0.012, 0.064, 0.028, 0.006, 0.008, "dao_crimson_trim")  # warm Ghibli smile
-
-    def _build_eye_mesh(side_sign: float) -> MeshPart:
-        em = MeshPart()
-        em.add_sculpted_ellipsoid(0.0, 0.0, 0.0, 0.016, 0.019, 0.010, 4, 6, "weathered_concrete")  # sclera
-        em.add_sculpted_ellipsoid(0.0, 0.0, 0.006, 0.011, 0.014, 0.007, 4, 6, "dark_teak_timber")  # warm iris
-        em.add_sculpted_ellipsoid(
-            side_sign * 0.004, 0.005, 0.011, 0.004, 0.004, 0.003, 3, 5, "lantern_amber"
-        )  # catchlight
-        return em
-
-    scarf_tail_0_mesh = MeshPart()
-    scarf_tail_0_mesh.add_curved_cloth_panel(0.12, 0.14, 0.13, -0.006, -0.012, 0.016, 3, 2, "dao_crimson_trim")
-    scarf_tail_1_mesh = MeshPart()
-    scarf_tail_1_mesh.add_curved_cloth_panel(
-        0.14, 0.11, 0.12, -0.004, -0.016, 0.014, 3, 2, "dao_crimson_trim", trim_swatch="industrial_ochre"
-    )
-
-    head_node = GlbNodeSpec(
-        name="Head",
-        translation=(0.0, 0.08, 0.0),
-        mesh=head_mesh,
-        children=[
-            GlbNodeSpec(name="Jaw", translation=(0.0, 0.042, 0.036), mesh=jaw_mesh),
-            GlbNodeSpec(name="EyeL", translation=(-0.038, 0.116, 0.098), mesh=_build_eye_mesh(-1.0)),
-            GlbNodeSpec(name="EyeR", translation=(0.038, 0.116, 0.098), mesh=_build_eye_mesh(1.0)),
-            GlbNodeSpec(
-                name="HeadHatSocket",
-                translation=(0.0, 0.215, 0.0),
-                children=[GlbNodeSpec(name="ConicalNonLaMesh", mesh=hat_non_la)],
-            ),
-            GlbNodeSpec(
-                name="FaceGlassesSocket",
-                translation=(0.0, 0.116, 0.112),
-                children=[GlbNodeSpec(name="GlassesMesh", mesh=glasses)],
-            ),
-            GlbNodeSpec(
-                name="HeadscarfTail_0",
-                translation=(0.0, 0.135, -0.112),
-                mesh=scarf_tail_0_mesh,
-                children=[
-                    GlbNodeSpec(name="HeadscarfTail_1", translation=(0.0, -0.13, -0.012), mesh=scarf_tail_1_mesh)
-                ],
-            ),
-        ],
-    )
-
-    neck_mesh = MeshPart()
-    neck_mesh.add_lathe_y(0.0, 0.0, [(0.044, -0.01), (0.038, 0.045), (0.036, 0.09)], 10, "warm_skin_tone")
-    neck_node = GlbNodeSpec(
-        name="Neck",
-        translation=(0.0, 0.26, 0.0),
-        mesh=neck_mesh,
-        children=[head_node],
-    )
-
-    # Bilateral Clavicle/Shoulder -> Tapered Upper Sleeve -> Flared Forearm Cuff -> Sculpted Hand + Prop Socket
-    def _build_clavicle_mesh(side_sign: float) -> MeshPart:
-        cm = MeshPart()
-        cm.add_sculpted_ellipsoid(side_sign * 0.055, -0.005, 0.0, 0.068, 0.042, 0.056, 5, 8, "tay_indigo_cloth")
-        return cm
-
-    upper_arm_mesh = MeshPart()
-    upper_arm_mesh.add_lathe_y(
-        0.0, 0.0, [(0.042, -0.23), (0.046, -0.12), (0.052, 0.0), (0.044, 0.02)], 10, "tay_indigo_cloth", cap_top=True
-    )
-
-    lower_arm_mesh = MeshPart()
-    # Wide Tày indigo forearm sleeve + pale indigo woven cuff trim (ref_01.jpg)
-    lower_arm_mesh.add_lathe_y(
-        0.0, 0.0, [(0.050, -0.185), (0.046, -0.09), (0.041, 0.01)], 10, "tay_indigo_cloth"
-    )
-    lower_arm_mesh.add_lathe_y(
-        0.0, 0.0, [(0.052, -0.21), (0.051, -0.185)], 10, "weathered_concrete", cap_bottom=True
-    )
-
-    l_hand = GlbNodeSpec(
-        name="LeftHand",
-        translation=(0.0, -0.21, 0.0),
-        mesh=_build_sculpted_hand(-1.0),
-        children=[GlbNodeSpec(name="LeftHandPropSocket", translation=(0.0, -0.05, 0.055))],
-    )
-    l_low_arm = GlbNodeSpec(
-        name="LeftLowerArm", translation=(0.0, -0.23, 0.0), mesh=lower_arm_mesh, children=[l_hand]
-    )
-    l_up_arm = GlbNodeSpec(
-        name="LeftUpperArm", translation=(-0.115, -0.01, 0.0), mesh=upper_arm_mesh, children=[l_low_arm]
-    )
-    l_shoulder = GlbNodeSpec(
-        name="LeftShoulder", translation=(-0.065, 0.22, 0.0), mesh=_build_clavicle_mesh(-1.0), children=[l_up_arm]
-    )
-
-    r_hand = GlbNodeSpec(
-        name="RightHand",
-        translation=(0.0, -0.21, 0.0),
-        mesh=_build_sculpted_hand(1.0),
-        children=[
-            GlbNodeSpec(
-                name="RightHandPropSocket",
-                translation=(0.0, -0.05, 0.055),
-                children=[GlbNodeSpec(name="DefaultTeaBasketProp", mesh=prop_basket)],
-            )
-        ],
-    )
-    r_low_arm = GlbNodeSpec(
-        name="RightLowerArm", translation=(0.0, -0.23, 0.0), mesh=lower_arm_mesh, children=[r_hand]
-    )
-    r_up_arm = GlbNodeSpec(
-        name="RightUpperArm", translation=(0.115, -0.01, 0.0), mesh=upper_arm_mesh, children=[r_low_arm]
-    )
-    r_shoulder = GlbNodeSpec(
-        name="RightShoulder", translation=(0.065, 0.22, 0.0), mesh=_build_clavicle_mesh(1.0), children=[r_up_arm]
-    )
-
-    # Contoured 5-Panel Áo Chàm Chest + Silver Kiềng Cổ Torque + Diagonal Right-Shoulder Button Placket
-    chest_mesh = MeshPart()
-    chest_mesh.add_lathe_y(
-        0.0,
-        0.0,
-        [(0.136, -0.01), (0.152, 0.09), (0.162, 0.19), (0.128, 0.25), (0.068, 0.268)],
-        14,
-        "tay_indigo_cloth",
-        scale_x=1.06,
-        scale_z=0.72,
-        cap_top=True,
-    )
-    # Silver Kiềng cổ neck torque ring
-    chest_mesh.add_lathe_y(
-        0.0, 0.008, [(0.078, 0.246), (0.084, 0.254), (0.076, 0.262)], 14, "weathered_concrete"
-    )
-    # Diagonal right-shoulder Áo chàm placket seam + brass/silver buttons (ref_01.jpg)
-    for b_idx in range(4):
-        bt = b_idx / 3.0
-        bx = 0.015 + bt * 0.115
-        by = 0.24 - bt * 0.19
-        bz = 0.088 + math.sin(bt * math.pi) * 0.024
-        chest_mesh.add_box(bx, by, bz, 0.014, 0.014, 0.012, "industrial_ochre")
-
-    chest_node = GlbNodeSpec(
-        name="Chest",
-        translation=(0.0, 0.18, 0.0),
-        mesh=chest_mesh,
-        children=[
-            neck_node,
-            l_shoulder,
-            r_shoulder,
-            GlbNodeSpec(name="BackPackSocket", translation=(0.0, 0.13, -0.118)),
-        ],
-    )
-
-    # Contoured Lumbar Spine + Wide Woven Waist Sash (Thắt lưng) + Spring-Bone Sash & Apron Chains
-    spine_mesh = MeshPart()
-    spine_mesh.add_lathe_y(
-        0.0,
-        0.0,
-        [(0.144, -0.01), (0.132, 0.07), (0.138, 0.185)],
-        14,
-        "tay_indigo_cloth",
-        scale_x=1.04,
-        scale_z=0.72,
-    )
-    # Wide dark waist sash band (ref_01.jpg)
-    spine_mesh.add_lathe_y(
-        0.0,
-        0.0,
-        [(0.148, 0.005), (0.145, 0.078)],
-        14,
-        "dark_teak_timber",
-        scale_x=1.05,
-        scale_z=0.75,
-    )
-
-    apron_0_mesh = MeshPart()
-    apron_0_mesh.add_curved_cloth_panel(0.19, 0.21, 0.14, 0.012, 0.008, 0.014, 4, 2, "dao_crimson_trim")
-    apron_1_mesh = MeshPart()
-    apron_1_mesh.add_curved_cloth_panel(
-        0.21, 0.23, 0.14, 0.010, 0.012, 0.014, 4, 2, "dao_crimson_trim", trim_swatch="industrial_ochre"
-    )
-
-    sash_0_mesh = MeshPart()
-    sash_0_mesh.add_curved_cloth_panel(0.065, 0.075, 0.14, -0.004, -0.010, 0.012, 2, 2, "dao_crimson_trim")
-    sash_1_mesh = MeshPart()
-    sash_1_mesh.add_curved_cloth_panel(
-        0.075, 0.060, 0.14, -0.004, -0.014, 0.012, 2, 2, "dao_crimson_trim", trim_swatch="lantern_amber"
-    )
-
-    spine_node = GlbNodeSpec(
-        name="Spine",
-        translation=(0.0, 0.06, 0.0),
-        mesh=spine_mesh,
-        children=[
-            chest_node,
-            GlbNodeSpec(
-                name="ApronHem_0",
-                translation=(0.0, 0.02, 0.106),
-                mesh=apron_0_mesh,
-                children=[GlbNodeSpec(name="ApronHem_1", translation=(0.0, -0.14, 0.008), mesh=apron_1_mesh)],
-            ),
-            GlbNodeSpec(
-                name="SashTail_0",
-                translation=(0.115, 0.03, -0.088),
-                mesh=sash_0_mesh,
-                children=[GlbNodeSpec(name="SashTail_1", translation=(0.0, -0.14, -0.010), mesh=sash_1_mesh)],
-            ),
-        ],
-    )
-
-    # Bilateral 3-Segment Lower Limbs: Thigh -> Wide Flared Indigo Trouser Calf -> Slipper Foot -> Upturned Toes
-    thigh_mesh = MeshPart()
-    thigh_mesh.add_lathe_y(
-        0.0, 0.0, [(0.064, -0.39), (0.072, -0.19), (0.078, 0.01)], 10, "tay_indigo_cloth", cap_top=True
-    )
-    calf_mesh = MeshPart()
-    # Authentic wide flared Tày indigo trousers (quần chàm ống rộng, ref_01.jpg)
-    calf_mesh.add_lathe_y(
-        0.0, 0.0, [(0.084, -0.35), (0.076, -0.18), (0.064, 0.01)], 10, "tay_indigo_cloth", cap_bottom=True
-    )
-
-    l_foot_mesh, l_toe_mesh = _build_upturned_slipper_foot()
-    r_foot_mesh, r_toe_mesh = _build_upturned_slipper_foot()
-
-    l_toes = GlbNodeSpec(name="LeftToes", translation=(0.0, -0.045, 0.090), mesh=l_toe_mesh)
-    l_foot = GlbNodeSpec(name="LeftFoot", translation=(0.0, -0.39, 0.0), mesh=l_foot_mesh, children=[l_toes])
-    l_low_leg = GlbNodeSpec(name="LeftLowerLeg", translation=(0.0, -0.39, 0.0), mesh=calf_mesh, children=[l_foot])
-    l_up_leg = GlbNodeSpec(name="LeftUpperLeg", translation=(-0.095, 0.0, 0.0), mesh=thigh_mesh, children=[l_low_leg])
-
-    r_toes = GlbNodeSpec(name="RightToes", translation=(0.0, -0.045, 0.090), mesh=r_toe_mesh)
-    r_foot = GlbNodeSpec(name="RightFoot", translation=(0.0, -0.39, 0.0), mesh=r_foot_mesh, children=[r_toes])
-    r_low_leg = GlbNodeSpec(name="RightLowerLeg", translation=(0.0, -0.39, 0.0), mesh=calf_mesh, children=[r_foot])
-    r_up_leg = GlbNodeSpec(name="RightUpperLeg", translation=(0.095, 0.0, 0.0), mesh=thigh_mesh, children=[r_low_leg])
-
-    # Split Front & Back 5-Panel Side-Slit Áo Chàm Skirt Panels (TunicHemFront / TunicHemBack, ref_01.jpg)
-    hem_front_mesh = MeshPart()
-    hem_front_mesh.add_curved_cloth_panel(0.28, 0.34, 0.34, 0.022, 0.014, 0.014, 5, 3, "tay_indigo_cloth")
-    hem_back_mesh = MeshPart()
-    hem_back_mesh.add_curved_cloth_panel(0.28, 0.35, 0.35, -0.022, -0.014, 0.014, 5, 3, "tay_indigo_cloth")
-
-    hips_mesh = MeshPart()
-    hips_mesh.add_sculpted_ellipsoid(0.0, 0.015, 0.0, 0.152, 0.068, 0.108, 5, 9, "tay_indigo_cloth")
-
-    hips_node = GlbNodeSpec(
-        name="Hips",
-        translation=(0.0, 0.84, 0.0),
-        mesh=hips_mesh,
-        children=[
-            spine_node,
-            l_up_leg,
-            r_up_leg,
-            GlbNodeSpec(name="TunicHemFront", translation=(0.0, 0.04, 0.088), mesh=hem_front_mesh),
-            GlbNodeSpec(name="TunicHemBack", translation=(0.0, 0.04, -0.088), mesh=hem_back_mesh),
-        ],
-    )
-    assets.append(
-        (
-            "character_ghibli_villager_base.glb",
-            "docs/na_hang_ghibli_refs/ghibli_tay_dao_characters",
-            [GlbNodeSpec(name="VillagerHumanoidRoot", children=[hips_node])],
-        )
-    )
-
-    # 14. Fauna: Na Hang Water Buffalo (Trâu Na Hang)
-    buf_body = MeshPart()
-    buf_body.add_box(0.0, 0.95, 0.0, 0.92, 0.85, 1.85, "oxide_steel")
-    for lx in (-0.34, 0.34):
-        for lz in (-0.65, 0.65):
-            buf_body.add_box(lx, 0.32, lz, 0.20, 0.65, 0.20, "oxide_steel")
-    buf_head = MeshPart()
-    buf_head.add_box(0.0, 0.0, 0.28, 0.52, 0.48, 0.58, "oxide_steel")
-    buf_head.add_box(-0.42, 0.22, 0.22, 0.48, 0.10, 0.14, "karst_limestone")  # left horn
-    buf_head.add_box(0.42, 0.22, 0.22, 0.48, 0.10, 0.14, "karst_limestone")  # right horn
-    buf_tail = MeshPart()
-    buf_tail.add_box(0.0, -0.25, -0.06, 0.08, 0.52, 0.08, "oxide_steel")
-    assets.append(
-        (
-            "fauna_water_buffalo.glb",
-            "docs/na_hang_ghibli_refs/nahang_water_buffalo_dog",
-            [
-                GlbNodeSpec(
-                    name="WaterBuffaloRoot",
-                    mesh=buf_body,
-                    children=[
-                        GlbNodeSpec(name="HeadPivot", translation=(0.0, 1.12, 0.92), mesh=buf_head),
-                        GlbNodeSpec(name="TailPivot", translation=(0.0, 1.10, -0.92), mesh=buf_tail),
-                    ],
-                )
-            ],
-        )
-    )
-
-    # 15. Fauna: White River Egret (Cò Trắng Sông Gâm)
-    eg_body = MeshPart()
-    eg_body.add_box(0.0, 0.42, 0.0, 0.22, 0.20, 0.48, "weathered_concrete")
-    eg_body.add_box(0.0, 0.64, 0.24, 0.09, 0.32, 0.09, "weathered_concrete")
-    eg_body.add_box(0.0, 0.76, 0.42, 0.05, 0.05, 0.26, "industrial_ochre")  # beak
-    wing_l = MeshPart()
-    wing_l.add_box(-0.34, 0.0, 0.0, 0.64, 0.04, 0.30, "weathered_concrete")
-    wing_r = MeshPart()
-    wing_r.add_box(0.34, 0.0, 0.0, 0.64, 0.04, 0.30, "weathered_concrete")
-    assets.append(
-        (
-            "fauna_mountain_egret.glb",
-            "docs/na_hang_ghibli_refs/nahang_poultry_egret_fauna",
-            [
-                GlbNodeSpec(
-                    name="MountainEgretRoot",
-                    mesh=eg_body,
-                    children=[
-                        GlbNodeSpec(name="WingLeft", translation=(-0.10, 0.48, 0.0), mesh=wing_l),
-                        GlbNodeSpec(name="WingRight", translation=(0.10, 0.48, 0.0), mesh=wing_r),
-                    ],
-                )
-            ],
+    # 12–15 + M3 Extensions: Villager, Modular Headgear/Props, 7 Articulated Fauna, Scooter & Wake-Free Watercraft
+    assets.extend(
+        build_m3_assets(
+            MeshPart=MeshPart,
+            GlbNodeSpec=GlbNodeSpec,
+            SWATCH_UV_LOOKUP=SWATCH_UV_LOOKUP,
+            SWATCH_UV_HALF_EXTENT=SWATCH_UV_HALF_EXTENT,
+            TILE_UV_RECTS=TILE_UV_RECTS,
+            SIGNBOARD_UV_RECTS=SIGNBOARD_UV_RECTS,
         )
     )
 
     assets.extend(_build_shared_ghibli_detail_assets())
+    assets.extend(
+        build_m2_hero_assets(
+            MeshPart=MeshPart,
+            GlbNodeSpec=GlbNodeSpec,
+            TILE_UV_RECTS=TILE_UV_RECTS,
+            SIGNBOARD_UV_RECTS=SIGNBOARD_UV_RECTS,
+        )
+    )
     return assets
 
 
@@ -1803,6 +2127,7 @@ def _build_shared_ghibli_detail_assets() -> list[tuple[str, str, list[GlbNodeSpe
             ao_start=0.45,
             ao_end=0.96,
             up_normal_blend=0.62,
+            craft_mat_id=0.75,
         )
 
     daylily_blooms = MeshPart()
@@ -1832,6 +2157,7 @@ def _build_shared_ghibli_detail_assets() -> list[tuple[str, str, list[GlbNodeSpe
             flutter_end=0.86,
             ao_start=0.48,
             ao_end=0.92,
+            craft_mat_id=0.75,
         )
         # 6-petal curved trumpet orange-gold daylily corolla + golden throat stamen core
         bloom_crown = (tx, top_y + 0.02, tz)
@@ -1856,9 +2182,10 @@ def _build_shared_ghibli_detail_assets() -> list[tuple[str, str, list[GlbNodeSpe
                 ao_end=1.0,
                 up_normal_blend=0.55,
                 crown_center=bloom_crown,
+                craft_mat_id=0.75,
             )
         daylily_blooms.add_crown_ellipsoid(
-            tx, top_y + 0.028, tz, 0.022, 0.024, 0.022, 2, 3, "sunflower_gold", phase, sss_scale=0.0, flutter_min=0.86, flutter_max=0.96
+            tx, top_y + 0.028, tz, 0.022, 0.024, 0.022, 2, 3, "sunflower_gold", phase, sss_scale=0.35, flutter_min=0.86, flutter_max=0.96, craft_mat_id=0.75
         )
         if s_idx < 3:
             # Unopened tapered golden-orange daylily bud on side pedicel
@@ -1866,7 +2193,7 @@ def _build_shared_ghibli_detail_assets() -> list[tuple[str, str, list[GlbNodeSpe
             bud_y = top_y - 0.065
             bud_z = tz + 0.04
             daylily_blooms.add_crown_ellipsoid(
-                bud_x, bud_y, bud_z, 0.016, 0.042, 0.016, 2, 4, "daylily_orange", phase, sss_scale=0.0, flutter_min=0.78, flutter_max=0.90
+                bud_x, bud_y, bud_z, 0.016, 0.042, 0.016, 2, 4, "daylily_orange", phase, sss_scale=0.35, flutter_min=0.78, flutter_max=0.90, craft_mat_id=0.75
             )
 
     assets.append(
@@ -1913,6 +2240,7 @@ def _build_shared_ghibli_detail_assets() -> list[tuple[str, str, list[GlbNodeSpe
             ao_start=0.46,
             ao_end=0.90,
             rib_amp=0.08,
+            craft_mat_id=0.75,
         )
         # 3 broad curved cordate (heart-shaped) leaves alternating along each stalk
         for l_i in range(3):
@@ -1939,6 +2267,7 @@ def _build_shared_ghibli_detail_assets() -> list[tuple[str, str, list[GlbNodeSpe
                 ao_start=0.55,
                 ao_end=0.95,
                 up_normal_blend=0.55,
+                craft_mat_id=0.75,
             )
 
         # Tilted sunflower head facing toward +Z/+Y summer sun (pitch ~36 deg)
@@ -1973,6 +2302,7 @@ def _build_shared_ghibli_detail_assets() -> list[tuple[str, str, list[GlbNodeSpe
             flutter_end=0.84,
             ao_start=0.52,
             ao_end=0.84,
+            craft_mat_id=0.75,
         )
         # Convex dark roasted-umber seed center
         sf_heads.add_crown_ellipsoid(
@@ -1990,6 +2320,7 @@ def _build_shared_ghibli_detail_assets() -> list[tuple[str, str, list[GlbNodeSpe
             crown_center=head_c,
             flutter_min=0.82,
             flutter_max=0.90,
+            craft_mat_id=0.75,
         )
         # 12 golden ray petals radiating around tilted disk rim
         for p_i in range(12):
@@ -2032,6 +2363,7 @@ def _build_shared_ghibli_detail_assets() -> list[tuple[str, str, list[GlbNodeSpe
                 ao_end=1.0,
                 up_normal_blend=0.42,
                 crown_center=head_c,
+                craft_mat_id=0.75,
             )
 
     assets.append(
@@ -2074,6 +2406,7 @@ def _build_shared_ghibli_detail_assets() -> list[tuple[str, str, list[GlbNodeSpe
             ao_start=0.45,
             ao_end=0.94,
             up_normal_blend=0.68,
+            craft_mat_id=0.75,
         )
 
     tap_flowers = MeshPart()
@@ -2101,6 +2434,7 @@ def _build_shared_ghibli_detail_assets() -> list[tuple[str, str, list[GlbNodeSpe
             wind_phase=phase,
             flutter_start=0.0,
             flutter_end=0.85,
+            craft_mat_id=0.75,
         )
         cc = (tx, stem_h + 0.01, tz)
         for p_i in range(n_petals):
@@ -2122,9 +2456,10 @@ def _build_shared_ghibli_detail_assets() -> list[tuple[str, str, list[GlbNodeSpe
                 ao_end=1.0,
                 up_normal_blend=0.58,
                 crown_center=cc,
+                craft_mat_id=0.75,
             )
         tap_flowers.add_crown_ellipsoid(
-            tx, stem_h + 0.012, tz, 0.016, 0.012, 0.016, 1, 3, center_swatch, phase, sss_scale=0.0, flutter_min=0.85, flutter_max=0.94
+            tx, stem_h + 0.012, tz, 0.016, 0.012, 0.016, 1, 3, center_swatch, phase, sss_scale=0.35, flutter_min=0.85, flutter_max=0.94, craft_mat_id=0.75
         )
 
     # 7 Cupped Scarlet-Vermilion Poppies (Ref 6 Howl & Ref 7 Kiki)
@@ -2163,6 +2498,7 @@ def _build_shared_ghibli_detail_assets() -> list[tuple[str, str, list[GlbNodeSpe
             wind_phase=ph_l,
             flutter_start=0.0,
             flutter_end=0.60,
+            craft_mat_id=0.75,
         )
         tap_flowers.add_curved_tube(
             pts=[
@@ -2180,6 +2516,8 @@ def _build_shared_ghibli_detail_assets() -> list[tuple[str, str, list[GlbNodeSpe
             ao_start=0.72,
             ao_end=1.0,
             rib_amp=0.18,
+            sss_val=0.45,
+            craft_mat_id=0.75,
         )
 
     # 4 Golden Buttercups (Ref 4 & Ref 6)
@@ -2199,6 +2537,7 @@ def _build_shared_ghibli_detail_assets() -> list[tuple[str, str, list[GlbNodeSpe
             wind_phase=ph_u,
             flutter_start=0.0,
             flutter_end=0.86,
+            craft_mat_id=0.75,
         )
         for u_i in range(3):
             ua = (2.0 * math.pi * u_i) / 3.0 + idx * 0.5
@@ -2218,6 +2557,7 @@ def _build_shared_ghibli_detail_assets() -> list[tuple[str, str, list[GlbNodeSpe
                 ao_start=0.86,
                 ao_end=1.0,
                 up_normal_blend=0.72,
+                craft_mat_id=0.75,
             )
 
     assets.append(
@@ -2417,6 +2757,7 @@ def _build_shared_ghibli_detail_assets() -> list[tuple[str, str, list[GlbNodeSpe
                 ao_start=0.52,
                 ao_end=0.98,
                 up_normal_blend=0.76,
+                craft_mat_id=0.75,
             )
         # Central tender sunlit chartreuse mạ non shoot (~0.38m tall)
         rice_mesh.add_cambered_blade(
@@ -2434,6 +2775,7 @@ def _build_shared_ghibli_detail_assets() -> list[tuple[str, str, list[GlbNodeSpe
             ao_start=0.62,
             ao_end=1.0,
             up_normal_blend=0.80,
+            craft_mat_id=0.75,
         )
 
     assets.append(
@@ -2485,6 +2827,7 @@ def _build_shared_ghibli_detail_assets() -> list[tuple[str, str, list[GlbNodeSpe
             8,
             "oxide_steel",
             vcol=(0.78, 0.0, 0.0, 0.0),
+            uv1=(0.0, 0.50),
         )
 
     pole_arms = MeshPart()
@@ -2507,6 +2850,7 @@ def _build_shared_ghibli_detail_assets() -> list[tuple[str, str, list[GlbNodeSpe
                 swatch="oxide_steel",
                 ao_start=0.68,
                 ao_end=0.82,
+                craft_mat_id=0.50,
             )
 
     # 6 Glazed white ceramic double-shed pin insulators across upper & lower cross-arms
@@ -2604,10 +2948,10 @@ def _build_shared_ghibli_detail_assets() -> list[tuple[str, str, list[GlbNodeSpe
     pond_turf = MeshPart()
     turf_center = (-0.18, 0.20, -0.32)
     pond_turf.add_crown_ellipsoid(
-        -0.38, 0.24, -0.28, 0.68, 0.22, 0.58, 4, 8, "spring_meadow", 0.18, sss_scale=0.0, crown_center=turf_center, flutter_min=0.0, flutter_max=0.18
+        -0.38, 0.24, -0.28, 0.68, 0.22, 0.58, 4, 8, "spring_meadow", 0.18, sss_scale=0.15, crown_center=turf_center, flutter_min=0.0, flutter_max=0.18, craft_mat_id=0.75
     )
     pond_turf.add_crown_ellipsoid(
-        0.42, 0.22, -0.34, 0.56, 0.20, 0.50, 3, 7, "golden_chartreuse", 0.52, sss_scale=0.0, crown_center=turf_center, flutter_min=0.0, flutter_max=0.18
+        0.42, 0.22, -0.34, 0.56, 0.20, 0.50, 3, 7, "golden_chartreuse", 0.52, sss_scale=0.15, crown_center=turf_center, flutter_min=0.0, flutter_max=0.18, craft_mat_id=0.75
     )
     # 10 Arching sedge/grass blades hugging the mossy stones
     for s_i in range(10):
@@ -2629,6 +2973,7 @@ def _build_shared_ghibli_detail_assets() -> list[tuple[str, str, list[GlbNodeSpe
             ao_start=0.55,
             ao_end=0.96,
             up_normal_blend=0.68,
+            craft_mat_id=0.75,
         )
     # 6 Multi-color Howl pond-islet blossoms crowning the emerald turf cushion
     islet_flowers = [
@@ -2660,9 +3005,10 @@ def _build_shared_ghibli_detail_assets() -> list[tuple[str, str, list[GlbNodeSpe
                 ao_end=1.0,
                 up_normal_blend=0.66,
                 crown_center=(fx, fy, fz),
+                craft_mat_id=0.75,
             )
         pond_turf.add_crown_ellipsoid(
-            fx, fy + 0.028, fz, 0.032, 0.020, 0.032, 1, 3, c_sw, ph_f, sss_scale=0.0, flutter_min=0.78, flutter_max=0.88
+            fx, fy + 0.028, fz, 0.032, 0.020, 0.032, 1, 3, c_sw, ph_f, sss_scale=0.35, flutter_min=0.78, flutter_max=0.88, craft_mat_id=0.75
         )
 
     assets.append(
@@ -3127,7 +3473,8 @@ def _build_vn_tropical_botanical_assets() -> list[tuple[str, str, list[GlbNodeSp
         8,
         "dao_crimson_trim",
         cap_top=True,
-        vcol=(0.90, 0.0, bunch_phase, 0.84),
+        vcol=(0.90, 0.45, 0.55, 0.0),
+        uv1=(bunch_phase, 0.0),
     )
     # 2 Curled lifting outer crimson bracts (mo bắp chuối cong mở) + ivory-amber floret cluster
     for br_az in (0.65, 3.80):
@@ -3580,7 +3927,7 @@ def main() -> int:
         records.append(meta)
 
     manifest = {
-        "schema_version": "1.1.0",
+        "schema_version": "2.0.0",
         "palette_atlas": str(atlas_path.relative_to(REPO_ROOT)),
         "web_kit_dir": str(WEB_KIT_DIR.relative_to(REPO_ROOT)),
         "material_law": {"roughness_min": 0.74, "metallic_max": 0.08},

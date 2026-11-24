@@ -17,16 +17,18 @@
  * Zero per-frame heap allocations (`snapshot` mutated in place).
  */
 
-export const CROWN_GEAR_TEETH = 24
-export const SAW_PINION_TEETH = 10
-export const BELLOWS_GEAR_TEETH = 16
-export const CAM_GEAR_TEETH = 18
-export const CAM_WIPER_COUNT = 4
+import coupledMechanicsSpec from '@regions/na_hang/coupled_mechanics.json' with { type: 'json' }
 
-export const SAW_CRANK_RADIUS_M = 0.24
-export const SAW_ROD_LENGTH_M = 0.78
-export const LOG_CARRIAGE_TRAVEL_M = 1.35
-export const HAMMER_MAX_LIFT_RAD = 0.42
+export const CROWN_GEAR_TEETH = coupledMechanicsSpec.gearTrain.crownGearTeeth
+export const SAW_PINION_TEETH = coupledMechanicsSpec.gearTrain.sawPinionTeeth
+export const BELLOWS_GEAR_TEETH = coupledMechanicsSpec.gearTrain.bellowsGearTeeth
+export const CAM_GEAR_TEETH = coupledMechanicsSpec.gearTrain.camGearTeeth
+export const CAM_WIPER_COUNT = coupledMechanicsSpec.gearTrain.camLobeCount
+
+export const SAW_CRANK_RADIUS_M = coupledMechanicsSpec.physics.sawCrankRadiusM
+export const SAW_ROD_LENGTH_M = coupledMechanicsSpec.physics.sawRodLengthM
+export const LOG_CARRIAGE_TRAVEL_M = coupledMechanicsSpec.physics.logCarriageTravelM
+export const HAMMER_MAX_LIFT_RAD = coupledMechanicsSpec.physics.hammerMaxLiftRad
 
 export interface NaHangCoupledMechanicsSnapshot {
   // Actuators & Architectural Cutaway
@@ -204,12 +206,13 @@ export function createNaHangCoupledMechanics(
     sawBiteTrigger: false,
   }
 
-  // Physical inertia & load parameters (calibrated for ~3.6s natural coast-down from 100% -> 0%)
-  const wheelInertia = 42.0 // kg*m^2 effective wood-and-water rim + gear inertia
-  const maxHydraulicTorque = 136.0 // N*m at 100% overshot flume flow
-  const viscousCoeff = 34.5 // N*m/(rad/s)
-  const coulombTorque = 9.5 // N*m bearing + saw guide + leather seal friction
-  const hammerGravityAcc = 26.5 // rad/s^2 heavy forged-iron head + spring-beam downward acceleration
+  // Physical inertia & load parameters (loaded from canonical @regions/na_hang/coupled_mechanics.json)
+  const phys = coupledMechanicsSpec.physics
+  const wheelInertia = phys.wheelInertiaKgM2
+  const maxHydraulicTorque = phys.maxHydraulicTorqueNm
+  const viscousCoeff = phys.wheelViscousDamping
+  const coulombTorque = phys.bearingCoulombTorqueNm
+  const hammerGravityAcc = phys.hammerGravityAccRadS2
 
   let prevBellowsLeft = snap.bellowsLeftCompression01
   let prevBellowsRight = snap.bellowsRightCompression01
@@ -284,7 +287,7 @@ export function createNaHangCoupledMechanics(
     prevBellowsCycleIdx = belCycleIdx
 
     const targetHearth = clamp01(0.14 + snap.bellowsAirflow01 * 0.92)
-    const hearthRate = targetHearth > snap.hearthGlow01 ? 2.4 : 0.42
+    const hearthRate = targetHearth > snap.hearthGlow01 ? phys.hearthWarmRate : phys.hearthCoolRate
     snap.hearthGlow01 = expDamp(snap.hearthGlow01, targetHearth, hearthRate, Math.max(dt, 0))
     snap.hearthTempCelsius = Math.round(480 + snap.hearthGlow01 * 700)
   }
@@ -293,8 +296,16 @@ export function createNaHangCoupledMechanics(
 
   const stepSubframe = (dt: number): void => {
     // 1. Actuator & Flume Transport Lag
-    snap.sluiceGateLift01 = expDamp(snap.sluiceGateLift01, snap.millSluiceTarget01, 6.2, dt)
-    const flumeRate = snap.sluiceGateLift01 >= snap.flumeFlowAtWheel01 ? 2.15 : 1.75
+    snap.sluiceGateLift01 = expDamp(
+      snap.sluiceGateLift01,
+      snap.millSluiceTarget01,
+      phys.sluiceLiftRate,
+      dt,
+    )
+    const flumeRate =
+      snap.sluiceGateLift01 >= snap.flumeFlowAtWheel01
+        ? phys.flumeRiseRate
+        : phys.flumeDrainRate
     snap.flumeFlowAtWheel01 = expDamp(
       snap.flumeFlowAtWheel01,
       snap.sluiceGateLift01,
@@ -305,9 +316,24 @@ export function createNaHangCoupledMechanics(
       snap.flumeFlowAtWheel01 = 0
     }
 
-    snap.damGateLift01 = expDamp(snap.damGateLift01, snap.damGateTarget01, 4.5, dt)
-    snap.spillwayDischarge01 = expDamp(snap.spillwayDischarge01, snap.damGateLift01, 2.8, dt)
-    snap.cutawayAmount01 = expDamp(snap.cutawayAmount01, snap.cutawayTarget01, 5.8, dt)
+    snap.damGateLift01 = expDamp(
+      snap.damGateLift01,
+      snap.damGateTarget01,
+      phys.damGateLiftRate,
+      dt,
+    )
+    snap.spillwayDischarge01 = expDamp(
+      snap.spillwayDischarge01,
+      snap.damGateLift01,
+      phys.spillwayDischargeRate,
+      dt,
+    )
+    snap.cutawayAmount01 = expDamp(
+      snap.cutawayAmount01,
+      snap.cutawayTarget01,
+      phys.cutawayRate,
+      dt,
+    )
     if (Math.abs(snap.cutawayAmount01 - snap.cutawayTarget01) < 0.001) {
       snap.cutawayAmount01 = snap.cutawayTarget01
     }
@@ -330,8 +356,15 @@ export function createNaHangCoupledMechanics(
     snap.wheelAngleRad += nextOmega * dt
 
     // 3. Inertial 342 MW Powerhouse Turbines & Riverside Cọn Nước Current Factor
-    const targetTurbineOmega = 13.2 * (0.38 + 0.62 * snap.spillwayDischarge01)
-    snap.turbineOmegaRadS = expDamp(snap.turbineOmegaRadS, targetTurbineOmega, 1.6, dt)
+    const targetTurbineOmega =
+      phys.turbineFullSpeedRadS *
+      (phys.turbineIdleRatio + (1 - phys.turbineIdleRatio) * snap.spillwayDischarge01)
+    snap.turbineOmegaRadS = expDamp(
+      snap.turbineOmegaRadS,
+      targetTurbineOmega,
+      phys.turbineRespRate,
+      dt,
+    )
     snap.turbineRpm = (snap.turbineOmegaRadS * 60) / (Math.PI * 2)
     snap.turbineAngleRad += snap.turbineOmegaRadS * dt
 

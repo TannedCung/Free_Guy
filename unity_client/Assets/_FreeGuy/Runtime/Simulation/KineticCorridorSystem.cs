@@ -51,6 +51,8 @@ namespace FreeGuy.Simulation
         private Mesh _cachedSampanWakeMesh;
         private Mesh _cachedScooterBodyMesh;
         private Mesh _cachedScooterWheelMesh;
+        private Material _wakeGouacheMaterial;
+        [SerializeField] private GameObject defaultSampanPrefab;
         private bool _isHeadlessMode;
 
         public int ActiveVehicleCount => _vehicles.Length;
@@ -75,6 +77,32 @@ namespace FreeGuy.Simulation
             DestroyMeshSafe(ref _cachedSampanWakeMesh);
             DestroyMeshSafe(ref _cachedScooterBodyMesh);
             DestroyMeshSafe(ref _cachedScooterWheelMesh);
+            if (_wakeGouacheMaterial != null)
+            {
+                if (Application.isPlaying) Destroy(_wakeGouacheMaterial);
+                else DestroyImmediate(_wakeGouacheMaterial);
+                _wakeGouacheMaterial = null;
+            }
+        }
+
+        private Material GetOrBuildWakeMaterial(Material fallbackTemplate)
+        {
+            if (_wakeGouacheMaterial != null) return _wakeGouacheMaterial;
+            Shader gouache = Shader.Find("FreeGuy/GhibliGouacheLit");
+            if (gouache == null && fallbackTemplate != null) gouache = fallbackTemplate.shader;
+            if (gouache == null) gouache = Shader.Find("Universal Render Pipeline/Lit");
+            _wakeGouacheMaterial = new Material(gouache)
+            {
+                name = "Mat_CorridorMovingWake_VCol",
+                enableInstancing = false
+            };
+            if (_wakeGouacheMaterial.HasProperty("_UseVertexColorAlbedo"))
+            {
+                _wakeGouacheMaterial.SetFloat("_UseVertexColorAlbedo", 1.0f);
+            }
+            if (_wakeGouacheMaterial.HasProperty("_Roughness")) _wakeGouacheMaterial.SetFloat("_Roughness", 0.82f);
+            if (_wakeGouacheMaterial.HasProperty("_Metallic")) _wakeGouacheMaterial.SetFloat("_Metallic", 0.02f);
+            return _wakeGouacheMaterial;
         }
 
         private static void DestroyMeshSafe(ref Mesh mesh)
@@ -296,9 +324,10 @@ namespace FreeGuy.Simulation
                 for (int k = 0; k < 4; k++)
                 {
                     // Downstream Sông Gâm uses wooden mui thuyền sampans exclusively; 92m reservoir mixes cruisers & sampans!
+                    GameObject effectiveSampanPrefab = sampanPrefab != null ? sampanPrefab : defaultSampanPrefab;
                     bool useSampan = isBoat && (isDedicatedSampanCorridor || (k % 2 == 1));
                     GameObject prefab = isBoat
-                        ? (useSampan && sampanPrefab != null ? sampanPrefab : boatPrefab)
+                        ? (useSampan && effectiveSampanPrefab != null ? effectiveSampanPrefab : boatPrefab)
                         : scooterPrefab;
 
                     Transform instRoot = null;
@@ -333,13 +362,22 @@ namespace FreeGuy.Simulation
 
                         MeshFilter rootMf = go.GetComponent<MeshFilter>();
                         MeshRenderer rootMr = go.GetComponent<MeshRenderer>();
-                        Material sharedMat = rootMr != null ? rootMr.sharedMaterial : null;
+                        MeshRenderer firstMr = rootMr != null ? rootMr : go.GetComponentInChildren<MeshRenderer>(includeInactive: true);
+                        Material sharedMat = firstMr != null ? firstMr.sharedMaterial : null;
+
+                        // Clear PropertyBlocks on .glb hierarchies for URP SRP Batcher compatibility
+                        MeshRenderer[] childMrs = go.GetComponentsInChildren<MeshRenderer>(includeInactive: true);
+                        for (int mrIdx = 0; mrIdx < childMrs.Length; mrIdx++)
+                        {
+                            if (childMrs[mrIdx] != null) childMrs[mrIdx].SetPropertyBlock(null);
+                        }
 
                         if (isBoat)
                         {
+                            bool hasChildRenderers = childMrs != null && childMrs.Length > 0 && rootMr == null;
                             if (useSampan)
                             {
-                                if (sampanPrefab == null && rootMf != null)
+                                if (sampanPrefab == null && !hasChildRenderers && rootMf != null)
                                 {
                                     rootMf.sharedMesh = GetOrBuildSampanHullMesh();
                                 }
@@ -347,7 +385,7 @@ namespace FreeGuy.Simulation
                             }
                             else
                             {
-                                if (rootMf != null && (rootMf.sharedMesh == null || rootMf.sharedMesh.name.EndsWith("WithWake_Mesh", StringComparison.Ordinal)))
+                                if (!hasChildRenderers && rootMf != null && (rootMf.sharedMesh == null || rootMf.sharedMesh.name.EndsWith("WithWake_Mesh", StringComparison.Ordinal)))
                                 {
                                     rootMf.sharedMesh = GetOrBuildCruiserHullMesh();
                                 }
@@ -355,8 +393,8 @@ namespace FreeGuy.Simulation
                             }
 
                             // Attach feathered V-wake child mesh ONLY on moving corridor watercraft (never on static moored boats!)
-                            wakeTf = instRoot.Find("MovingWake");
-                            if (wakeTf == null && sharedMat != null)
+                            wakeTf = SharedGlbRigBinder.FindDeepChild(instRoot, "MovingWake");
+                            if (wakeTf == null)
                             {
                                 GameObject wakeGo = new GameObject("MovingWake");
                                 wakeGo.transform.SetParent(instRoot, worldPositionStays: false);
@@ -365,21 +403,22 @@ namespace FreeGuy.Simulation
                                 wakeGo.transform.localScale = Vector3.one;
                                 wakeGo.AddComponent<MeshFilter>().sharedMesh = GetOrBuildWakeMesh(compactSampan: useSampan);
                                 MeshRenderer wakeMr = wakeGo.AddComponent<MeshRenderer>();
-                                wakeMr.sharedMaterial = sharedMat;
+                                wakeMr.sharedMaterial = GetOrBuildWakeMaterial(sharedMat);
+                                wakeMr.SetPropertyBlock(null);
                                 wakeMr.shadowCastingMode = ShadowCastingMode.Off;
                                 wakeMr.receiveShadows = false;
                                 wakeTf = wakeGo.transform;
                             }
-                            else if (wakeTf != null)
+                            else
                             {
                                 wakeTf.gameObject.SetActive(true);
                             }
                         }
                         else
                         {
-                            // Upgrade single-mesh scooter prefab to centered body + spinning 18-segment toroidal front/rear wheels!
-                            wheelF = instRoot.Find("WheelFront");
-                            wheelR = instRoot.Find("WheelRear");
+                            // Bind authored glTF Wheels first; upgrade single-mesh legacy prefabs only if missing
+                            wheelF = SharedGlbRigBinder.FindDeepChild(instRoot, "WheelFront");
+                            wheelR = SharedGlbRigBinder.FindDeepChild(instRoot, "WheelRear");
                             if (wheelF == null && wheelR == null && rootMf != null && sharedMat != null)
                             {
                                 rootMf.sharedMesh = GetOrBuildScooterBodyMesh();
@@ -390,7 +429,9 @@ namespace FreeGuy.Simulation
                                 wfGo.transform.localPosition = new Vector3(0f, 0.273f, 0.64f);
                                 wfGo.transform.localRotation = Quaternion.identity;
                                 wfGo.AddComponent<MeshFilter>().sharedMesh = wheelMesh;
-                                wfGo.AddComponent<MeshRenderer>().sharedMaterial = sharedMat;
+                                MeshRenderer wfMr = wfGo.AddComponent<MeshRenderer>();
+                                wfMr.sharedMaterial = sharedMat;
+                                wfMr.SetPropertyBlock(null);
                                 wheelF = wfGo.transform;
 
                                 GameObject wrGo = new GameObject("WheelRear");
@@ -398,7 +439,9 @@ namespace FreeGuy.Simulation
                                 wrGo.transform.localPosition = new Vector3(0f, 0.273f, -0.62f);
                                 wrGo.transform.localRotation = Quaternion.identity;
                                 wrGo.AddComponent<MeshFilter>().sharedMesh = wheelMesh;
-                                wrGo.AddComponent<MeshRenderer>().sharedMaterial = sharedMat;
+                                MeshRenderer wrMr = wrGo.AddComponent<MeshRenderer>();
+                                wrMr.sharedMaterial = sharedMat;
+                                wrMr.SetPropertyBlock(null);
                                 wheelR = wrGo.transform;
                             }
                         }

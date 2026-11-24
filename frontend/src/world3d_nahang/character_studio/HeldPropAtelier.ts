@@ -298,8 +298,8 @@ function createRoundedBevelBlockGeo(
 function createSmoothTurnedLatheGeo(
   tracker: StudioResourceTracker,
   anchors: readonly [number, number][],
-  radialSegs = 28,
-  axialSamples = 20,
+  radialSegs = 12,
+  axialSamples = 14,
   botCapH = 0,
   topCapH = 0,
 ): THREE.BufferGeometry {
@@ -355,7 +355,7 @@ function createSmoothTurnedLatheGeo(
     }
   }
 
-  const geo = new THREE.LatheGeometry(pts, radialSegs)
+  const geo = new THREE.LatheGeometry(pts, Math.max(8, Math.min(12, radialSegs)))
   computeSeamlessSmoothNormals(geo)
   return trackStudioGeo(tracker, geo)
 }
@@ -365,7 +365,7 @@ function createSmoothShaftGeo(
   rTop: number,
   rBot: number,
   len: number,
-  radialSegs = 22,
+  radialSegs = 10,
 ): THREE.BufferGeometry {
   const half = len * 0.5
   const cap = Math.min(len * 0.22, Math.min(rTop, rBot) * 0.45)

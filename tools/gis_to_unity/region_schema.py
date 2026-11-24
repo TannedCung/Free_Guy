@@ -376,6 +376,195 @@ class BreezeAndKomorebiManifest(BaseModel):
     komorebi: SharedKomorebiSpec = Field(default_factory=SharedKomorebiSpec)
 
 
+class CoupledGearTrainManifest(BaseModel):
+    crownGearTeeth: int = 24
+    sawPinionTeeth: int = 10
+    bellowsGearTeeth: int = 16
+    camGearTeeth: int = 18
+    camLobeCount: int = 4
+    gearModuleM: float = 0.048
+    crownPitchRadiusM: float = 0.576
+    sawPitchRadiusM: float = 0.24
+    bellowsPitchRadiusM: float = 0.384
+    camPitchRadiusM: float = 0.432
+
+
+class CoupledPhysicsManifest(BaseModel):
+    wheelInertiaKgM2: float = 42.0
+    wheelViscousDamping: float = 34.5
+    maxHydraulicTorqueNm: float = 136.0
+    bearingCoulombTorqueNm: float = 9.5
+    turbineInertiaKgM2: float = 68.0
+    maxTurbineTorqueNm: float = 620.0
+    turbineViscousDamping: float = 68.0
+    turbineIdleRatio: float = 0.38
+    turbineFullSpeedRadS: float = 13.2
+    turbineRespRate: float = 1.6
+    sluiceLiftRate: float = 6.2
+    flumeRiseRate: float = 2.15
+    flumeDrainRate: float = 1.75
+    damGateLiftRate: float = 4.5
+    spillwayDischargeRate: float = 2.8
+    cutawayRate: float = 5.8
+    hearthWarmRate: float = 2.4
+    hearthCoolRate: float = 0.42
+    sawCrankRadiusM: float = 0.24
+    sawRodLengthM: float = 0.78
+    logCarriageTravelM: float = 1.35
+    hammerMaxLiftRad: float = 0.42
+    hammerGravityAccRadS2: float = 26.5
+
+
+class CoupledPowerhouseManifest(BaseModel):
+    turbinePitCutoutRadiusM: float = 4.92
+    terrazzoTopY: float = 0.92
+    unitCount: int = 3
+    unitMw: int = 114
+
+
+class CoupledWatermillLayoutManifest(BaseModel):
+    floorSurfaceY: float = 0.24
+    mainShaftY: float = 2.05
+    mainShaftZ: float = -0.55
+    wheelCenterX: float = -3.55
+    wheelRadiusM: float = 1.6
+    wheelWidthM: float = 0.95
+    sawSubShaftY: float = 1.234
+    bellowsSubShaftY: float = 1.09
+    camSubShaftY: float = 1.042
+    sawGearX: float = -1.82
+    sawCrankX: float = -1.62
+    sawCrankZ: float = 0.2
+    sawLogX: float = -1.05
+    sawBladeZ: float = 0.2
+    logCarriageBaseZ: float = -0.64
+    logCarriageRailTopY: float = 0.8
+    bellowsGearX: float = 2.15
+    bellowsLeftX: float = 1.86
+    bellowsRightX: float = 2.44
+    bellowsCrankRadiusM: float = 0.135
+    bellowsHingeY: float = 0.88
+    bellowsHingeZ: float = -1.56
+    bellowsLugLocalY: float = 0.055
+    bellowsLugLocalZ: float = 0.82
+    hearthX: float = 3.35
+    hearthZ: float = -1.55
+    camGearX: float = 3.18
+    hammerX: float = 3.55
+    hammerPivotY: float = 1.28
+    hammerPivotZ: float = -1.15
+    anvilZ: float = 0.45
+    hammerHeadLocalZ: float = 1.6
+    sluiceGateBaseY: float = 4.38
+    sluiceGateZ: float = -3.55
+
+
+class CoupledWorldPlacementsManifest(BaseModel):
+    three_rh: Tuple[float, float, float] = (-633.0, 66.2, 226.0)
+    unity_lh: Tuple[float, float, float] = (-492.0, 42.6, -380.0)
+    unityMillWorldYawDeg: float = -24.0
+
+
+class CoupledMechanicsManifest(BaseModel):
+    schemaVersion: str = "1.0.0"
+    regionSlug: str = "na_hang"
+    coordinateSystem: str = "three_right_handed_y_up"
+    unityHandednessRule: str = ""
+    gearTrain: CoupledGearTrainManifest = Field(default_factory=CoupledGearTrainManifest)
+    physics: CoupledPhysicsManifest = Field(default_factory=CoupledPhysicsManifest)
+    powerhouse: CoupledPowerhouseManifest = Field(default_factory=CoupledPowerhouseManifest)
+    watermillLocalLayout: CoupledWatermillLayoutManifest = Field(
+        default_factory=CoupledWatermillLayoutManifest
+    )
+    worldPlacements: CoupledWorldPlacementsManifest = Field(
+        default_factory=CoupledWorldPlacementsManifest
+    )
+
+
+class CameraControllerConfigManifest(BaseModel):
+    flyTransitionDuration: float = 1.15
+    orbitYawSpeed: float = 135.0
+    zoomSpeed: float = 48.0
+    presetDampingLambda: float = 6.2
+    orbitDampingLambda: float = 14.5
+    followDampingLambda: float = 11.5
+    minOrbitClearanceM: float = 2.4
+    minFollowClearanceM: float = 1.65
+    minCloseUpClearanceM: float = 0.5
+    overviewDefaultPivot: Tuple[float, float, float] = (44.0, 68.0, -32.0)
+    overviewDefaultDistance: float = 522.0
+    overviewDefaultYawDeg: float = 42.2
+    overviewDefaultPitchDeg: float = 14.9
+    defaultFollowPitchDeg: float = 18.0
+    defaultFollowDist: float = 6.8
+
+
+class CameraStationPoseManifest(BaseModel):
+    id: str
+    aliases: List[str] = Field(default_factory=list)
+    pos_xyz: Tuple[float, float, float]
+    target_xyz: Tuple[float, float, float]
+
+
+class CameraLocalViewManifest(BaseModel):
+    id: str
+    pos_xyz: Tuple[float, float, float]
+    target_xyz: Tuple[float, float, float]
+
+
+class CameraPresetSpecItem(BaseModel):
+    id: str
+    key_label: str = ""
+    short_label: str = ""
+    pos_xyz: Tuple[float, float, float]
+    target_xyz: Tuple[float, float, float]
+    min_lift_y: Optional[float] = None
+    abs_y: Optional[float] = None
+
+
+class CameraPresetsSpecManifest(BaseModel):
+    schemaVersion: str = "1.0.0"
+    regionSlug: str = "na_hang"
+    coordinateSystem: str = "three_right_handed_y_up"
+    unityHandednessRule: str = ""
+    controllerConfig: CameraControllerConfigManifest = Field(
+        default_factory=CameraControllerConfigManifest
+    )
+    presets: List[CameraPresetSpecItem] = Field(default_factory=list)
+    extraPresets: List[CameraPresetSpecItem] = Field(default_factory=list)
+    closeupPresets: List[CameraPresetSpecItem] = Field(default_factory=list)
+    stationPoses: List[CameraStationPoseManifest] = Field(default_factory=list)
+    threeWorkshopLocalViews: List[CameraLocalViewManifest] = Field(default_factory=list)
+    unityWorkshopLocalViews: List[CameraLocalViewManifest] = Field(default_factory=list)
+
+
+class KineticCorridorSpecEntry(BaseModel):
+    id: str
+    name: str
+    focal_zone: str
+    closed: bool = True
+    fillet_radius_m: float = 5.0
+    lane_offset_m: float = 0.0
+    default_speed_mps: float = 4.0
+    sourceRoadId: Optional[str] = None
+    knotSliceStartFraction: float = 0.0
+    waterDatum: Optional[str] = None
+    stationStepM: float = 95.0
+    realMeterKnotsXZ: List[Tuple[float, float]] = Field(default_factory=list)
+    knots: List[SplineKnot3D] = Field(default_factory=list)
+
+
+class KineticCorridorsSpecManifest(BaseModel):
+    schemaVersion: str = "1.0.0"
+    regionSlug: str = "na_hang"
+    coordinateSystem: str = "three_right_handed_y_up"
+    unityHandednessRule: str = ""
+    splineSpec: Dict[str, object] = Field(default_factory=dict)
+    corridors: List[KineticCorridorSpecEntry] = Field(default_factory=list)
+    threeWaterLoops: List[Dict[str, object]] = Field(default_factory=list)
+    threeCarpLoops: List[Dict[str, object]] = Field(default_factory=list)
+
+
 class WorldVectorsManifest(BaseModel):
     """Root schema of `regions/<slug>/bundle/world_vectors.json`."""
 
@@ -395,8 +584,12 @@ class WorldVectorsManifest(BaseModel):
     kinetic_corridors: List[KineticCorridorManifest]
     ecological_zones: List[EcologicalZoneManifest]
     camera_presets: List[CameraPresetManifest]
+    extra_camera_presets: List[CameraPresetManifest] = Field(default_factory=list)
+    closeup_presets: List[CameraPresetManifest] = Field(default_factory=list)
+    camera_station_poses: List[CameraStationPoseManifest] = Field(default_factory=list)
     nav_graph: NavGraphManifest
     breeze_and_komorebi: Optional[BreezeAndKomorebiManifest] = None
+    coupled_mechanics: Optional[CoupledMechanicsManifest] = None
 
 
 class RegionSpecYaml(BaseModel):
@@ -417,4 +610,10 @@ class RegionSpecYaml(BaseModel):
     hydraulics: HydraulicDatumsManifest = Field(default_factory=HydraulicDatumsManifest)
     cached_blueprint_json: Optional[str] = None
     breeze_and_komorebi_spec_json: Optional[str] = None
+    detail_placements_spec_json: Optional[str] = None
+    fields_spec_json: Optional[str] = None
+    vivid_ponds_spec_json: Optional[str] = None
+    camera_presets_spec_json: Optional[str] = None
+    coupled_mechanics_spec_json: Optional[str] = None
+    kinetic_corridors_spec_json: Optional[str] = None
     landmark_legacy_aliases: Dict[str, List[str]] = Field(default_factory=dict)

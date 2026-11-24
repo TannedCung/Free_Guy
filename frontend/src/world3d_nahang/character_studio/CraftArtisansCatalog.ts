@@ -538,8 +538,8 @@ function createRoundedCraftTimberGeo(
 function createSmoothWorkstationLatheGeo(
   tracker: StudioResourceTracker,
   anchors: readonly [number, number][],
-  radialSegs = 32,
-  axialSamples = 20,
+  radialSegs = 12,
+  axialSamples = 14,
   botCapH = 0,
   topCapH = 0,
 ): THREE.BufferGeometry {
@@ -595,7 +595,7 @@ function createSmoothWorkstationLatheGeo(
     }
   }
 
-  const geo = new THREE.LatheGeometry(pts, radialSegs)
+  const geo = new THREE.LatheGeometry(pts, Math.max(8, Math.min(12, radialSegs)))
   computeSeamlessSmoothNormals(geo)
   return trackStudioGeo(tracker, geo)
 }
@@ -605,7 +605,7 @@ function createSmoothRodGeo(
   rTop: number,
   rBot: number,
   len: number,
-  radialSegs = 24,
+  radialSegs = 10,
 ): THREE.BufferGeometry {
   const half = len * 0.5
   const cap = Math.min(len * 0.22, Math.min(rTop, rBot) * 0.25)
@@ -628,7 +628,7 @@ function createSmoothKarstBoulderGeo(
   tracker: StudioResourceTracker,
   radius: number,
 ): THREE.BufferGeometry {
-  const geo = new THREE.SphereGeometry(radius, 30, 22)
+  const geo = new THREE.SphereGeometry(radius, 12, 8)
   const pos = geo.attributes.position as THREE.BufferAttribute
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i)
@@ -660,7 +660,7 @@ function createSoftGouachePuffGeo(
   sy: number,
   sz: number,
 ): THREE.BufferGeometry {
-  const geo = new THREE.SphereGeometry(radius, 22, 16)
+  const geo = new THREE.SphereGeometry(radius, 10, 8)
   geo.scale(sx, sy, sz)
   computeSeamlessSmoothNormals(geo)
   const pos = geo.attributes.position as THREE.BufferAttribute

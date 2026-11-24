@@ -67,6 +67,11 @@ function unityBrotliHeadersPlugin(): Plugin {
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [react(), tailwindcss(), unityBrotliHeadersPlugin()],
+  resolve: {
+    alias: {
+      '@regions': path.resolve(__dirname, '../regions'),
+    },
+  },
   test: {
     environment: 'jsdom',
     globals: true,
@@ -74,6 +79,9 @@ export default defineConfig({
     css: false,
   },
   server: {
+    fs: {
+      allow: ['..'],
+    },
     port: 3000,
     ...(httpsConfig ? { https: httpsConfig } : {}),
     allowedHosts: [

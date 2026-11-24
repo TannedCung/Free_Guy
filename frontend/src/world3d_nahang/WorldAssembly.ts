@@ -17,6 +17,13 @@ import {
   enforceGhibliGouacheMaterial,
   type GhibliShaderUniforms,
 } from './GhibliMaterials'
+import {
+  coalesceBelowJoints,
+  coalesceStaticGouacheLeafMeshes,
+  collectCharacterJointRoots,
+} from './GhibliMeshCoalescer'
+import { disposeHydratedGlbClone } from './SharedGlbAssetRegistry'
+import type { RenderQualityTier } from '../utils/renderQuality'
 import type { CourtyardOverlayPatch, RoadOverlayPolyline } from './TerrainShader'
 import type { SpillwayProfileSpec, SpillwayStation, WaterAndHydraulicsSystem } from './WaterAndHydraulics'
 import type { MeadowClearingZone } from './ForestsAndMeadows'
@@ -162,6 +169,8 @@ export interface WorldAssemblyOptions {
   sharedUniforms?: GhibliShaderUniforms
   skySys?: SkyAndLightingSystem
   waterSys?: WaterAndHydraulicsSystem
+  qualityTier?: RenderQualityTier
+  isCaptureMode?: boolean
   /** Optional contour-paddy parcel polygons (`verticesXZ`) from `nahang_fields_spec.json` for exact boulder/prop clearance */
   paddyPolygons?: ReadonlyArray<ReadonlyArray<readonly [number, number]>>
 }
@@ -186,6 +195,7 @@ export interface WorldAssemblySystem {
   readonly nocturnalMaterials: ReadonlyArray<THREE.MeshStandardMaterial>
   readonly nocturnalPointLights: ReadonlyArray<{ light: THREE.PointLight; maxIntensity: number }>
   update(dt: number, elapsed: number, cameraPos?: THREE.Vector3): void
+  setQualityTier?(tier: RenderQualityTier): void
   isStructureFootprint(x: number, z: number): boolean
   getCraftArtisanById(id: string): CraftArtisanInstance | undefined
   pickCraftArtisanAtNDC(
@@ -1537,7 +1547,7 @@ function buildWaterwheelBankFlumeLanding(
     [1.62, 0.34, sageBushMat],
   ] as const) {
     const [bwx, bwz] = toWorldXZ(flumeLx + bx, basinCenterZ + bz)
-    if (isNearField?.(bwx, bwz, 1.25)) return
+    if (isNearField?.(bwx, bwz, 1.25)) continue
     const gy = localGroundRelY(flumeLx + bx, basinCenterZ + bz)
     const bush = new THREE.Mesh(bushGeo, mat)
     bush.position.set(flumeLx + bx, gy + 0.26, basinCenterZ + bz)
@@ -3661,6 +3671,7 @@ export function assembleNaHangWorld(options: WorldAssemblyOptions): WorldAssembl
     gateOpeningRatio: 0.3,
     segmentMode: 'nw_headworks',
     includeDividingMole: false,
+    sharedUniforms,
   }
   const damHeadworksBuild = createDamAndSpillwayGroup(nwDamOptions)
   const nwOffsets = resolveDamSectionOffsets(nwDamOptions)
@@ -3706,6 +3717,7 @@ export function assembleNaHangWorld(options: WorldAssemblyOptions): WorldAssembl
     gateOpeningRatio: 0.3,
     segmentMode: 'se_embankment',
     includeDividingMole: false,
+    sharedUniforms,
   }
   const damBuild = createDamAndSpillwayGroup(seDamOptions)
   const seOffsets = resolveDamSectionOffsets(seDamOptions)
@@ -4105,7 +4117,11 @@ export function assembleNaHangWorld(options: WorldAssemblyOptions): WorldAssembl
   // 2. 342 MW Powerhouse, Hillside 220kV Lattice Pylons & 220kV Substation
   // ==========================================================================
   const phLm = world.landmarks.powerhouse
-  const powerhouseBuild = createPowerhouseGroup({ cranePositionRatio: 0.16, nightGlowIntensity: 0.34 })
+  const powerhouseBuild = createPowerhouseGroup({
+    cranePositionRatio: 0.16,
+    nightGlowIntensity: 0.34,
+    sharedUniforms,
+  })
   // Seat machine-hall apron at 49.2m (`TAILRACE_WATER_Y + 7.2`) and align tailrace piers directly with river edge
   // while tucking the +X right-side revetment berm cleanly into the SE slope bank!
   const phYaw = nwYaw
@@ -5668,36 +5684,65 @@ export function assembleNaHangWorld(options: WorldAssemblyOptions): WorldAssembl
     },
   ]
 
-  root.add(
-    buildGhibliTerrainGroundingSystem({
-      world,
-      riprapMat: connRiprapMat,
-      weirCenter,
-      chuteEnd,
-      nwDamCrestEnd: world.damCrestPolyline[0],
-      kneePt,
-      seCrestEnd,
-      seEmbankmentLengthM,
-      bridgeWest: { x: westSample.x, z: westSample.z },
-      bridgeEast: { x: eastSample.x, z: eastSample.z },
-      bridgeWestSocket: { x: westSockVec.x, y: westSockVec.y, z: westSockVec.z },
-      bridgeEastSocket: { x: eastSockVec.x, y: eastSockVec.y, z: eastSockVec.z },
-      bridgeDeckY,
-      bridgeYaw,
-      cafePose: { x: cafePlaceX, y: cafeY, z: cafePlaceZ, yaw: cafeYaw },
-      campPose: { x: campPlaceX, y: campY, z: campPlaceZ, yaw: campYaw },
-      subPose: { x: subLm.x, y: subGroundY, z: subLm.z, yaw: subYaw },
-      pylonPoses,
-      homesteadPoses,
-      craftPoses,
-      overlookPose: { x: seViewX, y: seViewY, z: seViewZ, yaw: seViewLm.yawRad },
-      fishingPose: { x: fishPlaceX, y: fishY, z: fishPlaceZ, yaw: fishYaw },
-      collidersOut: placedColliders,
-      decksOut: walkableDecks,
-      sharedUniforms,
-      isNearField: isNearAgriculturalField,
-    }),
-  )
+  const groundingCollarsGroup = buildGhibliTerrainGroundingSystem({
+    world,
+    riprapMat: connRiprapMat,
+    weirCenter,
+    chuteEnd,
+    nwDamCrestEnd: world.damCrestPolyline[0],
+    kneePt,
+    seCrestEnd,
+    seEmbankmentLengthM,
+    bridgeWest: { x: westSample.x, z: westSample.z },
+    bridgeEast: { x: eastSample.x, z: eastSample.z },
+    bridgeWestSocket: { x: westSockVec.x, y: westSockVec.y, z: westSockVec.z },
+    bridgeEastSocket: { x: eastSockVec.x, y: eastSockVec.y, z: eastSockVec.z },
+    bridgeDeckY,
+    bridgeYaw,
+    cafePose: { x: cafePlaceX, y: cafeY, z: cafePlaceZ, yaw: cafeYaw },
+    campPose: { x: campPlaceX, y: campY, z: campPlaceZ, yaw: campYaw },
+    subPose: { x: subLm.x, y: subGroundY, z: subLm.z, yaw: subYaw },
+    pylonPoses,
+    homesteadPoses,
+    craftPoses,
+    overlookPose: { x: seViewX, y: seViewY, z: seViewZ, yaw: seViewLm.yawRad },
+    fishingPose: { x: fishPlaceX, y: fishY, z: fishPlaceZ, yaw: fishYaw },
+    collidersOut: placedColliders,
+    decksOut: walkableDecks,
+    sharedUniforms,
+    isNearField: isNearAgriculturalField,
+  })
+  root.add(groundingCollarsGroup)
+  // Split terrain grounding collars into 220m XZ spatial cells so close-up frustum culling skips distant boulders
+  groundingCollarsGroup.updateWorldMatrix(true, true)
+  {
+    const cellBuckets = new Map<string, THREE.Object3D[]>()
+    const _cellBox = new THREE.Box3()
+    const _cellCenter = new THREE.Vector3()
+    for (let i = 0; i < groundingCollarsGroup.children.length; i++) {
+      const ch = groundingCollarsGroup.children[i]
+      _cellBox.setFromObject(ch)
+      _cellBox.getCenter(_cellCenter)
+      const cx = Math.floor(_cellCenter.x / 220)
+      const cz = Math.floor(_cellCenter.z / 220)
+      const key = `${cx}_${cz}`
+      let list = cellBuckets.get(key)
+      if (!list) {
+        list = []
+        cellBuckets.set(key, list)
+      }
+      list.push(ch)
+    }
+    cellBuckets.forEach((items, key) => {
+      const cellGrp = new THREE.Group()
+      cellGrp.name = `GhibliTerrainGroundingCollars_${key}`
+      for (let i = 0; i < items.length; i++) {
+        cellGrp.add(items[i])
+      }
+      groundingCollarsGroup.add(cellGrp)
+      staticStructureGroups.push(cellGrp)
+    })
+  }
 
   // ==========================================================================
   // 7C. Solid Sub-Colliders & Elevated Walkable Deck Surfaces (All 37 Structures)
@@ -8340,7 +8385,6 @@ export function assembleNaHangWorld(options: WorldAssemblyOptions): WorldAssembl
     [
       thoCamBuild.namedNodes.drapedBrocadeTextiles,
       thoCamBuild.namedNodes.lanternGlow,
-      thoCamBuild.namedNodes.tayWoodenWeavingLoom,
       weaverArtisan.group,
     ],
     protectedMaterials,
@@ -8360,7 +8404,7 @@ export function assembleNaHangWorld(options: WorldAssemblyOptions): WorldAssembl
   optimizePartiallyAnimatedGroup(
     shanTeaBuild.group,
     [
-      shanTeaBuild.namedNodes.ancientShanTeaTrees,
+      shanTeaBuild.namedNodes.ogaGouacheTeaCrowns,
       shanTeaBuild.namedNodes.roastingSteamWisps,
       shanTeaBuild.namedNodes.roastingPavilionLantern,
       teaRoasterArtisan.group,
@@ -8379,7 +8423,7 @@ export function assembleNaHangWorld(options: WorldAssemblyOptions): WorldAssembl
   )
 
   // ==========================================================================
-  // 10. Enforce 100% Matte Studio Ghibli Gouache Gate & Register Nocturnal Glow
+  // 10. Enforce 100% Matte Studio Ghibli Gouache Gate & Coalesce Static Draw Calls
   // ==========================================================================
   root.traverse((obj) => {
     if (!(obj instanceof THREE.Mesh)) return
@@ -8391,6 +8435,320 @@ export function assembleNaHangWorld(options: WorldAssemblyOptions): WorldAssembl
     }
   })
   root.updateMatrixWorld(true)
+
+  const assemblyCoalescedGeos: THREE.BufferGeometry[] = []
+  const assemblyCoalescedMats: THREE.Material[] = []
+  const sharedAssemblyCoalesceMats = new Map<string, THREE.MeshStandardMaterial>()
+  const craftArtisanRigs = [
+    hatThenArtisan,
+    distillerArtisan,
+    weaverArtisan,
+    drummerArtisan,
+    teaRoasterArtisan,
+    fluteChildArtisan,
+    blacksmithArtisan,
+  ]
+  const useMacroArtisanJoints =
+    !options.isCaptureMode && (options.qualityTier ?? 'high') !== 'high'
+  for (let i = 0; i < craftArtisanRigs.length; i++) {
+    const ar = craftArtisanRigs[i]
+    const artisanExcludes = new Set<THREE.Object3D>()
+    if (!useMacroArtisanJoints) {
+      if (ar.rig.eyelidL) artisanExcludes.add(ar.rig.eyelidL)
+      if (ar.rig.eyelidR) artisanExcludes.add(ar.rig.eyelidR)
+    }
+    if (ar.rig.pinwheelRotor) artisanExcludes.add(ar.rig.pinwheelRotor)
+    const joints = useMacroArtisanJoints
+      ? [
+          ar.rig.pelvisGroup,
+          ar.rig.thoracicGroup,
+          ar.rig.headPivot,
+          ar.rig.shoulderL,
+          ar.rig.elbowL,
+          ar.rig.shoulderR,
+          ar.rig.elbowR,
+        ]
+      : collectCharacterJointRoots(ar.rig)
+    coalesceBelowJoints(ar.rig.root, joints, {
+      excludeObjects: artisanExcludes,
+      protectedMaterials,
+      sharedUniforms,
+      sharedMaterialCache: sharedAssemblyCoalesceMats,
+      extraGeometries: assemblyCoalescedGeos,
+      extraMaterials: assemblyCoalescedMats,
+      bakeProceduralMapsAndLowEmissive: useMacroArtisanJoints,
+      mergeFrontWithDoubleSide: useMacroArtisanJoints,
+    })
+  }
+
+  const assemblyCoalesceExcludes = new Set<THREE.Object3D>()
+  const addExcludeObj = (obj: THREE.Object3D | undefined | null): void => {
+    if (obj) assemblyCoalesceExcludes.add(obj)
+  }
+  const addExcludeList = (objs: ReadonlyArray<THREE.Object3D | undefined | null>): void => {
+    for (let i = 0; i < objs.length; i++) addExcludeObj(objs[i])
+  }
+  addExcludeList([
+    damHeadworksBuild.namedNodes.radialTainterGates,
+    damHeadworksBuild.namedNodes.radialGateLeaf_0,
+    damHeadworksBuild.namedNodes.radialGateLeaf_1,
+    damHeadworksBuild.namedNodes.radialGateLeaf_2,
+    damHeadworksBuild.namedNodes.radialGateLeaf_3,
+    ...damHeadworksPivots,
+    damBuild.namedNodes.radialTainterGates,
+    damBuild.namedNodes.radialGateLeaf_0,
+    damBuild.namedNodes.radialGateLeaf_1,
+    damBuild.namedNodes.radialGateLeaf_2,
+    damBuild.namedNodes.radialGateLeaf_3,
+    ...damBuildPivots,
+    powerhouseBuild.namedNodes.unitRotor_0,
+    powerhouseBuild.namedNodes.unitRotor_1,
+    powerhouseBuild.namedNodes.unitRotor_2,
+    powerhouseBuild.namedNodes.downstreamRoofFlapPivot,
+    powerhouseBuild.namedNodes.clerestoryShutterPivot,
+    powerhouseBuild.namedNodes.lowerFrontCutawayGroup,
+    powerhouseBuild.namedNodes.indoorBridgeCraneGroup,
+    powerhouseBuild.namedNodes.tailraceGantryCraneGroup,
+    phRig?.downstreamRoofFlapPivot,
+    phRig?.clerestoryShutterPivot,
+    phRig?.lowerFrontCutawayGroup,
+    ...(phRig?.unitRotors ?? []),
+    watermillForgeBuild.namedNodes.sluiceGateLeaf,
+    watermillForgeBuild.namedNodes.sluiceHandwheel,
+    watermillForgeBuild.namedNodes.elevatedWoodenFlumeAndJet,
+    watermillForgeBuild.namedNodes.overshotHardwoodBambooWheel,
+    watermillForgeBuild.namedNodes.wheelRotor,
+    watermillForgeBuild.namedNodes.meshedWoodenGearTrainAndShafts,
+    watermillForgeBuild.namedNodes.verticalFrameSawAndLogCarriage,
+    watermillForgeBuild.namedNodes.doubleChamberLeatherBellows,
+    watermillForgeBuild.namedNodes.stoneCoalHearthAndChimney,
+    watermillForgeBuild.namedNodes.camHelveTripHammerAndAnvil,
+    watermillForgeBuild.namedNodes.cutawayRoofFrontGroup,
+    watermillForgeBuild.namedNodes.shutterLeftGroup,
+    watermillForgeBuild.namedNodes.shutterRightGroup,
+    watermillForgeBuild.namedNodes.shutterWestGroup,
+    watermillForgeBuild.namedNodes.frontPostsGroup,
+    mooredCruiser.namedNodes.flagNode,
+    mooredSampan.namedNodes.flagNode,
+    langChaiBuild.namedNodes.lanternGlow,
+    beCaBuild.namedNodes.lanternGlow,
+    waterwheelNw.namedNodes.wheelRotor,
+    waterwheelNw.namedNodes.pouringWaterArcDroplets,
+    waterwheelNw.namedNodes.lanternGlow,
+    waterwheelSe.namedNodes.wheelRotor,
+    waterwheelSe.namedNodes.pouringWaterArcDroplets,
+    waterwheelSe.namedNodes.lanternGlow,
+    distilleryBuild.namedNodes.risingGhibliSteamPlumes,
+    distilleryBuild.namedNodes.Cutaway_MonitorThatchRoof,
+    distilleryBuild.namedNodes.LanternPivot_0,
+    distilleryBuild.namedNodes.LanternPivot_1,
+    cayNeuWest.namedNodes.whipPivot,
+    cayNeuWest.namedNodes.cosmicSunMoonHoop,
+    cayNeuWest.namedNodes.quaConAndFiveColorRibbons,
+    cayNeuWest.namedNodes.festivalBannerAndLantern,
+    cayNeuWest.namedNodes.lanternGlow,
+    cayNeuCamp.namedNodes.whipPivot,
+    cayNeuCamp.namedNodes.cosmicSunMoonHoop,
+    cayNeuCamp.namedNodes.quaConAndFiveColorRibbons,
+    cayNeuCamp.namedNodes.festivalBannerAndLantern,
+    cayNeuCamp.namedNodes.lanternGlow,
+    thoCamBuild.namedNodes.drapedBrocadeTextiles,
+    thoCamBuild.namedNodes.lanternGlow,
+    daoFestBuild.namedNodes.ceremonialBarrelDrum,
+    daoFestBuild.namedNodes.graduatedBronzeBellRack,
+    daoFestBuild.namedNodes.hangingBrassCymbals,
+    daoFestBuild.namedNodes.redDaoCeremonialArchBanner,
+    daoFestBuild.namedNodes.nocturnalFestivalLanterns,
+    shanTeaBuild.namedNodes.ogaGouacheTeaCrowns,
+    shanTeaBuild.namedNodes.roastingSteamWisps,
+    shanTeaBuild.namedNodes.roastingPavilionLantern,
+    beeTeaBuild.namedNodes.animatedGhibliHoneybeeSwarm,
+    beeMeadowBuild.namedNodes.animatedGhibliHoneybeeSwarm,
+  ])
+  for (let i = 0; i < craftArtisanRigs.length; i++) {
+    addExcludeObj(craftArtisanRigs[i].group)
+  }
+
+  const coalesceRoots = new Set<THREE.Object3D>()
+  const addCoalesceRoot = (grp: THREE.Object3D | undefined | null): void => {
+    if (grp && grp.parent) coalesceRoots.add(grp)
+  }
+  for (let i = 0; i < staticStructureGroups.length; i++) {
+    addCoalesceRoot(staticStructureGroups[i])
+  }
+  addCoalesceRoot(hvConductors)
+  addCoalesceRoot(fishVig.group)
+  addCoalesceRoot(damHeadworksBuild.group)
+  addCoalesceRoot(damBuild.group)
+  addCoalesceRoot(powerhouseBuild.group)
+  addCoalesceRoot(watermillForgeBuild.group)
+  addCoalesceRoot(pierBuild.group)
+  addCoalesceRoot(mooredCruiser.group)
+  addCoalesceRoot(mooredSampan.group)
+  addCoalesceRoot(langChaiBuild.group)
+  addCoalesceRoot(beCaBuild.group)
+  addCoalesceRoot(waterwheelNw.group)
+  addCoalesceRoot(waterwheelSe.group)
+  addCoalesceRoot(distilleryBuild.group)
+  addCoalesceRoot(jarCafeBuild?.group)
+  addCoalesceRoot(jarSouth.group)
+  addCoalesceRoot(cayNeuWest.group)
+  addCoalesceRoot(cayNeuCamp.group)
+  addCoalesceRoot(thoCamBuild.group)
+  addCoalesceRoot(daoFestBuild.group)
+  addCoalesceRoot(shanTeaBuild.group)
+  addCoalesceRoot(beeTeaBuild.group)
+  addCoalesceRoot(beeMeadowBuild.group)
+
+  coalesceRoots.forEach((structRoot) => {
+    structRoot.traverse((obj) => {
+      if (obj === structRoot || !(obj instanceof THREE.Group) || obj.children.length > 5) return
+      for (let c = 0; c < obj.children.length; c++) {
+        const ch = obj.children[c]
+        if (ch instanceof THREE.Mesh) {
+          const mat = Array.isArray(ch.material) ? ch.material[0] : ch.material
+          if (mat && protectedMaterials.has(mat)) {
+            assemblyCoalesceExcludes.add(obj)
+            break
+          }
+        }
+      }
+    })
+  })
+
+  coalesceRoots.forEach((structRoot) => {
+    coalesceStaticGouacheLeafMeshes(structRoot, {
+      excludeObjects: assemblyCoalesceExcludes,
+      skipExcludedSubtrees: true,
+      flattenStaticSubtree: true,
+      protectedMaterials,
+      sharedUniforms,
+      sharedMaterialCache: sharedAssemblyCoalesceMats,
+      extraGeometries: assemblyCoalescedGeos,
+      extraMaterials: assemblyCoalescedMats,
+      bakeLowEmissive: useMacroArtisanJoints,
+    })
+  })
+
+  // Flatten static leaf/culm/banner sub-parts inside excluded cultural animation pivots cleanly
+  const collectChildGroups = (node: THREE.Object3D | undefined | null): THREE.Object3D[] => {
+    if (!node) return []
+    const out: THREE.Object3D[] = []
+    for (let i = 0; i < node.children.length; i++) {
+      if (node.children[i] instanceof THREE.Group) out.push(node.children[i])
+    }
+    return out
+  }
+  const perPivotCoalesceOpts = {
+    excludeObjects: assemblyCoalesceExcludes,
+    protectedMaterials,
+    sharedUniforms,
+    sharedMaterialCache: sharedAssemblyCoalesceMats,
+    extraGeometries: assemblyCoalescedGeos,
+    extraMaterials: assemblyCoalescedMats,
+    mergeFrontWithDoubleSide: useMacroArtisanJoints,
+  }
+  const teaCrownsGroup = shanTeaBuild.namedNodes.ogaGouacheTeaCrowns
+  if (teaCrownsGroup) {
+    const crownPivots = collectChildGroups(teaCrownsGroup)
+    for (let i = 0; i < crownPivots.length; i++) {
+      optimizeStaticStructureGroup(crownPivots[i] as THREE.Group)
+      coalesceStaticGouacheLeafMeshes(crownPivots[i], {
+        ...perPivotCoalesceOpts,
+        skipExcludedSubtrees: true,
+        flattenStaticSubtree: true,
+        bakeProceduralMapsAndLowEmissive: useMacroArtisanJoints,
+      })
+    }
+  }
+  for (const cayNeu of [cayNeuWest, cayNeuCamp]) {
+    const cayJoints: THREE.Object3D[] = [
+      cayNeu.namedNodes.whipPivot,
+      cayNeu.namedNodes.cosmicSunMoonHoop,
+      cayNeu.namedNodes.festivalBannerAndLantern,
+      cayNeu.namedNodes.lanternGlow,
+      ...collectChildGroups(cayNeu.namedNodes.quaConAndFiveColorRibbons),
+    ].filter((n): n is THREE.Object3D => Boolean(n))
+    for (let i = 0; i < cayJoints.length; i++) {
+      const jt = cayJoints[i]
+      if (jt === cayNeu.namedNodes.whipPivot || jt === cayNeu.namedNodes.quaConAndFiveColorRibbons) continue
+      coalesceStaticGouacheLeafMeshes(jt, {
+        ...perPivotCoalesceOpts,
+        skipExcludedSubtrees: true,
+        flattenStaticSubtree: true,
+        bakeProceduralMapsAndLowEmissive:
+          useMacroArtisanJoints && jt === cayNeu.namedNodes.cosmicSunMoonHoop,
+      })
+    }
+    if (cayNeu.namedNodes.whipPivot) {
+      coalesceBelowJoints(
+        cayNeu.namedNodes.whipPivot,
+        [cayNeu.namedNodes.cosmicSunMoonHoop].filter((n): n is THREE.Object3D => Boolean(n)),
+        {
+          ...perPivotCoalesceOpts,
+          bakeProceduralMapsAndLowEmissive: useMacroArtisanJoints,
+        },
+      )
+    }
+    if (cayNeu.namedNodes.quaConAndFiveColorRibbons) {
+      coalesceBelowJoints(
+        cayNeu.namedNodes.quaConAndFiveColorRibbons,
+        collectChildGroups(cayNeu.namedNodes.quaConAndFiveColorRibbons),
+        perPivotCoalesceOpts,
+      )
+    }
+  }
+  const daoAnimJoints = [
+    daoFestBuild.namedNodes.ceremonialBarrelDrum,
+    ...collectChildGroups(daoFestBuild.namedNodes.graduatedBronzeBellRack),
+    ...collectChildGroups(daoFestBuild.namedNodes.hangingBrassCymbals),
+    ...collectChildGroups(daoFestBuild.namedNodes.redDaoCeremonialArchBanner),
+    ...collectChildGroups(daoFestBuild.namedNodes.nocturnalFestivalLanterns),
+  ].filter((n): n is THREE.Object3D => Boolean(n))
+  for (let i = 0; i < daoAnimJoints.length; i++) {
+    coalesceStaticGouacheLeafMeshes(daoAnimJoints[i], {
+      ...perPivotCoalesceOpts,
+      skipExcludedSubtrees: true,
+      flattenStaticSubtree: true,
+    })
+  }
+  for (const bPivot of collectChildGroups(thoCamBuild.namedNodes.drapedBrocadeTextiles)) {
+    coalesceStaticGouacheLeafMeshes(bPivot, {
+      ...perPivotCoalesceOpts,
+      skipExcludedSubtrees: true,
+      flattenStaticSubtree: true,
+    })
+  }
+  for (const pivot of [
+    waterwheelNw.namedNodes.wheelRotor,
+    waterwheelSe.namedNodes.wheelRotor,
+    damHeadworksBuild.namedNodes.radialGateLeaf_0,
+    damHeadworksBuild.namedNodes.radialGateLeaf_1,
+    damHeadworksBuild.namedNodes.radialGateLeaf_2,
+    damHeadworksBuild.namedNodes.radialGateLeaf_3,
+    damBuild.namedNodes.radialGateLeaf_0,
+    damBuild.namedNodes.radialGateLeaf_1,
+    damBuild.namedNodes.radialGateLeaf_2,
+    damBuild.namedNodes.radialGateLeaf_3,
+    watermillForgeBuild.namedNodes.wheelRotor,
+    watermillForgeBuild.namedNodes.overshotHardwoodBambooWheel,
+    watermillForgeBuild.namedNodes.meshedWoodenGearTrainAndShafts,
+    watermillForgeBuild.namedNodes.verticalFrameSawAndLogCarriage,
+    watermillForgeBuild.namedNodes.doubleChamberLeatherBellows,
+    watermillForgeBuild.namedNodes.stoneCoalHearthAndChimney,
+    watermillForgeBuild.namedNodes.camHelveTripHammerAndAnvil,
+    watermillForgeBuild.namedNodes.cutawayRoofFrontGroup,
+  ]) {
+    if (!pivot) continue
+    const isWaterwheelRotor =
+      pivot === waterwheelNw.namedNodes.wheelRotor || pivot === waterwheelSe.namedNodes.wheelRotor
+    coalesceStaticGouacheLeafMeshes(pivot, {
+      ...perPivotCoalesceOpts,
+      skipExcludedSubtrees: true,
+      flattenStaticSubtree: true,
+      bakeProceduralMapsAndLowEmissive: useMacroArtisanJoints && isWaterwheelRotor,
+    })
+  }
 
   if (skySys) {
     skySys.registerNocturnalMaterials(nocturnalMaterials, 1.15)
@@ -8586,7 +8944,18 @@ export function assembleNaHangWorld(options: WorldAssemblyOptions): WorldAssembl
   }
 
   const dispose = (): void => {
+    powerhouseBuild.group.userData.__powerhouseDisposed = true
+    damHeadworksBuild.group.userData.__damDisposed = true
+    damBuild.group.userData.__damDisposed = true
     watermillForgeBuild.dispose()
+    distilleryBuild.dispose()
+    disposeHydratedGlbClone(
+      powerhouseBuild.group.userData.__powerhouseGlbShell as THREE.Object3D | undefined,
+    )
+    disposeHydratedGlbClone(
+      damHeadworksBuild.group.userData.__damGlbClone as THREE.Object3D | undefined,
+    )
+    disposeHydratedGlbClone(damBuild.group.userData.__damGlbClone as THREE.Object3D | undefined)
     for (let i = 0; i < artisanDisposers.length; i++) {
       artisanDisposers[i]()
     }
@@ -8594,6 +8963,13 @@ export function assembleNaHangWorld(options: WorldAssemblyOptions): WorldAssembl
     const geometries = new Set<THREE.BufferGeometry>()
     const materials = new Set<THREE.Material>()
     root.traverse((obj) => {
+      let cur: THREE.Object3D | null = obj
+      while (cur) {
+        if (cur.userData?.__ghibliSharedPrototypeClone || cur.userData?.__ghibliHydratedNode) {
+          return
+        }
+        cur = cur.parent
+      }
       if (obj instanceof THREE.Mesh) {
         geometries.add(obj.geometry)
         const mList = Array.isArray(obj.material) ? obj.material : [obj.material]
@@ -8602,26 +8978,91 @@ export function assembleNaHangWorld(options: WorldAssemblyOptions): WorldAssembl
         }
       }
     })
+    for (let i = 0; i < assemblyCoalescedGeos.length; i++) geometries.add(assemblyCoalescedGeos[i])
+    for (let i = 0; i < assemblyCoalescedMats.length; i++) materials.add(assemblyCoalescedMats[i])
     for (const g of geometries) g.dispose()
     for (const m of materials) m.dispose()
     root.clear()
     if (root.parent) root.parent.remove(root)
   }
 
+  let currentQualityTier: RenderQualityTier = options.qualityTier ?? 'high'
+  const isCaptureMode = Boolean(options.isCaptureMode)
+
+  const applyShadowGate = (target: THREE.Object3D, allowShadow: boolean): void => {
+    target.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        if (obj.userData.__baseCastShadow === undefined) {
+          obj.userData.__baseCastShadow = obj.castShadow
+        }
+        obj.castShadow = allowShadow ? Boolean(obj.userData.__baseCastShadow) : false
+      }
+    })
+  }
+
+  const setQualityTier = (tier: RenderQualityTier): void => {
+    currentQualityTier = tier
+    const allowHighShadows = tier === 'high'
+    for (let i = 0; i < craftArtisanRigs.length; i++) {
+      applyShadowGate(craftArtisanRigs[i].group, allowHighShadows)
+    }
+    applyShadowGate(hvConductors, allowHighShadows)
+    applyShadowGate(courtyardPropsGroup, allowHighShadows)
+    applyShadowGate(groundingCollarsGroup, allowHighShadows)
+    applyShadowGate(flumeLandingNw, allowHighShadows)
+    applyShadowGate(flumeLandingSe, allowHighShadows)
+    if (jarCafeBuild) {
+      applyShadowGate(jarCafeBuild.group, allowHighShadows)
+    }
+    applyShadowGate(jarSouth.group, allowHighShadows)
+    applyShadowGate(beeTeaBuild.group, allowHighShadows)
+    applyShadowGate(beeMeadowBuild.group, allowHighShadows)
+    for (let i = 0; i < placedStructures.length; i++) {
+      const st = placedStructures[i]
+      if (st.category === 'grid_pylon' || Math.hypot(st.worldX, st.worldZ) > 360) {
+        applyShadowGate(st.group, allowHighShadows)
+      }
+    }
+  }
+  setQualityTier(currentQualityTier)
+
   const ARTISAN_THROTTLE_DIST_SQ_M = 180 * 180
   const WATERMILL_THROTTLE_DIST_SQ_M = 220 * 220
   const _tmpWatermillPos = new THREE.Vector3()
+  const _tmpPowerhousePos = new THREE.Vector3(phLm.x, phLm.y, phLm.z)
   let artisanFrameCounter = 0
   let watermillAccumDt = 0
 
+  const powerhouseInteriorNodes: THREE.Object3D[] = [
+    powerhouseBuild.namedNodes.unitRotor_0,
+    powerhouseBuild.namedNodes.unitRotor_1,
+    powerhouseBuild.namedNodes.unitRotor_2,
+    powerhouseBuild.namedNodes.indoorBridgeCraneGroup,
+    ...(phRig?.unitRotors ?? []),
+  ].filter((n): n is THREE.Object3D => Boolean(n))
+  const watermillInteriorNodes: THREE.Object3D[] = [
+    watermillForgeBuild.namedNodes.meshedWoodenGearTrainAndShafts,
+    watermillForgeBuild.namedNodes.verticalFrameSawAndLogCarriage,
+    watermillForgeBuild.namedNodes.doubleChamberLeatherBellows,
+    watermillForgeBuild.namedNodes.camHelveTripHammerAndAnvil,
+  ].filter((n): n is THREE.Object3D => Boolean(n))
+
   const update = (dt: number, elapsed: number, cameraPos?: THREE.Vector3): void => {
     const snap = mechanics.step(dt)
+    const cutawayClosed = snap.cutawayAmount01 <= 0.005
     if (!cameraPos) {
       watermillAccumDt = 0
       watermillForgeBuild.updateMechanics(dt, elapsed, snap)
+      for (let i = 0; i < powerhouseInteriorNodes.length; i++) powerhouseInteriorNodes[i].visible = true
+      for (let i = 0; i < watermillInteriorNodes.length; i++) watermillInteriorNodes[i].visible = true
     } else {
       watermillForgeBuild.group.getWorldPosition(_tmpWatermillPos)
-      if (_tmpWatermillPos.distanceToSquared(cameraPos) <= WATERMILL_THROTTLE_DIST_SQ_M) {
+      const wmDistSq = _tmpWatermillPos.distanceToSquared(cameraPos)
+      const showWmInterior = isCaptureMode || !cutawayClosed || wmDistSq <= 110 * 110
+      for (let i = 0; i < watermillInteriorNodes.length; i++) {
+        watermillInteriorNodes[i].visible = showWmInterior
+      }
+      if (wmDistSq <= WATERMILL_THROTTLE_DIST_SQ_M) {
         const stepDt = watermillAccumDt > 0 ? Math.min(0.1, dt + watermillAccumDt) : dt
         watermillAccumDt = 0
         watermillForgeBuild.updateMechanics(stepDt, elapsed, snap)
@@ -8632,6 +9073,12 @@ export function assembleNaHangWorld(options: WorldAssemblyOptions): WorldAssembl
           watermillAccumDt = 0
           watermillForgeBuild.updateMechanics(stepDt, elapsed, snap)
         }
+      }
+
+      const phDistSq = _tmpPowerhousePos.distanceToSquared(cameraPos)
+      const showPhInterior = isCaptureMode || !cutawayClosed || phDistSq <= 65 * 65
+      for (let i = 0; i < powerhouseInteriorNodes.length; i++) {
+        powerhouseInteriorNodes[i].visible = showPhInterior
       }
     }
     setDamRadialGateOpening(damBuild, snap.damGateLift01)
@@ -8644,14 +9091,27 @@ export function assembleNaHangWorld(options: WorldAssemblyOptions): WorldAssembl
       animatedUpdaters[i](dt, elapsed)
     }
 
+    const artisanCullSq =
+      isCaptureMode || currentQualityTier === 'high'
+        ? 420 * 420
+        : currentQualityTier === 'balanced'
+          ? 80 * 80
+          : 68 * 68
     for (let i = 0; i < artisanUpdaters.length; i++) {
       const entry = artisanUpdaters[i]
       if (!cameraPos) {
+        entry.group.visible = true
         entry.update(dt, elapsed)
         continue
       }
       entry.group.getWorldPosition(entry.worldPos)
       const distSq = entry.worldPos.distanceToSquared(cameraPos)
+      if (distSq > artisanCullSq) {
+        entry.group.visible = false
+        entry.accumDt = 0
+        continue
+      }
+      entry.group.visible = true
       if (distSq <= ARTISAN_THROTTLE_DIST_SQ_M) {
         const stepDt = entry.accumDt > 0 ? Math.min(0.1, dt + entry.accumDt) : dt
         entry.accumDt = 0
@@ -8705,6 +9165,7 @@ export function assembleNaHangWorld(options: WorldAssemblyOptions): WorldAssembl
     nocturnalMaterials,
     nocturnalPointLights,
     update,
+    setQualityTier,
     isStructureFootprint,
     getCraftArtisanById,
     pickCraftArtisanAtNDC,

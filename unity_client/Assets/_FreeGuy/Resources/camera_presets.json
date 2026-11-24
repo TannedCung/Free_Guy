@@ -1,0 +1,507 @@
+{
+  "schemaVersion": "1.0.0",
+  "regionSlug": "na_hang",
+  "coordinateSystem": "unity_left_handed_y_up",
+  "unityHandednessRule": "Pre-converted ONCE by tools/gis_to_unity/compile_region.py (pos_xyz/target_xyz z_u = -z_three); unityWorkshopLocalViews are already in Unity workshop local coordinates.",
+  "controllerConfig": {
+    "flyTransitionDuration": 1.15,
+    "orbitYawSpeed": 135.0,
+    "zoomSpeed": 48.0,
+    "presetDampingLambda": 6.2,
+    "orbitDampingLambda": 14.5,
+    "followDampingLambda": 11.5,
+    "minOrbitClearanceM": 2.4,
+    "minFollowClearanceM": 1.65,
+    "minCloseUpClearanceM": 0.5,
+    "overviewDefaultPivot": [
+      44.0,
+      68.0,
+      32.0
+    ],
+    "overviewDefaultDistance": 522.0,
+    "overviewDefaultYawDeg": 42.2,
+    "overviewDefaultPitchDeg": 14.9,
+    "defaultFollowPitchDeg": 18.0,
+    "defaultFollowDist": 6.8
+  },
+  "presets": [
+    {
+      "id": "overview",
+      "key_label": "1",
+      "short_label": "Overview",
+      "pos_xyz": [
+        -295.0,
+        202.0,
+        -342.0
+      ],
+      "target_xyz": [
+        44.0,
+        68.0,
+        32.0
+      ]
+    },
+    {
+      "id": "dam_spillway",
+      "key_label": "2",
+      "short_label": "Spillway",
+      "pos_xyz": [
+        -305.63,
+        108.0,
+        -155.18
+      ],
+      "target_xyz": [
+        -81.02,
+        68.0,
+        118.59
+      ]
+    },
+    {
+      "id": "powerhouse_grid",
+      "key_label": "3",
+      "short_label": "Powerhouse & 220kV",
+      "pos_xyz": [
+        -190.34,
+        100.0,
+        -120.42
+      ],
+      "target_xyz": [
+        -12.34,
+        60.0,
+        9.58
+      ]
+    },
+    {
+      "id": "riverside_bridge_cafe",
+      "key_label": "4",
+      "short_label": "Bridge & Café",
+      "pos_xyz": [
+        -497.59,
+        76.0,
+        -339.34
+      ],
+      "target_xyz": [
+        -603.41,
+        50.0,
+        -417.46
+      ]
+    },
+    {
+      "id": "floating_village_cove",
+      "key_label": "5",
+      "short_label": "Floating Cove",
+      "pos_xyz": [
+        133.77,
+        113.0,
+        474.66
+      ],
+      "target_xyz": [
+        45.53,
+        94.5,
+        482.42
+      ]
+    },
+    {
+      "id": "tay_foothill_terraces",
+      "key_label": "6",
+      "short_label": "Tày Craft Village",
+      "pos_xyz": [
+        -552.0,
+        88.2,
+        -304.0
+      ],
+      "target_xyz": [
+        -598.0,
+        69.7,
+        -254.0
+      ]
+    }
+  ],
+  "extraPresets": [
+    {
+      "id": "watermill_forge",
+      "key_label": "7",
+      "short_label": "Mill & Forge",
+      "pos_xyz": [
+        -622.5,
+        70.6,
+        -236.2
+      ],
+      "target_xyz": [
+        -632.5,
+        68.0,
+        -226.0
+      ],
+      "min_lift_y": 1.25,
+      "abs_y": 70.6
+    }
+  ],
+  "closeupPresets": [
+    {
+      "id": "closeup_spillway_plume",
+      "key_label": "",
+      "short_label": "Spillway Plume",
+      "pos_xyz": [
+        -198.0,
+        66.5,
+        -26.0
+      ],
+      "target_xyz": [
+        -144.0,
+        63.5,
+        84.0
+      ],
+      "min_lift_y": null,
+      "abs_y": null
+    },
+    {
+      "id": "closeup_tay_house_shan_tea",
+      "key_label": "",
+      "short_label": "Tay House & Tea",
+      "pos_xyz": [
+        -575.2,
+        70.2,
+        -254.2
+      ],
+      "target_xyz": [
+        -592.5,
+        68.5,
+        -238.0
+      ],
+      "min_lift_y": null,
+      "abs_y": null
+    },
+    {
+      "id": "closeup_hao_nam_pier",
+      "key_label": "",
+      "short_label": "Hao Nam Pier",
+      "pos_xyz": [
+        -222.5,
+        99.2,
+        312.5
+      ],
+      "target_xyz": [
+        -249.5,
+        93.4,
+        291.5
+      ],
+      "min_lift_y": null,
+      "abs_y": null
+    },
+    {
+      "id": "closeup_bridge_approach",
+      "key_label": "",
+      "short_label": "Bridge & Cafe Steps",
+      "pos_xyz": [
+        -546.5,
+        53.6,
+        -374.5
+      ],
+      "target_xyz": [
+        -612.0,
+        46.8,
+        -424.0
+      ],
+      "min_lift_y": null,
+      "abs_y": null
+    },
+    {
+      "id": "closeup_buffalo_egret",
+      "key_label": "",
+      "short_label": "Buffalo & Egret",
+      "pos_xyz": [
+        -560.2,
+        68.75,
+        -279.8
+      ],
+      "target_xyz": [
+        -568.2,
+        66.95,
+        -273.8
+      ],
+      "min_lift_y": null,
+      "abs_y": null
+    },
+    {
+      "id": "closeup_grass_bees",
+      "key_label": "",
+      "short_label": "Meadow Bees & Parting",
+      "pos_xyz": [
+        -587.6,
+        68.85,
+        -255.8
+      ],
+      "target_xyz": [
+        -595.6,
+        66.7,
+        -250.2
+      ],
+      "min_lift_y": null,
+      "abs_y": null
+    }
+  ],
+  "stationPoses": [
+    {
+      "id": "watermill_sawmill",
+      "aliases": [
+        "sawmill",
+        "watermill",
+        "watermill_forge",
+        "sawmill_cutaway",
+        "watermill_sawmill"
+      ],
+      "pos_xyz": [
+        -494.89,
+        45.65,
+        -374.01
+      ],
+      "target_xyz": [
+        -491.63,
+        44.22,
+        -380.22
+      ]
+    },
+    {
+      "id": "powerhouse_rotors",
+      "aliases": [
+        "powerhouse",
+        "turbines",
+        "powerhouse_cutaway",
+        "powerhouse_rotors"
+      ],
+      "pos_xyz": [
+        -31.84,
+        69.5,
+        17.5
+      ],
+      "target_xyz": [
+        -32.09,
+        52.2,
+        55.27
+      ]
+    },
+    {
+      "id": "artisan_brocade",
+      "aliases": [
+        "brocade",
+        "artisan_tho_cam",
+        "artisan_brocade"
+      ],
+      "pos_xyz": [
+        -608.54,
+        67.16,
+        -260.95
+      ],
+      "target_xyz": [
+        -610.12,
+        67.26,
+        -261.36
+      ]
+    },
+    {
+      "id": "artisan_distillery",
+      "aliases": [
+        "distillery",
+        "artisan_ruou_men_la",
+        "artisan_distillery"
+      ],
+      "pos_xyz": [
+        -587.73,
+        67.72,
+        -266.69
+      ],
+      "target_xyz": [
+        -585.45,
+        67.24,
+        -264.3
+      ]
+    },
+    {
+      "id": "artisan_tea",
+      "aliases": [
+        "tea",
+        "artisan_shan_tea",
+        "artisan_tea"
+      ],
+      "pos_xyz": [
+        -578.5,
+        67.98,
+        -244.95
+      ],
+      "target_xyz": [
+        -580.5,
+        67.58,
+        -243.96
+      ]
+    },
+    {
+      "id": "artisan_dao_ritual",
+      "aliases": [
+        "dao",
+        "artisan_dao_drummer",
+        "artisan_dao_ritual"
+      ],
+      "pos_xyz": [
+        -609.98,
+        67.84,
+        -242.56
+      ],
+      "target_xyz": [
+        -608.33,
+        67.52,
+        -244.19
+      ]
+    },
+    {
+      "id": "artisan_hat_then",
+      "aliases": [
+        "hat_then",
+        "artisan_hat_then"
+      ],
+      "pos_xyz": [
+        -605.15,
+        67.68,
+        -250.35
+      ],
+      "target_xyz": [
+        -602.55,
+        67.35,
+        -252.65
+      ]
+    },
+    {
+      "id": "artisan_blacksmith",
+      "aliases": [
+        "blacksmith",
+        "forge_anvil",
+        "artisan_blacksmith"
+      ],
+      "pos_xyz": [
+        -490.45,
+        44.95,
+        -376.85
+      ],
+      "target_xyz": [
+        -489.15,
+        44.1,
+        -379.85
+      ]
+    },
+    {
+      "id": "cafe_waterwheel",
+      "aliases": [
+        "cafe_waterwheel",
+        "con_nuoc_cafe",
+        "la_ca_quan_waterwheel"
+      ],
+      "pos_xyz": [
+        -574.5,
+        51.2,
+        -385.5
+      ],
+      "target_xyz": [
+        -562.5,
+        46.8,
+        -408.5
+      ]
+    },
+    {
+      "id": "wildflower_meadow",
+      "aliases": [
+        "wildflower_meadow",
+        "firefly_meadow"
+      ],
+      "pos_xyz": [
+        -596.0,
+        68.4,
+        -279.5
+      ],
+      "target_xyz": [
+        -602.0,
+        67.1,
+        -255.0
+      ]
+    }
+  ],
+  "threeWorkshopLocalViews": [
+    {
+      "id": "sluice_wheel",
+      "pos_xyz": [
+        -8.15,
+        4.35,
+        4.25
+      ],
+      "target_xyz": [
+        -3.55,
+        2.35,
+        -1.05
+      ]
+    },
+    {
+      "id": "sawmill_cutaway",
+      "pos_xyz": [
+        -1.32,
+        2.55,
+        4.48
+      ],
+      "target_xyz": [
+        0.15,
+        1.52,
+        -0.25
+      ]
+    },
+    {
+      "id": "forge_anvil_closeup",
+      "pos_xyz": [
+        3.75,
+        1.62,
+        2.48
+      ],
+      "target_xyz": [
+        3.35,
+        1.08,
+        0.25
+      ]
+    }
+  ],
+  "unityWorkshopLocalViews": [
+    {
+      "id": "sawmill_local",
+      "pos_xyz": [
+        -0.2,
+        3.05,
+        6.65
+      ],
+      "target_xyz": [
+        0.25,
+        1.62,
+        -0.35
+      ]
+    },
+    {
+      "id": "blacksmith_stand_local",
+      "pos_xyz": [
+        3.55,
+        0.24,
+        1.22
+      ],
+      "target_xyz": [
+        3.35,
+        0.85,
+        0.45
+      ]
+    },
+    {
+      "id": "powerhouse_local",
+      "pos_xyz": [
+        -6.0,
+        21.5,
+        38.0
+      ],
+      "target_xyz": [
+        5.4,
+        4.2,
+        2.0
+      ]
+    }
+  ]
+}

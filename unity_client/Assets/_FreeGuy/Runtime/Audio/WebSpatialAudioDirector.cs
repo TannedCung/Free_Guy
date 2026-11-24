@@ -42,6 +42,17 @@ namespace FreeGuy.Audio
             int cutawayFlag);
 
         [DllImport("__Internal")]
+        private static extern void FreeGuyJS_UpdateListenerPose(
+            float px,
+            float py,
+            float pz,
+            float fx,
+            float fy,
+            float fz,
+            int weatherCode,
+            float rain01);
+
+        [DllImport("__Internal")]
         private static extern void FreeGuyJS_DisposeWebAudio();
 
         [DllImport("__Internal")]
@@ -271,7 +282,9 @@ namespace FreeGuy.Audio
                 return;
             }
 
-            Vector3 camPos = cam.transform.position;
+            Transform camTransform = cam.transform;
+            Vector3 camPos = camTransform.position;
+            Vector3 camFwd = camTransform.forward;
 
             // 1. Underwater listener low-pass safety guard (380 Hz cutoff when submerged)
             bool submerged = false;
@@ -338,7 +351,21 @@ namespace FreeGuy.Audio
                     : 0.38f;
                 int diurnalCode = ResolveDiurnalCode(
                     _atmosphereController != null ? _atmosphereController.CurrentDiurnalPreset : "day");
+                int weatherCode = ResolveWeatherCode(
+                    _atmosphereController != null ? _atmosphereController.CurrentWeatherPreset : "clear");
+                float rain01 = _atmosphereController != null
+                    ? Mathf.Clamp01(_atmosphereController.RainIntensity)
+                    : 0.0f;
                 FreeGuyJS_UpdateWebSoundscape(spillwayProximity01, wind01, submerged ? 1 : 0, diurnalCode);
+                FreeGuyJS_UpdateListenerPose(
+                    camPos.x,
+                    camPos.y,
+                    camPos.z,
+                    camFwd.x,
+                    camFwd.y,
+                    camFwd.z,
+                    weatherCode,
+                    rain01);
                 FreeGuyJS_UpdateWorkshopFoley(
                     workshopProximity01,
                     _sluiceOpening01,
@@ -358,6 +385,20 @@ namespace FreeGuy.Audio
                 case "golden_sunset": return 2;
                 case "night": return 3;
                 default: return 1;
+            }
+        }
+
+        private static int ResolveWeatherCode(string weather)
+        {
+            if (string.IsNullOrEmpty(weather)) return 0;
+            switch (weather)
+            {
+                case "sunny_breeze": return 1;
+                case "morning_valley_mist": return 2;
+                case "sun_shower_rainbow": return 3;
+                case "tropical_rain": return 4;
+                case "monsoon_storm": return 5;
+                default: return 0;
             }
         }
 

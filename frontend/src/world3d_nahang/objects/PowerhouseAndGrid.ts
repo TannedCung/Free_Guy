@@ -4,6 +4,14 @@ import {
   type HeroObjectBuildResult,
   type ObjectSculptSpec,
 } from '../contracts'
+import type { GhibliShaderUniforms } from '../GhibliMaterials'
+import {
+  disposeHydratedGlbClone,
+  findGlbNodeByName,
+  getSharedGlbAssetRegistry,
+  mountGlbNodeAtPivot,
+  type SharedGlbAssetRegistry,
+} from '../SharedGlbAssetRegistry'
 
 // ---------------------------------------------------------------------------
 // Step 2 Specs — 1:1 Code-Mapped ObjectSculptSpecs
@@ -119,6 +127,8 @@ export interface PowerhouseBuildOptions {
   cranePositionRatio?: number
   /** Initial emissive intensity for nocturnal windows/lamps (default 0.18 daytime-ready) */
   nightGlowIntensity?: number
+  sharedUniforms?: GhibliShaderUniforms
+  glbRegistry?: SharedGlbAssetRegistry
 }
 
 export interface Substation220kVBuildOptions {
@@ -456,62 +466,6 @@ function getVietnameseSignTexture(
   )
 }
 
-function getMachineHallTerrazzoTexture(repeatX = 16, repeatY = 5): THREE.Texture {
-  return getCachedCanvasTexture(
-    'ph_terrazzo_checker_floor_v1',
-    256,
-    256,
-    (ctx, w, h) => {
-      const cells = 4
-      const cw = w / cells
-      for (let ry = 0; ry < cells; ry++) {
-        for (let rx = 0; rx < cells; rx++) {
-          const isWarm = (rx + ry) % 2 === 0
-          ctx.fillStyle = isWarm ? '#ede4d0' : '#bcc6c2'
-          ctx.fillRect(rx * cw, ry * cw, cw, cw)
-
-          // Painterly gouache terrazzo stone flecks
-          for (let f = 0; f < 18; f++) {
-            const fx = rx * cw + hash2D(rx * 13 + f, ry, 61) * (cw - 4) + 2
-            const fy = ry * cw + hash2D(rx, ry * 17 + f, 63) * (cw - 4) + 2
-            ctx.fillStyle =
-              f % 3 === 0
-                ? 'rgba(184, 82, 59, 0.22)'
-                : isWarm
-                  ? 'rgba(116, 124, 120, 0.20)'
-                  : 'rgba(248, 241, 224, 0.24)'
-            ctx.fillRect(fx, fy, 2.5, 2.5)
-          }
-        }
-      }
-
-      // Brass/grout terrazzo tile divider grid
-      ctx.strokeStyle = 'rgba(92, 96, 94, 0.34)'
-      ctx.lineWidth = 2
-      for (let i = 0; i <= cells; i++) {
-        const p = i * cw
-        ctx.beginPath()
-        ctx.moveTo(p, 0)
-        ctx.lineTo(p, h)
-        ctx.stroke()
-        ctx.beginPath()
-        ctx.moveTo(0, p)
-        ctx.lineTo(w, p)
-        ctx.stroke()
-      }
-    },
-    (x, y) => {
-      const cx = Math.floor(x / 64)
-      const cy = Math.floor(y / 64)
-      const grout = x % 64 < 2 || y % 64 < 2
-      if (grout) return [110, 114, 112, 255]
-      return (cx + cy) % 2 === 0 ? [237, 228, 208, 255] : [188, 198, 194, 255]
-    },
-    repeatX,
-    repeatY,
-  )
-}
-
 /**
  * Enforces Studio Ghibli Phase 2/3 matte gouache bounds:
  * roughness >= 0.74, metalness <= 0.08, fog = false
@@ -652,174 +606,6 @@ function createPitchedRoofGeometry(
   geom.translate(-lengthX * 0.5, 0, 0)
   geom.computeVertexNormals()
   return geom
-}
-
-/**
- * Builds one half (`side = -1` upstream `-Z` or `side = +1` downstream `+Z`) of a vaulted pitched
- * roof slab in local coordinates centered on the ridge peak `(z = 0, y = 0)` so the downstream
- * half hinges cleanly open (`0° -> 78°`) around the exact ridge spine with zero flat ceiling block!
- */
-function createVaultedHalfRoofSlabGeometry(
-  lengthX: number,
-  halfSpanZ: number,
-  ridgeDropToEaveTopY: number,
-  eaveFasciaDropY: number,
-  rafterSlabThickY: number,
-  side: -1 | 1,
-): THREE.ExtrudeGeometry {
-  const zEave = side * halfSpanZ
-  const zWallInner = side * Math.max(1.0, halfSpanZ - 2.25)
-  const yEaveTop = -ridgeDropToEaveTopY
-  const yEaveBot = yEaveTop - eaveFasciaDropY
-  const yRidgeBot = -rafterSlabThickY
-
-  const shape = new THREE.Shape()
-  if (side > 0) {
-    // CCW in (sx = wz, sy = wy): (0, yRidgeBot) -> (+zWall, yEaveBot) -> (+zEave, yEaveBot) -> (+zEave, yEaveTop) -> (0, 0)
-    shape.moveTo(0, yRidgeBot)
-    shape.lineTo(zWallInner, yEaveBot)
-    shape.lineTo(zEave, yEaveBot)
-    shape.lineTo(zEave, yEaveTop)
-    shape.lineTo(0, 0)
-    shape.closePath()
-  } else {
-    // CCW in (sx = wz, sy = wy): (-zEave, yEaveBot) -> (-zWall, yEaveBot) -> (0, yRidgeBot) -> (0, 0) -> (-zEave, yEaveTop)
-    shape.moveTo(zEave, yEaveBot)
-    shape.lineTo(zWallInner, yEaveBot)
-    shape.lineTo(0, yRidgeBot)
-    shape.lineTo(0, 0)
-    shape.lineTo(zEave, yEaveTop)
-    shape.closePath()
-  }
-
-  const geom = new THREE.ExtrudeGeometry(shape, {
-    depth: lengthX,
-    bevelEnabled: false,
-    steps: 1,
-  })
-  // Ry(-PI/2) maps (sx, sy, sz) -> (-sz, sy, +sx), preserving outward normals and wz === sx
-  geom.rotateY(-Math.PI * 0.5)
-  geom.translate(lengthX * 0.5, 0, 0)
-
-  const posAttr = geom.getAttribute('position')
-  const uvs = new Float32Array(posAttr.count * 2)
-  for (let i = 0; i < posAttr.count; i++) {
-    uvs[i * 2] = (posAttr.getX(i) + lengthX * 0.5) / Math.max(1, lengthX)
-    uvs[i * 2 + 1] = Math.abs(posAttr.getZ(i)) / Math.max(1, halfSpanZ)
-  }
-  geom.setAttribute('uv', new THREE.BufferAttribute(uvs, 2))
-  geom.computeVertexNormals()
-  return geom
-}
-
-/**
- * Builds a thin triangular concrete gable end-wall tympanum filling `Y: yBase .. yPeak` across `Z: zMin .. zMax`
- * extruded across `thicknessX` so hollow vaulted roofs have weather-tight gable ends with zero sky leaks.
- */
-function createGableTympanumGeometry(
-  thicknessX: number,
-  zMin: number,
-  zRidge: number,
-  zMax: number,
-  yBase: number,
-  yPeak: number,
-): THREE.ExtrudeGeometry {
-  const shape = new THREE.Shape()
-  shape.moveTo(zMin, yBase)
-  shape.lineTo(zMax, yBase)
-  shape.lineTo(zRidge, yPeak)
-  shape.closePath()
-
-  const geom = new THREE.ExtrudeGeometry(shape, {
-    depth: thicknessX,
-    bevelEnabled: false,
-    steps: 1,
-  })
-  geom.rotateY(-Math.PI * 0.5)
-  geom.translate(thicknessX * 0.5, 0, 0)
-
-  const posAttr = geom.getAttribute('position')
-  const uvs = new Float32Array(posAttr.count * 2)
-  for (let i = 0; i < posAttr.count; i++) {
-    uvs[i * 2] = posAttr.getZ(i) * 0.08
-    uvs[i * 2 + 1] = posAttr.getY(i) * 0.08
-  }
-  geom.setAttribute('uv', new THREE.BufferAttribute(uvs, 2))
-  geom.computeVertexNormals()
-  return geom
-}
-
-/**
- * Builds the checkered terrazzo generator-hall floor slab (`Y: y0 .. y1`) with 3 circular cutout
- * wells (`holeR`) centered on the 3 vertical-shaft Francis turbine-generator units (`3 x 114 MW`).
- */
-function createPerforatedTerrazzoFloorGeometry(
-  x0: number,
-  x1: number,
-  z0: number,
-  z1: number,
-  y0: number,
-  y1: number,
-  holeCentersXZ: ReadonlyArray<readonly [number, number]>,
-  holeR: number,
-): THREE.ExtrudeGeometry {
-  // Map (sx = x, sy = -z) + Rx(-PI/2) -> (wx = x, wy = sz, wz = z)
-  const shape = new THREE.Shape()
-  shape.moveTo(x0, -z1)
-  shape.lineTo(x1, -z1)
-  shape.lineTo(x1, -z0)
-  shape.lineTo(x0, -z0)
-  shape.closePath()
-
-  for (const [hx, hz] of holeCentersXZ) {
-    const hole = new THREE.Path()
-    hole.absarc(hx, -hz, holeR, 0, Math.PI * 2, true)
-    shape.holes.push(hole)
-  }
-
-  const geom = new THREE.ExtrudeGeometry(shape, {
-    depth: Math.max(0.05, y1 - y0),
-    bevelEnabled: false,
-    curveSegments: 24,
-    steps: 1,
-  })
-  geom.rotateX(-Math.PI * 0.5)
-  geom.translate(0, y0, 0)
-
-  const posAttr = geom.getAttribute('position')
-  const uvs = new Float32Array(posAttr.count * 2)
-  const spanX = Math.max(1, x1 - x0)
-  const spanZ = Math.max(1, z1 - z0)
-  for (let i = 0; i < posAttr.count; i++) {
-    uvs[i * 2] = (posAttr.getX(i) - x0) / spanX
-    uvs[i * 2 + 1] = (posAttr.getZ(i) - z0) / spanZ
-  }
-  geom.setAttribute('uv', new THREE.BufferAttribute(uvs, 2))
-  geom.computeVertexNormals()
-  return geom
-}
-
-/**
- * Builds a hollow thick-walled cylindrical ring (`outerR` .. `innerR`, `y0` .. `y1`) via `LatheGeometry`
- * for open-bore hydro-generator stator barrels and turbine-pit curbs.
- */
-function createHollowRingCylinderGeometry(
-  innerR: number,
-  outerR: number,
-  y0: number,
-  y1: number,
-  radialSegments = 28,
-): THREE.LatheGeometry {
-  const pts = [
-    new THREE.Vector2(innerR, y0),
-    new THREE.Vector2(outerR, y0),
-    new THREE.Vector2(outerR, y1),
-    new THREE.Vector2(innerR, y1),
-    new THREE.Vector2(innerR, y0),
-  ]
-  const lathe = new THREE.LatheGeometry(pts, radialSegments)
-  lathe.computeVertexNormals()
-  return lathe
 }
 
 /**
@@ -1132,7 +918,6 @@ export function createPowerhouseGroup(
 ): HeroObjectBuildResult {
   const scale = options.scale ?? 1
   const craneRatio = THREE.MathUtils.clamp(options.cranePositionRatio ?? 0.14, -0.85, 0.85)
-  const nightGlow = options.nightGlowIntensity ?? 0.22
 
   const root = new THREE.Group()
   root.name = 'TuyenQuangPowerhouse342MW'
@@ -1140,1603 +925,81 @@ export function createPowerhouseGroup(
   const namedNodes: Record<string, THREE.Object3D> = {}
   const nocturnalMaterials: THREE.MeshStandardMaterial[] = []
 
-  // Palette-locked matte gouache materials (roughness >= 0.74, metalness <= 0.08)
-  const creamWallMat = makeGouacheMaterial({
-    color: '#efe7d4',
-    map: getWeatheredConcreteTexture(5, 2, true),
-    roughness: 0.82,
-  })
-  const concreteStructuralMat = makeGouacheMaterial({
-    color: '#e3dac5',
-    map: getWeatheredConcreteTexture(4, 2, false),
-    roughness: 0.84,
-  })
-  const weatheredSubMat = makeGouacheMaterial({
-    color: KAZUO_OGA_PALETTE.concreteWeathered,
-    map: getWeatheredConcreteTexture(6, 3, false),
-    roughness: 0.9,
-  })
-  const riprapMat = makeGouacheMaterial({
-    color: KAZUO_OGA_PALETTE.riprapWarmGrey,
-    map: getRiprapMasonryTexture(8, 3),
-    roughness: 0.92,
-  })
-  const mossWaterlineMat = makeGouacheMaterial({
-    color: KAZUO_OGA_PALETTE.richMoss,
-    roughness: 0.92,
-  })
-  const terracottaRoofMat = makeGouacheMaterial({
-    color: KAZUO_OGA_PALETTE.terracottaRoof,
-    map: getTerracottaRoofTexture(12, 3),
-    roughness: 0.8,
-  })
-  const roofUnderEaveMat = makeGouacheMaterial({
-    color: KAZUO_OGA_PALETTE.creamMarking,
-    roughness: 0.85,
-  })
-  const evnBlueFasciaMat = makeGouacheMaterial({
-    color: KAZUO_OGA_PALETTE.pontoonBlue,
-    roughness: 0.78,
-  })
-  const windowFrameMat = makeGouacheMaterial({
-    color: '#38434f',
-    roughness: 0.8,
-  })
-  const safetyYellowMat = makeGouacheMaterial({
-    color: '#e5b53a',
-    roughness: 0.76,
-    metalness: 0.06,
-  })
-  const craneCabOrangeMat = makeGouacheMaterial({
-    color: '#cf653c',
-    roughness: 0.78,
-  })
-  const galvanizedSteelMat = makeGouacheMaterial({
-    color: KAZUO_OGA_PALETTE.steelBlueGrey,
-    roughness: 0.76,
-    metalness: 0.08,
-  })
-  const transformerTankMat = makeGouacheMaterial({
-    color: '#b7bcc0',
-    roughness: 0.78,
-    metalness: 0.07,
-  })
-  const porcelainBrownMat = makeGouacheMaterial({
-    color: '#6b4232',
-    roughness: 0.74,
-    metalness: 0.05,
-  })
-  const phaseRedMat = makeGouacheMaterial({ color: '#c44536', roughness: 0.76 })
-  const phaseGreenMat = makeGouacheMaterial({ color: '#3b8c5a', roughness: 0.76 })
-  const phaseYellowMat = makeGouacheMaterial({ color: '#dfb13b', roughness: 0.76 })
-  const darkThroatMat = makeGouacheMaterial({ color: '#24353c', roughness: 0.92 })
-
-  // Nocturnal emissive materials
-  const turbineWindowGlowMat = makeNocturnalEmissiveMaterial(
-    '#4c5d6b',
-    KAZUO_OGA_PALETTE.lanternAmber,
-    nightGlow,
-  )
-  const lanternBulbMat = makeNocturnalEmissiveMaterial(
-    '#f6df9e',
-    KAZUO_OGA_PALETTE.lanternAmber,
-    nightGlow * 1.45,
-  )
-  nocturnalMaterials.push(turbineWindowGlowMat, lanternBulbMat)
-
-  // -------------------------------------------------------------------------
-  // PASS 1: Blockout & Deep Slope-Safe Foundation Skirt (y = -14m .. 0m)
-  // -------------------------------------------------------------------------
-  const foundationSkirtGroup = new THREE.Group()
-  foundationSkirtGroup.name = 'foundationSkirtGroup'
-  namedNodes.foundationSkirtGroup = foundationSkirtGroup
-  root.add(foundationSkirtGroup)
-
-  // Deep battered stone-riprap embankment & dam-toe apron (y = -14m .. 0m)
-  // Positioned under the machine hall & upstream transformer deck (Z: -25 .. +16.2)
-  // so the 6 downstream tailrace draft-tube portals (Z: +16.8 .. +23) remain 100% open to the river!
-  const mainSubPlinth = new THREE.Mesh(
-    createBatteredFrustumGeometry(102, 41, 94, 36.5, -14.0, -0.2),
-    riprapMat,
-  )
-  mainSubPlinth.position.set(1, 0, -2.5)
-  foundationSkirtGroup.add(mainSubPlinth)
-
-  // Left-flank (-X) riprap training wall wing beside tailrace bay 1
-  const leftFlankWing = new THREE.Mesh(
-    createBatteredFrustumGeometry(8.5, 13.5, 5.5, 11.2, -14.0, 0.05),
-    riprapMat,
-  )
-  leftFlankWing.position.set(-46.5, 0, 18.2)
-  foundationSkirtGroup.add(leftFlankWing)
-
-  // Right-side (+X) sloped stone revetment berm retracted cleanly inward into the bank (zero overhang over water)
-  const rightBerm = new THREE.Mesh(
-    createBatteredFrustumGeometry(21.0, 17.5, 16.5, 13.5, -14.0, 0.05),
-    riprapMat,
-  )
-  rightBerm.position.set(28.5, 0, 6.0)
-  foundationSkirtGroup.add(rightBerm)
-
-  // Concrete top apron slab across powerhouse + erection bay + upstream transformer deck
-  const mainApronSlab = new THREE.Mesh(
-    createBatteredFrustumGeometry(95, 37, 94, 36.4, -0.4, 0.15),
-    concreteStructuralMat,
-  )
-  mainApronSlab.position.set(1, 0, -2.2)
-  foundationSkirtGroup.add(mainApronSlab)
-
-  // -------------------------------------------------------------------------
-  // PASS 2: Structural Sub-Assemblies (Tailrace Piers, Hall Shell, Pilasters,
-  //         Pitched Terracotta Roof, Gantry Crane, Upstream Takeoff A-Frames)
-  // -------------------------------------------------------------------------
-
-  // 2A. Tailrace Draft-Tube Bays (3 Francis units × 2 rectangular bays = 6 portals, y = -13.5m .. 0m)
-  const tailraceDraftTubeBaysGroup = new THREE.Group()
-  tailraceDraftTubeBaysGroup.name = 'tailraceDraftTubeBaysGroup'
-  namedNodes.tailraceDraftTubeBaysGroup = tailraceDraftTubeBaysGroup
-  root.add(tailraceDraftTubeBaysGroup)
-
-  const bayStartX = -43.0
-  const bayTotalW = 66.0 // spans X: -43 .. +23 under the 3-unit machine hall
-  const bayCount = 6
-  const bayPitch = bayTotalW / bayCount
-
-  // Dark recessed backplane inside tailrace draft-tube throats so portals read crisply
-  const throatBackWall = new THREE.Mesh(
-    new THREE.BoxGeometry(bayTotalW - 1.2, 13.0, 3.2),
-    darkThroatMat,
-  )
-  throatBackWall.position.set(bayStartX + bayTotalW * 0.5, -6.7, 17.6)
-  tailraceDraftTubeBaysGroup.add(throatBackWall)
-
-  // 7 vertical battered concrete tailrace piers + stoplog guide grooves (ref_01 & ref_02!)
-  const stoplogSegments: StrutSegment[] = []
-  for (let i = 0; i <= bayCount; i++) {
-    const px = bayStartX + i * bayPitch
-    const pierW = i === 0 || i === bayCount ? 2.5 : i % 2 === 0 ? 2.2 : 1.55
-    const pier = new THREE.Mesh(
-      createBatteredFrustumGeometry(pierW + 0.35, 6.2, pierW, 5.2, -13.8, -0.15),
-      weatheredSubMat,
-    )
-    pier.position.set(px, 0, 19.6)
-    tailraceDraftTubeBaysGroup.add(pier)
-
-    // Waterline moss/silt collar near tailrace water elevation (y = -8.8m .. -6.4m)
-    const mossCollar = new THREE.Mesh(
-      new THREE.BoxGeometry(pierW + 0.32, 2.2, 5.85),
-      mossWaterlineMat,
-    )
-    mossCollar.position.set(px, -7.6, 19.65)
-    tailraceDraftTubeBaysGroup.add(mossCollar)
-
-    // Steel stoplog guide channels on pier sides
-    stoplogSegments.push({
-      a: new THREE.Vector3(px, -11.5, 21.85),
-      b: new THREE.Vector3(px, -0.1, 21.85),
-      thickness: 0.16,
-    })
+  const registerShell = (name: string, parent: THREE.Object3D = root): THREE.Group => {
+    const g = new THREE.Group()
+    g.name = name
+    namedNodes[name] = g
+    parent.add(g)
+    return g
   }
-  tailraceDraftTubeBaysGroup.add(
-    buildInstancedStruts(stoplogSegments, galvanizedSteelMat, 'tailraceStoplogGuides'),
-  )
 
-  // Deep concrete lintel beam & chamfered portal headers above the 6 draft-tube openings
-  const tailraceHeaderBeam = new THREE.Mesh(
-    createBatteredFrustumGeometry(bayTotalW + 3.2, 5.8, bayTotalW + 3.4, 6.3, -2.3, 0.15),
-    concreteStructuralMat,
-  )
-  tailraceHeaderBeam.position.set(bayStartX + bayTotalW * 0.5, 0, 19.8)
-  tailraceDraftTubeBaysGroup.add(tailraceHeaderBeam)
-
-  //Submerged tailrace training sill / apron floor
-  const tailraceApronFloor = new THREE.Mesh(
-    new THREE.BoxGeometry(bayTotalW + 6, 1.2, 10.5),
-    weatheredSubMat,
-  )
-  tailraceApronFloor.position.set(bayStartX + bayTotalW * 0.5, -13.4, 22.8)
-  tailraceDraftTubeBaysGroup.add(tailraceApronFloor)
-
-  // 2B. Hollow Structural Machine Hall Shell + Right-End Erection Bay (`machineHallShellGroup`)
-  //     Engineered for Zero-Empty-Shells `[C]` Cutaway (`0` = 100% closed identical exterior;
-  //     `1` = downstream roof hinged open 78° + front shutter retracted for unobstructed Preset 3 view!)
-  const machineHallShellGroup = new THREE.Group()
-  machineHallShellGroup.name = 'machineHallShellGroup'
-  namedNodes.machineHallShellGroup = machineHallShellGroup
-  root.add(machineHallShellGroup)
-
-  // Main 3-unit turbine hall envelope: X in [-44, +26] (length 70m), Z in [-8.5, +12.5] (depth 21m), Y in [0.15, 17.5]
-  const hallCenterX = -9.0
-  const hallLengthX = 70.0
-  const hallHeightY = 17.5
-  const erectionCenterX = 35.25
-  const erectionLengthX = 18.5
-  const wallThick = 0.88
-  const frontSillTopY = 1.65
-  const frontSplitMidY = 12.58
-  const ridgePeakY = 22.57 // roofBaseY (17.45) + 0.32 + 0.45 + 4.35
-
-  // Upstream (-Z) full-height gallery wall (X: -44 .. +26, Z: -8.5 .. -7.62)
-  const upstreamHallWall = new THREE.Mesh(
-    new THREE.BoxGeometry(hallLengthX, hallHeightY - 0.15, wallThick),
-    creamWallMat,
-  )
-  upstreamHallWall.position.set(hallCenterX, (hallHeightY + 0.15) * 0.5, -8.5 + wallThick * 0.5)
-  machineHallShellGroup.add(upstreamHallWall)
-
-  // NW (-X) full-height end wall + triangular gable tympanum under vaulted roof
-  const nwEndWall = new THREE.Mesh(
-    new THREE.BoxGeometry(wallThick, hallHeightY - 0.15, 21.0),
-    creamWallMat,
-  )
-  nwEndWall.position.set(-44.0 + wallThick * 0.5, (hallHeightY + 0.15) * 0.5, 2.0)
-  machineHallShellGroup.add(nwEndWall)
-
-  const nwGableTympanum = new THREE.Mesh(
-    createGableTympanumGeometry(wallThick, -8.5, 2.15, 12.5, hallHeightY - 0.08, ridgePeakY - 0.58),
-    creamWallMat,
-  )
-  nwGableTympanum.position.set(-44.0 + wallThick * 0.5, 0, 0)
-  machineHallShellGroup.add(nwGableTympanum)
-
-  // Downstream (+Z) fixed lower observation dado/sill wall (Y: 0.15 .. 1.65m) + dressed sill coping
-  const downstreamDadoWall = new THREE.Mesh(
-    new THREE.BoxGeometry(hallLengthX, frontSillTopY - 0.15, wallThick),
-    creamWallMat,
-  )
-  downstreamDadoWall.position.set(hallCenterX, (frontSillTopY + 0.15) * 0.5, 12.5 - wallThick * 0.5)
-  machineHallShellGroup.add(downstreamDadoWall)
-
-  const downstreamSillCoping = new THREE.Mesh(
-    new THREE.BoxGeometry(hallLengthX + 0.2, 0.16, 1.08),
-    concreteStructuralMat,
-  )
-  downstreamSillCoping.position.set(hallCenterX, frontSillTopY + 0.04, 12.08)
-  machineHallShellGroup.add(downstreamSillCoping)
-
-  // Structural crane-arch partition portal at X = +26.0 between Machine Hall and Erection Bay
-  for (const [pz0, pz1] of [
-    [-8.5, -4.3],
-    [8.3, 12.5],
-  ] as const) {
-    const portalPier = new THREE.Mesh(
-      new THREE.BoxGeometry(0.95, hallHeightY - 0.15, pz1 - pz0),
-      concreteStructuralMat,
-    )
-    portalPier.position.set(26.0, (hallHeightY + 0.15) * 0.5, (pz0 + pz1) * 0.5)
-    machineHallShellGroup.add(portalPier)
-  }
-  const portalArchHeader = new THREE.Mesh(
-    new THREE.BoxGeometry(0.95, 2.35, 12.8),
-    concreteStructuralMat,
-  )
-  portalArchHeader.position.set(26.0, hallHeightY - 1.25, 2.0)
-  machineHallShellGroup.add(portalArchHeader)
-
-  // Right-end (+X) hollow Service / Erection Bay walls (X: +26 .. +44.5, Z: -8.2 .. +13.2)
-  const erectionBackWall = new THREE.Mesh(
-    new THREE.BoxGeometry(erectionLengthX, hallHeightY - 0.45, wallThick),
-    concreteStructuralMat,
-  )
-  erectionBackWall.position.set(erectionCenterX, (hallHeightY - 0.15) * 0.5, -8.2 + wallThick * 0.5)
-  machineHallShellGroup.add(erectionBackWall)
-
-  const erectionFrontWall = new THREE.Mesh(
-    new THREE.BoxGeometry(erectionLengthX, hallHeightY - 0.45, wallThick),
-    concreteStructuralMat,
-  )
-  erectionFrontWall.position.set(erectionCenterX, (hallHeightY - 0.15) * 0.5, 13.2 - wallThick * 0.5)
-  machineHallShellGroup.add(erectionFrontWall)
-
-  const erectionEndWall = new THREE.Mesh(
-    new THREE.BoxGeometry(wallThick, hallHeightY - 0.45, 21.4),
-    concreteStructuralMat,
-  )
-  erectionEndWall.position.set(44.5 - wallThick * 0.5, (hallHeightY - 0.15) * 0.5, 2.5)
-  machineHallShellGroup.add(erectionEndWall)
-
-  const seGableTympanum = new THREE.Mesh(
-    createGableTympanumGeometry(wallThick, -8.2, 2.15, 13.2, hallHeightY - 0.35, ridgePeakY - 0.58),
-    concreteStructuralMat,
-  )
-  seGableTympanum.position.set(44.5 - wallThick * 0.5, 0, 0)
-  machineHallShellGroup.add(seGableTympanum)
-
-  // Orange-red corrugated heavy equipment roll-up door on +X gable end (ref_01 & ref_02!)
-  const rollUpDoorFrame = new THREE.Mesh(
-    new THREE.BoxGeometry(0.65, 6.4, 5.8),
-    concreteStructuralMat,
-  )
-  rollUpDoorFrame.position.set(44.55, 3.35, 3.2)
-  machineHallShellGroup.add(rollUpDoorFrame)
-
-  const rollUpDoorLeaf = new THREE.Mesh(new THREE.BoxGeometry(0.75, 5.6, 4.9), craneCabOrangeMat)
-  rollUpDoorLeaf.position.set(44.62, 2.95, 3.2)
-  machineHallShellGroup.add(rollUpDoorLeaf)
-
-  // Small concrete security guardhouse + terracotta canopy at SE corner of machine hall (ref_01.jpg!)
-  const guardBooth = new THREE.Mesh(new THREE.BoxGeometry(4.4, 3.2, 3.4), creamWallMat)
-  guardBooth.position.set(27.8, 1.75, 14.8)
-  machineHallShellGroup.add(guardBooth)
-
-  const guardRoof = new THREE.Mesh(
-    createPitchedRoofGeometry(5.2, 4.2, 0.18, 0.65),
-    terracottaRoofMat,
-  )
-  guardRoof.position.set(27.8, 3.35, 14.8)
-  machineHallShellGroup.add(guardRoof)
+  // Synchronous named node shells preserving `POWERHOUSE_SCULPT_SPEC.detailInventory`
+  registerShell('foundationSkirtGroup')
+  registerShell('tailraceDraftTubeBaysGroup')
+  const machineHallShellGroup = registerShell('machineHallShellGroup')
+  registerShell('pilasterArrayGroup')
+  registerShell('industrialWindowsGroup')
+  const terracottaRoofGroup = registerShell('terracottaRoofGroup')
+  registerShell('facadeSignboardGroup')
+  const machineHallInteriorGroup = registerShell('machineHallInteriorGroup')
+  registerShell('tailraceDeckAndRailingsGroup')
+  const tailraceGantryCraneGroup = registerShell('tailraceGantryCraneGroup')
+  tailraceGantryCraneGroup.position.set(-5.5 + craneRatio * 14.0, 0.62, 18.2)
+  const transformerDeckAndTakeoffGroup = registerShell('transformerDeckAndTakeoffGroup')
 
   const doorwaySocket = new THREE.Object3D()
   doorwaySocket.name = 'doorwaySocket'
-  doorwaySocket.position.set(45.2, 0.15, 3.2)
+  doorwaySocket.position.set(48.8, 0.92, 2.6)
   machineHallShellGroup.add(doorwaySocket)
   namedNodes.doorwaySocket = doorwaySocket
 
-  // Articulated Cutaway Front Shutter Groups (`0` = 100% flush closed exterior; `1` = open interior view)
-  const lowerFrontCutawayGroup = new THREE.Group()
-  lowerFrontCutawayGroup.name = 'lowerFrontCutawayGroup'
-  namedNodes.lowerFrontCutawayGroup = lowerFrontCutawayGroup
-  machineHallShellGroup.add(lowerFrontCutawayGroup)
+  // Canonical `evn_powerhouse_342mw.glb` cutaway & kinematic pivots
+  const lowerFrontCutawayGroup = registerShell('lowerFrontCutawayGroup', machineHallShellGroup)
 
-  const lowerFrontWallMesh = new THREE.Mesh(
-    new THREE.BoxGeometry(hallLengthX - 0.16, frontSplitMidY - frontSillTopY, wallThick),
-    creamWallMat,
-  )
-  lowerFrontWallMesh.position.set(
-    hallCenterX,
-    (frontSillTopY + frontSplitMidY) * 0.5,
-    12.5 - wallThick * 0.5,
-  )
-  lowerFrontCutawayGroup.add(lowerFrontWallMesh)
-
-  const clerestoryHingeY = 17.38
-  const clerestoryHingeZ = 12.55
   const clerestoryShutterPivot = new THREE.Group()
   clerestoryShutterPivot.name = 'clerestoryShutterPivot'
-  clerestoryShutterPivot.position.set(hallCenterX, clerestoryHingeY, clerestoryHingeZ)
+  clerestoryShutterPivot.position.set(-5.5, 25.4, -1.2)
   namedNodes.clerestoryShutterPivot = clerestoryShutterPivot
   machineHallShellGroup.add(clerestoryShutterPivot)
 
-  const upperFrontWallH = hallHeightY - frontSplitMidY
-  const upperFrontWallMesh = new THREE.Mesh(
-    new THREE.BoxGeometry(hallLengthX - 0.16, upperFrontWallH, wallThick),
-    creamWallMat,
-  )
-  upperFrontWallMesh.position.set(
-    0,
-    (frontSplitMidY + hallHeightY) * 0.5 - clerestoryHingeY,
-    12.5 - wallThick * 0.5 - clerestoryHingeZ,
-  )
-  clerestoryShutterPivot.add(upperFrontWallMesh)
-
-  // 2C. Rhythmic Vertical Concrete Pilasters (`pilasterArrayGroup`, `instanced-repetition`)
-  const pilasterArrayGroup = new THREE.Group()
-  pilasterArrayGroup.name = 'pilasterArrayGroup'
-  namedNodes.pilasterArrayGroup = pilasterArrayGroup
-  root.add(pilasterArrayGroup)
-
-  const hallBays = 9
-  const pDummy = new THREE.Object3D()
-
-  // Fixed upstream (-Z) full-height pilasters + downstream (+Z) lower dado pilaster plinths
-  const upPilasterGeo = new THREE.BoxGeometry(1.15, hallHeightY - 0.2, 0.72)
-  const upPilasterInst = new THREE.InstancedMesh(upPilasterGeo, concreteStructuralMat, hallBays + 1)
-  const basePilasterH = frontSillTopY - 0.15
-  const basePilasterGeo = new THREE.BoxGeometry(1.15, basePilasterH, 0.72)
-  const basePilasterInst = new THREE.InstancedMesh(
-    basePilasterGeo,
-    concreteStructuralMat,
-    hallBays + 1,
-  )
-  // Downstream lower-cutaway & upper-clerestory pilaster segments (coupled cleanly to front shutters)
-  const midPilasterH = frontSplitMidY - frontSillTopY
-  const midPilasterGeo = new THREE.BoxGeometry(1.15, midPilasterH, 0.72)
-  const midPilasterInst = new THREE.InstancedMesh(midPilasterGeo, concreteStructuralMat, hallBays + 1)
-  const topPilasterH = hallHeightY - 0.05 - frontSplitMidY
-  const topPilasterGeo = new THREE.BoxGeometry(1.15, topPilasterH, 0.72)
-  const topPilasterInst = new THREE.InstancedMesh(topPilasterGeo, concreteStructuralMat, hallBays + 1)
-
-  for (let i = 0; i <= hallBays; i++) {
-    const px = -43.2 + (i / hallBays) * (hallLengthX - 1.6)
-    pDummy.position.set(px, hallHeightY * 0.5 + 0.05, -8.62)
-    pDummy.updateMatrix()
-    upPilasterInst.setMatrixAt(i, pDummy.matrix)
-
-    pDummy.position.set(px, 0.15 + basePilasterH * 0.5, 12.62)
-    pDummy.updateMatrix()
-    basePilasterInst.setMatrixAt(i, pDummy.matrix)
-
-    pDummy.position.set(px, frontSillTopY + midPilasterH * 0.5, 12.62)
-    pDummy.updateMatrix()
-    midPilasterInst.setMatrixAt(i, pDummy.matrix)
-
-    pDummy.position.set(
-      px - hallCenterX,
-      frontSplitMidY + topPilasterH * 0.5 - clerestoryHingeY,
-      12.62 - clerestoryHingeZ,
-    )
-    pDummy.updateMatrix()
-    topPilasterInst.setMatrixAt(i, pDummy.matrix)
-  }
-  upPilasterInst.instanceMatrix.needsUpdate = true
-  basePilasterInst.instanceMatrix.needsUpdate = true
-  midPilasterInst.instanceMatrix.needsUpdate = true
-  topPilasterInst.instanceMatrix.needsUpdate = true
-  pilasterArrayGroup.add(upPilasterInst, basePilasterInst)
-  lowerFrontCutawayGroup.add(midPilasterInst)
-  clerestoryShutterPivot.add(topPilasterInst)
-
-  // Perimeter concrete cornice & clerestory sill beams (hollow perimeter strips — zero interior slab!)
-  for (const wy of [12.3, 17.2]) {
-    // Upstream (-Z) full-length cornice strip
-    const upCornice = new THREE.Mesh(
-      new THREE.BoxGeometry(hallLengthX + erectionLengthX + 0.8, 0.62, 1.35),
-      concreteStructuralMat,
-    )
-    upCornice.position.set(0.25, wy, -8.32)
-    pilasterArrayGroup.add(upCornice)
-
-    // Erection bay (+Z) fixed cornice strip
-    const erFrontCornice = new THREE.Mesh(
-      new THREE.BoxGeometry(erectionLengthX + 0.6, 0.62, 1.35),
-      concreteStructuralMat,
-    )
-    erFrontCornice.position.set(erectionCenterX + 0.1, wy, 12.62)
-    pilasterArrayGroup.add(erFrontCornice)
-
-    // NW (-X) and SE (+X) end-gable cornice strips
-    for (const endX of [-43.8, 44.3]) {
-      const endCornice = new THREE.Mesh(
-        new THREE.BoxGeometry(1.2, 0.62, 22.3),
-        concreteStructuralMat,
-      )
-      endCornice.position.set(endX, wy, 2.15)
-      pilasterArrayGroup.add(endCornice)
-    }
-  }
-  // Machine-hall (+Z) front 12.3m sill beam & 17.2m eave cornice beam ride on their cutaway shutters
-  const frontMidCornice = new THREE.Mesh(
-    new THREE.BoxGeometry(hallLengthX - 0.1, 0.62, 1.35),
-    concreteStructuralMat,
-  )
-  frontMidCornice.position.set(hallCenterX, 12.3, 12.62)
-  lowerFrontCutawayGroup.add(frontMidCornice)
-
-  const frontTopCornice = new THREE.Mesh(
-    new THREE.BoxGeometry(hallLengthX - 0.1, 0.62, 1.35),
-    concreteStructuralMat,
-  )
-  frontTopCornice.position.set(0, 17.2 - clerestoryHingeY, 12.62 - clerestoryHingeZ)
-  clerestoryShutterPivot.add(frontTopCornice)
-
-  // -------------------------------------------------------------------------
-  // PASS 3: Form & Strong Detail (Windows, Articulated Cutaway Roof, Signboard,
-  //         3x114 MW Machine Hall Interior, Tailrace Deck/Crane & 220kV Yard)
-  // -------------------------------------------------------------------------
-
-  // 3A. Tall Multi-Mullion Industrial Turbine-Hall Windows & Clerestory Ribbon (`industrialWindowsGroup`)
-  const industrialWindowsGroup = new THREE.Group()
-  industrialWindowsGroup.name = 'industrialWindowsGroup'
-  namedNodes.industrialWindowsGroup = industrialWindowsGroup
-  root.add(industrialWindowsGroup)
-
-  const baySpanX = (hallLengthX - 1.6) / hallBays
-  const lowerWinW = baySpanX - 1.55
-  const lowerWinH = 9.2
-  const upperWinH = 3.1
-
-  const lowerPaneGeo = new THREE.BoxGeometry(lowerWinW, lowerWinH, 0.24)
-  const upperPaneGeo = new THREE.BoxGeometry(lowerWinW, upperWinH, 0.24)
-
-  // Upstream (-Z) fixed panes & mullions
-  const upLowerPaneInst = new THREE.InstancedMesh(lowerPaneGeo, turbineWindowGlowMat, hallBays)
-  const upUpperPaneInst = new THREE.InstancedMesh(upperPaneGeo, turbineWindowGlowMat, hallBays)
-  // Downstream (+Z) cutaway panes & mullions
-  const downLowerPaneInst = new THREE.InstancedMesh(lowerPaneGeo, turbineWindowGlowMat, hallBays)
-  const downUpperPaneInst = new THREE.InstancedMesh(upperPaneGeo, turbineWindowGlowMat, hallBays)
-
-  const upMullionSegs: StrutSegment[] = []
-  const downLowerMullionSegs: StrutSegment[] = []
-  const downUpperMullionSegs: StrutSegment[] = []
-
-  for (let i = 0; i < hallBays; i++) {
-    const cx = -43.2 + (i + 0.5) * baySpanX
-
-    // Upstream (-Z = -8.52)
-    pDummy.position.set(cx, 6.4, -8.52)
-    pDummy.updateMatrix()
-    upLowerPaneInst.setMatrixAt(i, pDummy.matrix)
-
-    pDummy.position.set(cx, 14.65, -8.52)
-    pDummy.updateMatrix()
-    upUpperPaneInst.setMatrixAt(i, pDummy.matrix)
-
-    const zOutUp = -8.66
-    for (const mxOff of [-lowerWinW * 0.25, 0, lowerWinW * 0.25]) {
-      upMullionSegs.push(
-        {
-          a: new THREE.Vector3(cx + mxOff, 1.8, zOutUp),
-          b: new THREE.Vector3(cx + mxOff, 11.0, zOutUp),
-          thickness: 0.11,
-        },
-        {
-          a: new THREE.Vector3(cx + mxOff, 13.1, zOutUp),
-          b: new THREE.Vector3(cx + mxOff, 16.2, zOutUp),
-          thickness: 0.1,
-        },
-      )
-    }
-    for (const my of [4.1, 6.4, 8.7]) {
-      upMullionSegs.push({
-        a: new THREE.Vector3(cx - lowerWinW * 0.5, my, zOutUp),
-        b: new THREE.Vector3(cx + lowerWinW * 0.5, my, zOutUp),
-        thickness: 0.1,
-      })
-    }
-
-    // Downstream (+Z = +12.52) — lower on `lowerFrontCutawayGroup`, upper on `clerestoryShutterPivot`
-    pDummy.position.set(cx, 6.4, 12.52)
-    pDummy.updateMatrix()
-    downLowerPaneInst.setMatrixAt(i, pDummy.matrix)
-
-    pDummy.position.set(cx - hallCenterX, 14.65 - clerestoryHingeY, 12.52 - clerestoryHingeZ)
-    pDummy.updateMatrix()
-    downUpperPaneInst.setMatrixAt(i, pDummy.matrix)
-
-    const zOutDown = 12.66
-    const zOutDownRel = zOutDown - clerestoryHingeZ
-    for (const mxOff of [-lowerWinW * 0.25, 0, lowerWinW * 0.25]) {
-      downLowerMullionSegs.push({
-        a: new THREE.Vector3(cx + mxOff, 1.8, zOutDown),
-        b: new THREE.Vector3(cx + mxOff, 11.0, zOutDown),
-        thickness: 0.11,
-      })
-      downUpperMullionSegs.push({
-        a: new THREE.Vector3(cx - hallCenterX + mxOff, 13.1 - clerestoryHingeY, zOutDownRel),
-        b: new THREE.Vector3(cx - hallCenterX + mxOff, 16.2 - clerestoryHingeY, zOutDownRel),
-        thickness: 0.1,
-      })
-    }
-    for (const my of [4.1, 6.4, 8.7]) {
-      downLowerMullionSegs.push({
-        a: new THREE.Vector3(cx - lowerWinW * 0.5, my, zOutDown),
-        b: new THREE.Vector3(cx + lowerWinW * 0.5, my, zOutDown),
-        thickness: 0.1,
-      })
-    }
-  }
-  upLowerPaneInst.instanceMatrix.needsUpdate = true
-  upUpperPaneInst.instanceMatrix.needsUpdate = true
-  downLowerPaneInst.instanceMatrix.needsUpdate = true
-  downUpperPaneInst.instanceMatrix.needsUpdate = true
-
-  industrialWindowsGroup.add(
-    upLowerPaneInst,
-    upUpperPaneInst,
-    buildInstancedStruts(upMullionSegs, windowFrameMat, 'turbineUpstreamWindowMullions'),
-  )
-  lowerFrontCutawayGroup.add(
-    downLowerPaneInst,
-    buildInstancedStruts(downLowerMullionSegs, windowFrameMat, 'turbineFrontLowerMullions'),
-  )
-  clerestoryShutterPivot.add(
-    downUpperPaneInst,
-    buildInstancedStruts(downUpperMullionSegs, windowFrameMat, 'turbineFrontUpperMullions'),
-  )
-
-  // Upper clerestory windows on the right-end erection bay (+Z and +X faces, ref_01.jpg!)
-  for (const ex of [30.6, 35.4, 40.2]) {
-    const eWin = new THREE.Mesh(new THREE.BoxGeometry(3.4, 2.8, 0.25), turbineWindowGlowMat)
-    eWin.position.set(ex, 14.5, 13.02)
-    industrialWindowsGroup.add(eWin)
-  }
-  for (const ez of [-3.2, 3.2, 9.2]) {
-    const sideWin = new THREE.Mesh(new THREE.BoxGeometry(0.25, 2.8, 3.8), turbineWindowGlowMat)
-    sideWin.position.set(44.48, 13.6, ez)
-    industrialWindowsGroup.add(sideWin)
-  }
-
-  // 3B. Ridge-Articulated Pitched Terracotta-Red Roof + EVN Blue Fascia (`terracottaRoofGroup`)
-  const terracottaRoofGroup = new THREE.Group()
-  terracottaRoofGroup.name = 'terracottaRoofGroup'
-  namedNodes.terracottaRoofGroup = terracottaRoofGroup
-  root.add(terracottaRoofGroup)
-
-  const roofLengthX = 92.2
-  const roofDepthZ = 25.4
-  const halfRoofZ = roofDepthZ * 0.5
-  const roofCenterX = 0.25
-  const roofCenterZ = 2.15
-  const roofBaseY = 17.45
-
-  // Upstream (-Z) fixed vaulted roof slope (`Z: -10.55 .. +2.15`, anchored at ridge peak `Y = 22.57`)
-  const upstreamRoofSlope = new THREE.Mesh(
-    createVaultedHalfRoofSlabGeometry(roofLengthX, halfRoofZ, 4.35, 0.77, 0.68, -1),
-    terracottaRoofMat,
-  )
-  upstreamRoofSlope.position.set(roofCenterX, ridgePeakY, roofCenterZ)
-  terracottaRoofGroup.add(upstreamRoofSlope)
-
-  // Upstream EVN cobalt-blue eave fascia trim + upstream half-gable bargeboards
-  const upstreamEaveFascia = new THREE.Mesh(
-    new THREE.BoxGeometry(roofLengthX + 0.2, 0.92, 0.18),
-    evnBlueFasciaMat,
-  )
-  upstreamEaveFascia.position.set(roofCenterX, roofBaseY + 0.55, roofCenterZ - halfRoofZ - 0.06)
-  terracottaRoofGroup.add(upstreamEaveFascia)
-
-  const upstreamBargeGeo = createVaultedHalfRoofSlabGeometry(0.22, halfRoofZ + 0.1, 4.35, 0.95, 0.85, -1)
-  for (const gx of [roofCenterX + roofLengthX * 0.5 + 0.05, roofCenterX - roofLengthX * 0.5 - 0.05]) {
-    const upGableTrim = new THREE.Mesh(upstreamBargeGeo, evnBlueFasciaMat)
-    upGableTrim.position.set(gx, ridgePeakY + 0.2, roofCenterZ)
-    terracottaRoofGroup.add(upGableTrim)
-  }
-
-  // Raised ridge ventilator monitor along the turbine hall crown (`Z = roofCenterZ`)
-  const ridgeMonitorWall = new THREE.Mesh(
-    new THREE.BoxGeometry(56.0, 1.15, 3.4),
-    windowFrameMat,
-  )
-  ridgeMonitorWall.position.set(-7.0, roofBaseY + 4.75, roofCenterZ)
-  terracottaRoofGroup.add(ridgeMonitorWall)
-
-  const ridgeMonitorCap = new THREE.Mesh(
-    createPitchedRoofGeometry(57.4, 4.3, 0.18, 0.72),
-    terracottaRoofMat,
-  )
-  ridgeMonitorCap.position.set(-7.0, roofBaseY + 5.25, roofCenterZ)
-  terracottaRoofGroup.add(ridgeMonitorCap)
-
-  // Downstream (+Z) ridge-hinged roof flap (`downstreamRoofFlapPivot` at `(0.25, 22.57, 2.15)`)
-  // Opens `0° -> 78°` upward/back along the ridge beam on `[C]` Cutaway!
   const downstreamRoofFlapPivot = new THREE.Group()
   downstreamRoofFlapPivot.name = 'downstreamRoofFlapPivot'
-  downstreamRoofFlapPivot.position.set(roofCenterX, ridgePeakY, roofCenterZ)
+  downstreamRoofFlapPivot.position.set(-5.5, 26.6, -1.2)
   namedNodes.downstreamRoofFlapPivot = downstreamRoofFlapPivot
   terracottaRoofGroup.add(downstreamRoofFlapPivot)
 
-  const downstreamRoofSlope = new THREE.Mesh(
-    createVaultedHalfRoofSlabGeometry(roofLengthX, halfRoofZ, 4.35, 0.77, 0.68, 1),
-    terracottaRoofMat,
-  )
-  downstreamRoofFlapPivot.add(downstreamRoofSlope)
+  const indoorBridgeCraneGroup = new THREE.Group()
+  indoorBridgeCraneGroup.name = 'indoorBridgeCraneGroup'
+  indoorBridgeCraneGroup.position.set(-5.4, 15.6, -0.75)
+  namedNodes.indoorBridgeCraneGroup = indoorBridgeCraneGroup
+  machineHallInteriorGroup.add(indoorBridgeCraneGroup)
 
-  // Warm cream under-roof acoustic soffit liner & steel purlins visible when hinged open `78°`!
-  const underRoofLinerLenZ = Math.hypot(halfRoofZ - 2.25, 4.44)
-  const underRoofPitch = Math.atan2(4.44, halfRoofZ - 2.25)
-  const underRoofLiner = new THREE.Mesh(
-    new THREE.BoxGeometry(roofLengthX - 1.2, 0.12, underRoofLinerLenZ),
-    roofUnderEaveMat,
-  )
-  underRoofLiner.position.set(0, -2.92, (halfRoofZ - 2.25) * 0.5)
-  underRoofLiner.rotation.x = underRoofPitch
-  downstreamRoofFlapPivot.add(underRoofLiner)
-
-  for (const purlinFrac of [0.24, 0.52, 0.78]) {
-    const purlin = new THREE.Mesh(
-      new THREE.BoxGeometry(roofLengthX - 1.4, 0.24, 0.22),
-      galvanizedSteelMat,
-    )
-    purlin.position.set(
-      0,
-      -0.75 - purlinFrac * 4.25,
-      purlinFrac * (halfRoofZ - 2.25),
-    )
-    purlin.rotation.x = underRoofPitch
-    downstreamRoofFlapPivot.add(purlin)
-  }
-
-  const downstreamEaveFascia = new THREE.Mesh(
-    new THREE.BoxGeometry(roofLengthX + 0.2, 0.92, 0.18),
-    evnBlueFasciaMat,
-  )
-  downstreamEaveFascia.position.set(0, roofBaseY + 0.55 - ridgePeakY, halfRoofZ + 0.06)
-  downstreamRoofFlapPivot.add(downstreamEaveFascia)
-
-  const downstreamBargeGeo = createVaultedHalfRoofSlabGeometry(0.22, halfRoofZ + 0.1, 4.35, 0.95, 0.85, 1)
-  for (const gxOff of [roofLengthX * 0.5 + 0.05, -roofLengthX * 0.5 - 0.05]) {
-    const downGableTrim = new THREE.Mesh(downstreamBargeGeo, evnBlueFasciaMat)
-    downGableTrim.position.set(gxOff, 0.2, 0)
-    downstreamRoofFlapPivot.add(downGableTrim)
-  }
-
-  // 3C. Vietnamese Facade Signboard (`facadeSignboardGroup`) — rides cleanly on downstream roof eave!
-  //     Positioned in `downstreamRoofFlapPivot` local coords so at `cutawayAmount01 = 0` its world
-  //     transform is 100% identical to `(-8.5, roofBaseY + 0.95, roofCenterZ + halfRoofZ + 0.28)`!
-  const facadeSignboardGroup = new THREE.Group()
-  facadeSignboardGroup.name = 'facadeSignboardGroup'
-  facadeSignboardGroup.position.set(-roofCenterX, -ridgePeakY, -roofCenterZ)
-  namedNodes.facadeSignboardGroup = facadeSignboardGroup
-  downstreamRoofFlapPivot.add(facadeSignboardGroup)
-
-  const signMat = makeGouacheMaterial({
-    color: '#ffffff',
-    map: getVietnameseSignTexture(
-      'ph_main_signboard',
-      'NHÀ MÁY THỦY ĐIỆN TUYÊN QUANG',
-      'CÔNG SUẤT 342 MW  •  EVN',
-    ),
-    roughness: 0.76,
-  })
-  const signBacking = new THREE.Mesh(new THREE.BoxGeometry(24.5, 2.75, 0.36), evnBlueFasciaMat)
-  signBacking.position.set(-8.5, roofBaseY + 0.95, roofCenterZ + halfRoofZ + 0.28)
-  facadeSignboardGroup.add(signBacking)
-
-  const signFace = new THREE.Mesh(new THREE.PlaneGeometry(24.1, 2.55), signMat)
-  signFace.position.set(-8.5, roofBaseY + 0.95, roofCenterZ + halfRoofZ + 0.48)
-  facadeSignboardGroup.add(signFace)
-
-  const signLightBar = new THREE.Mesh(new THREE.BoxGeometry(22.0, 0.16, 0.24), lanternBulbMat)
-  signLightBar.position.set(-8.5, roofBaseY + 2.42, roofCenterZ + halfRoofZ + 0.52)
-  facadeSignboardGroup.add(signLightBar)
-
-  // 3C-Interior. Studio Ghibli Gouache EVN `3 x 114 MW` Machine Hall Interior (`machineHallInteriorGroup`)
-  const machineHallInteriorGroup = new THREE.Group()
-  machineHallInteriorGroup.name = 'machineHallInteriorGroup'
-  namedNodes.machineHallInteriorGroup = machineHallInteriorGroup
-  root.add(machineHallInteriorGroup)
-
-  const terrazzoFloorMat = makeGouacheMaterial({
-    color: '#ffffff',
-    map: getMachineHallTerrazzoTexture(18, 5),
-    roughness: 0.78,
-    metalness: 0.03,
-  })
-  const copperPoleMat = makeGouacheMaterial({
-    color: '#d48634',
-    roughness: 0.75,
-    metalness: 0.08,
-  })
-  const copperCoilDarkMat = makeGouacheMaterial({
-    color: '#9e5628',
-    roughness: 0.78,
-    metalness: 0.07,
-  })
-  const statorCoreIronMat = makeGouacheMaterial({
-    color: '#34414c',
-    roughness: 0.82,
-    metalness: 0.08,
-  })
-  const forgedShaftMat = makeGouacheMaterial({
-    color: '#637382',
-    roughness: 0.76,
-    metalness: 0.08,
-  })
-  const controlCabinetSlateMat = makeGouacheMaterial({
-    color: '#2e4152',
-    roughness: 0.8,
-    metalness: 0.05,
-  })
-  const timberCribMat = makeGouacheMaterial({
-    color: KAZUO_OGA_PALETTE.warmTimber,
-    roughness: 0.86,
-    metalness: 0.02,
-  })
-  const scadaMimicGlowMat = makeNocturnalEmissiveMaterial(
-    '#f2d27a',
-    KAZUO_OGA_PALETTE.lanternAmber,
-    Math.max(0.32, nightGlow * 1.25),
-  )
-  nocturnalMaterials.push(scadaMimicGlowMat)
-
-  const hallUnitXs: readonly [number, number, number] = [-31.0, -9.0, 13.0]
-  const hallUnitZ = 2.2
-  const floorTopY = 0.54
-  const pitWellRadius = 4.92
-
-  // 1. Checkered Terrazzo / Concrete Generator Hall Floor with 3 Recessed Francis Pit Cutouts
-  const perforatedFloorGeo = createPerforatedTerrazzoFloorGeometry(
-    -43.1,
-    43.6,
-    -7.55,
-    11.55,
-    0.16,
-    floorTopY,
-    [
-      [hallUnitXs[0], hallUnitZ],
-      [hallUnitXs[1], hallUnitZ],
-      [hallUnitXs[2], hallUnitZ],
-    ],
-    pitWellRadius,
-  )
-  const hallTerrazzoFloor = new THREE.Mesh(perforatedFloorGeo, terrazzoFloorMat)
-  hallTerrazzoFloor.name = 'machineHallCheckeredTerrazzoFloor'
-  machineHallInteriorGroup.add(hallTerrazzoFloor)
-
-  // Safety-yellow inspection aisle boundary stripes along downstream & upstream walkways
-  for (const aisleZ of [-4.45, 9.25]) {
-    const stripe = new THREE.Mesh(new THREE.BoxGeometry(67.2, 0.02, 0.18), safetyYellowMat)
-    stripe.position.set(-9.0, floorTopY + 0.015, aisleZ)
-    machineHallInteriorGroup.add(stripe)
-  }
-
-  // Downstream interior observation-sill safety-yellow handrail (`Z = +11.38m`, visible in cutaway!)
-  const interiorAisleRailSegs: StrutSegment[] = [
-    { a: new THREE.Vector3(-42.8, 2.48, 11.38), b: new THREE.Vector3(24.8, 2.48, 11.38), thickness: 0.07 },
-    { a: new THREE.Vector3(-42.8, 2.04, 11.38), b: new THREE.Vector3(24.8, 2.04, 11.38), thickness: 0.055 },
-  ]
-  for (let rx = -42.8; rx <= 24.81; rx += 4.225) {
-    interiorAisleRailSegs.push({
-      a: new THREE.Vector3(rx, frontSillTopY, 11.38),
-      b: new THREE.Vector3(rx, 2.52, 11.38),
-      thickness: 0.075,
-    })
-  }
-
-  // 2. Shared Geometries for the `3 x 114 MW` Stator Barrels, Turbine Pits & Rotating Spider Rotors
-  const pitLinerGeo = createHollowRingCylinderGeometry(4.68, 4.96, -1.55, floorTopY + 0.02, 28)
-  const pitBaseFloorGeo = new THREE.CylinderGeometry(4.85, 4.85, 0.24, 28)
-  const concretePitCurbGeo = createHollowRingCylinderGeometry(4.55, 5.42, floorTopY, 1.38, 28)
-  const statorBlueBarrelGeo = createHollowRingCylinderGeometry(3.86, 4.98, 1.38, 3.68, 28)
-  const statorCreamCrownGeo = createHollowRingCylinderGeometry(3.72, 5.08, 3.68, 4.06, 28)
-  const statorLaminatedCoreGeo = createHollowRingCylinderGeometry(3.68, 3.88, 1.78, 3.48, 28)
-  const statorEndCoilTorusGeo = new THREE.TorusGeometry(3.76, 0.14, 8, 32)
-  statorEndCoilTorusGeo.rotateX(Math.PI * 0.5)
-  const statorRailTorusGeo = new THREE.TorusGeometry(4.92, 0.042, 6, 32)
-  statorRailTorusGeo.rotateX(Math.PI * 0.5)
-
-  const rotorRimGeo = createHollowRingCylinderGeometry(2.86, 3.44, 2.02, 3.38, 28)
-  const poleCount = 24
-  const poleShoeGeo = new THREE.BoxGeometry(0.32, 1.42, 0.28)
-  const exciterDrumGeo = new THREE.CylinderGeometry(1.36, 1.42, 0.76, 20)
-  const pmgCapGeo = new THREE.CylinderGeometry(0.62, 0.74, 0.46, 16)
-
+  const unitXs = [-31.8, -5.4, 21.0] as const
+  const phaseOffsets = [-2.4, 0, 2.4] as const
   const unitRotors: THREE.Group[] = []
-  const statorRailPostSegs: StrutSegment[] = []
 
-  hallUnitXs.forEach((ux, uIdx) => {
-    const unitGroup = new THREE.Group()
-    unitGroup.name = `hydroGeneratorUnit_H${uIdx + 1}`
-    unitGroup.position.set(ux, 0, hallUnitZ)
-    machineHallInteriorGroup.add(unitGroup)
-    namedNodes[unitGroup.name] = unitGroup
+  unitXs.forEach((ux, uIdx) => {
+    const unitGroup = registerShell(`hydroGeneratorUnit_H${uIdx + 1}`, machineHallInteriorGroup)
+    unitGroup.position.set(ux, 0, 2.0)
 
-    // Recessed Francis turbine pit liner & head-cover (`Y = -1.55m .. +0.54m`)
-    unitGroup.add(new THREE.Mesh(pitLinerGeo, controlCabinetSlateMat))
-    const pitFloor = new THREE.Mesh(pitBaseFloorGeo, darkThroatMat)
-    pitFloor.position.y = -1.48
-    unitGroup.add(pitFloor)
-
-    const headCover = new THREE.Mesh(
-      new THREE.CylinderGeometry(2.45, 2.85, 0.48, 20),
-      evnBlueFasciaMat,
-    )
-    headCover.position.y = -1.05
-    unitGroup.add(headCover)
-
-    // Stationary Stator Housing Barrel (cream concrete plinth + EVN cobalt-blue barrel + cream walkway deck)
-    unitGroup.add(new THREE.Mesh(concretePitCurbGeo, creamWallMat))
-    unitGroup.add(new THREE.Mesh(statorBlueBarrelGeo, evnBlueFasciaMat))
-    unitGroup.add(new THREE.Mesh(statorCreamCrownGeo, creamWallMat))
-    unitGroup.add(new THREE.Mesh(statorLaminatedCoreGeo, statorCoreIronMat))
-
-    for (const coilY of [1.76, 3.52]) {
-      const endCoil = new THREE.Mesh(statorEndCoilTorusGeo, copperCoilDarkMat)
-      endCoil.position.y = coilY
-      unitGroup.add(endCoil)
-    }
-
-    // 12 radial air-cooler heat-exchanger panels around the EVN cobalt-blue stator barrel
-    for (let k = 0; k < 12; k++) {
-      const ang = (k / 12) * Math.PI * 2
-      const cooler = new THREE.Mesh(new THREE.BoxGeometry(0.92, 1.85, 0.22), creamWallMat)
-      cooler.position.set(Math.sin(ang) * 5.02, 2.55, Math.cos(ang) * 5.02)
-      cooler.rotation.y = ang
-      unitGroup.add(cooler)
-    }
-
-    // Front EVN unit badge (`H1 / H2 / H3 — 114 MW`) facing Preset 3 (+Z)
-    const unitBadge = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.62, 0.14), safetyYellowMat)
-    unitBadge.position.set(0, 2.75, 5.1)
-    unitGroup.add(unitBadge)
-
-    // Safety-yellow circular tubular handrails around the upper stator deck (`R = 4.92m, Y = 4.06..5.08m`)
-    for (const railY of [4.56, 5.06]) {
-      const railRing = new THREE.Mesh(statorRailTorusGeo, safetyYellowMat)
-      railRing.position.y = railY
-      unitGroup.add(railRing)
-    }
-    const postCount = 16
-    for (let p = 0; p < postCount; p++) {
-      const ang = (p / postCount) * Math.PI * 2
-      // Leave a crisp stair entry gap on `-X` (`p === 12`)
-      if (p === 12) continue
-      const rx = ux + Math.cos(ang) * 4.92
-      const rz = hallUnitZ + Math.sin(ang) * 4.92
-      statorRailPostSegs.push({
-        a: new THREE.Vector3(rx, 4.04, rz),
-        b: new THREE.Vector3(rx, 5.1, rz),
-        thickness: 0.065,
-      })
-    }
-
-    // Steel access stairway climbing from terrazzo hall floor (`Y = 0.54`) up to stator deck (`Y = 4.02`)
-    const stairGroup = new THREE.Group()
-    stairGroup.position.set(-5.75, 0, 1.85)
-    const stairRunZ = 3.8
-    const stairRiseY = 3.48
-    const stairLen = Math.hypot(stairRunZ, stairRiseY)
-    const stairPitch = Math.atan2(stairRiseY, stairRunZ)
-    for (const sxOff of [-0.46, 0.46]) {
-      const stringer = new THREE.Mesh(
-        new THREE.BoxGeometry(0.1, 0.22, stairLen),
-        galvanizedSteelMat,
-      )
-      stringer.position.set(sxOff, floorTopY + stairRiseY * 0.5, 0)
-      stringer.rotation.x = stairPitch
-      stairGroup.add(stringer)
-
-      const stairHandrail = new THREE.Mesh(
-        new THREE.BoxGeometry(0.06, 0.06, stairLen),
-        safetyYellowMat,
-      )
-      stairHandrail.position.set(sxOff, floorTopY + stairRiseY * 0.5 + 0.92, 0)
-      stairHandrail.rotation.x = stairPitch
-      stairGroup.add(stairHandrail)
-    }
-    for (let st = 0; st < 9; st++) {
-      const f = (st + 0.5) / 9
-      const tread = new THREE.Mesh(new THREE.BoxGeometry(0.86, 0.07, 0.34), galvanizedSteelMat)
-      tread.position.set(0, floorTopY + f * stairRiseY, (0.5 - f) * stairRunZ)
-      stairGroup.add(tread)
-    }
-    unitGroup.add(stairGroup)
-
-    // Stationary 4-arm EVN cobalt-blue upper bracket cross-bridge (`Giá chữ thập trên`) + thrust bearing pot
-    // Oriented at 45° diagonals so all 4 cardinal sightlines into the open stator bore remain wide open!
-    for (let arm = 0; arm < 4; arm++) {
-      const ang = Math.PI * 0.25 + arm * Math.PI * 0.5
-      const bracketArm = new THREE.Mesh(
-        new THREE.BoxGeometry(0.68, 0.52, 3.05),
-        evnBlueFasciaMat,
-      )
-      bracketArm.position.set(Math.sin(ang) * 2.48, 4.14, Math.cos(ang) * 2.48)
-      bracketArm.rotation.y = ang
-      unitGroup.add(bracketArm)
-    }
-    const thrustBearingHousing = new THREE.Mesh(
-      createHollowRingCylinderGeometry(0.64, 1.16, 3.78, 4.48, 20),
-      evnBlueFasciaMat,
-    )
-    unitGroup.add(thrustBearingHousing)
-
-    // --- Rotating Vertical-Shaft Generator-Exciter Spider Rotor (`unitRotors[uIdx]`) ---
     const unitRotor = new THREE.Group()
     unitRotor.name = `unitRotor_${uIdx}`
-    unitRotor.position.set(ux, 0, hallUnitZ)
-    machineHallInteriorGroup.add(unitRotor)
+    unitGroup.add(unitRotor)
     namedNodes[unitRotor.name] = unitRotor
     unitRotors.push(unitRotor)
 
-    // Forged steel vertical main turbine-generator shaft (`Y = -1.25m .. +6.05m`) + coupling flange
-    const mainShaft = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.54, 0.58, 7.3, 18),
-      forgedShaftMat,
-    )
-    mainShaft.position.y = 2.4
-    unitRotor.add(mainShaft)
+    const txShell = registerShell(`stepUpTransformer_T${uIdx + 1}`, transformerDeckAndTakeoffGroup)
+    txShell.position.set(ux, 0.72, -14.6)
 
-    const shaftCouplingFlange = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.92, 0.92, 0.32, 18),
-      forgedShaftMat,
-    )
-    shaftCouplingFlange.position.y = 0.42
-    unitRotor.add(shaftCouplingFlange)
-
-    // 8-arm painted terracotta-orange & safety-yellow spider rotor hub + laminated rim (`Y = 2.02..3.38m`)
-    const spiderHub = new THREE.Mesh(
-      new THREE.CylinderGeometry(1.08, 1.14, 1.28, 16),
-      craneCabOrangeMat,
-    )
-    spiderHub.position.y = 2.72
-    unitRotor.add(spiderHub)
-
-    unitRotor.add(new THREE.Mesh(rotorRimGeo, craneCabOrangeMat))
-
-    for (let sp = 0; sp < 8; sp++) {
-      const sAng = (sp / 8) * Math.PI * 2
-      const spoke = new THREE.Mesh(
-        new THREE.BoxGeometry(0.36, 0.96, 2.08),
-        sp % 2 === 0 ? craneCabOrangeMat : safetyYellowMat,
-      )
-      spoke.position.set(Math.sin(sAng) * 1.94, 2.76, Math.cos(sAng) * 1.94)
-      spoke.rotation.y = sAng
-      unitRotor.add(spoke)
-    }
-
-    // 4 high-contrast cream/yellow phase-index lugs on upper rotor rim so rotation reads crisply at 220m!
-    for (let m = 0; m < 4; m++) {
-      const mAng = (m / 4) * Math.PI * 2
-      const markerLug = new THREE.Mesh(
-        new THREE.BoxGeometry(0.72, 0.16, 0.54),
-        m % 2 === 0 ? safetyYellowMat : creamWallMat,
-      )
-      markerLug.position.set(Math.sin(mAng) * 3.14, 3.44, Math.cos(mAng) * 3.14)
-      markerLug.rotation.y = mAng
-      unitRotor.add(markerLug)
-    }
-
-    // 24 Salient Amber-Copper Field Winding Poles (`Vành cực từ đồng`) spinning inside stator bore!
-    const copperPolesInst = new THREE.InstancedMesh(poleShoeGeo, copperPoleMat, poleCount)
-    for (let p = 0; p < poleCount; p++) {
-      const pAng = (p / poleCount) * Math.PI * 2
-      pDummy.position.set(Math.sin(pAng) * 3.55, 2.72, Math.cos(pAng) * 3.55)
-      pDummy.rotation.set(0, pAng, 0)
-      pDummy.scale.set(1, 1, 1)
-      pDummy.updateMatrix()
-      copperPolesInst.setMatrixAt(p, pDummy.matrix)
-    }
-    copperPolesInst.instanceMatrix.needsUpdate = true
-    unitRotor.add(copperPolesInst)
-
-    // Elevated Brushless Exciter Rotor Drum, 6-Blade Cooling Fan & PMG Pilot Beacon (`Y = 4.55..6.18m`,
-    // proud ABOVE the 4.06m stator deck so spinning motion is crystal-clear from shallow Preset 3!)
-    const exciterDrum = new THREE.Mesh(exciterDrumGeo, copperPoleMat)
-    exciterDrum.position.y = 4.96
-    unitRotor.add(exciterDrum)
-
-    for (let fb = 0; fb < 6; fb++) {
-      const fAng = (fb / 6) * Math.PI * 2
-      const fanBlade = new THREE.Mesh(
-        new THREE.BoxGeometry(0.26, 0.34, 1.56),
-        fb % 2 === 0 ? safetyYellowMat : creamWallMat,
-      )
-      fanBlade.position.set(Math.sin(fAng) * 0.96, 5.46, Math.cos(fAng) * 0.96)
-      fanBlade.rotation.set(0.28, fAng, 0)
-      unitRotor.add(fanBlade)
-    }
-
-    const pmgCap = new THREE.Mesh(pmgCapGeo, craneCabOrangeMat)
-    pmgCap.position.y = 5.88
-    unitRotor.add(pmgCap)
-
-    const pmgBeaconStripe = new THREE.Mesh(
-      new THREE.BoxGeometry(1.36, 0.18, 0.24),
-      creamWallMat,
-    )
-    pmgBeaconStripe.position.y = 6.08
-    unitRotor.add(pmgBeaconStripe)
-
-    // Initial phase offset (120° three-unit visual stagger)
-    unitRotor.rotation.y = (uIdx * Math.PI * 2) / 3
-  })
-
-  machineHallInteriorGroup.add(
-    buildInstancedStruts(
-      [...interiorAisleRailSegs, ...statorRailPostSegs],
-      safetyYellowMat,
-      'machineHallInteriorSafetyRailings',
-    ),
-  )
-
-  // 3. Upstream (`-Z`) Governor Hydraulic Consoles, Oil Accumulators, SCADA Cabinets & Indoor IPB Ducts
-  const upstreamGalleryPlatform = new THREE.Mesh(
-    new THREE.BoxGeometry(68.4, 0.38, 2.95),
-    concreteStructuralMat,
-  )
-  upstreamGalleryPlatform.position.set(-9.0, floorTopY + 0.19, -6.08)
-  machineHallInteriorGroup.add(upstreamGalleryPlatform)
-
-  const galleryRailSegs: StrutSegment[] = [
-    { a: new THREE.Vector3(-42.8, 1.82, -4.68), b: new THREE.Vector3(24.8, 1.82, -4.68), thickness: 0.065 },
-    { a: new THREE.Vector3(-42.8, 1.38, -4.68), b: new THREE.Vector3(24.8, 1.38, -4.68), thickness: 0.05 },
-  ]
-  for (let gx = -42.8; gx <= 24.81; gx += 5.63) {
-    galleryRailSegs.push({
-      a: new THREE.Vector3(gx, floorTopY + 0.36, -4.68),
-      b: new THREE.Vector3(gx, 1.86, -4.68),
-      thickness: 0.07,
-    })
-  }
-  machineHallInteriorGroup.add(
-    buildInstancedStruts(galleryRailSegs, safetyYellowMat, 'upstreamGalleryGuardrail'),
-  )
-
-  // Per-unit Digital Governor Cabinets, Twin High-Pressure Oil Accumulator Vessels & Indoor 3-Phase IPB Ducts
-  const oilTankGeo = new THREE.CylinderGeometry(0.56, 0.56, 2.35, 14)
-  const oilCapGeo = new THREE.SphereGeometry(0.56, 14, 10)
-  hallUnitXs.forEach((ux) => {
-    // Governor electro-hydraulic actuator console
-    const govConsole = new THREE.Mesh(
-      new THREE.BoxGeometry(2.6, 2.15, 1.05),
-      evnBlueFasciaMat,
-    )
-    govConsole.position.set(ux - 3.6, floorTopY + 0.38 + 1.08, -6.35)
-    machineHallInteriorGroup.add(govConsole)
-
-    const govDialFace = new THREE.Mesh(
-      new THREE.BoxGeometry(2.15, 0.68, 0.08),
-      scadaMimicGlowMat,
-    )
-    govDialFace.position.set(ux - 3.6, floorTopY + 0.38 + 1.52, -5.8)
-    machineHallInteriorGroup.add(govDialFace)
-
-    // Twin high-pressure governor oil accumulator vessels (oxide-red & EVN cobalt-blue)
-    for (const [tOff, tMat] of [
-      [-5.65, phaseRedMat],
-      [-6.95, evnBlueFasciaMat],
-    ] as const) {
-      const tank = new THREE.Mesh(oilTankGeo, tMat)
-      tank.position.set(ux + tOff, floorTopY + 0.38 + 1.18, -6.35)
-      const dome = new THREE.Mesh(oilCapGeo, tMat)
-      dome.scale.set(1, 0.55, 1)
-      dome.position.set(ux + tOff, floorTopY + 0.38 + 2.35, -6.35)
-      machineHallInteriorGroup.add(tank, dome)
-    }
-
-    // Indoor 3-phase Isolated-Phase Bus (IPB) ducts from stator barrel (`Z = -2.6`) into upstream wall (`Z = -7.6`)
-    for (const pxOff of [-1.4, 0, 1.4]) {
-      const indoorIpb = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.28, 0.28, 5.2, 10),
-        galvanizedSteelMat,
-      )
-      indoorIpb.rotation.x = Math.PI * 0.5
-      indoorIpb.position.set(ux + pxOff, 3.3, -5.1)
-      machineHallInteriorGroup.add(indoorIpb)
-
-      // Vertical busbar riser leg from turbine pit up to horizontal IPB run
-      const ipbSupport = new THREE.Mesh(
-        new THREE.BoxGeometry(0.22, 2.5, 0.22),
-        galvanizedSteelMat,
-      )
-      ipbSupport.position.set(ux + pxOff, 1.95, -3.4)
-      machineHallInteriorGroup.add(ipbSupport)
-    }
-  })
-
-  // Multi-bay EVN SCADA, Excitation & Protection Relay Control Boards between H1|H2 (`X = -20`) and H2|H3 (`X = +2`)
-  for (const scadaCenterX of [-20.0, 2.0]) {
-    const scadaBank = new THREE.Mesh(
-      new THREE.BoxGeometry(8.4, 2.48, 0.92),
-      controlCabinetSlateMat,
-    )
-    scadaBank.position.set(scadaCenterX, floorTopY + 0.38 + 1.24, -6.72)
-    machineHallInteriorGroup.add(scadaBank)
-
-    const scadaCrownTrim = new THREE.Mesh(
-      new THREE.BoxGeometry(8.56, 0.22, 1.02),
-      evnBlueFasciaMat,
-    )
-    scadaCrownTrim.position.set(scadaCenterX, floorTopY + 0.38 + 2.54, -6.72)
-    machineHallInteriorGroup.add(scadaCrownTrim)
-
-    // 5 illuminated SCADA mimic-bus & meter screen bays per control bank
-    for (let b = -2; b <= 2; b++) {
-      const mimicScreen = new THREE.Mesh(
-        new THREE.BoxGeometry(1.28, 0.78, 0.08),
-        scadaMimicGlowMat,
-      )
-      mimicScreen.position.set(scadaCenterX + b * 1.58, floorTopY + 0.38 + 1.62, -6.24)
-      machineHallInteriorGroup.add(mimicScreen)
-
-      const phaseLamp = new THREE.Mesh(
-        new THREE.BoxGeometry(0.85, 0.14, 0.08),
-        b < 0 ? phaseGreenMat : b === 0 ? phaseYellowMat : phaseRedMat,
-      )
-      phaseLamp.position.set(scadaCenterX + b * 1.58, floorTopY + 0.38 + 2.18, -6.24)
-      machineHallInteriorGroup.add(phaseLamp)
-    }
-
-    // Operator engineering desk & chair in front of SCADA bank
-    const opDesk = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.78, 0.95), creamWallMat)
-    opDesk.position.set(scadaCenterX, floorTopY + 0.38 + 0.39, -5.28)
-    machineHallInteriorGroup.add(opDesk)
-  }
-
-  // 4. Indoor Safety-Yellow `340T` Overhead Double-Girder Bridge Crane & Runway Columns (`Y = 14.3m`)
-  const runwayRailY = 14.28
-  const runwayZUp = -7.15
-  const runwayZDown = 11.05
-
-  // 10 pairs of interior reinforced-concrete crane-runway columns & corbels
-  const interiorColGeo = new THREE.BoxGeometry(0.76, runwayRailY - floorTopY, 0.78)
-  const interiorColInst = new THREE.InstancedMesh(
-    interiorColGeo,
-    concreteStructuralMat,
-    (hallBays + 1) * 2,
-  )
-  let icIdx = 0
-  for (let i = 0; i <= hallBays; i++) {
-    const cx = -43.2 + (i / hallBays) * (hallLengthX - 1.6)
-    for (const cz of [runwayZUp - 0.18, runwayZDown + 0.18]) {
-      pDummy.position.set(cx, floorTopY + (runwayRailY - floorTopY) * 0.5, cz)
-      pDummy.rotation.set(0, 0, 0)
-      pDummy.scale.set(1, 1, 1)
-      pDummy.updateMatrix()
-      interiorColInst.setMatrixAt(icIdx++, pDummy.matrix)
-    }
-  }
-  interiorColInst.instanceMatrix.needsUpdate = true
-  machineHallInteriorGroup.add(interiorColInst)
-
-  // Full-length steel crane-runway I-beams spanning Machine Hall + Erection Bay (`X: -43.2 .. +43.2`)
-  for (const rz of [runwayZUp, runwayZDown]) {
-    const runwayBeam = new THREE.Mesh(
-      new THREE.BoxGeometry(86.4, 0.68, 0.48),
-      galvanizedSteelMat,
-    )
-    runwayBeam.position.set(0.0, runwayRailY, rz)
-    machineHallInteriorGroup.add(runwayBeam)
-
-    const runwayCapRail = new THREE.Mesh(
-      new THREE.BoxGeometry(86.4, 0.14, 0.18),
-      safetyYellowMat,
-    )
-    runwayCapRail.position.set(0.0, runwayRailY + 0.41, rz)
-    machineHallInteriorGroup.add(runwayCapRail)
-  }
-
-  // Overhead `340T` Double-Girder Safety-Yellow Bridge Crane (`indoorBridgeCraneGroup` at `X = +2.2m`)
-  const indoorBridgeCraneGroup = new THREE.Group()
-  indoorBridgeCraneGroup.name = 'indoorBridgeCraneGroup'
-  const indoorCraneSpanZ = runwayZDown - runwayZUp
-  const indoorCraneMidZ = (runwayZUp + runwayZDown) * 0.5
-  indoorBridgeCraneGroup.position.set(2.2, runwayRailY + 0.48, indoorCraneMidZ)
-  machineHallInteriorGroup.add(indoorBridgeCraneGroup)
-  namedNodes.indoorBridgeCraneGroup = indoorBridgeCraneGroup
-
-  // End-truck bogies on `-Z` and `+Z` runway rails
-  for (const ez of [-indoorCraneSpanZ * 0.5, indoorCraneSpanZ * 0.5]) {
-    const endTruck = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.62, 0.72), safetyYellowMat)
-    endTruck.position.set(0, 0.28, ez)
-    indoorBridgeCraneGroup.add(endTruck)
-  }
-  // Twin heavy safety-yellow welded box girders spanning across Z
-  for (const gxOff of [-1.25, 1.25]) {
-    const bridgeGirder = new THREE.Mesh(
-      new THREE.BoxGeometry(0.68, 1.22, indoorCraneSpanZ + 0.5),
-      safetyYellowMat,
-    )
-    bridgeGirder.position.set(gxOff, 0.92, 0)
-    indoorBridgeCraneGroup.add(bridgeGirder)
-  }
-  // Maintenance catwalk handrail along `+X` bridge girder
-  const catwalkDeck = new THREE.Mesh(
-    new THREE.BoxGeometry(0.75, 0.1, indoorCraneSpanZ - 0.4),
-    galvanizedSteelMat,
-  )
-  catwalkDeck.position.set(1.85, 1.52, 0)
-  indoorBridgeCraneGroup.add(catwalkDeck)
-
-  const catwalkTopRail = new THREE.Mesh(
-    new THREE.BoxGeometry(0.07, 0.07, indoorCraneSpanZ - 0.4),
-    safetyYellowMat,
-  )
-  catwalkTopRail.position.set(2.18, 2.38, 0)
-  indoorBridgeCraneGroup.add(catwalkTopRail)
-
-  // Central `340T` Crab Hoist Trolley + Wire Ropes + Heavy Rotor-Lifting Hook Block
-  const crabTrolley = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.92, 2.85), craneCabOrangeMat)
-  crabTrolley.position.set(0, 1.92, 0.25)
-  indoorBridgeCraneGroup.add(crabTrolley)
-
-  for (const [rx, rz] of [
-    [-0.55, -0.1],
-    [0.55, -0.1],
-    [-0.55, 0.6],
-    [0.55, 0.6],
-  ] as const) {
-    const wireRope = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.035, 0.035, 3.8, 6),
-      galvanizedSteelMat,
-    )
-    wireRope.position.set(rx, -0.15, rz)
-    indoorBridgeCraneGroup.add(wireRope)
-  }
-  const rotorHookBlock = new THREE.Mesh(new THREE.BoxGeometry(1.45, 0.78, 1.05), safetyYellowMat)
-  rotorHookBlock.position.set(0, -2.15, 0.25)
-  indoorBridgeCraneGroup.add(rotorHookBlock)
-
-  const hookShank = new THREE.Mesh(
-    new THREE.TorusGeometry(0.32, 0.085, 8, 16, Math.PI * 1.35),
-    forgedShaftMat,
-  )
-  hookShank.position.set(0, -2.72, 0.25)
-  hookShank.rotation.z = Math.PI * 0.85
-  indoorBridgeCraneGroup.add(hookShank)
-
-  // 5. Right-End Service / Erection Bay Interior (`X: +28 .. +42`) — Spare Francis Runner on Timber Cribbing
-  const spareRunnerGroup = new THREE.Group()
-  spareRunnerGroup.name = 'erectionBaySpareFrancisRunner'
-  spareRunnerGroup.position.set(34.8, floorTopY, 2.4)
-  machineHallInteriorGroup.add(spareRunnerGroup)
-
-  for (const cz of [-1.25, 1.25]) {
-    const cribTimber = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.36, 0.42), timberCribMat)
-    cribTimber.position.set(0, 0.18, cz)
-    spareRunnerGroup.add(cribTimber)
-  }
-  const runnerBand = new THREE.Mesh(
-    createHollowRingCylinderGeometry(1.62, 1.96, 0.36, 1.48, 20),
-    copperPoleMat,
-  )
-  spareRunnerGroup.add(runnerBand)
-
-  const runnerCrown = new THREE.Mesh(
-    new THREE.ConeGeometry(1.45, 1.25, 18),
-    copperCoilDarkMat,
-  )
-  runnerCrown.position.y = 1.48
-  spareRunnerGroup.add(runnerCrown)
-
-  for (let b = 0; b < 13; b++) {
-    const bAng = (b / 13) * Math.PI * 2
-    const blade = new THREE.Mesh(new THREE.BoxGeometry(0.12, 1.05, 0.72), copperPoleMat)
-    blade.position.set(Math.sin(bAng) * 1.52, 0.94, Math.cos(bAng) * 1.52)
-    blade.rotation.set(0.32, bAng + 0.38, 0)
-    spareRunnerGroup.add(blade)
-  }
-
-  // Tool & spare-bearing workbenches in Erection Bay
-  const erWorkbench = new THREE.Mesh(new THREE.BoxGeometry(4.6, 1.1, 1.2), evnBlueFasciaMat)
-  erWorkbench.position.set(35.0, floorTopY + 0.55, -5.8)
-  machineHallInteriorGroup.add(erWorkbench)
-
-  // 3D. Cantilevered Downstream Tailrace Deck, Crane Rails & Safety-Yellow Railings (`tailraceDeckAndRailingsGroup`)
-  const tailraceDeckAndRailingsGroup = new THREE.Group()
-  tailraceDeckAndRailingsGroup.name = 'tailraceDeckAndRailingsGroup'
-  namedNodes.tailraceDeckAndRailingsGroup = tailraceDeckAndRailingsGroup
-  root.add(tailraceDeckAndRailingsGroup)
-
-  // Downstream deck spans X: -45 .. +27, Z: +12.5 .. +22.8
-  const deckSlab = new THREE.Mesh(new THREE.BoxGeometry(73.0, 0.65, 10.6), concreteStructuralMat)
-  deckSlab.position.set(-9.0, 0.18, 17.65)
-  tailraceDeckAndRailingsGroup.add(deckSlab)
-
-  // Steel gantry crane rail tracks embedded along the tailrace deck
-  for (const rz of [15.2, 21.3]) {
-    const rail = new THREE.Mesh(new THREE.BoxGeometry(70.0, 0.16, 0.22), galvanizedSteelMat)
-    rail.position.set(-9.5, 0.56, rz)
-    tailraceDeckAndRailingsGroup.add(rail)
-  }
-
-  // Bright safety-yellow tubular steel railings around the tailrace deck edge (ref_01 & ref_02!)
-  const railSegs: StrutSegment[] = []
-  const railEdgeZ = 22.65
-  railSegs.push(
-    { a: new THREE.Vector3(-45.2, 1.62, railEdgeZ), b: new THREE.Vector3(26.8, 1.62, railEdgeZ), thickness: 0.08 },
-    { a: new THREE.Vector3(-45.2, 1.08, railEdgeZ), b: new THREE.Vector3(26.8, 1.08, railEdgeZ), thickness: 0.065 },
-    { a: new THREE.Vector3(-45.2, 1.62, 12.8), b: new THREE.Vector3(-45.2, 1.62, railEdgeZ), thickness: 0.08 },
-    { a: new THREE.Vector3(-45.2, 1.08, 12.8), b: new THREE.Vector3(-45.2, 1.08, railEdgeZ), thickness: 0.065 },
-  )
-  for (let rx = -45.2; rx <= 26.81; rx += 3.0) {
-    railSegs.push({
-      a: new THREE.Vector3(rx, 0.5, railEdgeZ),
-      b: new THREE.Vector3(rx, 1.66, railEdgeZ),
-      thickness: 0.085,
-    })
-  }
-  tailraceDeckAndRailingsGroup.add(
-    buildInstancedStruts(railSegs, safetyYellowMat, 'tailraceSafetyRailings'),
-  )
-
-  // Nocturnal bollard/wall lanterns along tailrace deck
-  for (let lx = -39; lx <= 21; lx += 15) {
-    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.11, 2.8, 8), galvanizedSteelMat)
-    post.position.set(lx, 1.9, 22.35)
-    const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.24, 10, 8), lanternBulbMat)
-    lamp.position.set(lx, 3.38, 22.35)
-    tailraceDeckAndRailingsGroup.add(post, lamp)
-  }
-
-  // 3E. Signature Safety-Yellow Tailrace Portal Gantry Crane (`tailraceGantryCraneGroup`, `articulated-truss`)
-  const tailraceGantryCraneGroup = new THREE.Group()
-  tailraceGantryCraneGroup.name = 'tailraceGantryCraneGroup'
-  const craneCenterX = -9.5 + craneRatio * 24.0
-  tailraceGantryCraneGroup.position.set(craneCenterX, 0.62, 18.25)
-  namedNodes.tailraceGantryCraneGroup = tailraceGantryCraneGroup
-  root.add(tailraceGantryCraneGroup)
-
-  const craneStruts: StrutSegment[] = []
-  const legSpreadX = 4.2
-  const legHalfZ = 3.05 // matches rails at 15.2 and 21.3 around 18.25
-  const gantryDeckY = 9.4
-
-  // Bogie wheel sills on the two rails
-  for (const sz of [-legHalfZ, legHalfZ]) {
-    const sill = new THREE.Mesh(new THREE.BoxGeometry(10.2, 0.55, 0.65), safetyYellowMat)
-    sill.position.set(0, 0.28, sz)
-    tailraceGantryCraneGroup.add(sill)
-  }
-
-  // 4 splayed articulated yellow portal legs + cross-bracing (ref_01.jpg!)
-  const legTopX = 2.65
-  for (const sx of [-1, 1]) {
-    for (const sz of [-1, 1]) {
-      const pBot = new THREE.Vector3(sx * legSpreadX, 0.5, sz * legHalfZ)
-      const pTop = new THREE.Vector3(sx * legTopX, gantryDeckY, sz * (legHalfZ - 0.35))
-      craneStruts.push({ a: pBot, b: pTop, thickness: 0.46 })
-    }
-    // Portal A-frame cross ties on -X and +X faces
-    craneStruts.push(
-      {
-        a: new THREE.Vector3(sx * 3.45, 4.8, -legHalfZ + 0.15),
-        b: new THREE.Vector3(sx * 3.45, 4.8, legHalfZ - 0.15),
-        thickness: 0.3,
-      },
-      {
-        a: new THREE.Vector3(sx * legSpreadX, 0.7, -legHalfZ),
-        b: new THREE.Vector3(sx * 3.45, 4.8, legHalfZ - 0.15),
-        thickness: 0.2,
-      },
-      {
-        a: new THREE.Vector3(sx * legSpreadX, 0.7, legHalfZ),
-        b: new THREE.Vector3(sx * 3.45, 4.8, -legHalfZ + 0.15),
-        thickness: 0.2,
-      },
-    )
-  }
-  // Longitudinal side bracing between legs
-  for (const sz of [-1, 1]) {
-    craneStruts.push({
-      a: new THREE.Vector3(-3.45, 4.8, sz * (legHalfZ - 0.15)),
-      b: new THREE.Vector3(3.45, 4.8, sz * (legHalfZ - 0.15)),
-      thickness: 0.26,
-    })
-  }
-  tailraceGantryCraneGroup.add(
-    buildInstancedStruts(craneStruts, safetyYellowMat, 'tailraceCranePortalStruts'),
-  )
-
-  // Upper crane bridge girders + orange hoist house cab (ref_01.jpg shows orange-topped yellow gantry!)
-  const cranePlatform = new THREE.Mesh(new THREE.BoxGeometry(7.2, 0.75, 7.2), safetyYellowMat)
-  cranePlatform.position.set(0, gantryDeckY + 0.35, 0)
-  tailraceGantryCraneGroup.add(cranePlatform)
-
-  const hoistCab = new THREE.Mesh(new THREE.BoxGeometry(4.6, 2.15, 4.4), craneCabOrangeMat)
-  hoistCab.position.set(0, gantryDeckY + 1.8, 0)
-  tailraceGantryCraneGroup.add(hoistCab)
-
-  // Suspended stoplog lifting beam & hoist cables
-  const hoistBeam = new THREE.Mesh(new THREE.BoxGeometry(5.2, 0.42, 0.55), safetyYellowMat)
-  hoistBeam.position.set(0, 3.6, 1.8)
-  tailraceGantryCraneGroup.add(hoistBeam)
-  for (const cx of [-1.8, 1.8]) {
-    const cable = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.04, 0.04, gantryDeckY - 3.6, 6),
-      galvanizedSteelMat,
-    )
-    cable.position.set(cx, (gantryDeckY + 3.6) * 0.5, 1.8)
-    tailraceGantryCraneGroup.add(cable)
-  }
-
-  // 3F. Upstream Step-Up Transformer Deck & 3x 220kV Takeoff A-Frames (`transformerDeckAndTakeoffGroup`)
-  const transformerDeckAndTakeoffGroup = new THREE.Group()
-  transformerDeckAndTakeoffGroup.name = 'transformerDeckAndTakeoffGroup'
-  namedNodes.transformerDeckAndTakeoffGroup = transformerDeckAndTakeoffGroup
-  root.add(transformerDeckAndTakeoffGroup)
-
-  // Upstream concrete transformer terrace (Z: -20.5 .. -8.5)
-  const transformerDeckSlab = new THREE.Mesh(
-    new THREE.BoxGeometry(72.0, 0.8, 12.2),
-    concreteStructuralMat,
-  )
-  transformerDeckSlab.position.set(-9.0, 0.25, -14.5)
-  transformerDeckAndTakeoffGroup.add(transformerDeckSlab)
-
-  // Gravel oil pits under the 3 step-up transformers (T1, T2, T3 aligned with the 3 Francis turbine units)
-  const unitXs = [-31.0, -9.0, 13.0]
-  const sharedBushingGeo = createRibbedInsulatorGeometry(2.45, 0.24, 11)
-  const aFrameStruts: StrutSegment[] = []
-  const takeoffInsulatorGeo = createRibbedInsulatorGeometry(2.1, 0.16, 9)
-
-  unitXs.forEach((ux, uIdx) => {
-    const pit = new THREE.Mesh(
-      new THREE.BoxGeometry(8.6, 0.18, 6.8),
-      makeGouacheMaterial({
-        color: '#93989e',
-        map: getSwitchyardGravelTexture(3, 2),
-        roughness: 0.9,
-      }),
-    )
-    pit.position.set(ux, 0.68, -14.5)
-    transformerDeckAndTakeoffGroup.add(pit)
-
-    const { group: txUnit, phaseTipNodes } = create220kVTransformerAssembly(
-      `stepUpTransformer_T${uIdx + 1}`,
-      {
-        tankMat: transformerTankMat,
-        radiatorMat: galvanizedSteelMat,
-        porcelainMat: porcelainBrownMat,
-        phaseRedMat,
-        phaseGreenMat,
-        phaseYellowMat,
-        firePipeMat: phaseRedMat,
-      },
-      sharedBushingGeo,
-    )
-    txUnit.position.set(ux, 0.72, -14.6)
-    transformerDeckAndTakeoffGroup.add(txUnit)
-    namedNodes[`stepUpTransformer_T${uIdx + 1}`] = txUnit
-
-    // Enclosed Isolated-Phase Bus (IPB) ducts from generator hall wall (-Z = -8.5) into each transformer
-    for (const pxOff of [-1.4, 0, 1.4]) {
-      const ipb = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.28, 0.28, 4.6, 10),
-        galvanizedSteelMat,
-      )
-      ipb.rotation.x = Math.PI * 0.5
-      ipb.position.set(ux + pxOff, 3.3, -10.8)
-      transformerDeckAndTakeoffGroup.add(ipb)
-    }
-
-    // Articulated 220kV takeoff steel lattice A-frame portal straddling each transformer bay (rising to y = +28.5m)
-    const portalHalfSpanX = 5.4
-    const portalZ = -18.2
-    const portalTopY = 27.5
-    for (const sideX of [-1, 1]) {
-      pushTaperedLatticeColumnSegments(
-        aFrameStruts,
-        ux + sideX * portalHalfSpanX,
-        portalZ,
-        0.65,
-        portalTopY,
-        0.62,
-        0.34,
-        9,
-        0.13,
-        0.075,
-      )
-      // Lightning finial mast on portal column peak
-      aFrameStruts.push({
-        a: new THREE.Vector3(ux + sideX * portalHalfSpanX, portalTopY, portalZ),
-        b: new THREE.Vector3(ux + sideX * portalHalfSpanX, portalTopY + 3.0, portalZ),
-        thickness: 0.08,
-      })
-    }
-    pushHorizontalTrussBeamSegments(
-      aFrameStruts,
-      ux - portalHalfSpanX,
-      ux + portalHalfSpanX,
-      portalTopY - 1.35,
-      portalTopY,
-      portalZ,
-      0.38,
-      7,
-      0.12,
-      0.07,
-    )
-
-    // 3-phase suspension insulators on the portal cross-beam + jumper riser wires from transformer bushings
-    const phaseOffsets = [-2.6, 0, 2.6]
     phaseOffsets.forEach((poff, pIdx) => {
-      const ins = new THREE.Mesh(takeoffInsulatorGeo, porcelainBrownMat)
-      ins.rotation.x = Math.PI * 0.42
-      ins.position.set(ux + poff, portalTopY - 1.4, portalZ + 0.2)
-      transformerDeckAndTakeoffGroup.add(ins)
-
       const socket = new THREE.Object3D()
       socket.name = `powerhouseTakeoff_U${uIdx + 1}_P${pIdx}`
-      socket.position.set(ux + poff, portalTopY - 1.55, portalZ - 1.8)
+      socket.position.set(ux + poff, 25.95, -26.0)
       transformerDeckAndTakeoffGroup.add(socket)
       namedNodes[socket.name] = socket
-
-      // Riser jumper curve from transformer HV bushing tip up to takeoff portal
-      const tipLocal = phaseTipNodes[pIdx].position.clone()
-      const startPt = new THREE.Vector3(ux + (pIdx - 1) * 1.65, 0.72 + 3.82 + tipLocal.y, -14.1)
-      const midPt = new THREE.Vector3(ux + poff * 0.85, 16.5, -16.8)
-      const endPt = new THREE.Vector3(ux + poff, portalTopY - 1.45, portalZ)
-      const curve = new THREE.CatmullRomCurve3([startPt, midPt, endPt])
-      const riserGeo = new THREE.TubeGeometry(curve, 12, 0.045, 6, false)
-      transformerDeckAndTakeoffGroup.add(new THREE.Mesh(riserGeo, galvanizedSteelMat))
     })
   })
 
-  // Reinforced-concrete blast firewall dividers between T1|T2 and T2|T3 + end walls
-  for (const fwX of [-42.0, -20.0, 2.0, 24.0]) {
-    const blastWall = new THREE.Mesh(
-      createBatteredFrustumGeometry(0.65, 9.2, 0.52, 8.8, 0.65, 7.8),
-      concreteStructuralMat,
-    )
-    blastWall.position.set(fwX, 0, -13.6)
-    transformerDeckAndTakeoffGroup.add(blastWall)
-  }
-
-  transformerDeckAndTakeoffGroup.add(
-    buildInstancedStruts(aFrameStruts, galvanizedSteelMat, 'powerhouseTakeoffAFrames'),
-  )
-
-  // Cache O(1) zero-GC runtime mechanics & cutaway rig on `root.userData`
   const mechanicsRig: PowerhouseMechanicsRig = {
     unitRotors,
     downstreamRoofFlapPivot,
@@ -2744,6 +1007,74 @@ export function createPowerhouseGroup(
     lowerFrontCutawayGroup,
   }
   root.userData.__powerhouseMechanicsRig = mechanicsRig
+  root.userData.__powerhouseDisposed = false
+  root.userData.__powerhouseHydrated = false
+
+  // Async M2 `.glb` hydration onto live synchronous pivots & sockets
+  const registry = options.glbRegistry ?? getSharedGlbAssetRegistry(options.sharedUniforms)
+  const hydrationPromise = registry
+    .hydratePrototypeClone('evn_powerhouse_342mw.glb')
+    .then((glbRoot) => {
+      if (!glbRoot) return null
+      if (root.userData.__powerhouseDisposed) {
+        disposeHydratedGlbClone(glbRoot)
+        return null
+      }
+
+      for (let i = 0; i < 3; i++) {
+        mountGlbNodeAtPivot(findGlbNodeByName(glbRoot, `FrancisRotor_${i}`), unitRotors[i])
+        for (let p = 0; p < 3; p++) {
+          const glbSock = findGlbNodeByName(glbRoot, `TakeoffSocket_U${i + 1}_P${p}`)
+          if (glbSock) {
+            const worldLocal = glbSock.position
+            namedNodes[`powerhouseTakeoff_U${i + 1}_P${p}`].position.copy(worldLocal)
+            glbSock.removeFromParent()
+          }
+        }
+      }
+
+      const glbDoorway = findGlbNodeByName(glbRoot, 'DoorwaySocket')
+      if (glbDoorway) {
+        doorwaySocket.position.copy(glbDoorway.position)
+        glbDoorway.removeFromParent()
+      }
+
+      mountGlbNodeAtPivot(
+        findGlbNodeByName(glbRoot, 'Cutaway_RoofHatchPivot'),
+        downstreamRoofFlapPivot,
+      )
+      mountGlbNodeAtPivot(
+        findGlbNodeByName(glbRoot, 'Cutaway_ClerestoryPivot'),
+        clerestoryShutterPivot,
+      )
+      mountGlbNodeAtPivot(
+        findGlbNodeByName(glbRoot, 'Cutaway_LowerFrontShutter'),
+        lowerFrontCutawayGroup,
+        { preserveLocalOffset: true },
+      )
+      mountGlbNodeAtPivot(
+        findGlbNodeByName(glbRoot, 'IndoorBridgeCrane340T'),
+        indoorBridgeCraneGroup,
+      )
+      mountGlbNodeAtPivot(
+        findGlbNodeByName(glbRoot, 'TailraceGantryCrane'),
+        tailraceGantryCraneGroup,
+      )
+      mountGlbNodeAtPivot(
+        findGlbNodeByName(glbRoot, 'PowerhouseTurbineHallInterior'),
+        machineHallInteriorGroup,
+        { preserveLocalOffset: true },
+      )
+
+      glbRoot.name = 'EVNPowerhouse342MWGlbShell'
+      root.add(glbRoot)
+      enableShadows(root)
+      root.userData.__powerhouseGlbShell = glbRoot
+      root.userData.__powerhouseHydrated = true
+      return glbRoot
+    })
+    .catch(() => null)
+  root.userData.__glbHydrationPromise = hydrationPromise
 
   if (scale !== 1) {
     root.scale.setScalar(scale)

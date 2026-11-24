@@ -174,25 +174,25 @@ export interface WorldCollisionAndSurfaceSystem {
   ): boolean
 }
 
-function growFloat64(src: Float64Array, nextCap: number): Float64Array {
+function growFloat64(src: Float64Array, nextCap: number) {
   const dst = new Float64Array(nextCap)
   dst.set(src)
   return dst
 }
 
-function growUint8(src: Uint8Array, nextCap: number): Uint8Array {
+function growUint8(src: Uint8Array, nextCap: number) {
   const dst = new Uint8Array(nextCap)
   dst.set(src)
   return dst
 }
 
-function growUint32(src: Uint32Array, nextCap: number): Uint32Array {
+function growUint32(src: Uint32Array, nextCap: number) {
   const dst = new Uint32Array(nextCap)
   dst.set(src)
   return dst
 }
 
-function growInt32(src: Int32Array, nextCap: number): Int32Array {
+function growInt32(src: Int32Array, nextCap: number) {
   const dst = new Int32Array(nextCap)
   dst.set(src)
   return dst

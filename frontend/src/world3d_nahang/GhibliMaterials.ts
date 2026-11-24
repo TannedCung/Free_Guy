@@ -23,6 +23,7 @@ export interface NaHangTerrainAccess {
   isTailraceWater(x: number, z: number): boolean
   getRoadDistance?(x: number, z: number): number
   isStructureFootprint?(x: number, z: number): boolean
+  getRiverFlowVector?(x: number, z: number): readonly [number, number]
 }
 
 export const DEFAULT_FOLIAGE_INTERACTOR_RADIUS_M = 1.65
@@ -162,6 +163,7 @@ export interface GhibliShaderUniforms {
   uSkyZenithColor: THREE.IUniform<THREE.Color>
   uSkyHorizonColor: THREE.IUniform<THREE.Color>
   uDayFactor: THREE.IUniform<number>
+  uNightFactor: THREE.IUniform<number>
   uWetness: THREE.IUniform<number>
   uWindStrength: THREE.IUniform<number>
   uWindDir: THREE.IUniform<THREE.Vector2>
@@ -181,6 +183,7 @@ export function createGhibliShaderUniforms(initialRiverBaseY = 42.0): GhibliShad
     uSkyZenithColor: { value: new THREE.Color('#2c80d4') },
     uSkyHorizonColor: { value: new THREE.Color('#d2f0f7') },
     uDayFactor: { value: 1.0 },
+    uNightFactor: { value: 0.0 },
     uWetness: { value: 0.0 },
     uWindStrength: { value: SHARED_WIND_SPEC.clearWindStrength },
     uWindDir: {
@@ -221,6 +224,7 @@ export function bindSharedGhibliUniforms(
   targetUniforms.uSkyZenithColor = shared.uSkyZenithColor
   targetUniforms.uSkyHorizonColor = shared.uSkyHorizonColor
   targetUniforms.uDayFactor = shared.uDayFactor
+  targetUniforms.uNightFactor = shared.uNightFactor
   targetUniforms.uWetness = shared.uWetness
   targetUniforms.uWindStrength = shared.uWindStrength
   targetUniforms.uWindDir = shared.uWindDir
@@ -540,6 +544,8 @@ export interface GhibliGouacheMaterialParams {
   aerialPerspectiveScale?: number
   /** Keep false for all static gouache assets; set true only for glass/water surfaces */
   allowSmoothSpecular?: boolean
+  /** Enables v2.0 `.glb` packed attributes (`aGhibliColor0` + `aGhibliMeta1`) */
+  usePackedAttrs?: boolean
   name?: string
 }
 
@@ -601,6 +607,9 @@ export function createGhibliGouacheMaterial(
   const aerialScale = params.aerialPerspectiveScale ?? 1.0
 
   material.userData.__ghibliUniforms = resolvedSharedUniforms
+  if (params.usePackedAttrs) {
+    material.defines = { ...(material.defines ?? {}), USE_GHIBLI_PACKED_ATTRS: 1 }
+  }
   attachGhibliGouacheShader(material, {
     brushScale,
     brushStrength,
@@ -610,6 +619,7 @@ export function createGhibliGouacheMaterial(
     vertexColors: Boolean(params.vertexColors),
     flatShading: Boolean(params.flatShading),
     alphaTest: Boolean(params.alphaTest),
+    usePackedAttrs: Boolean(params.usePackedAttrs),
   })
 
   return material
@@ -626,18 +636,24 @@ function attachGhibliGouacheShader(
     vertexColors: boolean
     flatShading: boolean
     alphaTest: boolean
+    usePackedAttrs?: boolean
   }
 ): void {
-  if (material.userData.__ghibliHooked) {
+  const usePackedAttrs = Boolean(opts.usePackedAttrs || material.defines?.USE_GHIBLI_PACKED_ATTRS)
+  if (material.userData.__ghibliHooked && (!usePackedAttrs || material.userData.__ghibliPackedHooked)) {
     return
   }
   material.userData.__ghibliHooked = true
+  if (usePackedAttrs) {
+    material.userData.__ghibliPackedHooked = true
+    material.defines = { ...(material.defines ?? {}), USE_GHIBLI_PACKED_ATTRS: 1 }
+  }
 
   const hasMap = material.map ? 1 : 0
   const hasEmissive = material.emissiveIntensity > 0 ? 1 : 0
   const isMatteGouache = material.roughness >= 0.72 && material.metalness <= 0.09
   material.customProgramCacheKey = () =>
-    `ghibli_gouache_v5_${opts.vertexColors ? 1 : 0}_${opts.flatShading ? 1 : 0}_${opts.alphaTest ? 1 : 0}_${hasMap}_${hasEmissive}_${isMatteGouache ? 1 : 0}`
+    `ghibli_gouache_v6_${opts.vertexColors ? 1 : 0}_${opts.flatShading ? 1 : 0}_${opts.alphaTest ? 1 : 0}_${hasMap}_${hasEmissive}_${isMatteGouache ? 1 : 0}_${usePackedAttrs ? 1 : 0}`
 
   material.onBeforeCompile = (shader: THREE.WebGLProgramParametersWithUniforms) => {
     const activeUniforms =
@@ -650,13 +666,58 @@ function attachGhibliGouacheShader(
     shader.uniforms.uShadowCoolTint = { value: opts.shadowCoolTint }
     shader.uniforms.uAerialScale = { value: opts.aerialScale }
 
-    shader.vertexShader = shader.vertexShader
+    const vert = shader.vertexShader
       .replace(
         '#include <common>',
         /* glsl */ `
         #include <common>
         varying vec3 vGhibliWorldPos;
         varying vec3 vGhibliWorldNormal;
+        #ifdef USE_GHIBLI_PACKED_ATTRS
+          attribute vec4 aGhibliColor0;
+          attribute vec2 aGhibliMeta1;
+          varying float vBakedAO;
+          varying float vSubsurfaceWeight;
+          varying float vNightGlow;
+          varying float vCraftMatId;
+          uniform float uTime;
+          uniform float uWindStrength;
+          uniform vec2 uWindDir;
+          ${GHIBLI_WIND_GLSL}
+        #endif
+        `
+      )
+      .replace(
+        '#include <begin_vertex>',
+        /* glsl */ `
+        #include <begin_vertex>
+        #ifdef USE_GHIBLI_PACKED_ATTRS
+          vBakedAO = max(0.38, aGhibliColor0.r);
+          float ghibliWindWeight = clamp(aGhibliColor0.g, 0.0, 1.0);
+          vSubsurfaceWeight = clamp(aGhibliColor0.b, 0.0, 1.0);
+          vNightGlow = clamp(aGhibliColor0.a, 0.0, 1.0);
+          float ghibliWindPhase = aGhibliMeta1.x;
+          vCraftMatId = aGhibliMeta1.y;
+          if (ghibliWindWeight > 0.001) {
+            vec4 ghibliWindOrigin = vec4(transformed, 1.0);
+            #ifdef USE_INSTANCING
+              ghibliWindOrigin = instanceMatrix * ghibliWindOrigin;
+            #endif
+            ghibliWindOrigin = modelMatrix * ghibliWindOrigin;
+            float ghibliGust = sampleTravelingWindGust(
+              ghibliWindOrigin.xz + vec2(ghibliWindPhase * 11.3, ghibliWindPhase * 7.7),
+              uTime,
+              uWindDir,
+              uWindStrength
+            );
+            vec2 ghibliWindN = length(uWindDir) > 0.0001 ? normalize(uWindDir) : vec2(0.7071, 0.7071);
+            float ghibliMicroSway = sin(uTime * 2.8 + ghibliWindPhase * 6.283185 + transformed.y * 1.4);
+            float ghibliDisp = ghibliWindWeight * (0.045 * ghibliGust + 0.015 * uWindStrength * ghibliMicroSway);
+            transformed.x += ghibliWindN.x * ghibliDisp;
+            transformed.z += ghibliWindN.y * ghibliDisp;
+            transformed.y -= abs(ghibliDisp) * 0.14;
+          }
+        #endif
         `
       )
       .replace(
@@ -673,6 +734,7 @@ function attachGhibliGouacheShader(
         vGhibliWorldNormal = normalize(mat3(modelMatrix) * ghibliLocalNormal);
         `
       )
+    shader.vertexShader = vert
 
     let frag = shader.fragmentShader
       .replace(
@@ -681,6 +743,13 @@ function attachGhibliGouacheShader(
         #include <common>
         varying vec3 vGhibliWorldPos;
         varying vec3 vGhibliWorldNormal;
+        #ifdef USE_GHIBLI_PACKED_ATTRS
+          varying float vBakedAO;
+          varying float vSubsurfaceWeight;
+          varying float vNightGlow;
+          varying float vCraftMatId;
+        #endif
+        uniform float uNightFactor;
         uniform float uBrushScale;
         uniform float uBrushStrength;
         uniform float uTerminatorWarmth;
@@ -694,6 +763,9 @@ function attachGhibliGouacheShader(
         /* glsl */ `
         #include <color_fragment>
         {
+          #ifdef USE_GHIBLI_PACKED_ATTRS
+            diffuseColor.rgb *= vBakedAO;
+          #endif
           vec3 ghibliToCam = vGhibliWorldPos - cameraPosition;
           if (uQualityLevel > 0.5 && dot(ghibliToCam, ghibliToCam) < 34225.0) {
             vec2 canvasCoord = vGhibliWorldPos.xz * uBrushScale + vec2(vGhibliWorldPos.y * 0.37, -vGhibliWorldPos.y * 0.29);
@@ -705,6 +777,19 @@ function attachGhibliGouacheShader(
           // Rain wetness gently deepens matte gouache pigment value
           diffuseColor.rgb *= mix(1.0, 0.82, uWetness * 0.75);
         }
+        `
+      )
+      .replace(
+        '#include <emissivemap_fragment>',
+        /* glsl */ `
+        #include <emissivemap_fragment>
+        #ifdef USE_GHIBLI_PACKED_ATTRS
+          {
+            float ghibliNight = max(uNightFactor, 1.0 - smoothstep(0.18, 0.58, uDayFactor));
+            vec3 ghibliGlowTint = mix(diffuseColor.rgb, vec3(1.0, 0.76, 0.34), 0.65);
+            totalEmissiveRadiance += ghibliGlowTint * (vNightGlow * ghibliNight * 1.45);
+          }
+        #endif
         `
       )
       .replace(
@@ -721,6 +806,12 @@ function attachGhibliGouacheShader(
             float upwardFacing = clamp(normalize(vGhibliWorldNormal).y, 0.0, 1.0);
             roughnessFactor = mix(roughnessFactor, max(0.34, roughnessFactor * 0.52), uWetness * (0.35 + 0.65 * upwardFacing));
           }
+          #ifdef USE_GHIBLI_PACKED_ATTRS
+            float wetFlumeMask = 1.0 - smoothstep(0.08, 0.16, abs(vCraftMatId - 0.25));
+            float forgedIronMask = 1.0 - smoothstep(0.08, 0.16, abs(vCraftMatId - 0.50));
+            roughnessFactor = mix(roughnessFactor, 0.30, wetFlumeMask);
+            roughnessFactor = mix(roughnessFactor, 0.50, forgedIronMask);
+          #endif
         }
         `
           : /* glsl */ `
@@ -730,6 +821,12 @@ function attachGhibliGouacheShader(
           roughnessFactor = clamp(roughnessFactor + (paperMicro - 0.5) * 0.06, 0.74, 1.0);
           float upwardFacing = clamp(normalize(vGhibliWorldNormal).y, 0.0, 1.0);
           roughnessFactor = mix(roughnessFactor, max(0.34, roughnessFactor * 0.52), uWetness * (0.35 + 0.65 * upwardFacing));
+          #ifdef USE_GHIBLI_PACKED_ATTRS
+            float wetFlumeMask = 1.0 - smoothstep(0.08, 0.16, abs(vCraftMatId - 0.25));
+            float forgedIronMask = 1.0 - smoothstep(0.08, 0.16, abs(vCraftMatId - 0.50));
+            roughnessFactor = mix(roughnessFactor, 0.30, wetFlumeMask);
+            roughnessFactor = mix(roughnessFactor, 0.50, forgedIronMask);
+          #endif
         }
         `
       )
@@ -738,6 +835,16 @@ function attachGhibliGouacheShader(
         /* glsl */ `
         {
           vec3 normalW = normalize(vGhibliWorldNormal) * (gl_FrontFacing ? 1.0 : -1.0);
+          #ifdef USE_GHIBLI_PACKED_ATTRS
+            if (vSubsurfaceWeight > 0.001) {
+              vec3 sunDirW = normalize(uSunDirection);
+              vec3 viewToCamW = normalize(cameraPosition - vGhibliWorldPos);
+              float backLight = pow(clamp(dot(viewToCamW, -sunDirW), 0.0, 1.0), 3.0);
+              float grazingSss = 0.28 + 0.72 * backLight;
+              vec3 sssTint = mix(diffuseColor.rgb, vec3(0.86, 1.0, 0.48) * uSunColor, 0.42);
+              outgoingLight += sssTint * (vSubsurfaceWeight * grazingSss * 0.42 * uDayFactor);
+            }
+          #endif
           outgoingLight = applyGhibliCastShadowCoolTint(
             outgoingLight,
             reflectedLight.directDiffuse,
@@ -772,6 +879,12 @@ function attachGhibliGouacheShader(
           const in PhysicalMaterial material,
           inout ReflectedLight reflectedLight
         ) {
+          #ifdef USE_GHIBLI_PACKED_ATTRS
+            if (vCraftMatId > 0.14 && vCraftMatId < 0.64) {
+              RE_Direct_Physical( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );
+              return;
+            }
+          #endif
           float dotNL = saturate( dot( geometryNormal, directLight.direction ) );
           vec3 irradiance = dotNL * directLight.color;
           reflectedLight.directDiffuse += irradiance * BRDF_Lambert( material.diffuseContribution );
@@ -798,6 +911,12 @@ function attachGhibliGouacheShader(
           const in PhysicalMaterial material,
           inout ReflectedLight reflectedLight
         ) {
+          #ifdef USE_GHIBLI_PACKED_ATTRS
+            if (vCraftMatId > 0.14 && vCraftMatId < 0.64) {
+              RE_IndirectSpecular_Physical( radiance, irradiance, clearcoatRadiance, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );
+              return;
+            }
+          #endif
           vec3 cosineWeightedIrradiance = irradiance * RECIPROCAL_PI;
           reflectedLight.indirectDiffuse += material.diffuseContribution * ( cosineWeightedIrradiance * 0.94 + radiance * 0.04 );
         }
@@ -813,12 +932,20 @@ function attachGhibliGouacheShader(
           '#include <lights_physical_fragment>',
           /* glsl */ `
         PhysicalMaterial material;
+        float packedMetalness = metalnessFactor;
+        vec3 packedSpecular = vec3( 0.04 );
+        #ifdef USE_GHIBLI_PACKED_ATTRS
+          float wetFlumePhys = 1.0 - smoothstep(0.08, 0.16, abs(vCraftMatId - 0.25));
+          float forgedIronPhys = 1.0 - smoothstep(0.08, 0.16, abs(vCraftMatId - 0.50));
+          packedMetalness = clamp(metalnessFactor + forgedIronPhys * 0.20, 0.0, 0.24);
+          packedSpecular = vec3(mix(0.04, 0.09, max(wetFlumePhys, forgedIronPhys)));
+        #endif
         material.diffuseColor = diffuseColor.rgb;
-        material.diffuseContribution = diffuseColor.rgb * ( 1.0 - metalnessFactor );
-        material.metalness = metalnessFactor;
+        material.diffuseContribution = diffuseColor.rgb * ( 1.0 - packedMetalness );
+        material.metalness = packedMetalness;
         material.roughness = clamp( roughnessFactor, 0.045, 1.0 );
-        material.specularColor = vec3( 0.04 );
-        material.specularColorBlended = mix( material.specularColor, diffuseColor.rgb, metalnessFactor );
+        material.specularColor = packedSpecular;
+        material.specularColorBlended = mix( material.specularColor, diffuseColor.rgb, packedMetalness );
         material.specularF90 = 1.0;
         material.dispersion = 0.0;
         material.dfg = vec2( 0.04, 0.0 );
@@ -975,4 +1102,308 @@ export function computeGhibliMeadowBaseColor(
   outColor.lerp(_colRootViridian, forestShade * 0.52)
 
   return outColor
+}
+
+export interface BindLoadedGlbOptions {
+  sharedUniforms?: GhibliShaderUniforms
+  side?: THREE.Side
+  alphaTest?: number
+  transparent?: boolean
+  opacity?: number
+  flatShading?: boolean
+  castShadow?: boolean
+  receiveShadow?: boolean
+  materialName?: string
+  keepOriginalAttributes?: boolean
+  disposeOriginalTextures?: boolean
+}
+
+export interface BindLoadedGlbResult {
+  swappedMaterials: THREE.MeshStandardMaterial[]
+  depthMaterial: THREE.MeshDepthMaterial | null
+  meshCount: number
+  disposedMaterialCount: number
+}
+
+const _packedWindDepthMatCache = new WeakMap<
+  GhibliShaderUniforms,
+  Map<string, THREE.MeshDepthMaterial>
+>()
+
+/**
+ * Returns a cached `THREE.MeshDepthMaterial` whose vertex shader applies the exact
+ * `aGhibliColor0.g` / `aGhibliMeta1.x` breeze sway as `USE_GHIBLI_PACKED_ATTRS`,
+ * ensuring dynamic wind-animated `.glb` foliage/banners cast wind-synced shadows.
+ */
+export function createGhibliPackedWindDepthMaterial(
+  sharedUniforms?: GhibliShaderUniforms,
+  opts?: { side?: THREE.Side; alphaTest?: number }
+): THREE.MeshDepthMaterial {
+  const active = sharedUniforms ?? getFallbackGhibliShaderUniforms()
+  const side = opts?.side ?? THREE.FrontSide
+  const alphaTest = opts?.alphaTest ?? 0
+  const key = `${side}_${alphaTest.toFixed(2)}`
+  let bucket = _packedWindDepthMatCache.get(active)
+  if (!bucket) {
+    bucket = new Map()
+    _packedWindDepthMatCache.set(active, bucket)
+  }
+  const existing = bucket.get(key)
+  if (existing) return existing
+
+  const depthMat = new THREE.MeshDepthMaterial({
+    depthPacking: THREE.RGBADepthPacking,
+    side,
+    alphaTest,
+  })
+  depthMat.defines = { ...(depthMat.defines ?? {}), USE_GHIBLI_PACKED_ATTRS: 1 }
+  depthMat.customProgramCacheKey = () => `ghibli_packed_depth_v1_${key}`
+  depthMat.onBeforeCompile = (shader) => {
+    shader.uniforms.uTime = active.uTime
+    shader.uniforms.uWindStrength = active.uWindStrength
+    shader.uniforms.uWindDir = active.uWindDir
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        /* glsl */ `
+        #include <common>
+        #ifdef USE_GHIBLI_PACKED_ATTRS
+          attribute vec4 aGhibliColor0;
+          attribute vec2 aGhibliMeta1;
+          uniform float uTime;
+          uniform float uWindStrength;
+          uniform vec2 uWindDir;
+          ${GHIBLI_WIND_GLSL}
+        #endif
+        `
+      )
+      .replace(
+        '#include <begin_vertex>',
+        /* glsl */ `
+        #include <begin_vertex>
+        #ifdef USE_GHIBLI_PACKED_ATTRS
+          float ghibliWindWeight = clamp(aGhibliColor0.g, 0.0, 1.0);
+          float ghibliWindPhase = aGhibliMeta1.x;
+          if (ghibliWindWeight > 0.001) {
+            vec4 ghibliWindOrigin = vec4(transformed, 1.0);
+            #ifdef USE_INSTANCING
+              ghibliWindOrigin = instanceMatrix * ghibliWindOrigin;
+            #endif
+            ghibliWindOrigin = modelMatrix * ghibliWindOrigin;
+            float ghibliGust = sampleTravelingWindGust(
+              ghibliWindOrigin.xz + vec2(ghibliWindPhase * 11.3, ghibliWindPhase * 7.7),
+              uTime,
+              uWindDir,
+              uWindStrength
+            );
+            vec2 ghibliWindN = length(uWindDir) > 0.0001 ? normalize(uWindDir) : vec2(0.7071, 0.7071);
+            float ghibliMicroSway = sin(uTime * 2.8 + ghibliWindPhase * 6.283185 + transformed.y * 1.4);
+            float ghibliDisp = ghibliWindWeight * (0.045 * ghibliGust + 0.015 * uWindStrength * ghibliMicroSway);
+            transformed.x += ghibliWindN.x * ghibliDisp;
+            transformed.z += ghibliWindN.y * ghibliDisp;
+            transformed.y -= abs(ghibliDisp) * 0.14;
+          }
+        #endif
+        `
+      )
+  }
+  bucket.set(key, depthMat)
+  return depthMat
+}
+
+function collectMaterialTextures(mat: THREE.Material, out: Set<THREE.Texture>): void {
+  const candidate = mat as unknown as Record<string, unknown>
+  for (const key of [
+    'map',
+    'normalMap',
+    'roughnessMap',
+    'metalnessMap',
+    'emissiveMap',
+    'aoMap',
+    'alphaMap',
+  ]) {
+    const tex = candidate[key]
+    if (tex instanceof THREE.Texture) {
+      out.add(tex)
+    }
+  }
+}
+
+/**
+ * M1 Shader-Swap Loader for `schema_version: "2.0.0"` `.glb` assets:
+ *  - Avoids Three.js r187 `WebGLProgram` stripping `color` (`vertexColors === false`) and
+ *    `uv1` (`map` channel 0) by promoting them into `aGhibliColor0` (`vec4`) & `aGhibliMeta1` (`vec2`).
+ *  - Replaces `GLTFLoader` temporary `MeshStandardMaterial`s with matte Kazuo Oga gouache
+ *    materials (`vertexColors: false`, `map: paletteAtlas`, `USE_GHIBLI_PACKED_ATTRS: 1`).
+ *  - Disposes temporary PBR materials & duplicate textures to eliminate GPU/heap leaks.
+ */
+export function bindLoadedGlbToGhibliPipeline(
+  root: THREE.Object3D,
+  paletteAtlas: THREE.Texture,
+  options?: BindLoadedGlbOptions
+): BindLoadedGlbResult {
+  if (paletteAtlas.flipY || paletteAtlas.colorSpace !== THREE.SRGBColorSpace) {
+    paletteAtlas.flipY = false
+    paletteAtlas.colorSpace = THREE.SRGBColorSpace
+    paletteAtlas.needsUpdate = true
+  }
+
+  const sharedUniforms = options?.sharedUniforms ?? getFallbackGhibliShaderUniforms()
+  const disposeTextures = options?.disposeOriginalTextures ?? true
+  const noiseLut = getSharedGhibliNoiseLutTexture()
+
+  const swappedByKey = new Map<string, THREE.MeshStandardMaterial>()
+  const swappedMaterials: THREE.MeshStandardMaterial[] = []
+  const oldMaterials = new Set<THREE.Material>()
+  const oldTextures = new Set<THREE.Texture>()
+  const windDepthMatByKey = new Map<string, THREE.MeshDepthMaterial>()
+  let firstDepthMaterial: THREE.MeshDepthMaterial | null = null
+  let meshCount = 0
+
+  const getOrCreateSwappedMaterial = (
+    origMat: THREE.Material | undefined
+  ): THREE.MeshStandardMaterial => {
+    const std = origMat instanceof THREE.MeshStandardMaterial ? origMat : undefined
+    const side = options?.side ?? std?.side ?? THREE.FrontSide
+    const alphaTest = options?.alphaTest ?? std?.alphaTest ?? 0.0
+    const transparent = options?.transparent ?? (std ? std.transparent && std.opacity < 0.999 : false)
+    const opacity = options?.opacity ?? std?.opacity ?? 1.0
+    const flatShading = options?.flatShading ?? std?.flatShading ?? false
+    const key = `${side}_${transparent ? 1 : 0}_${alphaTest.toFixed(2)}_${flatShading ? 1 : 0}_${Math.round(opacity * 100)}`
+    const cached = swappedByKey.get(key)
+    if (cached) return cached
+
+    const swapped = createGhibliGouacheMaterial({
+      color: 0xffffff,
+      sharedUniforms,
+      map: paletteAtlas,
+      roughness: 0.86,
+      metalness: 0.02,
+      vertexColors: false,
+      side,
+      transparent,
+      opacity,
+      alphaTest,
+      flatShading,
+      brushScale: 0.44,
+      brushStrength: 0.045,
+      terminatorWarmth: 0.2,
+      shadowCoolTint: 0.28,
+      usePackedAttrs: true,
+      name: options?.materialName ?? 'GhibliPaletteAtlasPackedMat',
+    })
+    swappedByKey.set(key, swapped)
+    swappedMaterials.push(swapped)
+    return swapped
+  }
+
+  root.traverse((node) => {
+    if (!(node instanceof THREE.Mesh)) return
+    meshCount++
+    const geom = node.geometry
+    const posAttr = geom.getAttribute('position')
+    const vertCount = posAttr ? posAttr.count : 0
+
+    if (vertCount > 0) {
+      const colorAttr = geom.getAttribute('color')
+      if (colorAttr) {
+        const col4 = new Float32Array(vertCount * 4)
+        for (let v = 0; v < vertCount; v++) {
+          col4[v * 4] = colorAttr.getX(v)
+          col4[v * 4 + 1] = colorAttr.itemSize >= 2 ? colorAttr.getY(v) : 0.0
+          col4[v * 4 + 2] = colorAttr.itemSize >= 3 ? colorAttr.getZ(v) : 0.0
+          col4[v * 4 + 3] = colorAttr.itemSize >= 4 ? colorAttr.getW(v) : 0.0
+        }
+        geom.setAttribute('aGhibliColor0', new THREE.Float32BufferAttribute(col4, 4))
+        if (!options?.keepOriginalAttributes) {
+          geom.deleteAttribute('color')
+        }
+      } else if (!geom.getAttribute('aGhibliColor0')) {
+        const col4 = new Float32Array(vertCount * 4)
+        for (let v = 0; v < vertCount; v++) {
+          col4[v * 4] = 1.0
+        }
+        geom.setAttribute('aGhibliColor0', new THREE.Float32BufferAttribute(col4, 4))
+      }
+
+      const uv1Attr = geom.getAttribute('uv1')
+      if (uv1Attr) {
+        const meta2 = new Float32Array(vertCount * 2)
+        for (let v = 0; v < vertCount; v++) {
+          meta2[v * 2] = uv1Attr.getX(v)
+          meta2[v * 2 + 1] = uv1Attr.itemSize >= 2 ? uv1Attr.getY(v) : 0.0
+        }
+        geom.setAttribute('aGhibliMeta1', new THREE.Float32BufferAttribute(meta2, 2))
+        if (!options?.keepOriginalAttributes) {
+          geom.deleteAttribute('uv1')
+        }
+      } else if (!geom.getAttribute('aGhibliMeta1')) {
+        geom.setAttribute('aGhibliMeta1', new THREE.Float32BufferAttribute(new Float32Array(vertCount * 2), 2))
+      }
+    }
+
+    const prevMats = Array.isArray(node.material) ? node.material : [node.material]
+    const firstOrig = prevMats[0]
+    for (let i = 0; i < prevMats.length; i++) {
+      const m = prevMats[i]
+      if (!m) continue
+      if (m.userData?.__ghibliPackedHooked && m instanceof THREE.MeshStandardMaterial) {
+        continue
+      }
+      oldMaterials.add(m)
+      if (disposeTextures) {
+        collectMaterialTextures(m, oldTextures)
+      }
+    }
+
+    const nextMat = getOrCreateSwappedMaterial(firstOrig)
+    node.material = nextMat
+    node.castShadow = options?.castShadow ?? true
+    node.receiveShadow = options?.receiveShadow ?? true
+
+    const packedColor = geom.getAttribute('aGhibliColor0')
+    if (packedColor && vertCount > 0) {
+      let hasWind = false
+      for (let v = 0; v < vertCount; v++) {
+        if (packedColor.getY(v) > 0.001) {
+          hasWind = true
+          break
+        }
+      }
+      if (hasWind) {
+        const dKey = `${nextMat.side}_${nextMat.alphaTest.toFixed(2)}`
+        let depthMat = windDepthMatByKey.get(dKey)
+        if (!depthMat) {
+          depthMat = createGhibliPackedWindDepthMaterial(sharedUniforms, {
+            side: nextMat.side,
+            alphaTest: nextMat.alphaTest,
+          })
+          windDepthMatByKey.set(dKey, depthMat)
+          if (!firstDepthMaterial) firstDepthMaterial = depthMat
+        }
+        node.customDepthMaterial = depthMat
+      }
+    }
+  })
+
+  for (const tex of oldTextures) {
+    if (tex !== paletteAtlas && tex !== noiseLut) {
+      tex.dispose()
+    }
+  }
+  let disposedMaterialCount = 0
+  for (const mat of oldMaterials) {
+    if (!swappedMaterials.includes(mat as THREE.MeshStandardMaterial)) {
+      mat.dispose()
+      disposedMaterialCount++
+    }
+  }
+
+  root.userData.__ghibliSwapped = true
+  return {
+    swappedMaterials,
+    depthMaterial: firstDepthMaterial,
+    meshCount,
+    disposedMaterialCount,
+  }
 }

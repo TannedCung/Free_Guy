@@ -27,8 +27,10 @@ import numpy as np
 from PIL import Image
 import pytest
 
+import yaml
+
 from tools.gis_to_unity.compile_region import compile_region_bundle
-from tools.gis_to_unity.region_schema import WorldVectorsManifest
+from tools.gis_to_unity.region_schema import RegionSpecYaml, WorldVectorsManifest
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 NA_HANG_SPEC = REPO_ROOT / "regions" / "na_hang" / "region_spec.yaml"
@@ -220,3 +222,9 @@ def test_unity_csharp_nw_wing_mole_and_training_walls_contracts() -> None:
     assert "AppendPlungePoolTrainingWalls" in cs_landmark
     assert "BuildDividingMoleMesh" in cs_landmark
     assert "DefaultPlungePlumeOrigin = new Vector3(-186.5f, 43.2f, 20.5f)" in cs_hydro
+
+    region_spec = RegionSpecYaml.model_validate(
+        yaml.safe_load(NA_HANG_SPEC.read_text(encoding="utf-8"))
+    )
+    assert region_spec.cached_blueprint_json == "regions/na_hang/nahang_blueprint.json"
+    assert (REPO_ROOT / region_spec.cached_blueprint_json).exists()

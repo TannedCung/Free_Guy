@@ -100,6 +100,10 @@ Shader "FreeGuy/GhibliSkyDome"
 
             float SampleSkyAluFbm3(float2 p)
             {
+                if (_FreeGuyNoiseLutReady > 0.5)
+                {
+                    return GhibliFbm2D(p);
+                }
                 float val = 0.0;
                 float amp = 0.52;
                 float2 q = p;
@@ -212,82 +216,73 @@ Shader "FreeGuy/GhibliSkyDome"
                 // 5. Towering Kazuo Oga Multi-Lobed Cumulonimbus Cloud Cathedrals & Mid-Sky Cumulus Puffs (Ref 3 & Ref 7)
                 //    Stepped 4-band gouache cel-shading:
                 //    #fffef5 sunlit cauliflower tops -> #dfeff3 warm pearl-aqua -> #96b8cf periwinkle folds -> #6f95b2 flat base
-                if (elev > 0.006 && elev < 0.62)
+                if (elev > 0.006 && elev < 0.60)
                 {
                     float2 windDir = GhibliResolveWindDir();
                     float windStrength = GhibliResolveWindStrength();
-                    float covScale = (_FreeGuyAtmosphereExtra.w > 0.5 && _FreeGuyWeatherParams.w > 0.01) ? _FreeGuyWeatherParams.w : 1.0;
-                    float effCoverage = clamp(_CloudCoverage * covScale, 0.12, 0.92);
-                    float coverageLift = (effCoverage - 0.48) * 0.42;
-
                     float2 hDir = d.xz / max(length(d.xz), 0.001);
-                    float2 drift = windDir * (_FreeGuyTime * 0.0038 * (0.45 + 0.95 * windStrength));
+                    float cloudMask = 0.0;
+                    float celField = 0.0;
 
-                    // Seamless 360-degree horizon cumulonimbus cathedral massifs + soaring central spires
-                    float cathedralMass = SampleSkyAluFbm3(hDir * 2.15 - drift);
-                    float cathedralSpire = pow(max(SampleSkyAluFbm3(hDir * 4.35 + float2(5.1, -2.8) - drift * 1.25), 0.0001), 1.35);
-                    float lowHorizonBank = SampleSkyAluFbm3(hDir * 6.4 + float2(-3.2, 8.4) - drift * 0.85);
-
-                    float towerTopElev =
-                        0.060 +
-                        smoothstep(0.35 - coverageLift, 0.77 - coverageLift * 0.5, cathedralMass) * (0.27 + overcast * 0.08) +
-                        smoothstep(0.45 - coverageLift, 0.83 - coverageLift * 0.5, cathedralSpire) * 0.22 +
-                        smoothstep(0.40 - coverageLift, 0.74, lowHorizonBank) * 0.07;
-
-                    float arcCoord = dot(hDir, float2(0.82, -0.57)) * 4.2 + dot(hDir, float2(0.57, 0.82)) * 2.9;
-                    float2 cauliUv1 = float2(arcCoord * 1.55, elev * 8.2) - drift * 1.4;
-                    float2 cauliUv2 = float2(arcCoord * 3.35 + 4.7, elev * 17.5 - 2.3) - drift * 2.1;
-
-                    float2 normMacro = float2(0.0, 1.0);
-                    float2 normFloret = float2(0.0, 1.0);
-                    float puffMacro = SampleCauliflowerPuff2D(cauliUv1, 0.86, normMacro);
-                    float puffFloret = SampleCauliflowerPuff2D(cauliUv2, 0.78, normFloret);
-                    float brushTooth = SampleSkyAluFbm3(cauliUv2 * 2.8 + float2(9.1, -4.4)) - 0.5;
-
-                    float heightRatio = elev / max(towerTopElev, 0.06);
-                    float cauliflowerDensity =
-                        (1.0 - heightRatio) * 0.68 +
-                        puffMacro * 0.44 +
-                        puffFloret * 0.20 +
-                        brushTooth * 0.045 +
-                        coverageLift * 0.16;
-                    float baseCondensation = smoothstep(0.010, 0.032 + brushTooth * 0.008, elev);
-                    float cathedralPresence = smoothstep(0.33 - coverageLift, 0.53 - coverageLift * 0.5, max(cathedralMass, lowHorizonBank * 0.92));
-                    float cathedralMask = smoothstep(0.47, 0.52, cauliflowerDensity) * baseCondensation * cathedralPresence;
-
-                    // Detached Ref 7 Kiki flat-bottomed mid-sky cumulus puffs floating in open cerulean bays
-                    float midPuffMask = 0.0;
-                    float2 midPuffNorm = float2(0.0, 1.0);
-                    if (elev > 0.16 && elev < 0.50)
+                    if (_FreeGuySkyLutReady > 0.5)
                     {
-                        float2 midUv = float2(arcCoord * 1.95 - 3.4, (elev - 0.18) * 10.5) - drift * 1.85;
-                        float midEnvelope = SampleSkyAluFbm3(hDir * 3.6 + float2(-6.1, 4.3) - drift * 1.5);
-                        float midPuff = SampleCauliflowerPuff2D(midUv, 0.82, midPuffNorm);
-                        float midFlatBase = smoothstep(0.185, 0.215 + brushTooth * 0.010, elev);
-                        float midHeightFade = 1.0 - smoothstep(0.28, 0.46, elev);
-                        float midDensity = midPuff * 0.62 + midHeightFade * 0.46 + brushTooth * 0.05;
-                        midPuffMask = smoothstep(0.54, 0.60, midDensity) * midFlatBase * smoothstep(0.56 - coverageLift, 0.70, midEnvelope);
+                        float azAngle = atan2(d.z, d.x);
+                        float lutU = azAngle / 6.2831853 + 0.5 + _FreeGuyTime * 0.00042 * (0.45 + 0.95 * windStrength);
+                        float lutV = saturate((elev - 0.006) / 0.594);
+                        float4 skyLut = SAMPLE_TEXTURE2D_LOD(_FreeGuySkyCathedralLUT, sampler_FreeGuySkyCathedralLUT, float2(lutU, lutV), 0);
+                        cloudMask = skyLut.r;
+                        if (cloudMask > 0.008)
+                        {
+                            float combN2X = skyLut.g * 2.0 - 1.0;
+                            float2 sunHoriz = length(sunDir.xz) > 0.001 ? normalize(sunDir.xz) : float2(0.78, 0.62);
+                            float sunSideAlign = dot(float2(-hDir.y, hDir.x), sunHoriz);
+                            float baseGroundWeight = smoothstep(0.014, 0.076, elev);
+                            celField = (skyLut.b + combN2X * sunSideAlign * 0.52 * 0.42) * (0.34 + 0.66 * baseGroundWeight);
+                        }
+                    }
+                    else
+                    {
+                        float covScale = (_FreeGuyAtmosphereExtra.w > 0.5 && _FreeGuyWeatherParams.w > 0.01) ? _FreeGuyWeatherParams.w : 1.0;
+                        float effCoverage = clamp(_CloudCoverage * covScale, 0.12, 0.92);
+                        float coverageLift = (effCoverage - 0.48) * 0.42;
+                        float2 drift = windDir * (_FreeGuyTime * 0.0038 * (0.45 + 0.95 * windStrength));
+
+                        float cathedralMass = SampleSkyAluFbm3(hDir * 2.15 - drift);
+                        float cathedralSpire = pow(max(SampleSkyAluFbm3(hDir * 4.35 + float2(5.1, -2.8) - drift * 1.25), 0.0001), 1.35);
+                        float lowHorizonBank = SampleSkyAluFbm3(hDir * 6.4 + float2(-3.2, 8.4) - drift * 0.85);
+
+                        float towerTopElev =
+                            0.060 +
+                            smoothstep(0.35 - coverageLift, 0.77 - coverageLift * 0.5, cathedralMass) * (0.27 + overcast * 0.08) +
+                            smoothstep(0.45 - coverageLift, 0.83 - coverageLift * 0.5, cathedralSpire) * 0.22 +
+                            smoothstep(0.40 - coverageLift, 0.74, lowHorizonBank) * 0.07;
+
+                        float arcCoord = dot(hDir, float2(0.82, -0.57)) * 4.2 + dot(hDir, float2(0.57, 0.82)) * 2.9;
+                        float2 cauliUv1 = float2(arcCoord * 1.55, elev * 8.2) - drift * 1.4;
+                        float2 normMacro = float2(0.0, 1.0);
+                        float puffMacro = SampleCauliflowerPuff2D(cauliUv1, 0.86, normMacro);
+                        float brushTooth = GhibliNoise2D(cauliUv1 * 2.8 + float2(9.1, -4.4)) - 0.5;
+
+                        float heightRatio = elev / max(towerTopElev, 0.06);
+                        float cauliflowerDensity = (1.0 - heightRatio) * 0.68 + puffMacro * 0.54 + brushTooth * 0.045 + coverageLift * 0.16;
+                        float baseCondensation = smoothstep(0.010, 0.032 + brushTooth * 0.008, elev);
+                        float cathedralPresence = smoothstep(0.33 - coverageLift, 0.53 - coverageLift * 0.5, max(cathedralMass, lowHorizonBank * 0.92));
+                        cloudMask = smoothstep(0.47, 0.52, cauliflowerDensity) * baseCondensation * cathedralPresence;
+
+                        if (cloudMask > 0.008)
+                        {
+                            float nz = sqrt(max(0.08, 1.0 - saturate(dot(normMacro, normMacro) * 0.92)));
+                            float2 sunHoriz = length(sunDir.xz) > 0.001 ? normalize(sunDir.xz) : float2(0.78, 0.62);
+                            float sunSideAlign = dot(float2(-hDir.y, hDir.x), sunHoriz);
+                            float lobeSun = normMacro.x * sunSideAlign * 0.52 + (-normMacro.y) * 0.58 + nz * 0.34;
+                            float baseGroundWeight = smoothstep(0.014, 0.076, elev);
+                            float crownHeightWeight = saturate((elev - 0.014) / max(towerTopElev - 0.014, 0.06));
+                            celField = (0.34 + 0.42 * lobeSun + 0.36 * crownHeightWeight + brushTooth * 0.13) * (0.34 + 0.66 * baseGroundWeight);
+                        }
                     }
 
-                    float cloudMask = max(cathedralMask, midPuffMask);
                     if (cloudMask > 0.008)
                     {
-                        bool useMidPuff = (midPuffMask > cathedralMask);
-                        float2 combN2 = useMidPuff ? midPuffNorm : lerp(normMacro, normFloret, 0.36);
-                        float nz = sqrt(max(0.08, 1.0 - saturate(dot(combN2, combN2) * 0.92)));
-                        float2 sunHoriz = length(sunDir.xz) > 0.001 ? normalize(sunDir.xz) : float2(0.78, 0.62);
-                        float sunSideAlign = dot(float2(-hDir.y, hDir.x), sunHoriz);
-                        float lobeSun = combN2.x * sunSideAlign * 0.52 + (-combN2.y) * 0.58 + nz * 0.34;
-
-                        float localBaseY = useMidPuff ? 0.188 : 0.014;
-                        float localTopY  = useMidPuff ? 0.390 : max(towerTopElev, 0.10);
-                        float baseGroundWeight = smoothstep(localBaseY, localBaseY + 0.062, elev);
-                        float crownHeightWeight = saturate((elev - localBaseY) / max(localTopY - localBaseY, 0.06));
-
-                        float celField =
-                            (0.34 + 0.42 * lobeSun + 0.36 * crownHeightWeight + brushTooth * 0.13) *
-                            (0.34 + 0.66 * baseGroundWeight);
-
                         // Exact 4-band Kazuo Oga daytime cumulonimbus palette
                         half3 dayBand1 = GhibliSRGB(1.0000, 0.9961, 0.9608); // #fffef5 sunlit cauliflower tops
                         half3 dayBand2 = GhibliSRGB(0.8745, 0.9373, 0.9529); // #dfeff3 warm pearl-aqua

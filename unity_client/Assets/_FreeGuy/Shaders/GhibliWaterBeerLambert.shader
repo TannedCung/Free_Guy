@@ -279,24 +279,23 @@ Shader "FreeGuy/GhibliWaterBeerLambert"
                 float2 brushCoord = posWS.xz * float2(0.18, 0.52) + nWS.xz * 4.5;
                 float brushTooth = (GhibliBrushGrain(brushCoord) - 0.5) * lerp(0.12, 0.06, mirrorCalm01);
 
-                // Towering 4-band cel-gouache cumulonimbus cloud billows reflected on the water plane
+                // Towering 4-band cel-gouache cumulonimbus cloud billows reflected on the water plane (1 LUT tap!)
                 float2 cloudUV = (posWS.xz + nWS.xz * rippleDistort) * 0.0028 - windDir * (_FreeGuyTime * 0.010);
-                float macroDome = GhibliFbm2D(cloudUV * 1.65 + float2(2.3, -1.7));
-                float cauliflower = GhibliFbm4(cloudUV * 3.85 - float2(4.1, 2.9));
-                float cloudField = macroDome * 0.64 + cauliflower * 0.42 + brushTooth;
+                float cloudBase = GhibliFbm2D(cloudUV * 2.1 + float2(2.3, -1.7));
+                float cloudField = cloudBase + brushTooth * 0.85;
 
-                float cloudMask = smoothstep(0.49, 0.57, cloudField);
+                float cloudMask = smoothstep(0.50, 0.58, cloudField);
                 if (cloudMask > 0.005)
                 {
-                    float litGrad = cauliflower * 0.58 + macroDome * 0.42 + brushTooth * 0.85;
+                    float litGrad = cloudBase + brushTooth * 0.85;
                     half3 cBase       = lerp(skyHor * 0.82h, GhibliSRGB(0.435, 0.584, 0.698), (half)dayF); // #6f95b2 flat cloud base
                     half3 cPeriwinkle = lerp(GhibliResolveCloudUnderside(), GhibliSRGB(0.588, 0.722, 0.812), 0.55h); // #96b8cf interior fold
                     half3 cPearlAqua  = GhibliSRGB(0.875, 0.937, 0.953); // #dfeff3 warm pearl-aqua
                     half3 cIvoryCrown = lerp(GhibliResolveCloudTop(), GhibliSRGB(1.000, 0.996, 0.961), 0.5h); // #fffef5 sunlit top
 
                     half3 celCloud = cBase;
-                    celCloud = lerp(celCloud, cPeriwinkle, (half)smoothstep(0.46, 0.52, litGrad));
-                    celCloud = lerp(celCloud, cPearlAqua,  (half)smoothstep(0.57, 0.63, litGrad));
+                    celCloud = lerp(celCloud, cPeriwinkle, (half)smoothstep(0.49, 0.54, litGrad));
+                    celCloud = lerp(celCloud, cPearlAqua,  (half)smoothstep(0.58, 0.64, litGrad));
                     celCloud = lerp(celCloud, cIvoryCrown, (half)smoothstep(0.67, 0.73, litGrad));
                     celCloud *= (half)lerp(0.35, 1.0, smoothstep(0.04, 0.78, dayF)) * (half)lerp(1.0, 0.76, overcast);
 
@@ -304,27 +303,29 @@ Shader "FreeGuy/GhibliWaterBeerLambert"
                     skyRefl = lerp(skyRefl, celCloud, (half)cloudWeight);
                 }
 
-                // Lush dark-green shoreline tree-canopy & grassy-bank reflection (Ref 4 Totoro & Ref 6 Howl pond)
-                float canopyNoiseA = GhibliFbm2D(posWS.xz * 0.046 + nWS.xz * 1.85);
-                float canopyNoiseB = GhibliNoise2D(posWS.xz * 0.135 - nWS.xz * 2.4 + float2(9.2, -3.4));
-                float maxCanopyReachM = (1.15 + 3.15 * smoothstep(0.32, 0.78, canopyNoiseA)) * lerp(0.55, 1.18, mirrorCalm01);
-                float rippleEdge = depthM + brushTooth * 2.4 + (canopyNoiseB - 0.5) * 0.65;
-                float canopySil = (1.0 - smoothstep(maxCanopyReachM * 0.58, maxCanopyReachM, rippleEdge))
-                    * smoothstep(0.02, 0.18, depthM);
-
-                outCanopyMask = saturate(canopySil);
-                if (outCanopyMask > 0.005)
+                // Lush dark-green shoreline tree-canopy reflection (gated to depthM < 5.2m so open water skips canopy math!)
+                if (depthM < 5.2 && depthM > 0.01)
                 {
-                    half3 deepCanopyViridian = GhibliSRGB(0.137, 0.318, 0.208); // #235135 dark forest reflection
-                    half3 midCanopyMoss      = GhibliSRGB(0.216, 0.431, 0.259); // #376e42 rich green foliage
-                    half3 sunlitCanopyCrown  = GhibliSRGB(0.345, 0.557, 0.282); // #588e48 sunlit crown edge
+                    float canopyNoiseA = GhibliFbm2D(posWS.xz * 0.052 + nWS.xz * 1.85);
+                    float maxCanopyReachM = (1.15 + 3.15 * smoothstep(0.32, 0.78, canopyNoiseA)) * lerp(0.55, 1.18, mirrorCalm01);
+                    float rippleEdge = depthM + brushTooth * 2.4 + (canopyNoiseA - 0.5) * 0.65;
+                    float canopySil = (1.0 - smoothstep(maxCanopyReachM * 0.58, maxCanopyReachM, rippleEdge))
+                        * smoothstep(0.02, 0.18, depthM);
 
-                    float crownBand = smoothstep(0.45, 0.78, canopyNoiseB * 0.6 + canopyNoiseA * 0.4 + brushTooth);
-                    half3 canopyCol = lerp(deepCanopyViridian, midCanopyMoss, (half)smoothstep(0.25, 0.62, canopyNoiseA));
-                    canopyCol = lerp(canopyCol, sunlitCanopyCrown, (half)(crownBand * 0.55 * dayF * (1.0 - overcast * 0.65)));
-                    canopyCol *= (half)lerp(0.24, 0.96, smoothstep(0.02, 0.75, dayF));
+                    outCanopyMask = saturate(canopySil);
+                    if (outCanopyMask > 0.005)
+                    {
+                        half3 deepCanopyViridian = GhibliSRGB(0.137, 0.318, 0.208); // #235135 dark forest reflection
+                        half3 midCanopyMoss      = GhibliSRGB(0.216, 0.431, 0.259); // #376e42 rich green foliage
+                        half3 sunlitCanopyCrown  = GhibliSRGB(0.345, 0.557, 0.282); // #588e48 sunlit crown edge
 
-                    skyRefl = lerp(skyRefl, canopyCol, (half)(outCanopyMask * lerp(0.42, 0.78, mirrorCalm01)));
+                        float crownBand = smoothstep(0.45, 0.78, canopyNoiseA + brushTooth);
+                        half3 canopyCol = lerp(deepCanopyViridian, midCanopyMoss, (half)smoothstep(0.25, 0.62, canopyNoiseA));
+                        canopyCol = lerp(canopyCol, sunlitCanopyCrown, (half)(crownBand * 0.55 * dayF * (1.0 - overcast * 0.65)));
+                        canopyCol *= (half)lerp(0.24, 0.96, smoothstep(0.02, 0.75, dayF));
+
+                        skyRefl = lerp(skyRefl, canopyCol, (half)(outCanopyMask * lerp(0.42, 0.78, mirrorCalm01)));
+                    }
                 }
 
                 return skyRefl;
@@ -480,6 +481,7 @@ Shader "FreeGuy/GhibliWaterBeerLambert"
             half4 frag(Varyings IN) : SV_Target
             {
                 float quality = GhibliEffectiveQuality();
+                float camDist = length(_WorldSpaceCameraPos.xyz - IN.positionWS);
                 float isRes = saturate(_IsReservoir);
                 float isTail = 1.0 - isRes;
                 float2 uvClamped = clamp(IN.worldUV, 0.001, 0.999);
@@ -487,7 +489,7 @@ Shader "FreeGuy/GhibliWaterBeerLambert"
                 // 5-tap smooth filter on 512x512 Bathymetry & Flow LUT for silky organic shorelines & flow streamlines
                 float4 bathyC = SAMPLE_TEXTURE2D(_BathymetryFlow, sampler_BathymetryFlow, uvClamped);
                 float4 bathySmooth = bathyC;
-                if (quality >= 0.5)
+                if (quality >= 1.5)
                 {
                     float2 texel = float2(1.75 / 512.0, 1.75 / 512.0);
                     float4 bathyL = SAMPLE_TEXTURE2D_LOD(_BathymetryFlow, sampler_BathymetryFlow, clamp(uvClamped - float2(texel.x, 0.0), 0.001, 0.999), 0);
@@ -585,30 +587,47 @@ Shader "FreeGuy/GhibliWaterBeerLambert"
                 float2 advXZ0 = IN.positionWS.xz - flowDir * ((phase0 - 0.5) * advectSpan) - contDrift;
                 float2 advXZ1 = IN.positionWS.xz - flowDir * ((phase1 - 0.5) * advectSpan) - contDrift + float2(37.3, 19.7);
 
-                float rA0 = GhibliFbm2D(advXZ0 * 0.082 - windDir * (_FreeGuyTime * 0.12));
-                float rA1 = GhibliFbm2D(advXZ1 * 0.082 - windDir * (_FreeGuyTime * 0.12));
-                float rA  = lerp(rA1, rA0, w0);
+                float rA;
+                float rB;
+                float vor;
+                if (quality < 1.5)
+                {
+                    rA = GhibliFbm2D(advXZ0 * 0.082 - windDir * (_FreeGuyTime * 0.12));
+                    float2 rotB0 = float2(0.80 * advXZ0.x - 0.60 * advXZ0.y, 0.60 * advXZ0.x + 0.80 * advXZ0.y) * 0.135;
+                    rB = GhibliFbm2D(rotB0);
+                    vor = GhibliWaterVoronoi(advXZ0 * 0.105, 1.15 + isTail * 0.9);
+                }
+                else
+                {
+                    float rA0 = GhibliFbm2D(advXZ0 * 0.082 - windDir * (_FreeGuyTime * 0.12));
+                    float rA1 = GhibliFbm2D(advXZ1 * 0.082 - windDir * (_FreeGuyTime * 0.12));
+                    rA  = lerp(rA1, rA0, w0);
 
-                float2 rotB0 = float2(0.80 * advXZ0.x - 0.60 * advXZ0.y, 0.60 * advXZ0.x + 0.80 * advXZ0.y) * 0.135;
-                float2 rotB1 = float2(0.80 * advXZ1.x - 0.60 * advXZ1.y, 0.60 * advXZ1.x + 0.80 * advXZ1.y) * 0.135;
-                float rB  = lerp(GhibliFbm2D(rotB1), GhibliFbm2D(rotB0), w0);
+                    float2 rotB0 = float2(0.80 * advXZ0.x - 0.60 * advXZ0.y, 0.60 * advXZ0.x + 0.80 * advXZ0.y) * 0.135;
+                    float2 rotB1 = float2(0.80 * advXZ1.x - 0.60 * advXZ1.y, 0.60 * advXZ1.x + 0.80 * advXZ1.y) * 0.135;
+                    rB  = lerp(GhibliFbm2D(rotB1), GhibliFbm2D(rotB0), w0);
 
-                float vor = lerp(
-                    GhibliWaterVoronoi(advXZ1 * 0.105, 1.15 + isTail * 0.9),
-                    GhibliWaterVoronoi(advXZ0 * 0.105, 1.15 + isTail * 0.9),
-                    w0);
+                    vor = lerp(
+                        GhibliWaterVoronoi(advXZ1 * 0.105, 1.15 + isTail * 0.9),
+                        GhibliWaterVoronoi(advXZ0 * 0.105, 1.15 + isTail * 0.9),
+                        w0);
+                }
 
-                // Hand-painted elongated directional river/stream current ribbons & swirling confluence eddies
-                float alongCoord  = dot(IN.positionWS.xz, flowDir);
-                float acrossCoord = dot(IN.positionWS.xz, perpDir);
-                float ribbonNoiseA = GhibliFbm2D(float2(acrossCoord * 0.30 + (rA - 0.5) * 0.9, alongCoord * 0.024 - _FreeGuyTime * lerp(1.05, 0.14, isRes)));
-                float ribbonNoiseB = GhibliNoise2D(float2(acrossCoord * 0.56 - (rB - 0.5) * 0.7 + 4.3, alongCoord * 0.040 - _FreeGuyTime * lerp(1.42, 0.19, isRes)));
-                float currentRibbon = smoothstep(0.58, 0.82, ribbonNoiseA * 0.62 + ribbonNoiseB * 0.38)
-                    * isTail * smoothstep(0.18, 1.45, depthM) * (0.36 + 0.64 * rapidHotspot);
+                // Hand-painted elongated directional river/stream current ribbons (skipped on calm reservoir!)
+                float currentRibbon = 0.0;
+                if (isTail > 0.5)
+                {
+                    float alongCoord  = dot(IN.positionWS.xz, flowDir);
+                    float acrossCoord = dot(IN.positionWS.xz, perpDir);
+                    float ribbonNoiseA = GhibliFbm2D(float2(acrossCoord * 0.30 + (rA - 0.5) * 0.9, alongCoord * 0.024 - _FreeGuyTime * 1.05));
+                    float ribbonNoiseB = GhibliNoise2D(float2(acrossCoord * 0.56 - (rB - 0.5) * 0.7 + 4.3, alongCoord * 0.040 - _FreeGuyTime * 1.42));
+                    currentRibbon = smoothstep(0.58, 0.82, ribbonNoiseA * 0.62 + ribbonNoiseB * 0.38)
+                        * smoothstep(0.18, 1.45, depthM) * (0.36 + 0.64 * rapidHotspot);
+                }
 
                 // Gentle wind-rippled gouache brush water normal (high mirror smoothness in calm coves/ponds!)
                 float3 nWS;
-                if (quality >= 0.5)
+                if (quality >= 1.5 || camDist < 38.0)
                 {
                     float eps = 0.45;
                     float rAx = lerp(
@@ -636,12 +655,11 @@ Shader "FreeGuy/GhibliWaterBeerLambert"
                 float3 sunDir = GhibliResolveSunDir();
                 half3 sunCol = GhibliResolveSunColor();
                 float clearSunMask = (1.0 - overcast * 0.85);
-                float camDist = length(_WorldSpaceCameraPos.xyz - IN.positionWS);
 
                 // 2.5 Crystal-Clear Shallow Pebble-Bed Refraction (depth < 1.25m, Ref 8 & mountain/riverside streams!)
                 float shallowPebbleGate = (1.0 - smoothstep(0.58, 1.26, depthM)) * smoothstep(0.02, 0.12, depthM);
                 float pebbleDistFade = 1.0 - smoothstep(58.0, 128.0, camDist);
-                if (quality >= 0.5 && shallowPebbleGate > 0.005 && pebbleDistFade > 0.005)
+                if ((quality >= 1.5 || camDist < 38.0) && shallowPebbleGate > 0.005 && pebbleDistFade > 0.005)
                 {
                     float2 refractXZ = IN.positionWS.xz + nWS.xz * (depthM * 0.56) - sunDir.xz * (depthM * 0.24);
                     float sandBarMask = 0.0;
@@ -712,7 +730,7 @@ Shader "FreeGuy/GhibliWaterBeerLambert"
 
                     // Crisp white Y-shaped surface caustic network (Ref 9 vivid turquoise pond & clear stream margins)
                     float yCausticFade = (1.0 - smoothstep(38.0, 92.0, camDist)) * (1.0 - smoothstep(2.1, 3.3, depthM));
-                    if (yCausticFade > 0.01)
+                    if (yCausticFade > 0.01 && (quality >= 1.5 || camDist < 38.0))
                     {
                         float yLine = SampleGhibliWhiteYCaustic(IN.positionWS.xz, nWS.xz, _FreeGuyTime);
                         half3 yCausticWhite = lerp(aeratedTurquoise, GhibliSRGB(0.975, 0.996, 0.992), 0.78h);
@@ -725,7 +743,7 @@ Shader "FreeGuy/GhibliWaterBeerLambert"
                     // Subtle swimming dark-teal fish silhouettes near floating aquaculture coves & riverside piers
                     float fishDepthGate = smoothstep(0.40, 0.72, depthM);
                     float fishEnv = fishDepthGate * clearShallowBand * underDistFade * habitatMask * (1.0 - rapidHotspot * 0.85);
-                    if (fishEnv > 0.01)
+                    if (fishEnv > 0.01 && (quality >= 1.5 || camDist < 38.0))
                     {
                         float2 rotFishXZ = float2(
                             seabedXZ.x * 0.891 - seabedXZ.y * 0.454,
@@ -814,7 +832,7 @@ Shader "FreeGuy/GhibliWaterBeerLambert"
                 float streamWakeBand = isTail * (1.0 - smoothstep(0.85, 1.68, depthM)) * smoothstep(0.06, 0.22, depthM)
                     * (1.0 - smoothstep(65.0, 140.0, camDist));
                 float2 boulderWake = float2(0.0, 0.0);
-                if (quality >= 0.5 && streamWakeBand > 0.01)
+                if ((quality >= 1.5 || camDist < 42.0) && streamWakeBand > 0.01)
                 {
                     boulderWake = SampleStreamBoulderVWakes(IN.positionWS.xz, flowDir, perpDir, _FreeGuyTime) * streamWakeBand;
                 }

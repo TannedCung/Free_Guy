@@ -15,6 +15,7 @@
  * exponential damping `1 - Math.exp(-stiffness * dt)`, and 100% Kazuo Oga matte gouache materials.
  */
 import * as THREE from 'three'
+import rawKineticCorridors from '@regions/na_hang/kinetic_corridors.json' with { type: 'json' }
 import { KAZUO_OGA_PALETTE } from './contracts'
 import type { NaHangWorldModel, Vec2XZ } from './core/worldTypes'
 import {
@@ -23,11 +24,30 @@ import {
   sampleTravelingWindGust,
   type GhibliShaderUniforms,
 } from './GhibliMaterials'
+import {
+  coalesceBelowJoints,
+  coalesceStaticGouacheLeafMeshes,
+  collectCharacterJointRoots,
+} from './GhibliMeshCoalescer'
+import {
+  disposeHydratedGlbClone,
+  findGlbNodeByName,
+  getSharedGlbAssetRegistry,
+  mountGlbNodeAtPivot,
+  type SharedGlbAssetRegistry,
+} from './SharedGlbAssetRegistry'
+import type { RenderQualityTier } from '../utils/renderQuality'
 import type { SkyAndLightingSystem } from './SkyAndLighting'
 import type { CorridorFocalId } from './AgentAvatar3D'
 import {
   enforceFaunaGouache,
+  type AvianAnatomicalLeg,
+  type AvianStudioRig,
+  type AvianWingChain,
   type BurstAndCoastFishMemberState,
+  type ButterflyLepidopteraRig,
+  type CarangiformFishRig,
+  type QuadrupedStudioRig,
   type ThermalBirdFlockMemberState,
 } from './fauna_studio/FaunaStudioContracts'
 import {
@@ -94,7 +114,10 @@ export interface KineticCorridorsOptions {
   isRoadPointBlocked?: (x: number, z: number, radiusM: number) => boolean
   onScooterYieldHorn?: (scooterId: string, x: number, y: number, z: number) => void
   sharedUniforms?: GhibliShaderUniforms
+  glbRegistry?: SharedGlbAssetRegistry
   skySys?: SkyAndLightingSystem
+  qualityTier?: RenderQualityTier
+  isCaptureMode?: boolean
   showDebugRoutes?: boolean
 }
 
@@ -180,6 +203,7 @@ export interface KineticCorridorsSystem {
   /** Triggers fauna reaction on the closest `Trâu Bản` or `Chó Bắc Hà` within `radiusM` (`5.0m` default) */
   triggerFaunaInteractionNear(x: number, z: number, radiusM?: number): string | null
   setDebugRoutesVisible(visible: boolean): void
+  setQualityTier?(tier: RenderQualityTier): void
   getKineticAuditStats(): KineticAuditStats
   dispose(): void
 }
@@ -760,17 +784,15 @@ function createBoatWakeChevronMesh(
  * Builds a stylized Studio Ghibli mountain scooter + rider with conical/helmet hat and nocturnal headlamp.
  */
 function buildGhibliScooterWithRider(
-  bodyColorHex: string,
   riderShirtHex: string,
   riderHeadgear: 'non_la_conical' | 'khan_cham_tay' | 'khan_do_dao_turban' | 'evn_hard_hat',
   seed: number,
-  sharedUniforms: GhibliShaderUniforms | undefined,
-  nocturnalMaterials: THREE.MeshStandardMaterial[],
+  sharedUniforms?: GhibliShaderUniforms,
 ): {
   root: THREE.Group
   bankGroup: THREE.Group
-  wheelFront: THREE.Mesh
-  wheelRear: THREE.Mesh
+  wheelFront: THREE.Group
+  wheelRear: THREE.Group
   rider: ArticulatedScooterRiderResult
 } {
   const root = new THREE.Group()
@@ -778,60 +800,17 @@ function buildGhibliScooterWithRider(
   const bankGroup = new THREE.Group()
   root.add(bankGroup)
 
-  const bodyMat = createGhibliGouacheMaterial({ color: bodyColorHex, roughness: 0.78, metalness: 0.05, sharedUniforms })
-  const trimMat = createGhibliGouacheMaterial({ color: KAZUO_OGA_PALETTE.tourBoatCream, roughness: 0.82, sharedUniforms })
-  const tireMat = createGhibliGouacheMaterial({ color: '#2d3339', roughness: 0.9, sharedUniforms })
-  const seatMat = createGhibliGouacheMaterial({ color: KAZUO_OGA_PALETTE.darkStiltTimber, roughness: 0.86, sharedUniforms })
-  const hatMat = createGhibliGouacheMaterial({ color: KAZUO_OGA_PALETTE.agedBamboo, roughness: 0.86, sharedUniforms })
-
-  const headlampMat = createGhibliGouacheMaterial({
-    color: '#fff2c2',
-    emissive: KAZUO_OGA_PALETTE.lanternAmber,
-    emissiveIntensity: 1.15,
-    roughness: 0.76,
-    sharedUniforms,
-  })
-  nocturnalMaterials.push(headlampMat)
-
-  const wheelGeo = new THREE.TorusGeometry(0.24, 0.085, 8, 14)
-  wheelGeo.rotateY(Math.PI * 0.5)
-  const wheelFront = new THREE.Mesh(wheelGeo, tireMat)
-  wheelFront.position.set(0, 0.32, 0.66)
-  wheelFront.castShadow = true
+  const wheelFront = new THREE.Group()
+  wheelFront.name = 'WheelFront'
+  wheelFront.position.set(0, 0.273, 0.64)
   bankGroup.add(wheelFront)
 
-  const wheelRear = new THREE.Mesh(wheelGeo, tireMat)
-  wheelRear.position.set(0, 0.32, -0.62)
-  wheelRear.castShadow = true
+  const wheelRear = new THREE.Group()
+  wheelRear.name = 'WheelRear'
+  wheelRear.position.set(0, 0.273, -0.62)
   bankGroup.add(wheelRear)
 
-  // Step-through retro Super-Cub / Vespa fairing (+Z forward)
-  const chassis = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.36, 1.32), bodyMat)
-  chassis.position.set(0, 0.52, -0.06)
-  chassis.castShadow = true
-  bankGroup.add(chassis)
-
-  const legShield = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.68, 0.16), trimMat)
-  legShield.position.set(0, 0.72, 0.46)
-  legShield.rotation.x = -0.18
-  legShield.castShadow = true
-  bankGroup.add(legShield)
-
-  const handlebar = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.68, 7), seatMat)
-  handlebar.rotation.z = Math.PI * 0.5
-  handlebar.position.set(0, 1.06, 0.42)
-  bankGroup.add(handlebar)
-
-  const headlamp = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.08, 0.12, 8), headlampMat)
-  headlamp.rotation.x = Math.PI * 0.5
-  headlamp.position.set(0, 1.06, 0.52)
-  bankGroup.add(headlamp)
-
-  const saddle = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.14, 0.66), seatMat)
-  saddle.position.set(0, 0.76, -0.18)
-  bankGroup.add(saddle)
-
-  // Articulated `img2threejs` Ghibli Villager Rider with thighs on saddle, knees on footboard & fluttering scarf
+  // Articulated `img2threejs` Ghibli Villager Rider seated on synchronous `RiderSeatSocket` pose
   const rider = createArticulatedScooterRiderGroup({
     headgear: riderHeadgear,
     shirtColor: riderShirtHex,
@@ -840,12 +819,6 @@ function buildGhibliScooterWithRider(
   })
   rider.group.position.set(0, 0.12, -0.14)
   bankGroup.add(rider.group)
-
-  // Rear woven bamboo market basket
-  const basket = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.18, 0.3, 8), hatMat)
-  basket.position.set(0, 0.92, -0.62)
-  basket.castShadow = true
-  bankGroup.add(basket)
 
   return { root, bankGroup, wheelFront, wheelRear, rider }
 }
@@ -873,8 +846,8 @@ interface CruisingScooterState {
   focalZone: CorridorFocalId
   root: THREE.Group
   bankGroup: THREE.Group
-  wheelFront: THREE.Mesh
-  wheelRear: THREE.Mesh
+  wheelFront: THREE.Object3D
+  wheelRear: THREE.Object3D
   rider: ArticulatedScooterRiderResult
   curve: THREE.CatmullRomCurve3
   lengthM: number
@@ -958,6 +931,11 @@ export function createNaHangKineticCorridors(
     options.sampleGroundY ? options.sampleGroundY(x, z, refY) : world.getWalkableHeight(x, z)
   const root = new THREE.Group()
   root.name = 'NaHangKineticCorridors'
+  root.userData.__corridorsDisposed = false
+  root.userData.__kineticCorridorsManifest = rawKineticCorridors.corridors
+
+  const registry = options.glbRegistry ?? getSharedGlbAssetRegistry(sharedUniforms)
+  const hydratedGlbClones: THREE.Object3D[] = []
 
   const debugRouteGroup = new THREE.Group()
   debugRouteGroup.name = 'kinetic_debug_routes'
@@ -1000,6 +978,19 @@ export function createNaHangKineticCorridors(
   const bridgeLm = world.landmarks.gam_river_bridge
   const campLm = world.landmarks.na_hang_camping
 
+  const isCanonicalNaHang = Math.hypot(damLm.x - 10, damLm.z + 90) < 350
+  const resolveManifestCorridorXZ = (id: string, stride = 1): Vec2XZ[] | null => {
+    if (!isCanonicalNaHang) return null
+    const spec = rawKineticCorridors.corridors.find((c) => c.id === id)
+    if (!spec || spec.knots.length < 3) return null
+    const out: Vec2XZ[] = []
+    for (let i = 0; i < spec.knots.length; i += Math.max(1, stride)) {
+      const k = spec.knots[i]
+      out.push([k.x, k.z])
+    }
+    return out.length >= 3 ? out : null
+  }
+
   // Loop A: Northern Reservoir Cove (`Hào Nam Pier` <-> `Làng Chài` <-> `Bè cá`)
   const resCoveLoop = buildValidatedWaterLoopCurve(
     world,
@@ -1016,10 +1007,10 @@ export function createNaHangKineticCorridors(
   )
   addDebugCurve(resCoveLoop.curve)
 
-  // Loop B: Upstream Reservoir Panorama (`Làng Chài` <-> Upstream CFRD Dam Forebay <-> Eastern Island Channel)
+  // Loop B: Upstream Reservoir Panorama (`corridor_hao_nam_reservoir_cruisers` C² spline when canonical)
   const resDamLoop = buildValidatedWaterLoopCurve(
     world,
-    [
+    resolveManifestCorridorXZ('corridor_hao_nam_reservoir_cruisers', 1) ?? [
       [lcLm.x + 55, lcLm.z + 45],
       [damLm.x + 95, damLm.z - 145],
       [damLm.x + 165, damLm.z - 55],
@@ -1032,10 +1023,10 @@ export function createNaHangKineticCorridors(
   )
   addDebugCurve(resDamLoop.curve)
 
-  // Loop C: Placid Downstream Sông Gâm (`La Cà Quán` <-> `Cầu Sông Gâm` <-> `Na hang Camping`)
+  // Loop C: Placid Downstream Sông Gâm (`corridor_song_gam_sampan_loop` C² spline when canonical)
   const gamRiverLoop = buildValidatedWaterLoopCurve(
     world,
-    [
+    resolveManifestCorridorXZ('corridor_song_gam_sampan_loop', 1) ?? [
       [cafeLm.x - 32, cafeLm.z - 24],
       [bridgeLm.x + 18, bridgeLm.z - 12],
       [bridgeLm.x - 24, bridgeLm.z + 14],
@@ -1071,12 +1062,75 @@ export function createNaHangKineticCorridors(
     built.group.rotation.y = initYaw
     root.add(built.group)
 
+    const glbFile = isCruiser ? 'boat_hao_nam_cruiser.glb' : 'boat_wooden_sampan.glb'
+    const hullNode = built.namedNodes.boatHull ?? built.group
+    const flagNode = built.namedNodes.flagNode ?? null
+    void registry
+      .hydratePrototypeClone(glbFile)
+      .then((glbRoot) => {
+        if (!glbRoot) return null
+        if (root.userData.__corridorsDisposed) {
+          disposeHydratedGlbClone(glbRoot)
+          return null
+        }
+        hydratedGlbClones.push(glbRoot)
+        const disposeDetached = (target: THREE.Object3D): void => {
+          const dGeos = new Set<THREE.BufferGeometry>()
+          const dMats = new Set<THREE.Material>()
+          target.traverse((node) => {
+            if (node === wakeMesh || node === flagNode) return
+            if (node instanceof THREE.Mesh) {
+              if (node.geometry) dGeos.add(node.geometry)
+              const mList = Array.isArray(node.material) ? node.material : [node.material]
+              for (const m of mList) {
+                if (m) dMats.add(m)
+              }
+            }
+          })
+          for (const g of dGeos) g.dispose()
+          for (const m of dMats) {
+            m.dispose()
+            const nIdx = nocturnalMaterials.indexOf(m as THREE.MeshStandardMaterial)
+            if (nIdx >= 0) nocturnalMaterials.splice(nIdx, 1)
+          }
+        }
+        for (let i = built.group.children.length - 1; i >= 0; i--) {
+          const ch = built.group.children[i]
+          if (ch !== wakeMesh && ch !== flagNode && ch !== hullNode) {
+            disposeDetached(ch)
+            built.group.remove(ch)
+          }
+        }
+        if (hullNode !== built.group) {
+          for (let i = hullNode.children.length - 1; i >= 0; i--) {
+            if (hullNode.children[i] !== flagNode) disposeDetached(hullNode.children[i])
+          }
+          hullNode.clear()
+          if (hullNode.parent !== built.group) built.group.add(hullNode)
+        }
+        if (flagNode) {
+          for (let i = flagNode.children.length - 1; i >= 0; i--) {
+            disposeDetached(flagNode.children[i])
+          }
+          flagNode.clear()
+          const glbFlag = findGlbNodeByName(glbRoot, 'FlagPivot')
+          if (glbFlag) {
+            flagNode.position.copy(glbFlag.position)
+            mountGlbNodeAtPivot(glbFlag, flagNode)
+          }
+          if (hullNode !== built.group) hullNode.add(flagNode)
+        }
+        mountGlbNodeAtPivot(glbRoot, hullNode, { markTag: glbFile })
+        return glbRoot
+      })
+      .catch(() => null)
+
     boatStates.push({
       variant,
       focalZone,
       root: built.group,
-      hullNode: built.namedNodes.boatHull ?? built.group,
-      flagNode: built.namedNodes.flagNode ?? null,
+      hullNode,
+      flagNode,
       wakeMesh,
       curve: loop.curve,
       lengthM: loop.lengthM,
@@ -1098,7 +1152,7 @@ export function createNaHangKineticCorridors(
   spawnCruisingBoat('wooden_sampan', 'camping_meadow_overlook', gamRiverLoop, world.TAILRACE_WATER_Y, 0.64, 1.9, 3.4)
 
   // ==========================================================================
-  // 2. Smooth Mountain Scooters on `QL279` & `Dam Crest` (6 Scooters)
+  // 2. Smooth Mountain Scooters on `QL279` & `Dam Crest` (`kinetic_corridors.json` C² Splines)
   // ==========================================================================
   const qlSamples = world.roads.ql279_main.samples
   const qlStride = Math.max(2, Math.floor(qlSamples.length / 26))
@@ -1106,7 +1160,13 @@ export function createNaHangKineticCorridors(
   for (let i = Math.floor(qlSamples.length * 0.22); i < qlSamples.length - 3; i += qlStride) {
     qlSlicePts.push([qlSamples[i].x, qlSamples[i].z])
   }
-  const qlScooterLoop = buildTwoWayRoadLoopCurve(world, qlSlicePts, 1.85, 4.5, sampleWalkableY)
+  const qlScooterLoop = buildTwoWayRoadLoopCurve(
+    world,
+    resolveManifestCorridorXZ('corridor_town_bridge_cafe_promenade', 2) ?? qlSlicePts,
+    1.85,
+    4.5,
+    sampleWalkableY,
+  )
   addDebugCurve(qlScooterLoop.curve)
 
   const crestSamples = world.roads.dam_crest_road.samples
@@ -1115,7 +1175,13 @@ export function createNaHangKineticCorridors(
   for (let i = 4; i < crestSamples.length - 4; i += crestStride) {
     crestSlicePts.push([crestSamples[i].x, crestSamples[i].z])
   }
-  const crestScooterLoop = buildTwoWayRoadLoopCurve(world, crestSlicePts, 1.65, 4.2, sampleWalkableY)
+  const crestScooterLoop = buildTwoWayRoadLoopCurve(
+    world,
+    resolveManifestCorridorXZ('corridor_dam_crest_scooters', 3) ?? crestSlicePts,
+    1.65,
+    4.2,
+    sampleWalkableY,
+  )
   addDebugCurve(crestScooterLoop.curve)
 
   const scooterPalette: ReadonlyArray<{
@@ -1137,12 +1203,10 @@ export function createNaHangKineticCorridors(
 
   const scooterStates: CruisingScooterState[] = scooterPalette.map((cfg, idx) => {
     const built = buildGhibliScooterWithRider(
-      cfg.body,
       cfg.shirt,
       cfg.headgear,
       701 + idx * 31,
       sharedUniforms,
-      nocturnalMaterials,
     )
     cfg.loop.curve.getPointAt(cfg.u0, _ptB)
     sampleClosedCurveTangentAndCurvatureZeroGC(cfg.loop.curve, cfg.u0, _ptB, _tanA)
@@ -1151,6 +1215,35 @@ export function createNaHangKineticCorridors(
     built.root.position.set(_ptB.x, y0, _ptB.z)
     built.root.rotation.y = initYaw
     root.add(built.root)
+
+    void registry
+      .hydratePrototypeClone('vehicle_mountain_scooter.glb')
+      .then((glbRoot) => {
+        if (!glbRoot) return null
+        if (root.userData.__corridorsDisposed) {
+          disposeHydratedGlbClone(glbRoot)
+          return null
+        }
+        hydratedGlbClones.push(glbRoot)
+        const wf = findGlbNodeByName(glbRoot, 'WheelFront')
+        if (wf) {
+          built.wheelFront.position.copy(wf.position)
+          mountGlbNodeAtPivot(wf, built.wheelFront)
+        }
+        const wr = findGlbNodeByName(glbRoot, 'WheelRear')
+        if (wr) {
+          built.wheelRear.position.copy(wr.position)
+          mountGlbNodeAtPivot(wr, built.wheelRear)
+        }
+        const seatSock = findGlbNodeByName(glbRoot, 'RiderSeatSocket')
+        if (seatSock) {
+          built.rider.group.position.set(seatSock.position.x, seatSock.position.y - 0.72, seatSock.position.z)
+          seatSock.removeFromParent()
+        }
+        mountGlbNodeAtPivot(glbRoot, built.bankGroup, { markTag: 'vehicle_mountain_scooter.glb' })
+        return glbRoot
+      })
+      .catch(() => null)
     return {
       id: `scooter_${idx}`,
       focalZone: cfg.focal,
@@ -1965,12 +2058,573 @@ export function createNaHangKineticCorridors(
     skySys.registerNocturnalMaterials(nocturnalMaterials, 1.15)
   }
 
+  let currentQualityTier: RenderQualityTier = options.qualityTier ?? 'high'
+  const isCaptureMode = Boolean(options.isCaptureMode)
+  const useMacroFaunaJoints = !isCaptureMode && currentQualityTier !== 'high'
+
+  // Coalesce static solid-color gouache leaf meshes inside every kinetic Group/joint pivot
+  // without altering any bone Groups or directly mutated leaf Mesh refs (`eyelids`, `hooves`, `wheels`).
+  const coalescedGeos: THREE.BufferGeometry[] = []
+  const coalescedMats: THREE.Material[] = []
+  const protectedKineticMats = new Set<THREE.Material>(nocturnalMaterials)
+  const kineticExcludedMeshes = new Set<THREE.Object3D>()
+
+  for (let i = 0; i < boatStates.length; i++) {
+    const b = boatStates[i]
+    if (b.flagNode) kineticExcludedMeshes.add(b.flagNode)
+    kineticExcludedMeshes.add(b.wakeMesh)
+  }
+  for (let i = 0; i < scooterStates.length; i++) {
+    const sc = scooterStates[i]
+    kineticExcludedMeshes.add(sc.wheelFront)
+    kineticExcludedMeshes.add(sc.wheelRear)
+    if (!useMacroFaunaJoints) {
+      if (sc.rider.rig.eyelidL) kineticExcludedMeshes.add(sc.rider.rig.eyelidL)
+      if (sc.rider.rig.eyelidR) kineticExcludedMeshes.add(sc.rider.rig.eyelidR)
+    }
+    if (sc.rider.rig.pinwheelRotor) kineticExcludedMeshes.add(sc.rider.rig.pinwheelRotor)
+  }
+  for (let i = 0; i < egretStates.length; i++) {
+    const er = egretStates[i].rig
+    if (!useMacroFaunaJoints) {
+      if (er.eyelidL) kineticExcludedMeshes.add(er.eyelidL)
+      if (er.eyelidR) kineticExcludedMeshes.add(er.eyelidR)
+    }
+    kineticExcludedMeshes.add(er.strikeRippleRing)
+  }
+  for (let i = 0; i < birdStates.length; i++) {
+    const sr = birdStates[i].egretRig.studioRig
+    if (!useMacroFaunaJoints) {
+      if (sr.eyelidL) kineticExcludedMeshes.add(sr.eyelidL)
+      if (sr.eyelidR) kineticExcludedMeshes.add(sr.eyelidR)
+      if (sr.beakLower) kineticExcludedMeshes.add(sr.beakLower)
+    }
+  }
+  for (let i = 0; i < mammalPacks.length; i++) {
+    const pack = mammalPacks[i].pack
+    if (useMacroFaunaJoints) continue
+    for (let b = 0; b < pack.buffaloes.length; b++) {
+      const bf = pack.buffaloes[b]
+      kineticExcludedMeshes.add(bf.eyelidL)
+      kineticExcludedMeshes.add(bf.eyelidR)
+      const qLegs = bf.studioRig.legs
+      kineticExcludedMeshes.add(qLegs.frontL.hoofMesh)
+      kineticExcludedMeshes.add(qLegs.frontR.hoofMesh)
+      kineticExcludedMeshes.add(qLegs.hindL.hoofMesh)
+      kineticExcludedMeshes.add(qLegs.hindR.hoofMesh)
+    }
+    for (let d = 0; d < pack.dogs.length; d++) {
+      const dg = pack.dogs[d]
+      kineticExcludedMeshes.add(dg.eyelidL)
+      kineticExcludedMeshes.add(dg.eyelidR)
+      const qLegs = dg.studioRig.legs
+      kineticExcludedMeshes.add(qLegs.frontL.hoofMesh)
+      kineticExcludedMeshes.add(qLegs.frontR.hoofMesh)
+      kineticExcludedMeshes.add(qLegs.hindL.hoofMesh)
+      kineticExcludedMeshes.add(qLegs.hindR.hoofMesh)
+    }
+  }
+  for (let i = 0; i < monkeyTroops.length; i++) {
+    if (useMacroFaunaJoints) continue
+    const monkeys = monkeyTroops[i].troop.monkeys
+    for (let m = 0; m < monkeys.length; m++) {
+      const mk = monkeys[m]
+      if (mk.eyelidL) kineticExcludedMeshes.add(mk.eyelidL)
+      if (mk.eyelidR) kineticExcludedMeshes.add(mk.eyelidR)
+      const qLegs = mk.studioRig?.legs
+      if (qLegs?.frontL?.hoofMesh) kineticExcludedMeshes.add(qLegs.frontL.hoofMesh)
+      if (qLegs?.frontR?.hoofMesh) kineticExcludedMeshes.add(qLegs.frontR.hoofMesh)
+      if (qLegs?.hindL?.hoofMesh) kineticExcludedMeshes.add(qLegs.hindL.hoofMesh)
+      if (qLegs?.hindR?.hoofMesh) kineticExcludedMeshes.add(qLegs.hindR.hoofMesh)
+    }
+  }
+  for (let i = 0; i < chickenFlocks.length; i++) {
+    if (useMacroFaunaJoints) continue
+    const birds = chickenFlocks[i].flock.birds
+    for (let b = 0; b < birds.length; b++) {
+      const ch = birds[b]
+      if (ch.eyelidL) kineticExcludedMeshes.add(ch.eyelidL)
+      if (ch.eyelidR) kineticExcludedMeshes.add(ch.eyelidR)
+      if (ch.beakLower) kineticExcludedMeshes.add(ch.beakLower)
+    }
+  }
+  for (let i = 0; i < duckFlocks.length; i++) {
+    const ducks = duckFlocks[i].flock.ducks
+    for (let d = 0; d < ducks.length; d++) {
+      const dk = ducks[d]
+      kineticExcludedMeshes.add(dk.wakeRipple)
+      kineticExcludedMeshes.add(dk.wakeRippleOuter)
+      if (!useMacroFaunaJoints) {
+        if (dk.studioRig.eyelidL) kineticExcludedMeshes.add(dk.studioRig.eyelidL)
+        if (dk.studioRig.eyelidR) kineticExcludedMeshes.add(dk.studioRig.eyelidR)
+        if (dk.studioRig.beakLower) kineticExcludedMeshes.add(dk.studioRig.beakLower)
+      }
+    }
+  }
+
+  const pushDefined = (
+    out: THREE.Object3D[],
+    objs: ReadonlyArray<THREE.Object3D | null | undefined>,
+  ): void => {
+    for (let i = 0; i < objs.length; i++) {
+      const o = objs[i]
+      if (o) out.push(o)
+    }
+  }
+
+  const collectQuadrupedJointRoots = (
+    sr: QuadrupedStudioRig,
+    extra: ReadonlyArray<THREE.Object3D | null | undefined> = [],
+  ): THREE.Object3D[] => {
+    const out: THREE.Object3D[] = []
+    pushDefined(out, [
+      sr.bodyGroup,
+      sr.pelvisGroup,
+      sr.lumbarGroup,
+      sr.thoracicGroup,
+      sr.spineGroup,
+      sr.cervicalBasePivot,
+      sr.neckPivot,
+      sr.cervicalUpperPivot,
+      sr.headPivot,
+      sr.jawPivot,
+      sr.tongueMesh,
+      sr.earL,
+      sr.earR,
+      sr.eyelidL,
+      sr.eyelidR,
+      sr.tailBase,
+      sr.tailMid,
+      sr.tailTip,
+      sr.cattleEgretNode,
+      sr.egretNeckPivot,
+      sr.egretWingL,
+      sr.egretWingR,
+    ])
+    const legs = [sr.legs.frontL, sr.legs.frontR, sr.legs.hindL, sr.legs.hindR]
+    for (let i = 0; i < legs.length; i++) {
+      const l = legs[i]
+      pushDefined(out, [
+        l.upperPivot,
+        l.lowerPivot,
+        l.hockCarpusPivot,
+        l.fetlockPasternPivot,
+        l.hoofMesh,
+      ])
+    }
+    pushDefined(out, extra)
+    return out
+  }
+
+  const collectAvianJointRoots = (
+    sr: AvianStudioRig,
+    extra: ReadonlyArray<THREE.Object3D | null | undefined> = [],
+  ): THREE.Object3D[] => {
+    const out: THREE.Object3D[] = []
+    pushDefined(out, [
+      sr.keelBodyGroup,
+      sr.neckBase,
+      sr.neckMid,
+      sr.neckUpper,
+      sr.headPivot,
+      sr.beakUpper,
+      sr.beakLower,
+      sr.eyelidL,
+      sr.eyelidR,
+      sr.tailFanPivot,
+      sr.wattlePivotL,
+      sr.wattlePivotR,
+      sr.breastPlumesPivot,
+      sr.backPlumesPivot,
+      sr.trailingLegsPivot,
+      sr.paddleL,
+      sr.paddleR,
+      sr.wakeRipple,
+    ])
+    const wings: ReadonlyArray<AvianWingChain> = [sr.wingL, sr.wingR]
+    for (let i = 0; i < wings.length; i++) {
+      const w = wings[i]
+      out.push(w.shoulderPivot, w.ulnaElbowPivot, w.handCarpusPivot)
+      for (let c = 0; c < w.handCarpusPivot.children.length; c++) {
+        const ch = w.handCarpusPivot.children[c]
+        if (ch instanceof THREE.Group) out.push(ch)
+      }
+    }
+    const legs: ReadonlyArray<AvianAnatomicalLeg | null> = [sr.legL, sr.legR]
+    for (let i = 0; i < legs.length; i++) {
+      const l = legs[i]
+      if (!l) continue
+      out.push(
+        l.hipPivot,
+        l.tibiotarsusPivot,
+        l.hockPivot,
+        l.tarsusPivot,
+        l.footPivot,
+        l.toesSplayPivot,
+      )
+    }
+    pushDefined(out, extra)
+    return out
+  }
+
+  const collectFishJointRoots = (sr: CarangiformFishRig): THREE.Object3D[] => {
+    const out: THREE.Object3D[] = []
+    pushDefined(out, [
+      sr.headOperculum,
+      sr.gillL,
+      sr.gillR,
+      sr.barbelL,
+      sr.barbelR,
+      sr.chinBarbelL,
+      sr.chinBarbelR,
+      sr.trunkAnt,
+      sr.pectoralL,
+      sr.pectoralR,
+      sr.trunkMid,
+      sr.dorsalFin,
+      sr.caudalPeduncle,
+      sr.caudalFin,
+    ])
+    return out
+  }
+
+  const collectButterflyJointRoots = (
+    sr: ButterflyLepidopteraRig,
+    extra: ReadonlyArray<THREE.Object3D | null | undefined> = [],
+  ): THREE.Object3D[] => {
+    const out: THREE.Object3D[] = []
+    pushDefined(out, [
+      sr.thoraxPivot,
+      sr.abdomenPivot,
+      sr.forewingL,
+      sr.forewingR,
+      sr.hindwingL,
+      sr.hindwingR,
+      sr.proboscisPivot,
+      sr.antennaL,
+      sr.antennaR,
+      ...extra,
+    ])
+    return out
+  }
+
+  const sharedFaunaCoalesceMats = new Map<string, THREE.MeshStandardMaterial>()
+
+  for (let i = 0; i < boatStates.length; i++) {
+    const b = boatStates[i]
+    kineticExcludedMeshes.add(b.wakeMesh)
+    if (b.flagNode) kineticExcludedMeshes.add(b.flagNode)
+    coalesceBelowJoints(b.root, b.hullNode !== b.root ? [b.hullNode] : [], {
+      excludeObjects: kineticExcludedMeshes,
+      protectedMaterials: protectedKineticMats,
+      sharedUniforms,
+      extraGeometries: coalescedGeos,
+      extraMaterials: coalescedMats,
+    })
+  }
+  for (let i = 0; i < scooterStates.length; i++) {
+    const sc = scooterStates[i]
+    kineticExcludedMeshes.add(sc.wheelFront)
+    kineticExcludedMeshes.add(sc.wheelRear)
+    const scooterJoints = useMacroFaunaJoints
+      ? [sc.bankGroup, sc.wheelFront, sc.wheelRear, sc.rider.rig.headPivot]
+      : [
+          sc.bankGroup,
+          sc.wheelFront,
+          sc.wheelRear,
+          sc.rider.group,
+          ...collectCharacterJointRoots(sc.rider.rig),
+        ]
+    coalesceBelowJoints(sc.root, scooterJoints, {
+      excludeObjects: kineticExcludedMeshes,
+      protectedMaterials: protectedKineticMats,
+      sharedUniforms,
+      extraGeometries: coalescedGeos,
+      extraMaterials: coalescedMats,
+      bakeProceduralMapsAndLowEmissive: useMacroFaunaJoints,
+      mergeFrontWithDoubleSide: useMacroFaunaJoints,
+    })
+  }
+  for (let i = 0; i < egretStates.length; i++) {
+    const er = egretStates[i].rig
+    const egretJoints = useMacroFaunaJoints
+      ? [
+          er.pelvisPivot,
+          er.neckBase,
+          er.headNode,
+          er.wingL,
+          er.wingR,
+          er.legL.hipPivot,
+          er.legR.hipPivot,
+          er.strikeRippleRing,
+        ]
+      : collectAvianJointRoots(er.studioRig, [
+          er.pelvisPivot,
+          er.headNode,
+          er.lowerMandible,
+          er.wingL,
+          er.wingR,
+          er.strikeRippleRing,
+        ])
+    coalesceBelowJoints(er.group, egretJoints, {
+      excludeObjects: kineticExcludedMeshes,
+      protectedMaterials: protectedKineticMats,
+      sharedUniforms,
+      sharedMaterialCache: sharedFaunaCoalesceMats,
+      extraGeometries: coalescedGeos,
+      extraMaterials: coalescedMats,
+      bakeProceduralMapsAndLowEmissive: useMacroFaunaJoints,
+      mergeFrontWithDoubleSide: useMacroFaunaJoints,
+    })
+  }
+  for (let i = 0; i < birdStates.length; i++) {
+    const er = birdStates[i].egretRig
+    const birdJoints = useMacroFaunaJoints
+      ? [er.fuselagePivot, er.shoulderL, er.handWingL, er.shoulderR, er.handWingR]
+      : collectAvianJointRoots(er.studioRig, [
+          er.fuselagePivot,
+          er.shoulderL,
+          er.ulnaL,
+          er.handWingL,
+          er.shoulderR,
+          er.ulnaR,
+          er.handWingR,
+          er.tailPivot,
+          er.trailingLegsPivot,
+        ])
+    coalesceBelowJoints(er.group, birdJoints, {
+      excludeObjects: kineticExcludedMeshes,
+      protectedMaterials: protectedKineticMats,
+      sharedUniforms,
+      sharedMaterialCache: sharedFaunaCoalesceMats,
+      extraGeometries: coalescedGeos,
+      extraMaterials: coalescedMats,
+      bakeProceduralMapsAndLowEmissive: useMacroFaunaJoints,
+      mergeFrontWithDoubleSide: useMacroFaunaJoints,
+    })
+  }
+  for (let i = 0; i < mammalPacks.length; i++) {
+    const pack = mammalPacks[i].pack
+    const collectMacroQuad = (
+      sr: QuadrupedStudioRig,
+      extra: ReadonlyArray<THREE.Object3D | null | undefined> = [],
+    ): THREE.Object3D[] => {
+      const out: THREE.Object3D[] = []
+      pushDefined(out, [
+        sr.bodyGroup,
+        sr.headPivot,
+        sr.legs.frontL.upperPivot,
+        sr.legs.frontR.upperPivot,
+        sr.legs.hindL.upperPivot,
+        sr.legs.hindR.upperPivot,
+        sr.cattleEgretNode,
+        ...extra,
+      ])
+      return out
+    }
+    for (let b = 0; b < pack.buffaloes.length; b++) {
+      const bf = pack.buffaloes[b]
+      const joints = useMacroFaunaJoints
+        ? collectMacroQuad(bf.studioRig, [bf.bodyGroup])
+        : collectQuadrupedJointRoots(bf.studioRig, [bf.bodyGroup])
+      coalesceBelowJoints(bf.group, joints, {
+        excludeObjects: kineticExcludedMeshes,
+        protectedMaterials: protectedKineticMats,
+        sharedUniforms,
+        sharedMaterialCache: sharedFaunaCoalesceMats,
+        extraGeometries: coalescedGeos,
+        extraMaterials: coalescedMats,
+        bakeProceduralMapsAndLowEmissive: useMacroFaunaJoints,
+        mergeFrontWithDoubleSide: useMacroFaunaJoints,
+      })
+    }
+    for (let d = 0; d < pack.dogs.length; d++) {
+      const dg = pack.dogs[d]
+      const joints = useMacroFaunaJoints
+        ? collectMacroQuad(dg.studioRig, [dg.bodyGroup])
+        : collectQuadrupedJointRoots(dg.studioRig, [dg.bodyGroup, dg.neckRuffGroup, dg.tailPivot])
+      coalesceBelowJoints(dg.group, joints, {
+        excludeObjects: kineticExcludedMeshes,
+        protectedMaterials: protectedKineticMats,
+        sharedUniforms,
+        sharedMaterialCache: sharedFaunaCoalesceMats,
+        extraGeometries: coalescedGeos,
+        extraMaterials: coalescedMats,
+        bakeProceduralMapsAndLowEmissive: useMacroFaunaJoints,
+        mergeFrontWithDoubleSide: useMacroFaunaJoints,
+      })
+    }
+  }
+  for (let i = 0; i < monkeyTroops.length; i++) {
+    const troop = monkeyTroops[i].troop
+    const monkeys = troop.monkeys
+    for (let m = 0; m < monkeys.length; m++) {
+      const mk = monkeys[m]
+      const joints = useMacroFaunaJoints
+        ? (() => {
+            const out: THREE.Object3D[] = []
+            pushDefined(out, [
+              mk.bodyGroup,
+              mk.headPivot,
+              mk.tailBase,
+              mk.armL.shoulderPivot,
+              mk.armR.shoulderPivot,
+            ])
+            return out
+          })()
+        : collectQuadrupedJointRoots(mk.studioRig, [
+            mk.bodyGroup,
+            mk.armL.shoulderPivot,
+            mk.armL.elbowPivot,
+            mk.armL.wristHandPivot,
+            mk.armL.heldLeafMesh,
+            mk.armR.shoulderPivot,
+            mk.armR.elbowPivot,
+            mk.armR.wristHandPivot,
+            mk.armR.heldLeafMesh,
+            mk.infantNode,
+          ])
+      coalesceBelowJoints(mk.group, joints, {
+        excludeObjects: kineticExcludedMeshes,
+        protectedMaterials: protectedKineticMats,
+        sharedUniforms,
+        sharedMaterialCache: sharedFaunaCoalesceMats,
+        extraGeometries: coalescedGeos,
+        extraMaterials: coalescedMats,
+        bakeProceduralMapsAndLowEmissive: useMacroFaunaJoints,
+        mergeFrontWithDoubleSide: useMacroFaunaJoints,
+      })
+    }
+    // Also flatten static karst rocks & canopy perch branches inside the troop container (`mossyKarstAndCanopyPerchCluster`)
+    coalesceStaticGouacheLeafMeshes(troop.group, {
+      excludeObjects: new Set<THREE.Object3D>(monkeys.map((mk) => mk.group)),
+      skipExcludedSubtrees: true,
+      flattenStaticSubtree: true,
+      protectedMaterials: protectedKineticMats,
+      sharedUniforms,
+      sharedMaterialCache: sharedFaunaCoalesceMats,
+      extraGeometries: coalescedGeos,
+      extraMaterials: coalescedMats,
+      bakeProceduralMapsAndLowEmissive: useMacroFaunaJoints,
+    })
+  }
+  for (let i = 0; i < chickenFlocks.length; i++) {
+    const birds = chickenFlocks[i].flock.birds
+    for (let b = 0; b < birds.length; b++) {
+      const ch = birds[b]
+      const joints = useMacroFaunaJoints
+        ? [ch.bodyPivot, ch.headPivot, ch.legL.hipPivot, ch.legR.hipPivot]
+        : collectAvianJointRoots(ch.studioRig, [ch.bodyPivot, ch.wingL, ch.wingR, ch.tailPivot])
+      coalesceBelowJoints(ch.group, joints, {
+        excludeObjects: kineticExcludedMeshes,
+        protectedMaterials: protectedKineticMats,
+        sharedUniforms,
+        sharedMaterialCache: sharedFaunaCoalesceMats,
+        extraGeometries: coalescedGeos,
+        extraMaterials: coalescedMats,
+        bakeProceduralMapsAndLowEmissive: useMacroFaunaJoints,
+        mergeFrontWithDoubleSide: useMacroFaunaJoints,
+      })
+    }
+  }
+  for (let i = 0; i < duckFlocks.length; i++) {
+    const ducks = duckFlocks[i].flock.ducks
+    for (let d = 0; d < ducks.length; d++) {
+      const dk = ducks[d]
+      const joints = useMacroFaunaJoints
+        ? [dk.bodyPivot, dk.headPivot, dk.wakeRipple]
+        : collectAvianJointRoots(dk.studioRig, [
+            dk.bodyPivot,
+            dk.neckPivot,
+            dk.headPivot,
+            dk.tailPivot,
+            dk.wingL,
+            dk.wingR,
+            dk.paddleL,
+            dk.paddleR,
+            dk.wakeRipple,
+            dk.wakeRippleOuter,
+          ])
+      coalesceBelowJoints(dk.group, joints, {
+        excludeObjects: kineticExcludedMeshes,
+        protectedMaterials: protectedKineticMats,
+        sharedUniforms,
+        sharedMaterialCache: sharedFaunaCoalesceMats,
+        extraGeometries: coalescedGeos,
+        extraMaterials: coalescedMats,
+        bakeProceduralMapsAndLowEmissive: useMacroFaunaJoints,
+        mergeFrontWithDoubleSide: useMacroFaunaJoints,
+      })
+    }
+  }
+  for (let i = 0; i < sinuousFishSchools.length; i++) {
+    const fishes = sinuousFishSchools[i].school.fish
+    for (let f = 0; f < fishes.length; f++) {
+      const sf = fishes[f]
+      const joints = useMacroFaunaJoints
+        ? [
+            sf.studioRig.headOperculum,
+            sf.studioRig.trunkAnt,
+            sf.studioRig.trunkMid,
+            sf.studioRig.caudalFin,
+          ]
+        : collectFishJointRoots(sf.studioRig)
+      coalesceBelowJoints(sf.group, joints, {
+        excludeObjects: kineticExcludedMeshes,
+        protectedMaterials: protectedKineticMats,
+        sharedUniforms,
+        sharedMaterialCache: sharedFaunaCoalesceMats,
+        extraGeometries: coalescedGeos,
+        extraMaterials: coalescedMats,
+        bakeProceduralMapsAndLowEmissive: useMacroFaunaJoints,
+        mergeFrontWithDoubleSide: useMacroFaunaJoints,
+      })
+    }
+  }
+  for (let i = 0; i < butterflySwarms.length; i++) {
+    const bfs = butterflySwarms[i].swarm.butterflies
+    for (let b = 0; b < bfs.length; b++) {
+      const bf = bfs[b]
+      const joints = useMacroFaunaJoints
+        ? [bf.studioRig.thoraxPivot, bf.wingPivotL, bf.wingPivotR]
+        : collectButterflyJointRoots(bf.studioRig, [bf.wingPivotL, bf.wingPivotR])
+      coalesceBelowJoints(bf.group, joints, {
+        excludeObjects: kineticExcludedMeshes,
+        protectedMaterials: protectedKineticMats,
+        sharedUniforms,
+        sharedMaterialCache: sharedFaunaCoalesceMats,
+        extraGeometries: coalescedGeos,
+        extraMaterials: coalescedMats,
+        bakeProceduralMapsAndLowEmissive: useMacroFaunaJoints,
+        mergeFrontWithDoubleSide: useMacroFaunaJoints,
+      })
+    }
+  }
+
   // ==========================================================================
   // Zero-GC Per-Frame Update (`dtSec`, `elapsedSec`)
   // ==========================================================================
-  const SMALL_FAUNA_CULL_DIST_SQ_M = 175 * 175
-  const SKELETAL_THROTTLE_DIST_SQ_M = 190 * 190
-  const SKELETAL_CULL_DIST_SQ_M = 420 * 420
+  const applyKineticSmallFaunaShadows = (tier: RenderQualityTier): void => {
+    const allowSmallShadows = isCaptureMode || tier === 'high'
+    const gateGroup = (grp: THREE.Object3D): void => {
+      grp.traverse((obj) => {
+        if (obj instanceof THREE.Mesh) {
+          if (obj.userData.__baseCastShadow === undefined) {
+            obj.userData.__baseCastShadow = obj.castShadow
+          }
+          obj.castShadow = allowSmallShadows ? Boolean(obj.userData.__baseCastShadow) : false
+        }
+      })
+    }
+    for (let i = 0; i < egretStates.length; i++) gateGroup(egretStates[i].rig.group)
+    for (let i = 0; i < birdStates.length; i++) gateGroup(birdStates[i].root)
+    for (let i = 0; i < monkeyTroops.length; i++) gateGroup(monkeyTroops[i].troop.group)
+    for (let i = 0; i < chickenFlocks.length; i++) gateGroup(chickenFlocks[i].flock.group)
+    for (let i = 0; i < duckFlocks.length; i++) gateGroup(duckFlocks[i].flock.group)
+    for (let i = 0; i < sinuousFishSchools.length; i++) gateGroup(sinuousFishSchools[i].school.group)
+    for (let i = 0; i < butterflySwarms.length; i++) gateGroup(butterflySwarms[i].swarm.group)
+  }
+  applyKineticSmallFaunaShadows(currentQualityTier)
   let kineticFrameCounter = 0
 
   const update = (
@@ -1981,8 +2635,41 @@ export function createNaHangKineticCorridors(
   ): void => {
     const dt = Math.max(0.001, Math.min(0.1, rawDtSec))
     const camX = cameraPos ? cameraPos.x : 0
+    const camY = cameraPos ? cameraPos.y : 0
     const camZ = cameraPos ? cameraPos.z : 0
     const hasCamPos = Boolean(cameraPos)
+    const isHighOrCapture = isCaptureMode || currentQualityTier === 'high'
+    const isBalancedTier = !isCaptureMode && currentQualityTier === 'balanced'
+    const microFaunaCullSq = isHighOrCapture
+      ? 200 * 200
+      : isBalancedTier
+        ? 62 * 62
+        : 45 * 45
+    const smallFaunaCullSq = isHighOrCapture
+      ? 260 * 260
+      : isBalancedTier
+        ? 92 * 92
+        : 72 * 72
+    const medFaunaCullSq = isHighOrCapture
+      ? 420 * 420
+      : isBalancedTier
+        ? 135 * 135
+        : 100 * 100
+    const throttleDistSq = isHighOrCapture
+      ? 190 * 190
+      : isBalancedTier
+        ? 115 * 115
+        : 75 * 75
+    const scooterCullSq = isHighOrCapture
+      ? 540 * 540
+      : isBalancedTier
+        ? 185 * 185
+        : 140 * 140
+    const boatCullSq = isHighOrCapture
+      ? 950 * 950
+      : isBalancedTier
+        ? 520 * 520
+        : 350 * 350
     const windStrength = sharedUniforms?.uWindStrength.value ?? 0.42
     const windDirX = sharedUniforms?.uWindDir.value.x ?? 0.82
     const windDirZ = sharedUniforms?.uWindDir.value.y ?? 0.57
@@ -2023,6 +2710,13 @@ export function createNaHangKineticCorridors(
         b.flagNode.rotation.y = Math.sin(elapsedSec * 5.8 + b.phaseOffset) * (0.14 + 0.18 * gust)
       }
       b.wakeMesh.scale.x = 0.94 + Math.sin(elapsedSec * 2.6 + b.phaseOffset) * 0.06
+      if (hasCamPos) {
+        const dxB = camX - _ptB.x
+        const dzB = camZ - _ptB.z
+        b.root.visible = dxB * dxB + dzB * dzB <= boatCullSq
+      } else {
+        b.root.visible = true
+      }
     }
 
     // 2. Scooters: `7.5m` player/obstacle yield braking + gentle horn flag + exact road seating (+0.005m)
@@ -2155,11 +2849,19 @@ export function createNaHangKineticCorridors(
         sc.bankGroup.rotation.x = sc.pitchRad
         sc.bankGroup.rotation.z = sc.bankRad
 
-        const wheelStep = (sc.liveSpeedMps * dt) / 0.24
-        sc.wheelFront.rotation.x += wheelStep
-        sc.wheelRear.rotation.x += wheelStep
-        const scGust = sampleTravelingWindGust(_ptB.x, _ptB.z, elapsedSec, windDirX, windDirZ, windStrength)
-        sc.rider.update(dt, elapsedSec, sc.bankRad, sc.liveSpeedMps, scGust)
+        const dxSc = camX - _ptB.x
+        const dySc = camY - roadY
+        const dzSc = camZ - _ptB.z
+        const scooterVisible =
+          !hasCamPos || dxSc * dxSc + dySc * dySc + dzSc * dzSc <= scooterCullSq
+        sc.root.visible = scooterVisible
+        if (scooterVisible) {
+          const wheelStep = (sc.liveSpeedMps * dt) / 0.24
+          sc.wheelFront.rotation.x += wheelStep
+          sc.wheelRear.rotation.x += wheelStep
+          const scGust = sampleTravelingWindGust(_ptB.x, _ptB.z, elapsedSec, windDirX, windDirZ, windStrength)
+          sc.rider.update(dt, elapsedSec, sc.bankRad, sc.liveSpeedMps, scGust)
+        }
       }
 
       dynamicObstacles[i].x = _ptB.x
@@ -2232,25 +2934,31 @@ export function createNaHangKineticCorridors(
       }
 
       if (!hasCamPos) {
+        eg.rig.group.visible = true
         const stepDt = eg.accumRigDt > 0 ? Math.min(0.1, dt + eg.accumRigDt) : dt
         eg.accumRigDt = 0
         eg.rig.update(stepDt, egElapsed)
       } else {
         const dxEg = camX - eg.x
+        const dyEg = camY - wadeY
         const dzEg = camZ - eg.z
-        const distSqEg = dxEg * dxEg + dzEg * dzEg
-        if (distSqEg > SKELETAL_CULL_DIST_SQ_M) {
+        const distSqEg = dxEg * dxEg + dyEg * dyEg + dzEg * dzEg
+        if (distSqEg > smallFaunaCullSq) {
+          eg.rig.group.visible = false
           eg.accumRigDt = 0
-        } else if (distSqEg > SKELETAL_THROTTLE_DIST_SQ_M) {
-          eg.accumRigDt = Math.min(0.1, eg.accumRigDt + dt)
-          if ((kineticFrameCounter + i) % 3 === 0) {
-            eg.rig.update(eg.accumRigDt, egElapsed)
-            eg.accumRigDt = 0
-          }
         } else {
-          const stepDt = eg.accumRigDt > 0 ? Math.min(0.1, dt + eg.accumRigDt) : dt
-          eg.accumRigDt = 0
-          eg.rig.update(stepDt, egElapsed)
+          eg.rig.group.visible = true
+          if (distSqEg > throttleDistSq) {
+            eg.accumRigDt = Math.min(0.1, eg.accumRigDt + dt)
+            if ((kineticFrameCounter + i) % 3 === 0) {
+              eg.rig.update(eg.accumRigDt, egElapsed)
+              eg.accumRigDt = 0
+            }
+          } else {
+            const stepDt = eg.accumRigDt > 0 ? Math.min(0.1, dt + eg.accumRigDt) : dt
+            eg.accumRigDt = 0
+            eg.rig.update(stepDt, egElapsed)
+          }
         }
       }
     }
@@ -2300,25 +3008,31 @@ export function createNaHangKineticCorridors(
       // Drive 3-joint cambered wings: `glideBlend = 0` during active flap-climb, `1` during outstretched thermal glide
       const glideBlend = THREE.MathUtils.clamp(1.0 - ts.flapEnvelope, 0.0, 1.0)
       if (!hasCamPos) {
+        bd.root.visible = true
         const stepDt = bd.accumRigDt > 0 ? Math.min(0.1, dt + bd.accumRigDt) : dt
         bd.accumRigDt = 0
         bd.egretRig.update(stepDt, elapsedSec, glideBlend)
       } else {
         const dxBd = camX - ts.x
+        const dyBd = camY - ts.y
         const dzBd = camZ - ts.z
-        const distSqBd = dxBd * dxBd + dzBd * dzBd
-        if (distSqBd > SKELETAL_CULL_DIST_SQ_M) {
+        const distSqBd = dxBd * dxBd + dyBd * dyBd + dzBd * dzBd
+        if (distSqBd > medFaunaCullSq || (isBalancedTier && (i & 1) !== 0)) {
+          bd.root.visible = false
           bd.accumRigDt = 0
-        } else if (distSqBd > SKELETAL_THROTTLE_DIST_SQ_M) {
-          bd.accumRigDt = Math.min(0.1, bd.accumRigDt + dt)
-          if ((kineticFrameCounter + i) % 3 === 0) {
-            bd.egretRig.update(bd.accumRigDt, elapsedSec, glideBlend)
-            bd.accumRigDt = 0
-          }
         } else {
-          const stepDt = bd.accumRigDt > 0 ? Math.min(0.1, dt + bd.accumRigDt) : dt
-          bd.accumRigDt = 0
-          bd.egretRig.update(stepDt, elapsedSec, glideBlend)
+          bd.root.visible = true
+          if (distSqBd > throttleDistSq) {
+            bd.accumRigDt = Math.min(0.1, bd.accumRigDt + dt)
+            if ((kineticFrameCounter + i) % 3 === 0) {
+              bd.egretRig.update(bd.accumRigDt, elapsedSec, glideBlend)
+              bd.accumRigDt = 0
+            }
+          } else {
+            const stepDt = bd.accumRigDt > 0 ? Math.min(0.1, dt + bd.accumRigDt) : dt
+            bd.accumRigDt = 0
+            bd.egretRig.update(stepDt, elapsedSec, glideBlend)
+          }
         }
       }
     }
@@ -2344,6 +3058,7 @@ export function createNaHangKineticCorridors(
         }
       }
       if (!hasCamPos) {
+        mp.pack.group.visible = true
         const stepDt = mp.accumRigDt > 0 ? Math.min(0.1, dt + mp.accumRigDt) : dt
         mp.accumRigDt = 0
         mp.pack.update(packYieldOrReact ? 0 : stepDt, elapsedSec)
@@ -2353,16 +3068,18 @@ export function createNaHangKineticCorridors(
         for (let b = 0; b < buffalos.length; b++) {
           const pos = buffalos[b].group.position
           const dxM = camX - pos.x
+          const dyM = camY - pos.y
           const dzM = camZ - pos.z
-          const dSq = dxM * dxM + dzM * dzM
+          const dSq = dxM * dxM + dyM * dyM + dzM * dzM
           if (dSq < minPackDistSq) minPackDistSq = dSq
         }
         const dogs = mp.pack.dogs
         for (let d = 0; d < dogs.length; d++) {
           const pos = dogs[d].group.position
           const dxM = camX - pos.x
+          const dyM = camY - pos.y
           const dzM = camZ - pos.z
-          const dSq = dxM * dxM + dzM * dzM
+          const dSq = dxM * dxM + dyM * dyM + dzM * dzM
           if (dSq < minPackDistSq) minPackDistSq = dSq
         }
 
@@ -2375,19 +3092,33 @@ export function createNaHangKineticCorridors(
           continue
         }
 
-        if (minPackDistSq > SKELETAL_CULL_DIST_SQ_M && !packYieldOrReact) {
+        if (minPackDistSq > medFaunaCullSq && !packYieldOrReact) {
+          mp.pack.group.visible = false
           mp.accumRigDt = 0
-        } else if (minPackDistSq > SKELETAL_THROTTLE_DIST_SQ_M && !packYieldOrReact) {
-          mp.accumRigDt = Math.min(0.1, mp.accumRigDt + dt)
-          if ((kineticFrameCounter + pIdx) % 3 === 0) {
-            mp.pack.update(mp.accumRigDt, elapsedSec)
-            mp.accumRigDt = 0
-          }
         } else {
-          const stepDt = mp.accumRigDt > 0 ? Math.min(0.1, dt + mp.accumRigDt) : dt
-          mp.accumRigDt = 0
-          // Pause route advancement (`dt = 0`) when yielding/reacting so animals never trample through the player!
-          mp.pack.update(packYieldOrReact ? 0 : stepDt, elapsedSec)
+          mp.pack.group.visible = true
+          const maxBuff =
+            isBalancedTier && !packYieldOrReact ? (minPackDistSq > 55 * 55 ? 1 : 2) : buffalos.length
+          for (let b = 0; b < buffalos.length; b++) {
+            buffalos[b].group.visible = b < maxBuff
+          }
+          const maxDogs =
+            isBalancedTier && !packYieldOrReact ? (minPackDistSq > 55 * 55 ? 0 : 1) : dogs.length
+          for (let d = 0; d < dogs.length; d++) {
+            dogs[d].group.visible = d < maxDogs
+          }
+          if (minPackDistSq > throttleDistSq && !packYieldOrReact) {
+            mp.accumRigDt = Math.min(0.1, mp.accumRigDt + dt)
+            if ((kineticFrameCounter + pIdx) % 3 === 0) {
+              mp.pack.update(mp.accumRigDt, elapsedSec)
+              mp.accumRigDt = 0
+            }
+          } else {
+            const stepDt = mp.accumRigDt > 0 ? Math.min(0.1, dt + mp.accumRigDt) : dt
+            mp.accumRigDt = 0
+            // Pause route advancement (`dt = 0`) when yielding/reacting so animals never trample through the player!
+            mp.pack.update(packYieldOrReact ? 0 : stepDt, elapsedSec)
+          }
         }
       }
     }
@@ -2462,13 +3193,20 @@ export function createNaHangKineticCorridors(
       const mt = monkeyTroops[i]
       if (hasCamPos) {
         const dxMk = camX - mt.worldX
+        const dyMk = camY - mt.troop.group.position.y
         const dzMk = camZ - mt.worldZ
-        const distSqMk = dxMk * dxMk + dzMk * dzMk
-        if (distSqMk > SKELETAL_CULL_DIST_SQ_M) {
+        const distSqMk = dxMk * dxMk + dyMk * dyMk + dzMk * dzMk
+        if (distSqMk > smallFaunaCullSq) {
+          mt.troop.group.visible = false
           mt.accumRigDt = 0
           continue
         }
-        if (distSqMk > SKELETAL_THROTTLE_DIST_SQ_M) {
+        mt.troop.group.visible = true
+        const maxMonkeys = isBalancedTier ? 2 : mt.troop.monkeys.length
+        for (let m = 0; m < mt.troop.monkeys.length; m++) {
+          mt.troop.monkeys[m].group.visible = m < maxMonkeys
+        }
+        if (distSqMk > throttleDistSq) {
           mt.accumRigDt = Math.min(0.1, mt.accumRigDt + dt)
           if ((kineticFrameCounter + i) % 3 !== 0) {
             continue
@@ -2485,6 +3223,12 @@ export function createNaHangKineticCorridors(
           mt.troop.update(mt.accumRigDt, elapsedSec, troopGust)
           mt.accumRigDt = 0
           continue
+        }
+      } else {
+        mt.troop.group.visible = true
+        const maxMonkeys = isBalancedTier ? 2 : mt.troop.monkeys.length
+        for (let m = 0; m < mt.troop.monkeys.length; m++) {
+          mt.troop.monkeys[m].group.visible = m < maxMonkeys
         }
       }
       const stepDt = mt.accumRigDt > 0 ? Math.min(0.1, dt + mt.accumRigDt) : dt
@@ -2505,13 +3249,18 @@ export function createNaHangKineticCorridors(
       const cf = chickenFlocks[i]
       if (hasCamPos) {
         const dxCk = camX - cf.centerX
+        const dyCk = camY - cf.flock.group.position.y
         const dzCk = camZ - cf.centerZ
-        if (dxCk * dxCk + dzCk * dzCk > SMALL_FAUNA_CULL_DIST_SQ_M) {
+        if (dxCk * dxCk + dyCk * dyCk + dzCk * dzCk > smallFaunaCullSq) {
           cf.flock.group.visible = false
           continue
         }
       }
       cf.flock.group.visible = true
+      const maxChickens = isBalancedTier ? 3 : cf.flock.birds.length
+      for (let b = 0; b < cf.flock.birds.length; b++) {
+        cf.flock.birds[b].group.visible = b < maxChickens
+      }
       cf.flock.update(dt, elapsedSec)
     }
 
@@ -2521,23 +3270,33 @@ export function createNaHangKineticCorridors(
       let duckDt = df.accumRigDt > 0 ? Math.min(0.1, dt + df.accumRigDt) : dt
       if (hasCamPos) {
         const dxDk = camX - df.centerX
+        const dyDk = camY - df.waterY
         const dzDk = camZ - df.centerZ
-        const distSqDk = dxDk * dxDk + dzDk * dzDk
-        if (distSqDk > SKELETAL_CULL_DIST_SQ_M) {
+        const distSqDk = dxDk * dxDk + dyDk * dyDk + dzDk * dzDk
+        if (distSqDk > smallFaunaCullSq) {
+          df.flock.group.visible = false
           df.accumRigDt = 0
           runDuckStep = false
-        } else if (distSqDk > SKELETAL_THROTTLE_DIST_SQ_M) {
-          df.accumRigDt = Math.min(0.1, df.accumRigDt + dt)
-          if ((kineticFrameCounter + i) % 3 !== 0) {
-            runDuckStep = false
+        } else {
+          df.flock.group.visible = true
+          const maxDucks = isBalancedTier ? 2 : df.flock.ducks.length
+          for (let d = 0; d < df.flock.ducks.length; d++) {
+            df.flock.ducks[d].group.visible = d < maxDucks
+          }
+          if (distSqDk > throttleDistSq) {
+            df.accumRigDt = Math.min(0.1, df.accumRigDt + dt)
+            if ((kineticFrameCounter + i) % 3 !== 0) {
+              runDuckStep = false
+            } else {
+              duckDt = df.accumRigDt
+              df.accumRigDt = 0
+            }
           } else {
-            duckDt = df.accumRigDt
             df.accumRigDt = 0
           }
-        } else {
-          df.accumRigDt = 0
         }
       } else {
+        df.flock.group.visible = true
         df.accumRigDt = 0
       }
 
@@ -2559,8 +3318,9 @@ export function createNaHangKineticCorridors(
       const sf = sinuousFishSchools[i]
       if (hasCamPos) {
         const dxSf = camX - sf.centerX
+        const dySf = camY - world.TAILRACE_WATER_Y
         const dzSf = camZ - sf.centerZ
-        if (dxSf * dxSf + dzSf * dzSf > SMALL_FAUNA_CULL_DIST_SQ_M) {
+        if (dxSf * dxSf + dySf * dySf + dzSf * dzSf > microFaunaCullSq) {
           sf.school.group.visible = false
           continue
         }
@@ -2573,13 +3333,18 @@ export function createNaHangKineticCorridors(
       const bs = butterflySwarms[i]
       if (hasCamPos) {
         const dxBs = camX - bs.centerX
+        const dyBs = camY - sampleWalkableY(bs.centerX, bs.centerZ)
         const dzBs = camZ - bs.centerZ
-        if (dxBs * dxBs + dzBs * dzBs > SMALL_FAUNA_CULL_DIST_SQ_M) {
+        if (dxBs * dxBs + dyBs * dyBs + dzBs * dzBs > microFaunaCullSq) {
           bs.swarm.group.visible = false
           continue
         }
       }
       bs.swarm.group.visible = true
+      const maxBf = isBalancedTier ? 3 : bs.swarm.butterflies.length
+      for (let b = 0; b < bs.swarm.butterflies.length; b++) {
+        bs.swarm.butterflies[b].group.visible = b < maxBf
+      }
       bs.swarm.update(dt, elapsedSec)
     }
     kineticFrameCounter = (kineticFrameCounter + 1) | 0
@@ -2702,9 +3467,21 @@ export function createNaHangKineticCorridors(
   }
 
   const dispose = (): void => {
+    root.userData.__corridorsDisposed = true
+    for (let i = 0; i < hydratedGlbClones.length; i++) {
+      disposeHydratedGlbClone(hydratedGlbClones[i])
+    }
+    hydratedGlbClones.length = 0
     const geos = new Set<THREE.BufferGeometry>()
     const mats = new Set<THREE.Material>()
     root.traverse((obj) => {
+      let cur: THREE.Object3D | null = obj
+      while (cur) {
+        if (cur.userData?.__ghibliSharedPrototypeClone || cur.userData?.__ghibliHydratedNode) {
+          return
+        }
+        cur = cur.parent
+      }
       if (obj instanceof THREE.Mesh || obj instanceof THREE.LineLoop) {
         geos.add(obj.geometry)
         const mList = Array.isArray(obj.material) ? obj.material : [obj.material]
@@ -2722,6 +3499,8 @@ export function createNaHangKineticCorridors(
     for (let i = 0; i < egretStates.length; i++) egretStates[i].rig.dispose()
     for (let i = 0; i < birdStates.length; i++) birdStates[i].egretRig.dispose()
 
+    for (let i = 0; i < coalescedGeos.length; i++) geos.add(coalescedGeos[i])
+    for (let i = 0; i < coalescedMats.length; i++) mats.add(coalescedMats[i])
     for (const g of geos) g.dispose()
     for (const m of mats) m.dispose()
     root.clear()
@@ -2815,6 +3594,10 @@ export function createNaHangKineticCorridors(
     triggerFaunaInteractionNear,
     setDebugRoutesVisible: (visible: boolean) => {
       debugRouteGroup.visible = visible
+    },
+    setQualityTier: (tier: RenderQualityTier) => {
+      currentQualityTier = tier
+      applyKineticSmallFaunaShadows(tier)
     },
     getKineticAuditStats,
     dispose,

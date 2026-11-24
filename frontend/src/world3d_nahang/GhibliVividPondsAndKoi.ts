@@ -18,7 +18,7 @@
  */
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
-import rawManifest from './data/ghibli_vivid_ponds.json'
+import rawManifest from '@regions/na_hang/ghibli_vivid_ponds.json' with { type: 'json' }
 import {
   bindSharedGhibliUniforms,
   createGhibliGouacheMaterial,
@@ -62,6 +62,7 @@ export interface VividPondZoneSpec {
   readonly waterSurfaceY: number
   readonly clearBedDepthM: number
   readonly isCoveShoal: boolean
+  readonly unitySkipInMeshPass?: boolean
   readonly currentDirXZ: readonly [number, number]
   readonly celShadowAngleRad: number
   readonly fishSpecies: VividFishSpecies

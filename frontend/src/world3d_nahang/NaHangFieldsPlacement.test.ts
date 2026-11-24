@@ -1,5 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
+import * as THREE from 'three'
 import { describe, expect, it } from 'vitest'
 import { getNaHangWorldModel } from './core/worldModel'
 import { createGhibliShaderUniforms, type NaHangTerrainAccess } from './GhibliMaterials'
@@ -52,11 +53,16 @@ describe('NaHangFieldsPlacement — Ethnographic & Open-Dataset Tày "Nà" Conto
       worldWidthM: world.WORLD_WIDTH_M,
       worldDepthM: world.WORLD_DEPTH_M,
       reservoirWaterY: world.RESERVOIR_WATER_Y,
+      spillwayWeirY: world.SPILLWAY_WEIR_Y,
       tailraceWaterY: world.TAILRACE_WATER_Y,
       getTerrainHeight: (x, z) => world.getTerrainHeight(x, z),
+      getTerrainNormal: (x, z, out) => {
+        const n = world.getTerrainNormal(x, z)
+        return (out ?? new THREE.Vector3()).set(n[0], n[1], n[2])
+      },
+      getBiomeSample: (x, z) => world.biomeSampler.sampleBiome(x, z),
       isReservoirWater: (x, z) => world.isReservoirWater(x, z),
       isTailraceWater: (x, z) => world.isTailraceWater(x, z),
-      getRiverFlowVector: (x, z) => world.getRiverFlowVector(x, z),
       getRoadDistance: (x, z) => world.queryRoadNearest(x, z).distanceM,
     }
     const sharedUniforms = createGhibliShaderUniforms(world.TAILRACE_WATER_Y)
@@ -198,11 +204,16 @@ describe('NaHangFieldsPlacement — Ethnographic & Open-Dataset Tày "Nà" Conto
       worldWidthM: world.WORLD_WIDTH_M,
       worldDepthM: world.WORLD_DEPTH_M,
       reservoirWaterY: world.RESERVOIR_WATER_Y,
+      spillwayWeirY: world.SPILLWAY_WEIR_Y,
       tailraceWaterY: world.TAILRACE_WATER_Y,
       getTerrainHeight: (x, z) => world.getTerrainHeight(x, z),
+      getTerrainNormal: (x, z, out) => {
+        const n = world.getTerrainNormal(x, z)
+        return (out ?? new THREE.Vector3()).set(n[0], n[1], n[2])
+      },
+      getBiomeSample: (x, z) => world.biomeSampler.sampleBiome(x, z),
       isReservoirWater: (x, z) => world.isReservoirWater(x, z),
       isTailraceWater: (x, z) => world.isTailraceWater(x, z),
-      getRiverFlowVector: (x, z) => world.getRiverFlowVector(x, z),
       getRoadDistance: (x, z) => world.queryRoadNearest(x, z).distanceM,
     }
 

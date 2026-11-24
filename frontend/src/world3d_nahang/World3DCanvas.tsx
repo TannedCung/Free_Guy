@@ -1,8 +1,13 @@
 import { useEffect, useRef, useState, useCallback, useMemo } from 'react'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
-import type { Agent } from '../api/simulations'
 import type { DiurnalPresetId, NaHangWeatherId } from './contracts'
+import {
+  CAMERA_PRESET_BUTTONS,
+  type NaHangPresetId,
+  type World3DCanvasProps,
+} from '../world_shared/contracts'
+import { WorldHudShell } from '../world_shared/WorldHudShell'
 import type { LandmarkAnchor, NaHangWorldModel } from './core/worldTypes'
 import { getNaHangWorldModel } from './core/worldModel'
 import {
@@ -81,6 +86,7 @@ import type {
   NaHangMusicMode,
 } from './audio/audioContracts'
 import type { NaHangCoupledMechanicsSnapshot } from './CoupledMechanics'
+import { detectSoftwareOrConstrainedGpu } from '../utils/renderQuality'
 import { HEADLESS_TICK_INTERVAL_MS } from '../utils/headlessMode'
 
 export type MillWorkshopFocusView = 'sluice_wheel' | 'sawmill_cutaway' | 'forge_anvil_closeup'
@@ -221,49 +227,7 @@ declare global {
   }
 }
 
-export type NaHangPresetId =
-  | 'overview'
-  | 'dam_spillway'
-  | 'powerhouse_grid'
-  | 'riverside_bridge_cafe'
-  | 'floating_village_cove'
-  | 'tay_foothill_terraces'
-  | 'watermill_forge'
-
-export interface World3DCanvasProps {
-  className?: string
-  agents?: Agent[]
-  dropMode?: boolean
-  onMapClick?: (tileX: number, tileY: number) => void
-  /** Pre-selected character ID (e.g. `/map3d?characterId=3`) */
-  initialCharacterId?: number | null
-  /** Open the Drop Character wizard immediately on mount */
-  initialOpenDropWizard?: boolean
-  /** Optional simulation context when rendered inside `/simulate/:id` */
-  simId?: string
-  isSimAdmin?: boolean
-  isAuthenticated?: boolean
-  defaultExplorerName?: string
-  /** Incrementing nonce to open the Drop Character wizard from a parent toolbar */
-  openDropWizardNonce?: number
-  /** Incrementing nonce + agent to take control of a simulation agent from a parent sidebar */
-  externalControlRequest?: { nonce: number; agent: Agent } | null
-  /** Persist a dropped character into the simulation backend when inside `/simulate/:id` */
-  onDropCharacterToSimulation?: (params: {
-    spec: PlayerCharacterSpec
-    tilePos: { x: number; y: number }
-    worldPos: { x: number; z: number }
-    newSimCharForm?: NewSimCharacterForm
-  }) => Promise<{ agentId?: string; characterId?: number | null } | void>
-  /** Throttled callback as the controlled player moves across Reverie tiles */
-  onPlayerTileChange?: (agentId: string, tilePos: { x: number; y: number }) => void
-  /** Dynamic 3-tier rendering quality level (ignored in `?capture=1` mode, which forces `'high'`) */
-  qualityTier?: 'fast' | 'balanced' | 'high'
-  /** Invoked once when rolling FPS falls below 20 FPS across consecutive windows */
-  onAutoDowngradeQuality?: () => void
-  /** Headless Audio-Only Standby: stops WebGL video rendering and ticks audio + follow listener at 10 Hz */
-  headless?: boolean
-}
+export type { NaHangPresetId, World3DCanvasProps } from '../world_shared/contracts'
 
 interface CameraPresetSpec {
   id: NaHangPresetId
@@ -311,21 +275,6 @@ interface DevTelemetrySnapshot {
   musicSummary: string
 }
 
-const DIURNAL_OPTIONS: ReadonlyArray<{ id: DiurnalPresetId; label: string }> = [
-  { id: 'dawn', label: 'Dawn' },
-  { id: 'day', label: 'Day' },
-  { id: 'golden_sunset', label: 'Sunset' },
-  { id: 'night', label: 'Night' },
-]
-
-const WEATHER_OPTIONS: ReadonlyArray<{ id: NaHangWeatherId; label: string }> = [
-  { id: 'clear', label: 'Clear' },
-  { id: 'sunny_breeze', label: 'Breeze' },
-  { id: 'morning_valley_mist', label: 'Mist' },
-  { id: 'sun_shower_rainbow', label: 'Rainbow' },
-  { id: 'tropical_rain', label: 'Rain' },
-  { id: 'monsoon_storm', label: 'Storm' },
-]
 
 function cubicEaseInOut(t: number): number {
   return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2
@@ -552,15 +501,6 @@ const _capsuleStepScratch: CapsuleMoveResult = {
   hitTag: null,
 }
 
-const PRESET_LIST: ReadonlyArray<{ id: NaHangPresetId; key: string; label: string }> = [
-  { id: 'overview', key: '1', label: 'Overview' },
-  { id: 'dam_spillway', key: '2', label: 'Spillway' },
-  { id: 'powerhouse_grid', key: '3', label: 'Powerhouse' },
-  { id: 'riverside_bridge_cafe', key: '4', label: 'Bridge & Café' },
-  { id: 'floating_village_cove', key: '5', label: 'Floating Cove' },
-  { id: 'tay_foothill_terraces', key: '6', label: 'Tày Terraces' },
-  { id: 'watermill_forge', key: '7', label: 'Mill & Forge' },
-]
 
 export function World3DCanvas({
   className = '',
@@ -600,7 +540,6 @@ export function World3DCanvas({
   const [activePreset, setActivePreset] = useState<NaHangPresetId>('overview')
   const [diurnal, setDiurnal] = useState<DiurnalPresetId>('day')
   const [weather, setWeather] = useState<NaHangWeatherId>('sunny_breeze')
-  const [atmosphereOpen, setAtmosphereOpen] = useState<boolean>(false)
   const [audioMixerOpen, setAudioMixerOpen] = useState<boolean>(false)
   const [mechanicsOpen, setMechanicsOpen] = useState<boolean>(false)
   const [cutawayOpen, setCutawayOpen] = useState<boolean>(false)
@@ -740,23 +679,25 @@ export function World3DCanvas({
     const initW = host.clientWidth || 1360
     const initH = host.clientHeight || 768
     const initTier: 'fast' | 'balanced' | 'high' = isCaptureMode ? 'high' : qualityTierRef.current
+    const isConstrainedGpu = !isCaptureMode && detectSoftwareOrConstrainedGpu()
     const initDpr = isCaptureMode
       ? 1
       : initTier === 'fast'
         ? 0.75
         : initTier === 'balanced'
           ? 1.0
-          : Math.min(window.devicePixelRatio || 1, 1.5)
+          : Math.min(window.devicePixelRatio || 1, 1.25)
 
     const renderer = new THREE.WebGLRenderer({
-      antialias: true,
+      antialias: initTier !== 'fast' && !isConstrainedGpu,
       powerPreference: 'high-performance',
       preserveDrawingBuffer: isCaptureMode,
     })
     renderer.setSize(initW, initH)
     renderer.setPixelRatio(initDpr)
     renderer.shadowMap.enabled = initTier !== 'fast'
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap
+    renderer.shadowMap.type = initTier === 'high' ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap
+    renderer.shadowMap.autoUpdate = initTier === 'high'
     renderer.toneMapping = THREE.ACESFilmicToneMapping
     renderer.toneMappingExposure = 1.06
     renderer.outputColorSpace = THREE.SRGBColorSpace
@@ -1109,6 +1050,8 @@ export function World3DCanvas({
       sharedUniforms,
       skySys,
       waterSys,
+      qualityTier: initTier,
+      isCaptureMode,
       paddyPolygons,
     })
     assemblyRef = assemblySys
@@ -1215,6 +1158,8 @@ export function World3DCanvas({
       },
       sharedUniforms,
       skySys,
+      qualityTier: initTier,
+      isCaptureMode,
       showDebugRoutes: false,
     })
     scene.add(kineticSys.group)
@@ -1231,10 +1176,11 @@ export function World3DCanvas({
       {
         sharedUniforms,
         externalAgents: agentsRef.current,
+        qualityTier: initTier,
+        isCaptureMode,
         showDebugRoutes: false,
         sampleGroundY: collisionSys.sampleTrueWalkableSurfaceY,
         getPlayerPosition: getActivePlayerPosition,
-        isPointWalkable: collisionSys.isPointWalkable,
       },
     )
     scene.add(avatarSys.group)
@@ -1596,7 +1542,8 @@ export function World3DCanvas({
         controls.target.copy(_followLook)
         camera.lookAt(controls.target)
         controls.update()
-        renderer.render(scene, camera)
+        syncShadowUpdateCadence(false)
+      renderer.render(scene, camera)
       } else {
         tweenStartPos.copy(camera.position)
         tweenEndPos.copy(_desiredFollowCam)
@@ -1635,7 +1582,8 @@ export function World3DCanvas({
         controls.target.copy(_followLook)
         camera.lookAt(controls.target)
         controls.update()
-        renderer.render(scene, camera)
+        syncShadowUpdateCadence(false)
+      renderer.render(scene, camera)
       } else {
         tweenStartPos.copy(camera.position)
         tweenEndPos.copy(_desiredFollowCam)
@@ -1879,6 +1827,32 @@ export function World3DCanvas({
     let balancedSubscaled = false
     let lowFpsConsecutiveWindows = 0
     let subscaleConsecutiveWindows = 0
+    let shadowWarmupFrames = 2
+    let shadowFrameCounter = 0
+    const _lastShadowCamPos = new THREE.Vector3(Infinity, Infinity, Infinity)
+    let lastShadowDiurnal = ''
+    let lastShadowWeather = ''
+
+    const syncShadowUpdateCadence = (forceUpdate = false): void => {
+      if (!renderer.shadowMap.enabled || renderer.shadowMap.autoUpdate) return
+      shadowFrameCounter = (shadowFrameCounter + 1) | 0
+      const curDiurnal = skySys.getDiurnalPreset()
+      const curWeather = skySys.getWeather()
+      if (
+        forceUpdate ||
+        shadowWarmupFrames > 0 ||
+        shadowFrameCounter % 12 === 0 ||
+        camera.position.distanceToSquared(_lastShadowCamPos) > 64.0 ||
+        curDiurnal !== lastShadowDiurnal ||
+        curWeather !== lastShadowWeather
+      ) {
+        renderer.shadowMap.needsUpdate = true
+        if (shadowWarmupFrames > 0) shadowWarmupFrames--
+        _lastShadowCamPos.copy(camera.position)
+        lastShadowDiurnal = curDiurnal
+        lastShadowWeather = curWeather
+      }
+    }
 
     const applySceneQualityTier = (rawTier: 'fast' | 'balanced' | 'high'): void => {
       balancedSubscaled = false
@@ -1891,7 +1865,7 @@ export function World3DCanvas({
           ? 0.75
           : tier === 'balanced'
             ? 1.0
-            : Math.min(window.devicePixelRatio || 1, 1.5)
+            : Math.min(window.devicePixelRatio || 1, 1.25)
       if (renderer.getPixelRatio() !== targetDpr) {
         renderer.setPixelRatio(targetDpr)
         const w = host.clientWidth || 1360
@@ -1902,6 +1876,8 @@ export function World3DCanvas({
       sharedUniforms.uQualityLevel.value = tier === 'fast' ? 0 : tier === 'balanced' ? 1 : 2
 
       const nextShadowEnabled = tier !== 'fast'
+      renderer.shadowMap.type = tier === 'high' ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap
+      renderer.shadowMap.autoUpdate = tier === 'high'
       if (renderer.shadowMap.enabled !== nextShadowEnabled) {
         renderer.shadowMap.enabled = nextShadowEnabled
         scene.traverse((obj) => {
@@ -1918,12 +1894,16 @@ export function World3DCanvas({
       } else if (nextShadowEnabled) {
         renderer.shadowMap.needsUpdate = true
       }
+      shadowWarmupFrames = 2
 
       skySys.applyQualityTier(tier)
+      assemblySys.setQualityTier?.(tier)
       foliageSys.applyQualityTier?.(tier)
       sunbeamsSys.applyQualityTier(tier)
       detailKitSys.applyQualityTier(tier)
       vividPondsSys.applyQualityTier(tier)
+      kineticSys.setQualityTier?.(tier)
+      avatarSys.setQualityTier?.(tier)
 
       const allowDynamicActorShadows = tier === 'high'
       recordAndSetGroupShadows(avatarSys.group, allowDynamicActorShadows)
@@ -1939,7 +1919,7 @@ export function World3DCanvas({
       assemblySys.update(dt, absTimeSec, camera.position)
       foliageSys.update(dt, absTimeSec, camera.position)
       sunbeamsSys.update(dt, absTimeSec, camera.position)
-      detailKitSys.update(dt, absTimeSec)
+      detailKitSys.update(dt, absTimeSec, camera.position)
       vividPondsSys.update(dt, absTimeSec, camera.position)
       kineticSys.update(dt, absTimeSec, camera.position)
       avatarSys.update(
@@ -1969,6 +1949,7 @@ export function World3DCanvas({
     stepSimulation(1 / 30, 0.5)
     lastCaptureSimT = 0.5
     simElapsedSec = 0.5
+    syncShadowUpdateCadence(true)
     renderer.render(scene, camera)
 
     // Register deterministic headless capture hooks for `scripts/na_hang_ghibli/capture_gates.py`
@@ -1986,14 +1967,17 @@ export function World3DCanvas({
       controls.target.set(tx, ty, tz)
       camera.lookAt(controls.target)
       controls.update()
+      renderer.shadowMap.needsUpdate = true
     }
     window.__naHangSetTimePreset = (tod: DiurnalPresetId) => {
       skySys.setDiurnalPreset(tod, true)
       sunbeamsSys.update(0, simElapsedSec, camera.position)
+      renderer.shadowMap.needsUpdate = true
     }
     window.__naHangSetWeather = (wth: NaHangWeatherId) => {
       skySys.setWeather(wth, true)
       sunbeamsSys.update(0, simElapsedSec, camera.position)
+      renderer.shadowMap.needsUpdate = true
     }
     window.__naHangSetStageMode = (mode) => {
       const showDetail = mode !== 'terrain_blockout'
@@ -2023,6 +2007,7 @@ export function World3DCanvas({
       }
       lastCaptureSimT = simTimeSec
       simElapsedSec = simTimeSec
+      syncShadowUpdateCadence(false)
       renderer.render(scene, camera)
     }
     window.__naHangFlyImmediate = (rawId: string) => {
@@ -2115,7 +2100,8 @@ export function World3DCanvas({
           lastCaptureSimT = simElapsedSec
         }
         setPlayerTelemetry(playerSys.sampleTelemetry())
-        renderer.render(scene, camera)
+        syncShadowUpdateCadence(false)
+      renderer.render(scene, camera)
         playerSys.getPosition(_playerPos)
         return {
           x: _playerPos.x,
@@ -2135,7 +2121,8 @@ export function World3DCanvas({
         setActiveInteractPrompt(null)
         simElapsedSec += 1 / 30
         stepSimulation(1 / 30, simElapsedSec)
-        renderer.render(scene, camera)
+        syncShadowUpdateCadence(false)
+      renderer.render(scene, camera)
       },
       walkPlayerToward: (targetX, targetZ, opts) => {
         const steps = opts?.steps ?? 45
@@ -2217,7 +2204,8 @@ export function World3DCanvas({
 
         lastCaptureSimT = simElapsedSec
         setPlayerTelemetry(playerSys.sampleTelemetry())
-        renderer.render(scene, camera)
+        syncShadowUpdateCadence(false)
+      renderer.render(scene, camera)
         return {
           startX,
           startY,
@@ -2265,7 +2253,8 @@ export function World3DCanvas({
           stepSimulation(dtStep, simElapsedSec)
         }
         lastCaptureSimT = simElapsedSec
-        renderer.render(scene, camera)
+        syncShadowUpdateCadence(false)
+      renderer.render(scene, camera)
         return {
           triggered,
           activePrompt: interactiveSys.getActivePrompt(),
@@ -2285,7 +2274,8 @@ export function World3DCanvas({
         simElapsedSec += 1 / 30
         stepSimulation(1 / 30, simElapsedSec)
         lastCaptureSimT = simElapsedSec
-        renderer.render(scene, camera)
+        syncShadowUpdateCadence(false)
+      renderer.render(scene, camera)
       },
       stepFrames: (frames = 10, dtStep = 1 / 30) => {
         for (let f = 0; f < Math.max(1, frames); f++) {
@@ -2293,7 +2283,8 @@ export function World3DCanvas({
           stepSimulation(dtStep, simElapsedSec)
         }
         lastCaptureSimT = simElapsedSec
-        renderer.render(scene, camera)
+        syncShadowUpdateCadence(false)
+      renderer.render(scene, camera)
       },
       getState: () => {
         const hasPlayer = playerSys.getPosition(_playerPos)
@@ -2393,7 +2384,8 @@ export function World3DCanvas({
       ]).finally(() => {
         if (effectDisposed) return
         stepSimulation(0, simElapsedSec)
-        renderer.render(scene, camera)
+        syncShadowUpdateCadence(false)
+      renderer.render(scene, camera)
         window.__naHangMapReady = true
       })
     } else {
@@ -2691,7 +2683,7 @@ export function World3DCanvas({
 
       if (key >= '1' && key <= '7') {
         const idx = Number(key) - 1
-        const chosen = PRESET_LIST[idx]
+        const chosen = CAMERA_PRESET_BUTTONS[idx]
         if (chosen) {
           setActivePreset(chosen.id)
           setFollowTargetState(null)
@@ -3027,6 +3019,7 @@ export function World3DCanvas({
       const mechSnap = assemblySys.mechanics.snapshot
       pumpSpatialAudio(dt)
 
+      syncShadowUpdateCadence(false)
       renderer.render(scene, camera)
       renderFrameCount++
 
@@ -3077,12 +3070,12 @@ export function World3DCanvas({
           resetFpsGovernor()
         } else {
           const clampedFrameMs = Math.min(rawDt * 1000, 500)
-          if (autoWarmupAccumMs < 3500) {
+          if (autoWarmupAccumMs < 1500) {
             autoWarmupAccumMs += clampedFrameMs
           } else {
             autoFpsFrames++
             autoFpsAccumMs += clampedFrameMs
-            if (autoFpsAccumMs >= 2000) {
+            if (autoFpsAccumMs >= 1100) {
               const rollingFps = (autoFpsFrames * 1000) / autoFpsAccumMs
               autoFpsFrames = 0
               autoFpsAccumMs = 0
@@ -3176,6 +3169,7 @@ export function World3DCanvas({
         resetFpsGovernor()
         stepWorldSystems(1 / 60, simElapsedSec)
         syncInteractiveWorldZeroGC(1 / 60, simElapsedSec)
+        syncShadowUpdateCadence(true)
         renderer.render(scene, camera)
         renderFrameCount++
         if (rafId === 0) {
@@ -3592,101 +3586,113 @@ export function World3DCanvas({
     >
       <div ref={hostRef} className="w-full h-full" />
 
-      {/* Progressive-Disclosure Spatial HUD (<= 12% viewport occlusion; hidden in ?capture=1) */}
-      {!isCaptureMode && (
-        <>
-          <div className="pointer-events-none absolute inset-0 z-10 flex flex-col justify-between p-3 text-[#f6f1e3]">
-            {/* Top Row: Compact Region + Compass + Atmosphere Pill (Left) & Collapsible Inspector (Right) */}
-            <div className="flex items-start justify-between gap-2">
-              <div className="pointer-events-auto flex max-w-[490px] flex-col gap-1.5 rounded-xl border border-[#e6dfd0]/25 bg-[#1d2b32]/94 px-3 py-2 shadow-lg">
-                <div className="flex items-center gap-2">
-                  <svg width="32" height="32" viewBox="0 0 32 32" className="shrink-0">
-                    <circle cx="16" cy="16" r="14.5" fill="#152228" stroke="#c4ae88" strokeWidth="1.2" />
-                    <g ref={compassDialRef}>
-                      <polygon points="16,4 19,16 16,13.8 13,16" fill="#d95d43" />
-                      <polygon points="16,28 19,16 16,18.2 13,16" fill="#e6dfd0" fillOpacity="0.72" />
-                      <text x="16" y="10.5" textAnchor="middle" fontSize="5.2" fontWeight="700" fill="#ffe4a8">
-                        N
-                      </text>
-                    </g>
-                  </svg>
-                  <div className="leading-tight">
-                    <div className="text-xs font-bold tracking-wide text-[#faf4e4]">
-                      Na Hang • Tuyên Quang 342 MW
-                    </div>
-                    <div className="text-[10px] text-[#cbbfa8]">
-                      Sông Gâm Gorge &amp; Tày Foothills
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setAtmosphereOpen((v) => !v)}
-                    className="ml-0.5 rounded-lg border border-[#e6dfd0]/25 bg-[#2a3d46]/80 px-2 py-1 text-[10px] font-semibold whitespace-nowrap text-[#f7dca1] hover:bg-[#364f5a]"
-                  >
-                    {atmosphereOpen ? 'Hide Sky' : `${diurnal.replace('_', ' ')} • ${weather.split('_')[0]}`}
-                  </button>
-                  <button
-                    type="button"
-                    data-audio-mute-toggle="true"
-                    onClick={() => {
-                      const ctrl = ctrlRef.current
-                      if (!ctrl) return
-                      const st = ctrl.audioSys.getMixerState()
-                      if (!st.unlocked && !st.muted) {
-                        void ctrl.audioSys.unlock()
-                      } else {
-                        ctrl.audioSys.toggleMute()
-                      }
-                    }}
-                    title="Toggle Spatial Soundscape & Music [M]"
-                    className={`rounded-lg border px-2 py-1 text-[10px] font-semibold whitespace-nowrap transition ${
-                      !audioMixer.muted && audioMixer.unlocked
-                        ? 'border-[#4cb8a8]/55 bg-[#21454a]/90 text-[#9ff0e2] hover:bg-[#2a575d]'
-                        : audioMixer.muted
-                          ? 'border-[#e6dfd0]/20 bg-[#263840]/80 text-[#b9ae98] hover:bg-[#324954]'
-                          : 'border-[#e5a946]/50 bg-[#3a3322]/85 text-[#ffe29e] hover:bg-[#4b422b]'
-                    }`}
-                  >
-                    {audioMixer.muted ? '🔇 [M]' : audioMixer.unlocked ? '🔊 [M]' : '🔈 [M]'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setAudioMixerOpen((v) => !v)}
-                    title="Audio Mixer (Spatial World vs Ghibli × Tày Score)"
-                    className="rounded-lg border border-[#e6dfd0]/20 bg-[#263840]/80 px-1.5 py-1 text-[10px] text-[#e6dfd0] hover:bg-[#324954]"
-                  >
-                    {audioMixerOpen ? '▴' : '🎚️'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const ctrl = ctrlRef.current
-                      if (!ctrl) return
-                      const next = ctrl.assemblySys.mechanics.toggleCutaway()
-                      setCutawayOpen(next)
-                    }}
-                    title="Toggle Architectural Cutaway / Open-Shell Inspection [C]"
-                    className={`rounded-lg border px-2 py-1 text-[10px] font-semibold whitespace-nowrap transition ${
-                      cutawayOpen
-                        ? 'border-[#e5a946]/70 bg-[#4c3a1f]/90 text-[#ffe29e] hover:bg-[#5e4726]'
-                        : 'border-[#e6dfd0]/20 bg-[#263840]/80 text-[#e6dfd0] hover:bg-[#324954]'
-                    }`}
-                  >
-                    {cutawayOpen ? '🪟 Open [C]' : '🏠 [C]'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setMechanicsOpen((v) => !v)}
-                    title="Coupled Sluice, Waterwheel, Sawmill, Forge & Dam Gate Controls"
-                    className={`rounded-lg border px-1.5 py-1 text-[10px] transition ${
-                      mechanicsOpen
-                        ? 'border-[#4cb8a8]/60 bg-[#21454a]/90 text-[#9ff0e2]'
-                        : 'border-[#e6dfd0]/20 bg-[#263840]/80 text-[#e6dfd0] hover:bg-[#324954]'
-                    }`}
-                  >
-                    {mechanicsOpen ? '▴' : '⚙️'}
-                  </button>
+      {/* Progressive-Disclosure Spatial HUD & Drop Wizard (<= 12% viewport occlusion; hidden in ?capture=1) */}
+      <WorldHudShell
+        visible={!isCaptureMode}
+        rendererName="Three.js"
+        graphicsApi="WebGL"
+        diurnal={diurnal}
+        onSelectDiurnal={handleSelectDiurnal}
+        weather={weather}
+        onSelectWeather={handleSelectWeather}
+        atmosphereCollapsible
+        compactWeatherLabels
+        musicMuted={audioMixer.muted}
+        audioUnlocked={audioMixer.unlocked}
+        musicMode={audioMixer.musicMode}
+        musicToggleLabel={audioMixer.muted ? '🔇 [M]' : audioMixer.unlocked ? '🔊 [M]' : '🔈 [M]'}
+        onToggleMusic={() => {
+          const ctrl = ctrlRef.current
+          if (!ctrl) return
+          const st = ctrl.audioSys.getMixerState()
+          if (!st.unlocked && !st.muted) {
+            void ctrl.audioSys.unlock()
+          } else {
+            ctrl.audioSys.toggleMute()
+          }
+        }}
+        onChangeMusicMode={handleSetMusicMode}
+        cutawayOpen={cutawayOpen}
+        onToggleCutaway={() => {
+          const ctrl = ctrlRef.current
+          if (!ctrl) return
+          const next = ctrl.assemblySys.mechanics.toggleCutaway()
+          setCutawayOpen(next)
+        }}
+        sluicePct={millSluicePct}
+        onSluiceChange={(pct) => {
+          setMillSluicePct(pct)
+          ctrlRef.current?.assemblySys.mechanics.setMillSluiceOpening(pct / 100)
+        }}
+        activeStationLabel={
+          selectedArtisan ? `${selectedArtisan.pronunciatio} ${selectedArtisan.name}` : null
+        }
+        onCycleCraftTour={handleCycleArtisan}
+        onClickCraftTour={() => handleCycleArtisan(1)}
+        presets={CAMERA_PRESET_BUTTONS}
+        activePreset={activePreset}
+        suppressPresetHighlight={isControllingPlayer}
+        useShortPresetLabels
+        onSelectPreset={handleSelectPreset}
+        telemetry={{
+          fps: telemetry.fps,
+          agents: agents?.length ?? 14,
+          spatialVoices: telemetry.activeSpatialVoices,
+        }}
+        telemetryText={
+          Boolean(headless) && !isCaptureMode
+            ? `Three.js (WebGL) · Headless 10 Hz (0 GPU) · ${agents?.length ?? 14} Villagers · ${telemetry.activeSpatialVoices}/24 Voices`
+            : undefined
+        }
+        topLeftHeaderSlot={
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <svg width="32" height="32" viewBox="0 0 32 32" className="shrink-0">
+                <circle cx="16" cy="16" r="14.5" fill="#152228" stroke="#c4ae88" strokeWidth="1.2" />
+                <g ref={compassDialRef}>
+                  <polygon points="16,4 19,16 16,13.8 13,16" fill="#d95d43" />
+                  <polygon points="16,28 19,16 16,18.2 13,16" fill="#e6dfd0" fillOpacity="0.72" />
+                  <text x="16" y="10.5" textAnchor="middle" fontSize="5.2" fontWeight="700" fill="#ffe4a8">
+                    N
+                  </text>
+                </g>
+              </svg>
+              <div className="leading-tight">
+                <div className="text-xs font-bold tracking-wide text-[#faf4e4]">
+                  Na Hang • Tuyên Quang 342 MW
                 </div>
+                <div className="text-[10px] text-[#cbbfa8]">
+                  Sông Gâm Gorge &amp; Tày Foothills
+                </div>
+              </div>
+            </div>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => setAudioMixerOpen((v) => !v)}
+                title="Audio Mixer (Spatial World vs Ghibli × Tày Score)"
+                className="rounded-lg border border-[#e6dfd0]/20 bg-[#263840]/80 px-1.5 py-1 text-[10px] text-[#e6dfd0] hover:bg-[#324954]"
+              >
+                {audioMixerOpen ? '▴' : '🎚️'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setMechanicsOpen((v) => !v)}
+                title="Coupled Sluice, Waterwheel, Sawmill, Forge & Dam Gate Controls"
+                className={`rounded-lg border px-1.5 py-1 text-[10px] transition ${
+                  mechanicsOpen
+                    ? 'border-[#4cb8a8]/60 bg-[#21454a]/90 text-[#9ff0e2]'
+                    : 'border-[#e6dfd0]/20 bg-[#263840]/80 text-[#e6dfd0] hover:bg-[#324954]'
+                }`}
+              >
+                {mechanicsOpen ? '▴' : '⚙️'}
+              </button>
+            </div>
+          </div>
+        }
+        topLeftExtraSlot={
+          mechanicsOpen || audioMixerOpen ? (
+            <>
 
                 {mechanicsOpen && (
                   <div className="flex flex-col gap-1.5 border-t border-[#e6dfd0]/15 pt-1.5 text-[10px]">
@@ -3837,9 +3843,20 @@ export function World3DCanvas({
                       <span className="shrink-0 text-[9.5px] text-[#cbbfa8]">Score:</span>
                       <button
                         type="button"
+                        onClick={() => handleSetMusicMode('signature_theme')}
+                        className={`flex-1 rounded-md px-1.5 py-0.5 text-[9.5px] font-semibold transition ${
+                          audioMixer.musicMode === 'signature_theme'
+                            ? 'bg-[#f5b942] text-[#182228]'
+                            : 'bg-[#263840] text-[#ffe29e] hover:bg-[#324954]'
+                        }`}
+                      >
+                        ✨ Signature
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => handleSetMusicMode('auto_diurnal')}
                         className={`flex-1 rounded-md px-1.5 py-0.5 text-[9.5px] font-semibold transition ${
-                          audioMixer.musicMode !== 'hat_then_dan_tinh'
+                          !audioMixer.musicMode || audioMixer.musicMode === 'auto_diurnal'
                             ? 'bg-[#e5a946] text-[#182228]'
                             : 'bg-[#263840] text-[#e6dfd0] hover:bg-[#324954]'
                         }`}
@@ -3855,52 +3872,17 @@ export function World3DCanvas({
                             : 'bg-[#263840] text-[#ffe29e] hover:bg-[#324954]'
                         }`}
                       >
-                        🎶 Hát Then &amp; Đàn Tính
+                        🎶 Hát Then
                       </button>
                     </div>
                   </div>
                 )}
 
-                {atmosphereOpen && (
-                  <div className="flex flex-col gap-1.5 border-t border-[#e6dfd0]/15 pt-1.5 text-[10px]">
-                    <div className="flex flex-wrap gap-1">
-                      {DIURNAL_OPTIONS.map((opt) => (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          onClick={() => handleSelectDiurnal(opt.id)}
-                          className={`rounded-md px-2 py-0.5 font-medium transition ${
-                            diurnal === opt.id
-                              ? 'bg-[#e5a946] text-[#182228]'
-                              : 'bg-[#263840] text-[#e6dfd0] hover:bg-[#324954]'
-                          }`}
-                        >
-                          {opt.label}
-                        </button>
-                      ))}
-                    </div>
-                    <div className="flex flex-wrap gap-1">
-                      {WEATHER_OPTIONS.map((opt) => (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          onClick={() => handleSelectWeather(opt.id)}
-                          className={`rounded-md px-2 py-0.5 font-medium transition ${
-                            weather === opt.id
-                              ? 'bg-[#4cb8a8] text-[#132226]'
-                              : 'bg-[#263840] text-[#e6dfd0] hover:bg-[#324954]'
-                          }`}
-                        >
-                          {opt.label}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              {/* Top-Right Progressive-Disclosure Artisan / Villager / Fauna / Landmark Inspector */}
-              <div className="pointer-events-auto mt-8 max-w-[308px] rounded-xl border border-[#e6dfd0]/25 bg-[#1d2b32]/94 px-3 py-2 text-xs shadow-lg">
+            </>
+          ) : undefined
+        }
+        topRightSlot={
+          <div className="pointer-events-auto absolute top-11 right-3 z-10 max-w-[308px] rounded-xl border border-[#e6dfd0]/25 bg-[#1d2b32]/94 px-3 py-2 text-xs text-[#f6f1e3] shadow-lg">
                 {selectedArtisan ? (
                   <div className="flex flex-col gap-1">
                     <div className="flex items-center justify-between gap-1.5">
@@ -4222,49 +4204,25 @@ export function World3DCanvas({
                     )}
                   </div>
                 )}
-              </div>
-            </div>
-
-            {/* Bottom Row: Concise [1]-[6] Camera Preset Dock + Optional [F3]/[D] Dev Telemetry */}
-            <div className="flex items-end justify-between gap-2">
-              <div className="pointer-events-auto flex flex-wrap items-center gap-1 rounded-xl border border-[#e6dfd0]/25 bg-[#1d2b32]/94 px-2 py-1.5 shadow-lg">
-                {PRESET_LIST.map((pr) => (
-                  <button
-                    key={pr.id}
-                    type="button"
-                    onClick={() => handleSelectPreset(pr.id)}
-                    className={`rounded-lg px-2.5 py-1 text-[10.5px] font-semibold transition ${
-                      activePreset === pr.id && !isControllingPlayer
-                        ? 'bg-[#e5a946] text-[#172126]'
-                        : 'bg-[#263840]/85 text-[#ece5d5] hover:bg-[#344d58]'
-                    }`}
-                  >
-                    <span className="mr-1 opacity-75">[{pr.key}]</span>
-                    {pr.label}
-                  </button>
-                ))}
-              </div>
-
-              {devOpen && (
-                <div className="pointer-events-auto rounded-xl border border-[#8fd4c8]/35 bg-[#152228]/90 px-3 py-1.5 font-mono text-[10px] text-[#bfe8df] shadow-lg">
-                  <div>
-                    {Boolean(headless) && !isCaptureMode
-                      ? 'Headless 10 Hz (0 GPU)'
-                      : `${telemetry.fps} FPS • ${telemetry.drawCalls} draws • ${(telemetry.triangles / 1000).toFixed(1)}k tris`}
-                  </div>
-                  <div>
-                    Cam [{telemetry.camPos.join(', ')}] • Motion {telemetry.kineticConcentrationPct}% in 4 corridors
-                  </div>
-                  <div>
-                    Audio {telemetry.activeSpatialVoices} 3D voices • {telemetry.audioAssetsSummary} ({telemetry.dominantHydraulicZone}) • BGM {telemetry.musicSummary}
-                  </div>
-                </div>
-              )}
-            </div>
           </div>
-
-          {/* Contextual Studio Ghibli `[E]` Object Interaction Prompt Pill (<= 4.5m proximity, <= 12% HUD) */}
-          {wizardStep === 'closed' && activePlayer && activeInteractPrompt && (
+        }
+        devTelemetrySlot={
+          devOpen ? (
+            <div className="pointer-events-auto absolute bottom-10 right-3 z-10 rounded-xl border border-[#8fd4c8]/35 bg-[#152228]/90 px-3 py-1.5 font-mono text-[10px] text-[#bfe8df] shadow-lg">
+              <div>
+                {telemetry.fps} FPS • {telemetry.drawCalls} draws • {(telemetry.triangles / 1000).toFixed(1)}k tris
+              </div>
+              <div>
+                Cam [{telemetry.camPos.join(', ')}] • Motion {telemetry.kineticConcentrationPct}% in 4 corridors
+              </div>
+              <div>
+                Audio {telemetry.activeSpatialVoices} 3D voices • {telemetry.audioAssetsSummary} ({telemetry.dominantHydraulicZone}) • BGM {telemetry.musicSummary}
+              </div>
+            </div>
+          ) : undefined
+        }
+        bottomCenterExtraSlot={
+          wizardStep === 'closed' && activePlayer && activeInteractPrompt ? (
             <button
               type="button"
               data-testid="interactive-prompt-pill"
@@ -4284,8 +4242,9 @@ export function World3DCanvas({
                 • {activeInteractPrompt.distanceM.toFixed(1)}m
               </span>
             </button>
-          )}
-
+          ) : undefined
+        }
+        overlaySlot={
           <DropCharacterOverlay
             wizardStep={wizardStep}
             onChangeWizardStep={(step) => {
@@ -4312,8 +4271,8 @@ export function World3DCanvas({
             dropSubmitting={dropSubmitting}
             dropError={dropError}
           />
-        </>
-      )}
+        }
+      />
     </div>
   )
 }

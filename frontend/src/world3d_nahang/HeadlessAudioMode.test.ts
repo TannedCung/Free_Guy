@@ -4,7 +4,7 @@ import { AgentAvatarManager } from './AgentAvatar3D'
 import { createNaHangKineticCorridors } from './KineticCorridors'
 import { getNaHangWorldModel } from './core/worldModel'
 import { createNaHangSpatialAudioEngine } from './audio/NaHangSpatialAudioEngine'
-import { HEADLESS_TICK_INTERVAL_MS } from '../utils/headlessMode'
+import { installUnityWebAudioBridge } from '../world_shared/unityWebAudioBridge'
 
 function makeParam(initial = 0) {
   let val = initial
@@ -226,6 +226,7 @@ describe('Headless Audio-Only Mode (Three.js kinematics, acoustic follow & 10 Hz
 
     const kinetic = createNaHangKineticCorridors({
       world,
+      qualityTier: 'fast',
     })
 
     const audioEngine = createNaHangSpatialAudioEngine({
@@ -311,6 +312,7 @@ describe('Headless Audio-Only Mode (Three.js kinematics, acoustic follow & 10 Hz
     const world = getNaHangWorldModel()
     const kinetic = createNaHangKineticCorridors({
       world,
+      qualityTier: 'fast',
     })
 
     try {
@@ -351,126 +353,92 @@ describe('Headless Audio-Only Mode (Three.js kinematics, acoustic follow & 10 Hz
     }
   })
 
-  it('switches audio & follow-listener pumping to a 10 Hz (100ms) setInterval when headless is enabled and resumes rAF on wake', () => {
+  it('unityWebAudioBridge switches to a 10 Hz (100ms) setInterval when headless is enabled and resumes rAF on wake', () => {
     vi.useFakeTimers()
     const setIntervalSpy = vi.spyOn(window, 'setInterval')
     const clearIntervalSpy = vi.spyOn(window, 'clearInterval')
-    const mockCtx = createMockAudioContext()
-    const world = getNaHangWorldModel()
-    const kinetic = createNaHangKineticCorridors({
-      world,
-    })
-    const avatarMgr = new AgentAvatarManager({
-      world,
-    })
-    const audioEngine = createNaHangSpatialAudioEngine({
-      world,
-      placedStructures: [],
-      spillwayProfileSpec: { stations: [], tailraceFoamPath: [] },
-      kineticEntities: kinetic.acousticEntities,
-      getAvatars: () => avatarMgr.avatars,
-      createAudioContext: () => mockCtx as unknown as AudioContext,
-      assetBankOptions: { disableNetworkFetch: true },
-    })
-
-    const updateSpy = vi.spyOn(audioEngine, 'update')
-    const cam = new THREE.PerspectiveCamera(46, 16 / 9, 0.3, 5400)
-    cam.position.set(-120, 52, 85)
-    cam.lookAt(-118, 51, 83)
-    cam.updateMatrixWorld(true)
-
-    let headlessTimerId: number | null = null
-    let rafId = 0
-    let elapsed = 0
-    let disposed = false
-
-    const tickAudio = (dt: number) => {
-      if (disposed) return
-      elapsed += dt
-      mockCtx.advanceTime(dt)
-      cam.position.x += 0.35
-      cam.updateMatrixWorld(true)
-      audioEngine.update({
-        dt,
-        elapsedSec: elapsed,
-        camera: cam,
-        diurnal: 'day',
-        nocturnalFactor: 0,
-        weather: 'clear',
-        windStrength: 0.4,
-        windDirX: 0.82,
-        windDirZ: 0.57,
-        rainIntensity: 0,
-        spillwayFlowRate: 0.85,
-        player: {
-          active: false,
-          x: 0,
-          y: 0,
-          z: 0,
-          isMoving: false,
-          isRunning: false,
-        },
-      })
+    const engineUpdateSpy = vi.fn()
+    let mutedState = false
+    const fakeEngine = {
+      unlock: vi.fn().mockResolvedValue(true),
+      toggleMute: vi.fn(),
+      setMuted: vi.fn((m: boolean) => {
+        mutedState = m
+      }),
+      setMasterVolume: vi.fn(),
+      setSpatialVolume: vi.fn(),
+      setMusicVolume: vi.fn(),
+      setMusicMode: vi.fn(),
+      getMusicMode: () => 'auto_diurnal' as const,
+      getMixerState: () => ({
+        unlocked: true,
+        muted: mutedState,
+        masterVolume: 0.85,
+        spatialVolume: 0.92,
+        musicVolume: 0.68,
+        musicMode: 'auto_diurnal' as const,
+      }),
+      getDiagnostics: () => ({
+        unlocked: true,
+        muted: mutedState,
+        activeSpatialVoices: 4,
+        voiceBudgetMax: 24,
+        isSubmerged: false,
+        dominantHydraulicZone: 'song_gam_river',
+        spillwayDuckingDb: 0,
+        diurnal: 'day' as const,
+        musicMode: 'auto_diurnal' as const,
+        musicSuite: 'Na Hang Dawn',
+        musicCueName: 'Morning Mist',
+        musicTempoBpm: 72,
+        musicIsResting: false,
+        activeVoices: [],
+      }),
+      triggerCue: vi.fn(),
+      playInteractionCue: vi.fn(),
+      update: engineUpdateSpy,
+      dispose: vi.fn(),
     }
 
-    const runRaf = () => {
-      if (disposed || headlessTimerId !== null) return
-      tickAudio(1 / 60)
-      rafId = requestAnimationFrame(runRaf)
-    }
-
-    const setHeadless = (next: boolean) => {
-      if (next) {
-        if (rafId !== 0) {
-          cancelAnimationFrame(rafId)
-          rafId = 0
-        }
-        if (headlessTimerId === null) {
-          headlessTimerId = window.setInterval(() => tickAudio(HEADLESS_TICK_INTERVAL_MS / 1000), HEADLESS_TICK_INTERVAL_MS)
-        }
-      } else {
-        if (headlessTimerId !== null) {
-          window.clearInterval(headlessTimerId)
-          headlessTimerId = null
-        }
-        if (rafId === 0) {
-          rafId = requestAnimationFrame(runRaf)
-        }
-      }
-    }
+    const handle = installUnityWebAudioBridge({
+      createEngine: () => fakeEngine as unknown as ReturnType<typeof createNaHangSpatialAudioEngine>,
+    })
 
     try {
-      void audioEngine.unlock()
-      expect(HEADLESS_TICK_INTERVAL_MS).toBe(100)
+      handle.unlock()
+      engineUpdateSpy.mockClear()
 
-      setHeadless(true)
+      handle.setHeadless(true)
+      expect(handle.isHeadless()).toBe(true)
       expect(setIntervalSpy).toHaveBeenCalledWith(expect.any(Function), 100)
 
       // 350ms at 10 Hz (100ms interval) -> exactly 3 background audio frames (not 21+ 60 Hz rAF frames)
       vi.advanceTimersByTime(350)
-      expect(updateSpy).toHaveBeenCalledTimes(3)
-      expect(mockCtx.listener.positionX.value).toBeCloseTo(cam.position.x, 3)
+      expect(engineUpdateSpy).toHaveBeenCalledTimes(3)
 
-      setHeadless(false)
+      // Update listener pose for a moving followed villager while headless
+      handle.updateListenerPose?.(-120, 52, 85, 0, 0, 1, 1, 0.2)
+      expect(handle.getLastListenerPoseRH()).toMatchObject({
+        x: -120,
+        y: 52,
+        z: -85,
+      })
+
+      handle.setHeadless(false)
+      expect(handle.isHeadless()).toBe(false)
       expect(clearIntervalSpy).toHaveBeenCalled()
 
       // Resumes ~60 Hz requestAnimationFrame loop on wake
-      const countAtWake = updateSpy.mock.calls.length
+      const countAtWake = engineUpdateSpy.mock.calls.length
       vi.advanceTimersByTime(250)
-      expect(updateSpy.mock.calls.length - countAtWake).toBeGreaterThanOrEqual(10)
+      expect(engineUpdateSpy.mock.calls.length - countAtWake).toBeGreaterThanOrEqual(10)
 
-      disposed = true
-      if (rafId !== 0) cancelAnimationFrame(rafId)
-      const countAtDispose = updateSpy.mock.calls.length
+      handle.dispose()
+      const countAtDispose = engineUpdateSpy.mock.calls.length
       vi.advanceTimersByTime(300)
-      expect(updateSpy).toHaveBeenCalledTimes(countAtDispose)
+      expect(engineUpdateSpy).toHaveBeenCalledTimes(countAtDispose)
     } finally {
-      disposed = true
-      if (headlessTimerId !== null) window.clearInterval(headlessTimerId)
-      if (rafId !== 0) cancelAnimationFrame(rafId)
-      audioEngine.dispose()
-      kinetic.dispose()
-      avatarMgr.dispose()
+      handle.dispose()
     }
   })
 })

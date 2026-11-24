@@ -1215,14 +1215,16 @@ function createKazuoOgaTerrainMaterial(
           );
           turfAlbedo = mix(turfAlbedo, uColStrawOchre, strawWeight);
 
-          float wildflowerCluster = ghibliFbm2D(vGhibliWorldPos.xz * 0.24 + vec2(-11.2, 6.7));
-          float wildflowerSpeck = ghibliNoise2D(vGhibliWorldPos.xz * 1.65 + vec2(3.1, -8.4));
-          float wildflowerMask =
-            (1.0 - smoothstep(0.14, 0.28, slope)) *
-            (1.0 - smoothstep(0.28, 0.62, bForest)) *
-            smoothstep(0.56, 0.76, wildflowerCluster) *
-            smoothstep(0.70, 0.88, wildflowerSpeck);
-          turfAlbedo = mix(turfAlbedo, uColWildflowerButter, wildflowerMask * 0.68);
+          if (slope < 0.28 && bForest < 0.62) {
+            float wildflowerCluster = ghibliFbm2D(vGhibliWorldPos.xz * 0.24 + vec2(-11.2, 6.7));
+            float wildflowerSpeck = ghibliNoise2D(vGhibliWorldPos.xz * 1.65 + vec2(3.1, -8.4));
+            float wildflowerMask =
+              (1.0 - smoothstep(0.14, 0.28, slope)) *
+              (1.0 - smoothstep(0.28, 0.62, bForest)) *
+              smoothstep(0.56, 0.76, wildflowerCluster) *
+              smoothstep(0.70, 0.88, wildflowerSpeck);
+            turfAlbedo = mix(turfAlbedo, uColWildflowerButter, wildflowerMask * 0.68);
+          }
 
           // 1B. Fertile Alluvial Valley-Floor Undertones (46m–66m gentle Tày *Nà* cropland benches):
           // Gently enriches low-slope valley meadows/cropland outside roads & rivers with warm irrigated
@@ -1271,26 +1273,30 @@ function createKazuoOgaTerrainMaterial(
           }
 
           // 2. Warm Sunlit Ochre-Sienna & Buff Limestone Karst Cliffs with Vertical Rock-Stratum Brush Strokes!
-          float horizArc = vGhibliWorldPos.x * 0.078 - vGhibliWorldPos.z * 0.068;
-          float vertStrata = ghibliFbm2D(vec2(horizArc * 1.35 + midBrush * 0.85, vGhibliWorldPos.y * 0.032));
-          float tiltedBedding = ghibliFbm2D(vec2(dot(vGhibliWorldPos, vec3(0.16, 0.86, 0.22)) * 0.068 + macroBrush * 2.6, horizArc * 0.35));
+          float cliffBlend = 0.0;
+          vec3 terrainCol = turfAlbedo;
+          if (slope > 0.16 || bRock > 0.04) {
+            float horizArc = vGhibliWorldPos.x * 0.078 - vGhibliWorldPos.z * 0.068;
+            float vertStrata = ghibliFbm2D(vec2(horizArc * 1.35 + midBrush * 0.85, vGhibliWorldPos.y * 0.032));
+            float tiltedBedding = ghibliFbm2D(vec2(dot(vGhibliWorldPos, vec3(0.16, 0.86, 0.22)) * 0.068 + macroBrush * 2.6, horizArc * 0.35));
 
-          vec3 rockAlbedo = mix(uColSiennaStrata, uColWarmOchreCliff, smoothstep(0.24, 0.68, vertStrata));
-          rockAlbedo = mix(rockAlbedo, uColBuffLimestone, smoothstep(0.42, 0.80, tiltedBedding + elevNorm * 0.14));
-          // Cool cerulean-slate vertical cliff fissures (#48798a) for rich warm-cool Kazuo Oga rock contrast
-          float coolFissure = (1.0 - smoothstep(0.18, 0.46, vertStrata)) * smoothstep(0.42, 0.72, slope);
-          rockAlbedo = mix(rockAlbedo, uColSlateIndigo, coolFissure * 0.48);
+            vec3 rockAlbedo = mix(uColSiennaStrata, uColWarmOchreCliff, smoothstep(0.24, 0.68, vertStrata));
+            rockAlbedo = mix(rockAlbedo, uColBuffLimestone, smoothstep(0.42, 0.80, tiltedBedding + elevNorm * 0.14));
+            // Cool cerulean-slate vertical cliff fissures (#48798a) for rich warm-cool Kazuo Oga rock contrast
+            float coolFissure = (1.0 - smoothstep(0.18, 0.46, vertStrata)) * smoothstep(0.42, 0.72, slope);
+            rockAlbedo = mix(rockAlbedo, uColSlateIndigo, coolFissure * 0.48);
 
-          // Lush emerald moss clinging to upper cliff shelves & crevices
-          float creviceMoss = smoothstep(0.66, 0.26, slope) * smoothstep(0.38, 0.72, midBrush) * (0.42 + 0.58 * bForest);
-          rockAlbedo = mix(rockAlbedo, uColRichMoss, creviceMoss * 0.68);
+            // Lush emerald moss clinging to upper cliff shelves & crevices
+            float creviceMoss = smoothstep(0.66, 0.26, slope) * smoothstep(0.38, 0.72, midBrush) * (0.42 + 0.58 * bForest);
+            rockAlbedo = mix(rockAlbedo, uColRichMoss, creviceMoss * 0.68);
 
-          float cliffBlend = clamp(
-            smoothstep(0.28, 0.56, slope + (midBrush - 0.5) * 0.14) + bRock * 0.62,
-            0.0,
-            1.0
-          );
-          vec3 terrainCol = mix(turfAlbedo, rockAlbedo, cliffBlend);
+            cliffBlend = clamp(
+              smoothstep(0.28, 0.56, slope + (midBrush - 0.5) * 0.14) + bRock * 0.62,
+              0.0,
+              1.0
+            );
+            terrainCol = mix(turfAlbedo, rockAlbedo, cliffBlend);
+          }
 
           // 3. Warm Lakeside & Riverbank Sunlit Ochre-Buff Margin (gated strictly to actual water shorelines!)
           float nearShore = clamp(vBiomeB.x, 0.0, 1.0);
@@ -1319,25 +1325,29 @@ function createKazuoOgaTerrainMaterial(
               if (roadSample.a > 0.01) {
                 float roadGrain = (ghibliBrushGrain(vGhibliWorldPos.xz * 0.95) - 0.5) * 0.09;
                 vec3 trueRoadCol = clamp(roadSample.rgb * (1.0 + roadGrain), 0.0, 1.0);
-
-                // World-space gouache brushwork on Ref 7 sandy-ochre tracks & clover crown (0.0 on QL279 asphalt/dashes!)
-                float warmSandRatio = roadSample.r / max(roadSample.b, 0.01);
-                float sandyTrackMask = smoothstep(1.68, 2.12, warmSandRatio) * smoothstep(0.18, 0.42, roadSample.r);
-                if (sandyTrackMask > 0.01) {
-                  float sandPatch = ghibliFbm2D(vGhibliWorldPos.xz * 1.45 + vec2(3.1, -6.4));
-                  float pebbleTooth = ghibliNoise2D(vGhibliWorldPos.xz * 3.8 + vec2(-5.2, 2.9));
-                  vec3 gouacheRutCol = mix(uColCountryTrackOchre, uColCountryTrackSand, smoothstep(0.30, 0.72, sandPatch));
-                  gouacheRutCol *= 0.94 + 0.13 * pebbleTooth;
-                  trueRoadCol = mix(trueRoadCol, gouacheRutCol, sandyTrackMask * 0.62);
-                }
+                float camDistR = length(vGhibliWorldPos - cameraPosition);
 
                 float cloverCrownMask =
                   smoothstep(1.12, 1.42, roadSample.g / max(roadSample.r, 0.01)) *
                   smoothstep(1.45, 1.95, roadSample.g / max(roadSample.b, 0.01));
-                if (cloverCrownMask > 0.01) {
-                  float cloverTuft = ghibliFbm2D(vGhibliWorldPos.xz * 1.95 + vec2(-8.3, 4.2));
-                  vec3 cloverCol = mix(uColCountryCloverCrown * 0.84, uColCountryCloverCrown * 1.18, smoothstep(0.28, 0.74, cloverTuft));
-                  trueRoadCol = mix(trueRoadCol, cloverCol, cloverCrownMask * 0.68);
+
+                if (uQualityLevel >= 1.5 || camDistR < 95.0) {
+                  // World-space gouache brushwork on Ref 7 sandy-ochre tracks & clover crown (0.0 on QL279 asphalt/dashes!)
+                  float warmSandRatio = roadSample.r / max(roadSample.b, 0.01);
+                  float sandyTrackMask = smoothstep(1.68, 2.12, warmSandRatio) * smoothstep(0.18, 0.42, roadSample.r);
+                  if (sandyTrackMask > 0.01) {
+                    float sandPatch = ghibliFbm2D(vGhibliWorldPos.xz * 1.45 + vec2(3.1, -6.4));
+                    float pebbleTooth = ghibliNoise2D(vGhibliWorldPos.xz * 3.8 + vec2(-5.2, 2.9));
+                    vec3 gouacheRutCol = mix(uColCountryTrackOchre, uColCountryTrackSand, smoothstep(0.30, 0.72, sandPatch));
+                    gouacheRutCol *= 0.94 + 0.13 * pebbleTooth;
+                    trueRoadCol = mix(trueRoadCol, gouacheRutCol, sandyTrackMask * 0.62);
+                  }
+
+                  if (cloverCrownMask > 0.01) {
+                    float cloverTuft = ghibliFbm2D(vGhibliWorldPos.xz * 1.95 + vec2(-8.3, 4.2));
+                    vec3 cloverCol = mix(uColCountryCloverCrown * 0.84, uColCountryCloverCrown * 1.18, smoothstep(0.28, 0.74, cloverTuft));
+                    trueRoadCol = mix(trueRoadCol, cloverCol, cloverCrownMask * 0.68);
+                  }
                 }
 
                 // Crisp full-alpha roadbeds (>= 0.88) stay 100% solid; partial-alpha shoulders & country-lane margins

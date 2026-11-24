@@ -1,5 +1,16 @@
 import type * as THREE from 'three'
 
+export {
+  CAMERA_PRESET_BUTTONS,
+  CRAFT_STATION_METAS,
+  DIURNAL_PRESETS,
+  WEATHER_PRESETS,
+  type DiurnalPresetId,
+  type NaHangPresetId,
+  type NaHangWeatherId,
+  type World3DCanvasProps,
+} from '../world_shared/contracts'
+
 /**
  * Master Kazuo Oga / Studio Ghibli gouache color script for Na Hang Hydroelectric Dam & Valley.
  * Strict rules (Phase 2):
@@ -94,14 +105,3 @@ export interface BiomeSample {
   water: number
   ndvi: number
 }
-
-export type DiurnalPresetId = 'dawn' | 'day' | 'golden_sunset' | 'night'
-
-/** Climate-authentic Northern Vietnam weather states (zero snow/blizzard) */
-export type NaHangWeatherId =
-  | 'clear'
-  | 'sunny_breeze'
-  | 'morning_valley_mist'
-  | 'sun_shower_rainbow'
-  | 'tropical_rain'
-  | 'monsoon_storm'

@@ -305,6 +305,12 @@ namespace FreeGuy.Simulation
         private float _sluiceOpening01 = 0.85f;
         private float _lastCutawayCommandTime = -10f;
         private string _focusedStationId = "";
+        private int _activeQualityLevel = 1;
+        private GameObject _cumulusCloudRingObject;
+        private GameObject _switchyardMicroObject;
+        private Vector2 _switchyardCenterXZ;
+        private bool _hasSwitchyardCenter;
+        private bool _switchyardMicroVisible = true;
         private Camera _cachedBridgeCamera;
         private bool _isHeadlessMode;
         private int _savedVSyncCount = 1;
@@ -332,8 +338,11 @@ namespace FreeGuy.Simulation
 
         public void SetQualityTier(string tierName)
         {
+            ResolveBridgeSubsystemRefs();
+
             string normalized = string.IsNullOrEmpty(tierName) ? "balanced" : tierName.Trim().ToLowerInvariant();
             int level = normalized == "fast" ? 0 : (normalized == "high" ? 2 : 1);
+            _activeQualityLevel = level;
 
             Shader.SetGlobalFloat("_FreeGuyQualityLevel", level);
             if (biomeRenderer != null)
@@ -343,6 +352,28 @@ namespace FreeGuy.Simulation
             if (sharedDetailDirector != null)
             {
                 sharedDetailDirector.SetQualityLevel(level);
+            }
+            if (faunaController != null)
+            {
+                faunaController.SetQualityLevel(level);
+                faunaController.SetDistanceCullBudget(
+                    level <= 0 ? 185.0f : (level == 1 ? 220.0f : 360.0f),
+                    20.0f);
+            }
+            if (_sceneryAnimator != null)
+            {
+                _sceneryAnimator.SetQualityLevel(level);
+            }
+            if (agentManager != null)
+            {
+                agentManager.SetQualityLevel(level);
+                agentManager.SetDistanceCullBudget(
+                    level <= 0 ? 175.0f : (level == 1 ? 195.0f : 450.0f),
+                    15.0f);
+            }
+            if (_cumulusCloudRingObject != null)
+            {
+                _cumulusCloudRingObject.SetActive(level >= 2);
             }
 
             UniversalRenderPipelineAsset urpAsset =
@@ -362,9 +393,9 @@ namespace FreeGuy.Simulation
                 {
                     urpAsset.renderScale = normalized == "balanced_low" ? 0.85f : 1.0f;
                     urpAsset.msaaSampleCount = 1;
-                    urpAsset.supportsHDR = normalized != "balanced_low";
-                    urpAsset.shadowDistance = normalized == "balanced_low" ? 175f : 220f;
-                    urpAsset.shadowCascadeCount = 2;
+                    urpAsset.supportsHDR = false;
+                    urpAsset.shadowDistance = normalized == "balanced_low" ? 135f : 160f;
+                    urpAsset.shadowCascadeCount = 1;
                 }
                 else
                 {
@@ -389,9 +420,17 @@ namespace FreeGuy.Simulation
             }
 
             Camera mainCam = Camera.main;
+            if (mainCam != null)
+            {
+                _cachedBridgeCamera = mainCam;
+            }
+            else if (_cachedBridgeCamera == null && cameraDirector != null && cameraDirector.TargetCamera != null)
+            {
+                _cachedBridgeCamera = cameraDirector.TargetCamera;
+            }
             if (mainCam != null && mainCam.TryGetComponent(out UniversalAdditionalCameraData camData))
             {
-                camData.renderPostProcessing = level >= 1;
+                camData.renderPostProcessing = level >= 2;
                 camData.antialiasing = AntialiasingMode.None;
             }
 
@@ -400,9 +439,10 @@ namespace FreeGuy.Simulation
             {
                 if (volumes[i] != null && volumes[i].isGlobal)
                 {
-                    volumes[i].enabled = level >= 1;
+                    volumes[i].enabled = level >= 2;
                 }
             }
+            UpdateSwitchyardMicroVisibility();
         }
 
         private static string ResolveBootQualityTier()
@@ -508,13 +548,75 @@ namespace FreeGuy.Simulation
                     audioDirector.SetWorkshopOrigin(coupledWorkshop.SawmillFocusTarget);
                 }
             }
+
+            _cumulusCloudRingObject = GameObject.Find("CumulusCloudRing_28");
+            _switchyardMicroObject = GameObject.Find("Switchyard_220kV_MicroDetails");
+            if (_switchyardMicroObject != null && _switchyardMicroObject.TryGetComponent(out Renderer swRenderer))
+            {
+                Vector3 c = swRenderer.bounds.center;
+                _switchyardCenterXZ = new Vector2(c.x, c.z);
+                _hasSwitchyardCenter = true;
+            }
+            _cachedBridgeCamera = (cameraDirector != null && cameraDirector.TargetCamera != null)
+                ? cameraDirector.TargetCamera
+                : Camera.main;
+            if (_cachedBridgeCamera != null)
+            {
+                if (audioDirector != null)
+                {
+                    audioDirector.SetListenerCamera(_cachedBridgeCamera);
+                }
+                if (cameraDirector != null)
+                {
+                    cameraDirector.SetTargetCamera(_cachedBridgeCamera);
+                }
+            }
+            UpdateSwitchyardMicroVisibility();
+        }
+
+        private void UpdateSwitchyardMicroVisibility()
+        {
+            if (_switchyardMicroObject == null)
+            {
+                return;
+            }
+
+            bool wantVisible = _activeQualityLevel >= 2;
+            if (!wantVisible && _activeQualityLevel >= 1 && _hasSwitchyardCenter)
+            {
+                if (_cachedBridgeCamera != null && !_cachedBridgeCamera.isActiveAndEnabled)
+                {
+                    _cachedBridgeCamera = null;
+                }
+                if (_cachedBridgeCamera == null && (Time.frameCount & 15) == 0)
+                {
+                    _cachedBridgeCamera = (cameraDirector != null && cameraDirector.TargetCamera != null)
+                        ? cameraDirector.TargetCamera
+                        : Camera.main;
+                }
+                if (_cachedBridgeCamera != null)
+                {
+                    Vector3 camPos = _cachedBridgeCamera.transform.position;
+                    float dx = camPos.x - _switchyardCenterXZ.x;
+                    float dz = camPos.z - _switchyardCenterXZ.y;
+                    float distSq = dx * dx + dz * dz;
+                    float thresholdM = _switchyardMicroVisible ? 210.0f : 195.0f;
+                    wantVisible = distSq <= (thresholdM * thresholdM);
+                }
+            }
+
+            if (wantVisible != _switchyardMicroVisible)
+            {
+                _switchyardMicroVisible = wantVisible;
+                _switchyardMicroObject.SetActive(wantVisible);
+            }
         }
 
         private void ResolveWorkshopAndSceneryRefs()
         {
             if (_sceneryAnimator == null)
             {
-                _sceneryAnimator = GetComponent<DynamicSceneryAnimator>();
+                _sceneryAnimator = GetComponent<DynamicSceneryAnimator>() ?? FindFirstObjectByType<DynamicSceneryAnimator>();
             }
 
             if (coupledWorkshop == null)
@@ -1784,6 +1886,7 @@ namespace FreeGuy.Simulation
             if (!enable)
             {
                 _forceImmediateBubbleEmit = true;
+                UpdateSwitchyardMicroVisibility();
             }
 
             EmitToReact("headless_state", enable ? "{\"headless\":true,\"hz\":10}" : "{\"headless\":false,\"hz\":60}");
@@ -2096,9 +2199,9 @@ namespace FreeGuy.Simulation
                 agentManager.SetPlayerControlledAgent("");
             }
 
+            // Keyboard [C] architectural cutaway shortcut & click picking skipped in headless standby
             if (!_isHeadlessMode)
             {
-                // Keyboard [C] architectural cutaway shortcut (debounced so DOM + Unity keydown never double-toggle)
                 if (Input.GetKeyDown(KeyCode.C) &&
                     !Input.GetKey(KeyCode.LeftControl) &&
                     !Input.GetKey(KeyCode.RightControl) &&
@@ -2137,6 +2240,11 @@ namespace FreeGuy.Simulation
                     coupledWorkshop.WheelRpm,
                     coupledWorkshop.HammerStrikeCount,
                     coupledWorkshop.IsCutawayOpen);
+            }
+
+            if (!_isHeadlessMode && (Time.frameCount & 7) == 0)
+            {
+                UpdateSwitchyardMicroVisibility();
             }
 
             _telemetryTimer += unscaledDt;

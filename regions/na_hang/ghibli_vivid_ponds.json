@@ -53,15 +53,24 @@
       "vietnameseName": "Hồ Cá Koi Sân Vườn La Cà Quán",
       "landmarkId": "la_ca_quan_cafe",
       "paletteType": "vivid_turquoise_koi_pond",
-      "centerXZ": [-529.5, 399.5],
-      "radiusXZ": [4.5, 3.4],
+      "centerXZ": [
+        -529.5,
+        399.5
+      ],
+      "radiusXZ": [
+        4.5,
+        3.4
+      ],
       "yawRad": -0.48,
       "shapeLobeAmp": 0.14,
-      "groundDatumY": 47.20,
+      "groundDatumY": 47.2,
       "waterSurfaceY": 47.82,
       "clearBedDepthM": 0.58,
       "isCoveShoal": false,
-      "currentDirXZ": [-0.55, -0.83],
+      "currentDirXZ": [
+        -0.55,
+        -0.83
+      ],
       "celShadowAngleRad": 2.35,
       "fishSpecies": "kohaku_koi",
       "fishCount": 7,
@@ -74,7 +83,10 @@
       "shorelineFoamArc": 0.35,
       "driftwoodLogs": [
         {
-          "localOffsetXZ": [-1.35, -0.95],
+          "localOffsetXZ": [
+            -1.35,
+            -0.95
+          ],
           "lengthM": 2.35,
           "radiusM": 0.16,
           "yawRad": 0.62,
@@ -96,15 +108,24 @@
       "vietnameseName": "Vực Suối Đập Tràn Trong Vắt Cọn Nước & Lò Rèn Bản Tày",
       "landmarkId": "tay_watermill_forge",
       "paletteType": "clear_aqua_weir_stream",
-      "centerXZ": [-620.5, 214.0],
-      "radiusXZ": [5.4, 4.1],
+      "centerXZ": [
+        -620.5,
+        214.0
+      ],
+      "radiusXZ": [
+        5.4,
+        4.1
+      ],
       "yawRad": 0.66,
       "shapeLobeAmp": 0.16,
-      "groundDatumY": 66.20,
+      "groundDatumY": 66.2,
       "waterSurfaceY": 66.85,
       "clearBedDepthM": 0.59,
       "isCoveShoal": false,
-      "currentDirXZ": [0.62, 0.78],
+      "currentDirXZ": [
+        0.62,
+        0.78
+      ],
       "celShadowAngleRad": -0.78,
       "fishSpecies": "dappled_stream_fish",
       "fishCount": 6,
@@ -117,14 +138,20 @@
       "shorelineFoamArc": 0.85,
       "driftwoodLogs": [
         {
-          "localOffsetXZ": [0.75, -0.55],
+          "localOffsetXZ": [
+            0.75,
+            -0.55
+          ],
           "lengthM": 3.45,
           "radiusM": 0.22,
           "yawRad": -0.34,
           "tiltRad": -0.04
         },
         {
-          "localOffsetXZ": [0.95, -1.55],
+          "localOffsetXZ": [
+            0.95,
+            -1.55
+          ],
           "lengthM": 2.25,
           "radiusM": 0.14,
           "yawRad": -0.26,
@@ -146,16 +173,25 @@
       "vietnameseName": "Hồ Nước Mạch Nguồn Bản Sàn Nà Tông",
       "landmarkId": "tay_homestead_west_1",
       "paletteType": "vivid_turquoise_koi_pond",
-      "centerXZ": [-614.4, 288.9],
-      "radiusXZ": [4.3, 3.4],
+      "centerXZ": [
+        -614.4,
+        288.9
+      ],
+      "radiusXZ": [
+        4.3,
+        3.4
+      ],
       "yawRad": 0.52,
       "shapeLobeAmp": 0.15,
-      "groundDatumY": 66.20,
-      "waterSurfaceY": 66.80,
+      "groundDatumY": 66.2,
+      "waterSurfaceY": 66.8,
       "clearBedDepthM": 0.54,
       "isCoveShoal": false,
-      "currentDirXZ": [0.48, 0.88],
-      "celShadowAngleRad": -2.10,
+      "currentDirXZ": [
+        0.48,
+        0.88
+      ],
+      "celShadowAngleRad": -2.1,
       "fishSpecies": "kohaku_gold_koi",
       "fishCount": 6,
       "fishBodyLengthM": 0.54,
@@ -164,10 +200,13 @@
       "bankFernTuftCount": 16,
       "mossyBoulderCount": 16,
       "yCausticCount": 13,
-      "shorelineFoamArc": 0.30,
+      "shorelineFoamArc": 0.3,
       "driftwoodLogs": [
         {
-          "localOffsetXZ": [1.15, 0.85],
+          "localOffsetXZ": [
+            1.15,
+            0.85
+          ],
           "lengthM": 2.15,
           "radiusM": 0.15,
           "yawRad": -0.52,
@@ -189,15 +228,24 @@
       "vietnameseName": "Bến Suối Đá Cuội Bãi Cây Nêu Sông Gâm",
       "landmarkId": "na_hang_camping",
       "paletteType": "clear_aqua_weir_stream",
-      "centerXZ": [-592.0, 488.5],
-      "radiusXZ": [4.8, 3.7],
+      "centerXZ": [
+        -592.0,
+        488.5
+      ],
+      "radiusXZ": [
+        4.8,
+        3.7
+      ],
       "yawRad": -0.58,
       "shapeLobeAmp": 0.16,
       "groundDatumY": 48.42,
       "waterSurfaceY": 49.02,
       "clearBedDepthM": 0.52,
       "isCoveShoal": false,
-      "currentDirXZ": [0.55, -0.83],
+      "currentDirXZ": [
+        0.55,
+        -0.83
+      ],
       "celShadowAngleRad": 0.92,
       "fishSpecies": "dappled_stream_fish",
       "fishCount": 5,
@@ -210,14 +258,20 @@
       "shorelineFoamArc": 0.82,
       "driftwoodLogs": [
         {
-          "localOffsetXZ": [-0.65, 0.48],
+          "localOffsetXZ": [
+            -0.65,
+            0.48
+          ],
           "lengthM": 2.95,
           "radiusM": 0.19,
           "yawRad": 0.44,
           "tiltRad": -0.03
         },
         {
-          "localOffsetXZ": [1.10, -0.92],
+          "localOffsetXZ": [
+            1.1,
+            -0.92
+          ],
           "lengthM": 1.95,
           "radiusM": 0.13,
           "yawRad": -0.68,
@@ -227,7 +281,7 @@
       "weir": {
         "enabled": true,
         "upstreamAngleRad": 0.86,
-        "arcSpanRad": 1.20,
+        "arcSpanRad": 1.2,
         "crestRiseM": 0.54,
         "stepCount": 2,
         "foamBeadCount": 20
@@ -239,15 +293,24 @@
       "vietnameseName": "Bãi Ngọc Lục Bảo Cá Koi Bến Thuyền Hào Nam",
       "landmarkId": "hao_nam_pier",
       "paletteType": "vivid_turquoise_koi_pond",
-      "centerXZ": [-246.5, -291.0],
-      "radiusXZ": [5.8, 4.5],
+      "centerXZ": [
+        -246.5,
+        -291.0
+      ],
+      "radiusXZ": [
+        5.8,
+        4.5
+      ],
       "yawRad": 0.72,
       "shapeLobeAmp": 0.15,
       "groundDatumY": 90.85,
       "waterSurfaceY": 92.03,
       "clearBedDepthM": 0.68,
       "isCoveShoal": true,
-      "currentDirXZ": [0.42, -0.91],
+      "currentDirXZ": [
+        0.42,
+        -0.91
+      ],
       "celShadowAngleRad": 2.55,
       "fishSpecies": "kohaku_koi",
       "fishCount": 8,
@@ -260,7 +323,10 @@
       "shorelineFoamArc": 0.45,
       "driftwoodLogs": [
         {
-          "localOffsetXZ": [-1.55, 1.10],
+          "localOffsetXZ": [
+            -1.55,
+            1.1
+          ],
           "lengthM": 2.85,
           "radiusM": 0.18,
           "yawRad": 0.38,
@@ -274,7 +340,8 @@
         "crestRiseM": 0.0,
         "stepCount": 0,
         "foamBeadCount": 0
-      }
+      },
+      "unitySkipInMeshPass": true
     }
   ]
 }

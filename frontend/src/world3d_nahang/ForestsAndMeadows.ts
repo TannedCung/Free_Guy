@@ -1454,6 +1454,66 @@ function buildGhibliWildflowerTuftGeometry(): THREE.BufferGeometry {
   return geom
 }
 
+function buildGhibliWildflowerTuftLod1Geometry(): THREE.BufferGeometry {
+  const positions: number[] = []
+  const normals: number[] = []
+  const uvs: number[] = []
+  const flowerMeta: number[] = []
+  const indices: number[] = []
+
+  for (let s = 0; s < 2; s++) {
+    const az = s * 1.57 + 0.35
+    const dx = Math.cos(az) * 0.08
+    const dz = Math.sin(az) * 0.08
+    const px = -Math.sin(az) * 0.025
+    const pz = Math.cos(az) * 0.025
+    const v = positions.length / 3
+    const h = 0.56 + s * 0.06
+    const pHash = 0.15 + s * 0.35
+    positions.push(-px, 0, -pz, px, 0, pz, dx, h, dz)
+    normals.push(0, 1, 0, 0, 1, 0, 0, 1, 0)
+    uvs.push(0, 0, 1, 0, 0.5, 1)
+    flowerMeta.push(0, pHash, 0, 0, pHash, 0, 0.72, pHash, 0)
+    indices.push(v, v + 1, v + 2)
+  }
+
+  const florets: ReadonlyArray<readonly [number, number, number, number, number]> = [
+    [0.0, 0.82, 0.0, 0.062, 0.96],
+    [-0.12, 0.72, 0.08, 0.056, 0.88],
+    [0.12, 0.68, -0.09, 0.056, 0.84],
+    [0.02, 0.61, 0.12, 0.052, 0.76],
+  ]
+  for (let f = 0; f < florets.length; f++) {
+    const [cx, cy, cz, r, swayH] = florets[f]
+    const fHash = 0.14 + f * 0.2
+    const v = positions.length / 3
+    positions.push(
+      cx - r,
+      cy,
+      cz + r * 0.5,
+      cx + r,
+      cy,
+      cz + r * 0.5,
+      cx,
+      cy + r * 0.85,
+      cz - r * 0.7,
+    )
+    normals.push(0, 1, 0, 0, 1, 0, 0, 1, 0)
+    uvs.push(0, 0, 1, 0, 0.5, 1)
+    flowerMeta.push(swayH, fHash, 1.0, swayH, fHash, 1.0, swayH, fHash, 1.0)
+    indices.push(v, v + 1, v + 2)
+  }
+
+  const geom = new THREE.BufferGeometry()
+  geom.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+  geom.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3))
+  geom.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2))
+  geom.setAttribute('aFlowerMeta', new THREE.Float32BufferAttribute(flowerMeta, 3))
+  geom.setIndex(indices)
+  geom.computeBoundingSphere()
+  return geom
+}
+
 /**
  * Builds an arched 7-frond Ghibli meadow fern & low woodland shrub rosette (`Dương xỉ / Bụi cỏ rừng`).
  * Uses `aBladeMeta` (`[reachFraction, frondHash]`) with `0.00m` ground-planted root at `t == 0`!
@@ -3253,8 +3313,9 @@ function populateInstancedMesh(
   return mesh
 }
 
-const FOLIAGE_CHUNK_SIZE_M = 360
-type FoliageChunkKind = 'canopy' | 'trunk'
+const FOLIAGE_CHUNK_SIZE_M = 200
+const BANANA_CHUNK_SIZE_M = 80
+type FoliageChunkKind = 'canopy' | 'trunk' | 'banana_canopy' | 'banana_trunk'
 
 interface FoliageChunkRecord {
   mesh: THREE.InstancedMesh
@@ -3279,7 +3340,8 @@ function buildSpatialChunkedInstancedLayer(
   kind: FoliageChunkKind,
   group: THREE.Group,
   chunkRecords: FoliageChunkRecord[],
-  lod1Geom?: THREE.BufferGeometry
+  lod1Geom?: THREE.BufferGeometry,
+  chunkSizeM = FOLIAGE_CHUNK_SIZE_M
 ): THREE.InstancedMesh {
   if (items.length === 0) {
     const fallback = populateInstancedMesh(geom, mat, items, baseName, castShadow)
@@ -3303,8 +3365,8 @@ function buildSpatialChunkedInstancedLayer(
   const buckets = new Map<string, { cx: number; cz: number; list: InstanceTransformColor[] }>()
   for (let i = 0; i < items.length; i++) {
     const it = items[i]
-    const cx = Math.floor(it.x / FOLIAGE_CHUNK_SIZE_M)
-    const cz = Math.floor(it.z / FOLIAGE_CHUNK_SIZE_M)
+    const cx = Math.floor(it.x / chunkSizeM)
+    const cz = Math.floor(it.z / chunkSizeM)
     const key = `${cx}:${cz}`
     let bucket = buckets.get(key)
     if (!bucket) {
@@ -3330,19 +3392,19 @@ function buildSpatialChunkedInstancedLayer(
       baseCastShadow: castShadow,
       lod0Geom: geom,
       lod1Geom,
-      minX: bb ? bb.min.x : bucket.cx * FOLIAGE_CHUNK_SIZE_M,
-      maxX: bb ? bb.max.x : (bucket.cx + 1) * FOLIAGE_CHUNK_SIZE_M,
+      minX: bb ? bb.min.x : bucket.cx * chunkSizeM,
+      maxX: bb ? bb.max.x : (bucket.cx + 1) * chunkSizeM,
       minY: bb ? bb.min.y : 0,
       maxY: bb ? bb.max.y : 200,
-      minZ: bb ? bb.min.z : bucket.cz * FOLIAGE_CHUNK_SIZE_M,
-      maxZ: bb ? bb.max.z : (bucket.cz + 1) * FOLIAGE_CHUNK_SIZE_M,
+      minZ: bb ? bb.min.z : bucket.cz * chunkSizeM,
+      maxZ: bb ? bb.max.z : (bucket.cz + 1) * chunkSizeM,
     })
   })
 
   return primaryMesh!
 }
 
-const MEADOW_CHUNK_SIZE_M = 180
+const MEADOW_CHUNK_SIZE_M = 48
 type MeadowChunkKind = 'grass' | 'wildflower' | 'fern'
 
 interface MeadowChunkRecord {
@@ -4433,6 +4495,7 @@ export function createNaHangForestsAndMeadows(
   const grassGeom = buildRibbonGrassTuftGeometry()
   const grassGeomLod1 = buildRibbonGrassTuftLod1Geometry()
   const wildflowerGeom = buildGhibliWildflowerTuftGeometry()
+  const wildflowerGeomLod1 = buildGhibliWildflowerTuftLod1Geometry()
   const fernGeom = buildMeadowFernRosetteGeometry()
 
   const canopyLeafMaterial = createPainterlyCanopyMaterial(sharedUniforms, {
@@ -4579,10 +4642,11 @@ export function createNaHangForestsAndMeadows(
     bananaFrondList,
     'NaHangBananaPalmFronds',
     true,
-    'canopy',
+    'banana_canopy',
     group,
     chunkRecords,
-    frondCrownLod1Geometry
+    frondCrownLod1Geometry,
+    BANANA_CHUNK_SIZE_M
   )
   const bananaStems = buildSpatialChunkedInstancedLayer(
     stemGeometry,
@@ -4590,9 +4654,11 @@ export function createNaHangForestsAndMeadows(
     bananaStemList,
     'NaHangBananaPseudostems',
     false,
-    'trunk',
+    'banana_trunk',
     group,
-    chunkRecords
+    chunkRecords,
+    undefined,
+    BANANA_CHUNK_SIZE_M
   )
 
   // Single 1-draw-call GPU-instanced meadow layers (permits O(1) zero-GC quality tier count scaling: 100% / 65% / 32%)
@@ -4642,7 +4708,8 @@ export function createNaHangForestsAndMeadows(
     'NaHangMeadowWildflowerChunk',
     'wildflower',
     group,
-    meadowChunkRecords
+    meadowChunkRecords,
+    wildflowerGeomLod1
   )
   buildMeadowChunkedLayer(
     fernGeom,
@@ -4695,16 +4762,20 @@ export function createNaHangForestsAndMeadows(
       qualityTier === 'high' ? 1.0 : qualityTier === 'balanced' ? ms.balancedScale : ms.fastScale
     const isFast = qualityTier === 'fast'
     const isBalanced = qualityTier === 'balanced'
-    const treeCullSq = isFast ? 920 * 920 : isBalanced ? 1100 * 1100 : 1750 * 1750
-    const trunkCullSq = isFast ? 165 * 165 : isBalanced ? 235 * 235 : 400 * 400
-    const lodSplitSq = isFast ? 115 * 115 : isBalanced ? 175 * 175 : 260 * 260
-    const canopyShadowSq = isBalanced ? 165 * 165 : 460 * 460
-    const trunkShadowSq = isBalanced ? 115 * 115 : 460 * 460
+    const treeCullSq = isFast ? 290 * 290 : isBalanced ? 320 * 320 : 1750 * 1750
+    const trunkCullSq = isFast ? 75 * 75 : isBalanced ? 85 * 85 : 400 * 400
+    const bananaCullSq = isFast ? 90 * 90 : isBalanced ? 110 * 110 : 1400 * 1400
+    const lodSplitSq = isFast ? 64 * 64 : isBalanced ? 72 * 72 : 320 * 320
+    const bananaLodSplitSq = isBalanced ? 32 * 32 : lodSplitSq
+    const canopyShadowSq = isBalanced ? 90 * 90 : 460 * 460
+    const trunkShadowSq = isBalanced ? 65 * 65 : 460 * 460
+    const bananaShadowSq = isBalanced ? 70 * 70 : 380 * 380
 
-    const grassLod0Sq = isFast ? -1 : isBalanced ? 38 * 38 : 52 * 52
-    const grassMaxSq = isFast ? 88 * 88 : isBalanced ? 155 * 155 : 215 * 215
-    const wildflowerMaxSq = isFast ? 75 * 75 : isBalanced ? 135 * 135 : 195 * 195
-    const fernMaxSq = isFast ? 105 * 105 : isBalanced ? 170 * 170 : 240 * 240
+    const grassLod0Sq = isFast ? -1 : isBalanced ? 23 * 23 : 68 * 68
+    const grassMaxSq = isFast ? 50 * 50 : isBalanced ? 54 * 54 : 215 * 215
+    const wildflowerLod0Sq = isFast ? -1 : isBalanced ? 23 * 23 : 105 * 105
+    const wildflowerMaxSq = isFast ? 44 * 44 : isBalanced ? 48 * 48 : 195 * 195
+    const fernMaxSq = isFast ? 56 * 56 : isBalanced ? 60 * 60 : 240 * 240
 
     if (!hasCameraPos) {
       grassMeadowMesh.visible = grassMeadowMesh.count > 0
@@ -4737,21 +4808,27 @@ export function createNaHangForestsAndMeadows(
         else if (camZ > rec.maxZ) dz = camZ - rec.maxZ
 
         const distSq = dx * dx + dy * dy + dz * dz
+        const dcx = camX - (rec.minX + rec.maxX) * 0.5
+        const dcy = camY - (rec.minY + rec.maxY) * 0.5
+        const dcz = camZ - (rec.minZ + rec.maxZ) * 0.5
+        const centerDistSq = dcx * dcx + dcy * dcy + dcz * dcz
         if (rec.kind === 'grass') {
           if (distSq > grassMaxSq) {
             rec.mesh.visible = false
-          } else if (distSq <= grassLod0Sq) {
+          } else if (centerDistSq <= grassLod0Sq) {
             if (rec.mesh.geometry !== rec.lod0Geom) {
               rec.mesh.geometry = rec.lod0Geom
             }
-            rec.mesh.count = Math.max(1, Math.round(rec.baseCount * tierScale))
+            const lod0TierMult = isBalanced ? 0.55 : 1.0
+            rec.mesh.count = Math.max(1, Math.round(rec.baseCount * tierScale * lod0TierMult))
             rec.mesh.visible = true
           } else {
             const targetGeom = rec.lod1Geom ?? rec.lod0Geom
             if (rec.mesh.geometry !== targetGeom) {
               rec.mesh.geometry = targetGeom
             }
-            rec.mesh.count = Math.max(1, Math.round(rec.baseCount * tierScale * 0.8))
+            const lod1TierMult = isBalanced ? 0.68 : 0.8
+            rec.mesh.count = Math.max(1, Math.round(rec.baseCount * tierScale * lod1TierMult))
             rec.mesh.visible = true
           }
         } else {
@@ -4759,6 +4836,12 @@ export function createNaHangForestsAndMeadows(
           const visible = distSq <= maxSq
           rec.mesh.visible = visible
           if (visible) {
+            if (rec.kind === 'wildflower' && rec.lod1Geom) {
+              const targetGeom = centerDistSq <= wildflowerLod0Sq ? rec.lod0Geom : rec.lod1Geom
+              if (rec.mesh.geometry !== targetGeom) {
+                rec.mesh.geometry = targetGeom
+              }
+            }
             rec.mesh.count = Math.max(1, Math.round(rec.baseCount * tierScale))
           }
         }
@@ -4775,7 +4858,7 @@ export function createNaHangForestsAndMeadows(
       if (!hasCameraPos) {
         rec.mesh.visible = true
         rec.mesh.castShadow = isFast ? false : rec.baseCastShadow
-        if (rec.kind === 'canopy' && rec.mesh.geometry !== rec.lod0Geom) {
+        if ((rec.kind === 'canopy' || rec.kind === 'banana_canopy') && rec.mesh.geometry !== rec.lod0Geom) {
           rec.mesh.geometry = rec.lod0Geom
         }
         continue
@@ -4794,18 +4877,30 @@ export function createNaHangForestsAndMeadows(
       else if (camZ > rec.maxZ) dz = camZ - rec.maxZ
 
       const distSq = dx * dx + dy * dy + dz * dz
-      const visible = rec.kind === 'trunk' ? distSq <= trunkCullSq : distSq <= treeCullSq
+      const dcx = camX - (rec.minX + rec.maxX) * 0.5
+      const dcy = camY - (rec.minY + rec.maxY) * 0.5
+      const dcz = camZ - (rec.minZ + rec.maxZ) * 0.5
+      const centerDistSq = dcx * dcx + dcy * dcy + dcz * dcz
+      const visible =
+        rec.kind === 'trunk'
+          ? distSq <= trunkCullSq
+          : rec.kind === 'banana_canopy' || rec.kind === 'banana_trunk'
+            ? distSq <= bananaCullSq
+            : distSq <= treeCullSq
       rec.mesh.visible = visible
-      if (rec.kind === 'canopy') {
-        const targetGeom = rec.lod1Geom && distSq > lodSplitSq ? rec.lod1Geom : rec.lod0Geom
+      if (rec.kind === 'canopy' || rec.kind === 'banana_canopy') {
+        const splitSq = rec.kind === 'banana_canopy' ? bananaLodSplitSq : lodSplitSq
+        const targetGeom = rec.lod1Geom && centerDistSq > splitSq ? rec.lod1Geom : rec.lod0Geom
         if (rec.mesh.geometry !== targetGeom) {
           rec.mesh.geometry = targetGeom
         }
       }
       if (isFast || !visible || !rec.baseCastShadow) {
         rec.mesh.castShadow = false
-      } else if (rec.kind === 'trunk') {
+      } else if (rec.kind === 'trunk' || rec.kind === 'banana_trunk') {
         rec.mesh.castShadow = distSq <= trunkShadowSq
+      } else if (rec.kind === 'banana_canopy') {
+        rec.mesh.castShadow = distSq <= bananaShadowSq
       } else {
         rec.mesh.castShadow = distSq <= canopyShadowSq
       }
@@ -4868,6 +4963,7 @@ export function createNaHangForestsAndMeadows(
     grassGeom.dispose()
     grassGeomLod1.dispose()
     wildflowerGeom.dispose()
+    wildflowerGeomLod1.dispose()
     fernGeom.dispose()
 
     canopyLeafMaterial.dispose()

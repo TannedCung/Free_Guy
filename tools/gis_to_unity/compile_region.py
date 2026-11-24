@@ -20,7 +20,9 @@ from __future__ import annotations
 
 import argparse
 from collections import deque
+import copy
 from datetime import datetime, timezone
+import hashlib
 import json
 import math
 from pathlib import Path
@@ -43,10 +45,14 @@ from tools.gis_to_unity.region_schema import (
     BreezeAndKomorebiManifest,
     BuildingFootprintManifest,
     CameraPresetManifest,
+    CameraPresetsSpecManifest,
+    CameraStationPoseManifest,
+    CoupledMechanicsManifest,
     EcologicalZoneManifest,
     GeoMetaManifest,
     HillsideTerraceManifest,
     KineticCorridorManifest,
+    KineticCorridorsSpecManifest,
     LandmarkAnchorManifest,
     NavEdgeManifest,
     NavGraphManifest,
@@ -70,7 +76,25 @@ from tools.gis_to_unity.region_schema import (
 )
 
 DEFAULT_BREEZE_KOMOREBI_REL_PATH = (
-    "frontend/src/world3d_nahang/data/ghibli_breeze_and_komorebi.json"
+    "regions/na_hang/ghibli_breeze_and_komorebi.json"
+)
+DEFAULT_DETAIL_PLACEMENTS_REL_PATH = (
+    "regions/na_hang/ghibli_detail_placements.json"
+)
+DEFAULT_FIELDS_SPEC_REL_PATH = (
+    "regions/na_hang/nahang_fields_spec.json"
+)
+DEFAULT_VIVID_PONDS_REL_PATH = (
+    "regions/na_hang/ghibli_vivid_ponds.json"
+)
+DEFAULT_CAMERA_PRESETS_REL_PATH = (
+    "regions/na_hang/camera_presets.json"
+)
+DEFAULT_COUPLED_MECHANICS_REL_PATH = (
+    "regions/na_hang/coupled_mechanics.json"
+)
+DEFAULT_KINETIC_CORRIDORS_REL_PATH = (
+    "regions/na_hang/kinetic_corridors.json"
 )
 
 Vec2 = Tuple[float, float]
@@ -708,6 +732,321 @@ def compile_breeze_and_komorebi_manifest(
     )
 
 
+def _negate_flat_xz_pairs_in_place(flat_coords: List[float]) -> None:
+    """Negates every odd-indexed Z coordinate in a packed `[x0, z0, x1, z1, ...]` array."""
+    for idx in range(1, len(flat_coords), 2):
+        flat_coords[idx] = round(-float(flat_coords[idx]), 4)
+
+
+def compile_vivid_ponds_for_unity(spec_json_path: Path) -> Dict[str, Any]:
+    """Loads canonical RH `ghibli_vivid_ponds.json`, strips ponds flagged
+    `unitySkipInMeshPass`, and converts coordinates ONCE from Three.js RH to Unity LH
+    (`z_u = -z_three`, `yaw_u = -yaw_three`, `dirXZ_u = [x, -z]`, angles negated).
+    """
+    raw = json.loads(spec_json_path.read_text(encoding="utf-8"))
+    out = copy.deepcopy(raw)
+    is_three_rh = out.get("coordinateSystem", "three_right_handed_y_up") == "three_right_handed_y_up"
+
+    kept_ponds: List[Dict[str, Any]] = []
+    for pond in out.get("ponds", []):
+        if pond.get("unitySkipInMeshPass"):
+            continue
+        p = copy.deepcopy(pond)
+        p.pop("unitySkipInMeshPass", None)
+        if is_three_rh:
+            cx, cz = p.get("centerXZ", [0.0, 0.0])
+            ux, uz = three_rh_to_unity_lh_xz(float(cx), float(cz))
+            p["centerXZ"] = [round(ux, 4), round(uz, 4)]
+            p["yawRad"] = round(-float(p.get("yawRad", 0.0)), 6)
+            dx, dz = p.get("currentDirXZ", [1.0, 0.0])
+            fx, fz = three_rh_to_unity_lh_xz(float(dx), float(dz))
+            p["currentDirXZ"] = [round(fx, 4), round(fz, 4)]
+            p["celShadowAngleRad"] = round(-float(p.get("celShadowAngleRad", 0.0)), 6)
+            if isinstance(p.get("weir"), dict) and "upstreamAngleRad" in p["weir"]:
+                p["weir"]["upstreamAngleRad"] = round(
+                    -float(p["weir"]["upstreamAngleRad"]), 6
+                )
+            for log in p.get("driftwoodLogs", []):
+                ox, oz = log.get("localOffsetXZ", [0.0, 0.0])
+                lu_x, lu_z = three_rh_to_unity_lh_xz(float(ox), float(oz))
+                log["localOffsetXZ"] = [round(lu_x, 4), round(lu_z, 4)]
+                log["yawRad"] = round(-float(log.get("yawRad", 0.0)), 6)
+        kept_ponds.append(p)
+
+    out["ponds"] = kept_ponds
+    out["coordinateSystem"] = "unity_left_handed_y_up"
+    out["unityHandednessRule"] = (
+        "Pre-converted ONCE by tools/gis_to_unity/compile_region.py "
+        "(x_unity = x_three, y_unity = y_three, z_unity = -z_three, "
+        "yaw_unity = -yaw_three, angles & flow/local Z negated); "
+        "DO NOT re-flip when coordinateSystem == unity_left_handed_y_up."
+    )
+    return out
+
+
+def compile_detail_placements_for_unity(spec_json_path: Path) -> Dict[str, Any]:
+    """Loads canonical RH `ghibli_detail_placements.json` and emits pre-converted
+    Unity LH coordinates (`z -> -z`, `yawRad -> -yawRad`) with
+    `coordinateSystem = "unity_left_handed_y_up"`.
+    """
+    raw = json.loads(spec_json_path.read_text(encoding="utf-8"))
+    out = copy.deepcopy(raw)
+    is_three_rh = out.get("coordinateSystem", "three_right_handed_y_up") == "three_right_handed_y_up"
+
+    if is_three_rh:
+        for bridge in out.get("bridgeDecks", []):
+            bridge["az"] = round(-float(bridge.get("az", 0.0)), 4)
+            bridge["bz"] = round(-float(bridge.get("bz", 0.0)), 4)
+        for road in out.get("roadCorridors", []):
+            pts = road.get("pointsXZ")
+            if isinstance(pts, list):
+                _negate_flat_xz_pairs_in_place(pts)
+        for circle in out.get("waterAvoidCircles", []):
+            circle["z"] = round(-float(circle.get("z", 0.0)), 4)
+        for box in out.get("exclusionBoxes", []):
+            box["z"] = round(-float(box.get("z", 0.0)), 4)
+            box["yawRad"] = round(-float(box.get("yawRad", 0.0)), 6)
+        for zone in out.get("botanicalZones", []):
+            zone["centerZ"] = round(-float(zone.get("centerZ", 0.0)), 4)
+            zone["yawRad"] = round(-float(zone.get("yawRad", 0.0)), 6)
+            wpts = zone.get("waypointsXZ")
+            if isinstance(wpts, list):
+                _negate_flat_xz_pairs_in_place(wpts)
+        for hero in out.get("heroPlacements", []):
+            hero["z"] = round(-float(hero.get("z", 0.0)), 4)
+            hero["yawRad"] = round(-float(hero.get("yawRad", 0.0)), 6)
+        for line in out.get("utilityPoleLines", []):
+            sockets = line.get("socketsLocalXYZ")
+            if isinstance(sockets, list):
+                for s_idx in range(2, len(sockets), 3):
+                    sockets[s_idx] = round(-float(sockets[s_idx]), 4)
+            for pole in line.get("poles", []):
+                pole["z"] = round(-float(pole.get("z", 0.0)), 4)
+                pole["yawRad"] = round(-float(pole.get("yawRad", 0.0)), 6)
+
+    out["coordinateSystem"] = "unity_left_handed_y_up"
+    out["unityHandednessRule"] = (
+        "Pre-converted ONCE by tools/gis_to_unity/compile_region.py "
+        "(x_unity = x_three, y_unity = y_three, z_unity = -z_three, "
+        "yaw_unity = -yaw_three); DO NOT flip Z or yaw again when "
+        "coordinateSystem == unity_left_handed_y_up."
+    )
+    return out
+
+
+def _flip_bbox_xz_to_unity(bbox: Sequence[float]) -> List[float]:
+    """Converts `[minX, minZ_three, maxX, maxZ_three]` into `[minX, -maxZ_three, maxX, -minZ_three]`."""
+    return [
+        round(float(bbox[0]), 4),
+        round(-float(bbox[3]), 4),
+        round(float(bbox[2]), 4),
+        round(-float(bbox[1]), 4),
+    ]
+
+
+def compile_nahang_fields_spec_for_unity(spec_json_path: Path) -> Dict[str, Any]:
+    """Loads canonical RH `nahang_fields_spec.json` and converts parcel geometry & zone
+    bounding boxes ONCE from Three.js RH to Unity LH (`z_u = -z_three`).
+    """
+    raw = json.loads(spec_json_path.read_text(encoding="utf-8"))
+    out = copy.deepcopy(raw)
+    is_three_rh = (
+        out.get("coordinateSystem", "three_right_handed_y_up")
+        == "three_right_handed_y_up"
+    )
+
+    if is_three_rh:
+        for zone in out.get("zones", []):
+            bbox = zone.get("bboxXZ")
+            if isinstance(bbox, list) and len(bbox) == 4:
+                zone["bboxXZ"] = _flip_bbox_xz_to_unity(bbox)
+
+        for parcel in out.get("parcels", []):
+            for vec_key in ("contourTangentXZ", "centerXZ"):
+                vec = parcel.get(vec_key)
+                if isinstance(vec, list) and len(vec) >= 2:
+                    ux, uz = three_rh_to_unity_lh_xz(float(vec[0]), float(vec[1]))
+                    parcel[vec_key] = [round(ux, 4), round(uz, 4)]
+
+            p_bbox = parcel.get("bboxXZ")
+            if isinstance(p_bbox, list) and len(p_bbox) == 4:
+                parcel["bboxXZ"] = _flip_bbox_xz_to_unity(p_bbox)
+
+            for rail_key in ("upperRailXZ", "lowerRailXZ", "verticesXZ"):
+                pts = parcel.get(rail_key)
+                if isinstance(pts, list):
+                    parcel[rail_key] = [
+                        [round(float(pt[0]), 4), round(-float(pt[1]), 4)]
+                        for pt in pts
+                        if isinstance(pt, list) and len(pt) >= 2
+                    ]
+
+            flat_pts = parcel.get("flatVerticesXZ")
+            if isinstance(flat_pts, list):
+                _negate_flat_xz_pairs_in_place(flat_pts)
+
+    out["coordinateSystem"] = "unity_left_handed_y_up"
+    out["unityHandednessRule"] = (
+        "Pre-converted ONCE by tools/gis_to_unity/compile_region.py "
+        "(x_unity = x_three, y_unity = y_three, z_unity = -z_three, "
+        "bboxXZ Z bounds negated and swapped); DO NOT re-flip when "
+        "coordinateSystem == unity_left_handed_y_up."
+    )
+    return out
+
+
+def _flip_xyz_to_unity(xyz: Sequence[float], is_three_rh: bool) -> Tuple[float, float, float]:
+    x = float(xyz[0])
+    y = float(xyz[1])
+    z = -float(xyz[2]) if is_three_rh else float(xyz[2])
+    return (round(x, 2), round(y, 2), round(z, 2))
+
+
+def compile_camera_presets_spec(
+    spec_json_path: Path,
+    override_core_presets_lh: Optional[List[CameraPresetManifest]] = None,
+) -> Tuple[CameraPresetsSpecManifest, Dict[str, Any]]:
+    """Validates canonical `camera_presets.json` and emits pre-converted Unity LH dict."""
+    src = CameraPresetsSpecManifest.model_validate_json(
+        spec_json_path.read_text(encoding="utf-8")
+    )
+    is_three_rh = src.coordinateSystem == "three_right_handed_y_up"
+
+    lh_dict = src.model_dump()
+    lh_dict["coordinateSystem"] = "unity_left_handed_y_up"
+    lh_dict["unityHandednessRule"] = (
+        "Pre-converted ONCE by tools/gis_to_unity/compile_region.py "
+        "(pos_xyz/target_xyz z_u = -z_three); unityWorkshopLocalViews are already in "
+        "Unity workshop local coordinates."
+    )
+
+    cfg = lh_dict.get("controllerConfig", {})
+    if "overviewDefaultPivot" in cfg:
+        cfg["overviewDefaultPivot"] = list(
+            _flip_xyz_to_unity(cfg["overviewDefaultPivot"], is_three_rh)
+        )
+
+    if override_core_presets_lh is not None:
+        lh_dict["presets"] = [p.model_dump() for p in override_core_presets_lh]
+    else:
+        for p in lh_dict.get("presets", []):
+            p["pos_xyz"] = list(_flip_xyz_to_unity(p["pos_xyz"], is_three_rh))
+            p["target_xyz"] = list(_flip_xyz_to_unity(p["target_xyz"], is_three_rh))
+
+    for group_key in ("extraPresets", "closeupPresets", "stationPoses"):
+        for item in lh_dict.get(group_key, []):
+            item["pos_xyz"] = list(_flip_xyz_to_unity(item["pos_xyz"], is_three_rh))
+            item["target_xyz"] = list(_flip_xyz_to_unity(item["target_xyz"], is_three_rh))
+
+    return src, lh_dict
+
+
+def compile_coupled_mechanics_spec(
+    spec_json_path: Path,
+) -> Tuple[CoupledMechanicsManifest, Dict[str, Any]]:
+    """Validates canonical `coupled_mechanics.json` and emits Unity LH resource dict."""
+    src = CoupledMechanicsManifest.model_validate_json(
+        spec_json_path.read_text(encoding="utf-8")
+    )
+    lh_dict = src.model_dump()
+    lh_dict["coordinateSystem"] = "unity_left_handed_y_up"
+    lh_dict["unityHandednessRule"] = (
+        "Validated ONCE by tools/gis_to_unity/compile_region.py. Local workshop axes keep +Z as "
+        "front boardwalk in both engines; worldPlacements keep Three RH (-633, 66.2, 226) and "
+        "Unity LH (-492, 42.6, -380) separate."
+    )
+    return src, lh_dict
+
+
+def compile_kinetic_corridors_manifest(
+    spec_json_path: Path,
+    roads_manifest: List[RoadSplineManifest],
+    projector_rh_fn: Optional[Callable[[float, float], Vec2]] = None,
+    reservoir_water_y: float = 92.0,
+    tailrace_water_y: float = 42.0,
+) -> List[KineticCorridorManifest]:
+    """Loads `kinetic_corridors.json` (RH) and bakes Left-Handed Unity `z_u = -z_three`
+    corridors for `world_vectors.json`."""
+    src = KineticCorridorsSpecManifest.model_validate_json(
+        spec_json_path.read_text(encoding="utf-8")
+    )
+    is_three_rh = src.coordinateSystem == "three_right_handed_y_up"
+    roads_by_id = {rd.id: rd for rd in roads_manifest}
+
+    compiled: List[KineticCorridorManifest] = []
+    for entry in src.corridors:
+        knots_u: List[SplineKnot3D] = []
+        if entry.sourceRoadId and entry.sourceRoadId in roads_by_id:
+            road_knots = roads_by_id[entry.sourceRoadId].knots
+            start_idx = int(len(road_knots) * max(0.0, entry.knotSliceStartFraction))
+            knots_u = list(road_knots[start_idx:])
+        elif entry.knots:
+            knots_u = [
+                SplineKnot3D(
+                    x=round(float(k.x), 2),
+                    y=round(float(k.y), 2),
+                    z=round(-float(k.z), 2) if is_three_rh else round(float(k.z), 2),
+                    on_deck=k.on_deck,
+                    station_m=round(float(k.station_m), 2),
+                )
+                for k in entry.knots
+            ]
+        elif entry.realMeterKnotsXZ and projector_rh_fn is not None:
+            water_y = (
+                reservoir_water_y
+                if entry.waterDatum == "reservoir_water_y"
+                else tailrace_water_y
+            )
+            for idx, (rx, rz) in enumerate(entry.realMeterKnotsXZ):
+                px, pz_rh = projector_rh_fn(float(rx), float(rz))
+                knots_u.append(
+                    SplineKnot3D(
+                        x=round(px, 2),
+                        y=water_y,
+                        z=round(-pz_rh, 2),
+                        station_m=float(idx * entry.stationStepM),
+                    )
+                )
+
+        compiled.append(
+            KineticCorridorManifest(
+                id=entry.id,
+                name=entry.name,
+                focal_zone=entry.focal_zone,
+                closed=entry.closed,
+                fillet_radius_m=entry.fillet_radius_m,
+                lane_offset_m=entry.lane_offset_m,
+                default_speed_mps=entry.default_speed_mps,
+                knots=knots_u,
+            )
+        )
+    return compiled
+
+
+def _ensure_text_asset_meta(asset_path: Path) -> None:
+    meta_path = Path(f"{asset_path}.meta")
+    if meta_path.exists():
+        return
+    guid = hashlib.md5(f"FreeGuy/{asset_path.name}".encode("utf-8")).hexdigest()
+    meta_path.write_text(
+        "fileFormatVersion: 2\n"
+        f"guid: {guid}\n"
+        "TextScriptImporter:\n"
+        "  externalObjects: {}\n"
+        "  userData:\n"
+        "  assetBundleName:\n"
+        "  assetBundleVariant:\n",
+        encoding="utf-8",
+    )
+
+
+def _write_json_if_changed(target_path: Path, payload_text: str) -> None:
+    target_path.parent.mkdir(parents=True, exist_ok=True)
+    if target_path.exists() and target_path.read_text(encoding="utf-8") == payload_text:
+        return
+    target_path.write_text(payload_text, encoding="utf-8")
+
+
 # ============================================================================
 # Core Region Compiler
 # ============================================================================
@@ -717,6 +1056,8 @@ def compile_region_bundle(
     spec_path: Path,
     out_dir: Optional[Path] = None,
     fetch_live: bool = False,
+    unity_resources_dir: Optional[Path] = None,
+    public_regions_dir: Optional[Path] = None,
 ) -> WorldVectorsManifest:
     repo_root = Path(__file__).resolve().parents[2]
     spec_data = yaml.safe_load(spec_path.read_text(encoding="utf-8"))
@@ -2479,82 +2820,95 @@ def compile_region_bundle(
         )
 
     # --- 4 Concentrated Kinetic Corridors (>= 85% Focal Motion) ---
-    kinetic_corridors_manifest: List[KineticCorridorManifest] = [
-        KineticCorridorManifest(
-            id="corridor_dam_crest_scooters",
-            name="Dam Crest & Spillway Scooter Loop",
-            focal_zone="dam_spillway_grid",
-            closed=True,
-            fillet_radius_m=5.0,
-            lane_offset_m=1.6,
-            default_speed_mps=7.2,
-            knots=roads_manifest[1].knots,
-        ),
-        KineticCorridorManifest(
-            id="corridor_hao_nam_reservoir_cruisers",
-            name="Hào Nam Cove -> Floating Village Tour Boat Loop",
-            focal_zone="bridge_pier_waterfront",
-            closed=True,
-            fillet_radius_m=18.0,
-            lane_offset_m=0.0,
-            default_speed_mps=4.6,
-            knots=[
-                SplineKnot3D(
-                    x=round(px, 2),
-                    y=reservoir_water_y,
-                    z=round(-pz, 2),
-                    station_m=float(i * 120),
-                )
-                for i, (px, pz) in enumerate(
-                    [
-                        proj_rh(-295.0, -370.0),
-                        proj_rh(-110.0, -520.0),
-                        proj_rh(65.0, -610.0),
-                        proj_rh(145.0, -760.0),
-                        proj_rh(210.0, -420.0),
-                        proj_rh(15.0, -245.0),
-                    ]
-                )
-            ],
-        ),
-        KineticCorridorManifest(
-            id="corridor_town_bridge_cafe_promenade",
-            name="QL279 Bridge, La Cà Quán & Na Hang Camping Loop",
-            focal_zone="town_cafe_promenade",
-            closed=True,
-            fillet_radius_m=6.0,
-            lane_offset_m=1.8,
-            default_speed_mps=6.8,
-            knots=roads_manifest[0].knots[len(roads_manifest[0].knots) // 3 :],
-        ),
-        KineticCorridorManifest(
-            id="corridor_song_gam_sampan_loop",
-            name="Sông Gâm Downstream Wooden Sampan Loop",
-            focal_zone="camping_meadow_overlook",
-            closed=True,
-            fillet_radius_m=14.0,
-            lane_offset_m=0.0,
-            default_speed_mps=2.8,
-            knots=[
-                SplineKnot3D(
-                    x=round(px, 2),
-                    y=tailrace_water_y,
-                    z=round(-pz, 2),
-                    station_m=float(i * 95),
-                )
-                for i, (px, pz) in enumerate(
-                    [
-                        proj_rh(-465.0, 415.0),
-                        proj_rh(-720.0, 500.0),
-                        proj_rh(-985.0, 618.0),
-                        proj_rh(-1115.0, 710.0),
-                        proj_rh(-940.0, 600.0),
-                        proj_rh(-685.0, 478.0),
-                    ]
-                )
-            ],
-        ),
-    ]
+    kinetic_corridors_rel = (
+        spec.kinetic_corridors_spec_json or DEFAULT_KINETIC_CORRIDORS_REL_PATH
+    )
+    kinetic_corridors_path = repo_root / kinetic_corridors_rel
+    if spec.kinetic_corridors_spec_json is not None or kinetic_corridors_path.exists():
+        kinetic_corridors_manifest = compile_kinetic_corridors_manifest(
+            kinetic_corridors_path,
+            roads_manifest=roads_manifest,
+            projector_rh_fn=proj_rh,
+            reservoir_water_y=reservoir_water_y,
+            tailrace_water_y=tailrace_water_y,
+        )
+    else:
+        kinetic_corridors_manifest = [
+            KineticCorridorManifest(
+                id="corridor_dam_crest_scooters",
+                name="Dam Crest & Spillway Scooter Loop",
+                focal_zone="dam_spillway_grid",
+                closed=True,
+                fillet_radius_m=5.0,
+                lane_offset_m=1.6,
+                default_speed_mps=7.2,
+                knots=roads_manifest[1].knots,
+            ),
+            KineticCorridorManifest(
+                id="corridor_hao_nam_reservoir_cruisers",
+                name="Hào Nam Cove -> Floating Village Tour Boat Loop",
+                focal_zone="bridge_pier_waterfront",
+                closed=True,
+                fillet_radius_m=18.0,
+                lane_offset_m=0.0,
+                default_speed_mps=4.6,
+                knots=[
+                    SplineKnot3D(
+                        x=round(px, 2),
+                        y=reservoir_water_y,
+                        z=round(-pz, 2),
+                        station_m=float(i * 120),
+                    )
+                    for i, (px, pz) in enumerate(
+                        [
+                            proj_rh(-295.0, -370.0),
+                            proj_rh(-110.0, -520.0),
+                            proj_rh(65.0, -610.0),
+                            proj_rh(145.0, -760.0),
+                            proj_rh(210.0, -420.0),
+                            proj_rh(15.0, -245.0),
+                        ]
+                    )
+                ],
+            ),
+            KineticCorridorManifest(
+                id="corridor_town_bridge_cafe_promenade",
+                name="QL279 Bridge, La Cà Quán & Na Hang Camping Loop",
+                focal_zone="town_cafe_promenade",
+                closed=True,
+                fillet_radius_m=6.0,
+                lane_offset_m=1.8,
+                default_speed_mps=6.8,
+                knots=roads_manifest[0].knots[len(roads_manifest[0].knots) // 3 :],
+            ),
+            KineticCorridorManifest(
+                id="corridor_song_gam_sampan_loop",
+                name="Sông Gâm Downstream Wooden Sampan Loop",
+                focal_zone="camping_meadow_overlook",
+                closed=True,
+                fillet_radius_m=14.0,
+                lane_offset_m=0.0,
+                default_speed_mps=2.8,
+                knots=[
+                    SplineKnot3D(
+                        x=round(px, 2),
+                        y=tailrace_water_y,
+                        z=round(-pz, 2),
+                        station_m=float(i * 95),
+                    )
+                    for i, (px, pz) in enumerate(
+                        [
+                            proj_rh(-465.0, 415.0),
+                            proj_rh(-720.0, 500.0),
+                            proj_rh(-985.0, 618.0),
+                            proj_rh(-1115.0, 710.0),
+                            proj_rh(-940.0, 600.0),
+                            proj_rh(-685.0, 478.0),
+                        ]
+                    )
+                ],
+            ),
+        ]
 
     # --- 10 Authentic Na Hang Ecological Fauna Zones in Unity Space ---
     def ring_waypoints_u(cx: float, cz: float, rx_m: float, rz_m: float) -> List[Vec2]:
@@ -2911,6 +3265,60 @@ def compile_region_bundle(
             breeze_komorebi_path, sample_height_u=sample_core_height_u
         )
 
+    camera_presets_rel = spec.camera_presets_spec_json or DEFAULT_CAMERA_PRESETS_REL_PATH
+    camera_presets_path = repo_root / camera_presets_rel
+    extra_camera_presets_manifest: List[CameraPresetManifest] = []
+    closeup_presets_manifest: List[CameraPresetManifest] = []
+    camera_station_poses_manifest: List[CameraStationPoseManifest] = []
+    camera_presets_lh_dict: Optional[Dict[str, Any]] = None
+    if spec.camera_presets_spec_json is not None or camera_presets_path.exists():
+        _, camera_presets_lh_dict = compile_camera_presets_spec(
+            camera_presets_path, override_core_presets_lh=camera_presets_manifest
+        )
+        extra_camera_presets_manifest = [
+            CameraPresetManifest(
+                id=p["id"],
+                key_label=p.get("key_label", ""),
+                short_label=p.get("short_label", ""),
+                pos_xyz=tuple(p["pos_xyz"]),
+                target_xyz=tuple(p["target_xyz"]),
+            )
+            for p in camera_presets_lh_dict.get("extraPresets", [])
+        ]
+        closeup_presets_manifest = [
+            CameraPresetManifest(
+                id=p["id"],
+                key_label=p.get("key_label", ""),
+                short_label=p.get("short_label", ""),
+                pos_xyz=tuple(p["pos_xyz"]),
+                target_xyz=tuple(p["target_xyz"]),
+            )
+            for p in camera_presets_lh_dict.get("closeupPresets", [])
+        ]
+        camera_station_poses_manifest = [
+            CameraStationPoseManifest(
+                id=s["id"],
+                aliases=list(s.get("aliases", [])),
+                pos_xyz=tuple(s["pos_xyz"]),
+                target_xyz=tuple(s["target_xyz"]),
+            )
+            for s in camera_presets_lh_dict.get("stationPoses", [])
+        ]
+
+    coupled_mechanics_rel = (
+        spec.coupled_mechanics_spec_json or DEFAULT_COUPLED_MECHANICS_REL_PATH
+    )
+    coupled_mechanics_path = repo_root / coupled_mechanics_rel
+    coupled_mechanics_manifest: Optional[CoupledMechanicsManifest] = None
+    coupled_mechanics_lh_dict: Optional[Dict[str, Any]] = None
+    if spec.coupled_mechanics_spec_json is not None or coupled_mechanics_path.exists():
+        _, coupled_mechanics_lh_dict = compile_coupled_mechanics_spec(
+            coupled_mechanics_path
+        )
+        coupled_mechanics_manifest = CoupledMechanicsManifest.model_validate(
+            coupled_mechanics_lh_dict
+        )
+
     manifest = WorldVectorsManifest(
         generated_at=datetime.now(timezone.utc).isoformat(),
         meta=meta_manifest,
@@ -2933,13 +3341,114 @@ def compile_region_bundle(
         kinetic_corridors=kinetic_corridors_manifest,
         ecological_zones=ecological_zones_manifest,
         camera_presets=camera_presets_manifest,
+        extra_camera_presets=extra_camera_presets_manifest,
+        closeup_presets=closeup_presets_manifest,
+        camera_station_poses=camera_station_poses_manifest,
         nav_graph=NavGraphManifest(nodes=nav_nodes, edges=nav_edges),
         breeze_and_komorebi=breeze_komorebi_manifest,
+        coupled_mechanics=coupled_mechanics_manifest,
     )
 
     (bundle_dir / "world_vectors.json").write_text(
         manifest.model_dump_json(indent=2), encoding="utf-8"
     )
+
+    detail_placements_path = repo_root / (
+        spec.detail_placements_spec_json or DEFAULT_DETAIL_PLACEMENTS_REL_PATH
+    )
+    fields_spec_path = repo_root / (
+        spec.fields_spec_json or DEFAULT_FIELDS_SPEC_REL_PATH
+    )
+    vivid_ponds_path = repo_root / (
+        spec.vivid_ponds_spec_json or DEFAULT_VIVID_PONDS_REL_PATH
+    )
+
+    target_unity_res_dir = (
+        unity_resources_dir
+        if unity_resources_dir is not None
+        else (
+            (repo_root / "unity_client" / "Assets" / "_FreeGuy" / "Resources")
+            if out_dir is None
+            else None
+        )
+    )
+    if target_unity_res_dir is not None:
+        target_unity_res_dir.mkdir(parents=True, exist_ok=True)
+        if detail_placements_path.exists():
+            dp_out = target_unity_res_dir / "ghibli_detail_placements.json"
+            _write_json_if_changed(
+                dp_out,
+                json.dumps(
+                    compile_detail_placements_for_unity(detail_placements_path),
+                    indent=2,
+                    ensure_ascii=False,
+                )
+                + "\n",
+            )
+            _ensure_text_asset_meta(dp_out)
+        if fields_spec_path.exists():
+            fs_out = target_unity_res_dir / "nahang_fields_spec.json"
+            _write_json_if_changed(
+                fs_out,
+                json.dumps(
+                    compile_nahang_fields_spec_for_unity(fields_spec_path),
+                    indent=2,
+                    ensure_ascii=False,
+                )
+                + "\n",
+            )
+            _ensure_text_asset_meta(fs_out)
+        if vivid_ponds_path.exists():
+            vp_out = target_unity_res_dir / "ghibli_vivid_ponds.json"
+            _write_json_if_changed(
+                vp_out,
+                json.dumps(
+                    compile_vivid_ponds_for_unity(vivid_ponds_path),
+                    indent=2,
+                    ensure_ascii=False,
+                )
+                + "\n",
+            )
+            _ensure_text_asset_meta(vp_out)
+        if camera_presets_lh_dict is not None:
+            cp_out = target_unity_res_dir / "camera_presets.json"
+            _write_json_if_changed(
+                cp_out,
+                json.dumps(camera_presets_lh_dict, indent=2, ensure_ascii=False) + "\n",
+            )
+            _ensure_text_asset_meta(cp_out)
+        if coupled_mechanics_lh_dict is not None:
+            cm_out = target_unity_res_dir / "coupled_mechanics.json"
+            _write_json_if_changed(
+                cm_out,
+                json.dumps(coupled_mechanics_lh_dict, indent=2, ensure_ascii=False) + "\n",
+            )
+            _ensure_text_asset_meta(cm_out)
+
+    target_public_dir = (
+        public_regions_dir
+        if public_regions_dir is not None
+        else (
+            (repo_root / "frontend" / "public" / "regions" / spec.slug)
+            if out_dir is None
+            else None
+        )
+    )
+    if target_public_dir is not None:
+        target_public_dir.mkdir(parents=True, exist_ok=True)
+        for src_path in (
+            blueprint_path,
+            breeze_komorebi_path,
+            detail_placements_path,
+            fields_spec_path,
+            vivid_ponds_path,
+            camera_presets_path,
+            coupled_mechanics_path,
+            kinetic_corridors_path,
+        ):
+            if src_path.exists():
+                dst_path = target_public_dir / src_path.name
+                _write_json_if_changed(dst_path, src_path.read_text(encoding="utf-8"))
 
     _render_diagnostic_sheet(
         bundle_dir=bundle_dir,

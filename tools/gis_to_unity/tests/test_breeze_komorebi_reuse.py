@@ -1,7 +1,7 @@
 """Cross-engine reuse tests for Studio Ghibli Breeze & Komorebi single-source spec.
 
 Verifies:
-  1. `frontend/src/world3d_nahang/data/ghibli_breeze_and_komorebi.json` schema, harmonic constants,
+  1. `regions/na_hang/ghibli_breeze_and_komorebi.json` schema, harmonic constants,
      and *The Wind Rises* (`meadow_grass_wind_rises_ref.jpg`) `meadowPalette`, `bladeProfile`,
      and `wildflowerDrifts` parameters.
   2. `tools/gis_to_unity/compile_region.py` embeds `breeze_and_komorebi` into `world_vectors.json`
@@ -32,12 +32,7 @@ from tools.gis_to_unity.region_schema import (
 REPO_ROOT = Path(__file__).resolve().parents[3]
 NA_HANG_SPEC = REPO_ROOT / "regions" / "na_hang" / "region_spec.yaml"
 SHARED_BREEZE_KOMOREBI_JSON = (
-    REPO_ROOT
-    / "frontend"
-    / "src"
-    / "world3d_nahang"
-    / "data"
-    / "ghibli_breeze_and_komorebi.json"
+    REPO_ROOT / "regions" / "na_hang" / "ghibli_breeze_and_komorebi.json"
 )
 TS_SHARED_SPEC_MODULE = (
     REPO_ROOT
@@ -65,7 +60,7 @@ def test_canonical_json_schema_and_wind_rises_parameters() -> None:
     )
     assert (
         region_spec.breeze_and_komorebi_spec_json
-        == "frontend/src/world3d_nahang/data/ghibli_breeze_and_komorebi.json"
+        == "regions/na_hang/ghibli_breeze_and_komorebi.json"
     )
 
     spec = BreezeAndKomorebiManifest.model_validate_json(

@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import { describe, expect, it } from 'vitest'
-import blueprintRaw from './data/nahang_blueprint.json' with { type: 'json' }
+import blueprintRaw from '@regions/na_hang/nahang_blueprint.json' with { type: 'json' }
 import { createNaHangWorldModel } from './core/worldModel'
 import type { BlueprintJsonData } from './core/worldTypes'
 import {

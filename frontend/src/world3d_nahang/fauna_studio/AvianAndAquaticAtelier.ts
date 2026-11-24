@@ -498,12 +498,12 @@ function resampleSmoothLatheProfile(
  */
 export function createOutwardVerticalLathe(
   pointsYRadius: ReadonlyArray<[number, number]>,
-  radialSegments = 32,
-  axialSegments = 22,
+  radialSegments = 12,
+  axialSegments = 14,
   closeBottom = false,
   closeTop = false,
 ): THREE.BufferGeometry {
-  const segs = Math.max(24, radialSegments)
+  const segs = Math.max(10, Math.min(14, radialSegments))
   const lathePts = resampleSmoothLatheProfile(
     pointsYRadius,
     axialSegments,
@@ -539,11 +539,11 @@ export function createOrganicKeelHullGeometry(
   widthRatio: number,
   keelDrop: number,
   dorsalFlatten: number,
-  radialSegments = 36,
+  radialSegments = 14,
   normalBlend = 0.38,
-  axialSegments = 28,
+  axialSegments = 16,
 ): THREE.BufferGeometry {
-  const segs = Math.max(32, radialSegments)
+  const segs = Math.max(10, Math.min(14, radialSegments))
   const lathePts = resampleSmoothLatheProfile(profileZRadius, axialSegments, true, true)
   const geo = new THREE.LatheGeometry(lathePts, segs)
   // Proper rotation (+PI/2 around X, det = +1) maps +Y lathe axis -> +Z forward cleanly
@@ -588,8 +588,8 @@ function createTaperedClosedTubeGeometry(
   scaleX = 1.0,
   scaleY = 1.0,
 ): THREE.BufferGeometry {
-  const tSegs = Math.max(12, tubularSegments)
-  const rSegs = Math.max(14, radialSegments)
+  const tSegs = Math.max(8, Math.min(14, tubularSegments))
+  const rSegs = Math.max(6, Math.min(10, radialSegments))
   const geo = new THREE.TubeGeometry(curve, tSegs, baseRadius, rSegs, false)
   const pos = geo.attributes.position as THREE.BufferAttribute
   const ringStride = rSegs + 1
@@ -2442,7 +2442,7 @@ export interface BuiltWadingEgretStudioBundle {
 function createFeatheredRippleRingGeometry(
   innerR: number,
   outerR: number,
-  radialSegments = 48,
+  radialSegments = 24,
 ): THREE.BufferGeometry {
   const midR = 0.5 * (innerR + outerR)
   const halfW = 0.5 * (outerR - innerR)
@@ -4211,8 +4211,8 @@ function buildSeamlessTelescopingFishSegmentGeo(
   zNomAnt: number,
   postOverlapM: number,
   antOverlapM: number,
-  radialSegments = 36,
-  axialSegments = 24,
+  radialSegments = 12,
+  axialSegments = 14,
 ): THREE.BufferGeometry {
   const zMinG = Math.max(master.zTailEnd, zNomPost - postOverlapM)
   const zMaxG = Math.min(master.zSnout, zNomAnt + antOverlapM)

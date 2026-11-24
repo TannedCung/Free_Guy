@@ -31,6 +31,9 @@ namespace FreeGuy.Atmosphere
         private static readonly int IdAtmosphereExtra = Shader.PropertyToID("_FreeGuyAtmosphereExtra");
         private static readonly int IdNoiseLut = Shader.PropertyToID("_FreeGuyNoiseLUT");
         private static readonly int IdNoiseLutReady = Shader.PropertyToID("_FreeGuyNoiseLutReady");
+        private static readonly int IdSkyCathedralLut = Shader.PropertyToID("_FreeGuySkyCathedralLUT");
+        private static readonly int IdSkyLutReady = Shader.PropertyToID("_FreeGuySkyLutReady");
+        private static Texture2D _sharedSkyCathedralLut;
 
         // Overcast monsoon slate-jade desaturation targets (sRGB)
         private static readonly Color OvercastSlateZenith = SrgbHex(0x4A, 0x5F, 0x78);
@@ -99,6 +102,16 @@ namespace FreeGuy.Atmosphere
 
         public void EnsureNoiseLutBound()
         {
+            if (_sharedSkyCathedralLut == null)
+            {
+                _sharedSkyCathedralLut = BuildSkyCathedralLutTexture();
+            }
+            if (_sharedSkyCathedralLut != null)
+            {
+                Shader.SetGlobalTexture(IdSkyCathedralLut, _sharedSkyCathedralLut);
+                Shader.SetGlobalFloat(IdSkyLutReady, 1.0f);
+            }
+
             if (_noiseLutBound && noiseLutTexture != null)
             {
                 return;
@@ -634,6 +647,164 @@ namespace FreeGuy.Atmosphere
 
             tex.SetPixels32(pixels);
             tex.Apply(updateMipmaps: false, makeNoLongerReadable: false);
+            return tex;
+        }
+
+        private static float SkyLutHash21(float px, float py)
+        {
+            float qx = (px * 234.34f) - Mathf.Floor(px * 234.34f);
+            float qy = (py * 435.345f) - Mathf.Floor(py * 435.345f);
+            float d = qx * (qx + 34.23f) + qy * (qy + 34.23f);
+            float prod = (qx + d) * (qy + d);
+            return prod - Mathf.Floor(prod);
+        }
+
+        private static float SkyLutNoise(float px, float py)
+        {
+            float ix = Mathf.Floor(px);
+            float iy = Mathf.Floor(py);
+            float fx = px - ix;
+            float fy = py - iy;
+            float ux = fx * fx * (3.0f - 2.0f * fx);
+            float uy = fy * fy * (3.0f - 2.0f * fy);
+            float a = SkyLutHash21(ix, iy);
+            float b = SkyLutHash21(ix + 1f, iy);
+            float c = SkyLutHash21(ix, iy + 1f);
+            float d = SkyLutHash21(ix + 1f, iy + 1f);
+            return Mathf.Lerp(Mathf.Lerp(a, b, ux), Mathf.Lerp(c, d, ux), uy);
+        }
+
+        private static float SkyLutFbm3(float px, float py)
+        {
+            float val = 0f;
+            float amp = 0.52f;
+            float qx = px;
+            float qy = py;
+            for (int i = 0; i < 3; i++)
+            {
+                val += amp * SkyLutNoise(qx, qy);
+                float rx = (0.80f * qx - 0.60f * qy) * 2.05f + 13.7f;
+                float ry = (0.60f * qx + 0.80f * qy) * 2.05f + 29.3f;
+                qx = rx;
+                qy = ry;
+                amp *= 0.5f;
+            }
+            return val;
+        }
+
+        private static void SkyLutCauliflowerPuff(float px, float py, float radiusScale, out float height, out float nx, out float ny)
+        {
+            float ipx = Mathf.Floor(px);
+            float ipy = Mathf.Floor(py);
+            float fpx = px - ipx;
+            float fpy = py - ipy;
+            float bestHeight = -1f;
+            nx = 0f;
+            ny = 1f;
+            for (int j = -1; j <= 1; j++)
+            {
+                for (int i = -1; i <= 1; i++)
+                {
+                    float cx0 = ipx + i;
+                    float cy0 = ipy + j;
+                    float p3x = (cx0 * 0.1031f) - Mathf.Floor(cx0 * 0.1031f);
+                    float p3y = (cy0 * 0.1030f) - Mathf.Floor(cy0 * 0.1030f);
+                    float p3z = (cx0 * 0.0973f) - Mathf.Floor(cx0 * 0.0973f);
+                    float d = p3x * (p3y + 33.33f) + p3y * (p3z + 33.33f) + p3z * (p3x + 33.33f);
+                    float rx = ((p3x + d + p3y + d) * (p3z + d));
+                    rx -= Mathf.Floor(rx);
+                    float ry = ((p3x + d + p3z + d) * (p3y + d));
+                    ry -= Mathf.Floor(ry);
+
+                    float cPosX = i + 0.5f + (rx - 0.5f) * 0.72f;
+                    float cPosY = j + 0.5f + (ry - 0.5f) * 0.72f;
+                    float sMix = rx * 7.13f + ry * 3.71f;
+                    float rad = Mathf.Max(0.05f, radiusScale * (0.76f + 0.44f * (sMix - Mathf.Floor(sMix))));
+                    float dx = (fpx - cPosX) / rad;
+                    float dy = (fpy - cPosY) / rad;
+                    float h = 1.0f - (dx * dx + dy * dy);
+                    if (h > bestHeight)
+                    {
+                        bestHeight = h;
+                        nx = dx;
+                        ny = dy;
+                    }
+                }
+            }
+            height = Mathf.Sqrt(Mathf.Max(0f, bestHeight));
+        }
+
+        public static Texture2D BuildSkyCathedralLutTexture()
+        {
+            const int width = 512;
+            const int height = 128;
+            Texture2D tex = new Texture2D(width, height, TextureFormat.RGBA32, mipChain: false, linear: true)
+            {
+                name = "FreeGuy_SkyCathedralLUT_512x128",
+                wrapModeU = TextureWrapMode.Repeat,
+                wrapModeV = TextureWrapMode.Clamp,
+                filterMode = FilterMode.Bilinear
+            };
+
+            Color32[] pixels = new Color32[width * height];
+            for (int x = 0; x < width; x++)
+            {
+                float az = ((x + 0.5f) / width - 0.5f) * Mathf.PI * 2.0f;
+                float hx = Mathf.Cos(az);
+                float hz = Mathf.Sin(az);
+
+                float cathedralMass = SkyLutFbm3(hx * 2.15f, hz * 2.15f);
+                float spireRaw = Mathf.Clamp01(SkyLutFbm3(hx * 4.35f + 5.1f, hz * 4.35f - 2.8f));
+                float cathedralSpire = Mathf.Pow(spireRaw, 1.35f);
+                float lowHorizonBank = SkyLutFbm3(hx * 6.4f - 3.2f, hz * 6.4f + 8.4f);
+
+                float towerTopElev =
+                    0.060f +
+                    Mathf.SmoothStep(0.35f, 0.77f, cathedralMass) * 0.27f +
+                    Mathf.SmoothStep(0.45f, 0.83f, cathedralSpire) * 0.22f +
+                    Mathf.SmoothStep(0.40f, 0.74f, lowHorizonBank) * 0.07f;
+
+                float arcCoord = (hx * 0.82f - hz * 0.57f) * 4.2f + (hx * 0.57f + hz * 0.82f) * 2.9f;
+                float massGate = Mathf.SmoothStep(0.33f, 0.53f, Mathf.Max(cathedralMass, lowHorizonBank * 0.92f));
+
+                for (int y = 0; y < height; y++)
+                {
+                    float elev = 0.006f + ((y + 0.5f) / height) * 0.594f;
+                    float uv1x = arcCoord * 1.55f;
+                    float uv1y = elev * 8.2f;
+                    float uv2x = arcCoord * 3.35f + 4.7f;
+                    float uv2y = elev * 17.5f - 2.3f;
+
+                    SkyLutCauliflowerPuff(uv1x, uv1y, 0.86f, out float pMacro, out float n1x, out float n1y);
+                    SkyLutCauliflowerPuff(uv2x, uv2y, 0.78f, out float pFloret, out float n2x, out float n2y);
+                    float brushTooth = SkyLutFbm3(uv2x * 2.8f + 9.1f, uv2y * 2.8f - 4.4f) - 0.5f;
+
+                    float heightRatio = elev / Mathf.Max(towerTopElev, 0.06f);
+                    float density =
+                        (1.0f - heightRatio) * 0.68f +
+                        pMacro * 0.44f +
+                        pFloret * 0.20f +
+                        brushTooth * 0.045f;
+                    float baseCond = Mathf.SmoothStep(0.010f, 0.032f + brushTooth * 0.008f, elev);
+                    float cathedralMask = Mathf.SmoothStep(0.47f, 0.52f, density) * baseCond * massGate;
+
+                    float combNx = Mathf.Lerp(n1x, n2x, 0.36f);
+                    float combNy = Mathf.Lerp(n1y, n2y, 0.36f);
+                    float lenSq = Mathf.Clamp(combNx * combNx + combNy * combNy, 0f, 0.92f);
+                    float nz = Mathf.Sqrt(Mathf.Max(0.08f, 1.0f - lenSq));
+                    float crownWeight = Mathf.Clamp01((elev - 0.014f) / Mathf.Max(towerTopElev - 0.014f, 0.06f));
+                    float baseCel = 0.34f + (-combNy * 0.58f + nz * 0.34f) * 0.42f + 0.36f * crownWeight + brushTooth * 0.13f;
+
+                    pixels[y * width + x] = new Color32(
+                        ToByte01(cathedralMask),
+                        ToByte01(combNx * 0.5f + 0.5f),
+                        ToByte01(baseCel),
+                        255);
+                }
+            }
+
+            tex.SetPixels32(pixels);
+            tex.Apply(updateMipmaps: false, makeNoLongerReadable: true);
             return tex;
         }
 

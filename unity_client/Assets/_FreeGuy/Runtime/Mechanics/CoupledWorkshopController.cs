@@ -15,25 +15,50 @@ namespace FreeGuy.Mechanics
     ///    0.000m-pinned vertical slider-crank timber frame saw + ratchet log carriage feed,
     ///    pumping leather bellows -&gt; blackbody hearth &amp; billet incandescence, and
     ///    4-lobe cam-lift + ballistic gravity-drop trip-hammer with exact-frame anvil impact sparks.
-    /// 3. Coupled EVN 3x114 MW Powerhouse Cutaway Roof Hatch + 3 spinning Francis Generator Spider Rotors
-    ///    and DynamicSceneryAnimator riverside Cọn Nước waterwheels.
+    /// 3. Coupled EVN 3x114 MW Powerhouse Cutaway Roof Hatch + Clerestory + Shutter + 3 spinning Francis Rotors
+    ///    and DynamicSceneryAnimator riverside Cọn Nước waterwheels, rendered cleanly via SRP-Batcher material pools.
     /// </summary>
     public sealed class CoupledWorkshopController : MonoBehaviour
     {
         private static readonly int BaseColorPropId = Shader.PropertyToID("_BaseColor");
+        private static readonly int EmissiveWarmthPropId = Shader.PropertyToID("_EmissiveWindowWarmth");
 
-        // Calibrated physical inertia & torque constants (~3.6s natural coast-to-stop when sluice closes to 0%)
-        private const float WheelInertiaKgM2 = 42.0f;
-        private const float MaxHydraulicTorqueNm = 138.0f;
-        private const float WheelViscousDamping = 34.5f;
-        private const float BearingCoulombTorqueNm = 9.2f;
-        private const float HammerMaxLiftRad = 0.42f;
-        private const float HammerGravityAccRadS2 = 26.5f;
-        private const float LogCarriageTravelM = 1.28f;
+        private const int IncandescenceLevels = 12;
+        private const int SparkFadeLevels = 8;
 
-        private const float TurbineInertiaKgM2 = 68.0f;
-        private const float MaxTurbineTorqueNm = 620.0f;
-        private const float TurbineViscousDamping = 68.0f;
+        // Default calibrated physics constants synchronized with Resources/coupled_mechanics.json
+        private float _wheelInertiaKgM2 = 42.0f;
+        private float _maxHydraulicTorqueNm = 136.0f;
+        private float _wheelViscousDamping = 34.5f;
+        private float _bearingCoulombTorqueNm = 9.5f;
+        private float _hammerMaxLiftRad = 0.42f;
+        private float _hammerGravityAccRadS2 = 26.5f;
+        private float _logCarriageTravelM = 1.35f;
+
+        private float _turbineInertiaKgM2 = 68.0f;
+        private float _maxTurbineTorqueNm = 620.0f;
+        private float _turbineViscousDamping = 68.0f;
+
+        [Serializable]
+        private sealed class CoupledMechanicsPhysicsDto
+        {
+            public float wheelInertiaKgM2 = 42.0f;
+            public float wheelViscousDamping = 34.5f;
+            public float maxHydraulicTorqueNm = 136.0f;
+            public float bearingCoulombTorqueNm = 9.5f;
+            public float turbineInertiaKgM2 = 68.0f;
+            public float maxTurbineTorqueNm = 620.0f;
+            public float turbineViscousDamping = 68.0f;
+            public float logCarriageTravelM = 1.35f;
+            public float hammerMaxLiftRad = 0.42f;
+            public float hammerGravityAccRadS2 = 26.5f;
+        }
+
+        [Serializable]
+        private sealed class CoupledMechanicsManifestDto
+        {
+            public CoupledMechanicsPhysicsDto physics;
+        }
 
         private struct SparkParticle
         {
@@ -90,16 +115,43 @@ namespace FreeGuy.Mechanics
         private bool _phShutterActive = true;
         private bool _millFrontPostsActive = true;
         private bool _millEastShutterActive = true;
+        private bool _powerhouseInteriorVisible = true;
+        private bool _watermillDetailVisible = true;
+        private Transform _phBridgeCraneRoot;
+        private Transform _phWave5MicroDetails;
+        private bool _phWave5MicroSeparate;
+        private Transform _millWave5MicroDetails;
         private Camera _cachedMainCam;
+        private int _camLookupCounter;
         private bool _isHeadlessMode;
 
-        // Pre-allocated zero-GC buffers & MaterialPropertyBlocks
+        // Cached glTFast (-X) rest local transforms from bound hierarchy nodes
+        private Vector3 _sluiceRestPos = new Vector3(-TayWatermillForgeSynthesizer.WheelCenterX, TayWatermillForgeSynthesizer.SluiceGateBaseY + 0.527f, TayWatermillForgeSynthesizer.SluiceGateZ);
+        private Vector3 _flumePourJetRestPos = Vector3.zero;
+        private float _flumePourJetPivotCenterX = -TayWatermillForgeSynthesizer.WheelCenterX;
+        private Vector3 _sawCrankWheelRestPos = new Vector3(-TayWatermillForgeSynthesizer.SawCrankX, TayWatermillForgeSynthesizer.SawSubShaftY, TayWatermillForgeSynthesizer.SawCrankZ);
+        private Vector3 _sawFrameRestPos = new Vector3(0f, TayWatermillForgeSynthesizer.SawSubShaftY + TayWatermillForgeSynthesizer.SawCrankRadiusM + TayWatermillForgeSynthesizer.SawRodLengthM, TayWatermillForgeSynthesizer.SawBladeZ);
+        private Vector3 _sawLogCarriageRestPos = new Vector3(-TayWatermillForgeSynthesizer.SawLogX, TayWatermillForgeSynthesizer.LogCarriageRailTopY, TayWatermillForgeSynthesizer.LogCarriageBaseZ);
+        private Vector2 _sawdustOriginXZ = new Vector2(-TayWatermillForgeSynthesizer.SawLogX, TayWatermillForgeSynthesizer.SawBladeZ);
+        private Vector3 _bellowsSubShaftRestPos = new Vector3(-TayWatermillForgeSynthesizer.BellowsGearX, TayWatermillForgeSynthesizer.BellowsSubShaftY, TayWatermillForgeSynthesizer.MainShaftZ);
+        private Vector3 _bellowsLeftLeafRestPos = new Vector3(-TayWatermillForgeSynthesizer.BellowsLeftX, TayWatermillForgeSynthesizer.BellowsHingeY, TayWatermillForgeSynthesizer.BellowsHingeZ);
+        private Vector3 _bellowsRightLeafRestPos = new Vector3(-TayWatermillForgeSynthesizer.BellowsRightX, TayWatermillForgeSynthesizer.BellowsHingeY, TayWatermillForgeSynthesizer.BellowsHingeZ);
+        private Vector3 _hotIronBilletRestPos = new Vector3(-TayWatermillForgeSynthesizer.HammerX, 0.948f, TayWatermillForgeSynthesizer.AnvilZ);
+        private float _cutawayShutterWestSign = 1.0f;
+        private Vector3 _phShutterRestPos = new Vector3(5.5f, 19.2f, 14.6f);
+
+        // Pre-allocated zero-GC buffers & URP SRP-Batcher quantized material pools (zero MaterialPropertyBlock)
         private readonly SparkParticle[] _sparks = new SparkParticle[TayWatermillForgeSynthesizer.SparkPoolCount];
         private int _sparkCursor;
         private uint _sparkRngState = 0x51A7C39Du;
-        private MaterialPropertyBlock _emberPropBlock;
-        private MaterialPropertyBlock _billetPropBlock;
-        private MaterialPropertyBlock _sparkPropBlock;
+
+        private bool _materialPoolsPrepared;
+        private Material[] _emberMaterials;
+        private Material[] _billetMaterials;
+        private Material[] _sparkMaterials;
+        private int _lastEmberMatIdx = -1;
+        private int _lastBilletMatIdx = -1;
+        private readonly int[] _lastSparkMatIdx = new int[TayWatermillForgeSynthesizer.SparkPoolCount];
 
         // Public Properties for SimulationBridgeController, Audio Foley & FreeGuyRegionImporter
         public float SluiceOpening => _sluiceOpeningTarget01;
@@ -120,8 +172,14 @@ namespace FreeGuy.Mechanics
         {
             bool wasHeadless = _isHeadlessMode;
             _isHeadlessMode = headless;
-            if (wasHeadless && !headless && _initialized)
+            if (headless)
             {
+                SetWatermillDetailVisible(true);
+            }
+            else if (wasHeadless && _initialized)
+            {
+                _cachedMainCam = Camera.main;
+                PrepareMaterialPoolsIfNeeded();
                 ApplyVisualTransforms();
             }
         }
@@ -139,10 +197,12 @@ namespace FreeGuy.Mechanics
                   + TayWatermillForgeSynthesizer.DefaultMillWorldRotation * TayWatermillForgeSynthesizer.LocalSawmillCloseUpCamPos;
 
         public Vector3 BlacksmithAnvilWorldPos =>
-            watermillRig != null && watermillRig.RootObject != null
-                ? watermillRig.RootObject.transform.TransformPoint(TayWatermillForgeSynthesizer.LocalBlacksmithStandPos)
-                : TayWatermillForgeSynthesizer.DefaultMillWorldPosition
-                  + TayWatermillForgeSynthesizer.DefaultMillWorldRotation * TayWatermillForgeSynthesizer.LocalBlacksmithStandPos;
+            watermillRig != null && watermillRig.BlacksmithStandSocket != null
+                ? watermillRig.BlacksmithStandSocket.position
+                : (watermillRig != null && watermillRig.RootObject != null
+                    ? watermillRig.RootObject.transform.TransformPoint(TayWatermillForgeSynthesizer.LocalBlacksmithStandPos)
+                    : TayWatermillForgeSynthesizer.DefaultMillWorldPosition
+                      + TayWatermillForgeSynthesizer.DefaultMillWorldRotation * TayWatermillForgeSynthesizer.LocalBlacksmithStandPos);
 
         public Vector3 PowerhouseFocusTarget =>
             powerhouseRig != null && powerhouseRig.RootObject != null
@@ -164,6 +224,8 @@ namespace FreeGuy.Mechanics
             if (millRig != null) watermillRig = millRig;
             if (phRig != null) powerhouseRig = phRig;
             if (sceneryAnimator != null) dynamicSceneryAnimator = sceneryAnimator;
+            CacheBoundRestTransforms();
+            PrepareMaterialPoolsIfNeeded();
         }
 
         public void BindDynamicSceneryAnimator(DynamicSceneryAnimator sceneryAnimator)
@@ -220,13 +282,46 @@ namespace FreeGuy.Mechanics
 
         private void Start()
         {
+            _cachedMainCam = Camera.main;
             AutoResolveSceneBindingsIfMissing();
+            CacheBoundRestTransforms();
+            PrepareMaterialPoolsIfNeeded();
             ApplyVisualTransforms();
         }
 
         private void Update()
         {
             StepMechanics(Time.deltaTime);
+        }
+
+        private void OnDestroy()
+        {
+            DestroyMaterialPool(ref _emberMaterials);
+            DestroyMaterialPool(ref _billetMaterials);
+            DestroyMaterialPool(ref _sparkMaterials);
+            _materialPoolsPrepared = false;
+        }
+
+        private static void DestroyMaterialPool(ref Material[] pool)
+        {
+            if (pool == null) return;
+            for (int i = 0; i < pool.Length; i++)
+            {
+                Material m = pool[i];
+                if (m != null)
+                {
+                    if (Application.isPlaying)
+                    {
+                        Destroy(m);
+                    }
+                    else
+                    {
+                        DestroyImmediate(m);
+                    }
+                    pool[i] = null;
+                }
+            }
+            pool = null;
         }
 
         /// <summary>
@@ -265,15 +360,14 @@ namespace FreeGuy.Mechanics
             }
 
             bool applyVisuals = true;
-            if (!_isCaptureUrl && (Time.frameCount & 3) != 0)
+            if (!_isCaptureUrl
+                && Mathf.Abs(_cutawayAmount01 - _cutawayTarget01) <= 0.001f
+                && (Time.frameCount & 3) != 0)
             {
-                if (_cachedMainCam == null && (Time.frameCount & 63) == 1)
+                Camera cam = ResolveActiveMainCamera();
+                if (cam != null)
                 {
-                    _cachedMainCam = Camera.main;
-                }
-                if (_cachedMainCam != null)
-                {
-                    Vector3 camPos = _cachedMainCam.transform.position;
+                    Vector3 camPos = cam.transform.position;
                     float sawDistSq = (SawmillFocusTarget - camPos).sqrMagnitude;
                     float phDistSq = (PowerhouseFocusTarget - camPos).sqrMagnitude;
                     const float throttleDistSq = 220f * 220f;
@@ -295,14 +389,18 @@ namespace FreeGuy.Mechanics
             if (_initialized) return;
             _initialized = true;
 
-            _emberPropBlock = new MaterialPropertyBlock();
-            _billetPropBlock = new MaterialPropertyBlock();
-            _sparkPropBlock = new MaterialPropertyBlock();
+            LoadPhysicsSpecFromResources();
+
+            for (int i = 0; i < _lastSparkMatIdx.Length; i++)
+            {
+                _lastSparkMatIdx[i] = -1;
+            }
 
             _sluiceOpeningTarget01 = Mathf.Clamp01(initialSluiceOpening);
             _cutawayTarget01 = initialCutawayOpen ? 1.0f : 0.0f;
 
             ParseUrlBootOverrides();
+            CacheBoundRestTransforms();
 
             _sluiceGateLift01 = _sluiceOpeningTarget01;
             _flumeFlowAtWheel01 = _sluiceOpeningTarget01;
@@ -321,9 +419,286 @@ namespace FreeGuy.Mechanics
             _prevLeftBellowsComp = 0.5f + 0.5f * Mathf.Cos(_bellowsShaftAngleRad);
             _prevRightBellowsComp = 0.5f - 0.5f * Mathf.Cos(_bellowsShaftAngleRad);
 
-            if (_sluiceOpeningTarget01 > 0.04f && !_isHeadlessMode)
+            if (_sluiceOpeningTarget01 > 0.04f)
             {
                 WarmStartParabolicAnvilSparks();
+            }
+        }
+
+        private void LoadPhysicsSpecFromResources()
+        {
+            TextAsset jsonAsset = Resources.Load<TextAsset>("coupled_mechanics");
+            if (jsonAsset == null || string.IsNullOrEmpty(jsonAsset.text))
+            {
+                return;
+            }
+            CoupledMechanicsManifestDto dto = JsonUtility.FromJson<CoupledMechanicsManifestDto>(jsonAsset.text);
+            if (dto == null || dto.physics == null)
+            {
+                return;
+            }
+            CoupledMechanicsPhysicsDto p = dto.physics;
+            if (p.wheelInertiaKgM2 > 0.1f) _wheelInertiaKgM2 = p.wheelInertiaKgM2;
+            if (p.maxHydraulicTorqueNm > 0.1f) _maxHydraulicTorqueNm = p.maxHydraulicTorqueNm;
+            if (p.wheelViscousDamping > 0.1f) _wheelViscousDamping = p.wheelViscousDamping;
+            if (p.bearingCoulombTorqueNm >= 0f) _bearingCoulombTorqueNm = p.bearingCoulombTorqueNm;
+            if (p.turbineInertiaKgM2 > 0.1f) _turbineInertiaKgM2 = p.turbineInertiaKgM2;
+            if (p.maxTurbineTorqueNm > 0.1f) _maxTurbineTorqueNm = p.maxTurbineTorqueNm;
+            if (p.turbineViscousDamping > 0.1f) _turbineViscousDamping = p.turbineViscousDamping;
+            if (p.logCarriageTravelM > 0.1f) _logCarriageTravelM = p.logCarriageTravelM;
+            if (p.hammerMaxLiftRad > 0.05f) _hammerMaxLiftRad = p.hammerMaxLiftRad;
+            if (p.hammerGravityAccRadS2 > 0.5f) _hammerGravityAccRadS2 = p.hammerGravityAccRadS2;
+        }
+
+        private void PrepareMaterialPoolsIfNeeded()
+        {
+            if (_materialPoolsPrepared || _isHeadlessMode)
+            {
+                return;
+            }
+
+            bool anyRenderer = (watermillRig != null &&
+                (watermillRig.HearthEmberRenderer != null
+                 || watermillRig.HotIronBilletRenderer != null
+                 || (watermillRig.ForgeSparkRenderers != null && watermillRig.ForgeSparkRenderers.Length > 0)));
+            if (!anyRenderer)
+            {
+                return;
+            }
+
+            _materialPoolsPrepared = true;
+            if (watermillRig.HearthEmberRenderer != null)
+            {
+                watermillRig.HearthEmberRenderer.SetPropertyBlock(null);
+                _emberMaterials = BuildIncandescenceMaterialPool(
+                    watermillRig.HearthEmberRenderer.sharedMaterial,
+                    IncandescenceLevels,
+                    0.55f,
+                    2.45f,
+                    "Mat_HearthEmber_Level");
+            }
+            if (watermillRig.HotIronBilletRenderer != null)
+            {
+                watermillRig.HotIronBilletRenderer.SetPropertyBlock(null);
+                _billetMaterials = BuildIncandescenceMaterialPool(
+                    watermillRig.HotIronBilletRenderer.sharedMaterial,
+                    IncandescenceLevels,
+                    0.48f,
+                    2.60f,
+                    "Mat_HotBillet_Level");
+            }
+            if (watermillRig.ForgeSparkRenderers != null && watermillRig.ForgeSparkRenderers.Length > 0)
+            {
+                Material sparkBase = null;
+                for (int i = 0; i < watermillRig.ForgeSparkRenderers.Length; i++)
+                {
+                    MeshRenderer sr = watermillRig.ForgeSparkRenderers[i];
+                    if (sr != null)
+                    {
+                        sr.SetPropertyBlock(null);
+                        if (sparkBase == null) sparkBase = sr.sharedMaterial;
+                    }
+                }
+                if (sparkBase != null)
+                {
+                    _sparkMaterials = BuildIncandescenceMaterialPool(
+                        sparkBase,
+                        SparkFadeLevels,
+                        1.10f,
+                        2.85f,
+                        "Mat_ForgeSpark_Level");
+                }
+            }
+        }
+
+        private static Material[] BuildIncandescenceMaterialPool(
+            Material baseMat,
+            int levels,
+            float minHdrGain,
+            float maxHdrGain,
+            string prefix)
+        {
+            Shader fallback = Shader.Find("FreeGuy/GhibliGouacheLit") ?? Shader.Find("Universal Render Pipeline/Lit");
+            Material[] pool = new Material[levels];
+            for (int i = 0; i < levels; i++)
+            {
+                float t = levels > 1 ? i / (float)(levels - 1) : 1.0f;
+                Material m = baseMat != null ? new Material(baseMat) : new Material(fallback);
+                m.name = $"{prefix}_{i}";
+                m.enableInstancing = false;
+                if (m.HasProperty(BaseColorPropId))
+                {
+                    m.SetColor(BaseColorPropId, SampleBlackbodyHdrTint(t, Mathf.Lerp(minHdrGain, maxHdrGain, t)));
+                }
+                if (m.HasProperty(EmissiveWarmthPropId))
+                {
+                    m.SetFloat(EmissiveWarmthPropId, Mathf.Lerp(0.6f, 4.4f, t));
+                }
+                pool[i] = m;
+            }
+            return pool;
+        }
+
+        private void CacheBoundRestTransforms()
+        {
+            if (watermillRig != null)
+            {
+                if (watermillRig.SluiceGateBlade != null)
+                {
+                    _sluiceRestPos = watermillRig.SluiceGateBlade.localPosition;
+                }
+                if (watermillRig.FlumePourJet != null)
+                {
+                    _flumePourJetRestPos = watermillRig.FlumePourJet.localPosition;
+                    MeshFilter mf = watermillRig.FlumePourJet.GetComponent<MeshFilter>();
+                    if (mf != null && mf.sharedMesh != null)
+                    {
+                        Vector3 localBoundsCenter = _flumePourJetRestPos + mf.sharedMesh.bounds.center;
+                        _flumePourJetPivotCenterX = Mathf.Abs(localBoundsCenter.x) > 0.1f
+                            ? localBoundsCenter.x
+                            : _sluiceRestPos.x;
+                    }
+                    else
+                    {
+                        _flumePourJetPivotCenterX = _sluiceRestPos.x;
+                    }
+                }
+                if (watermillRig.SawCrankWheel != null)
+                {
+                    _sawCrankWheelRestPos = watermillRig.SawCrankWheel.localPosition;
+                }
+                if (watermillRig.SawFrameVertical != null)
+                {
+                    _sawFrameRestPos = watermillRig.SawFrameVertical.localPosition;
+                }
+                if (watermillRig.SawLogCarriage != null)
+                {
+                    _sawLogCarriageRestPos = watermillRig.SawLogCarriage.localPosition;
+                    _sawdustOriginXZ = new Vector2(_sawLogCarriageRestPos.x, _sawFrameRestPos.z);
+                }
+                if (watermillRig.BellowsPinionGear != null)
+                {
+                    _bellowsSubShaftRestPos = watermillRig.BellowsPinionGear.localPosition;
+                }
+                if (watermillRig.BellowsTopPlate != null)
+                {
+                    _bellowsLeftLeafRestPos = watermillRig.BellowsTopPlate.localPosition;
+                }
+                if (watermillRig.BellowsRightTopPlate != null)
+                {
+                    _bellowsRightLeafRestPos = watermillRig.BellowsRightTopPlate.localPosition;
+                }
+                if (watermillRig.HotIronBillet != null)
+                {
+                    _hotIronBilletRestPos = watermillRig.HotIronBillet.localPosition;
+                }
+                if (watermillRig.CutawayShutterWest != null)
+                {
+                    _cutawayShutterWestSign = watermillRig.CutawayShutterWest.localPosition.x >= 0f ? 1.0f : -1.0f;
+                }
+                _millWave5MicroDetails = watermillRig.RootObject != null
+                    ? SharedGlbRigBinder.FindDeepChild(watermillRig.RootObject.transform, "TayWorkshop_Wave5MicroDetails")
+                    : null;
+            }
+            else
+            {
+                _millWave5MicroDetails = null;
+            }
+
+            _phBridgeCraneRoot = null;
+            _phWave5MicroDetails = null;
+            _phWave5MicroSeparate = false;
+            if (powerhouseRig != null)
+            {
+                if (powerhouseRig.CutawayLowerFrontShutter != null)
+                {
+                    _phShutterRestPos = powerhouseRig.CutawayLowerFrontShutter.localPosition;
+                }
+                if (powerhouseRig.RootObject != null)
+                {
+                    Transform phRootTr = powerhouseRig.RootObject.transform;
+                    if (powerhouseRig.PowerhouseInteriorRoot == null)
+                    {
+                        powerhouseRig.PowerhouseInteriorRoot = SharedGlbRigBinder.FindDeepChild(phRootTr, "PowerhouseTurbineHallInterior");
+                    }
+                    _phBridgeCraneRoot = SharedGlbRigBinder.FindDeepChild(phRootTr, "IndoorBridgeCrane340T");
+                    _phWave5MicroDetails = SharedGlbRigBinder.FindDeepChild(phRootTr, "PowerhouseTurbineHallMicroDetails")
+                        ?? SharedGlbRigBinder.FindDeepChild(phRootTr, "Powerhouse_Wave5MicroDetails");
+                    _phWave5MicroSeparate = _phWave5MicroDetails != null
+                        && (powerhouseRig.PowerhouseInteriorRoot == null
+                            || !_phWave5MicroDetails.IsChildOf(powerhouseRig.PowerhouseInteriorRoot));
+                }
+            }
+        }
+
+        private Camera ResolveActiveMainCamera()
+        {
+            if (_isHeadlessMode)
+            {
+                return null;
+            }
+            if (_cachedMainCam != null && !_cachedMainCam.isActiveAndEnabled)
+            {
+                _cachedMainCam = null;
+            }
+            if (_cachedMainCam == null && (++_camLookupCounter & 15) == 1)
+            {
+                _cachedMainCam = Camera.main;
+            }
+            return _cachedMainCam;
+        }
+
+        private void UpdateWatermillDetailVisibility()
+        {
+            bool wantVisible = true;
+            if (!_isHeadlessMode && watermillRig != null && watermillRig.RootObject != null)
+            {
+                Camera cam = ResolveActiveMainCamera();
+                if (cam != null)
+                {
+                    Vector3 diff = cam.transform.position - watermillRig.RootObject.transform.position;
+                    wantVisible = diff.sqrMagnitude <= (135.0f * 135.0f);
+                }
+            }
+            SetWatermillDetailVisible(wantVisible);
+        }
+
+        private void SetWatermillDetailVisible(bool visible)
+        {
+            if (visible == _watermillDetailVisible)
+            {
+                return;
+            }
+            _watermillDetailVisible = visible;
+
+            if (watermillRig != null)
+            {
+                if (watermillRig.ForgeSparks != null)
+                {
+                    for (int i = 0; i < watermillRig.ForgeSparks.Length; i++)
+                    {
+                        Transform sp = watermillRig.ForgeSparks[i];
+                        if (sp != null)
+                        {
+                            sp.gameObject.SetActive(visible);
+                        }
+                    }
+                }
+                if (watermillRig.SawdustPuffs != null)
+                {
+                    for (int i = 0; i < watermillRig.SawdustPuffs.Length; i++)
+                    {
+                        Transform sd = watermillRig.SawdustPuffs[i];
+                        if (sd != null)
+                        {
+                            sd.gameObject.SetActive(visible);
+                        }
+                    }
+                }
+            }
+            if (_millWave5MicroDetails != null)
+            {
+                _millWave5MicroDetails.gameObject.SetActive(visible);
             }
         }
 
@@ -402,75 +777,34 @@ namespace FreeGuy.Mechanics
             if (watermillRig.RootObject == null)
             {
                 GameObject millRoot = GameObject.Find("Tay_Watermill_Sawmill_And_Forge");
+                if (millRoot == null) millRoot = GameObject.Find("TayWatermillForgeRoot");
                 if (millRoot != null)
                 {
-                    Transform t = millRoot.transform;
-                    watermillRig.RootObject = millRoot;
-                    watermillRig.SluiceGateBlade = t.Find("SluiceGateBlade");
-                    watermillRig.SluiceHandwheel = t.Find("SluiceHandwheel");
-                    watermillRig.FlumeWaterSheet = t.Find("FlumeWaterSheet");
-                    watermillRig.FlumePourJet = t.Find("FlumePourJet");
-                    watermillRig.MillWheelRotor = t.Find("MillWheelRotor");
-                    watermillRig.MainAxleShaft = t.Find("MainAxleShaft");
-                    if (watermillRig.MainAxleShaft != null)
+                    TayWatermillForgeRig bound = TayWatermillForgeSynthesizer.BindWatermillNodes(millRoot);
+                    Transform rt = millRoot.transform;
+                    if (bound.ForgeSparks == null || bound.ForgeSparks.Length != TayWatermillForgeSynthesizer.SparkPoolCount)
                     {
-                        watermillRig.DriveGear = watermillRig.MainAxleShaft.Find("DriveGear");
-                    }
-                    watermillRig.SawPinionGear = t.Find("SawPinionGear");
-                    watermillRig.BellowsPinionGear = t.Find("BellowsPinionGear");
-                    watermillRig.ForgeCamShaftGear = t.Find("ForgeCamShaftGear");
-                    watermillRig.SawCrankWheel = t.Find("SawCrankWheel");
-                    watermillRig.SawPitmanRod = t.Find("SawPitmanRod");
-                    watermillRig.SawFrameVertical = t.Find("SawFrameVertical");
-                    watermillRig.SawLogCarriage = t.Find("SawLogCarriage");
-                    watermillRig.SawRatchetWheel = t.Find("SawRatchetWheel");
-                    watermillRig.SawFeedPawl = t.Find("SawFeedPawl");
-                    watermillRig.HearthEmberCore = t.Find("HearthEmberCore");
-                    if (watermillRig.HearthEmberCore != null)
-                    {
-                        watermillRig.HearthEmberRenderer = watermillRig.HearthEmberCore.GetComponent<MeshRenderer>();
-                    }
-                    Transform lightTr = t.Find("HearthPointLight");
-                    if (lightTr != null) watermillRig.HearthPointLight = lightTr.GetComponent<Light>();
-                    watermillRig.BellowsAccordion = t.Find("BellowsAccordion");
-                    watermillRig.BellowsTopPlate = t.Find("BellowsTopPlate");
-                    watermillRig.BellowsRightAccordion = t.Find("BellowsRightAccordion");
-                    watermillRig.BellowsRightTopPlate = t.Find("BellowsRightTopPlate");
-                    watermillRig.BellowsLeftPitmanRod = t.Find("BellowsLeftPitmanRod");
-                    watermillRig.BellowsRightPitmanRod = t.Find("BellowsRightPitmanRod");
-                    watermillRig.TripHammerArm = t.Find("TripHammerArm");
-                    watermillRig.HotIronBillet = t.Find("HotIronBillet");
-                    if (watermillRig.HotIronBillet != null)
-                    {
-                        watermillRig.HotIronBilletRenderer = watermillRig.HotIronBillet.GetComponent<MeshRenderer>();
-                    }
-                    watermillRig.CutawayRoofPanel = t.Find("CutawayRoofPanel");
-                    watermillRig.CutawayShutterWest = t.Find("CutawayShutterWest");
-                    watermillRig.CutawayShutterEast = t.Find("CutawayShutterEast");
-                    watermillRig.CutawayFrontCenterPosts = t.Find("CutawayFrontCenterPosts");
-
-                    if (watermillRig.ForgeSparks == null || watermillRig.ForgeSparks.Length != TayWatermillForgeSynthesizer.SparkPoolCount)
-                    {
-                        watermillRig.ForgeSparks = new Transform[TayWatermillForgeSynthesizer.SparkPoolCount];
-                        watermillRig.ForgeSparkRenderers = new MeshRenderer[TayWatermillForgeSynthesizer.SparkPoolCount];
+                        bound.ForgeSparks = new Transform[TayWatermillForgeSynthesizer.SparkPoolCount];
+                        bound.ForgeSparkRenderers = new MeshRenderer[TayWatermillForgeSynthesizer.SparkPoolCount];
                         for (int i = 0; i < TayWatermillForgeSynthesizer.SparkPoolCount; i++)
                         {
-                            Transform sp = t.Find($"ForgeSpark_{i}");
-                            watermillRig.ForgeSparks[i] = sp;
+                            Transform sp = SharedGlbRigBinder.FindDeepChild(rt, $"ForgeSpark_{i}");
+                            bound.ForgeSparks[i] = sp;
                             if (sp != null)
                             {
-                                watermillRig.ForgeSparkRenderers[i] = sp.GetComponent<MeshRenderer>();
+                                bound.ForgeSparkRenderers[i] = sp.GetComponent<MeshRenderer>();
                             }
                         }
                     }
-                    if (watermillRig.SawdustPuffs == null || watermillRig.SawdustPuffs.Length != TayWatermillForgeSynthesizer.SawdustPuffCount)
+                    if (bound.SawdustPuffs == null || bound.SawdustPuffs.Length != TayWatermillForgeSynthesizer.SawdustPuffCount)
                     {
-                        watermillRig.SawdustPuffs = new Transform[TayWatermillForgeSynthesizer.SawdustPuffCount];
+                        bound.SawdustPuffs = new Transform[TayWatermillForgeSynthesizer.SawdustPuffCount];
                         for (int i = 0; i < TayWatermillForgeSynthesizer.SawdustPuffCount; i++)
                         {
-                            watermillRig.SawdustPuffs[i] = t.Find($"SawdustPuff_{i}");
+                            bound.SawdustPuffs[i] = SharedGlbRigBinder.FindDeepChild(rt, $"SawdustPuff_{i}");
                         }
                     }
+                    watermillRig = bound;
                 }
             }
 
@@ -478,18 +812,10 @@ namespace FreeGuy.Mechanics
             if (powerhouseRig.RootObject == null)
             {
                 GameObject phRoot = GameObject.Find("EVN_Powerhouse_Cutaway_And_Rotors");
+                if (phRoot == null) phRoot = GameObject.Find("EVNPowerhouse342MWRoot");
                 if (phRoot != null)
                 {
-                    Transform pt = phRoot.transform;
-                    powerhouseRig.RootObject = phRoot;
-                    powerhouseRig.CutawayRoofHatch = pt.Find("PowerhouseCutawayRoofHatch");
-                    powerhouseRig.CutawayLowerFrontShutter = pt.Find("PowerhouseCutawayFrontShutter");
-                    powerhouseRig.FrancisRotors = new[]
-                    {
-                        pt.Find("PowerhouseRotor_0"),
-                        pt.Find("PowerhouseRotor_1"),
-                        pt.Find("PowerhouseRotor_2")
-                    };
+                    powerhouseRig = TayWatermillForgeSynthesizer.BindPowerhouseNodes(phRoot);
                 }
             }
         }
@@ -513,20 +839,20 @@ namespace FreeGuy.Mechanics
 
             // 2. Inertial Waterwheel Angular Velocity Integration:
             //    dOmega/dt = (tauFlow - damping * omega - tauLoad) / inertia,  theta += omega * dt
-            EvaluateCamLobeSupport(_camShaftAngleRad, out bool camEngagedBefore, out _);
+            EvaluateCamLobeSupport(_camShaftAngleRad, _hammerMaxLiftRad, out bool camEngagedBefore, out _);
             float camLiftLoad = (camEngagedBefore && _wheelOmegaRadS > 0.02f) ? 8.6f : 1.4f;
             float sawCutLoad = _wheelOmegaRadS > 0.02f
                 ? 2.4f * Mathf.Max(0f, Mathf.Sin(_sawPinionAngleRad))
                 : 0f;
             float coulombDrag = _wheelOmegaRadS > 1e-4f
-                ? BearingCoulombTorqueNm * SmoothSign01(_wheelOmegaRadS / 0.08f)
+                ? _bearingCoulombTorqueNm * SmoothSign01(_wheelOmegaRadS / 0.08f)
                 : 0f;
 
             float tauFlow = _flumeFlowAtWheel01 > 0f
-                ? MaxHydraulicTorqueNm * Mathf.Pow(_flumeFlowAtWheel01, 1.15f)
+                ? _maxHydraulicTorqueNm * Mathf.Pow(_flumeFlowAtWheel01, 1.15f)
                 : 0f;
             float tauLoad = camLiftLoad + sawCutLoad + coulombDrag;
-            float dOmegaDt = (tauFlow - WheelViscousDamping * _wheelOmegaRadS - tauLoad) / WheelInertiaKgM2;
+            float dOmegaDt = (tauFlow - _wheelViscousDamping * _wheelOmegaRadS - tauLoad) / _wheelInertiaKgM2;
 
             float nextOmega = Mathf.Max(0f, _wheelOmegaRadS + dOmegaDt * dt);
             if (_sluiceOpeningTarget01 < 0.005f && _flumeFlowAtWheel01 < 0.006f && nextOmega < 0.014f)
@@ -538,8 +864,8 @@ namespace FreeGuy.Mechanics
 
             // 3. Inertial 3x114 MW Powerhouse Francis Turbine-Generator Rotors
             float hydroHeadFactor = 0.48f + 0.52f * _flumeFlowAtWheel01;
-            float tauTurbine = MaxTurbineTorqueNm * hydroHeadFactor;
-            float dTurbineOmega = (tauTurbine - TurbineViscousDamping * _turbineOmegaRadS) / TurbineInertiaKgM2;
+            float tauTurbine = _maxTurbineTorqueNm * hydroHeadFactor;
+            float dTurbineOmega = (tauTurbine - _turbineViscousDamping * _turbineOmegaRadS) / _turbineInertiaKgM2;
             _turbineOmegaRadS = Mathf.Max(0f, _turbineOmegaRadS + dTurbineOmega * dt);
             _turbineAngleRad += _turbineOmegaRadS * dt;
 
@@ -551,12 +877,11 @@ namespace FreeGuy.Mechanics
             if (isCuttingDownstroke)
             {
                 float feedDelta = Mathf.Max(0f, Mathf.Sin(_sawPinionAngleRad)) * sawOmegaMag * dt * 0.015f;
-                _logCarriageAdvanceM = (_logCarriageAdvanceM + feedDelta) % LogCarriageTravelM;
+                _logCarriageAdvanceM = (_logCarriageAdvanceM + feedDelta) % _logCarriageTravelM;
             }
             float targetDust = isCuttingDownstroke ? Mathf.Clamp01(sawOmegaMag / 4.8f) : 0f;
             _sawdustIntensity01 = ExpDamp(_sawdustIntensity01, targetDust, 9.0f, dt);
 
-            // Double-acting 180°-opposed Twin Tatara Bellows -> continuous air blast into Hearth
             float leftComp = 0.5f + 0.5f * Mathf.Cos(_bellowsShaftAngleRad);
             float rightComp = 0.5f - 0.5f * Mathf.Cos(_bellowsShaftAngleRad);
             float invDt = 1.0f / Mathf.Max(1e-5f, dt);
@@ -572,7 +897,7 @@ namespace FreeGuy.Mechanics
             _hearthGlow01 = ExpDamp(_hearthGlow01, targetHearth, hearthRate, dt);
 
             // 5. Discontinuous 4-Lobe Cam-Lift & Ballistic Gravity-Drop Trip-Hammer
-            EvaluateCamLobeSupport(_camShaftAngleRad, out bool camEngagedAfter, out float camLiftRad);
+            EvaluateCamLobeSupport(_camShaftAngleRad, _hammerMaxLiftRad, out bool camEngagedAfter, out float camLiftRad);
             if (camEngagedAfter && camLiftRad >= _hammerAngleRad - 0.004f)
             {
                 float prevAngle = _hammerAngleRad;
@@ -581,7 +906,7 @@ namespace FreeGuy.Mechanics
             }
             else
             {
-                _hammerOmegaRadS -= HammerGravityAccRadS2 * dt;
+                _hammerOmegaRadS -= _hammerGravityAccRadS2 * dt;
                 float nextHammerAngle = _hammerAngleRad + _hammerOmegaRadS * dt;
                 if (nextHammerAngle <= 0f)
                 {
@@ -626,7 +951,7 @@ namespace FreeGuy.Mechanics
             _camShaftAngleRad = -(nDrive / nCam) * _wheelAngleRad + (Mathf.PI / nCam);
         }
 
-        private static void EvaluateCamLobeSupport(float camShaftAngleRad, out bool engaged, out float liftRad)
+        private static void EvaluateCamLobeSupport(float camShaftAngleRad, float maxLiftRad, out bool engaged, out float liftRad)
         {
             const float sectorSpan = (Mathf.PI * 2.0f) / TayWatermillForgeSynthesizer.CamLobeCount;
             float mag = Mathf.Abs(camShaftAngleRad);
@@ -637,7 +962,7 @@ namespace FreeGuy.Mechanics
                 float u = phase01 / liftWindow;
                 float smoothQuartic = u * u * (2.0f - u * u);
                 engaged = true;
-                liftRad = smoothQuartic * HammerMaxLiftRad;
+                liftRad = smoothQuartic * maxLiftRad;
                 return;
             }
             engaged = false;
@@ -646,6 +971,7 @@ namespace FreeGuy.Mechanics
 
         private void SpawnAnvilSparkBurst(float impactSpeed)
         {
+            if (_isHeadlessMode) return;
             int count = _sparks.Length;
             if (count == 0) return;
 
@@ -656,7 +982,6 @@ namespace FreeGuy.Mechanics
                 int idx = _sparkCursor;
                 _sparkCursor = (_sparkCursor + 1) % count;
 
-                // Bias azimuth slightly toward front/sides (+Z / ±X) so parabolic arcs shine clearly toward camera & anvil floor!
                 float baseAz = (b / (float)burstCount) * Mathf.PI * 2.0f + (NextRand01() - 0.5f) * 0.42f;
                 float hSpeed = (1.45f + NextRand01() * 2.35f) * speedScale;
                 float vz = Mathf.Sin(baseAz) * hSpeed + 0.35f * speedScale;
@@ -667,9 +992,9 @@ namespace FreeGuy.Mechanics
                     Age = 0f,
                     Lifetime = 0.44f + NextRand01() * 0.28f,
                     LocalPos = new Vector3(
-                        TayWatermillForgeSynthesizer.HammerX + (NextRand01() - 0.5f) * 0.10f,
+                        _hotIronBilletRestPos.x + (NextRand01() - 0.5f) * 0.10f,
                         0.948f,
-                        TayWatermillForgeSynthesizer.AnvilZ + (NextRand01() - 0.5f) * 0.08f),
+                        _hotIronBilletRestPos.z + (NextRand01() - 0.5f) * 0.08f),
                     LocalVel = new Vector3(
                         Mathf.Cos(baseAz) * hSpeed,
                         (1.05f + NextRand01() * 1.95f) * speedScale,
@@ -710,12 +1035,14 @@ namespace FreeGuy.Mechanics
             // --- A. Tày Watermill Sawmill & Trip-Hammer Forge ---
             if (watermillRig != null)
             {
+                UpdateWatermillDetailVisibility();
+
                 if (watermillRig.SluiceGateBlade != null)
                 {
                     watermillRig.SluiceGateBlade.localPosition = new Vector3(
-                        TayWatermillForgeSynthesizer.WheelCenterX,
+                        _sluiceRestPos.x,
                         TayWatermillForgeSynthesizer.SluiceGateBaseY + _sluiceGateLift01 * 0.62f,
-                        TayWatermillForgeSynthesizer.SluiceGateZ);
+                        _sluiceRestPos.z);
                 }
                 if (watermillRig.SluiceHandwheel != null)
                 {
@@ -739,18 +1066,15 @@ namespace FreeGuy.Mechanics
                     if (showJet)
                     {
                         float jetScale = 0.25f + 0.75f * flow;
-                        watermillRig.FlumePourJet.localScale = new Vector3(1.0f, 1.0f, 1.0f);
-                        // Subtle thickness pulse around wheel center X without shifting world X
                         float sx = 0.55f + 0.45f * jetScale;
                         watermillRig.FlumePourJet.localPosition = new Vector3(
-                            TayWatermillForgeSynthesizer.WheelCenterX * (1.0f - sx),
-                            0f,
-                            0f);
+                            _flumePourJetPivotCenterX * (1.0f - sx),
+                            _flumePourJetRestPos.y,
+                            _flumePourJetRestPos.z);
                         watermillRig.FlumePourJet.localScale = new Vector3(sx, 1.0f, 1.0f);
                     }
                 }
 
-                // +X rotation moves top crown (+Y) toward +Z with the pouring flume jet!
                 float wheelDeg = _wheelAngleRad * Mathf.Rad2Deg;
                 float sawPinionDeg = _sawPinionAngleRad * Mathf.Rad2Deg;
                 float bellowsDeg = _bellowsShaftAngleRad * Mathf.Rad2Deg;
@@ -777,25 +1101,21 @@ namespace FreeGuy.Mechanics
                     watermillRig.ForgeCamShaftGear.localRotation = Quaternion.Euler(camDeg, 0f, 0f);
                 }
 
-                // Exact 0.000m-pinned Vertical Slider-Crank Frame Saw
+                // Exact 0.000m-pinned Vertical Slider-Crank Frame Saw (using glTFast-imported rest localPosition)
                 Quaternion crankRot = Quaternion.Euler(0f, 0f, -sawPinionDeg);
                 if (watermillRig.SawCrankWheel != null)
                 {
                     watermillRig.SawCrankWheel.localRotation = crankRot;
                 }
 
-                Vector3 crankCenter = new Vector3(
-                    TayWatermillForgeSynthesizer.SawCrankX,
-                    TayWatermillForgeSynthesizer.SawSubShaftY,
-                    TayWatermillForgeSynthesizer.SawCrankZ);
-                Vector3 crankPin = crankCenter + crankRot * new Vector3(0f, TayWatermillForgeSynthesizer.SawCrankRadiusM, 0f);
-                float dxPin = TayWatermillForgeSynthesizer.SawCrankX - crankPin.x;
+                Vector3 crankPin = _sawCrankWheelRestPos + crankRot * new Vector3(0f, TayWatermillForgeSynthesizer.SawCrankRadiusM, 0f);
+                float dxPin = _sawCrankWheelRestPos.x - crankPin.x;
                 float rodLen = TayWatermillForgeSynthesizer.SawRodLengthM;
                 float rodVert = Mathf.Sqrt(Mathf.Max(1e-5f, rodLen * rodLen - dxPin * dxPin));
                 Vector3 crossheadPin = new Vector3(
-                    TayWatermillForgeSynthesizer.SawCrankX,
+                    _sawCrankWheelRestPos.x,
                     crankPin.y + rodVert,
-                    TayWatermillForgeSynthesizer.SawCrankZ);
+                    _sawCrankWheelRestPos.z);
 
                 if (watermillRig.SawPitmanRod != null)
                 {
@@ -807,16 +1127,16 @@ namespace FreeGuy.Mechanics
                 if (watermillRig.SawFrameVertical != null)
                 {
                     watermillRig.SawFrameVertical.localPosition = new Vector3(
-                        0f,
+                        _sawFrameRestPos.x,
                         crossheadPin.y,
-                        TayWatermillForgeSynthesizer.SawBladeZ);
+                        _sawFrameRestPos.z);
                 }
                 if (watermillRig.SawLogCarriage != null)
                 {
                     watermillRig.SawLogCarriage.localPosition = new Vector3(
-                        TayWatermillForgeSynthesizer.SawLogX,
-                        TayWatermillForgeSynthesizer.LogCarriageRailTopY,
-                        TayWatermillForgeSynthesizer.LogCarriageBaseZ + _logCarriageAdvanceM * 0.58f);
+                        _sawLogCarriageRestPos.x,
+                        _sawLogCarriageRestPos.y,
+                        _sawLogCarriageRestPos.z + _logCarriageAdvanceM * 0.58f);
                 }
                 if (watermillRig.SawRatchetWheel != null)
                 {
@@ -828,8 +1148,8 @@ namespace FreeGuy.Mechanics
                     watermillRig.SawFeedPawl.localRotation = Quaternion.Euler(pawlRockDeg, 0f, 0f);
                 }
 
-                // Sawdust puffs during active downstroke
-                if (watermillRig.SawdustPuffs != null)
+                // Sawdust puffs during active downstroke (skipped when watermill micro-details are distance-culled)
+                if (_watermillDetailVisible && watermillRig.SawdustPuffs != null)
                 {
                     int nDust = watermillRig.SawdustPuffs.Length;
                     for (int i = 0; i < nDust; i++)
@@ -845,15 +1165,15 @@ namespace FreeGuy.Mechanics
                         float sx = ((i % 5) - 2) * 0.045f * u;
                         float sz = ((i % 3) - 1) * 0.055f * u + 0.04f;
                         puff.localPosition = new Vector3(
-                            TayWatermillForgeSynthesizer.SawLogX + sx,
+                            _sawdustOriginXZ.x + sx,
                             1.06f - u * u * 0.72f,
-                            TayWatermillForgeSynthesizer.SawBladeZ + sz);
+                            _sawdustOriginXZ.y + sz);
                         float scale = Mathf.Sin(u * Mathf.PI) * (0.55f + 0.85f * _sawdustIntensity01);
                         puff.localScale = new Vector3(scale, scale, scale);
                     }
                 }
 
-                // Twin 180°-Opposed Tatara Leather-and-Timber Bellows + Visible Reciprocating Crank Pitman Rods!
+                // Twin 180°-Opposed Tatara Leather-and-Timber Bellows + Visible Reciprocating Crank Pitman Rods
                 float leftBelComp = 0.5f + 0.5f * Mathf.Cos(_bellowsShaftAngleRad);
                 float rightBelComp = 0.5f - 0.5f * Mathf.Cos(_bellowsShaftAngleRad);
 
@@ -878,10 +1198,6 @@ namespace FreeGuy.Mechanics
                 }
 
                 Quaternion belShaftRot = Quaternion.Euler(bellowsDeg, 0f, 0f);
-                Vector3 belShaftOrigin = new Vector3(
-                    TayWatermillForgeSynthesizer.BellowsGearX,
-                    TayWatermillForgeSynthesizer.BellowsSubShaftY,
-                    TayWatermillForgeSynthesizer.MainShaftZ);
                 Vector3 lugLocalOffset = new Vector3(
                     0f,
                     TayWatermillForgeSynthesizer.BellowsLugLocalY,
@@ -889,35 +1205,33 @@ namespace FreeGuy.Mechanics
 
                 if (watermillRig.BellowsLeftPitmanRod != null)
                 {
-                    Vector3 leftCrankPin = belShaftOrigin + belShaftRot * new Vector3(
-                        TayWatermillForgeSynthesizer.BellowsLeftX - TayWatermillForgeSynthesizer.BellowsGearX,
+                    Vector3 leftCrankPin = _bellowsSubShaftRestPos + belShaftRot * new Vector3(
+                        _bellowsLeftLeafRestPos.x - _bellowsSubShaftRestPos.x,
                         -TayWatermillForgeSynthesizer.BellowsCrankRadiusM,
                         0f);
-                    Vector3 leftLug = new Vector3(
-                        TayWatermillForgeSynthesizer.BellowsLeftX,
-                        TayWatermillForgeSynthesizer.BellowsHingeY,
-                        TayWatermillForgeSynthesizer.BellowsHingeZ) + leftLeafRot * lugLocalOffset;
+                    Vector3 leftLug = _bellowsLeftLeafRestPos + leftLeafRot * lugLocalOffset;
                     AlignUnitPitmanRod(watermillRig.BellowsLeftPitmanRod, leftCrankPin, leftLug);
                 }
                 if (watermillRig.BellowsRightPitmanRod != null)
                 {
-                    Vector3 rightCrankPin = belShaftOrigin + belShaftRot * new Vector3(
-                        TayWatermillForgeSynthesizer.BellowsRightX - TayWatermillForgeSynthesizer.BellowsGearX,
+                    Vector3 rightCrankPin = _bellowsSubShaftRestPos + belShaftRot * new Vector3(
+                        _bellowsRightLeafRestPos.x - _bellowsSubShaftRestPos.x,
                         TayWatermillForgeSynthesizer.BellowsCrankRadiusM,
                         0f);
-                    Vector3 rightLug = new Vector3(
-                        TayWatermillForgeSynthesizer.BellowsRightX,
-                        TayWatermillForgeSynthesizer.BellowsHingeY,
-                        TayWatermillForgeSynthesizer.BellowsHingeZ) + rightLeafRot * lugLocalOffset;
+                    Vector3 rightLug = _bellowsRightLeafRestPos + rightLeafRot * lugLocalOffset;
                     AlignUnitPitmanRod(watermillRig.BellowsRightPitmanRod, rightCrankPin, rightLug);
                 }
 
+                // Quantized SRP-Batcher material swaps for hearth ember & hot billet (ZERO MaterialPropertyBlock)
                 float hGlow = Mathf.Clamp01(_hearthGlow01);
-                if (watermillRig.HearthEmberRenderer != null)
+                if (watermillRig.HearthEmberRenderer != null && _emberMaterials != null && _emberMaterials.Length > 0)
                 {
-                    Color emberHdr = SampleBlackbodyHdrTint(hGlow, 0.55f + 1.95f * hGlow);
-                    _emberPropBlock.SetColor(BaseColorPropId, emberHdr);
-                    watermillRig.HearthEmberRenderer.SetPropertyBlock(_emberPropBlock);
+                    int idx = Mathf.Clamp(Mathf.RoundToInt(hGlow * (_emberMaterials.Length - 1)), 0, _emberMaterials.Length - 1);
+                    if (idx != _lastEmberMatIdx)
+                    {
+                        _lastEmberMatIdx = idx;
+                        watermillRig.HearthEmberRenderer.sharedMaterial = _emberMaterials[idx];
+                    }
                 }
                 if (watermillRig.HearthPointLight != null)
                 {
@@ -930,16 +1244,19 @@ namespace FreeGuy.Mechanics
                 {
                     watermillRig.TripHammerArm.localRotation = Quaternion.Euler(-_hammerAngleRad * Mathf.Rad2Deg, 0f, 0f);
                 }
-                if (watermillRig.HotIronBilletRenderer != null)
+                if (watermillRig.HotIronBilletRenderer != null && _billetMaterials != null && _billetMaterials.Length > 0)
                 {
                     float bGlow = Mathf.Clamp01(_billetGlow01);
-                    Color billetHdr = SampleBlackbodyHdrTint(bGlow, 0.48f + 2.15f * bGlow);
-                    _billetPropBlock.SetColor(BaseColorPropId, billetHdr);
-                    watermillRig.HotIronBilletRenderer.SetPropertyBlock(_billetPropBlock);
+                    int idx = Mathf.Clamp(Mathf.RoundToInt(bGlow * (_billetMaterials.Length - 1)), 0, _billetMaterials.Length - 1);
+                    if (idx != _lastBilletMatIdx)
+                    {
+                        _lastBilletMatIdx = idx;
+                        watermillRig.HotIronBilletRenderer.sharedMaterial = _billetMaterials[idx];
+                    }
                 }
 
                 // 16 Pre-Allocated Zero-GC Glowing Orange-Gold Parabolic Anvil Streak Sparks
-                if (watermillRig.ForgeSparks != null)
+                if (_watermillDetailVisible && watermillRig.ForgeSparks != null)
                 {
                     int nSparks = Mathf.Min(_sparks.Length, watermillRig.ForgeSparks.Length);
                     MeshRenderer[] sparkRends = watermillRig.ForgeSparkRenderers;
@@ -965,16 +1282,19 @@ namespace FreeGuy.Mechanics
                         float stretch = Mathf.Min(2.4f, 0.75f + speed * 0.28f) * fade;
                         spTr.localScale = new Vector3(1.05f * fade, stretch, 1.05f * fade);
 
-                        if (i < nRends && sparkRends[i] != null)
+                        if (i < nRends && sparkRends[i] != null && _sparkMaterials != null && _sparkMaterials.Length > 0)
                         {
-                            Color sparkHdr = SampleBlackbodyHdrTint(1.0f - life01 * 0.58f, 1.65f + 1.45f * (1.0f - life01));
-                            _sparkPropBlock.SetColor(BaseColorPropId, sparkHdr);
-                            sparkRends[i].SetPropertyBlock(_sparkPropBlock);
+                            int idx = Mathf.Clamp(Mathf.RoundToInt((1.0f - life01) * (_sparkMaterials.Length - 1)), 0, _sparkMaterials.Length - 1);
+                            if (idx != _lastSparkMatIdx[i])
+                            {
+                                _lastSparkMatIdx[i] = idx;
+                                sparkRends[i].sharedMaterial = _sparkMaterials[idx];
+                            }
                         }
                     }
                 }
 
-                // Smooth [C] Cutaway Roof, Shutters & Retractable Front-Center Posts (100% unobstructed gear view!)
+                // Smooth [C] Cutaway Roof, Shutters & Retractable Front-Center Posts
                 float cut = Mathf.Clamp01(_cutawayAmount01);
                 if (watermillRig.CutawayRoofPanel != null)
                 {
@@ -982,7 +1302,7 @@ namespace FreeGuy.Mechanics
                 }
                 if (watermillRig.CutawayShutterWest != null)
                 {
-                    watermillRig.CutawayShutterWest.localRotation = Quaternion.Euler(0f, -125.0f * cut, 0f);
+                    watermillRig.CutawayShutterWest.localRotation = Quaternion.Euler(0f, 125.0f * cut * _cutawayShutterWestSign, 0f);
                 }
                 if (watermillRig.CutawayShutterEast != null)
                 {
@@ -1014,13 +1334,17 @@ namespace FreeGuy.Mechanics
                 }
             }
 
-            // --- B. EVN 3x114 MW Powerhouse Cutaway Hatch & 3 Francis Spider Rotors ---
+            // --- B. EVN 3x114 MW Powerhouse Cutaway Hatch, Clerestory, Shutter & 3 Francis Spider Rotors ---
             if (powerhouseRig != null)
             {
                 float cut = Mathf.Clamp01(_cutawayAmount01);
                 if (powerhouseRig.CutawayRoofHatch != null)
                 {
                     powerhouseRig.CutawayRoofHatch.localRotation = Quaternion.Euler(-76.0f * cut, 0f, 0f);
+                }
+                if (powerhouseRig.CutawayClerestoryPivot != null)
+                {
+                    powerhouseRig.CutawayClerestoryPivot.localRotation = Quaternion.Euler(-76.0f * cut, 0f, 0f);
                 }
                 if (powerhouseRig.CutawayLowerFrontShutter != null)
                 {
@@ -1033,15 +1357,41 @@ namespace FreeGuy.Mechanics
                     if (showShutter)
                     {
                         float remain = Mathf.Max(0.01f, 1.0f - cut);
-                        powerhouseRig.CutawayLowerFrontShutter.localPosition = new Vector3(
-                            5.5f,
-                            3.2f + 16.0f * remain,
-                            14.6f);
+                        powerhouseRig.CutawayLowerFrontShutter.localPosition = _phShutterRestPos;
                         powerhouseRig.CutawayLowerFrontShutter.localScale = new Vector3(1.0f, remain, 1.0f);
                     }
                 }
 
-                if (powerhouseRig.FrancisRotors != null)
+                bool showPhInterior = cut >= 0.01f;
+                if (showPhInterior != _powerhouseInteriorVisible)
+                {
+                    _powerhouseInteriorVisible = showPhInterior;
+                    if (powerhouseRig.PowerhouseInteriorRoot != null)
+                    {
+                        powerhouseRig.PowerhouseInteriorRoot.gameObject.SetActive(showPhInterior);
+                    }
+                    if (_phWave5MicroSeparate && _phWave5MicroDetails != null)
+                    {
+                        _phWave5MicroDetails.gameObject.SetActive(showPhInterior);
+                    }
+                    if (_phBridgeCraneRoot != null)
+                    {
+                        _phBridgeCraneRoot.gameObject.SetActive(showPhInterior);
+                    }
+                    if (powerhouseRig.FrancisRotors != null)
+                    {
+                        for (int i = 0; i < powerhouseRig.FrancisRotors.Length; i++)
+                        {
+                            Transform rotor = powerhouseRig.FrancisRotors[i];
+                            if (rotor != null)
+                            {
+                                rotor.gameObject.SetActive(showPhInterior);
+                            }
+                        }
+                    }
+                }
+
+                if (showPhInterior && powerhouseRig.FrancisRotors != null)
                 {
                     float turbineDeg = _turbineAngleRad * Mathf.Rad2Deg;
                     for (int i = 0; i < powerhouseRig.FrancisRotors.Length; i++)

@@ -392,7 +392,7 @@ namespace FreeGuy.World
                 maxFireflyCullDistanceM = 160.0f;
                 maxKomorebiCullDistanceM = 250.0f;
                 maxPollenCullDistanceM = 95.0f;
-                _shadowTreeDistM = 135.0f;
+                _shadowTreeDistM = 0.0f;
                 _lodSplitDistM = 145.0f;
                 _grassLod0DistM = 32.0f;
             }

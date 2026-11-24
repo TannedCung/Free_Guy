@@ -1,4 +1,4 @@
-import blueprintRaw from '../data/nahang_blueprint.json' with { type: 'json' }
+import blueprintRaw from '@regions/na_hang/nahang_blueprint.json' with { type: 'json' }
 import type {
   BiomeSample,
   BiomeSampler,

@@ -1,5 +1,13 @@
 import * as THREE from 'three'
 import { KAZUO_OGA_PALETTE, type HeroObjectBuildResult, type ObjectSculptSpec } from '../contracts'
+import type { GhibliShaderUniforms } from '../GhibliMaterials'
+import {
+  disposeHydratedGlbClone,
+  findGlbNodeByName,
+  getSharedGlbAssetRegistry,
+  mountGlbNodeAtPivot,
+  type SharedGlbAssetRegistry,
+} from '../SharedGlbAssetRegistry'
 
 /**
  * Hero Object 1 — Tuyên Quang / Na Hang Concrete-Face Rockfill Dam (CFRD),
@@ -29,6 +37,8 @@ export interface DamAndSpillwayOptions {
   segmentMode?: DamSegmentMode
   /** Whether to include the downstream dividing mole & plunge-pool revetment (default: true) */
   includeDividingMole?: boolean
+  sharedUniforms?: GhibliShaderUniforms
+  glbRegistry?: SharedGlbAssetRegistry
 }
 
 export interface DamSectionOffsets {
@@ -1435,108 +1445,6 @@ function buildPass2Structural(
   piersGroup.name = 'nwSpillwayWeirAndPiers'
 
   const H = dims.crestHeightM
-  const bridgeSoffitY = H - 1.65
-
-  // 5 main battered concrete spillway gate piers (`3` interior @ 3.6m + `2` outer pilaster piers)
-  const pierProfileZY: Array<[number, number]> = [
-    [-12.5, bridgeSoffitY],
-    [13.5, bridgeSoffitY],
-    [26.0, H - 15.0],
-    [47.5, sampleSpillwayChuteInvertY(47.5, dims) - 0.6],
-    [-12.5, sampleSpillwayChuteInvertY(-10, dims) - 2.0],
-  ]
-
-  const interiorPierWidth = 3.6
-  const pierCentersX = [
-    dims.bayCentersX[0] - 7.5 - interiorPierWidth * 0.5,
-    (dims.bayCentersX[0] + dims.bayCentersX[1]) * 0.5,
-    (dims.bayCentersX[1] + dims.bayCentersX[2]) * 0.5,
-    (dims.bayCentersX[2] + dims.bayCentersX[3]) * 0.5,
-    dims.bayCentersX[3] + 7.5 + interiorPierWidth * 0.5,
-  ]
-
-  const noseHeight = bridgeSoffitY - (dims.skirtBottomY + 2)
-  const noseGeom = new THREE.CylinderGeometry(
-    interiorPierWidth * 0.5,
-    interiorPierWidth * 0.56,
-    noseHeight,
-    14
-  )
-
-  pierCentersX.forEach((px, idx) => {
-    const pierMesh = new THREE.Mesh(
-      buildProfileExtrudedAlongX(
-        pierProfileZY,
-        px - interiorPierWidth * 0.5,
-        px + interiorPierWidth * 0.5,
-        10
-      ),
-      mats.concreteWeatheredPier
-    )
-    pierMesh.name = `spillwayGatePier_${idx}`
-    piersGroup.add(pierMesh)
-
-    // Rounded hydrodynamic semicircular upstream nose (`z = -12.5m`) down to skirtBottomY
-    const nose = new THREE.Mesh(noseGeom, mats.concreteWeatheredPier)
-    nose.position.set(px, bridgeSoffitY - noseHeight * 0.5, -12.5)
-    nose.name = `spillwayPierRoundedNose_${idx}`
-    piersGroup.add(nose)
-  })
-
-  // 8 Deep Sluice Portals (`cửa xả sâu / cửa xả đáy`, 2 portals per bay separated by central splitter pier, `ref_02.jpg`!)
-  const splitterWidth = 2.2
-  const portalClearWidth = (15.0 - splitterWidth) * 0.5 // 6.4m total bay half -> 5.4m opening inside cheek trim
-  const sluiceFaceZ = 47.0
-  const sluiceFloorY = sampleSpillwayChuteInvertY(sluiceFaceZ, dims)
-  const sluiceHeight = 7.4
-
-  dims.bayCentersX.forEach((bayX, bayIdx) => {
-    // Intermediate concrete splitter pier dividing each 15m bay into 2 deep sluice outlets
-    const splitterProfile: Array<[number, number]> = [
-      [25.0, sluiceFloorY + sluiceHeight + 6.5],
-      [48.5, sluiceFloorY + sluiceHeight + 1.4],
-      [51.5, sampleSpillwayChuteInvertY(51.5, dims) - 0.4],
-      [25.0, sampleSpillwayChuteInvertY(25.0, dims) - 0.6],
-    ]
-    const splitter = new THREE.Mesh(
-      buildProfileExtrudedAlongX(
-        splitterProfile,
-        bayX - splitterWidth * 0.5,
-        bayX + splitterWidth * 0.5,
-        8
-      ),
-      mats.concreteWeatheredPier
-    )
-    splitter.name = `deepSluiceSplitterPier_${bayIdx}`
-    piersGroup.add(splitter)
-
-    // Concrete lintel / breastwall collar above the 2 rectangular sluice portals
-    const lintelProfile: Array<[number, number]> = [
-      [35.0, sluiceFloorY + sluiceHeight + 5.2],
-      [47.8, sluiceFloorY + sluiceHeight + 1.5],
-      [47.8, sluiceFloorY + sluiceHeight],
-      [35.0, sluiceFloorY + sluiceHeight],
-    ]
-    const lintel = new THREE.Mesh(
-      buildProfileExtrudedAlongX(lintelProfile, bayX - 7.5, bayX + 7.5, 8),
-      mats.concreteSunlitSlab
-    )
-    lintel.name = `deepSluiceBreastwallLintel_${bayIdx}`
-    piersGroup.add(lintel)
-
-    // 2 recessed dark hydraulic sluice portal cavities per bay (`4 x 2 = 8` portals!)
-    for (const side of [-1, 1] as const) {
-      const portalX = bayX + side * (splitterWidth * 0.5 + portalClearWidth * 0.5)
-      const portalVoid = new THREE.Mesh(
-        new THREE.BoxGeometry(portalClearWidth - 0.7, sluiceHeight - 0.3, 4.2),
-        mats.darkSluiceVoid
-      )
-      portalVoid.position.set(portalX, sluiceFloorY + sluiceHeight * 0.5 + 0.15, sluiceFaceZ - 1.9)
-      portalVoid.name = `deepSluicePortal_${bayIdx * 2 + (side < 0 ? 0 : 1)}`
-      piersGroup.add(portalVoid)
-    }
-  })
-
   // NW Non-Overflow Battered Concrete Gravity Wing Wall (`x = nwWingX0 .. nwWingX1`, left of spillway in `ref_02.jpg`)
   const nwGravityProfile: Array<[number, number]> = [
     [-dims.crestHalfWidthZ, H],
@@ -1750,117 +1658,6 @@ function buildPass2Structural(
 // Pass 3 — Form & Strong Detail: Radial Gates, Gantry Cranes, Crest, Emblem, Belvedere
 // ============================================================================
 
-function buildArticulatedGantryCrane(
-  name: string,
-  spanZ: number,
-  heightY: number,
-  widthX: number,
-  mats: DamMaterialRegistry
-): THREE.Group {
-  const crane = new THREE.Group()
-  crane.name = name
-
-  const legSpreadZ = spanZ * 0.5
-  const legSpreadX = widthX * 0.5
-  const cabinFloorY = heightY * 0.72
-  const cabinHeight = heightY * 0.28
-
-  // 4 rail bogies + 4 battered A-frame yellow steel portal legs
-  for (const sx of [-1, 1] as const) {
-    for (const sz of [-1, 1] as const) {
-      const bogie = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.65, 1.1), mats.galvanizedGuardrail)
-      bogie.position.set(sx * legSpreadX, 0.32, sz * legSpreadZ)
-      crane.add(bogie)
-
-      const bottomPt = new THREE.Vector3(sx * legSpreadX, 0.6, sz * legSpreadZ)
-      const topPt = new THREE.Vector3(
-        sx * (legSpreadX * 0.74),
-        cabinFloorY,
-        sz * (legSpreadZ * 0.72)
-      )
-      const legVec = new THREE.Vector3().subVectors(topPt, bottomPt)
-      const legLen = legVec.length()
-      const legMesh = new THREE.Mesh(
-        new THREE.BoxGeometry(0.62, legLen, 0.62),
-        mats.gantryOchreYellow
-      )
-      legMesh.position.copy(bottomPt).addScaledVector(legVec, 0.5)
-      legMesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), legVec.clone().normalize())
-      crane.add(legMesh)
-    }
-
-    // Horizontal & diagonal X-bracing struts across Z on left & right A-frames (`ref_01`, `ref_02`)
-    for (const levelFrac of [0.36, 0.68]) {
-      const tieY = cabinFloorY * levelFrac
-      const tieZSpan = THREE.MathUtils.lerp(spanZ, spanZ * 0.72, levelFrac)
-      const tieX = sx * THREE.MathUtils.lerp(legSpreadX, legSpreadX * 0.74, levelFrac)
-      const tieBeam = new THREE.Mesh(
-        new THREE.BoxGeometry(0.45, 0.45, tieZSpan),
-        mats.gantryOchreYellow
-      )
-      tieBeam.position.set(tieX, tieY, 0)
-      crane.add(tieBeam)
-    }
-  }
-
-  // Upper twin travelling box-girders + cantilevered downstream jib
-  for (const sz of [-1, 1] as const) {
-    const mainGirder = new THREE.Mesh(
-      new THREE.BoxGeometry(widthX + 2.4, 0.95, 0.75),
-      mats.gantryOchreYellow
-    )
-    mainGirder.position.set(0, cabinFloorY + 0.35, sz * (legSpreadZ * 0.72))
-    crane.add(mainGirder)
-  }
-  const crossDeck = new THREE.Mesh(
-    new THREE.BoxGeometry(widthX + 1.8, 0.35, spanZ * 0.88),
-    mats.gantryOchreYellow
-  )
-  crossDeck.position.set(0, cabinFloorY + 0.82, 0.4)
-  crane.add(crossDeck)
-
-  // Iconic Oxide-Red Corrugated Hoist House Cabin on top (`ref_01.jpg`, `ref_02.jpg`, `ref_04.jpg`, `ref_05.jpg`!)
-  const cabinW = widthX * 0.82
-  const cabinD = spanZ * 0.64
-  const cabinBody = new THREE.Mesh(
-    new THREE.BoxGeometry(cabinW, cabinHeight, cabinD),
-    mats.hoistCabinTerracotta
-  )
-  cabinBody.position.set(0, cabinFloorY + 0.95 + cabinHeight * 0.5, 0)
-  crane.add(cabinBody)
-
-  const cabinRoof = new THREE.Mesh(
-    new THREE.BoxGeometry(cabinW + 0.7, 0.28, cabinD + 0.7),
-    mats.kioskCreamWall
-  )
-  cabinRoof.position.set(0, cabinFloorY + 0.95 + cabinHeight + 0.14, 0)
-  crane.add(cabinRoof)
-
-  // Nocturnal illuminated operator cabin windows (`2` square windows visible on `ref_02.jpg`!)
-  for (const wx of [-cabinW * 0.24, cabinW * 0.24]) {
-    for (const wz of [-cabinD * 0.51, cabinD * 0.51]) {
-      const win = new THREE.Mesh(
-        new THREE.BoxGeometry(cabinW * 0.22, cabinHeight * 0.38, 0.12),
-        mats.nocturnalCabinWindow
-      )
-      win.position.set(wx, cabinFloorY + 0.95 + cabinHeight * 0.56, wz)
-      crane.add(win)
-    }
-  }
-
-  // Twin steel hoist cable sheaves descending below deck
-  for (const cx of [-widthX * 0.28, widthX * 0.28]) {
-    const cable = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.09, 0.09, cabinFloorY * 0.75, 8),
-      mats.galvanizedGuardrail
-    )
-    cable.position.set(cx, cabinFloorY * 0.48, 0.8)
-    crane.add(cable)
-  }
-
-  return crane
-}
-
 function buildPass3FormAndDetail(
   dims: ResolvedDamDimensions,
   berms: BermStep[],
@@ -1869,221 +1666,44 @@ function buildPass3FormAndDetail(
 ): void {
   const H = dims.crestHeightM
 
-  // 1. `radialTainterGates` (`curved-ribbon` + `lathe-cylindrical`)
+  // 1. `radialTainterGates` — synchronous trunnion pivots hydrated from `spillway_headworks_4bay.glb`
   const gatesGroup = new THREE.Group()
   gatesGroup.name = 'radialTainterGates'
-
-  const trunnionY = dims.weirCrestY + 3.2
-  const trunnionZ = 12.6
-  const gateRadius = 13.5
-  const gateWidth = 14.7
-  const closedBottomAngle = -0.2424
-  const arcSpan = THREE.MathUtils.degToRad(33)
-  const closedTopAngle = closedBottomAngle + arcSpan
-
-  // Ensure 100% open angle lifts bottom lip clear above reservoir level while keeping top lip strictly below bridge soffit
-  const bridgeClearSin = THREE.MathUtils.clamp((H - 2.45 - trunnionY) / gateRadius, 0.45, 0.96)
-  const maxOpenAngleRad = Math.max(
-    0.18,
-    Math.min(THREE.MathUtils.degToRad(24.5), Math.asin(bridgeClearSin) - closedTopAngle)
-  )
-
-  // Curved cylindrical skinplate geometry centered around trunnion origin (0, 0, 0)
-  const arcPts: Array<[number, number]> = []
-  const arcSteps = 14
-  for (let i = 0; i <= arcSteps; i++) {
-    const a = THREE.MathUtils.lerp(closedBottomAngle, closedTopAngle, i / arcSteps)
-    // Upstream (-Z) from trunnion at (0,0)
-    arcPts.push([-Math.cos(a) * gateRadius, Math.sin(a) * gateRadius])
-  }
-  for (let i = arcSteps; i >= 0; i--) {
-    const a = THREE.MathUtils.lerp(closedBottomAngle, closedTopAngle, i / arcSteps)
-    arcPts.push([-Math.cos(a) * (gateRadius - 0.55), Math.sin(a) * (gateRadius - 0.55)])
-  }
-  const skinplateGeom = buildProfileExtrudedAlongX(arcPts, -gateWidth * 0.5, gateWidth * 0.5, 6)
-
-  // Curved vertical web stiffener rib geometry on concave downstream back face
-  const vRibPts: Array<[number, number]> = []
-  for (let i = 0; i <= arcSteps; i++) {
-    const a = THREE.MathUtils.lerp(closedBottomAngle + 0.03, closedTopAngle - 0.03, i / arcSteps)
-    vRibPts.push([-Math.cos(a) * (gateRadius - 0.52), Math.sin(a) * (gateRadius - 0.52)])
-  }
-  for (let i = arcSteps; i >= 0; i--) {
-    const a = THREE.MathUtils.lerp(closedBottomAngle + 0.03, closedTopAngle - 0.03, i / arcSteps)
-    vRibPts.push([-Math.cos(a) * (gateRadius - 1.08), Math.sin(a) * (gateRadius - 1.08)])
-  }
-  const verticalWebRibGeom = buildProfileExtrudedAlongX(vRibPts, -0.14, 0.14, 4)
-
-  // Turned cylindrical steel trunnion pin bearing (`lathe-cylindrical`) coaxial with X axis
-  const trunnionLathePts = [
-    new THREE.Vector2(0.0, -0.92),
-    new THREE.Vector2(0.92, -0.92),
-    new THREE.Vector2(0.92, -0.35),
-    new THREE.Vector2(0.66, -0.24),
-    new THREE.Vector2(0.66, 0.24),
-    new THREE.Vector2(0.92, 0.35),
-    new THREE.Vector2(0.92, 0.92),
-    new THREE.Vector2(0.0, 0.92),
-  ]
-  const trunnionHubGeom = new THREE.LatheGeometry(trunnionLathePts, 14)
-  trunnionHubGeom.rotateZ(Math.PI * 0.5)
-
-  // Stationary pier trunnion anchor block & pillow-bearing housing geometry (anchored into concrete piers)
-  const trunnionCorbelGeom = new THREE.BoxGeometry(0.95, 2.85, 3.2)
-  const trunnionPillowGeom = new THREE.CylinderGeometry(1.12, 1.12, 0.62, 14)
-  trunnionPillowGeom.rotateZ(Math.PI * 0.5)
-  const bottomSealGeom = new THREE.BoxGeometry(gateWidth - 0.08, 0.22, 0.42)
+  const maxOpenAngleRad = THREE.MathUtils.degToRad(24.5)
+  const trunnionY = H - 7.0 + 4.4
+  const trunnionZ = 9.6
 
   dims.bayCentersX.forEach((bayX, idx) => {
-    // Stationary pier trunnion blocks anchored to left & right concrete pier cheeks (never rotate!)
-    for (const side of [-1, 1] as const) {
-      const corbel = new THREE.Mesh(trunnionCorbelGeom, mats.concreteWeatheredPier)
-      corbel.position.set(bayX + side * (gateWidth * 0.505), trunnionY - 0.18, trunnionZ + 0.35)
-      corbel.name = `pierTrunnionBlock_${idx}_${side < 0 ? 'L' : 'R'}`
-      gatesGroup.add(corbel)
-
-      const pillow = new THREE.Mesh(trunnionPillowGeom, mats.galvanizedGuardrail)
-      pillow.position.set(bayX + side * (gateWidth * 0.49), trunnionY, trunnionZ)
-      gatesGroup.add(pillow)
-    }
-
-    // Coaxial rotating radial gate + V-arm pivot centered on exact trunnion pin axis (bayX, trunnionY, trunnionZ)
     const pivot = new THREE.Group()
     pivot.name = `radialGateLeaf_${idx}`
     pivot.position.set(bayX, trunnionY, trunnionZ)
     pivot.userData.maxOpenAngleRad = maxOpenAngleRad
-
-    const skinplate = new THREE.Mesh(skinplateGeom, mats.radialGateOxideRed)
-    skinplate.name = `radialGateSkinplate_${idx}`
-    pivot.add(skinplate)
-
-    // Bottom rubber/steel sill seal along ogee contact edge
-    const bottomSeal = new THREE.Mesh(bottomSealGeom, mats.darkSluiceVoid)
-    bottomSeal.position.set(
-      0,
-      Math.sin(closedBottomAngle) * (gateRadius - 0.26),
-      -Math.cos(closedBottomAngle) * (gateRadius - 0.26)
-    )
-    bottomSeal.rotation.x = -closedBottomAngle
-    pivot.add(bottomSeal)
-
-    // 4 horizontal stiffening girders + 5 vertical curved web ribs (`ref_02.jpg` waffle-ribbed back face!)
-    for (let r = 0; r < 4; r++) {
-      const a = THREE.MathUtils.lerp(closedBottomAngle + 0.06, closedTopAngle - 0.06, r / 3)
-      const rib = new THREE.Mesh(
-        new THREE.BoxGeometry(gateWidth - 0.2, 0.42, 0.85),
-        mats.radialGateOxideRed
-      )
-      rib.position.set(0, Math.sin(a) * (gateRadius - 0.72), -Math.cos(a) * (gateRadius - 0.72))
-      rib.rotation.x = -a
-      pivot.add(rib)
-    }
-    for (const vxFrac of [-0.44, -0.22, 0, 0.22, 0.44]) {
-      const vRib = new THREE.Mesh(verticalWebRibGeom, mats.radialGateOxideRed)
-      vRib.position.x = vxFrac * gateWidth
-      pivot.add(vRib)
-    }
-
-    // Twin V-strut radial steel arms converging cleanly to the left & right pier trunnion pin axis (0, 0)
-    const lowerArmAngle = closedBottomAngle + 0.08
-    const upperArmAngle = closedTopAngle - 0.08
-    for (const side of [-1, 1] as const) {
-      const armX = side * (gateWidth * 0.44)
-      const startPos = new THREE.Vector3(side * (gateWidth * 0.47), 0, 0)
-      for (const armAngle of [lowerArmAngle, upperArmAngle]) {
-        const endPos = new THREE.Vector3(
-          armX,
-          Math.sin(armAngle) * (gateRadius - 0.8),
-          -Math.cos(armAngle) * (gateRadius - 0.8)
-        )
-        const strutVec = new THREE.Vector3().subVectors(endPos, startPos)
-        const strut = new THREE.Mesh(
-          new THREE.BoxGeometry(0.42, strutVec.length(), 0.56),
-          mats.radialGateOxideRed
-        )
-        strut.position.copy(startPos).addScaledVector(strutVec, 0.5)
-        strut.quaternion.setFromUnitVectors(
-          new THREE.Vector3(0, 1, 0),
-          strutVec.clone().normalize()
-        )
-        pivot.add(strut)
-      }
-
-      // Diagonal V-arm sway tie between upper and lower radial struts at mid-radius
-      const midR = gateRadius * 0.54
-      const pLowMid = new THREE.Vector3(
-        side * (gateWidth * 0.455),
-        Math.sin(lowerArmAngle) * midR,
-        -Math.cos(lowerArmAngle) * midR
-      )
-      const pUpMid = new THREE.Vector3(
-        side * (gateWidth * 0.455),
-        Math.sin(upperArmAngle) * midR,
-        -Math.cos(upperArmAngle) * midR
-      )
-      const tieVec = new THREE.Vector3().subVectors(pUpMid, pLowMid)
-      const tieMesh = new THREE.Mesh(
-        new THREE.BoxGeometry(0.28, tieVec.length(), 0.34),
-        mats.radialGateOxideRed
-      )
-      tieMesh.position.copy(pLowMid).addScaledVector(tieVec, 0.5)
-      tieMesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), tieVec.clone().normalize())
-      pivot.add(tieMesh)
-
-      const hub = new THREE.Mesh(trunnionHubGeom, mats.galvanizedGuardrail)
-      hub.position.set(side * (gateWidth * 0.48), 0, 0)
-      pivot.add(hub)
-    }
-
-    // Rotate gate upward around its true trunnion pin axis by `gateOpeningRatio`
     pivot.rotation.x = dims.gateOpeningRatio * maxOpenAngleRad
-
     gatesGroup.add(pivot)
     namedNodes[pivot.name] = pivot
   })
-
   namedNodes.radialTainterGates = gatesGroup
 
-  // 2. `spillwayHoistBridgeAndGantry` (`articulated-truss`)
+  // 2. `spillwayHoistBridgeAndGantry` — synchronous crane sockets hydrated from `spillway_headworks_4bay.glb`
   const gantryGroup = new THREE.Group()
   gantryGroup.name = 'spillwayHoistBridgeAndGantry'
-
-  // Elevated concrete T-girder highway bridge spanning all 4 spillway bays
-  const bridgeSpanX = dims.spillwayX1 - dims.spillwayX0 + 6.0
-  const bridgeSlab = new THREE.Mesh(
-    new THREE.BoxGeometry(bridgeSpanX, 1.65, dims.crestHalfWidthZ * 2 + 1.8),
-    mats.concreteSunlitSlab
-  )
-  bridgeSlab.position.set(dims.chuteCenterX, H - 0.82, 0)
-  bridgeSlab.name = 'spillwayCrestBridgeDeckSlab'
-  gantryGroup.add(bridgeSlab)
-
-  // Deep precast T-girder fascia beams + steel crane rails
-  for (const gz of [-4.6, -1.6, 1.6, 4.6]) {
-    const tGirder = new THREE.Mesh(
-      new THREE.BoxGeometry(bridgeSpanX - 2, 1.35, 0.72),
-      mats.concreteWeatheredPier
-    )
-    tGirder.position.set(dims.chuteCenterX, H - 2.15, gz)
-    gantryGroup.add(tGirder)
-  }
   for (const rz of [-4.8, 4.8]) {
-    const craneRail = new THREE.Mesh(
-      new THREE.BoxGeometry(dims.intakeX1 - dims.spillwayX0, 0.22, 0.24),
+    const intakeRail = new THREE.Mesh(
+      new THREE.BoxGeometry(Math.max(4, dims.intakeX1 - dims.intakeX0), 0.22, 0.24),
       mats.galvanizedGuardrail
     )
-    craneRail.position.set((dims.spillwayX0 + dims.intakeX1) * 0.5, H + 0.14, rz)
-    gantryGroup.add(craneRail)
+    intakeRail.position.set((dims.intakeX0 + dims.intakeX1) * 0.5, H + 0.14, rz)
+    gantryGroup.add(intakeRail)
   }
 
-  // Primary Spillway Gantry Crane (`14.8m` tall yellow A-frame + red hoist cabin, `ref_01`, `ref_02`, `ref_04`)
-  const mainGantry = buildArticulatedGantryCrane('gantryCraneMain', 9.6, 14.8, 13.2, mats)
-  mainGantry.position.set(dims.chuteCenterX + 9.0, H + 0.12, 0)
+  const mainGantry = new THREE.Group()
+  mainGantry.name = 'gantryCraneMain'
+  mainGantry.position.set(dims.chuteCenterX + 9.3, H + 0.12, 0)
   gantryGroup.add(mainGantry)
   namedNodes.gantryCraneMain = mainGantry
 
-  // Secondary Powerhouse Intake Gantry Crane (`11.2m` tall, seen in `ref_03.jpg` & `ref_05.jpg`!)
-  const intakeGantry = buildArticulatedGantryCrane('gantryCraneIntake', 8.8, 11.2, 10.4, mats)
+  const intakeGantry = new THREE.Group()
+  intakeGantry.name = 'gantryCraneIntake'
   intakeGantry.position.set((dims.intakeX0 + dims.intakeX1) * 0.5, H + 0.12, -0.4)
   gantryGroup.add(intakeGantry)
   namedNodes.gantryCraneIntake = intakeGantry
@@ -2107,7 +1727,7 @@ function buildPass3FormAndDetail(
     rUv.setXY(i, (rPos.getX(i) + totalCrestLen * 0.5) / 18.0, (rPos.getZ(i) + 5.0) / 10.0)
   }
   const crestAsphalt = new THREE.Mesh(roadGeom, mats.crestAsphaltRoad)
-  crestAsphalt.position.set(crestCenterX, H + 0.06, -0.4)
+  crestAsphalt.position.set(crestCenterX, H + 0.08, -0.4)
   crestAsphalt.name = 'crestHighwayAsphaltRibbon'
   crestGroup.add(crestAsphalt)
 
@@ -2630,6 +2250,63 @@ export function createDamAndSpillwayGroup(options?: DamAndSpillwayOptions): Hero
     if (gatePivot) mountedGatePivots.push(gatePivot)
   }
   group.userData.__radialGatePivots = mountedGatePivots
+
+  group.userData.__damDisposed = false
+  group.userData.__damHydrated = false
+  if (dims.segmentMode !== 'se_embankment') {
+    const H = dims.crestHeightM
+    const headworksOriginY = H - 7.0
+    const registry = options?.glbRegistry ?? getSharedGlbAssetRegistry(options?.sharedUniforms)
+    const hydrationPromise = registry
+      .hydratePrototypeClone('spillway_headworks_4bay.glb')
+      .then((glbRoot) => {
+        if (!glbRoot) return null
+        if (group.userData.__damDisposed) {
+          disposeHydratedGlbClone(glbRoot)
+          return null
+        }
+
+        for (let i = 0; i < 4; i++) {
+          const gateNode = findGlbNodeByName(glbRoot, `RadialGate_${i}`)
+          const pivot = namedNodes[`radialGateLeaf_${i}`]
+          if (gateNode && pivot) {
+            pivot.position.set(
+              dims.chuteCenterX + gateNode.position.x,
+              headworksOriginY + gateNode.position.y,
+              gateNode.position.z
+            )
+            mountGlbNodeAtPivot(gateNode, pivot)
+          }
+        }
+
+        const glbGantry = findGlbNodeByName(glbRoot, 'SpillwayGantryCrane')
+        const mainGantry = namedNodes.gantryCraneMain
+        const intakeGantry = namedNodes.gantryCraneIntake
+        if (glbGantry && mainGantry) {
+          mainGantry.position.set(
+            dims.chuteCenterX + glbGantry.position.x,
+            headworksOriginY + glbGantry.position.y,
+            glbGantry.position.z
+          )
+          if (intakeGantry) {
+            const intakeCraneClone = glbGantry.clone(true)
+            mountGlbNodeAtPivot(intakeCraneClone, intakeGantry)
+          }
+          mountGlbNodeAtPivot(glbGantry, mainGantry)
+        }
+
+        glbRoot.name = 'SpillwayHeadworks4BayGlbShell'
+        glbRoot.position.set(dims.chuteCenterX, headworksOriginY, 0)
+        const piersParent = namedNodes.nwSpillwayWeirAndPiers ?? group
+        piersParent.add(glbRoot)
+        enableShadowsRecursive(glbRoot)
+        group.userData.__damGlbClone = glbRoot
+        group.userData.__damHydrated = true
+        return glbRoot
+      })
+      .catch(() => null)
+    group.userData.__glbHydrationPromise = hydrationPromise
+  }
 
   // Convenience hydraulic flip-bucket socket for mist/plume emitters (omitted on SE embankment segment)
   if (dims.segmentMode !== 'se_embankment') {

@@ -529,7 +529,7 @@ function createOrganicLimbLatheGeo(
   bellyT: number,
   distalR: number,
   scaleZ = 0.94,
-  radialSegs = 30,
+  radialSegs = 12,
 ): THREE.BufferGeometry {
   // Proximal & distal joint domes sit at `0.98x` of the limb cross-section radius, tucked cleanly
   // inside the C2 limb taper so knee/elbow/hip/shoulder joints bend with zero robot ball bulges!
@@ -549,8 +549,8 @@ function createOrganicLimbLatheGeo(
     [highMidR, -segLen * highMidT],
     [proxDomeR, 0.0],
   ]
-  const pts = sampleC2AxialLatheProfile(anchors, 22, distDomeR * 0.72, proxDomeR * 0.78)
-  const geo = new THREE.LatheGeometry(pts, Math.max(28, radialSegs))
+  const pts = sampleC2AxialLatheProfile(anchors, 14, distDomeR * 0.72, proxDomeR * 0.78)
+  const geo = new THREE.LatheGeometry(pts, Math.max(10, Math.min(14, radialSegs)))
   geo.scale(1.0, 1.0, scaleZ)
   computeSeamlessSmoothNormals(geo, 2e-5, true)
   return trackStudioGeo(tracker, geo)
@@ -568,7 +568,7 @@ function createCurvedDigitGeo(
   distalR: number,
   palmarCurveZ: number,
   scaleZ = 0.9,
-  radialSegs = 28,
+  radialSegs = 10,
 ): THREE.BufferGeometry {
   const proxDomeR = proximalR * 0.98
   const anchors: [number, number][] = [
@@ -577,8 +577,8 @@ function createCurvedDigitGeo(
     [bellyR, -segLen * 0.44],
     [proxDomeR, 0.0],
   ]
-  const pts = sampleC2AxialLatheProfile(anchors, 18, distalR * 0.78, proxDomeR * 0.72)
-  const geo = new THREE.LatheGeometry(pts, radialSegs)
+  const pts = sampleC2AxialLatheProfile(anchors, 12, distalR * 0.78, proxDomeR * 0.72)
+  const geo = new THREE.LatheGeometry(pts, Math.min(12, radialSegs))
   geo.scale(1.0, 1.0, scaleZ)
 
   const pos = geo.attributes.position as THREE.BufferAttribute
@@ -619,8 +619,8 @@ function createLumbarTorsoLatheGeo(
     [halfTorsoW * 0.83 * waistMul, lumbarLen * 0.96],
     [halfTorsoW * 0.72 * waistMul, lumbarLen * 1.08],
   ]
-  const pts = sampleC2AxialLatheProfile(anchors, 22, lumbarLen * 0.1, lumbarLen * 0.1)
-  const geo = new THREE.LatheGeometry(pts, 32)
+  const pts = sampleC2AxialLatheProfile(anchors, 14, lumbarLen * 0.1, lumbarLen * 0.1)
+  const geo = new THREE.LatheGeometry(pts, 12)
   geo.scale(1.0, 1.0, depthScale)
   computeSeamlessSmoothNormals(geo, 2e-5, true)
   return trackStudioGeo(tracker, geo)
@@ -659,8 +659,8 @@ function createThoracicRibcageLatheGeo(
     [halfTorsoW * 0.66, thoracicLen * 0.93],
     [halfTorsoW * 0.38, thoracicLen * 1.0],
   ]
-  const pts = sampleC2AxialLatheProfile(anchors, 24, thoracicLen * 0.08, thoracicLen * 0.045)
-  const geo = new THREE.LatheGeometry(pts, 34)
+  const pts = sampleC2AxialLatheProfile(anchors, 14, thoracicLen * 0.08, thoracicLen * 0.045)
+  const geo = new THREE.LatheGeometry(pts, 14)
   geo.scale(1.0, 1.0, depthScale)
   computeSeamlessSmoothNormals(geo, 2e-5, true)
   return trackStudioGeo(tracker, geo)
@@ -684,8 +684,8 @@ function createTaperedNeckLatheGeo(
     [topR, totalH * 0.86],
     [topR * 0.78, totalH * 0.95],
   ]
-  const pts = sampleC2AxialLatheProfile(anchors, 20, neckLen * 0.12, totalH * 0.055)
-  const geo = new THREE.LatheGeometry(pts, 32)
+  const pts = sampleC2AxialLatheProfile(anchors, 12, neckLen * 0.12, totalH * 0.055)
+  const geo = new THREE.LatheGeometry(pts, 12)
   geo.scale(1.0, 1.0, 0.92)
   computeSeamlessSmoothNormals(geo, 2e-5, true)
   return trackStudioGeo(tracker, geo)
@@ -704,7 +704,7 @@ function createSplitRearShoeGeo(
   rearSpanZ: number, // negative: `shoeHeelZ - heelOffsetZ`
   ballSpanZ: number, // positive: `ballOffsetZ - heelOffsetZ`
 ): THREE.BufferGeometry {
-  const geo = new THREE.SphereGeometry(1.0, 32, 22)
+  const geo = new THREE.SphereGeometry(1.0, 12, 8)
   const pos = geo.attributes.position as THREE.BufferAttribute
   const zMin = rearSpanZ
   const zMax = ballSpanZ * 1.06
@@ -758,7 +758,7 @@ function createSplitForeToeShoeGeo(
   toeSpanZ: number, // positive: `shoeToeZ - ballOffsetZ`
   upturnedSlipper: boolean,
 ): THREE.BufferGeometry {
-  const geo = new THREE.SphereGeometry(1.0, 32, 22)
+  const geo = new THREE.SphereGeometry(1.0, 12, 8)
   const pos = geo.attributes.position as THREE.BufferAttribute
   const zMin = -toeSpanZ * 0.22 // smooth internal hinge overlap into arch
   const zMax = toeSpanZ
@@ -814,7 +814,7 @@ function createStudioGhibliHeadGeo(
   ageCharacter: GhibliAgeCharacter,
   bodyBuild: GhibliBodyBuild,
 ): THREE.BufferGeometry {
-  const geo = new THREE.SphereGeometry(headR, 36, 28)
+  const geo = new THREE.SphereGeometry(headR, 16, 12)
   const pos = geo.attributes.position as THREE.BufferAttribute
   const isChild = ageCharacter === 'child'
   const isPlump = bodyBuild === 'plump'
@@ -905,7 +905,7 @@ function createSculptedEarGeo(
   sideSign: -1 | 1,
 ): THREE.BufferGeometry {
   const earR = headR * 0.21
-  const geo = new THREE.SphereGeometry(earR, 26, 20)
+  const geo = new THREE.SphereGeometry(earR, 10, 8)
   const pos = geo.attributes.position as THREE.BufferAttribute
   for (let i = 0; i < pos.count; i++) {
     let x = pos.getX(i)
@@ -946,7 +946,7 @@ function createSculptedNoseBridgeGeo(
   // Smoothly feathered Miyazaki nose bridge & tip (`28 x 22` segments) with cranial normal transfer
   // so the nasal root and alar base melt seamlessly into the surrounding face without polygon edges!
   const baseR = headR * 0.068
-  const geo = new THREE.SphereGeometry(baseR, 28, 22)
+  const geo = new THREE.SphereGeometry(baseR, 10, 8)
   const pos = geo.attributes.position as THREE.BufferAttribute
   const widthMul = profile === 'broad_warm' ? 1.08 : profile === 'button' ? 0.92 : 0.86
   const lenMul = profile === 'straight_bridge' ? 1.32 : profile === 'broad_warm' ? 1.18 : 0.98
@@ -1003,7 +1003,7 @@ function createConcaveScleraGeo(
   scaleX: number,
   scaleY: number,
 ): THREE.BufferGeometry {
-  const geo = new THREE.SphereGeometry(radius, 24, 18)
+  const geo = new THREE.SphereGeometry(radius, 10, 8)
   const pos = geo.attributes.position as THREE.BufferAttribute
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i) * scaleX
@@ -1026,7 +1026,7 @@ function createSculptedPalmGeo(
   limbScale: number,
 ): THREE.BufferGeometry {
   const r = 0.0235 * H * limbScale
-  const geo = new THREE.SphereGeometry(r, 30, 22)
+  const geo = new THREE.SphereGeometry(r, 12, 8)
   const pos = geo.attributes.position as THREE.BufferAttribute
   for (let i = 0; i < pos.count; i++) {
     const rawX = pos.getX(i)
@@ -1092,7 +1092,7 @@ function buildExpressiveGhibliHeadAndFace(
   // 2. Sculpted Ghibli ears + warm inner concha shadow hollow
   const conchaGeo = trackStudioGeo(
     tracker,
-    computeSeamlessSmoothNormals(new THREE.SphereGeometry(headR * 0.105, 18, 14)),
+    computeSeamlessSmoothNormals(new THREE.SphereGeometry(headR * 0.105, 8, 6)),
   )
   for (const s of [-1, 1] as const) {
     const earGroup = new THREE.Group()
@@ -1128,7 +1128,7 @@ function buildExpressiveGhibliHeadAndFace(
   const noseUnderShadow = new THREE.Mesh(
     trackStudioGeo(
       tracker,
-      computeSeamlessSmoothNormals(new THREE.SphereGeometry(headR * 0.036, 18, 14)),
+      computeSeamlessSmoothNormals(new THREE.SphereGeometry(headR * 0.036, 8, 6)),
     ),
     shadedSkinMat,
   )
@@ -1177,35 +1177,35 @@ function buildExpressiveGhibliHeadAndFace(
   const scleraGeo = createConcaveScleraGeo(tracker, scleraR, eyeScaleX, eyeScaleY)
   const irisGeo = trackStudioGeo(
     tracker,
-    computeSeamlessSmoothNormals(new THREE.SphereGeometry(headR * 0.088, 24, 16)),
+    computeSeamlessSmoothNormals(new THREE.SphereGeometry(headR * 0.088, 10, 8)),
   )
   const pupilGeo = trackStudioGeo(
     tracker,
-    computeSeamlessSmoothNormals(new THREE.SphereGeometry(headR * 0.045, 20, 14)),
+    computeSeamlessSmoothNormals(new THREE.SphereGeometry(headR * 0.045, 8, 6)),
   )
   const catchPrimaryGeo = trackStudioGeo(
     tracker,
-    computeSeamlessSmoothNormals(new THREE.SphereGeometry(headR * 0.03, 16, 12)),
+    computeSeamlessSmoothNormals(new THREE.SphereGeometry(headR * 0.03, 6, 5)),
   )
   const catchSecondaryGeo = trackStudioGeo(
     tracker,
-    computeSeamlessSmoothNormals(new THREE.SphereGeometry(headR * 0.016, 14, 10)),
+    computeSeamlessSmoothNormals(new THREE.SphereGeometry(headR * 0.016, 6, 5)),
   )
   const eyelidCapGeo = trackStudioGeo(
     tracker,
     computeSeamlessSmoothNormals(
-      new THREE.SphereGeometry(headR * 0.144, 24, 16, 0, Math.PI, 0, Math.PI * 0.62),
+      new THREE.SphereGeometry(headR * 0.144, 10, 8, 0, Math.PI, 0, Math.PI * 0.62),
     ),
   )
   const lashArcGeo = trackStudioGeo(
     tracker,
     computeSeamlessSmoothNormals(
-      new THREE.TorusGeometry(scleraR * 0.98, headR * 0.017, 12, 26, Math.PI * 0.88),
+      new THREE.TorusGeometry(scleraR * 0.98, headR * 0.017, 6, 12, Math.PI * 0.88),
     ),
   )
   const cheekBlushGeo = trackStudioGeo(
     tracker,
-    computeSeamlessSmoothNormals(new THREE.SphereGeometry(headR * 0.115, 24, 18)),
+    computeSeamlessSmoothNormals(new THREE.SphereGeometry(headR * 0.115, 10, 8)),
   )
 
   const browArch: GhibliBrowArch =

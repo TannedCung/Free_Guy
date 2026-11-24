@@ -1058,8 +1058,8 @@ function evalCompiledC2Spline(sp: CompiledC2Spline, t: number): number {
 
 function buildSmoothC2LatheGeometry(
   knotsYr: readonly [number, number][],
-  axialSamples = 24,
-  radialSegments = 30,
+  axialSamples = 14,
+  radialSegments = 12,
   closeBottomFlat = false,
 ): THREE.BufferGeometry {
   const y0 = knotsYr[0][0]
@@ -1080,7 +1080,7 @@ function buildSmoothC2LatheGeometry(
     if (i === axialSamples && knotsYr[knotsYr.length - 1][1] <= 0.002) r = 0.0
     pts.push(new THREE.Vector2(Math.max(0, r), y))
   }
-  const geo = new THREE.LatheGeometry(pts, Math.max(18, radialSegments))
+  const geo = new THREE.LatheGeometry(pts, Math.max(8, Math.min(12, radialSegments)))
   return weldSmoothNormals(geo, 1e-4)
 }
 
@@ -1113,9 +1113,9 @@ export interface SeamlessLimbSegmentOptions {
  *  - Position-welded smooth normals (`1e-4`).
  */
 function buildSeamlessLimbSegmentGeometry(opts: SeamlessLimbSegmentOptions): THREE.BufferGeometry {
-  const radialSegments = Math.max(24, opts.radialSegments ?? 28)
-  const shaftSamples = Math.max(16, opts.shaftSamples ?? 20)
-  const capSamples = 7
+  const radialSegments = Math.max(10, Math.min(14, opts.radialSegments ?? 12))
+  const shaftSamples = Math.max(8, Math.min(12, opts.shaftSamples ?? 10))
+  const capSamples = 4
   const includeDist = opts.includeDistalSocket !== false
   const vTop = opts.vTop ?? 1.0
   const vBot = opts.vBot ?? 0.0
@@ -1483,11 +1483,11 @@ export function buildTaperedCurveTubeGeometry(
   ringRidgeAmp = 0.0,
   ringRidgeCount = 18,
 ): THREE.BufferGeometry {
-  const safeTubular = Math.max(10, tubularSegments)
-  const safeRadial = Math.max(16, radialSegments)
+  const safeTubular = Math.max(6, Math.min(14, tubularSegments))
+  const safeRadial = Math.max(6, Math.min(10, radialSegments))
   const frames = curve.computeFrenetFrames(safeTubular, false)
   const ringCols = safeRadial + 1
-  const capSteps = 4
+  const capSteps = 2
   const totalRings = safeTubular + 1 + 2 * capSteps
   const positions = new Float32Array(totalRings * ringCols * 3)
   const uvs = new Float32Array(totalRings * ringCols * 2)

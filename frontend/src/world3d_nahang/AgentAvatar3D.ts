@@ -19,11 +19,23 @@
  *    `'waving'` / `'conversing'` gestures, and natural syllable `talkIntensity` jaw motion).
  */
 import * as THREE from 'three'
+import rawKineticCorridors from '@regions/na_hang/kinetic_corridors.json' with { type: 'json' }
 import { KAZUO_OGA_PALETTE } from './contracts'
 import {
   sampleTravelingWindGust,
   type GhibliShaderUniforms,
 } from './GhibliMaterials'
+import {
+  coalesceBelowJoints,
+  collectCharacterJointRoots,
+  collectMacroCharacterJointRoots,
+} from './GhibliMeshCoalescer'
+import {
+  disposeHydratedGlbClone,
+  getSharedGlbAssetRegistry,
+  type SharedGlbAssetRegistry,
+} from './SharedGlbAssetRegistry'
+import type { RenderQualityTier } from '../utils/renderQuality'
 import {
   TWO_PI,
   type CharacterActivityPose,
@@ -500,6 +512,7 @@ export interface PersonaResourceRegistry {
   basicMaterials: Set<THREE.Material>
   badgeTextures: Map<string, THREE.CanvasTexture>
   childDisposers?: Array<() => void>
+  hydratedGlbClones?: THREE.Object3D[]
   sharedUniforms?: GhibliShaderUniforms
 }
 
@@ -513,11 +526,18 @@ export function createPersonaResourceRegistry(
     basicMaterials: new Set(),
     badgeTextures: new Map(),
     childDisposers: [],
+    hydratedGlbClones: [],
     sharedUniforms,
   }
 }
 
 export function disposePersonaResourceRegistry(reg: PersonaResourceRegistry): void {
+  if (reg.hydratedGlbClones) {
+    for (let i = 0; i < reg.hydratedGlbClones.length; i++) {
+      disposeHydratedGlbClone(reg.hydratedGlbClones[i])
+    }
+    reg.hydratedGlbClones.length = 0
+  }
   if (reg.childDisposers) {
     for (let i = 0; i < reg.childDisposers.length; i++) {
       reg.childDisposers[i]()
@@ -941,6 +961,7 @@ export interface AgentAvatarInstance {
   badgeTier: BadgeLodTier
   badgeDirty: boolean
   accumIkDt: number
+  shadowActive: boolean
   pronunciatio: string
   currentActivity: string
 }
@@ -951,6 +972,9 @@ export interface CreateNaHangAgentAvatarsOptions {
   getPlayerPosition?: (out: THREE.Vector3) => boolean
   externalAgents?: readonly Agent[] | null
   sharedUniforms?: GhibliShaderUniforms
+  glbRegistry?: SharedGlbAssetRegistry
+  qualityTier?: RenderQualityTier
+  isCaptureMode?: boolean
   /** Strictly false by default (`0` debug route lines visible by default) */
   showDebugRoutes?: boolean
 }
@@ -985,6 +1009,7 @@ export interface NaHangAgentAvatarsHandle {
   ): AgentAvatarInstance | null
   /** Triggers a warm neighborhood turn, smile & `'waving'` greeting on the closest villager within `radiusM` (`4.5m` default) */
   triggerGreetingNear(x: number, z: number, radiusM?: number): boolean
+  setQualityTier?(tier: RenderQualityTier): void
   setHiddenAvatarId(id: string | null): void
   setDebugRoutesVisible(visible: boolean): void
   dispose(): void
@@ -1093,6 +1118,15 @@ export function createNaHangAgentAvatars(
 
   const group = new THREE.Group()
   group.name = 'na_hang_agent_avatars'
+  group.userData.__kineticCorridorsManifest = rawKineticCorridors.corridors
+  group.userData.__avatarsDisposed = false
+
+  // Pre-warm M3 villager & headgear/prop .glb prototypes when running in a browser or custom registry
+  const glbRegistry = opts.glbRegistry ?? getSharedGlbAssetRegistry(opts.sharedUniforms)
+  void Promise.all([
+    glbRegistry.loadPrototype('character_ghibli_villager_base.glb'),
+    glbRegistry.loadPrototype('character_headgear_props_pack.glb'),
+  ]).catch(() => null)
 
   const debugRouteGroup = new THREE.Group()
   debugRouteGroup.name = 'persona_debug_routes'
@@ -1121,10 +1155,41 @@ export function createNaHangAgentAvatars(
   reg.basicMaterials.add(debugLineMat)
 
   let hiddenAvatarId: string | null = null
+  let currentQualityTier: RenderQualityTier = opts.qualityTier ?? 'high'
+  const isCaptureMode = Boolean(opts.isCaptureMode)
+  const sharedAvatarCoalesceMats = new Map<string, THREE.MeshStandardMaterial>()
+  let hasPrevCullCamPos = false
+  const prevCullCamPos = new THREE.Vector3()
 
   function spawnPersonaInstance(persona: NaHangPersonaDef, idx: number): AgentAvatarInstance {
     const motionSignature = inferMotionSignatureForPersona(persona)
     const built = buildPersonaRig3D(persona, reg, idx * 37 + 19)
+
+    // Flatten static gouache sub-groups below each articulated bone (`11` macro joints on balanced/fast)
+    const useMacroJoints = !isCaptureMode && currentQualityTier !== 'high'
+    const coalescedExcludes = new Set<THREE.Object3D>()
+    if (!useMacroJoints) {
+      if (built.studioRig.eyelidL) coalescedExcludes.add(built.studioRig.eyelidL)
+      if (built.studioRig.eyelidR) coalescedExcludes.add(built.studioRig.eyelidR)
+    }
+    if (built.pinwheelRotor) coalescedExcludes.add(built.pinwheelRotor)
+    const coalescedGeos: THREE.BufferGeometry[] = []
+    const coalescedMats: THREE.Material[] = []
+    const avatarJoints = useMacroJoints
+      ? collectMacroCharacterJointRoots(built.studioRig)
+      : collectCharacterJointRoots(built.studioRig)
+    coalesceBelowJoints(built.bodyGroup, avatarJoints, {
+      excludeObjects: coalescedExcludes,
+      sharedUniforms: reg.sharedUniforms,
+      sharedMaterialCache: sharedAvatarCoalesceMats,
+      extraGeometries: coalescedGeos,
+      extraMaterials: coalescedMats,
+      bakeProceduralMapsAndLowEmissive: useMacroJoints,
+      mergeFrontWithDoubleSide: useMacroJoints,
+    })
+    for (let g = 0; g < coalescedGeos.length; g++) reg.geometries.add(coalescedGeos[g])
+    for (let m = 0; m < coalescedMats.length; m++) reg.basicMaterials.add(coalescedMats[m])
+
     const { curve, totalLengthM } = buildClosedCentripetalRouteCurve(
       persona.routePoints,
       worldWithSample,
@@ -1242,6 +1307,7 @@ export function createNaHangAgentAvatars(
       badgeTier: initialTier,
       badgeDirty: false,
       accumIkDt: 0,
+      shadowActive: true,
       pronunciatio: persona.pronunciatio,
       currentActivity: persona.currently,
     }
@@ -1256,7 +1322,7 @@ export function createNaHangAgentAvatars(
 
   let internalElapsedSec = 0
   let ikFrameCounter = 0
-  const AVATAR_CULL_DIST_SQ_M = 420 * 420
+  const AVATAR_SHADOW_DIST_SQ_M = 95 * 95
   const AVATAR_THROTTLE_DIST_SQ_M = 150 * 150
 
   function updateImpl(
@@ -1557,14 +1623,35 @@ export function createNaHangAgentAvatars(
     if (kinematicsOnly) {
       return
     }
+    const showCullDistSq =
+      isCaptureMode || currentQualityTier === 'high'
+        ? 420 * 420
+        : currentQualityTier === 'balanced'
+          ? 185 * 185
+          : 155 * 155
+    const hideCullDistSq =
+      isCaptureMode || currentQualityTier === 'high'
+        ? 440 * 440
+        : currentQualityTier === 'balanced'
+          ? 205 * 205
+          : 170 * 170
+    const snappedCamera =
+      Boolean(camera) &&
+      (!hasPrevCullCamPos || _tmpCamPos.distanceToSquared(prevCullCamPos) > 25 * 25)
+    if (camera) {
+      prevCullCamPos.copy(_tmpCamPos)
+      hasPrevCullCamPos = true
+    }
     for (let i = 0; i < avatarCount; i++) {
       const av = avatars[i]
       const p = av.persona
       const sig = av.motionSignature
       const isSelected = selectedId !== null && selectedId === av.id
       const distSq = camera ? _tmpCamPos.distanceToSquared(av.root.position) : 0
+      const activeCullDistSq =
+        !snappedCamera && av.bodyGroup.visible ? hideCullDistSq : showCullDistSq
 
-      if (camera && !isSelected && distSq > AVATAR_CULL_DIST_SQ_M) {
+      if (camera && !isSelected && distSq > activeCullDistSq) {
         av.bodyGroup.visible = false
         av.badge.visible = false
         av.selectionRing.visible = false
@@ -1572,6 +1659,20 @@ export function createNaHangAgentAvatars(
         continue
       }
       av.bodyGroup.visible = true
+
+      const allowAvatarShadow =
+        currentQualityTier === 'high' && (!camera || isSelected || distSq <= AVATAR_SHADOW_DIST_SQ_M)
+      if (allowAvatarShadow !== av.shadowActive) {
+        av.shadowActive = allowAvatarShadow
+        av.bodyGroup.traverse((obj) => {
+          if (obj instanceof THREE.Mesh) {
+            if (obj.userData.__baseCastShadow === undefined) {
+              obj.userData.__baseCastShadow = obj.castShadow
+            }
+            obj.castShadow = allowAvatarShadow ? Boolean(obj.userData.__baseCastShadow) : false
+          }
+        })
+      }
 
       let stepDt: number
       if (!camera || isSelected || distSq <= AVATAR_THROTTLE_DIST_SQ_M) {
@@ -1949,6 +2050,10 @@ export function createNaHangAgentAvatars(
     return true
   }
 
+  const setQualityTier = (tier: RenderQualityTier): void => {
+    currentQualityTier = tier
+  }
+
   function dispose(): void {
     disposePersonaResourceRegistry(reg)
     avatarMap.clear()
@@ -1969,6 +2074,7 @@ export function createNaHangAgentAvatars(
     getFollowTarget,
     pickAvatarAtNDC,
     triggerGreetingNear,
+    setQualityTier,
     setHiddenAvatarId,
     setDebugRoutesVisible: (visible: boolean) => {
       debugRouteGroup.visible = visible
@@ -2065,6 +2171,10 @@ export class AgentAvatarManager implements NaHangAgentAvatarsHandle {
 
   triggerGreetingNear(x: number, z: number, radiusM?: number): boolean {
     return this.handle.triggerGreetingNear(x, z, radiusM)
+  }
+
+  setQualityTier(tier: RenderQualityTier): void {
+    this.handle.setQualityTier?.(tier)
   }
 
   setHiddenAvatarId(id: string | null): void {

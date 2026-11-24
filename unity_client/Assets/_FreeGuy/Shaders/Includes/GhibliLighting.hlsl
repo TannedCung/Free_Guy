@@ -26,6 +26,9 @@ float4 _FreeGuyAtmosphereExtra;  // x = nocturnalGlow, y = lightningFlash, z = o
 TEXTURE2D(_FreeGuyNoiseLUT);
 SAMPLER(sampler_FreeGuyNoiseLUT);
 float  _FreeGuyNoiseLutReady;
+TEXTURE2D(_FreeGuySkyCathedralLUT);
+SAMPLER(sampler_FreeGuySkyCathedralLUT);
+float  _FreeGuySkyLutReady;
 float  _FreeGuyQualityLevel;     // 0 = Fast, 1 = Balanced, 2 = High
 
 float GhibliEffectiveQuality()

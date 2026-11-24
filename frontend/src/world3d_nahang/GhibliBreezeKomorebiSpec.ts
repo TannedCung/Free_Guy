@@ -7,7 +7,7 @@
  * `GhibliSunbeams.ts`, `SkyAndLighting.ts`) AND Unity 6 (`compile_region.py` ->
  * `world_vectors.json` -> `WorldManifestModels.cs` -> `breeze_and_komorebi`).
  */
-import rawSpec from './data/ghibli_breeze_and_komorebi.json'
+import rawSpec from '@regions/na_hang/ghibli_breeze_and_komorebi.json' with { type: 'json' }
 
 export type SharedCanopyAnchorKind = 'broadleaf' | 'hoa_ban' | 'bamboo'
 export type SharedQualityTier = 'fast' | 'balanced' | 'high'

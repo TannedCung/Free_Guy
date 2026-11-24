@@ -69,7 +69,7 @@ namespace FreeGuy.World
             public float groundDatumY = 47.2f;
             public float waterSurfaceY = 47.82f;
             public float clearBedDepthM = 0.58f;
-            public bool isCoveShoal;
+            public bool unitySkipInMeshPass;
             public float[] currentDirXZ;
             public float celShadowAngleRad;
             public string fishSpecies;
@@ -135,7 +135,7 @@ namespace FreeGuy.World
         public sealed class GhibliVividPondsManifestJson
         {
             public string version = "1.0.0";
-            public string coordinateSystem = "three_right_handed_y_up";
+            public string coordinateSystem = "unity_left_handed_y_up";
             public VividPondsPaletteJson palette = new VividPondsPaletteJson();
             public VividPondQualityScalingJson qualityScaling = new VividPondQualityScalingJson();
             public VividPondZoneJson[] ponds = Array.Empty<VividPondZoneJson>();
@@ -467,10 +467,50 @@ namespace FreeGuy.World
 
         private void BuildMeshesAndRuntimeBuffers()
         {
-            VividPondZoneJson[] ponds = _manifest.ponds;
-            VividPondsPaletteJson pal = _manifest.palette;
+            VividPondZoneJson[] rawPonds = _manifest.ponds ?? Array.Empty<VividPondZoneJson>();
+            int activeCount = 0;
+            for (int p = 0; p < rawPonds.Length; p++)
+            {
+                if (rawPonds[p] != null && !rawPonds[p].unitySkipInMeshPass)
+                {
+                    activeCount++;
+                }
+            }
+
+            VividPondZoneJson[] ponds = new VividPondZoneJson[activeCount];
+            int writeIdx = 0;
+            for (int p = 0; p < rawPonds.Length; p++)
+            {
+                if (rawPonds[p] != null && !rawPonds[p].unitySkipInMeshPass)
+                {
+                    ponds[writeIdx++] = rawPonds[p];
+                }
+            }
+            _manifest.ponds = ponds;
+
+            VividPondsPaletteJson pal = _manifest.palette ?? new VividPondsPaletteJson();
             int pondCount = ponds.Length;
             _pondRuntimes = new PondRuntimeData[pondCount];
+            if (pondCount == 0)
+            {
+                _allFishSlots = Array.Empty<FishRuntimeSlot>();
+                _activeFishIndices = Array.Empty<int>();
+                _eelgrassMatrices = Array.Empty<Matrix4x4>();
+                _causticSlots = Array.Empty<CausticRuntimeSlot>();
+                _causticMatrices = Array.Empty<Matrix4x4>();
+                _totalKoiCount = 0;
+                _activeKoiCount = 0;
+                _totalEelgrassCount = 0;
+                _activeEelgrassCount = 0;
+                _totalCausticCount = 0;
+                _activeCausticCount = 0;
+                return;
+            }
+
+            bool isThreeRh = string.Equals(
+                _manifest.coordinateSystem,
+                "three_right_handed_y_up",
+                StringComparison.OrdinalIgnoreCase);
 
             int fishSum = 0;
             int eelgrassSum = 0;
@@ -481,8 +521,8 @@ namespace FreeGuy.World
                 VividPondZoneJson pz = ponds[p];
                 float x3 = (pz.centerXZ != null && pz.centerXZ.Length >= 2) ? pz.centerXZ[0] : 0f;
                 float z3 = (pz.centerXZ != null && pz.centerXZ.Length >= 2) ? pz.centerXZ[1] : 0f;
-                Vector2 unityXZ = GeoProjector.ThreeRhToUnityLhXZ(x3, z3);
-                float unityYaw = GeoProjector.ThreeRhYawToUnityLhYaw(pz.yawRad);
+                Vector2 unityXZ = isThreeRh ? GeoProjector.ThreeRhToUnityLhXZ(x3, z3) : new Vector2(x3, z3);
+                float unityYaw = isThreeRh ? -pz.yawRad : pz.yawRad;
                 float rx = (pz.radiusXZ != null && pz.radiusXZ.Length >= 2) ? Mathf.Max(1.2f, pz.radiusXZ[0]) : 4.5f;
                 float rz = (pz.radiusXZ != null && pz.radiusXZ.Length >= 2) ? Mathf.Max(1.2f, pz.radiusXZ[1]) : 3.5f;
 
@@ -603,7 +643,7 @@ namespace FreeGuy.World
                 PondRuntimeData pr = _pondRuntimes[p];
                 float fx3 = (pz.currentDirXZ != null && pz.currentDirXZ.Length >= 2) ? pz.currentDirXZ[0] : 0.6f;
                 float fz3 = (pz.currentDirXZ != null && pz.currentDirXZ.Length >= 2) ? pz.currentDirXZ[1] : 0.8f;
-                Vector2 flowUnity = GeoProjector.ThreeRhToUnityLhXZ(fx3, fz3);
+                Vector2 flowUnity = isThreeRh ? GeoProjector.ThreeRhToUnityLhXZ(fx3, fz3) : new Vector2(fx3, fz3);
                 if (flowUnity.sqrMagnitude < 1e-4f) flowUnity = new Vector2(0.6f, -0.8f);
                 flowUnity.Normalize();
                 float flowYawDeg = Mathf.Atan2(flowUnity.x, flowUnity.y) * Mathf.Rad2Deg;
@@ -710,8 +750,12 @@ namespace FreeGuy.World
                 slotOffset += pCount;
             }
             _activeKoiCount = writeCursor;
-            _activeEelgrassCount = clamped == 2 ? _totalEelgrassCount : Mathf.Max(8, Mathf.RoundToInt(_totalEelgrassCount * scale));
-            _activeCausticCount = clamped == 2 ? _totalCausticCount : Mathf.Max(5, Mathf.RoundToInt(_totalCausticCount * scale));
+            _activeEelgrassCount = _totalEelgrassCount > 0
+                ? (clamped == 2 ? _totalEelgrassCount : Mathf.Max(8, Mathf.RoundToInt(_totalEelgrassCount * scale)))
+                : 0;
+            _activeCausticCount = _totalCausticCount > 0
+                ? (clamped == 2 ? _totalCausticCount : Mathf.Max(5, Mathf.RoundToInt(_totalCausticCount * scale)))
+                : 0;
         }
 
         public bool TryGetFishState(int activeIndex, out Vector3 fishPosWS, out Vector3 shadowPosWS, out float yawRad)
@@ -946,9 +990,12 @@ namespace FreeGuy.World
         private Mesh BuildStaticPondBedsMesh(VividPondZoneJson[] ponds, VividPondsPaletteJson pal)
         {
             GhibliMeshBuilder b = new GhibliMeshBuilder();
-            float[] uStopsShoal = { 0f, 0.18f, 0.36f, 0.54f, 0.70f, 0.84f, 0.94f, 1.0f, 1.16f, 1.36f };
             float[] uStopsLand = { 0f, 0.16f, 0.32f, 0.48f, 0.64f, 0.78f, 0.90f, 1.0f, 1.08f, 1.22f, 1.44f, 1.72f };
             const int angSegs = 40;
+            bool isThreeRh = string.Equals(
+                _manifest.coordinateSystem,
+                "three_right_handed_y_up",
+                StringComparison.OrdinalIgnoreCase);
 
             Color32 colWarmSand = GhibliMeshBuilder.Hex(pal.warmSandyBankHex);
             Color32 colMossBerm = GhibliMeshBuilder.Hex(pal.mossyBoulderCapHex);
@@ -965,12 +1012,12 @@ namespace FreeGuy.World
                 Color32 colMid = GhibliMeshBuilder.Hex(isTurquoise ? pal.vividTurquoiseDeepMidHex : pal.clearAquaPebbleHex);
                 Color32 colShadow = GhibliMeshBuilder.Hex(isTurquoise ? pal.celRimShadowTealHex : pal.celCanopyShadowIndigoHex);
 
-                float[] uStops = pz.isCoveShoal ? uStopsShoal : uStopsLand;
+                float[] uStops = uStopsLand;
                 int rings = uStops.Length;
                 Vector3[,] ringPts = new Vector3[rings, angSegs + 1];
                 Color32[,] ringCols = new Color32[rings, angSegs + 1];
                 float deepFloorY = pr.WaterSurfaceY - pr.ClearBedDepthM;
-                float shadowAngUnity = -pz.celShadowAngleRad;
+                float shadowAngUnity = isThreeRh ? -pz.celShadowAngleRad : pz.celShadowAngleRad;
 
                 for (int ir = 0; ir < rings; ir++)
                 {
@@ -991,13 +1038,7 @@ namespace FreeGuy.World
                         {
                             float rimT = Smoothstep(0.58f, 1.0f, u);
                             float dishY = deepFloorY + pr.ClearBedDepthM * 0.78f * rimT * rimT;
-                            wy = pz.isCoveShoal ? dishY : Mathf.Max(dishY, terrY + 0.045f);
-                        }
-                        else if (pz.isCoveShoal)
-                        {
-                            float outT = Mathf.Clamp01((u - 1.0f) / 0.36f);
-                            float rimFloorY = deepFloorY + pr.ClearBedDepthM * 0.78f;
-                            wy = Mathf.Lerp(rimFloorY, terrY - 0.25f, outT);
+                            wy = Mathf.Max(dishY, terrY + 0.045f);
                         }
                         else if (u <= 1.12f)
                         {
@@ -1082,6 +1123,10 @@ namespace FreeGuy.World
             Color32 colWeirIndigo = GhibliMeshBuilder.Hex(pal.weirCurtainIndigoHex);
             Color32 colWeirStreak = GhibliMeshBuilder.Hex(pal.weirStreakAquaHex);
             Color32 colFoamWhite = GhibliMeshBuilder.Hex(pal.weirFoamLaceHex);
+            bool isThreeRh = string.Equals(
+                _manifest.coordinateSystem,
+                "three_right_handed_y_up",
+                StringComparison.OrdinalIgnoreCase);
 
             for (int p = 0; p < ponds.Length; p++)
             {
@@ -1096,10 +1141,13 @@ namespace FreeGuy.World
                     {
                         DriftwoodLogJson dl = pz.driftwoodLogs[l];
                         float ox = (dl.localOffsetXZ != null && dl.localOffsetXZ.Length >= 2) ? dl.localOffsetXZ[0] : 0f;
-                        float oz = (dl.localOffsetXZ != null && dl.localOffsetXZ.Length >= 2) ? -dl.localOffsetXZ[1] : 0f;
+                        float oz = (dl.localOffsetXZ != null && dl.localOffsetXZ.Length >= 2)
+                            ? (isThreeRh ? -dl.localOffsetXZ[1] : dl.localOffsetXZ[1])
+                            : 0f;
                         Vector2 wxz = LocalToWorldUnityXZ(in pr, ox, oz);
                         float bedY = SamplePondBedFloorY(in pr, wxz.x, wxz.y);
-                        Quaternion logRot = Quaternion.Euler(dl.tiltRad * Mathf.Rad2Deg, pondYawDeg - dl.yawRad * Mathf.Rad2Deg, 90f);
+                        float logYawDeg = (isThreeRh ? -dl.yawRad : dl.yawRad) * Mathf.Rad2Deg;
+                        Quaternion logRot = Quaternion.Euler(dl.tiltRad * Mathf.Rad2Deg, pondYawDeg + logYawDeg, 90f);
                         Vector3 logCenter = new Vector3(wxz.x, bedY + dl.radiusM * 0.72f, wxz.y);
 
                         b.AddCylinderY(
@@ -1124,7 +1172,9 @@ namespace FreeGuy.World
                 }
 
                 // 2. Mossy Rim Boulders & Submerged Pebbles (Ref 8 & Ref 9!)
-                float weirCenterUnity = pz.weir != null ? -pz.weir.upstreamAngleRad : 0f;
+                float weirCenterUnity = pz.weir != null
+                    ? (isThreeRh ? -pz.weir.upstreamAngleRad : pz.weir.upstreamAngleRad)
+                    : 0f;
                 for (int k = 0; k < pz.mossyBoulderCount; k++)
                 {
                     float theta = (k / (float)Mathf.Max(1, pz.mossyBoulderCount)) * Mathf.PI * 2.0f + Hash11(p * 31.7f + k * 5.3f) * 0.26f;
@@ -1133,7 +1183,6 @@ namespace FreeGuy.World
                         float dA = Mathf.DeltaAngle(theta * Mathf.Rad2Deg, weirCenterUnity * Mathf.Rad2Deg) * Mathf.Deg2Rad;
                         if (Mathf.Abs(dA) < pz.weir.arcSpanRad * 0.44f) continue;
                     }
-                    if (pz.isCoveShoal && (k % 3 == 1) && Mathf.Cos(theta + pz.celShadowAngleRad) < -0.25f) continue;
 
                     float contour = SampleContourRadius(theta, pr.ShapeLobeAmp, pr.SeedPhase);
                     float uRing = 0.96f + Hash11(p * 17.3f + k * 11.9f) * 0.18f;
@@ -1174,7 +1223,6 @@ namespace FreeGuy.World
                 for (int f = 0; f < pz.bankFernTuftCount; f++)
                 {
                     float theta = (f / (float)Mathf.Max(1, pz.bankFernTuftCount)) * Mathf.PI * 2.0f + 0.19f;
-                    if (pz.isCoveShoal && Mathf.Cos(theta + pz.celShadowAngleRad) < -0.1f) continue;
 
                     float contour = SampleContourRadius(theta, pr.ShapeLobeAmp, pr.SeedPhase);
                     Vector2 wxz = LocalToWorldUnityXZ(in pr, Mathf.Cos(theta) * pr.RadiusXZ.x * contour * 1.04f, Mathf.Sin(theta) * pr.RadiusXZ.y * contour * 1.04f);
@@ -1258,11 +1306,12 @@ namespace FreeGuy.World
                 }
 
                 // Thin pure-white shoreline foam ribbon along sandy stream bank (Ref 8!)
-                if (pz.shorelineFoamArc > 0.08f && !pz.isCoveShoal)
+                if (pz.shorelineFoamArc > 0.08f)
                 {
                     int segs = 24;
                     float span = Mathf.PI * 2.0f * Mathf.Min(0.88f, pz.shorelineFoamArc);
-                    float startA = -pz.celShadowAngleRad + Mathf.PI - span * 0.5f;
+                    float shadowAngFoam = isThreeRh ? -pz.celShadowAngleRad : pz.celShadowAngleRad;
+                    float startA = shadowAngFoam + Mathf.PI - span * 0.5f;
                     for (int s = 0; s < segs; s++)
                     {
                         float a0 = startA + (s / (float)segs) * span;
@@ -1610,129 +1659,12 @@ namespace FreeGuy.World
 
         private static GhibliVividPondsManifestJson CreateFallbackManifest()
         {
+            Debug.LogWarning(
+                "[GhibliVividPondKoiDirector] Resources/ghibli_vivid_ponds.json missing or empty; initializing empty fallback manifest.");
             return new GhibliVividPondsManifestJson
             {
-                ponds = new[]
-                {
-                    new VividPondZoneJson
-                    {
-                        id = "la_ca_quan_koi_pond",
-                        name = "La Cà Quán Riverside Koi Garden Pond",
-                        landmarkId = "la_ca_quan_cafe",
-                        paletteType = "vivid_turquoise_koi_pond",
-                        centerXZ = new[] { -529.5f, 399.5f },
-                        radiusXZ = new[] { 4.5f, 3.4f },
-                        yawRad = -0.48f,
-                        groundDatumY = 47.20f,
-                        waterSurfaceY = 47.82f,
-                        clearBedDepthM = 0.58f,
-                        currentDirXZ = new[] { -0.55f, -0.83f },
-                        celShadowAngleRad = 2.35f,
-                        fishSpecies = "kohaku_koi",
-                        fishCount = 7,
-                        fishBodyLengthM = 0.56f,
-                        swimSpeedMps = 0.46f,
-                        driftwoodLogs = new[] { new DriftwoodLogJson { localOffsetXZ = new[] { -1.35f, -0.95f }, lengthM = 2.35f, radiusM = 0.16f, yawRad = 0.62f, tiltRad = 0.06f } },
-                        weir = new WeirStepJson { enabled = false }
-                    },
-                    new VividPondZoneJson
-                    {
-                        id = "tay_watermill_stream_weir_pool",
-                        name = "Tày Watermill & Forge Clear Stream Pool & Stepped Weir",
-                        landmarkId = "tay_watermill_forge",
-                        paletteType = "clear_aqua_weir_stream",
-                        centerXZ = new[] { -620.5f, 214.0f },
-                        radiusXZ = new[] { 5.4f, 4.1f },
-                        yawRad = 0.66f,
-                        groundDatumY = 66.20f,
-                        waterSurfaceY = 66.85f,
-                        clearBedDepthM = 0.59f,
-                        currentDirXZ = new[] { 0.62f, 0.78f },
-                        celShadowAngleRad = -0.78f,
-                        fishSpecies = "dappled_stream_fish",
-                        fishCount = 6,
-                        fishBodyLengthM = 0.49f,
-                        swimSpeedMps = 0.54f,
-                        eelgrassTuftCount = 18,
-                        shorelineFoamArc = 0.85f,
-                        driftwoodLogs = new[]
-                        {
-                            new DriftwoodLogJson { localOffsetXZ = new[] { 0.75f, -0.55f }, lengthM = 3.45f, radiusM = 0.22f, yawRad = -0.34f, tiltRad = -0.04f },
-                            new DriftwoodLogJson { localOffsetXZ = new[] { 0.95f, -1.55f }, lengthM = 2.25f, radiusM = 0.14f, yawRad = -0.26f, tiltRad = 0.05f }
-                        },
-                        weir = new WeirStepJson { enabled = true, upstreamAngleRad = -0.82f, arcSpanRad = 1.36f, crestRiseM = 0.68f, stepCount = 2, foamBeadCount = 24 }
-                    },
-                    new VividPondZoneJson
-                    {
-                        id = "na_tong_stilt_spring_pond",
-                        name = "Nà Tông Stilt Village Spring Pond",
-                        landmarkId = "tay_homestead_west_1",
-                        paletteType = "vivid_turquoise_koi_pond",
-                        centerXZ = new[] { -614.4f, 288.9f },
-                        radiusXZ = new[] { 4.3f, 3.4f },
-                        yawRad = 0.52f,
-                        groundDatumY = 66.20f,
-                        waterSurfaceY = 66.80f,
-                        clearBedDepthM = 0.54f,
-                        currentDirXZ = new[] { 0.48f, 0.88f },
-                        celShadowAngleRad = -2.10f,
-                        fishSpecies = "kohaku_gold_koi",
-                        fishCount = 6,
-                        fishBodyLengthM = 0.54f,
-                        swimSpeedMps = 0.44f,
-                        driftwoodLogs = new[] { new DriftwoodLogJson { localOffsetXZ = new[] { 1.15f, 0.85f }, lengthM = 2.15f, radiusM = 0.15f, yawRad = -0.52f, tiltRad = 0.05f } },
-                        weir = new WeirStepJson { enabled = false }
-                    },
-                    new VividPondZoneJson
-                    {
-                        id = "cay_neu_meadow_creek_pool",
-                        name = "Cây Nêu Meadow Creek Crossing Pool",
-                        landmarkId = "na_hang_camping",
-                        paletteType = "clear_aqua_weir_stream",
-                        centerXZ = new[] { -592.0f, 488.5f },
-                        radiusXZ = new[] { 4.8f, 3.7f },
-                        yawRad = -0.58f,
-                        groundDatumY = 48.42f,
-                        waterSurfaceY = 49.02f,
-                        clearBedDepthM = 0.52f,
-                        currentDirXZ = new[] { 0.55f, -0.83f },
-                        celShadowAngleRad = 0.92f,
-                        fishSpecies = "dappled_stream_fish",
-                        fishCount = 5,
-                        fishBodyLengthM = 0.47f,
-                        swimSpeedMps = 0.52f,
-                        eelgrassTuftCount = 16,
-                        shorelineFoamArc = 0.82f,
-                        driftwoodLogs = new[]
-                        {
-                            new DriftwoodLogJson { localOffsetXZ = new[] { -0.65f, 0.48f }, lengthM = 2.95f, radiusM = 0.19f, yawRad = 0.44f, tiltRad = -0.03f },
-                            new DriftwoodLogJson { localOffsetXZ = new[] { 1.10f, -0.92f }, lengthM = 1.95f, radiusM = 0.13f, yawRad = -0.68f, tiltRad = 0.06f }
-                        },
-                        weir = new WeirStepJson { enabled = true, upstreamAngleRad = 0.86f, arcSpanRad = 1.20f, crestRiseM = 0.54f, stepCount = 2, foamBeadCount = 20 }
-                    },
-                    new VividPondZoneJson
-                    {
-                        id = "hao_nam_crystal_cove_shoal",
-                        name = "Hào Nam Sheltered Crystal Cove Shoal",
-                        landmarkId = "hao_nam_pier",
-                        paletteType = "vivid_turquoise_koi_pond",
-                        centerXZ = new[] { -246.5f, -291.0f },
-                        radiusXZ = new[] { 5.8f, 4.5f },
-                        yawRad = 0.72f,
-                        groundDatumY = 90.85f,
-                        waterSurfaceY = 92.03f,
-                        clearBedDepthM = 0.68f,
-                        isCoveShoal = true,
-                        currentDirXZ = new[] { 0.42f, -0.91f },
-                        celShadowAngleRad = 2.55f,
-                        fishSpecies = "kohaku_koi",
-                        fishCount = 8,
-                        fishBodyLengthM = 0.58f,
-                        swimSpeedMps = 0.48f,
-                        driftwoodLogs = new[] { new DriftwoodLogJson { localOffsetXZ = new[] { -1.55f, 1.10f }, lengthM = 2.85f, radiusM = 0.18f, yawRad = 0.38f, tiltRad = 0.04f } },
-                        weir = new WeirStepJson { enabled = false }
-                    }
-                }
+                coordinateSystem = "unity_left_handed_y_up",
+                ponds = Array.Empty<VividPondZoneJson>()
             };
         }
 

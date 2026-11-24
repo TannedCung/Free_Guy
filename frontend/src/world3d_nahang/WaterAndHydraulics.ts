@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import rawNaHangFieldsSpec from './data/nahang_fields_spec.json' with { type: 'json' }
+import rawNaHangFieldsSpec from '@regions/na_hang/nahang_fields_spec.json' with { type: 'json' }
 import {
   bindSharedGhibliUniforms,
   createGhibliGouacheMaterial,
@@ -3208,7 +3208,7 @@ function createMirrorRicePaddyWaterMaterial(
         );
         vec3 litPaddy = mix(paddyBody, mirrorCol, mirrorWeight);
 
-        // Delicate white Y-network surface caustics in sunlit shallow paddy corners
+        // Delicate white Y-network surface caustics in sunlit shallow paddy corners (close-up only on balanced)
         if (uQualityLevel >= 1.5 || (uQualityLevel >= 0.5 && camDist < 28.0)) {
           float yLine = sampleGhibliWhiteYCaustic(vWorldPos.xz * 1.15, normalW.xz, uTime * 0.75);
           float yFade = (1.0 - smoothstep(14.0, 28.0, camDist)) * smoothstep(0.10, 0.45, edgeDist);

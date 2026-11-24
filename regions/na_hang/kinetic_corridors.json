@@ -1,0 +1,1470 @@
+{
+  "schemaVersion": "1.0.0",
+  "regionSlug": "na_hang",
+  "coordinateSystem": "three_right_handed_y_up",
+  "unityHandednessRule": "Convert RH -> Unity LH in compile_region.py via x_u = x_three, y_u = y_three, z_u = -z_three",
+  "splineSpec": {
+    "curveType": "centripetal",
+    "continuity": "C2",
+    "tension": 0.5,
+    "defaultClosed": true
+  },
+  "corridors": [
+    {
+      "id": "corridor_dam_crest_scooters",
+      "name": "Dam Crest & Spillway Scooter Loop",
+      "focal_zone": "dam_spillway_grid",
+      "closed": true,
+      "fillet_radius_m": 5.0,
+      "lane_offset_m": 1.6,
+      "default_speed_mps": 7.2,
+      "sourceRoadId": "dam_crest_road",
+      "knotSliceStartFraction": 0.0,
+      "knots": [
+        {
+          "x": 424.3,
+          "y": 97.19,
+          "z": 257.07,
+          "on_deck": false,
+          "station_m": 0.0
+        },
+        {
+          "x": 414.98,
+          "y": 97.14,
+          "z": 265.36,
+          "on_deck": false,
+          "station_m": 12.47
+        },
+        {
+          "x": 405.65,
+          "y": 96.75,
+          "z": 273.64,
+          "on_deck": false,
+          "station_m": 24.95
+        },
+        {
+          "x": 396.32,
+          "y": 95.7,
+          "z": 281.92,
+          "on_deck": false,
+          "station_m": 37.42
+        },
+        {
+          "x": 386.99,
+          "y": 95.15,
+          "z": 290.2,
+          "on_deck": false,
+          "station_m": 49.9
+        },
+        {
+          "x": 377.67,
+          "y": 96.5,
+          "z": 298.48,
+          "on_deck": false,
+          "station_m": 62.37
+        },
+        {
+          "x": 368.34,
+          "y": 96.5,
+          "z": 306.77,
+          "on_deck": false,
+          "station_m": 74.84
+        },
+        {
+          "x": 360.6,
+          "y": 96.5,
+          "z": 301.0,
+          "on_deck": false,
+          "station_m": 87.32
+        },
+        {
+          "x": 353.78,
+          "y": 96.5,
+          "z": 290.56,
+          "on_deck": false,
+          "station_m": 99.79
+        },
+        {
+          "x": 347.13,
+          "y": 96.5,
+          "z": 280.01,
+          "on_deck": false,
+          "station_m": 112.27
+        },
+        {
+          "x": 340.48,
+          "y": 96.5,
+          "z": 269.45,
+          "on_deck": false,
+          "station_m": 124.74
+        },
+        {
+          "x": 333.83,
+          "y": 96.5,
+          "z": 258.9,
+          "on_deck": false,
+          "station_m": 137.21
+        },
+        {
+          "x": 327.22,
+          "y": 96.5,
+          "z": 248.32,
+          "on_deck": false,
+          "station_m": 149.69
+        },
+        {
+          "x": 320.68,
+          "y": 96.5,
+          "z": 237.7,
+          "on_deck": false,
+          "station_m": 162.16
+        },
+        {
+          "x": 314.14,
+          "y": 96.5,
+          "z": 227.08,
+          "on_deck": false,
+          "station_m": 174.63
+        },
+        {
+          "x": 307.59,
+          "y": 96.5,
+          "z": 216.46,
+          "on_deck": false,
+          "station_m": 187.11
+        },
+        {
+          "x": 301.05,
+          "y": 96.5,
+          "z": 205.84,
+          "on_deck": false,
+          "station_m": 199.58
+        },
+        {
+          "x": 294.51,
+          "y": 96.5,
+          "z": 195.22,
+          "on_deck": false,
+          "station_m": 212.06
+        },
+        {
+          "x": 287.97,
+          "y": 96.5,
+          "z": 184.6,
+          "on_deck": false,
+          "station_m": 224.53
+        },
+        {
+          "x": 281.42,
+          "y": 96.5,
+          "z": 173.98,
+          "on_deck": false,
+          "station_m": 237.0
+        },
+        {
+          "x": 274.87,
+          "y": 96.5,
+          "z": 163.37,
+          "on_deck": false,
+          "station_m": 249.48
+        },
+        {
+          "x": 268.31,
+          "y": 96.5,
+          "z": 152.76,
+          "on_deck": false,
+          "station_m": 261.95
+        },
+        {
+          "x": 261.74,
+          "y": 96.5,
+          "z": 142.15,
+          "on_deck": false,
+          "station_m": 274.43
+        },
+        {
+          "x": 255.18,
+          "y": 96.5,
+          "z": 131.54,
+          "on_deck": false,
+          "station_m": 286.9
+        },
+        {
+          "x": 248.62,
+          "y": 96.5,
+          "z": 120.93,
+          "on_deck": false,
+          "station_m": 299.37
+        },
+        {
+          "x": 242.06,
+          "y": 96.5,
+          "z": 110.33,
+          "on_deck": false,
+          "station_m": 311.85
+        },
+        {
+          "x": 235.49,
+          "y": 96.5,
+          "z": 99.72,
+          "on_deck": false,
+          "station_m": 324.32
+        },
+        {
+          "x": 228.93,
+          "y": 96.5,
+          "z": 89.11,
+          "on_deck": false,
+          "station_m": 336.8
+        },
+        {
+          "x": 222.37,
+          "y": 96.5,
+          "z": 78.5,
+          "on_deck": false,
+          "station_m": 349.27
+        },
+        {
+          "x": 215.77,
+          "y": 96.5,
+          "z": 67.92,
+          "on_deck": false,
+          "station_m": 361.74
+        },
+        {
+          "x": 209.03,
+          "y": 96.5,
+          "z": 57.42,
+          "on_deck": false,
+          "station_m": 374.22
+        },
+        {
+          "x": 202.29,
+          "y": 96.5,
+          "z": 46.92,
+          "on_deck": false,
+          "station_m": 386.69
+        },
+        {
+          "x": 195.55,
+          "y": 96.5,
+          "z": 36.43,
+          "on_deck": false,
+          "station_m": 399.16
+        },
+        {
+          "x": 188.81,
+          "y": 96.5,
+          "z": 25.93,
+          "on_deck": false,
+          "station_m": 411.64
+        },
+        {
+          "x": 182.07,
+          "y": 96.5,
+          "z": 15.44,
+          "on_deck": false,
+          "station_m": 424.11
+        },
+        {
+          "x": 175.33,
+          "y": 96.5,
+          "z": 4.94,
+          "on_deck": false,
+          "station_m": 436.59
+        },
+        {
+          "x": 168.59,
+          "y": 96.5,
+          "z": -5.56,
+          "on_deck": false,
+          "station_m": 449.06
+        },
+        {
+          "x": 161.85,
+          "y": 96.5,
+          "z": -16.05,
+          "on_deck": false,
+          "station_m": 461.53
+        },
+        {
+          "x": 155.12,
+          "y": 96.5,
+          "z": -26.55,
+          "on_deck": false,
+          "station_m": 474.01
+        },
+        {
+          "x": 148.45,
+          "y": 96.5,
+          "z": -37.1,
+          "on_deck": false,
+          "station_m": 486.48
+        },
+        {
+          "x": 141.79,
+          "y": 96.5,
+          "z": -47.64,
+          "on_deck": false,
+          "station_m": 498.96
+        },
+        {
+          "x": 135.12,
+          "y": 96.5,
+          "z": -58.18,
+          "on_deck": false,
+          "station_m": 511.43
+        },
+        {
+          "x": 128.45,
+          "y": 96.5,
+          "z": -68.73,
+          "on_deck": false,
+          "station_m": 523.9
+        },
+        {
+          "x": 119.68,
+          "y": 96.5,
+          "z": -77.15,
+          "on_deck": false,
+          "station_m": 536.38
+        },
+        {
+          "x": 109.09,
+          "y": 96.5,
+          "z": -83.73,
+          "on_deck": false,
+          "station_m": 548.85
+        },
+        {
+          "x": 98.39,
+          "y": 96.5,
+          "z": -90.05,
+          "on_deck": false,
+          "station_m": 561.33
+        },
+        {
+          "x": 86.13,
+          "y": 96.5,
+          "z": -92.39,
+          "on_deck": false,
+          "station_m": 573.8
+        },
+        {
+          "x": 73.78,
+          "y": 96.5,
+          "z": -91.3,
+          "on_deck": false,
+          "station_m": 586.27
+        },
+        {
+          "x": 61.41,
+          "y": 96.5,
+          "z": -89.7,
+          "on_deck": false,
+          "station_m": 598.75
+        },
+        {
+          "x": 49.28,
+          "y": 96.5,
+          "z": -86.86,
+          "on_deck": false,
+          "station_m": 611.22
+        },
+        {
+          "x": 37.19,
+          "y": 96.5,
+          "z": -83.76,
+          "on_deck": false,
+          "station_m": 623.7
+        },
+        {
+          "x": 29.44,
+          "y": 96.5,
+          "z": -79.9,
+          "on_deck": false,
+          "station_m": 636.17
+        },
+        {
+          "x": 30.84,
+          "y": 96.5,
+          "z": -78.94,
+          "on_deck": false,
+          "station_m": 648.64
+        },
+        {
+          "x": 20.55,
+          "y": 96.5,
+          "z": -85.99,
+          "on_deck": false,
+          "station_m": 661.12
+        },
+        {
+          "x": 9.46,
+          "y": 96.5,
+          "z": -91.49,
+          "on_deck": false,
+          "station_m": 673.59
+        },
+        {
+          "x": -2.22,
+          "y": 96.5,
+          "z": -95.88,
+          "on_deck": false,
+          "station_m": 686.06
+        },
+        {
+          "x": -13.9,
+          "y": 96.5,
+          "z": -100.27,
+          "on_deck": false,
+          "station_m": 698.54
+        },
+        {
+          "x": -25.56,
+          "y": 96.5,
+          "z": -104.7,
+          "on_deck": false,
+          "station_m": 711.01
+        },
+        {
+          "x": -37.14,
+          "y": 96.5,
+          "z": -109.34,
+          "on_deck": false,
+          "station_m": 723.49
+        },
+        {
+          "x": -48.72,
+          "y": 96.5,
+          "z": -113.97,
+          "on_deck": false,
+          "station_m": 735.96
+        },
+        {
+          "x": -59.47,
+          "y": 96.5,
+          "z": -120.18,
+          "on_deck": false,
+          "station_m": 748.43
+        },
+        {
+          "x": -69.85,
+          "y": 96.5,
+          "z": -127.1,
+          "on_deck": true,
+          "station_m": 760.91
+        },
+        {
+          "x": -79.98,
+          "y": 96.5,
+          "z": -134.35,
+          "on_deck": true,
+          "station_m": 773.38
+        },
+        {
+          "x": -89.41,
+          "y": 96.5,
+          "z": -142.51,
+          "on_deck": true,
+          "station_m": 785.86
+        },
+        {
+          "x": -98.84,
+          "y": 96.5,
+          "z": -150.68,
+          "on_deck": true,
+          "station_m": 798.33
+        },
+        {
+          "x": -108.28,
+          "y": 96.5,
+          "z": -158.84,
+          "on_deck": true,
+          "station_m": 810.8
+        },
+        {
+          "x": -115.88,
+          "y": 96.5,
+          "z": -168.62,
+          "on_deck": true,
+          "station_m": 823.28
+        },
+        {
+          "x": -122.88,
+          "y": 96.5,
+          "z": -178.95,
+          "on_deck": true,
+          "station_m": 835.75
+        },
+        {
+          "x": -129.88,
+          "y": 96.5,
+          "z": -189.27,
+          "on_deck": true,
+          "station_m": 848.23
+        },
+        {
+          "x": -136.88,
+          "y": 96.5,
+          "z": -199.6,
+          "on_deck": true,
+          "station_m": 860.7
+        },
+        {
+          "x": -143.88,
+          "y": 96.5,
+          "z": -209.92,
+          "on_deck": false,
+          "station_m": 873.17
+        },
+        {
+          "x": -154.45,
+          "y": 96.5,
+          "z": -216.32,
+          "on_deck": false,
+          "station_m": 885.65
+        },
+        {
+          "x": -166.17,
+          "y": 96.5,
+          "z": -220.11,
+          "on_deck": false,
+          "station_m": 898.12
+        },
+        {
+          "x": -178.45,
+          "y": 95.79,
+          "z": -218.51,
+          "on_deck": false,
+          "station_m": 910.59
+        },
+        {
+          "x": -190.6,
+          "y": 94.1,
+          "z": -215.73,
+          "on_deck": false,
+          "station_m": 923.07
+        },
+        {
+          "x": -202.67,
+          "y": 93.07,
+          "z": -212.57,
+          "on_deck": false,
+          "station_m": 935.54
+        },
+        {
+          "x": -215.11,
+          "y": 94.25,
+          "z": -211.79,
+          "on_deck": false,
+          "station_m": 948.02
+        },
+        {
+          "x": -227.57,
+          "y": 97.22,
+          "z": -211.09,
+          "on_deck": false,
+          "station_m": 960.49
+        },
+        {
+          "x": -239.81,
+          "y": 100.6,
+          "z": -212.84,
+          "on_deck": false,
+          "station_m": 972.96
+        },
+        {
+          "x": -251.19,
+          "y": 103.85,
+          "z": -217.15,
+          "on_deck": false,
+          "station_m": 985.44
+        },
+        {
+          "x": -260.58,
+          "y": 106.85,
+          "z": -225.36,
+          "on_deck": false,
+          "station_m": 997.91
+        },
+        {
+          "x": -269.97,
+          "y": 108.83,
+          "z": -233.58,
+          "on_deck": false,
+          "station_m": 1010.39
+        },
+        {
+          "x": -279.33,
+          "y": 109.59,
+          "z": -241.83,
+          "on_deck": false,
+          "station_m": 1022.86
+        },
+        {
+          "x": -288.69,
+          "y": 109.28,
+          "z": -250.07,
+          "on_deck": false,
+          "station_m": 1035.33
+        },
+        {
+          "x": -298.05,
+          "y": 107.45,
+          "z": -258.32,
+          "on_deck": false,
+          "station_m": 1047.81
+        },
+        {
+          "x": -307.41,
+          "y": 104.46,
+          "z": -266.56,
+          "on_deck": false,
+          "station_m": 1060.28
+        },
+        {
+          "x": -316.77,
+          "y": 101.87,
+          "z": -274.81,
+          "on_deck": false,
+          "station_m": 1072.76
+        },
+        {
+          "x": -326.13,
+          "y": 100.69,
+          "z": -283.05,
+          "on_deck": false,
+          "station_m": 1085.23
+        },
+        {
+          "x": -335.49,
+          "y": 100.9,
+          "z": -291.3,
+          "on_deck": false,
+          "station_m": 1097.7
+        },
+        {
+          "x": -344.99,
+          "y": 101.36,
+          "z": -299.37,
+          "on_deck": false,
+          "station_m": 1110.18
+        },
+        {
+          "x": -354.65,
+          "y": 101.02,
+          "z": -307.27,
+          "on_deck": false,
+          "station_m": 1122.65
+        },
+        {
+          "x": -364.31,
+          "y": 101.02,
+          "z": -315.16,
+          "on_deck": false,
+          "station_m": 1135.13
+        },
+        {
+          "x": -370.11,
+          "y": 101.16,
+          "z": -319.9,
+          "on_deck": false,
+          "station_m": 1142.61
+        }
+      ]
+    },
+    {
+      "id": "corridor_hao_nam_reservoir_cruisers",
+      "name": "Hào Nam Cove -> Floating Village Tour Boat Loop",
+      "focal_zone": "bridge_pier_waterfront",
+      "closed": true,
+      "fillet_radius_m": 18.0,
+      "lane_offset_m": 0.0,
+      "default_speed_mps": 4.6,
+      "waterDatum": "reservoir_water_y",
+      "stationStepM": 120.0,
+      "realMeterKnotsXZ": [
+        [
+          -295.0,
+          -370.0
+        ],
+        [
+          -110.0,
+          -520.0
+        ],
+        [
+          65.0,
+          -610.0
+        ],
+        [
+          145.0,
+          -760.0
+        ],
+        [
+          210.0,
+          -420.0
+        ],
+        [
+          15.0,
+          -245.0
+        ]
+      ],
+      "knots": [
+        {
+          "x": -248.11,
+          "y": 92.0,
+          "z": -278.42,
+          "on_deck": false,
+          "station_m": 0.0
+        },
+        {
+          "x": -95.54,
+          "y": 92.0,
+          "z": -368.9,
+          "on_deck": false,
+          "station_m": 120.0
+        },
+        {
+          "x": 60.73,
+          "y": 92.0,
+          "z": -418.59,
+          "on_deck": false,
+          "station_m": 240.0
+        },
+        {
+          "x": 128.94,
+          "y": 92.0,
+          "z": -497.51,
+          "on_deck": false,
+          "station_m": 360.0
+        },
+        {
+          "x": 180.99,
+          "y": 92.0,
+          "z": -309.99,
+          "on_deck": false,
+          "station_m": 480.0
+        },
+        {
+          "x": 16.42,
+          "y": 92.0,
+          "z": -191.02,
+          "on_deck": false,
+          "station_m": 600.0
+        }
+      ]
+    },
+    {
+      "id": "corridor_town_bridge_cafe_promenade",
+      "name": "QL279 Bridge, La Cà Quán & Na Hang Camping Loop",
+      "focal_zone": "town_cafe_promenade",
+      "closed": true,
+      "fillet_radius_m": 6.0,
+      "lane_offset_m": 1.8,
+      "default_speed_mps": 6.8,
+      "sourceRoadId": "ql279_main",
+      "knotSliceStartFraction": 0.3333333333333333,
+      "knots": [
+        {
+          "x": 370.76,
+          "y": 96.15,
+          "z": 305.52,
+          "on_deck": false,
+          "station_m": 719.47
+        },
+        {
+          "x": 352.76,
+          "y": 97.77,
+          "z": 318.87,
+          "on_deck": false,
+          "station_m": 741.95
+        },
+        {
+          "x": 337.16,
+          "y": 97.69,
+          "z": 335.07,
+          "on_deck": false,
+          "station_m": 764.43
+        },
+        {
+          "x": 321.74,
+          "y": 98.04,
+          "z": 351.43,
+          "on_deck": false,
+          "station_m": 786.92
+        },
+        {
+          "x": 306.31,
+          "y": 100.91,
+          "z": 367.78,
+          "on_deck": false,
+          "station_m": 809.4
+        },
+        {
+          "x": 289.99,
+          "y": 101.8,
+          "z": 383.21,
+          "on_deck": false,
+          "station_m": 831.88
+        },
+        {
+          "x": 272.88,
+          "y": 99.92,
+          "z": 397.79,
+          "on_deck": false,
+          "station_m": 854.37
+        },
+        {
+          "x": 251.92,
+          "y": 95.09,
+          "z": 403.72,
+          "on_deck": false,
+          "station_m": 876.85
+        },
+        {
+          "x": 229.79,
+          "y": 92.41,
+          "z": 399.94,
+          "on_deck": false,
+          "station_m": 899.33
+        },
+        {
+          "x": 207.78,
+          "y": 90.08,
+          "z": 395.38,
+          "on_deck": false,
+          "station_m": 921.82
+        },
+        {
+          "x": 185.6,
+          "y": 86.61,
+          "z": 392.44,
+          "on_deck": false,
+          "station_m": 944.3
+        },
+        {
+          "x": 165.14,
+          "y": 84.38,
+          "z": 400.86,
+          "on_deck": false,
+          "station_m": 966.78
+        },
+        {
+          "x": 147.63,
+          "y": 82.98,
+          "z": 413.71,
+          "on_deck": false,
+          "station_m": 989.27
+        },
+        {
+          "x": 125.22,
+          "y": 82.79,
+          "z": 414.35,
+          "on_deck": false,
+          "station_m": 1011.75
+        },
+        {
+          "x": 102.87,
+          "y": 81.63,
+          "z": 415.76,
+          "on_deck": false,
+          "station_m": 1034.23
+        },
+        {
+          "x": 81.32,
+          "y": 79.0,
+          "z": 422.08,
+          "on_deck": false,
+          "station_m": 1056.72
+        },
+        {
+          "x": 61.0,
+          "y": 79.38,
+          "z": 431.68,
+          "on_deck": false,
+          "station_m": 1079.2
+        },
+        {
+          "x": 40.69,
+          "y": 80.72,
+          "z": 441.26,
+          "on_deck": false,
+          "station_m": 1101.68
+        },
+        {
+          "x": 19.77,
+          "y": 80.89,
+          "z": 449.51,
+          "on_deck": false,
+          "station_m": 1124.17
+        },
+        {
+          "x": -1.16,
+          "y": 78.96,
+          "z": 457.7,
+          "on_deck": false,
+          "station_m": 1146.65
+        },
+        {
+          "x": -23.35,
+          "y": 79.2,
+          "z": 461.14,
+          "on_deck": false,
+          "station_m": 1169.13
+        },
+        {
+          "x": -45.8,
+          "y": 80.51,
+          "z": 460.39,
+          "on_deck": false,
+          "station_m": 1191.62
+        },
+        {
+          "x": -67.93,
+          "y": 80.03,
+          "z": 456.45,
+          "on_deck": false,
+          "station_m": 1214.1
+        },
+        {
+          "x": -89.95,
+          "y": 78.03,
+          "z": 451.9,
+          "on_deck": false,
+          "station_m": 1236.58
+        },
+        {
+          "x": -111.94,
+          "y": 74.19,
+          "z": 447.22,
+          "on_deck": false,
+          "station_m": 1259.07
+        },
+        {
+          "x": -134.01,
+          "y": 71.28,
+          "z": 442.95,
+          "on_deck": false,
+          "station_m": 1281.55
+        },
+        {
+          "x": -156.13,
+          "y": 71.64,
+          "z": 438.91,
+          "on_deck": false,
+          "station_m": 1304.03
+        },
+        {
+          "x": -178.37,
+          "y": 72.28,
+          "z": 435.61,
+          "on_deck": false,
+          "station_m": 1326.52
+        },
+        {
+          "x": -200.74,
+          "y": 72.48,
+          "z": 433.54,
+          "on_deck": false,
+          "station_m": 1349.0
+        },
+        {
+          "x": -223.17,
+          "y": 72.46,
+          "z": 431.97,
+          "on_deck": false,
+          "station_m": 1371.48
+        },
+        {
+          "x": -245.48,
+          "y": 71.22,
+          "z": 429.38,
+          "on_deck": false,
+          "station_m": 1393.97
+        },
+        {
+          "x": -266.26,
+          "y": 66.88,
+          "z": 421.33,
+          "on_deck": false,
+          "station_m": 1416.45
+        },
+        {
+          "x": -279.03,
+          "y": 63.84,
+          "z": 403.25,
+          "on_deck": false,
+          "station_m": 1438.93
+        },
+        {
+          "x": -290.52,
+          "y": 63.33,
+          "z": 384.29,
+          "on_deck": false,
+          "station_m": 1461.42
+        },
+        {
+          "x": -311.75,
+          "y": 64.86,
+          "z": 377.51,
+          "on_deck": false,
+          "station_m": 1483.9
+        },
+        {
+          "x": -333.39,
+          "y": 63.66,
+          "z": 371.4,
+          "on_deck": false,
+          "station_m": 1506.38
+        },
+        {
+          "x": -354.96,
+          "y": 63.0,
+          "z": 365.08,
+          "on_deck": false,
+          "station_m": 1528.87
+        },
+        {
+          "x": -376.96,
+          "y": 60.6,
+          "z": 361.01,
+          "on_deck": false,
+          "station_m": 1551.35
+        },
+        {
+          "x": -398.49,
+          "y": 57.85,
+          "z": 366.55,
+          "on_deck": false,
+          "station_m": 1573.83
+        },
+        {
+          "x": -417.38,
+          "y": 58.43,
+          "z": 378.74,
+          "on_deck": false,
+          "station_m": 1596.32
+        },
+        {
+          "x": -435.72,
+          "y": 58.84,
+          "z": 391.73,
+          "on_deck": false,
+          "station_m": 1618.8
+        },
+        {
+          "x": -453.59,
+          "y": 58.27,
+          "z": 405.36,
+          "on_deck": false,
+          "station_m": 1641.28
+        },
+        {
+          "x": -470.73,
+          "y": 56.41,
+          "z": 419.91,
+          "on_deck": false,
+          "station_m": 1663.77
+        },
+        {
+          "x": -483.79,
+          "y": 56.45,
+          "z": 437.01,
+          "on_deck": false,
+          "station_m": 1686.25
+        },
+        {
+          "x": -500.36,
+          "y": 56.67,
+          "z": 452.2,
+          "on_deck": false,
+          "station_m": 1708.73
+        },
+        {
+          "x": -516.94,
+          "y": 55.55,
+          "z": 467.39,
+          "on_deck": false,
+          "station_m": 1731.22
+        },
+        {
+          "x": -533.52,
+          "y": 55.69,
+          "z": 482.57,
+          "on_deck": false,
+          "station_m": 1753.7
+        },
+        {
+          "x": -549.6,
+          "y": 54.96,
+          "z": 498.29,
+          "on_deck": false,
+          "station_m": 1776.18
+        },
+        {
+          "x": -565.55,
+          "y": 52.85,
+          "z": 514.13,
+          "on_deck": false,
+          "station_m": 1798.67
+        },
+        {
+          "x": -581.53,
+          "y": 52.34,
+          "z": 529.95,
+          "on_deck": false,
+          "station_m": 1821.15
+        },
+        {
+          "x": -598.33,
+          "y": 53.33,
+          "z": 544.89,
+          "on_deck": false,
+          "station_m": 1843.63
+        },
+        {
+          "x": -610.06,
+          "y": 51.06,
+          "z": 538.8,
+          "on_deck": false,
+          "station_m": 1866.12
+        },
+        {
+          "x": -618.76,
+          "y": 49.6,
+          "z": 518.07,
+          "on_deck": false,
+          "station_m": 1888.6
+        },
+        {
+          "x": -627.42,
+          "y": 49.97,
+          "z": 497.32,
+          "on_deck": false,
+          "station_m": 1911.08
+        },
+        {
+          "x": -636.02,
+          "y": 50.19,
+          "z": 476.55,
+          "on_deck": false,
+          "station_m": 1933.57
+        },
+        {
+          "x": -644.5,
+          "y": 50.2,
+          "z": 455.72,
+          "on_deck": true,
+          "station_m": 1956.05
+        },
+        {
+          "x": -652.92,
+          "y": 50.2,
+          "z": 434.88,
+          "on_deck": true,
+          "station_m": 1978.53
+        },
+        {
+          "x": -661.34,
+          "y": 50.2,
+          "z": 414.03,
+          "on_deck": true,
+          "station_m": 2001.02
+        },
+        {
+          "x": -669.76,
+          "y": 50.2,
+          "z": 393.18,
+          "on_deck": true,
+          "station_m": 2023.5
+        },
+        {
+          "x": -677.75,
+          "y": 50.35,
+          "z": 372.17,
+          "on_deck": false,
+          "station_m": 2045.98
+        },
+        {
+          "x": -694.44,
+          "y": 51.54,
+          "z": 380.34,
+          "on_deck": false,
+          "station_m": 2068.47
+        },
+        {
+          "x": -711.16,
+          "y": 53.28,
+          "z": 395.34,
+          "on_deck": false,
+          "station_m": 2090.95
+        },
+        {
+          "x": -727.75,
+          "y": 48.19,
+          "z": 410.48,
+          "on_deck": false,
+          "station_m": 2113.43
+        },
+        {
+          "x": -740.08,
+          "y": 45.03,
+          "z": 418.99,
+          "on_deck": false,
+          "station_m": 2128.42
+        }
+      ]
+    },
+    {
+      "id": "corridor_song_gam_sampan_loop",
+      "name": "Sông Gâm Downstream Wooden Sampan Loop",
+      "focal_zone": "camping_meadow_overlook",
+      "closed": true,
+      "fillet_radius_m": 14.0,
+      "lane_offset_m": 0.0,
+      "default_speed_mps": 2.8,
+      "waterDatum": "tailrace_water_y",
+      "stationStepM": 95.0,
+      "realMeterKnotsXZ": [
+        [
+          -465.0,
+          415.0
+        ],
+        [
+          -720.0,
+          500.0
+        ],
+        [
+          -985.0,
+          618.0
+        ],
+        [
+          -1115.0,
+          710.0
+        ],
+        [
+          -940.0,
+          600.0
+        ],
+        [
+          -685.0,
+          478.0
+        ]
+      ],
+      "knots": [
+        {
+          "x": -365.53,
+          "y": 42.0,
+          "z": 316.82,
+          "on_deck": false,
+          "station_m": 0.0
+        },
+        {
+          "x": -513.16,
+          "y": 42.0,
+          "z": 364.81,
+          "on_deck": false,
+          "station_m": 95.0
+        },
+        {
+          "x": -651.52,
+          "y": 42.0,
+          "z": 428.06,
+          "on_deck": false,
+          "station_m": 190.0
+        },
+        {
+          "x": -717.5,
+          "y": 42.0,
+          "z": 475.81,
+          "on_deck": false,
+          "station_m": 285.0
+        },
+        {
+          "x": -628.49,
+          "y": 42.0,
+          "z": 418.59,
+          "on_deck": false,
+          "station_m": 380.0
+        },
+        {
+          "x": -494.12,
+          "y": 42.0,
+          "z": 352.63,
+          "on_deck": false,
+          "station_m": 475.0
+        }
+      ]
+    }
+  ],
+  "threeWaterLoops": [
+    {
+      "id": "res_cove_loop",
+      "focalZone": "bridge_pier_waterfront",
+      "waterY": 92.0,
+      "filletRadiusM": 18.0,
+      "clearanceM": 2.4,
+      "knotsXZ": [
+        [
+          -246.85,
+          -279.97
+        ],
+        [
+          9.77,
+          -414.66
+        ],
+        [
+          31.3,
+          -486.18
+        ],
+        [
+          93.77,
+          -424.66
+        ],
+        [
+          -192.85,
+          -251.97
+        ]
+      ]
+    },
+    {
+      "id": "res_dam_loop",
+      "focalZone": "dam_spillway_grid",
+      "waterY": 92.0,
+      "filletRadiusM": 20.0,
+      "clearanceM": 2.6,
+      "knotsXZ": [
+        [
+          100.77,
+          -397.66
+        ],
+        [
+          338.96,
+          -30.42
+        ],
+        [
+          408.96,
+          59.58
+        ],
+        [
+          378.96,
+          -70.42
+        ],
+        [
+          -159.85,
+          -288.97
+        ]
+      ]
+    },
+    {
+      "id": "gam_river_loop",
+      "focalZone": "town_cafe_promenade",
+      "waterY": 42.0,
+      "filletRadiusM": 14.0,
+      "clearanceM": 1.5,
+      "knotsXZ": [
+        [
+          -583.59,
+          381.34
+        ],
+        [
+          -637.24,
+          417.58
+        ],
+        [
+          -679.24,
+          443.58
+        ],
+        [
+          -645.19,
+          469.1
+        ],
+        [
+          -563.59,
+          417.34
+        ]
+      ]
+    }
+  ],
+  "threeCarpLoops": [
+    {
+      "id": "carp_be_ca_cages",
+      "focalZone": "bridge_pier_waterfront",
+      "waterY": 91.64,
+      "baseSwimSpeedMps": 1.05,
+      "laneAmplitudeM": 0.46,
+      "clearanceM": 1.6,
+      "knotsXZ": [
+        [
+          33.3,
+          -504.18
+        ],
+        [
+          43.3,
+          -496.18
+        ],
+        [
+          57.3,
+          -502.18
+        ],
+        [
+          47.3,
+          -510.18
+        ]
+      ]
+    },
+    {
+      "id": "carp_hao_nam_pier",
+      "focalZone": "bridge_pier_waterfront",
+      "waterY": 91.66,
+      "baseSwimSpeedMps": 1.0,
+      "laneAmplitudeM": 0.42,
+      "clearanceM": 1.4,
+      "knotsXZ": [
+        [
+          -270.85,
+          -257.97
+        ],
+        [
+          -260.85,
+          -265.97
+        ],
+        [
+          -262.85,
+          -275.97
+        ],
+        [
+          -272.85,
+          -269.97
+        ]
+      ]
+    },
+    {
+      "id": "carp_la_ca_cafe",
+      "focalZone": "town_cafe_promenade",
+      "waterY": 41.68,
+      "baseSwimSpeedMps": 0.96,
+      "laneAmplitudeM": 0.38,
+      "clearanceM": 1.1,
+      "knotsXZ": [
+        [
+          -569.59,
+          391.34
+        ],
+        [
+          -577.59,
+          399.34
+        ],
+        [
+          -571.59,
+          409.34
+        ],
+        [
+          -563.59,
+          401.34
+        ]
+      ]
+    }
+  ]
+}

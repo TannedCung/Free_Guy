@@ -1,8 +1,8 @@
 import * as THREE from 'three'
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
-import rawPlacements from './data/ghibli_detail_placements.json' with { type: 'json' }
-import rawFieldsSpec from './data/nahang_fields_spec.json' with { type: 'json' }
+import rawPlacements from '@regions/na_hang/ghibli_detail_placements.json' with { type: 'json' }
+import rawFieldsSpec from '@regions/na_hang/nahang_fields_spec.json' with { type: 'json' }
 import {
   createGhibliGouacheMaterial,
   createGhibliShaderUniforms,
@@ -260,6 +260,8 @@ export interface ExpandedDetailInstance {
   readonly z: number
   readonly yawRad: number
   readonly scale: number
+  readonly scaleXZ?: number
+  readonly scaleY?: number
   readonly tintHex: string
 }
 
@@ -321,6 +323,7 @@ export interface SharedGhibliDetailKitOptions {
   readonly sharedUniforms?: GhibliShaderUniforms
   readonly manifest?: GhibliDetailPlacementManifest
   readonly qualityTier?: 'fast' | 'balanced' | 'high'
+  readonly isCaptureMode?: boolean
   readonly kitBaseUrl?: string
   /** Set false to keep synchronous procedural fallback only; true (default) loads `/ghibli-kit/*.glb` asynchronously */
   readonly autoLoadGlb?: boolean
@@ -657,7 +660,11 @@ export function buildPoleCatenarySpans(
  */
 export function expandGhibliDetailPlacements(
   manifest: GhibliDetailPlacementManifest = SHARED_GHIBLI_DETAIL_PLACEMENTS,
-  terrain?: NaHangTerrainAccess
+  terrain?: NaHangTerrainAccess,
+  qualityOptions?: {
+    readonly qualityTier?: 'fast' | 'balanced' | 'high'
+    readonly isCaptureMode?: boolean
+  },
 ): ExpandedGhibliDetailSet {
   const byAsset: Record<GhibliDetailAssetId, ExpandedDetailInstance[]> = {
     ghibli_poppy_cosmos_tapestry: [],
@@ -848,8 +855,12 @@ export function expandGhibliDetailPlacements(
         }
       }
 
-      const rows = Math.max(1, z.gridRows)
-      const cols = Math.max(1, z.gridCols)
+      const thinBalancedPaddy =
+        qualityOptions?.qualityTier === 'balanced' && !qualityOptions?.isCaptureMode
+      const rawRows = Math.max(1, z.gridRows)
+      const rawCols = Math.max(1, z.gridCols)
+      const rows = thinBalancedPaddy ? Math.max(2, Math.round(rawRows * 0.62)) : rawRows
+      const cols = thinBalancedPaddy ? Math.max(2, Math.round(rawCols * 0.62)) : rawCols
       for (let r = 0; r < rows; r++) {
         const baseV = rows === 1 ? 0.5 : 0.27 + (r / (rows - 1)) * 0.46
         for (let col = 0; col < cols; col++) {
@@ -919,6 +930,8 @@ export function expandGhibliDetailPlacements(
             z: pz,
             yawRad: localYaw + (uYaw - 0.5) * 0.08,
             scale,
+            scaleXZ: thinBalancedPaddy ? scale * 1.22 : undefined,
+            scaleY: thinBalancedPaddy ? scale : undefined,
             tintHex: pickSubtleTint(z.assetId, bucket.length),
           })
           placed++
@@ -1717,7 +1730,7 @@ export function buildCombinedCatenaryWireGeometry(
   return out
 }
 
-function extractPrototypeGeometryAndSocketsFromGltf(gltf: GLTF): {
+export function extractPrototypeGeometryAndSocketsFromGltf(gltf: GLTF): {
   geometry: THREE.BufferGeometry | null
   wireSocketsXYZ: number[] | null
 } {
@@ -1763,10 +1776,21 @@ function extractPrototypeGeometryAndSocketsFromGltf(gltf: GLTF): {
       g.setAttribute('uv', new THREE.BufferAttribute(uvs, 2))
     }
 
-    // Lift glTF COLOR_0 (`color` attribute) into `aGhibliColor0` (`vec4: [AO, 0, windPhase, tipFlutter]`)
+    // Lift glTF COLOR_0 (`color`) + optional TEXCOORD_1 (`uv1`) into `aGhibliColor0`:
+    // - v2 .glb with `uv1`: [color.x (bakedAO), color.z (subsurface), uv1.x (windPhase), color.y (windWeight)]
+    // - legacy / mock mesh without `uv1`: [color.x, color.y, color.z, color.w]
     const colorAttr = g.getAttribute('color')
+    const uv1Attr = g.getAttribute('uv1')
     const col4 = new Float32Array(vertCount * 4)
-    if (colorAttr) {
+    if (uv1Attr) {
+      for (let v = 0; v < vertCount; v++) {
+        col4[v * 4] = colorAttr ? colorAttr.getX(v) : 0.88
+        col4[v * 4 + 1] = colorAttr && colorAttr.itemSize >= 3 ? colorAttr.getZ(v) : 0.0
+        col4[v * 4 + 2] = uv1Attr.getX(v)
+        col4[v * 4 + 3] = colorAttr && colorAttr.itemSize >= 2 ? colorAttr.getY(v) : 0.0
+      }
+      if (colorAttr) g.deleteAttribute('color')
+    } else if (colorAttr) {
       for (let v = 0; v < vertCount; v++) {
         col4[v * 4] = colorAttr.getX(v)
         col4[v * 4 + 1] = colorAttr.itemSize >= 2 ? colorAttr.getY(v) : 0.0
@@ -1856,14 +1880,19 @@ export function createSharedGhibliDetailKit(
   const group = new THREE.Group()
   group.name = 'SharedGhibliDetailKit'
 
-  const placements = expandGhibliDetailPlacements(manifest, options.terrain)
+  const isCaptureMode = Boolean(options.isCaptureMode)
+  let currentTier: 'fast' | 'balanced' | 'high' = options.qualityTier ?? 'high'
+  const paddyThinnedAtExpansion = currentTier === 'balanced' && !isCaptureMode
+  const placements = expandGhibliDetailPlacements(manifest, options.terrain, {
+    qualityTier: currentTier,
+    isCaptureMode,
+  })
   const fallbackAtlas = createProceduralFallbackPaletteAtlas()
   let activeAtlas: THREE.Texture = fallbackAtlas
   let loadedAtlas: THREE.Texture | null = null
 
   let disposed = false
   let glbHydrated = false
-  let currentTier: 'fast' | 'balanced' | 'high' = options.qualityTier ?? 'high'
   let hasCameraPos = false
   let camX = 0
   let camY = 0
@@ -1891,7 +1920,7 @@ export function createSharedGhibliDetailKit(
     assetSpecMap.set(manifest.assets[i].id, manifest.assets[i])
   }
 
-  const DETAIL_CHUNK_SIZE_M = 180
+  const DETAIL_CHUNK_SIZE_M = 160
 
   for (let aIdx = 0; aIdx < GHIBLI_DETAIL_ASSET_IDS.length; aIdx++) {
     const assetId = GHIBLI_DETAIL_ASSET_IDS[aIdx]
@@ -1931,7 +1960,7 @@ export function createSharedGhibliDetailKit(
       const item = list[i]
       _tmpPos.set(item.x, item.y, item.z)
       _tmpQuat.setFromAxisAngle(_upAxis, item.yawRad)
-      _tmpScale.setScalar(item.scale)
+      _tmpScale.set(item.scaleXZ ?? item.scale, item.scaleY ?? item.scale, item.scaleXZ ?? item.scale)
       _tmpMat4.compose(_tmpPos, _tmpQuat, _tmpScale)
       im.setMatrixAt(i, _tmpMat4)
       _tmpColor.set(item.tintHex)
@@ -1978,7 +2007,7 @@ export function createSharedGhibliDetailKit(
         const item = cellItems[i]
         _tmpPos.set(item.x, item.y, item.z)
         _tmpQuat.setFromAxisAngle(_upAxis, item.yawRad)
-        _tmpScale.setScalar(item.scale)
+        _tmpScale.set(item.scaleXZ ?? item.scale, item.scaleY ?? item.scale, item.scaleXZ ?? item.scale)
         _tmpMat4.compose(_tmpPos, _tmpQuat, _tmpScale)
         chunkMesh.setMatrixAt(i, _tmpMat4)
         _tmpColor.set(item.tintHex)
@@ -2036,6 +2065,16 @@ export function createSharedGhibliDetailKit(
   catenaryWireMesh.receiveShadow = false
   group.add(catenaryWireMesh)
 
+  const BALANCED_MICRO_CHUNK_CULL_240M = new Set<GhibliDetailAssetId>([
+    'ghibli_rice_seedling_row',
+    'ghibli_poppy_cosmos_tapestry',
+    'ghibli_daylily_clump',
+    'ghibli_sunflower_cluster',
+    'vn_banana_grove_fruiting',
+    'vn_livistona_fan_palm',
+    'vn_papaya_fruiting_tree',
+  ])
+
   const syncChunksToCamera = (): void => {
     const botScale =
       currentTier === 'high'
@@ -2060,14 +2099,34 @@ export function createSharedGhibliDetailKit(
     }
 
     const tierDistScale = currentTier === 'high' ? 1.0 : currentTier === 'balanced' ? 0.72 : 0.48
+    const isBalancedActive = currentTier === 'balanced' && !isCaptureMode
     for (let i = 0; i < detailChunkRecords.length; i++) {
       const rec = detailChunkRecords[i]
-      const scaledCount =
-        rec.spec.category === 'botanical'
-          ? rec.fullCount === 0
+      let scaledCount: number
+      if (rec.assetId === 'ghibli_rice_seedling_row' && isBalancedActive) {
+        // Already thinned across uniform parcel rows/cols at expansion when booted in balanced;
+        // if toggled from high -> balanced at runtime, apply ~0.42 count thinning.
+        scaledCount =
+          rec.fullCount === 0
             ? 0
-            : Math.max(1, Math.round(rec.fullCount * botScale))
-          : rec.fullCount
+            : paddyThinnedAtExpansion
+              ? rec.fullCount
+              : Math.max(1, Math.round(rec.fullCount * 0.42))
+      } else if (
+        isBalancedActive &&
+        (rec.assetId === 'ghibli_poppy_cosmos_tapestry' ||
+          rec.assetId === 'ghibli_daylily_clump' ||
+          rec.assetId === 'ghibli_sunflower_cluster')
+      ) {
+        scaledCount = rec.fullCount === 0 ? 0 : Math.max(1, Math.round(rec.fullCount * 0.14))
+      } else {
+        scaledCount =
+          rec.spec.category === 'botanical'
+            ? rec.fullCount === 0
+              ? 0
+              : Math.max(1, Math.round(rec.fullCount * botScale))
+            : rec.fullCount
+      }
       rec.mesh.count = scaledCount
       if (scaledCount === 0) {
         rec.mesh.visible = false
@@ -2087,7 +2146,16 @@ export function createSharedGhibliDetailKit(
       else if (camZ > rec.maxZ) dz = camZ - rec.maxZ
 
       const distSq = dx * dx + dy * dy + dz * dz
-      const cullDistM = rec.spec.cullDistanceM * tierDistScale
+      let cullDistM = rec.spec.cullDistanceM * tierDistScale
+      if (isBalancedActive && BALANCED_MICRO_CHUNK_CULL_240M.has(rec.assetId)) {
+        const balancedMicroCapM =
+          rec.assetId === 'ghibli_rice_seedling_row'
+            ? 135
+            : rec.spec.category === 'botanical'
+              ? 78
+              : 175
+        cullDistM = Math.min(cullDistM, balancedMicroCapM)
+      }
       const visible = distSq <= cullDistM * cullDistM
       rec.mesh.visible = visible
       if (!visible || !rec.spec.castShadow || currentTier === 'fast') {

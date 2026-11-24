@@ -905,14 +905,14 @@ function createSoftOrganicPuffGeo(
   sx: number,
   sy: number,
   sz: number,
-  segsW = 24,
-  segsH = 18,
+  segsW = 10,
+  segsH = 8,
   centroidOffsetX = 0,
   centroidOffsetY = -radius * 0.14,
   centroidOffsetZ = 0,
   normalBlend = 0.56,
 ): THREE.BufferGeometry {
-  const geo = new THREE.SphereGeometry(radius, segsW, segsH)
+  const geo = new THREE.SphereGeometry(radius, Math.min(12, segsW), Math.min(8, segsH))
   geo.scale(sx, sy, sz)
   applyCentroidNormalTransfer(
     geo,
@@ -925,16 +925,16 @@ function createSoftOrganicPuffGeo(
 }
 
 /**
- * Plush spherical Red Dao crimson wool pom-pom (`chùm bông đỏ`) with `>= 20x16` smooth segments,
+ * Plush spherical Red Dao crimson wool pom-pom (`chùm bông đỏ`) with low-poly smooth normals,
  * subtle brushed yarn fullness, welded seams, and soft radial plush normal transfer.
  */
 function createPlushWoolPomGeo(
   tracker: StudioResourceTracker,
   radius: number,
-  segsW = 20,
-  segsH = 16,
+  segsW = 10,
+  segsH = 8,
 ): THREE.BufferGeometry {
-  const geo = new THREE.SphereGeometry(radius, segsW, segsH)
+  const geo = new THREE.SphereGeometry(radius, Math.min(10, segsW), Math.min(8, segsH))
   const pos = geo.attributes.position as THREE.BufferAttribute
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i)
@@ -962,7 +962,7 @@ function createCranialHairShellGeo(
   centroidOffsetZ = radius * 0.06,
   normalBlend = 0.56,
 ): THREE.BufferGeometry {
-  const geo = new THREE.SphereGeometry(radius, 38, 28)
+  const geo = new THREE.SphereGeometry(radius, 16, 12)
   const pos = geo.attributes.position as THREE.BufferAttribute
 
   for (let i = 0; i < pos.count; i++) {
@@ -1080,12 +1080,12 @@ function sampleMonotoneSmoothLatheProfile(
 function createSmoothC2LatheGeo(
   tracker: StudioResourceTracker,
   controlPts: readonly [number, number][],
-  radialSegs = 36,
-  subdivisionsPerSpan = 4,
+  radialSegs = 12,
+  subdivisionsPerSpan = 3,
   scaleZ = 1.0,
 ): THREE.BufferGeometry {
-  const pts = sampleMonotoneSmoothLatheProfile(controlPts, subdivisionsPerSpan)
-  const geo = new THREE.LatheGeometry(pts, radialSegs)
+  const pts = sampleMonotoneSmoothLatheProfile(controlPts, Math.min(3, subdivisionsPerSpan))
+  const geo = new THREE.LatheGeometry(pts, Math.max(10, Math.min(14, radialSegs)))
   if (scaleZ !== 1.0) {
     geo.scale(1.0, 1.0, scaleZ)
   }
@@ -1103,7 +1103,7 @@ function createSmoothTaperedTubeGeo(
   curve: THREE.Curve<THREE.Vector3>,
   tubularSegs: number,
   radius: number,
-  radialSegs = 16,
+  radialSegs = 8,
   opts?: {
     taperStart?: number
     taperEnd?: number
@@ -1113,8 +1113,8 @@ function createSmoothTaperedTubeGeo(
     scaleZ?: number
   },
 ): THREE.BufferGeometry {
-  const tSegs = Math.max(8, tubularSegs)
-  const rSegs = Math.max(12, radialSegs)
+  const tSegs = Math.max(6, Math.min(14, tubularSegs))
+  const rSegs = Math.max(6, Math.min(10, radialSegs))
   const geo = new THREE.TubeGeometry(curve, tSegs, radius, rSegs, false)
   const pos = geo.attributes.position as THREE.BufferAttribute
   const taperStart = opts?.taperStart ?? 0.16
@@ -1281,7 +1281,7 @@ function createLatheGarmentTubeGeo(
   botR: number,
   scaleZ = 0.95,
   openBottom = false,
-  radialSegs = 32,
+  radialSegs = 12,
   rolledHemFlare = false,
 ): THREE.BufferGeometry {
   // Ordered strictly bottom-to-top (ascending Y) so THREE.LatheGeometry winds outward normals!
@@ -1289,7 +1289,7 @@ function createLatheGarmentTubeGeo(
 
   if (!openBottom) {
     // Smooth hemispherical distal joint dome centered at `(0, -segLen, 0)`
-    const domeSteps = 7
+    const domeSteps = 4
     const domeH = botR * 0.86
     for (let d = 0; d < domeSteps; d++) {
       const t = (d / domeSteps) * Math.PI * 0.5 // 0 (bottom pole) -> pi/2 (equator at -segLen)
@@ -1314,7 +1314,7 @@ function createLatheGarmentTubeGeo(
     [midR + (topR - midR) * 0.64, -segLen * 0.2],
     [topR, 0.0],
   ]
-  const shaftPts = sampleMonotoneSmoothLatheProfile(shaftCtrl, 3)
+  const shaftPts = sampleMonotoneSmoothLatheProfile(shaftCtrl, 2)
   for (let i = 0; i < shaftPts.length; i++) {
     if (pts.length === 0 || shaftPts[i].y > pts[pts.length - 1].y + 1e-5) {
       pts.push(shaftPts[i])
@@ -1322,7 +1322,7 @@ function createLatheGarmentTubeGeo(
   }
 
   // Smooth hemispherical proximal joint dome centered at `(0, 0, 0)` (zero flat lid or V-pinch!)
-  const topDomeSteps = 7
+  const topDomeSteps = 4
   const topDomeH = topR * 0.88
   for (let d = 1; d <= topDomeSteps; d++) {
     const t = (d / topDomeSteps) * Math.PI * 0.5 // 0 (equator at 0) -> pi/2 (top pole)
@@ -1331,7 +1331,7 @@ function createLatheGarmentTubeGeo(
     pts.push(new THREE.Vector2(r, y))
   }
 
-  const geo = new THREE.LatheGeometry(pts, radialSegs)
+  const geo = new THREE.LatheGeometry(pts, Math.max(10, Math.min(14, radialSegs)))
   geo.scale(1.0, 1.0, scaleZ)
   geo.computeVertexNormals()
   return trackSmoothAtelierGeo(tracker, geo)
@@ -1348,7 +1348,7 @@ function createRecessedInnerCuffLinerGeo(
   innerR: number,
   innerY: number,
   scaleZ = 0.95,
-  radialSegs = 32,
+  radialSegs = 12,
 ): THREE.BufferGeometry {
   // Ensure strictly ascending Y (`outerY < innerY`)
   const y0 = Math.min(outerY, innerY - 0.004)
@@ -1361,7 +1361,7 @@ function createRecessedInnerCuffLinerGeo(
     new THREE.Vector2(innerR, y1),
     new THREE.Vector2(0, y1 + 0.002),
   ]
-  const geo = new THREE.LatheGeometry(pts, radialSegs)
+  const geo = new THREE.LatheGeometry(pts, Math.max(10, Math.min(12, radialSegs)))
   geo.scale(1.0, 1.0, scaleZ)
   geo.computeVertexNormals()
   return trackSmoothAtelierGeo(tracker, geo)
@@ -1380,11 +1380,11 @@ function createBareLimbSegmentBridgeGeo(
   midR: number,
   endR: number,
   scaleZ = 0.91,
-  radialSegs = 32,
+  radialSegs = 12,
 ): THREE.BufferGeometry {
   // `endY < startY` (e.g. `startY = -0.50 * len`, `endY = -1.00 * len`)
   const pts: THREE.Vector2[] = []
-  const domeSteps = 6
+  const domeSteps = 4
   const domeH = endR * 0.86
   for (let d = 0; d < domeSteps; d++) {
     const t = (d / domeSteps) * Math.PI * 0.5
@@ -1398,14 +1398,14 @@ function createBareLimbSegmentBridgeGeo(
       [startR * 0.65, startY + startR * 0.35],
       [0, startY + startR * 0.55],
     ],
-    3,
+    2,
   )
   for (let i = 0; i < shaftPts.length; i++) {
     if (pts.length === 0 || shaftPts[i].y > pts[pts.length - 1].y + 1e-5) {
       pts.push(shaftPts[i])
     }
   }
-  const geo = new THREE.LatheGeometry(pts, radialSegs)
+  const geo = new THREE.LatheGeometry(pts, Math.max(10, Math.min(12, radialSegs)))
   geo.scale(1.0, 1.0, scaleZ)
   geo.computeVertexNormals()
   return trackSmoothAtelierGeo(tracker, geo)
@@ -1419,7 +1419,7 @@ function createAxialGarmentBodiceGeo(
   rTop: number,
   depthScale: number,
   capTop = false,
-  radialSegs = 36,
+  radialSegs = 14,
 ): THREE.BufferGeometry {
   const ctrl: [number, number][] = [
     [rBot * 0.93, -segH * 0.06],
@@ -1434,12 +1434,12 @@ function createAxialGarmentBodiceGeo(
     ctrl.push([rTop * 0.32, segH * 1.05])
     ctrl.push([0, segH * 1.065])
   }
-  return createSmoothC2LatheGeo(tracker, ctrl, radialSegs, 3, depthScale)
+  return createSmoothC2LatheGeo(tracker, ctrl, Math.min(14, radialSegs), 2, depthScale)
 }
 
 /**
  * Conformal C2 lathe band hugging a torso bodice shell (`vest` hi-vis stripes, coveralls chest
- * band, waist sash) with softly rounded top/bottom edges and `36` radial segments.
+ * band, waist sash) with softly rounded top/bottom edges.
  */
 function createConformalBodiceBandGeo(
   tracker: StudioResourceTracker,
@@ -1448,7 +1448,7 @@ function createConformalBodiceBandGeo(
   rBottom: number,
   rTop: number,
   depthScale: number,
-  radialSegs = 36,
+  radialSegs = 14,
 ): THREE.BufferGeometry {
   const h2 = bandHeight * 0.5
   const rMid = (rBottom + rTop) * 0.5 + bandHeight * 0.06

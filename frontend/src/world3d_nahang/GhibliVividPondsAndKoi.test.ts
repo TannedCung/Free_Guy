@@ -48,6 +48,10 @@ describe('GhibliVividPondsAndKoi — Studio Ghibli Ref 8 & Ref 9 Vivid Koi Ponds
       'cay_neu_meadow_creek_pool',
       'hao_nam_crystal_cove_shoal',
     ])
+    const coveShoal = GHIBLI_VIVID_PONDS_MANIFEST.ponds.find(
+      (p) => p.id === 'hao_nam_crystal_cove_shoal'
+    )
+    expect(coveShoal?.unitySkipInMeshPass).toBe(true)
 
     // Palette fidelity against Ref 8 & Ref 9
     expect(GHIBLI_VIVID_PONDS_MANIFEST.palette.vividTurquoiseBedHex).toBe('#59cbc4')

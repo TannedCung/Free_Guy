@@ -623,6 +623,172 @@ function createPainterlyCumulusTexture(variantSeed: number): THREE.Texture {
   return tex
 }
 
+let cachedSkyCathedralLut: THREE.DataTexture | null = null
+
+function lutFract(v: number): number {
+  return v - Math.floor(v)
+}
+
+function lutHash21(px: number, py: number): number {
+  const qx = lutFract(px * 234.34)
+  const qy = lutFract(py * 435.345)
+  const d = qx * (qx + 34.23) + qy * (qy + 34.23)
+  return lutFract((qx + d) * (qy + d))
+}
+
+function lutHash22(px: number, py: number): [number, number] {
+  const p3x = lutFract(px * 0.1031)
+  const p3y = lutFract(py * 0.1030)
+  const p3z = lutFract(px * 0.0973)
+  const d = p3x * (p3y + 33.33) + p3y * (p3z + 33.33) + p3z * (p3x + 33.33)
+  const ax = p3x + d
+  const ay = p3y + d
+  const az = p3z + d
+  return [lutFract((ax + ay) * az), lutFract((ax + az) * ay)]
+}
+
+function lutNoise2D(px: number, py: number): number {
+  const ix = Math.floor(px)
+  const iy = Math.floor(py)
+  const fx = px - ix
+  const fy = py - iy
+  const ux = fx * fx * (3.0 - 2.0 * fx)
+  const uy = fy * fy * (3.0 - 2.0 * fy)
+  const a = lutHash21(ix, iy)
+  const b = lutHash21(ix + 1, iy)
+  const c = lutHash21(ix, iy + 1)
+  const d = lutHash21(ix + 1, iy + 1)
+  return (a + (b - a) * ux) * (1.0 - uy) + (c + (d - c) * ux) * uy
+}
+
+function lutFbm3(px: number, py: number): number {
+  let val = 0.0
+  let amp = 0.52
+  let qx = px
+  let qy = py
+  for (let i = 0; i < 3; i++) {
+    val += amp * lutNoise2D(qx, qy)
+    const rx = (0.8 * qx - 0.6 * qy) * 2.05 + 13.7
+    const ry = (0.6 * qx + 0.8 * qy) * 2.05 + 29.3
+    qx = rx
+    qy = ry
+    amp *= 0.5
+  }
+  return val
+}
+
+function lutSampleCauliflowerPuff(px: number, py: number, radiusScale: number): [number, number, number] {
+  const ipx = Math.floor(px)
+  const ipy = Math.floor(py)
+  const fpx = px - ipx
+  const fpy = py - ipy
+  let bestHeight = -1.0
+  let bestNx = 0.0
+  let bestNy = 1.0
+  for (let j = -1; j <= 1; j++) {
+    for (let i = -1; i <= 1; i++) {
+      const [rx, ry] = lutHash22(ipx + i, ipy + j)
+      const cx = i + 0.5 + (rx - 0.5) * 0.72
+      const cy = j + 0.5 + (ry - 0.5) * 0.72
+      const rad = Math.max(0.05, radiusScale * (0.76 + 0.44 * lutFract(rx * 7.13 + ry * 3.71)))
+      const dx = (fpx - cx) / rad
+      const dy = (fpy - cy) / rad
+      const h = 1.0 - (dx * dx + dy * dy)
+      if (h > bestHeight) {
+        bestHeight = h
+        bestNx = dx
+        bestNy = dy
+      }
+    }
+  }
+  return [Math.sqrt(Math.max(0.0, bestHeight)), bestNx, bestNy]
+}
+
+function lutSmoothstep(e0: number, e1: number, x: number): number {
+  const t = Math.max(0.0, Math.min(1.0, (x - e0) / (e1 - e0)))
+  return t * t * (3.0 - 2.0 * t)
+}
+
+/**
+ * Pre-bakes the 360-degree Kazuo Oga cumulonimbus cathedral LUT (`512x128`) so `balanced`/`fast`
+ * sky rendering replaces ~66 procedural FBM/Voronoi calls per pixel with 1 single texture tap.
+ */
+function getSharedSkyCathedralLutTexture(): THREE.DataTexture {
+  if (cachedSkyCathedralLut) return cachedSkyCathedralLut
+  const W = 512
+  const H = 128
+  const data = new Uint8Array(W * H * 4)
+
+  for (let x = 0; x < W; x++) {
+    const az = ((x + 0.5) / W - 0.5) * Math.PI * 2.0
+    const hx = Math.cos(az)
+    const hz = Math.sin(az)
+
+    const cathedralMass = lutFbm3(hx * 2.15, hz * 2.15)
+    const spireFbm = Math.max(0.0, Math.min(1.0, lutFbm3(hx * 4.35 + 5.1, hz * 4.35 - 2.8)))
+    const cathedralSpire = Math.pow(spireFbm, 1.35)
+    const lowHorizonBank = lutFbm3(hx * 6.4 - 3.2, hz * 6.4 + 8.4)
+    const towerTopElev =
+      0.055 +
+      lutSmoothstep(0.36, 0.78, cathedralMass) * 0.26 +
+      lutSmoothstep(0.46, 0.84, cathedralSpire) * 0.21 +
+      lutSmoothstep(0.42, 0.75, lowHorizonBank) * 0.065
+    const arcCoord = (hx * 0.82 - hz * 0.57) * 4.2 + (hx * 0.57 + hz * 0.82) * 2.9
+    const massGate = lutSmoothstep(0.34, 0.54, Math.max(cathedralMass, lowHorizonBank * 0.92))
+
+    for (let y = 0; y < H; y++) {
+      const elev = 0.006 + ((y + 0.5) / H) * 0.574
+      const uv1x = arcCoord * 1.55
+      const uv1y = elev * 8.2
+      const uv2x = arcCoord * 3.35 + 4.7
+      const uv2y = elev * 17.5 - 2.3
+
+      const puffMacro = lutSampleCauliflowerPuff(uv1x, uv1y, 0.86)
+      const puffFloret = lutSampleCauliflowerPuff(uv2x, uv2y, 0.78)
+      const brushTooth = lutFbm3(uv2x * 2.8 + 9.1, uv2y * 2.8 - 4.4) - 0.5
+
+      const heightRatio = elev / Math.max(towerTopElev, 0.06)
+      const caulDensity =
+        (1.0 - heightRatio) * 0.68 +
+        puffMacro[0] * 0.44 +
+        puffFloret[0] * 0.2 +
+        brushTooth * 0.045
+      const baseCond = lutSmoothstep(0.01, 0.032 + brushTooth * 0.008, elev)
+      const cathedralMask = lutSmoothstep(0.47, 0.52, caulDensity) * baseCond * massGate
+
+      const combNx = puffMacro[1] + (puffFloret[1] - puffMacro[1]) * 0.36
+      const combNy = puffMacro[2] + (puffFloret[2] - puffMacro[2]) * 0.36
+      const len2 = Math.min(0.92, Math.max(0.0, combNx * combNx + combNy * combNy))
+      const nz = Math.sqrt(Math.max(0.08, 1.0 - len2))
+      const crownHeightWeight = Math.max(
+        0.0,
+        Math.min(1.0, (elev - 0.03) / Math.max(towerTopElev - 0.02, 0.08)),
+      )
+      const baseCel =
+        0.34 +
+        (-combNy * 0.58 + nz * 0.34) * 0.42 +
+        0.36 * crownHeightWeight +
+        brushTooth * 0.13
+
+      const idx = (y * W + x) * 4
+      data[idx] = Math.round(Math.max(0, Math.min(1, cathedralMask)) * 255)
+      data[idx + 1] = Math.round(Math.max(0, Math.min(1, combNx * 0.5 + 0.5)) * 255)
+      data[idx + 2] = Math.round(Math.max(0, Math.min(1, baseCel)) * 255)
+      data[idx + 3] = 255
+    }
+  }
+
+  const tex = new THREE.DataTexture(data, W, H, THREE.RGBAFormat, THREE.UnsignedByteType)
+  tex.wrapS = THREE.RepeatWrapping
+  tex.wrapT = THREE.ClampToEdgeWrapping
+  tex.minFilter = THREE.LinearFilter
+  tex.magFilter = THREE.LinearFilter
+  tex.generateMipmaps = false
+  tex.needsUpdate = true
+  cachedSkyCathedralLut = tex
+  return tex
+}
+
 function createSkyDomeMaterial(
   sharedUniforms: GhibliShaderUniforms,
   skyMidColor: THREE.Color,
@@ -631,6 +797,7 @@ function createSkyDomeMaterial(
   cloudPeriwinkleTint: THREE.Color,
   cloudUndersideTint: THREE.Color
 ): THREE.ShaderMaterial {
+  const skyCathedralLut = getSharedSkyCathedralLutTexture()
   const uniforms: Record<string, THREE.IUniform> = {
     uSkyMidColor: { value: skyMidColor },
     uCloudTopTint: { value: cloudTopTint },
@@ -641,6 +808,7 @@ function createSkyDomeMaterial(
     uStarIntensity: { value: 0.0 },
     uRainbowIntensity: { value: 0.0 },
     uLightningFlash: { value: 0.0 },
+    uSkyCathedralLut: { value: skyCathedralLut },
   }
   bindSharedGhibliUniforms(uniforms, sharedUniforms)
 
@@ -660,6 +828,8 @@ function createSkyDomeMaterial(
     `,
     fragmentShader: /* glsl */ `
       varying vec3 vSkyDir;
+      uniform sampler2D uSkyCathedralLut;
+      uniform float uQualityLevel;
       uniform vec3 uSunDirection;
       uniform vec3 uSunColor;
       uniform vec3 uSkyZenithColor;
@@ -682,61 +852,6 @@ function createSkyDomeMaterial(
         vec2 q = fract(p * vec2(234.34, 435.345));
         q += dot(q, q + 34.23);
         return fract(q.x * q.y);
-      }
-
-      vec2 skyHash22(vec2 p) {
-        vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
-        p3 += dot(p3, p3.yzx + 33.33);
-        return fract((p3.xx + p3.yz) * p3.zy);
-      }
-
-      float skyNoise2D(vec2 p) {
-        vec2 i = floor(p);
-        vec2 f = fract(p);
-        vec2 u = f * f * (3.0 - 2.0 * f);
-        float a = skyHash(i);
-        float b = skyHash(i + vec2(1.0, 0.0));
-        float c = skyHash(i + vec2(0.0, 1.0));
-        float d = skyHash(i + vec2(1.0, 1.0));
-        return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
-      }
-
-      float skyFbm3(vec2 p) {
-        float val = 0.0;
-        float amp = 0.52;
-        vec2 q = p;
-        for (int i = 0; i < 3; i++) {
-          val += amp * skyNoise2D(q);
-          q = mat2(0.80, -0.60, 0.60, 0.80) * q * 2.05 + vec2(13.7, 29.3);
-          amp *= 0.5;
-        }
-        return val;
-      }
-
-      // Overlapping cellular sphere-puff evaluator for crisp Kazuo Oga cauliflower lobes:
-      // returns vec3(puffMask, puffNormalX, puffNormalY)
-      vec3 sampleCauliflowerPuff(vec2 p, float radiusScale) {
-        vec2 ip = floor(p);
-        vec2 fp = fract(p);
-        float bestHeight = -1.0;
-        vec2 bestNormal = vec2(0.0, 1.0);
-        for (int j = -1; j <= 1; j++) {
-          for (int i = -1; i <= 1; i++) {
-            vec2 nb = vec2(float(i), float(j));
-            vec2 rnd = skyHash22(ip + nb);
-            vec2 center = nb + 0.5 + (rnd - 0.5) * 0.72;
-            float rad = radiusScale * (0.76 + 0.44 * fract(rnd.x * 7.13 + rnd.y * 3.71));
-            vec2 diff = (fp - center) / max(rad, 0.05);
-            float r2 = dot(diff, diff);
-            float h = 1.0 - r2;
-            if (h > bestHeight) {
-              bestHeight = h;
-              bestNormal = diff;
-            }
-          }
-        }
-        float dome = sqrt(max(0.0, bestHeight));
-        return vec3(dome, bestNormal.x, bestNormal.y);
       }
 
       // Smooth pastel gouache spectral rainbow arc
@@ -810,58 +925,21 @@ function createSkyDomeMaterial(
         }
 
         // 5. Towering Kazuo Oga Multi-Lobed Cumulonimbus Cloud Cathedrals (Ref 3 & Ref 7):
-        //    Rises dramatically above distant mountain ridges with stepped 4-band gouache cel-shading!
+        //    Unconditionally samples pre-baked 512x128 360-deg cathedral LUT in 1 texture tap (no per-pixel cellular loops!).
         if (elev > 0.006 && elev < 0.58) {
-          vec2 windD = normalize(uWindDir + vec2(0.0001));
           vec2 hDir = dir.xz / max(length(dir.xz), 0.001);
-          vec2 drift = windD * (uTime * 0.0038 * (0.45 + 0.95 * uWindStrength));
-
-          // Seamless 360-degree horizon cathedral envelope (5-6 grand cloud cathedrals + open cerulean bays)
-          float cathedralMass = skyFbm3(hDir * 2.15 - drift);
-          float cathedralSpire = pow(clamp(skyFbm3(hDir * 4.35 + vec2(5.1, -2.8) - drift * 1.25), 0.0, 1.0), 1.35);
-          float lowHorizonBank = skyFbm3(hDir * 6.4 + vec2(-3.2, 8.4) - drift * 0.85);
-
-          float towerTopElev =
-            0.055 +
-            smoothstep(0.36, 0.78, cathedralMass) * 0.26 +
-            smoothstep(0.46, 0.84, cathedralSpire) * 0.21 +
-            smoothstep(0.42, 0.75, lowHorizonBank) * 0.065;
-
-          // Cylindrical coordinates mapped cleanly around the horizon without atan2 seam
-          float arcCoord = dot(hDir, vec2(0.82, -0.57)) * 4.2 + dot(hDir, vec2(0.57, 0.82)) * 2.9;
-          vec2 cauliUv1 = vec2(arcCoord * 1.55, elev * 8.2) - drift * 1.4;
-          vec2 cauliUv2 = vec2(arcCoord * 3.35 + 4.7, elev * 17.5 - 2.3) - drift * 2.1;
-
-          vec3 puffMacro = sampleCauliflowerPuff(cauliUv1, 0.86);
-          vec3 puffFloret = sampleCauliflowerPuff(cauliUv2, 0.78);
-          float brushTooth = skyFbm3(cauliUv2 * 2.8 + vec2(9.1, -4.4)) - 0.5;
-
-          // Sculpt crisp multi-lobed cauliflower cathedral silhouette + flat horizontal condensation base
-          float heightRatio = elev / max(towerTopElev, 0.06);
-          float cauliflowerDensity =
-            (1.0 - heightRatio) * 0.68 +
-            puffMacro.x * 0.44 +
-            puffFloret.x * 0.20 +
-            brushTooth * 0.045;
-          float baseCondensation = smoothstep(0.010, 0.032 + brushTooth * 0.008, elev);
-          float cathedralMask =
-            smoothstep(0.47, 0.52, cauliflowerDensity) *
-            baseCondensation *
-            smoothstep(0.34, 0.54, max(cathedralMass, lowHorizonBank * 0.92));
+          float azAngle = atan(dir.z, dir.x);
+          float lutU = azAngle / 6.2831853 + 0.5 + uTime * 0.00042 * (0.45 + 0.95 * uWindStrength);
+          float lutV = clamp((elev - 0.006) / 0.574, 0.0, 1.0);
+          vec4 skyLut = texture2D(uSkyCathedralLut, vec2(lutU, lutV));
+          float cathedralMask = skyLut.r;
 
           if (cathedralMask > 0.01) {
-            // Analytic 3D cauliflower lobe normal + directional sunlight for stepped 4-band Kazuo Oga cel-shading
-            vec2 combN2 = mix(puffMacro.yz, puffFloret.yz, 0.36);
-            float nz = sqrt(max(0.08, 1.0 - clamp(dot(combN2, combN2), 0.0, 0.92)));
+            float combN2X = skyLut.g * 2.0 - 1.0;
             vec2 sunHoriz = normalize(sunDir.xz + vec2(0.0001));
             float sunSideAlign = dot(vec2(-hDir.y, hDir.x), sunHoriz);
-            float lobeSun = combN2.x * sunSideAlign * 0.52 + (-combN2.y) * 0.58 + nz * 0.34;
             float baseGroundWeight = smoothstep(0.014, 0.078, elev);
-            float crownHeightWeight = clamp((elev - 0.03) / max(towerTopElev - 0.02, 0.08), 0.0, 1.0);
-
-            float celField =
-              (0.34 + 0.42 * lobeSun + 0.36 * crownHeightWeight + brushTooth * 0.13) *
-              (0.34 + 0.66 * baseGroundWeight);
+            float celField = (skyLut.b + combN2X * sunSideAlign * 0.52 * 0.42) * (0.34 + 0.66 * baseGroundWeight);
 
             // Stepped 4-band Kazuo Oga gouache cel-shading:
             // Band 4 (#6f95b2 base) -> Band 3 (#96b8cf periwinkle fold) -> Band 2 (#dfeff3 pearl-aqua) -> Band 1 (#fffef5 sunlit crown)
@@ -944,31 +1022,6 @@ function createCumulusCloudMaterial(
       uniform vec3 uSkyHorizonColor;
       uniform float uDayFactor;
 
-      float cloudHash(vec2 p) {
-        vec2 q = fract(p * vec2(127.1, 311.7));
-        q += dot(q, q + 34.23);
-        return fract(q.x * q.y);
-      }
-
-      float cloudNoise(vec2 p) {
-        vec2 i = floor(p);
-        vec2 f = fract(p);
-        vec2 u = f * f * (3.0 - 2.0 * f);
-        return mix(
-          mix(cloudHash(i), cloudHash(i + vec2(1.0, 0.0)), u.x),
-          mix(cloudHash(i + vec2(0.0, 1.0)), cloudHash(i + vec2(1.0, 1.0)), u.x),
-          u.y
-        );
-      }
-
-      // Directional Kazuo Oga gouache bristle grain for crisp hand-painted cel steps
-      float cumulusBrushGrain(vec2 uv) {
-        vec2 p = vec2(uv.x * 26.0 + uv.y * 5.0, uv.y * 22.0 - uv.x * 4.0);
-        float c = cloudNoise(p);
-        float f = cloudNoise(p * 2.7 + vec2(7.3, -3.9));
-        return mix(c, f, 0.40) - 0.5;
-      }
-
       vec3 softCloudRollOff(vec3 col) {
         vec3 x = max(col, vec3(0.0));
         vec3 over = max(x - vec3(0.97), vec3(0.0));
@@ -977,17 +1030,15 @@ function createCumulusCloudMaterial(
 
       void main() {
         vec4 tex = texture2D(uCloudMap, vUv);
-        float grain = cumulusBrushGrain(vUv);
+        float grain = (tex.g - 0.5) * 0.9;
 
-        // Crisp-edged Kazuo Oga cauliflower poster-color silhouette (Ref 3 & Ref 7)
+        // Crisp-edged Kazuo Oga cauliflower poster-color silhouette from pre-baked DataTexture (zero ALU noise!)
         float silhouette = tex.a + grain * 0.065;
         float alpha = clamp(smoothstep(0.38, 0.56, silhouette) * min(1.0, uCloudOpacityScale * 1.06), 0.0, 0.99);
         if (alpha < 0.02) discard;
 
-        // Stepped 4-band Kazuo Oga gouache cel-shading:
-        // #fffef5 sunlit cauliflower tops -> crisp brush-grain step -> #dfeff3 warm pearl-aqua
-        // -> #96b8cf periwinkle interior folds -> #6f95b2 flat atmospheric cloud base
-        float celVal = tex.r + (tex.g - 0.5) * 0.11 + grain * 0.095;
+        // Stepped 4-band Kazuo Oga gouache cel-shading
+        float celVal = tex.r + grain * 0.095;
         float stepBaseToFold = smoothstep(0.22, 0.265, celVal);
         float stepFoldToPearl = smoothstep(0.46, 0.505, celVal);
         float stepPearlToSun = smoothstep(0.68, 0.725, celVal);
@@ -1584,6 +1635,7 @@ export function createNaHangSkyAndLighting(options: SkyAndLightingOptions): SkyA
   }
 
   const applyQualityTier = (tier: 'fast' | 'balanced' | 'high'): void => {
+    cloudsGroup.visible = tier === 'high'
     if (tier === 'fast') {
       sunLight.castShadow = false
       return
