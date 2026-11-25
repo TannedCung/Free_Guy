@@ -512,6 +512,25 @@ class CameraLocalViewManifest(BaseModel):
     target_xyz: Tuple[float, float, float]
 
 
+class CinematicReelShotManifest(BaseModel):
+    id: str
+    title: str
+    subtitle: str = ""
+    corner: str = ""
+    shotType: str = "waterfront_dolly"
+    posStart: Tuple[float, float, float]
+    posEnd: Tuple[float, float, float]
+    targetStart: Tuple[float, float, float]
+    targetEnd: Tuple[float, float, float]
+    fovDeg: float = 36.0
+    durationSec: float = 4.8
+    dofFocusM: float = 12.0
+    dofAperture: float = 3.2
+    diurnal: str = "day"
+    stationId: Optional[str] = None
+    focusPersonaId: Optional[str] = None
+
+
 class CameraPresetSpecItem(BaseModel):
     id: str
     key_label: str = ""
@@ -536,6 +555,7 @@ class CameraPresetsSpecManifest(BaseModel):
     stationPoses: List[CameraStationPoseManifest] = Field(default_factory=list)
     threeWorkshopLocalViews: List[CameraLocalViewManifest] = Field(default_factory=list)
     unityWorkshopLocalViews: List[CameraLocalViewManifest] = Field(default_factory=list)
+    cinematicReelShots: List[CinematicReelShotManifest] = Field(default_factory=list)
 
 
 class KineticCorridorSpecEntry(BaseModel):

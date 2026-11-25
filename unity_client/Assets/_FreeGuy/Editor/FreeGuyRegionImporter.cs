@@ -125,6 +125,7 @@ namespace FreeGuy.Editor
             string detailPlacementsAssetPath = "Assets/_FreeGuy/Resources/ghibli_detail_placements.json";
             string fieldsSpecAssetPath = "Assets/_FreeGuy/Resources/nahang_fields_spec.json";
             string vividPondsAssetPath = "Assets/_FreeGuy/Resources/ghibli_vivid_ponds.json";
+            string villagersCornerAssetPath = "Assets/_FreeGuy/Resources/ghibli_villagers_every_corner.json";
             if (!File.Exists(Path.Combine(projectRoot, detailPlacementsAssetPath)))
             {
                 CopyIfExists(Path.Combine(repoRootDir, "regions/na_hang/ghibli_detail_placements.json"), Path.Combine(projectRoot, detailPlacementsAssetPath));
@@ -136,6 +137,10 @@ namespace FreeGuy.Editor
             if (!File.Exists(Path.Combine(projectRoot, vividPondsAssetPath)))
             {
                 CopyIfExists(Path.Combine(repoRootDir, "regions/na_hang/ghibli_vivid_ponds.json"), Path.Combine(projectRoot, vividPondsAssetPath));
+            }
+            if (!File.Exists(Path.Combine(projectRoot, villagersCornerAssetPath)))
+            {
+                CopyIfExists(Path.Combine(repoRootDir, "regions/na_hang/ghibli_villagers_every_corner.json"), Path.Combine(projectRoot, villagersCornerAssetPath));
             }
             AssetDatabase.Refresh();
 

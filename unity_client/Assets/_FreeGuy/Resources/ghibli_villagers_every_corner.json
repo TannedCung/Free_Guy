@@ -1,0 +1,1287 @@
+{
+  "schemaVersion": "1.0.0",
+  "regionSlug": "na_hang",
+  "coordinateSystem": "unity_left_handed_y_up",
+  "unityHandednessRule": "Pre-converted ONCE by tools/gis_to_unity/compile_region.py (x_unity = x_three, z_unity = -z_three); DO NOT double-flip when coordinateSystem == unity_left_handed_y_up.",
+  "cornersCovered": [
+    "se_dam_viewpoint",
+    "diem_cau_ca_fishing_spot",
+    "forested_eastern_island",
+    "lang_chai_be_ca_lagoon",
+    "hao_nam_cove_west4_ridge",
+    "dam_crest_dividing_mole",
+    "powerhouse_substation_220kv",
+    "south_valley_na_paddies",
+    "south_homesteads_2_3",
+    "west_foothills_homestead3_sawmill",
+    "sw_con_nuoc_paddies_la_ca_quan",
+    "cau_song_gam_camping"
+  ],
+  "villagers": [
+    {
+      "id": "se_viewpoint_photographer",
+      "name": "Anh Kiên",
+      "shortName": "Anh Kiên",
+      "fullName": "Anh Hoàng Trung Kiên",
+      "occupation": "Scenic Reservoir Sketcher & Lookout Keeper",
+      "cornerId": "se_dam_viewpoint",
+      "landmarkId": "se_dam_viewpoint",
+      "corridorId": "dam_spillway_grid",
+      "focalZone": "dam_spillway_grid",
+      "homeHub": "Đài Ngắm Cảnh Hồ Thủy Điện Đông Nam",
+      "emoji": "🎨",
+      "walkActivity": "Strolling along SE Dam Viewpoint timber balcony path",
+      "stationActivity": "Sketching misty karst peaks and emerald reservoir bays in gouache pad",
+      "utterance": "Đứng từ đài ngắm cảnh Đông Nam nhìn trọn mặt hồ Na Hang xanh như ngọc!",
+      "ageTier": "adult",
+      "heightM": 1.72,
+      "bodyBuild": "slender",
+      "widthScale": 0.98,
+      "glasses": "round_wire",
+      "hatType": "canvas_sun_hat",
+      "hatColorHex": "#d8c6a2",
+      "attireStyle": "plein_air_smock",
+      "primaryClothHex": "#d69f42",
+      "secondaryClothHex": "#2b737a",
+      "accentClothHex": "#bd563e",
+      "trouserHex": "#424f46",
+      "shoeHex": "#523a29",
+      "heldProp": "plein_air_sketchbook",
+      "stationPose": "sketching_easel",
+      "walkSpeedMps": 1.24,
+      "initialU": 0.15,
+      "waypointsXZ": [
+        [
+          412.0,
+          -246.0
+        ],
+        [
+          420.3,
+          -257.9
+        ],
+        [
+          430.0,
+          -265.0
+        ],
+        [
+          438.0,
+          -252.0
+        ],
+        [
+          445.0,
+          -242.0
+        ]
+      ]
+    },
+    {
+      "id": "se_viewpoint_angler",
+      "name": "Chú Thuận",
+      "shortName": "Chú Thuận",
+      "fullName": "Chú Ma Văn Thuận",
+      "occupation": "East Abutment Bamboo Rod Angler",
+      "cornerId": "se_dam_viewpoint",
+      "landmarkId": "se_dam_viewpoint",
+      "corridorId": "dam_spillway_grid",
+      "focalZone": "dam_spillway_grid",
+      "homeHub": "Bờ Hồ Đông Nam Đài Ngắm Cảnh",
+      "emoji": "🎣",
+      "walkActivity": "Carrying flexible bamboo rod down toward SE reservoir cove stones",
+      "stationActivity": "Casting red-white bobber line over crystal emerald shallows",
+      "utterance": "Nước hồ bên này trong vắt, nhìn thấy từng đàn cá lượn dưới rặng rong!",
+      "ageTier": "adult",
+      "heightM": 1.66,
+      "bodyBuild": "stocky",
+      "widthScale": 1.05,
+      "glasses": "none",
+      "hatType": "conical_non_la",
+      "hatColorHex": "#d6be86",
+      "attireStyle": "river_fisher_shirt",
+      "primaryClothHex": "#4a7866",
+      "secondaryClothHex": "#d2b67c",
+      "accentClothHex": "#bd563e",
+      "trouserHex": "#3b433b",
+      "shoeHex": "#4e3626",
+      "heldProp": "bamboo_fishing_rod",
+      "stationPose": "fishing_rod_cast",
+      "walkSpeedMps": 1.16,
+      "initialU": 0.42,
+      "waypointsXZ": [
+        [
+          402.0,
+          -256.0
+        ],
+        [
+          408.0,
+          -250.0
+        ],
+        [
+          412.0,
+          -246.0
+        ],
+        [
+          396.0,
+          -262.0
+        ],
+        [
+          396.0,
+          -268.0
+        ]
+      ]
+    },
+    {
+      "id": "diem_cau_ca_elder_angler",
+      "name": "Cụ Sáng",
+      "shortName": "Cụ Sáng",
+      "fullName": "Cụ Triệu Văn Sáng",
+      "occupation": "SE Cove Master Bamboo Angler",
+      "cornerId": "diem_cau_ca_fishing_spot",
+      "landmarkId": "diem_cau_ca_fishing_spot",
+      "corridorId": "bridge_pier_waterfront",
+      "focalZone": "bridge_pier_waterfront",
+      "homeHub": "Điểm Câu Cá Ven Hồ Đông Nam",
+      "emoji": "🎣",
+      "walkActivity": "Stepping along Điểm Câu Cá granite cove bend with bamboo rod",
+      "stationActivity": "Holding tapered bamboo fishing rod steady beside calm lotus shoal",
+      "utterance": "Chiều nay mặt hồ lặng gió, cá lăng và cá chép bơi sát bờ đá này đây!",
+      "ageTier": "elder",
+      "heightM": 1.61,
+      "bodyBuild": "slender",
+      "widthScale": 0.96,
+      "glasses": "none",
+      "hatType": "conical_non_la",
+      "hatColorHex": "#d2ba80",
+      "attireStyle": "river_fisher_shirt",
+      "primaryClothHex": "#36685a",
+      "secondaryClothHex": "#e6dfd0",
+      "accentClothHex": "#c95b3c",
+      "trouserHex": "#38413a",
+      "shoeHex": "#4c3525",
+      "heldProp": "bamboo_fishing_rod",
+      "stationPose": "fishing_rod_cast",
+      "walkSpeedMps": 1.08,
+      "initialU": 0.22,
+      "waypointsXZ": [
+        [
+          494.6,
+          -426.5
+        ],
+        [
+          506.0,
+          -434.0
+        ],
+        [
+          516.0,
+          -424.0
+        ],
+        [
+          508.0,
+          -418.0
+        ],
+        [
+          488.0,
+          -416.0
+        ]
+      ]
+    },
+    {
+      "id": "diem_cau_ca_wife",
+      "name": "Cô Thảo",
+      "shortName": "Cô Thảo",
+      "fullName": "Cô Lý Thị Thảo",
+      "occupation": "Wild Lotus & Shore Herb Gatherer",
+      "cornerId": "diem_cau_ca_fishing_spot",
+      "landmarkId": "diem_cau_ca_fishing_spot",
+      "corridorId": "bridge_pier_waterfront",
+      "focalZone": "bridge_pier_waterfront",
+      "homeHub": "Bờ Sen Điểm Câu Cá Đông Nam",
+      "emoji": "🪷",
+      "walkActivity": "Carrying hand-woven rattan basket along Điểm Câu Cá bank",
+      "stationActivity": "Sorting fresh lakeside herbs & lotus petals beside anchored sampans",
+      "utterance": "Sen hồng nở quanh bãi đá nông Điểm Câu Cá thơm dịu cả góc hồ!",
+      "ageTier": "adult",
+      "heightM": 1.59,
+      "bodyBuild": "average",
+      "widthScale": 0.95,
+      "glasses": "none",
+      "hatType": "khan_cham_tay",
+      "hatColorHex": "#2b3b5c",
+      "attireStyle": "tay_cham_indigo_tunic",
+      "primaryClothHex": "#2e466f",
+      "secondaryClothHex": "#c4453a",
+      "accentClothHex": "#f0e8d6",
+      "trouserHex": "#263244",
+      "shoeHex": "#4b3324",
+      "heldProp": "woven_brocade_basket",
+      "stationPose": "weaving_loom",
+      "walkSpeedMps": 1.18,
+      "initialU": 0.64,
+      "waypointsXZ": [
+        [
+          478.0,
+          -420.0
+        ],
+        [
+          488.0,
+          -416.0
+        ],
+        [
+          496.0,
+          -428.0
+        ],
+        [
+          484.0,
+          -434.0
+        ],
+        [
+          472.0,
+          -426.0
+        ]
+      ]
+    },
+    {
+      "id": "diem_cau_ca_boy",
+      "name": "Bé Phong",
+      "shortName": "Bé Phong",
+      "fullName": "Bé Triệu Hải Phong",
+      "occupation": "Junior Cove Pinwheel Runner",
+      "cornerId": "diem_cau_ca_fishing_spot",
+      "landmarkId": "diem_cau_ca_fishing_spot",
+      "corridorId": "bridge_pier_waterfront",
+      "focalZone": "bridge_pier_waterfront",
+      "homeHub": "Bãi Cỏ Điểm Câu Cá",
+      "emoji": "🎐",
+      "walkActivity": "Running along sunny cove meadow with spinning bamboo pinwheel",
+      "stationActivity": "Peering into clear shallows watching orange carp & river otters",
+      "utterance": "Ông ơi nhìn kìa! Con rái cá đang nổi ngửa bụng ngoài bãi đá nông!",
+      "ageTier": "child",
+      "heightM": 1.28,
+      "bodyBuild": "petite",
+      "widthScale": 0.94,
+      "glasses": "none",
+      "hatType": "cap_beret_youth",
+      "hatColorHex": "#bd563e",
+      "attireStyle": "school_scarf_uniform",
+      "primaryClothHex": "#f2ecdc",
+      "secondaryClothHex": "#d95542",
+      "accentClothHex": "#3b5b78",
+      "trouserHex": "#364556",
+      "shoeHex": "#4b3526",
+      "heldProp": "school_satchel_pinwheel",
+      "stationPose": "waving",
+      "walkSpeedMps": 1.46,
+      "initialU": 0.85,
+      "waypointsXZ": [
+        [
+          472.0,
+          -432.0
+        ],
+        [
+          480.0,
+          -414.0
+        ],
+        [
+          492.0,
+          -416.0
+        ],
+        [
+          484.0,
+          -436.0
+        ],
+        [
+          472.0,
+          -438.0
+        ]
+      ]
+    },
+    {
+      "id": "eastern_island_herbalist",
+      "name": "Bà Mẩy",
+      "shortName": "Bà Mẩy",
+      "fullName": "Bà Đặng Thị Mẩy",
+      "occupation": "Forested Island Medicinal Herb Gatherer",
+      "cornerId": "forested_eastern_island",
+      "landmarkId": "forested_eastern_island",
+      "corridorId": "camping_meadow_overlook",
+      "focalZone": "camping_meadow_overlook",
+      "homeHub": "Đảo Rừng Nhiệt Đới Phía Đông",
+      "emoji": "🌿",
+      "walkActivity": "Traversing shaded tropical fern clearing atop Eastern Island",
+      "stationActivity": "Gathering wild island ginger & medicinal leaves into woven gùi basket",
+      "utterance": "Trên đảo cây xanh quanh năm mát rượi, lá thuốc men quý mọc kín triền đồi!",
+      "ageTier": "elder",
+      "heightM": 1.56,
+      "bodyBuild": "stocky",
+      "widthScale": 1.04,
+      "glasses": "none",
+      "hatType": "khan_do_dao_turban",
+      "hatColorHex": "#a82d2d",
+      "attireStyle": "shan_tea_harvester_tunic",
+      "primaryClothHex": "#26334a",
+      "secondaryClothHex": "#a82d2d",
+      "accentClothHex": "#deb048",
+      "trouserHex": "#202736",
+      "shoeHex": "#462f21",
+      "heldProp": "shan_tea_gui_basket",
+      "stationPose": "tea_plucking",
+      "walkSpeedMps": 1.06,
+      "initialU": 0.12,
+      "waypointsXZ": [
+        [
+          575.0,
+          -0.0
+        ],
+        [
+          585.0,
+          -8.0
+        ],
+        [
+          603.5,
+          2.8
+        ],
+        [
+          590.0,
+          10.0
+        ],
+        [
+          568.0,
+          14.0
+        ]
+      ]
+    },
+    {
+      "id": "eastern_island_flutist",
+      "name": "Anh Khải",
+      "shortName": "Anh Khải",
+      "fullName": "Anh Nông Văn Khải",
+      "occupation": "Eastern Island Look-Out Ranger & Sáo Trúc Player",
+      "cornerId": "forested_eastern_island",
+      "landmarkId": "forested_eastern_island",
+      "corridorId": "camping_meadow_overlook",
+      "focalZone": "camping_meadow_overlook",
+      "homeHub": "Mũi Tây Đảo Rừng Phía Đông",
+      "emoji": "🎶",
+      "walkActivity": "Patrolling western limestone shelf overlooking island reed shoal",
+      "stationActivity": "Playing gentle Sáo Trúc bamboo flute echoing across Eastern Strait",
+      "utterance": "Tiếng sáo trúc từ mũi đảo vang vọng xuống mặt nước ngọc bích!",
+      "ageTier": "adult",
+      "heightM": 1.71,
+      "bodyBuild": "athletic",
+      "widthScale": 1.01,
+      "glasses": "none",
+      "hatType": "conical_non_la",
+      "hatColorHex": "#d8be82",
+      "attireStyle": "tay_cham_indigo_tunic",
+      "primaryClothHex": "#2e4866",
+      "secondaryClothHex": "#5c8c5e",
+      "accentClothHex": "#ece5d4",
+      "trouserHex": "#333f4a",
+      "shoeHex": "#4b3526",
+      "heldProp": "bamboo_flute_sao",
+      "stationPose": "playing_flute_sao",
+      "walkSpeedMps": 1.25,
+      "initialU": 0.56,
+      "waypointsXZ": [
+        [
+          544.0,
+          9.0
+        ],
+        [
+          544.0,
+          -9.0
+        ],
+        [
+          553.0,
+          -5.0
+        ],
+        [
+          553.0,
+          11.0
+        ],
+        [
+          544.0,
+          21.0
+        ]
+      ]
+    },
+    {
+      "id": "lang_chai_net_mender",
+      "name": "Bà Ngát",
+      "shortName": "Bà Ngát",
+      "fullName": "Bà Ma Thị Ngát",
+      "occupation": "Làng Chài Woven Fish-Trap & Net Elder",
+      "cornerId": "lang_chai_be_ca_lagoon",
+      "landmarkId": "lang_chai_floating_village",
+      "corridorId": "bridge_pier_waterfront",
+      "focalZone": "bridge_pier_waterfront",
+      "homeHub": "Bến Làng Chài Hồ Na Hang",
+      "emoji": "🧺",
+      "walkActivity": "Inspecting woven bamboo đó tre traps along Làng Chài cove shore",
+      "stationActivity": "Sorting shimmering freshwater catch beside floating lagoon boats",
+      "utterance": "Cá dầm xanh với cá bỗng nuôi lồng bè trên Làng Chài nước sạch lớn nhanh lắm!",
+      "ageTier": "elder",
+      "heightM": 1.58,
+      "bodyBuild": "stocky",
+      "widthScale": 1.05,
+      "glasses": "none",
+      "hatType": "conical_non_la",
+      "hatColorHex": "#d6be86",
+      "attireStyle": "river_fisher_shirt",
+      "primaryClothHex": "#3f6b64",
+      "secondaryClothHex": "#d1b379",
+      "accentClothHex": "#c44d38",
+      "trouserHex": "#2e393a",
+      "shoeHex": "#4a3323",
+      "heldProp": "bamboo_fish_trap",
+      "stationPose": "fishing_trap",
+      "walkSpeedMps": 1.1,
+      "initialU": 0.31,
+      "waypointsXZ": [
+        [
+          -60.0,
+          448.0
+        ],
+        [
+          -54.0,
+          442.0
+        ],
+        [
+          -54.0,
+          430.0
+        ],
+        [
+          -60.0,
+          424.0
+        ],
+        [
+          -60.0,
+          436.0
+        ]
+      ]
+    },
+    {
+      "id": "be_ca_aquaculture_youth",
+      "name": "Anh Long",
+      "shortName": "Anh Long",
+      "fullName": "Anh Bàn Văn Long",
+      "occupation": "Aquaculture Cage Steward & Lagoon Angler",
+      "cornerId": "lang_chai_be_ca_lagoon",
+      "landmarkId": "be_ca_fish_cages",
+      "corridorId": "bridge_pier_waterfront",
+      "focalZone": "bridge_pier_waterfront",
+      "homeHub": "Vịnh Bè Cá Phía Bắc",
+      "emoji": "🐟",
+      "walkActivity": "Walking northern aquaculture bay trail overlooking fish cage rafts",
+      "stationActivity": "Casting bamboo probe line & checking calm lagoon turbidity",
+      "utterance": "Lồng bè cá Na Hang nước sâu trong xanh quanh năm không một gợn đục!",
+      "ageTier": "youth",
+      "heightM": 1.69,
+      "bodyBuild": "athletic",
+      "widthScale": 1.0,
+      "glasses": "none",
+      "hatType": "skipper_visored_cap",
+      "hatColorHex": "#325c6b",
+      "attireStyle": "skipper_life_vest",
+      "primaryClothHex": "#2e5c69",
+      "secondaryClothHex": "#e37e3c",
+      "accentClothHex": "#f2ecdc",
+      "trouserHex": "#323d46",
+      "shoeHex": "#453324",
+      "heldProp": "bamboo_fishing_rod",
+      "stationPose": "fishing_rod_cast",
+      "walkSpeedMps": 1.32,
+      "initialU": 0.72,
+      "waypointsXZ": [
+        [
+          -54.0,
+          454.0
+        ],
+        [
+          -40.0,
+          460.0
+        ],
+        [
+          -30.0,
+          455.0
+        ],
+        [
+          -30.0,
+          447.0
+        ],
+        [
+          -46.0,
+          448.0
+        ]
+      ]
+    },
+    {
+      "id": "hao_nam_shore_angler",
+      "name": "Bác Vượng",
+      "shortName": "Bác Vượng",
+      "fullName": "Bác La Văn Vượng",
+      "occupation": "Hào Nam Cove Bank Angler",
+      "cornerId": "hao_nam_cove_west4_ridge",
+      "landmarkId": "hao_nam_pier",
+      "corridorId": "bridge_pier_waterfront",
+      "focalZone": "bridge_pier_waterfront",
+      "homeHub": "Vịnh Ngọc Bến Hào Nam",
+      "emoji": "🎣",
+      "walkActivity": "Stepping along terraced Hào Nam shoreline boulders with bamboo rod",
+      "stationActivity": "Fishing placid crystal-green cove beside lilies and anchored sampan",
+      "utterance": "Ngồi câu ngay vịnh Hào Nam nhìn thấy đáy sỏi với rặng rong đung đưa thích mắt thật!",
+      "ageTier": "elder",
+      "heightM": 1.64,
+      "bodyBuild": "stocky",
+      "widthScale": 1.06,
+      "glasses": "none",
+      "hatType": "conical_non_la",
+      "hatColorHex": "#d4bc84",
+      "attireStyle": "river_fisher_shirt",
+      "primaryClothHex": "#457463",
+      "secondaryClothHex": "#cdb175",
+      "accentClothHex": "#bd563e",
+      "trouserHex": "#374239",
+      "shoeHex": "#4d3525",
+      "heldProp": "bamboo_fishing_rod",
+      "stationPose": "fishing_rod_cast",
+      "walkSpeedMps": 1.12,
+      "initialU": 0.48,
+      "waypointsXZ": [
+        [
+          -301.0,
+          296.0
+        ],
+        [
+          -307.0,
+          296.0
+        ],
+        [
+          -295.0,
+          290.0
+        ],
+        [
+          -301.0,
+          260.0
+        ],
+        [
+          -293.4,
+          254.2
+        ]
+      ]
+    },
+    {
+      "id": "west4_ridge_weaver",
+      "name": "Chị Cúc",
+      "shortName": "Chị Cúc",
+      "fullName": "Chị Ma Thị Cúc",
+      "occupation": "West-4 Ridge Indigo Dyer & Basket Weaver",
+      "cornerId": "hao_nam_cove_west4_ridge",
+      "landmarkId": "tay_homestead_west_4",
+      "corridorId": "town_cafe_promenade",
+      "focalZone": "town_cafe_promenade",
+      "homeHub": "Bản Nhà Sàn Đỉnh Tây Bắc",
+      "emoji": "🧶",
+      "walkActivity": "Walking sunlit ridge compound carrying freshly dyed indigo cloth rolls",
+      "stationActivity": "Preparing indigo-dyed brocade thread skeins overlooking NW fjord",
+      "utterance": "Trên triền cao Tây Bắc gió lồng lộng, vải thổ cẩm phơi một nắng là khô giòn!",
+      "ageTier": "adult",
+      "heightM": 1.6,
+      "bodyBuild": "average",
+      "widthScale": 0.96,
+      "glasses": "none",
+      "hatType": "tay_indigo_headscarf",
+      "hatColorHex": "#2a3c61",
+      "attireStyle": "tay_cham_indigo_tunic",
+      "primaryClothHex": "#2e4670",
+      "secondaryClothHex": "#c44236",
+      "accentClothHex": "#f0e7d4",
+      "trouserHex": "#242f42",
+      "shoeHex": "#483123",
+      "heldProp": "woven_brocade_basket",
+      "stationPose": "weaving_loom",
+      "walkSpeedMps": 1.2,
+      "initialU": 0.3,
+      "waypointsXZ": [
+        [
+          -438.0,
+          268.6
+        ],
+        [
+          -450.4,
+          263.5
+        ],
+        [
+          -462.0,
+          252.0
+        ],
+        [
+          -426.0,
+          276.0
+        ],
+        [
+          -432.0,
+          260.0
+        ]
+      ]
+    },
+    {
+      "id": "dam_crest_hydro_technician",
+      "name": "Chị Quỳnh",
+      "shortName": "Chị Quỳnh",
+      "fullName": "Kỹ sư Lê Thúy Quỳnh",
+      "occupation": "CFRD Dam Crest Hydrology Engineer",
+      "cornerId": "dam_crest_dividing_mole",
+      "landmarkId": "cfrd_dam",
+      "corridorId": "dam_spillway_grid",
+      "focalZone": "dam_spillway_grid",
+      "homeHub": "Đỉnh Đập Đá Đổ Bản Mặt Na Hang",
+      "emoji": "📋",
+      "walkActivity": "Conducting afternoon crest settlement & seepage telemetry sweep",
+      "stationActivity": "Logging reservoir intake gauge levels along dam crest railing",
+      "utterance": "Mái đập đá đổ granit và bản mặt bê tông đạt thông số an toàn tuyệt đối!",
+      "ageTier": "adult",
+      "heightM": 1.65,
+      "bodyBuild": "slender",
+      "widthScale": 0.96,
+      "glasses": "safety_clear",
+      "hatType": "engineer_helmet",
+      "hatColorHex": "#f2ecdc",
+      "attireStyle": "evn_inspector_vest",
+      "primaryClothHex": "#3e5872",
+      "secondaryClothHex": "#d98c2b",
+      "accentClothHex": "#f2ecdc",
+      "trouserHex": "#323d4b",
+      "shoeHex": "#3a2b22",
+      "heldProp": "dam_clipboard_gauge",
+      "stationPose": "inspecting_clipboard",
+      "walkSpeedMps": 1.36,
+      "initialU": 0.25,
+      "waypointsXZ": [
+        [
+          254.0,
+          -130.0
+        ],
+        [
+          236.0,
+          -102.0
+        ],
+        [
+          222.0,
+          -78.5
+        ],
+        [
+          208.0,
+          -57.0
+        ],
+        [
+          244.0,
+          -114.6
+        ]
+      ]
+    },
+    {
+      "id": "dividing_mole_angler",
+      "name": "Ông Hải",
+      "shortName": "Ông Hải",
+      "fullName": "Ông Phùng Văn Hải",
+      "occupation": "Dividing Mole & Tailrace Shoal Fisherman",
+      "cornerId": "dam_crest_dividing_mole",
+      "landmarkId": "dividing_mole",
+      "corridorId": "dam_spillway_grid",
+      "focalZone": "dam_spillway_grid",
+      "homeHub": "Đập Chia Dòng Hạ Lưu",
+      "emoji": "🎣",
+      "walkActivity": "Walking grassy Dividing Mole spine overlooking pebble tailrace bay",
+      "stationActivity": "Casting bamboo pole into cool oxygenated tailrace shoal",
+      "utterance": "Dòng hạ lưu qua đập chia dòng vừa mát vừa trong, cá dầm xanh tụ quanh bờ đá!",
+      "ageTier": "elder",
+      "heightM": 1.63,
+      "bodyBuild": "stocky",
+      "widthScale": 1.07,
+      "glasses": "none",
+      "hatType": "conical_non_la",
+      "hatColorHex": "#d4bc84",
+      "attireStyle": "river_fisher_shirt",
+      "primaryClothHex": "#406c60",
+      "secondaryClothHex": "#cbb078",
+      "accentClothHex": "#bd563e",
+      "trouserHex": "#39433b",
+      "shoeHex": "#4b3424",
+      "heldProp": "bamboo_fishing_rod",
+      "stationPose": "fishing_rod_cast",
+      "walkSpeedMps": 1.1,
+      "initialU": 0.62,
+      "waypointsXZ": [
+        [
+          -143.3,
+          -120.2
+        ],
+        [
+          -155.0,
+          -118.0
+        ],
+        [
+          -175.0,
+          -118.0
+        ],
+        [
+          -185.0,
+          -120.0
+        ],
+        [
+          -165.0,
+          -114.0
+        ]
+      ]
+    },
+    {
+      "id": "substation_220kv_engineer",
+      "name": "Kỹ sư Đạt",
+      "shortName": "Kỹ sư Đạt",
+      "fullName": "Kỹ sư Nguyễn Tiến Đạt",
+      "occupation": "220kV Switchyard Relay & Busbar Engineer",
+      "cornerId": "powerhouse_substation_220kv",
+      "landmarkId": "substation_220kv",
+      "corridorId": "dam_spillway_grid",
+      "focalZone": "dam_spillway_grid",
+      "homeHub": "Trạm Biến Áp 220kV Thủy Điện",
+      "emoji": "⚡",
+      "walkActivity": "Walking 220kV switchyard apron with insulated relay tester",
+      "stationActivity": "Checking porcelain bushing thermals & high-voltage busbar meters",
+      "utterance": "Trạm 220kV truyền tải ổn định ba tuyến đường dây về đồng bằng Bắc Bộ!",
+      "ageTier": "adult",
+      "heightM": 1.75,
+      "bodyBuild": "athletic",
+      "widthScale": 1.04,
+      "glasses": "safety_clear",
+      "hatType": "engineer_helmet",
+      "hatColorHex": "#e3a329",
+      "attireStyle": "hv_grid_coveralls",
+      "primaryClothHex": "#3d546a",
+      "secondaryClothHex": "#4f3624",
+      "accentClothHex": "#e3a329",
+      "trouserHex": "#2f3c49",
+      "shoeHex": "#33261e",
+      "heldProp": "hv_insulated_meter",
+      "stationPose": "inspecting_clipboard",
+      "walkSpeedMps": 1.34,
+      "initialU": 0.18,
+      "waypointsXZ": [
+        [
+          -181.9,
+          -400.6
+        ],
+        [
+          -172.0,
+          -392.0
+        ],
+        [
+          -162.0,
+          -386.0
+        ],
+        [
+          -192.0,
+          -406.0
+        ],
+        [
+          -196.0,
+          -408.0
+        ]
+      ]
+    },
+    {
+      "id": "powerhouse_tailrace_sentinel",
+      "name": "Anh Quân",
+      "shortName": "Anh Quân",
+      "fullName": "Anh Vũ Mạnh Quân",
+      "occupation": "342 MW Turbine Hall Courtyard Dispatcher",
+      "cornerId": "powerhouse_substation_220kv",
+      "landmarkId": "powerhouse",
+      "corridorId": "dam_spillway_grid",
+      "focalZone": "dam_spillway_grid",
+      "homeHub": "Sân Nhà Máy Thủy Điện 342 MW",
+      "emoji": "🔧",
+      "walkActivity": "Patrolling gantry crane apron beside Francis turbine hall",
+      "stationActivity": "Recording unit discharge MW load beside tailrace observation deck",
+      "utterance": "Cả ba tổ máy Francis 114 MW đang chạy êm ru ở hiệu suất tối ưu!",
+      "ageTier": "adult",
+      "heightM": 1.73,
+      "bodyBuild": "athletic",
+      "widthScale": 1.03,
+      "glasses": "none",
+      "hatType": "engineer_helmet",
+      "hatColorHex": "#4cb8a8",
+      "attireStyle": "evn_inspector_vest",
+      "primaryClothHex": "#3f5770",
+      "secondaryClothHex": "#d98c2b",
+      "accentClothHex": "#f2ecdc",
+      "trouserHex": "#34414f",
+      "shoeHex": "#392920",
+      "heldProp": "dam_clipboard_gauge",
+      "stationPose": "inspecting_clipboard",
+      "walkSpeedMps": 1.3,
+      "initialU": 0.54,
+      "waypointsXZ": [
+        [
+          -45.0,
+          40.0
+        ],
+        [
+          -26.3,
+          55.6
+        ],
+        [
+          -16.8,
+          52.0
+        ],
+        [
+          4.0,
+          48.0
+        ],
+        [
+          -22.0,
+          44.0
+        ]
+      ]
+    },
+    {
+      "id": "south_valley_rice_farmer",
+      "name": "Bác Thuận",
+      "shortName": "Bác Thuận",
+      "fullName": "Bác Hoàng Văn Thuận",
+      "occupation": "South Valley Irrigated Rice Paddy Farmer",
+      "cornerId": "south_valley_na_paddies",
+      "landmarkId": "tay_homestead_south_1",
+      "corridorId": "town_cafe_promenade",
+      "focalZone": "town_cafe_promenade",
+      "homeHub": "Cánh Đồng Thung Lũng Phía Nam",
+      "emoji": "🌾",
+      "walkActivity": "Checking bamboo irrigation sluices along emerald paddy bunds",
+      "stationActivity": "Inspecting young chartreuse rice shoots & clearing mud weir",
+      "utterance": "Ruộng lúa thung lũng Nam năm nay nước mương dồi dào, lúa lên xanh mướt mắt!",
+      "ageTier": "adult",
+      "heightM": 1.65,
+      "bodyBuild": "stocky",
+      "widthScale": 1.05,
+      "glasses": "none",
+      "hatType": "conical_non_la",
+      "hatColorHex": "#d7bf86",
+      "attireStyle": "tay_cham_indigo_tunic",
+      "primaryClothHex": "#32496d",
+      "secondaryClothHex": "#6ea048",
+      "accentClothHex": "#e6dfd0",
+      "trouserHex": "#2e3642",
+      "shoeHex": "#4b3525",
+      "heldProp": "bamboo_fish_trap",
+      "stationPose": "fishing_trap",
+      "walkSpeedMps": 1.15,
+      "initialU": 0.28,
+      "waypointsXZ": [
+        [
+          -330.0,
+          -380.0
+        ],
+        [
+          -310.0,
+          -355.0
+        ],
+        [
+          -295.0,
+          -365.0
+        ],
+        [
+          -280.0,
+          -390.0
+        ],
+        [
+          -312.0,
+          -376.0
+        ]
+      ]
+    },
+    {
+      "id": "south_valley_flute_shepherd",
+      "name": "Em Tú",
+      "shortName": "Em Tú",
+      "fullName": "Em Ma Đình Tú",
+      "occupation": "South Valley Rice-Terrace Flutist",
+      "cornerId": "south_valley_na_paddies",
+      "landmarkId": "tay_homestead_south_1",
+      "corridorId": "town_cafe_promenade",
+      "focalZone": "town_cafe_promenade",
+      "homeHub": "Bờ Bậc Thang Thung Lũng Nam",
+      "emoji": "🎶",
+      "walkActivity": "Strolling along sunlit south valley meadow bunds",
+      "stationActivity": "Playing cheerful pastoral Sáo Trúc bamboo flute over the paddies",
+      "utterance": "Gió nồm thổi qua đồng lúa chín sớm, nghe tiếng sáo trúc nhẹ cả lòng!",
+      "ageTier": "youth",
+      "heightM": 1.54,
+      "bodyBuild": "slender",
+      "widthScale": 0.94,
+      "glasses": "none",
+      "hatType": "cap_beret_youth",
+      "hatColorHex": "#3d5e7a",
+      "attireStyle": "tay_cham_indigo_tunic",
+      "primaryClothHex": "#365078",
+      "secondaryClothHex": "#c7ab74",
+      "accentClothHex": "#ece5d4",
+      "trouserHex": "#2c3846",
+      "shoeHex": "#483224",
+      "heldProp": "bamboo_flute_sao",
+      "stationPose": "playing_flute_sao",
+      "walkSpeedMps": 1.32,
+      "initialU": 0.66,
+      "waypointsXZ": [
+        [
+          -355.0,
+          -360.0
+        ],
+        [
+          -355.0,
+          -370.0
+        ],
+        [
+          -365.0,
+          -370.0
+        ],
+        [
+          -365.0,
+          -350.0
+        ],
+        [
+          -355.0,
+          -350.0
+        ]
+      ]
+    },
+    {
+      "id": "south2_homestead_grandmother",
+      "name": "Bà Hoa",
+      "shortName": "Bà Hoa",
+      "fullName": "Bà Bàn Thị Hoa",
+      "occupation": "Red Dao Herbal & Embroidery Matriarch",
+      "cornerId": "south_homesteads_2_3",
+      "landmarkId": "tay_homestead_south_2",
+      "corridorId": "town_cafe_promenade",
+      "focalZone": "town_cafe_promenade",
+      "homeHub": "Bản Sàn Dao Đỏ Phía Nam 2",
+      "emoji": "🪡",
+      "walkActivity": "Carrying forest herb & tea harvest basket across South-2 courtyard",
+      "stationActivity": "Sorting crimson silk threads & aromatic forest herbs at verandah steps",
+      "utterance": "Áo chàm thêu chỉ đỏ Dao Đỏ khâu từng mũi tỉ mỉ suốt cả mùa thu đấy cháu!",
+      "ageTier": "elder",
+      "heightM": 1.55,
+      "bodyBuild": "stocky",
+      "widthScale": 1.04,
+      "glasses": "none",
+      "hatType": "khan_do_dao_turban",
+      "hatColorHex": "#b82525",
+      "attireStyle": "dao_do_ceremonial_tunic",
+      "primaryClothHex": "#1f273c",
+      "secondaryClothHex": "#b82525",
+      "accentClothHex": "#e6b84c",
+      "trouserHex": "#1c2233",
+      "shoeHex": "#452d20",
+      "heldProp": "shan_tea_gui_basket",
+      "stationPose": "tea_plucking",
+      "walkSpeedMps": 1.07,
+      "initialU": 0.44,
+      "waypointsXZ": [
+        [
+          -426.3,
+          -437.0
+        ],
+        [
+          -440.0,
+          -444.0
+        ],
+        [
+          -453.3,
+          -405.1
+        ],
+        [
+          -412.0,
+          -434.0
+        ],
+        [
+          -418.0,
+          -440.0
+        ]
+      ]
+    },
+    {
+      "id": "south3_homestead_lute_bard",
+      "name": "Anh Bảo",
+      "shortName": "Anh Bảo",
+      "fullName": "Anh Nông Quốc Bảo",
+      "occupation": "South-3 Nhà Sàn Đàn Tính Storyteller",
+      "cornerId": "south_homesteads_2_3",
+      "landmarkId": "tay_homestead_south_3",
+      "corridorId": "camping_meadow_overlook",
+      "focalZone": "camping_meadow_overlook",
+      "homeHub": "Nhà Sàn Ven Bến Nam 3",
+      "emoji": "🪕",
+      "walkActivity": "Strolling courtyard between South-3 stilt house and Camping glade",
+      "stationActivity": "Strumming three-string bottle-gourd Đàn Tính & singing Hát Then verses",
+      "utterance": "Mời khách ghé hiên nhà sàn nghe khúc Hát Then chào trăng lên Sông Gâm!",
+      "ageTier": "adult",
+      "heightM": 1.7,
+      "bodyBuild": "average",
+      "widthScale": 1.0,
+      "glasses": "none",
+      "hatType": "khan_cham_tay",
+      "hatColorHex": "#263758",
+      "attireStyle": "tay_cham_indigo_tunic",
+      "primaryClothHex": "#293d64",
+      "secondaryClothHex": "#bd563e",
+      "accentClothHex": "#deb048",
+      "trouserHex": "#222b3c",
+      "shoeHex": "#463022",
+      "heldProp": "dan_tinh_lute",
+      "stationPose": "playing_dan_tinh",
+      "walkSpeedMps": 1.2,
+      "initialU": 0.21,
+      "waypointsXZ": [
+        [
+          -641.3,
+          -514.2
+        ],
+        [
+          -625.0,
+          -504.0
+        ],
+        [
+          -652.0,
+          -518.0
+        ],
+        [
+          -623.5,
+          -506.7
+        ],
+        [
+          -632.0,
+          -516.0
+        ]
+      ]
+    },
+    {
+      "id": "west3_homestead_carpenter",
+      "name": "Bác Lân",
+      "shortName": "Bác Lân",
+      "fullName": "Bác Ma Công Lân",
+      "occupation": "West-3 Highland Timber & Mill Joiner",
+      "cornerId": "west_foothills_homestead3_sawmill",
+      "landmarkId": "tay_homestead_west_3",
+      "corridorId": "town_cafe_promenade",
+      "focalZone": "town_cafe_promenade",
+      "homeHub": "Bản Nhà Sàn Triền Tây 3",
+      "emoji": "🔨",
+      "walkActivity": "Walking West-3 timber plateau courtyard with ironwood mallet",
+      "stationActivity": "Checking mortise joints and seasoned ironwood planks on verandah",
+      "utterance": "Gỗ nghiến Na Hang phơi qua mùa khô chắc nịch để dựng kèo nhà sàn!",
+      "ageTier": "adult",
+      "heightM": 1.72,
+      "bodyBuild": "stocky",
+      "widthScale": 1.08,
+      "glasses": "none",
+      "hatType": "conical_non_la",
+      "hatColorHex": "#d2b87e",
+      "attireStyle": "tay_cham_indigo_tunic",
+      "primaryClothHex": "#3a5068",
+      "secondaryClothHex": "#8a5634",
+      "accentClothHex": "#ece5d4",
+      "trouserHex": "#343b42",
+      "shoeHex": "#472f21",
+      "heldProp": "forging_tongs_hammer",
+      "stationPose": "forging_blacksmith",
+      "walkSpeedMps": 1.22,
+      "initialU": 0.36,
+      "waypointsXZ": [
+        [
+          -526.6,
+          -30.5
+        ],
+        [
+          -515.0,
+          -45.0
+        ],
+        [
+          -495.0,
+          -38.0
+        ],
+        [
+          -512.0,
+          -26.0
+        ],
+        [
+          -532.0,
+          -36.0
+        ]
+      ]
+    },
+    {
+      "id": "west_bench_tea_girl",
+      "name": "Em Vy",
+      "shortName": "Em Vy",
+      "fullName": "Em Nông Thúy Vy",
+      "occupation": "Nà Tông Highland Tea & Bamboo Shoot Maiden",
+      "cornerId": "west_foothills_homestead3_sawmill",
+      "landmarkId": "tay_homestead_west_2",
+      "corridorId": "town_cafe_promenade",
+      "focalZone": "town_cafe_promenade",
+      "homeHub": "Nương Chè Nà Tông Bản Tây",
+      "emoji": "🍃",
+      "walkActivity": "Skipping cheerfully between Nà Tông tea terraces with gùi back-basket",
+      "stationActivity": "Plucking tender Shan Tuyết tea buds beneath ancient canopy boughs",
+      "utterance": "Búp trà một tôm hai lá sương sớm mai thơm lừng cả sườn đồi Nà Tông!",
+      "ageTier": "youth",
+      "heightM": 1.56,
+      "bodyBuild": "slender",
+      "widthScale": 0.94,
+      "glasses": "none",
+      "hatType": "tay_indigo_headscarf",
+      "hatColorHex": "#2e4670",
+      "attireStyle": "shan_tea_harvester_tunic",
+      "primaryClothHex": "#2f4b70",
+      "secondaryClothHex": "#4d8242",
+      "accentClothHex": "#e65b44",
+      "trouserHex": "#273342",
+      "shoeHex": "#4a3224",
+      "heldProp": "shan_tea_gui_basket",
+      "stationPose": "tea_plucking",
+      "walkSpeedMps": 1.34,
+      "initialU": 0.74,
+      "waypointsXZ": [
+        [
+          -594.0,
+          -206.5
+        ],
+        [
+          -582.0,
+          -209.0
+        ],
+        [
+          -570.2,
+          -209.4
+        ],
+        [
+          -588.0,
+          -214.0
+        ],
+        [
+          -600.0,
+          -212.0
+        ]
+      ]
+    },
+    {
+      "id": "con_nuoc_paddy_worker",
+      "name": "Cô Hạnh",
+      "shortName": "Cô Hạnh",
+      "fullName": "Cô Hoàng Thị Hạnh",
+      "occupation": "Cọn Nước Alluvial Terrace Cultivator",
+      "cornerId": "sw_con_nuoc_paddies_la_ca_quan",
+      "landmarkId": "la_ca_quan_cafe",
+      "corridorId": "town_cafe_promenade",
+      "focalZone": "town_cafe_promenade",
+      "homeHub": "Ruộng Bậc Thang Cọn Nước Tây Nam",
+      "emoji": "🌾",
+      "walkActivity": "Walking raised earthen paddy dike past turning bamboo cọn nước wheels",
+      "stationActivity": "Inspecting cascading bamboo waterwheel spout feeding sunlit terraces",
+      "utterance": "Cọn nước tre quay ngày đêm đưa nước Sông Gâm tưới mát khắp ruộng bậc thang!",
+      "ageTier": "adult",
+      "heightM": 1.6,
+      "bodyBuild": "average",
+      "widthScale": 0.97,
+      "glasses": "none",
+      "hatType": "conical_non_la",
+      "hatColorHex": "#d8be84",
+      "attireStyle": "barista_linen_apron",
+      "primaryClothHex": "#527848",
+      "secondaryClothHex": "#f2ecdc",
+      "accentClothHex": "#c44d38",
+      "trouserHex": "#38413a",
+      "shoeHex": "#4b3424",
+      "heldProp": "shan_tea_gui_basket",
+      "stationPose": "tea_plucking",
+      "walkSpeedMps": 1.18,
+      "initialU": 0.5,
+      "waypointsXZ": [
+        [
+          -554.0,
+          -424.2
+        ],
+        [
+          -543.5,
+          -426.4
+        ],
+        [
+          -561.0,
+          -415.0
+        ],
+        [
+          -555.0,
+          -409.0
+        ],
+        [
+          -548.0,
+          -414.0
+        ]
+      ]
+    },
+    {
+      "id": "gam_bridge_stream_angler",
+      "name": "Ông Tín",
+      "shortName": "Ông Tín",
+      "fullName": "Ông Bùi Văn Tín",
+      "occupation": "Sông Gâm Gravel Sandbar Bamboo Angler",
+      "cornerId": "cau_song_gam_camping",
+      "landmarkId": "gam_river_bridge",
+      "corridorId": "bridge_pier_waterfront",
+      "focalZone": "bridge_pier_waterfront",
+      "homeHub": "Bãi Cuội Cầu Sông Gâm",
+      "emoji": "🎣",
+      "walkActivity": "Strolling along river gravel bar below Cầu Sông Gâm bridge pylons",
+      "stationActivity": "Casting red-white bobber into crystal tailrace shallows with lotus blooms",
+      "utterance": "Nước Sông Gâm dưới chân cầu trong thấy tận cuội đá cuội và cá bỗng bơi đàn!",
+      "ageTier": "elder",
+      "heightM": 1.63,
+      "bodyBuild": "stocky",
+      "widthScale": 1.06,
+      "glasses": "none",
+      "hatType": "conical_non_la",
+      "hatColorHex": "#d3bb82",
+      "attireStyle": "river_fisher_shirt",
+      "primaryClothHex": "#3e6f63",
+      "secondaryClothHex": "#ccb177",
+      "accentClothHex": "#bd563e",
+      "trouserHex": "#374139",
+      "shoeHex": "#4b3424",
+      "heldProp": "bamboo_fishing_rod",
+      "stationPose": "fishing_rod_cast",
+      "walkSpeedMps": 1.12,
+      "initialU": 0.82,
+      "waypointsXZ": [
+        [
+          -679.0,
+          -469.0
+        ],
+        [
+          -685.0,
+          -475.0
+        ],
+        [
+          -679.0,
+          -481.0
+        ],
+        [
+          -668.0,
+          -465.0
+        ],
+        [
+          -670.0,
+          -456.0
+        ]
+      ]
+    }
+  ]
+}

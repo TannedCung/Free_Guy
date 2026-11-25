@@ -38,8 +38,206 @@
     "streamFishCopperHex": "#d47a42",
     "streamFishSlateHex": "#2c3f4f",
     "fishFloorShadowHex": "#1e4c54",
-    "fishFloorShadowBaseOpacity": 0.52
+    "fishFloorShadowBaseOpacity": 0.52,
+    "slackwaterEmeraldShallowHex": "#44c298",
+    "slackwaterDeepJadeHex": "#1c7a78",
+    "slackwaterHighlightRibbonHex": "#9ef0e6",
+    "slackwaterTwilightLanternAmberHex": "#ffb84d",
+    "slackwaterLotusPinkHex": "#f48fa4",
+    "slackwaterLotusCreamHex": "#fff4e0",
+    "slackwaterOtterPeltHex": "#5a4130",
+    "slackwaterRayShadowHex": "#1a3c42"
   },
+  "slackwaterConfig": {
+    "crystalShallowDepthM": 2.6,
+    "kelpBladesPerShoal": 26,
+    "reedsPerShoal": 14,
+    "lilyPadsPerShoal": 12,
+    "lotusBloomsPerShoal": 4,
+    "carpPerShoal": 9,
+    "submergedBouldersPerShoal": 14,
+    "deepShadowRayCountTotal": 12,
+    "riverOtterCountTotal": 6,
+    "celRibbonCountPerShoal": 10
+  },
+  "slackwaterShoals": [
+    {
+      "id": "shoal_hao_nam_cove",
+      "name": "Hào Nam Crystal Cove Shallows",
+      "landmarkId": "hao_nam_pier",
+      "centerXZ": [
+        -244.0,
+        290.0
+      ],
+      "radiusM": 14.0,
+      "waterSurfaceY": 92.0,
+      "yawRad": -0.65,
+      "otterCount": 1,
+      "hasReedPatch": true,
+      "hasLilyPads": true
+    },
+    {
+      "id": "shoal_diem_cau_ca",
+      "name": "Điểm Câu Cá Emerald Lotus Shoal",
+      "landmarkId": "diem_cau_ca_fishing_spot",
+      "centerXZ": [
+        522.0,
+        -414.0
+      ],
+      "radiusM": 15.0,
+      "waterSurfaceY": 92.0,
+      "yawRad": 0.45,
+      "otterCount": 1,
+      "hasReedPatch": true,
+      "hasLilyPads": true
+    },
+    {
+      "id": "shoal_eastern_island",
+      "name": "Eastern Island West Reed Bar",
+      "landmarkId": "forested_eastern_island",
+      "centerXZ": [
+        538.0,
+        -12.0
+      ],
+      "radiusM": 13.0,
+      "waterSurfaceY": 92.0,
+      "yawRad": -0.25,
+      "otterCount": 1,
+      "hasReedPatch": true,
+      "hasLilyPads": true
+    },
+    {
+      "id": "shoal_lang_chai_lagoon",
+      "name": "Làng Chài Floating Lagoon Shoal",
+      "landmarkId": "lang_chai_floating_village",
+      "centerXZ": [
+        16.0,
+        472.0
+      ],
+      "radiusM": 15.0,
+      "waterSurfaceY": 92.0,
+      "yawRad": 0.78,
+      "otterCount": 1,
+      "hasReedPatch": true,
+      "hasLilyPads": true
+    },
+    {
+      "id": "shoal_dividing_mole_tailrace",
+      "name": "Dividing Mole Pebble Tailrace Pool",
+      "landmarkId": "dividing_mole",
+      "centerXZ": [
+        -238.0,
+        -162.0
+      ],
+      "radiusM": 14.0,
+      "waterSurfaceY": 42.0,
+      "yawRad": -0.42,
+      "otterCount": 1,
+      "hasReedPatch": true,
+      "hasLilyPads": true
+    },
+    {
+      "id": "shoal_con_nuoc_pool",
+      "name": "Cọn Nước Mill Stream Clear Pool",
+      "landmarkId": "la_ca_quan_cafe",
+      "centerXZ": [
+        -555.0,
+        -354.0
+      ],
+      "radiusM": 13.0,
+      "waterSurfaceY": 42.0,
+      "yawRad": 0.35,
+      "otterCount": 0,
+      "hasReedPatch": true,
+      "hasLilyPads": true
+    },
+    {
+      "id": "shoal_gam_bridge_bar",
+      "name": "Cầu Sông Gâm Gravel Sandbar",
+      "landmarkId": "gam_river_bridge",
+      "centerXZ": [
+        -636.0,
+        -435.0
+      ],
+      "radiusM": 14.0,
+      "waterSurfaceY": 42.0,
+      "yawRad": -0.55,
+      "otterCount": 1,
+      "hasReedPatch": true,
+      "hasLilyPads": true
+    },
+    {
+      "id": "shoal_dam_intake_cove",
+      "name": "SE Dam Intake Shore Shallows",
+      "landmarkId": "cfrd_dam",
+      "centerXZ": [
+        232.0,
+        -62.0
+      ],
+      "radiusM": 14.0,
+      "waterSurfaceY": 92.0,
+      "yawRad": 0.62,
+      "otterCount": 0,
+      "hasReedPatch": true,
+      "hasLilyPads": false
+    }
+  ],
+  "mooredSampanAnglers": [
+    {
+      "id": "sampan_hao_nam_angler",
+      "anglerName": "Ông Tư Thuyền Chài",
+      "role": "Moored Sampan Bamboo Angler (Hào Nam)",
+      "landmarkId": "hao_nam_pier",
+      "posXZ": [
+        -236.0,
+        296.0
+      ],
+      "waterSurfaceY": 92.0,
+      "yawRad": -0.92,
+      "bobberOffsetXZ": [
+        2.8,
+        -1.4
+      ],
+      "shirtHex": "#2f4e6d",
+      "hatType": "conical_non_la"
+    },
+    {
+      "id": "sampan_diem_cau_ca_angler",
+      "anglerName": "Anh Bảy Câu Cá",
+      "role": "Moored Sampan Bamboo Angler (Điểm Câu Cá)",
+      "landmarkId": "diem_cau_ca_fishing_spot",
+      "posXZ": [
+        530.0,
+        -412.0
+      ],
+      "waterSurfaceY": 92.0,
+      "yawRad": 1.35,
+      "bobberOffsetXZ": [
+        -2.6,
+        -1.2
+      ],
+      "shirtHex": "#bd563e",
+      "hatType": "conical_non_la"
+    },
+    {
+      "id": "sampan_gam_tailrace_angler",
+      "anglerName": "Bác Năm Đò Ngang",
+      "role": "Moored Sampan Bamboo Angler (Cầu Sông Gâm)",
+      "landmarkId": "gam_river_bridge",
+      "posXZ": [
+        -642.0,
+        -412.0
+      ],
+      "waterSurfaceY": 42.0,
+      "yawRad": -2.25,
+      "bobberOffsetXZ": [
+        2.5,
+        1.5
+      ],
+      "shirtHex": "#446e54",
+      "hatType": "conical_non_la"
+    }
+  ],
   "qualityScaling": {
     "highScale": 1.0,
     "balancedScale": 0.72,

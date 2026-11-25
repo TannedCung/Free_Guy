@@ -96,6 +96,9 @@ DEFAULT_COUPLED_MECHANICS_REL_PATH = (
 DEFAULT_KINETIC_CORRIDORS_REL_PATH = (
     "regions/na_hang/kinetic_corridors.json"
 )
+DEFAULT_VILLAGERS_CORNER_REL_PATH = (
+    "regions/na_hang/ghibli_villagers_every_corner.json"
+)
 
 Vec2 = Tuple[float, float]
 
@@ -271,8 +274,8 @@ def oriented_rounded_rect_dist_rh(
 
 
 def compute_signed_distance_grid(
-    mask: np.ndarray, step_x: float, step_z: float
-) -> np.ndarray:
+    mask: np.typing.NDArray[np.uint8], step_x: float, step_z: float
+) -> np.typing.NDArray[np.float32]:
     """Chamfer 5-7 Euclidean signed distance transform (+ inside mask, - outside mask) in meters."""
     gh, gw = mask.shape
     inf = 1e6
@@ -774,12 +777,59 @@ def compile_vivid_ponds_for_unity(spec_json_path: Path) -> Dict[str, Any]:
         kept_ponds.append(p)
 
     out["ponds"] = kept_ponds
+
+    if is_three_rh:
+        for shoal in out.get("slackwaterShoals", []):
+            cx, cz = shoal.get("centerXZ", [0.0, 0.0])
+            ux, uz = three_rh_to_unity_lh_xz(float(cx), float(cz))
+            shoal["centerXZ"] = [round(ux, 4), round(uz, 4)]
+            if "yawRad" in shoal:
+                shoal["yawRad"] = round(-float(shoal["yawRad"]), 6)
+        for angler in out.get("mooredSampanAnglers", []):
+            px, pz = angler.get("posXZ", [0.0, 0.0])
+            ux, uz = three_rh_to_unity_lh_xz(float(px), float(pz))
+            angler["posXZ"] = [round(ux, 4), round(uz, 4)]
+            if "yawRad" in angler:
+                angler["yawRad"] = round(-float(angler["yawRad"]), 6)
+            bx, bz = angler.get("bobberOffsetXZ", [2.5, 0.0])
+            ubx, ubz = three_rh_to_unity_lh_xz(float(bx), float(bz))
+            angler["bobberOffsetXZ"] = [round(ubx, 4), round(ubz, 4)]
+
     out["coordinateSystem"] = "unity_left_handed_y_up"
     out["unityHandednessRule"] = (
         "Pre-converted ONCE by tools/gis_to_unity/compile_region.py "
         "(x_unity = x_three, y_unity = y_three, z_unity = -z_three, "
         "yaw_unity = -yaw_three, angles & flow/local Z negated); "
         "DO NOT re-flip when coordinateSystem == unity_left_handed_y_up."
+    )
+    return out
+
+
+def compile_villagers_every_corner_for_unity(spec_json_path: Path) -> Dict[str, Any]:
+    """Loads canonical RH `ghibli_villagers_every_corner.json` and converts every
+    villager's patrol waypoints ONCE from Three.js RH to Unity LH (`z_u = -z_three`).
+    """
+    raw = json.loads(spec_json_path.read_text(encoding="utf-8"))
+    out = copy.deepcopy(raw)
+    is_three_rh = (
+        out.get("coordinateSystem", "three_right_handed_y_up")
+        == "three_right_handed_y_up"
+    )
+    if is_three_rh:
+        for v in out.get("villagers", []):
+            pts = v.get("waypointsXZ", [])
+            if isinstance(pts, list):
+                converted_pts = []
+                for pt in pts:
+                    if isinstance(pt, list) and len(pt) >= 2:
+                        ux, uz = three_rh_to_unity_lh_xz(float(pt[0]), float(pt[1]))
+                        converted_pts.append([round(ux, 4), round(uz, 4)])
+                v["waypointsXZ"] = converted_pts
+    out["coordinateSystem"] = "unity_left_handed_y_up"
+    out["unityHandednessRule"] = (
+        "Pre-converted ONCE by tools/gis_to_unity/compile_region.py "
+        "(x_unity = x_three, z_unity = -z_three); DO NOT double-flip when "
+        "coordinateSystem == unity_left_handed_y_up."
     )
     return out
 
@@ -937,6 +987,11 @@ def compile_camera_presets_spec(
         for item in lh_dict.get(group_key, []):
             item["pos_xyz"] = list(_flip_xyz_to_unity(item["pos_xyz"], is_three_rh))
             item["target_xyz"] = list(_flip_xyz_to_unity(item["target_xyz"], is_three_rh))
+
+    for shot in lh_dict.get("cinematicReelShots", []):
+        for xyz_key in ("posStart", "posEnd", "targetStart", "targetEnd"):
+            if xyz_key in shot:
+                shot[xyz_key] = list(_flip_xyz_to_unity(shot[xyz_key], is_three_rh))
 
     return src, lh_dict
 
@@ -3362,6 +3417,7 @@ def compile_region_bundle(
     vivid_ponds_path = repo_root / (
         spec.vivid_ponds_spec_json or DEFAULT_VIVID_PONDS_REL_PATH
     )
+    villagers_corner_path = repo_root / DEFAULT_VILLAGERS_CORNER_REL_PATH
 
     target_unity_res_dir = (
         unity_resources_dir
@@ -3424,6 +3480,18 @@ def compile_region_bundle(
                 json.dumps(coupled_mechanics_lh_dict, indent=2, ensure_ascii=False) + "\n",
             )
             _ensure_text_asset_meta(cm_out)
+        if villagers_corner_path.exists():
+            vc_out = target_unity_res_dir / "ghibli_villagers_every_corner.json"
+            _write_json_if_changed(
+                vc_out,
+                json.dumps(
+                    compile_villagers_every_corner_for_unity(villagers_corner_path),
+                    indent=2,
+                    ensure_ascii=False,
+                )
+                + "\n",
+            )
+            _ensure_text_asset_meta(vc_out)
 
     target_public_dir = (
         public_regions_dir
@@ -3442,6 +3510,7 @@ def compile_region_bundle(
             detail_placements_path,
             fields_spec_path,
             vivid_ponds_path,
+            villagers_corner_path,
             camera_presets_path,
             coupled_mechanics_path,
             kinetic_corridors_path,

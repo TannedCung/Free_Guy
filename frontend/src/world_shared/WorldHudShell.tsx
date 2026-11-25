@@ -66,6 +66,15 @@ export interface WorldHudShellProps {
   onClickCraftTour?: () => void
   onSelectCraftStation?: (station: CraftStationMeta) => void
 
+  // Ghibli Cinematic Director Reel (`🎬 Cinema [V]`)
+  cinematicActive?: boolean
+  cinematicShotIndex?: number
+  cinematicShotCount?: number
+  cinematicShotTitle?: string | null
+  cinematicShotSubtitle?: string | null
+  onToggleCinematic?: () => void
+  onStepCinematic?: (delta: number) => void
+
   // Camera preset dock
   presets?: ReadonlyArray<CameraPresetButton>
   activePreset: NaHangPresetId
@@ -118,6 +127,13 @@ export function WorldHudShell({
   onCycleCraftTour,
   onClickCraftTour,
   onSelectCraftStation,
+  cinematicActive = false,
+  cinematicShotIndex = 0,
+  cinematicShotCount = 12,
+  cinematicShotTitle = null,
+  cinematicShotSubtitle = null,
+  onToggleCinematic,
+  onStepCinematic,
   presets = CAMERA_PRESET_BUTTONS,
   activePreset,
   suppressPresetHighlight = false,
@@ -361,6 +377,44 @@ export function WorldHudShell({
             </span>
           </label>
 
+          {(onToggleCinematic || onStepCinematic) && (
+            <div className="flex items-center gap-0.5">
+              <button
+                type="button"
+                data-testid="unity-cinema-prev"
+                aria-label="Previous cinematic shot"
+                onClick={() => onStepCinematic?.(-1)}
+                className="rounded-l border border-[#e6dfd0]/20 bg-[#263d46] px-1.5 py-0.5 text-[9.5px] font-bold text-[#9ef0e6] hover:bg-[#314f5b]"
+              >
+                ◀
+              </button>
+              <button
+                type="button"
+                data-testid="unity-cinema-toggle"
+                onClick={onToggleCinematic}
+                title="Toggle @Hmdnshi_Yuri Studio Ghibli 2.35:1 Cinematic Reel [V]"
+                className={`border-y px-1.5 py-0.5 text-[9.5px] font-semibold transition ${
+                  cinematicActive
+                    ? 'border-[#9ef0e6]/70 bg-[#214f56] text-[#d6fff8]'
+                    : 'border-[#e6dfd0]/20 bg-[#263d46] text-[#9ef0e6] hover:bg-[#314f5b]'
+                }`}
+              >
+                {cinematicActive
+                  ? `🎬 ${cinematicShotIndex + 1}/${cinematicShotCount}`
+                  : '🎬 Cinema [V]'}
+              </button>
+              <button
+                type="button"
+                data-testid="unity-cinema-next"
+                aria-label="Next cinematic shot"
+                onClick={() => onStepCinematic?.(1)}
+                className="rounded-r border border-[#e6dfd0]/20 bg-[#263d46] px-1.5 py-0.5 text-[9.5px] font-bold text-[#9ef0e6] hover:bg-[#314f5b]"
+              >
+                ▶
+              </button>
+            </div>
+          )}
+
           {(onCycleCraftTour || onClickCraftTour) && (
             <div className="flex items-center gap-0.5">
               <button
@@ -468,6 +522,29 @@ export function WorldHudShell({
 
       {devTelemetrySlot}
       {overlaySlot}
+      {cinematicActive && (
+        <>
+          <div
+            data-testid="cinematic-letterbox-top"
+            className="pointer-events-none fixed inset-x-0 top-0 z-[5] h-[5.5vh] bg-gradient-to-b from-[#091216]/95 to-[#091216]/65"
+          />
+          <div
+            data-testid="cinematic-letterbox-bottom"
+            className="pointer-events-none fixed inset-x-0 bottom-0 z-[5] flex h-[6.5vh] flex-col items-center justify-center bg-gradient-to-t from-[#091216]/95 to-[#091216]/70 px-6 text-center"
+          >
+            {cinematicShotTitle && (
+              <div className="text-[11px] font-semibold tracking-wide text-[#f6efe0] drop-shadow">
+                [{cinematicShotIndex + 1}/{cinematicShotCount}] {cinematicShotTitle}
+              </div>
+            )}
+            {cinematicShotSubtitle && (
+              <div className="text-[9.5px] tracking-wider text-[#9ef0e6]/90">
+                {cinematicShotSubtitle}
+              </div>
+            )}
+          </div>
+        </>
+      )}
       {children}
     </>
   )

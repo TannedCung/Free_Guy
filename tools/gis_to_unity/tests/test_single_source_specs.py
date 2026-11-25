@@ -31,6 +31,7 @@ from tools.gis_to_unity.compile_region import (
     compile_detail_placements_for_unity,
     compile_nahang_fields_spec_for_unity,
     compile_region_bundle,
+    compile_villagers_every_corner_for_unity,
     compile_vivid_ponds_for_unity,
 )
 from tools.gis_to_unity.region_schema import (
@@ -351,4 +352,47 @@ def test_unity_directors_consume_compiled_resources_without_hardcoded_tables() -
     assert "TryResolveDefaultStationPose" in cam_cs
     assert "NormalizeStationId" in cam_cs
     assert "-494.89f" not in cam_cs
-    assert "artisan_dao_drummer" not in cam_cs
+    assert cam_cs.count("artisan_dao_drummer") == 0
+
+
+def test_slackwater_shoals_cinematic_reel_and_all_corner_villagers(tmp_path: Path) -> None:
+    rh_vp = json.loads((REGIONS_DIR / "ghibli_vivid_ponds.json").read_text(encoding="utf-8"))
+    lh_vp = json.loads((UNITY_RES_DIR / "ghibli_vivid_ponds.json").read_text(encoding="utf-8"))
+    assert len(rh_vp["slackwaterShoals"]) == 8
+    assert len(lh_vp["slackwaterShoals"]) == 8
+    assert len(rh_vp["mooredSampanAnglers"]) == 3
+    assert len(lh_vp["mooredSampanAnglers"]) == 3
+    for r_sh, u_sh in zip(rh_vp["slackwaterShoals"], lh_vp["slackwaterShoals"]):
+        assert math.isclose(u_sh["centerXZ"][0], r_sh["centerXZ"][0], abs_tol=1e-4)
+        assert math.isclose(u_sh["centerXZ"][1], -r_sh["centerXZ"][1], abs_tol=1e-4)
+    for r_b, u_b in zip(rh_vp["mooredSampanAnglers"], lh_vp["mooredSampanAnglers"]):
+        assert math.isclose(u_b["posXZ"][0], r_b["posXZ"][0], abs_tol=1e-4)
+        assert math.isclose(u_b["posXZ"][1], -r_b["posXZ"][1], abs_tol=1e-4)
+        assert math.isclose(u_b["bobberOffsetXZ"][1], -r_b["bobberOffsetXZ"][1], abs_tol=1e-4)
+        assert math.isclose(u_b["yawRad"], -r_b["yawRad"], abs_tol=1e-5)
+
+    rh_cam = json.loads((REGIONS_DIR / "camera_presets.json").read_text(encoding="utf-8"))
+    lh_cam = json.loads((UNITY_RES_DIR / "camera_presets.json").read_text(encoding="utf-8"))
+    assert len(rh_cam["cinematicReelShots"]) == 12
+    assert len(lh_cam["cinematicReelShots"]) == 12
+    for r_s, u_s in zip(rh_cam["cinematicReelShots"], lh_cam["cinematicReelShots"]):
+        assert math.isclose(u_s["posStart"][2], -r_s["posStart"][2], abs_tol=0.05)
+        assert math.isclose(u_s["targetStart"][2], -r_s["targetStart"][2], abs_tol=0.05)
+
+    rh_vil = json.loads((REGIONS_DIR / "ghibli_villagers_every_corner.json").read_text(encoding="utf-8"))
+    lh_vil = json.loads((UNITY_RES_DIR / "ghibli_villagers_every_corner.json").read_text(encoding="utf-8"))
+    assert rh_vil["coordinateSystem"] == "three_right_handed_y_up"
+    assert lh_vil["coordinateSystem"] == "unity_left_handed_y_up"
+    assert len(rh_vil["cornersCovered"]) == 12
+    assert len(rh_vil["villagers"]) >= 23
+    assert len(lh_vil["villagers"]) == len(rh_vil["villagers"])
+    for r_v, u_v in zip(rh_vil["villagers"], lh_vil["villagers"]):
+        for r_pt, u_pt in zip(r_v["waypointsXZ"], u_v["waypointsXZ"]):
+            assert math.isclose(u_pt[0], r_pt[0], abs_tol=1e-4)
+            assert math.isclose(u_pt[1], -r_pt[1], abs_tol=1e-4)
+
+    lh_copy = tmp_path / "lh_villagers.json"
+    lh_copy.write_text(json.dumps(lh_vil), encoding="utf-8")
+    reconverted = compile_villagers_every_corner_for_unity(lh_copy)
+    assert reconverted["villagers"] == lh_vil["villagers"]
+    assert (PUBLIC_DIR / "ghibli_villagers_every_corner.json").exists()
