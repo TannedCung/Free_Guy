@@ -109,6 +109,7 @@ export type GhibliHeldProp =
   | 'loom_shuttle_beater'
   | 'forging_tongs_hammer'
   | 'tea_roasting_paddle'
+  | 'bamboo_fishing_rod'
   | 'none'
 
 export type CraftArtisanRole =
@@ -137,6 +138,7 @@ export type CharacterActivityPose =
   | 'inspecting_clipboard'
   | 'serving_phin_coffee'
   | 'fishing_trap'
+  | 'fishing_rod_cast'
   | 'sketching_easel'
   | 'playing_flute'
   | 'playing_dan_tinh'

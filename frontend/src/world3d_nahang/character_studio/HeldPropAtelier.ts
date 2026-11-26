@@ -2,7 +2,7 @@
  * Na Hang Studio Ghibli 3D Character Studio — Multi-Part Held & Worn Prop Atelier
  * (`HeldPropAtelier.ts`).
  *
- * Sculpts all 16 authentic Tuyên Quang / Na Hang occupational, daily-life, and Tày–Red Dao
+ * Sculpts all 17 authentic Tuyên Quang / Na Hang occupational, daily-life, and Tày–Red Dao
  * cultural craft props aligned directly inside `rig.propPivotL`, `rig.propPivotR`, and
  * `rig.backBasketPivot` palm/back sockets (zero floating props!), returning exact bilateral
  * `HandGripMode`s and natural rest-pose arm angles.
@@ -382,6 +382,105 @@ function createSmoothShaftGeo(
     cap,
     cap,
   )
+}
+
+function createTaperedCurvedCulmGeo(
+  tracker: StudioResourceTracker,
+  curve: THREE.CatmullRomCurve3,
+  uStart: number,
+  uEnd: number,
+  tubularSegs: number,
+  radialSegs: number,
+  radiusFn: (u: number) => number,
+): THREE.BufferGeometry {
+  const frames = curve.computeFrenetFrames(Math.max(8, tubularSegs * 2), false)
+  const ringStride = radialSegs + 1
+  const positions: number[] = []
+  const uvs: number[] = []
+  const indices: number[] = []
+
+  const _p = new THREE.Vector3()
+  const _t = new THREE.Vector3()
+  const _n = new THREE.Vector3()
+  const _b = new THREE.Vector3()
+
+  const sampleFrame = (u: number) => {
+    curve.getPointAt(u, _p)
+    curve.getTangentAt(u, _t).normalize()
+    const frameCount = frames.normals.length - 1
+    const fIdx = Math.max(0, Math.min(frameCount, Math.round(u * frameCount)))
+    _n.copy(frames.normals[fIdx])
+    _n.addScaledVector(_t, -_n.dot(_t))
+    if (_n.lengthSq() < 1e-6) {
+      _n.set(Math.abs(_t.x) < 0.8 ? 1 : 0, Math.abs(_t.x) < 0.8 ? 0 : 1, 0)
+      _n.addScaledVector(_t, -_n.dot(_t))
+    }
+    _n.normalize()
+    _b.crossVectors(_t, _n).normalize()
+  }
+
+  for (let i = 0; i <= tubularSegs; i++) {
+    const frac = i / tubularSegs
+    const u = uStart + (uEnd - uStart) * frac
+    const r = Math.max(1e-4, radiusFn(u))
+    sampleFrame(u)
+    for (let j = 0; j <= radialSegs; j++) {
+      const ang = (j / radialSegs) * TWO_PI
+      const c = Math.cos(ang)
+      const s = Math.sin(ang)
+      positions.push(
+        _p.x + r * (c * _n.x + s * _b.x),
+        _p.y + r * (c * _n.y + s * _b.y),
+        _p.z + r * (c * _n.z + s * _b.z),
+      )
+      uvs.push(j / radialSegs, frac)
+    }
+  }
+
+  for (let i = 0; i < tubularSegs; i++) {
+    for (let j = 0; j < radialSegs; j++) {
+      const a = i * ringStride + j
+      const b = (i + 1) * ringStride + j
+      const c = (i + 1) * ringStride + (j + 1)
+      const d = i * ringStride + (j + 1)
+      indices.push(a, b, d, b, c, d)
+    }
+  }
+
+  // Closed hemispherical start & end caps so culm tips are watertight
+  const startR = Math.max(1e-4, radiusFn(uStart))
+  sampleFrame(uStart)
+  const startPoleIdx = positions.length / 3
+  positions.push(
+    _p.x - _t.x * startR * 0.48,
+    _p.y - _t.y * startR * 0.48,
+    _p.z - _t.z * startR * 0.48,
+  )
+  uvs.push(0.5, 0)
+  for (let j = 0; j < radialSegs; j++) {
+    indices.push(startPoleIdx, j + 1, j)
+  }
+
+  const endR = Math.max(1e-4, radiusFn(uEnd))
+  sampleFrame(uEnd)
+  const endPoleIdx = positions.length / 3
+  positions.push(
+    _p.x + _t.x * endR * 0.48,
+    _p.y + _t.y * endR * 0.48,
+    _p.z + _t.z * endR * 0.48,
+  )
+  uvs.push(0.5, 1)
+  const lastRingOffset = tubularSegs * ringStride
+  for (let j = 0; j < radialSegs; j++) {
+    indices.push(endPoleIdx, lastRingOffset + j, lastRingOffset + j + 1)
+  }
+
+  const geo = new THREE.BufferGeometry()
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2))
+  geo.setIndex(indices)
+  computeSeamlessSmoothNormals(geo)
+  return trackStudioGeo(tracker, geo)
 }
 
 function createSoftTeaPuffGeo(
@@ -2089,6 +2188,267 @@ export function attachHeldPropFromAtelier(
     )
     samplePuff.position.set(0, 0.006 * H, 0.038 * H)
     scoopGroup.add(scoopDish, samplePuff)
+  }
+
+  // --------------------------------------------------------------------------
+  // 17. `bamboo_fishing_rod`: Curved Tapered Segmented Golden-Bamboo Rod + Bobber
+  // --------------------------------------------------------------------------
+  else if (prop === 'bamboo_fishing_rod') {
+    res.restShoulderLPitch = -0.14
+    res.restShoulderLRoll = -0.05
+    res.restElbowLPitch = -0.28
+    res.restShoulderRPitch = -0.46
+    res.restShoulderRRoll = 0.02
+    res.restElbowRPitch = -0.72
+    res.gripModeL = 'relaxed_open'
+    res.gripModeR = 'cylindrical_grip'
+
+    const goldenBambooMat = makeStudioGouacheMat(tracker, '#d8af56', 0.78)
+    const bambooNodeMat = makeStudioGouacheMat(tracker, '#5c3b1e', 0.86)
+    const rattanGripMat = makeStudioGouacheMat(tracker, '#704926', 0.85, {
+      map: getWovenBambooGuiTexture(),
+    })
+    const silkLineMat = makeStudioGouacheMat(tracker, '#f0ead8', 0.8)
+    const bobberCrimsonMat = makeStudioGouacheMat(tracker, '#cf2c24', 0.78)
+    const bobberIvoryMat = makeStudioGouacheMat(tracker, '#f5efe0', 0.78)
+
+    const rodGroup = new THREE.Group()
+    rodGroup.name = 'prop_bambooFishingRod'
+    rodGroup.rotation.set(1.18, -0.14, 0)
+    rig.propPivotR.add(rodGroup)
+
+    // Graceful bamboo arch passing directly through `(0, 0, 0)` right palm center
+    const rodCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0, -0.13 * H, -0.22 * H),
+      new THREE.Vector3(0, 0, 0),
+      new THREE.Vector3(0, 0.08 * H, 0.14 * H),
+      new THREE.Vector3(0, 0.28 * H, 0.52 * H),
+      new THREE.Vector3(0, 0.44 * H, 0.86 * H),
+      new THREE.Vector3(0, 0.49 * H, 1.12 * H),
+    ])
+
+    const nodeUs = [0.27, 0.4, 0.53, 0.66, 0.79, 0.91]
+    const culmRadiusAtU = (u: number): number => {
+      const baseR = (0.0112 - 0.0089 * Math.pow(Math.max(0, Math.min(1, u)), 0.84)) * H
+      let swell = 0
+      for (let k = 0; k < nodeUs.length; k++) {
+        const du = (u - nodeUs[k]) / 0.016
+        swell += Math.exp(-du * du) * 0.12
+      }
+      return baseR * (1.0 + swell)
+    }
+
+    // 1. Curved tapered segmented golden-bamboo culm
+    const culmMesh = new THREE.Mesh(
+      createTaperedCurvedCulmGeo(tracker, rodCurve, 0, 1, 38, 16, culmRadiusAtU),
+      goldenBambooMat,
+    )
+    culmMesh.castShadow = true
+    rodGroup.add(culmMesh)
+
+    // 2. Dark bamboo nodal rings along the culm
+    const _zAxis = new THREE.Vector3(0, 0, 1)
+    const _pt = new THREE.Vector3()
+    const _tan = new THREE.Vector3()
+    for (let k = 0; k < nodeUs.length; k++) {
+      const u = nodeUs[k]
+      rodCurve.getPointAt(u, _pt)
+      rodCurve.getTangentAt(u, _tan).normalize()
+      const rNode = culmRadiusAtU(u) * 0.96
+      const ring = new THREE.Mesh(
+        trackStudioGeo(
+          tracker,
+          computeSeamlessSmoothNormals(new THREE.TorusGeometry(rNode, rNode * 0.26, 10, 22)),
+        ),
+        bambooNodeMat,
+      )
+      ring.position.copy(_pt)
+      ring.quaternion.setFromUnitVectors(_zAxis, _tan)
+      rodGroup.add(ring)
+    }
+
+    // 3. Rattan palm grip wrap (main right grip + fore-grip wrap) & rounded butt pommel
+    const palmGripMesh = new THREE.Mesh(
+      createTaperedCurvedCulmGeo(
+        tracker,
+        new THREE.CatmullRomCurve3([
+          rodCurve.getPointAt(0.03),
+          rodCurve.getPointAt(0.11),
+          rodCurve.getPointAt(0.19),
+          rodCurve.getPointAt(0.24),
+        ]),
+        0,
+        1,
+        14,
+        16,
+        (t) => culmRadiusAtU(0.03 + t * 0.21) * 1.28,
+      ),
+      rattanGripMat,
+    )
+    palmGripMesh.castShadow = true
+    rodGroup.add(palmGripMesh)
+
+    const foreGripMesh = new THREE.Mesh(
+      createTaperedCurvedCulmGeo(
+        tracker,
+        new THREE.CatmullRomCurve3([
+          rodCurve.getPointAt(0.26),
+          rodCurve.getPointAt(0.3),
+          rodCurve.getPointAt(0.34),
+        ]),
+        0,
+        1,
+        10,
+        16,
+        (t) => culmRadiusAtU(0.26 + t * 0.08) * 1.2,
+      ),
+      rattanGripMat,
+    )
+    rodGroup.add(foreGripMesh)
+
+    for (const collarU of [0.03, 0.24, 0.26, 0.34]) {
+      rodCurve.getPointAt(collarU, _pt)
+      rodCurve.getTangentAt(collarU, _tan).normalize()
+      const rCollar = culmRadiusAtU(collarU) * 1.26
+      const collar = new THREE.Mesh(
+        trackStudioGeo(
+          tracker,
+          computeSeamlessSmoothNormals(
+            new THREE.TorusGeometry(rCollar, 0.0022 * H, 10, 20),
+          ),
+        ),
+        bambooNodeMat,
+      )
+      collar.position.copy(_pt)
+      collar.quaternion.setFromUnitVectors(_zAxis, _tan)
+      rodGroup.add(collar)
+    }
+
+    const buttPt = rodCurve.getPointAt(0)
+    const buttCap = new THREE.Mesh(
+      trackStudioGeo(
+        tracker,
+        computeSeamlessSmoothNormals(new THREE.SphereGeometry(0.0135 * H, 18, 14)),
+      ),
+      bambooNodeMat,
+    )
+    buttCap.position.copy(buttPt)
+    rodGroup.add(buttCap)
+
+    // 4. Brass line guides along underside of rod + tip-top guide eyelet
+    const guideUs = [0.43, 0.6, 0.77, 0.91]
+    for (let g = 0; g < guideUs.length; g++) {
+      const u = guideUs[g]
+      rodCurve.getPointAt(u, _pt)
+      rodCurve.getTangentAt(u, _tan).normalize()
+      const rShaft = culmRadiusAtU(u)
+      const eyeR = (0.0068 - g * 0.001) * H
+      const sleeve = new THREE.Mesh(
+        trackStudioGeo(
+          tracker,
+          computeSeamlessSmoothNormals(
+            new THREE.TorusGeometry(rShaft * 1.12, 0.0014 * H, 8, 18),
+          ),
+        ),
+        brassMat,
+      )
+      sleeve.position.copy(_pt)
+      sleeve.quaternion.setFromUnitVectors(_zAxis, _tan)
+      rodGroup.add(sleeve)
+
+      const eye = new THREE.Mesh(
+        trackStudioGeo(
+          tracker,
+          computeSeamlessSmoothNormals(new THREE.TorusGeometry(eyeR, 0.0013 * H, 8, 18)),
+        ),
+        brassMat,
+      )
+      eye.position.set(_pt.x, _pt.y - rShaft - eyeR * 0.85, _pt.z)
+      eye.quaternion.setFromUnitVectors(_zAxis, _tan)
+      rodGroup.add(eye)
+    }
+
+    const tipPt = rodCurve.getPointAt(1.0)
+    const tipEye = new THREE.Mesh(
+      trackStudioGeo(
+        tracker,
+        computeSeamlessSmoothNormals(new THREE.TorusGeometry(0.0036 * H, 0.0011 * H, 8, 16)),
+      ),
+      brassMat,
+    )
+    tipEye.position.set(tipPt.x, tipPt.y - 0.003 * H, tipPt.z + 0.002 * H)
+    rodGroup.add(tipEye)
+
+    // 5. Taut silk line dropping vertically from rod tip to crimson & ivory bobber
+    const lineDropLen = 0.42 * H
+    const silkLine = new THREE.Mesh(
+      createSmoothShaftGeo(tracker, 0.0013 * H, 0.0013 * H, lineDropLen, 10),
+      silkLineMat,
+    )
+    silkLine.position.set(tipPt.x, tipPt.y - lineDropLen * 0.5 - 0.003 * H, tipPt.z + 0.002 * H)
+    rodGroup.add(silkLine)
+
+    // 6. Sculpted two-tone crimson & ivory fishing bobber (`phao câu`)
+    const bobberGroup = new THREE.Group()
+    bobberGroup.name = 'prop_bambooRodBobber'
+    bobberGroup.position.set(tipPt.x, tipPt.y - lineDropLen - 0.022 * H, tipPt.z + 0.002 * H)
+    rodGroup.add(bobberGroup)
+
+    const quillStem = new THREE.Mesh(
+      createSmoothShaftGeo(tracker, 0.0018 * H, 0.0018 * H, 0.068 * H, 12),
+      bambooNodeMat,
+    )
+    const swivelBead = new THREE.Mesh(
+      trackStudioGeo(
+        tracker,
+        computeSeamlessSmoothNormals(new THREE.SphereGeometry(0.0034 * H, 12, 10)),
+      ),
+      brassMat,
+    )
+    swivelBead.position.y = 0.032 * H
+
+    const bobberTopCrimson = new THREE.Mesh(
+      createSmoothTurnedLatheGeo(
+        tracker,
+        [
+          [0.0145 * H, 0],
+          [0.0132 * H, 0.009 * H],
+          [0.0085 * H, 0.017 * H],
+          [0.0025 * H, 0.021 * H],
+        ],
+        22,
+        12,
+        0,
+        0.002 * H,
+      ),
+      bobberCrimsonMat,
+    )
+    const bobberBottomIvory = new THREE.Mesh(
+      createSmoothTurnedLatheGeo(
+        tracker,
+        [
+          [0.0025 * H, -0.025 * H],
+          [0.0095 * H, -0.015 * H],
+          [0.0142 * H, -0.005 * H],
+          [0.0145 * H, 0],
+        ],
+        22,
+        12,
+        0.002 * H,
+        0,
+      ),
+      bobberIvoryMat,
+    )
+    const bobberBelt = new THREE.Mesh(
+      trackStudioGeo(
+        tracker,
+        computeSeamlessSmoothNormals(new THREE.TorusGeometry(0.0144 * H, 0.0018 * H, 10, 22)),
+      ),
+      bambooNodeMat,
+    )
+    bobberBelt.rotation.x = Math.PI * 0.5
+
+    bobberGroup.add(quillStem, swivelBead, bobberTopCrimson, bobberBottomIvory, bobberBelt)
   }
 
   // Sync rest posture & hand grip modes directly onto `rig` for standalone callers

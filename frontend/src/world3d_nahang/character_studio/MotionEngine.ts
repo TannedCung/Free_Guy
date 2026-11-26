@@ -870,6 +870,44 @@ function evaluateActivityChoreographyZeroGC(
       break
     }
 
+    case 'fishing_rod_cast': {
+      // Serene river-bank bamboo rod angling: natural two-hand rod grip + periodic gentle mend/cast lift
+      const breathBob = Math.sin(ph * 0.65)
+      const castCycle = Math.sin(ph * 0.34)
+      const mendLift = smoothstep(0.32, 0.94, castCycle)
+      const tipSettle = Math.sin(ph * 1.35) * 0.025 * (1.0 - mendLift * 0.5)
+
+      _actLumbarRx = 0.05 - mendLift * 0.045 + breathBob * 0.015
+      _actLumbarRy = Math.sin(ph * 0.28) * 0.035
+      _actThoracicRx = 0.07 - mendLift * 0.055 + breathBob * 0.02
+      _actThoracicRy = -0.05 + mendLift * 0.045
+      _actHeadRx = 0.08 - mendLift * 0.075 + Math.sin(ph * 0.46) * 0.025
+      _actHeadRy = Math.sin(ph * 0.34) * 0.13
+      _actHeadRz = Math.cos(ph * 0.29) * 0.025
+      _actBrowTilt = 0.04
+
+      // Right hand holds rattan palm grip wrap; gentle cast/mend elbow & wrist lift
+      _actShRRx = -0.54 - mendLift * 0.19 + breathBob * 0.025
+      _actShRRy = 0.08
+      _actShRRz = -0.08
+      _actElRRx = -0.68 - mendLift * 0.22 + tipSettle
+      _actWrRRx = -mendLift * 0.14 + tipSettle * 0.5
+      _actWrRRz = breathBob * 0.03
+
+      // Left hand reaches forward-medially onto fore-grip wrap / line tending
+      _actShLRx = -0.78 - mendLift * 0.17 + breathBob * 0.02
+      _actShLRy = -0.14
+      _actShLRz = 0.24
+      _actElLRx = -0.58 - mendLift * 0.19 + tipSettle * 0.8
+      _actWrLRx = -mendLift * 0.09
+      _actWrLRz = -0.08
+
+      _actGripL = 'cylindrical_grip'
+      _actGripR = 'cylindrical_grip'
+      _actFlexMod = 0.25 + mendLift * 0.45 + breathBob * 0.12
+      break
+    }
+
     case 'sketching_easel': {
       // Plein-air painter glancing between Na Hang limestone peaks & watercolor sketchbook
       const observeCycle = Math.sin(ph * 0.48)
@@ -1405,8 +1443,12 @@ export function solveCharacterMotionZeroGC(
         craftKneeCrouch = (0.022 + Math.abs(Math.sin(actPh * 1.05)) * 0.045) * geometricLegLen * cw
       } else if (activityPose === 'fishing_trap') {
         craftKneeCrouch = (0.038 + Math.max(0, -Math.sin(actPh * 0.78)) * 0.025) * geometricLegLen * cw
-      } else if (activityPose === 'forging_iron' || activityPose === 'roasting_tea') {
-        craftKneeCrouch = 0.018 * geometricLegLen * cw
+      } else if (
+        activityPose === 'fishing_rod_cast' ||
+        activityPose === 'forging_iron' ||
+        activityPose === 'roasting_tea'
+      ) {
+        craftKneeCrouch = 0.016 * geometricLegLen * cw
       }
     }
 
@@ -1626,6 +1668,11 @@ export function solveCharacterMotionZeroGC(
     } else if (rig.heldProp === 'bamboo_flute_sao' || rig.heldProp === 'dan_tinh_lute') {
       idleRPitch = wave * 0.06 * ib
       idleLPitch = -wave * 0.06 * ib
+    } else if (rig.heldProp === 'bamboo_fishing_rod') {
+      idleLPitch = -0.18 * ib
+      idleLElbow = -0.26 * ib
+      idleRPitch = -0.06 * ib + wave * 0.04 * ib
+      idleRElbow = -0.08 * ib
     } else if (rig.heldProp === 'dao_drum_beater_bell') {
       idleLPitch = -0.16 * ib + Math.sin(gPhase * 2.2) * 0.14 * ib
       idleRPitch = -0.16 * ib - Math.sin(gPhase * 2.2) * 0.14 * ib

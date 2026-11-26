@@ -3,7 +3,8 @@
  * Individual Biomechanical Motion Signatures & Dynamic Simulation Agent Resolver
  * (`HeroPersonasCatalog.ts`).
  *
- * Crafts all 8 signature Na Hang villagers with distinct Studio Ghibli facial physiognomy
+ * Crafts all 31 Na Hang villagers (8 core signature personas + 23 all-corner villagers from
+ * `regions/na_hang/ghibli_villagers_every_corner.json`) with distinct Studio Ghibli facial physiognomy
  * (`eyeShape`, `browArch`, `noseProfile`, `ageCharacter`, `earrings`), Kazuo Oga matte gouache
  * vernacular/occupational attire, authentic 3D held props, individual `strideCadenceScale` &
  * `postureWarmth`, and station-pause `CharacterActivityPose` choreography — plus deterministic
@@ -11,12 +12,14 @@
  * and FastAPI simulation agents (Tày, Red Dao `Khăn đỏ`, Shan Tuyết tea harvesters, Hát Then
  * musicians, Rượu men lá distillers, Thầy Tào ritual masters, and valley artisans).
  */
+import rawCornerVillagers from '@regions/na_hang/ghibli_villagers_every_corner.json' with { type: 'json' }
 import { KAZUO_OGA_PALETTE } from '../contracts'
 import type { Agent } from '../../api/simulations'
 import type {
   CharacterActivityPose,
   GhibliAgeCharacter,
   GhibliAttireSpec,
+  GhibliAttireStyle,
   GhibliBodyBuild,
   GhibliBrowArch,
   GhibliCharacterSpec,
@@ -45,6 +48,7 @@ export type StationGazeScanPattern =
   | 'hv_busbar_and_meter'
   | 'cafe_terrace_offer'
   | 'pier_water_and_trap'
+  | 'waterward_bobber_gaze'
   | 'vista_and_sketchpad'
   | 'child_curious_upward'
 
@@ -129,10 +133,10 @@ export function hashPersonaSeedFNV1a(input: string): number {
 }
 
 // ============================================================================
-// 1. All 8 Signature Na Hang 7D+ Villager Personas (`HERO_PERSONAS_CATALOG`)
+// 1. All 8 Core Signature + 23 All-Corner Na Hang 7D+ Villagers (`HERO_PERSONAS_CATALOG` = 31)
 // ============================================================================
 
-export const HERO_PERSONAS_CATALOG: readonly HeroPersonaCatalogEntry[] = [
+const CORE_HERO_PERSONAS: readonly HeroPersonaCatalogEntry[] = [
   // 1. Kỹ sư Minh — EVN Tuyên Quang Dam & Spillway Inspector
   {
     id: 'nahang_evn_inspector',
@@ -702,6 +706,463 @@ export const HERO_PERSONAS_CATALOG: readonly HeroPersonaCatalogEntry[] = [
       pinwheelVelocitySpinGain: 4.4,
     },
   },
+]
+
+interface RawCornerVillagerJson {
+  id: string
+  name: string
+  shortName: string
+  fullName: string
+  occupation: string
+  cornerId: string
+  landmarkId: string
+  corridorId: string
+  focalZone: string
+  homeHub: string
+  emoji: string
+  walkActivity: string
+  stationActivity: string
+  utterance: string
+  ageTier: string
+  heightM: number
+  bodyBuild: string
+  widthScale: number
+  glasses: string
+  hatType: string
+  hatColorHex: string
+  attireStyle: string
+  primaryClothHex: string
+  secondaryClothHex: string
+  accentClothHex: string
+  trouserHex: string
+  shoeHex: string
+  heldProp: string
+  stationPose: string
+  walkSpeedMps: number
+  initialU: number
+  waypointsXZ: number[][]
+}
+
+const VALID_FOCAL_ZONES: ReadonlySet<string> = new Set<HeroCorridorFocalId>([
+  'town_cafe_promenade',
+  'bridge_pier_waterfront',
+  'dam_spillway_grid',
+  'camping_meadow_overlook',
+])
+
+const CORNER_SKIN_PALETTE = [
+  '#e7bc96',
+  '#dfb289',
+  '#d6a279',
+  '#cd966d',
+  '#ecc4a2',
+  '#e2b58e',
+] as const
+
+const CORNER_IRIS_PALETTE = ['#2b211b', '#35251d', '#3c2b21', '#271e19'] as const
+
+const CORNER_BLUSH_PALETTE = ['#e59082', '#dc8776', '#d27f6d', '#eb988a'] as const
+
+function normalizeCornerFocalZone(rawZone: string | undefined): HeroCorridorFocalId {
+  if (rawZone && VALID_FOCAL_ZONES.has(rawZone)) {
+    return rawZone as HeroCorridorFocalId
+  }
+  return 'town_cafe_promenade'
+}
+
+function normalizeCornerAgeTier(ageTier: string): GhibliAgeCharacter {
+  if (ageTier === 'child' || ageTier === 'youth' || ageTier === 'elder') return ageTier
+  return 'adult'
+}
+
+function normalizeCornerBodyBuild(build: string, widthScale: number): GhibliBodyBuild {
+  if (build === 'slender' || build === 'athletic' || build === 'stocky' || build === 'plump') {
+    return build
+  }
+  if (build === 'petite') return 'slender'
+  return widthScale < 0.97 ? 'slender' : 'athletic'
+}
+
+function normalizeCornerGlasses(glasses: string): GhibliGlassesStyle {
+  if (glasses === 'round_wire' || glasses === 'safety_clear') return glasses
+  return 'none'
+}
+
+function normalizeCornerHeadgear(hatType: string): GhibliHeadgear {
+  switch (hatType) {
+    case 'conical_non_la':
+      return 'non_la_conical'
+    case 'engineer_helmet':
+      return 'evn_hard_hat'
+    case 'tay_indigo_headscarf':
+    case 'khan_cham_tay':
+      return 'khan_cham_tay'
+    case 'khan_do_dao_turban':
+      return 'khan_do_dao_turban'
+    case 'canvas_sun_hat':
+      return 'canvas_sun_hat'
+    case 'skipper_visored_cap':
+    case 'cap_beret_youth':
+      return 'skipper_visored_cap'
+    default:
+      return 'none'
+  }
+}
+
+function normalizeCornerAttireStyle(attireStyle: string): GhibliAttireStyle {
+  switch (attireStyle) {
+    case 'evn_inspector_vest':
+    case 'tay_cham_indigo_tunic':
+    case 'dao_do_ceremonial_tunic':
+    case 'dao_shaman_ritual_robe':
+    case 'shan_tea_harvester_tunic':
+    case 'hv_grid_coveralls':
+    case 'barista_linen_apron':
+    case 'river_fisher_shirt':
+    case 'skipper_life_vest':
+    case 'plein_air_smock':
+    case 'school_scarf_uniform':
+      return attireStyle
+    default:
+      return 'tay_cham_indigo_tunic'
+  }
+}
+
+function normalizeCornerHeldProp(heldProp: string): GhibliHeldProp {
+  switch (heldProp) {
+    case 'dam_clipboard_gauge':
+    case 'woven_brocade_basket':
+    case 'hv_insulated_meter':
+    case 'phin_coffee_tray':
+    case 'bamboo_fish_trap':
+    case 'coiled_mooring_rope':
+    case 'plein_air_sketchbook':
+    case 'school_satchel_pinwheel':
+    case 'bamboo_wine_ladle':
+    case 'dao_drum_beater_bell':
+    case 'shan_tea_gui_basket':
+    case 'bamboo_flute_sao':
+    case 'dan_tinh_lute':
+    case 'loom_shuttle_beater':
+    case 'forging_tongs_hammer':
+    case 'tea_roasting_paddle':
+    case 'bamboo_fishing_rod':
+      return heldProp
+    default:
+      return 'none'
+  }
+}
+
+function isLikelyFemaleVillager(v: RawCornerVillagerJson): boolean {
+  const nameLower = `${v.name} ${v.fullName}`.toLowerCase()
+  return (
+    nameLower.startsWith('bà ') ||
+    nameLower.startsWith('cô ') ||
+    nameLower.startsWith('chị ') ||
+    v.id.includes('wife') ||
+    v.id.includes('tea_girl') ||
+    v.id.includes('grandmother') ||
+    v.id.includes('herbalist') ||
+    v.id.includes('weaver')
+  )
+}
+
+function resolveCornerHairSpec(
+  v: RawCornerVillagerJson,
+  age: GhibliAgeCharacter,
+  female: boolean,
+  hash: number,
+): { hairStyle: GhibliHairStyle; hairColor: string } {
+  if (v.hatType === 'khan_do_dao_turban' || v.attireStyle === 'dao_do_ceremonial_tunic') {
+    return {
+      hairStyle: 'dao_shaved_forehead',
+      hairColor: age === 'elder' ? '#585452' : '#211d22',
+    }
+  }
+  if (age === 'elder') {
+    if (female) {
+      return { hairStyle: 'elder_silver_bun', hairColor: '#66625e' }
+    }
+    return {
+      hairStyle: hash % 2 === 0 ? 'cropped_neat' : 'short_parted',
+      hairColor: '#5c5854',
+    }
+  }
+  if (female) {
+    if (age === 'youth' || age === 'child') {
+      return {
+        hairStyle: hash % 2 === 0 ? 'braided_pigtails' : 'wavy_bob',
+        hairColor: '#29201c',
+      }
+    }
+    const femaleStyles: readonly GhibliHairStyle[] = [
+      'tay_chignon_bun',
+      'long_indigo_braid',
+      'wavy_bob',
+    ]
+    return {
+      hairStyle: femaleStyles[hash % femaleStyles.length],
+      hairColor: hash % 3 === 0 ? '#3a271e' : '#261e1b',
+    }
+  }
+  if (age === 'child' || age === 'youth') {
+    return {
+      hairStyle: hash % 2 === 0 ? 'windswept_fringe' : 'cropped_neat',
+      hairColor: '#251e1a',
+    }
+  }
+  const maleStyles: readonly GhibliHairStyle[] = [
+    'short_parted',
+    'cropped_neat',
+    'windswept_fringe',
+  ]
+  return {
+    hairStyle: maleStyles[(hash >>> 2) % maleStyles.length],
+    hairColor: hash % 4 === 0 ? '#352821' : '#261f1c',
+  }
+}
+
+function resolveCornerMotionSignature(
+  v: RawCornerVillagerJson,
+  age: GhibliAgeCharacter,
+  heldProp: GhibliHeldProp,
+): HeroPersonaMotionSignature {
+  const isChild = age === 'child'
+  const strideCadenceScale = isChild
+    ? 1.28
+    : age === 'elder'
+      ? 0.89
+      : age === 'youth'
+        ? 1.12
+        : 1.02
+
+  let stationPose: CharacterActivityPose = 'waving'
+  let secondaryStationPose: CharacterActivityPose = 'conversing'
+  let gazeScanPattern: StationGazeScanPattern = isChild ? 'child_curious_upward' : 'social_horizon'
+  let stationGazePitchRad = isChild ? -0.07 : 0.0
+  let stationGazeSweepRad = 0.26
+  let stationPauseDurationSec = 3.5
+
+  switch (v.stationPose) {
+    case 'fishing_rod_cast':
+      stationPose = 'fishing_rod_cast'
+      secondaryStationPose = 'fishing_rod_cast'
+      gazeScanPattern = 'waterward_bobber_gaze'
+      stationGazePitchRad = 0.08
+      stationGazeSweepRad = 0.24
+      stationPauseDurationSec = 4.4
+      break
+    case 'fishing_trap':
+      stationPose = 'fishing_trap'
+      secondaryStationPose = 'fishing_trap'
+      gazeScanPattern = 'pier_water_and_trap'
+      stationGazePitchRad = 0.14
+      stationGazeSweepRad = 0.2
+      stationPauseDurationSec = 3.9
+      break
+    case 'forging_blacksmith':
+      stationPose = 'forging_iron'
+      secondaryStationPose = 'waving'
+      stationGazePitchRad = 0.12
+      stationGazeSweepRad = 0.2
+      stationPauseDurationSec = 3.6
+      break
+    case 'inspecting_clipboard':
+      stationPose = 'inspecting_clipboard'
+      secondaryStationPose = 'inspecting_clipboard'
+      gazeScanPattern =
+        heldProp === 'hv_insulated_meter' ? 'hv_busbar_and_meter' : 'dam_gates_and_gauge'
+      stationGazePitchRad = -0.09
+      stationPauseDurationSec = 3.7
+      break
+    case 'playing_dan_tinh':
+      stationPose = 'playing_dan_tinh'
+      secondaryStationPose = 'waving'
+      stationGazePitchRad = 0.02
+      stationPauseDurationSec = 4.2
+      break
+    case 'playing_flute_sao':
+      stationPose = 'playing_flute'
+      secondaryStationPose = 'waving'
+      stationGazePitchRad = -0.04
+      stationPauseDurationSec = 4.0
+      break
+    case 'sketching_easel':
+      stationPose = 'sketching_easel'
+      secondaryStationPose = 'sketching_easel'
+      gazeScanPattern = 'vista_and_sketchpad'
+      stationGazePitchRad = -0.06
+      stationPauseDurationSec = 4.2
+      break
+    case 'tea_plucking':
+      stationPose = 'roasting_tea'
+      secondaryStationPose = 'waving'
+      stationGazePitchRad = 0.08
+      stationPauseDurationSec = 3.4
+      break
+    case 'weaving_loom':
+      stationPose = 'weaving_loom'
+      secondaryStationPose = 'conversing'
+      stationGazePitchRad = 0.08
+      stationPauseDurationSec = 3.5
+      break
+    case 'waving':
+    default:
+      stationPose = 'waving'
+      secondaryStationPose = 'conversing'
+      break
+  }
+
+  return {
+    strideCadenceScale,
+    postureWarmth: heldProp === 'dam_clipboard_gauge' || heldProp === 'hv_insulated_meter' ? 0.64 : 0.88,
+    stationPose,
+    secondaryStationPose,
+    stationPauseDurationSec,
+    stationGazePitchRad,
+    stationGazeSweepRad,
+    gazeScanPattern,
+    locomotionRunBlendBase: isChild ? 0.12 : 0,
+    skipBurstAmplitude: isChild ? 0.22 : 0,
+    trayStabilizeUpperBody: heldProp === 'phin_coffee_tray',
+    pinwheelVelocitySpinGain: heldProp === 'school_satchel_pinwheel' ? 4.4 : 0,
+  }
+}
+
+function hydrateCornerVillagerToCatalogEntry(
+  v: RawCornerVillagerJson,
+  idx: number,
+): HeroPersonaCatalogEntry {
+  const hash = hashPersonaSeedFNV1a(`${v.id}:${idx}`)
+  const ageCharacter = normalizeCornerAgeTier(v.ageTier)
+  const female = isLikelyFemaleVillager(v)
+  const heightM = Math.max(1.15, Math.min(1.85, Number(v.heightM) || 1.62))
+  const stature: GhibliStature =
+    ageCharacter === 'child' || heightM < 1.48 ? 'short' : heightM >= 1.71 ? 'tall' : 'average'
+  const bodyBuild = normalizeCornerBodyBuild(v.bodyBuild, v.widthScale)
+  const heldProp = normalizeCornerHeldProp(v.heldProp)
+  const headgear = normalizeCornerHeadgear(v.hatType)
+  const attireStyle = normalizeCornerAttireStyle(v.attireStyle)
+  const { hairStyle, hairColor } = resolveCornerHairSpec(v, ageCharacter, female, hash)
+
+  const expression: GhibliFacialExpression =
+    ageCharacter === 'child' || ageCharacter === 'youth'
+      ? 'cheerful'
+      : heldProp === 'dam_clipboard_gauge' ||
+          heldProp === 'hv_insulated_meter' ||
+          heldProp === 'forging_tongs_hammer'
+        ? 'focused'
+        : heldProp === 'bamboo_fishing_rod' ||
+            heldProp === 'bamboo_flute_sao' ||
+            heldProp === 'dan_tinh_lute' ||
+            heldProp === 'plein_air_sketchbook'
+          ? 'serene'
+          : 'warm_smile'
+
+  const eyeShape: GhibliEyeShape =
+    ageCharacter === 'child' || ageCharacter === 'youth'
+      ? 'bright_child'
+      : ageCharacter === 'elder'
+        ? 'wise_narrow'
+        : hash % 2 === 0
+          ? 'almond_gentle'
+          : 'round_warm'
+
+  const browArch: GhibliBrowArch =
+    expression === 'focused'
+      ? 'determined'
+      : ageCharacter === 'elder'
+        ? 'kind_droop'
+        : 'soft_arch'
+
+  const noseProfile: GhibliNoseProfile =
+    ageCharacter === 'child' || ageCharacter === 'youth'
+      ? 'button'
+      : bodyBuild === 'stocky'
+        ? 'broad_warm'
+        : 'straight_bridge'
+
+  const facialHair: GhibliFacialHairStyle =
+    female || ageCharacter === 'child' || ageCharacter === 'youth'
+      ? 'none'
+      : ageCharacter === 'elder'
+        ? 'wispy_beard'
+        : hash % 3 === 0
+          ? 'mustache'
+          : 'none'
+
+  const earrings: GhibliEarringStyle =
+    attireStyle === 'dao_do_ceremonial_tunic' || headgear === 'khan_do_dao_turban'
+      ? 'dao_tassel_stud'
+      : female && ageCharacter !== 'child'
+        ? 'silver_hoop'
+        : 'none'
+
+  const focalZone = normalizeCornerFocalZone(v.focalZone)
+  const corridorId =
+    v.corridorId && v.corridorId.trim().length > 0 ? v.corridorId.trim() : focalZone
+  const routePoints: readonly [number, number][] = v.waypointsXZ.map((pt) => [pt[0], pt[1]])
+
+  return {
+    id: v.id,
+    name: v.name,
+    shortName: v.shortName || v.name,
+    fullName: v.fullName || v.name,
+    roleTitle: v.occupation,
+    corridorId,
+    focalZone,
+    homeHub: v.homeHub,
+    pronunciatio: v.emoji || '🌿',
+    currently: v.walkActivity || v.stationActivity,
+    walkSpeedMps: v.walkSpeedMps,
+    initialU: v.initialU,
+    routePoints,
+    routeClosed: true,
+    laneOffsetM: 0.0,
+    pauseStations: [0.2 + (idx % 3) * 0.05, 0.7 + (idx % 2) * 0.05],
+    appearance: {
+      stature,
+      heightM,
+      bodyBuild,
+      widthScale: v.widthScale,
+      face: {
+        skinTone: CORNER_SKIN_PALETTE[hash % CORNER_SKIN_PALETTE.length],
+        irisColor: CORNER_IRIS_PALETTE[(hash >>> 3) % CORNER_IRIS_PALETTE.length],
+        blushColor: CORNER_BLUSH_PALETTE[(hash >>> 5) % CORNER_BLUSH_PALETTE.length],
+        expression,
+        glasses: normalizeCornerGlasses(v.glasses),
+        facialHair,
+        eyeShape,
+        browArch,
+        noseProfile,
+        ageCharacter,
+        earrings,
+      },
+      hairStyle,
+      hairColor,
+      headgear,
+      headgearColor: v.hatColorHex || KAZUO_OGA_PALETTE.agedBamboo,
+      attire: {
+        style: attireStyle,
+        primaryColor: v.primaryClothHex,
+        secondaryColor: v.secondaryClothHex,
+        accentColor: v.accentClothHex,
+        trouserColor: v.trouserHex,
+        shoeColor: v.shoeHex,
+      },
+      heldProp,
+    },
+    motionSignature: resolveCornerMotionSignature(v, ageCharacter, heldProp),
+  }
+}
+
+const CORNER_HERO_PERSONAS: readonly HeroPersonaCatalogEntry[] = (
+  rawCornerVillagers.villagers as RawCornerVillagerJson[]
+).map((v, idx) => hydrateCornerVillagerToCatalogEntry(v, idx))
+
+export const HERO_PERSONAS_CATALOG: readonly HeroPersonaCatalogEntry[] = [
+  ...CORE_HERO_PERSONAS,
+  ...CORNER_HERO_PERSONAS,
 ]
 
 // ============================================================================
@@ -1416,7 +1877,17 @@ function selectArchetypeForAgent(
     return HERO_PERSONAS_CATALOG[3] // Chị Hương
   }
 
-  // 13. Sông Gâm Fisherman
+  // 13. Bamboo Rod Angler vs Sông Gâm Basket Fisherman
+  if (
+    hay.includes('bamboo rod') ||
+    hay.includes('bamboo pole') ||
+    hay.includes('bobber') ||
+    hay.includes('cần câu') ||
+    hay.includes('casting')
+  ) {
+    return HERO_PERSONAS_CATALOG[9] ?? HERO_PERSONAS_CATALOG[4] // Chú Thuận (`bamboo_fishing_rod`)
+  }
+
   if (
     hay.includes('fish') ||
     hay.includes('làng chài') ||
@@ -1518,7 +1989,7 @@ export function resolveSimulationAgentStudioSpec(
       heightM = Math.min(heightM, 1.62) - ((hash % 5) * 0.01)
     } else {
       // Subtle ±2.5cm deterministic variation so multiple agents sharing an archetype stay unique
-      heightM = Math.max(1.48, Math.min(1.82, heightM + (((hash >> 3) % 11) - 5) * 0.005))
+      heightM = Math.max(1.48, Math.min(1.82, heightM + (((hash >>> 3) % 11) - 5) * 0.005))
     }
   }
 
@@ -1539,6 +2010,12 @@ export function resolveSimulationAgentStudioSpec(
     heldProp = 'tea_roasting_paddle'
   } else if (hay.includes('khung cửi') || hay.includes('weaving loom')) {
     heldProp = 'loom_shuttle_beater'
+  } else if (
+    hay.includes('bamboo rod') ||
+    hay.includes('bamboo pole') ||
+    hay.includes('cần câu')
+  ) {
+    heldProp = 'bamboo_fishing_rod'
   } else if (hay.includes('sáo') || hay.includes('flute')) {
     heldProp = 'bamboo_flute_sao'
   } else if (hay.includes('đàn tính') || hay.includes('dan tinh')) {
@@ -1582,10 +2059,10 @@ export function resolveSimulationAgentStudioSpec(
   )
   const skinTone = isCanonicalHeroMatch
     ? baseApp.face.skinTone
-    : SKIN_TONE_VARIATIONS[(hash >> 5) % SKIN_TONE_VARIATIONS.length]
+    : SKIN_TONE_VARIATIONS[(hash >>> 5) % SKIN_TONE_VARIATIONS.length]
   const irisColor = isCanonicalHeroMatch
     ? baseApp.face.irisColor
-    : IRIS_TONE_VARIATIONS[(hash >> 8) % IRIS_TONE_VARIATIONS.length]
+    : IRIS_TONE_VARIATIONS[(hash >>> 8) % IRIS_TONE_VARIATIONS.length]
 
   const face: GhibliFaceSpec = {
     skinTone,

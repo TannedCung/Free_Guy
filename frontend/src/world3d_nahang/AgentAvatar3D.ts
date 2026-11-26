@@ -2,7 +2,7 @@
  * Na Hang Hydroelectric Dam & Tày Valley — Character Studio Villager Personas & Social Choreography Runtime
  * (`AgentAvatar3D.ts`).
  *
- * Consolidates all 8 signature Na Hang 7D+ villagers and dynamic Django/FastAPI simulation agents onto
+ * Consolidates all 31 Na Hang 7D+ villagers (8 core + 23 all-corner personas) and dynamic Django/FastAPI simulation agents onto
  * the unified Studio Ghibli **Character Studio** (`assembleCharacterInStudio` + `solveCharacterMotionZeroGC`
  * + `HeroPersonasCatalog`):
  *  - Arc-length C² centripetal Catmull-Rom routes with quadratic Bezier road-junction fillets,
@@ -294,7 +294,7 @@ function catalogEntryToPersonaDef(entry: HeroPersonaCatalogEntry): NaHangPersona
 }
 
 // ============================================================================
-// All 8 Signature Na Hang 7D+ Studio Personas (`NA_HANG_PERSONAS` & `DEFAULT_NA_HANG_PERSONAS`)
+// All 31 Na Hang 7D+ Studio Personas (`NA_HANG_PERSONAS` & `DEFAULT_NA_HANG_PERSONAS`)
 // ============================================================================
 export const NA_HANG_PERSONAS: readonly NaHangPersonaDef[] =
   HERO_PERSONAS_CATALOG.map(catalogEntryToPersonaDef)
@@ -354,6 +354,19 @@ function inferMotionSignatureForPersona(persona: NaHangPersonaDef): HeroPersonaM
       secondaryStationPose: 'fishing_trap',
       stationGazePitchRad: 0.15,
       gazeScanPattern: 'pier_water_and_trap',
+    }
+  }
+  if (prop === 'bamboo_fishing_rod') {
+    return {
+      ...DEFAULT_FALLBACK_MOTION_SIGNATURE,
+      strideCadenceScale: 0.91,
+      postureWarmth: 0.82,
+      stationPose: 'fishing_rod_cast',
+      secondaryStationPose: 'fishing_rod_cast',
+      stationPauseDurationSec: 4.3,
+      stationGazePitchRad: 0.08,
+      stationGazeSweepRad: 0.24,
+      gazeScanPattern: 'waterward_bobber_gaze',
     }
   }
   if (prop === 'plein_air_sketchbook') {
@@ -1053,6 +1066,13 @@ function evaluateStationGazeScanZeroGC(
       _scanGazeYaw = Math.sin(phase * 0.72) * sig.stationGazeSweepRad
       break
     }
+    case 'waterward_bobber_gaze': {
+      // Bamboo-rod angler serenely tracks bobber on water (+0.04..+0.11) & scans calm cove horizon
+      const trackBobber = (Math.sin(phase * 0.68) + 1.0) * 0.5
+      _scanGazePitch = 0.04 + 0.07 * trackBobber
+      _scanGazeYaw = Math.sin(phase * 0.52) * sig.stationGazeSweepRad
+      break
+    }
     case 'cafe_terrace_offer': {
       // Chị Hương scans warmly across La Cà Quán lakeview terrace tables
       _scanGazePitch = sig.stationGazePitchRad + Math.sin(phase * 0.9) * 0.035
@@ -1072,6 +1092,29 @@ function evaluateStationGazeScanZeroGC(
       break
     }
   }
+}
+
+function canAvatarStepLateralZeroGC(
+  offM: number,
+  curveX: number,
+  curveZ: number,
+  splRx: number,
+  splRz: number,
+  prevGroundY: number,
+  playerX: number,
+  playerZ: number,
+  sampleGroundY: (x: number, z: number, refY?: number) => number,
+  isPointWalkable?: (x: number, z: number, radiusM?: number, refY?: number) => boolean,
+): boolean {
+  const cx = curveX + splRx * offM
+  const cz = curveZ + splRz * offM
+  const cy = sampleGroundY(cx, cz, prevGroundY)
+  if (Math.abs(cy - prevGroundY) > 0.55) return false
+  if (isPointWalkable && !isPointWalkable(cx, cz, 0.38, prevGroundY)) {
+    return false
+  }
+  if (Math.hypot(cx - playerX, cz - playerZ) < 0.9) return false
+  return true
 }
 
 export function createNaHangAgentAvatars(
@@ -1424,26 +1467,38 @@ export function createNaHangAgentAvatars(
           const alongM = dxSpline * _tmpTan.x + dzSpline * _tmpTan.z
           const playerLatM = dxSpline * splRx + dzSpline * splRz
 
-          const canStepLateral = (offM: number): boolean => {
-            const cx = _tmpCurvePos.x + splRx * offM
-            const cz = _tmpCurvePos.z + splRz * offM
-            const cy = sampleGroundY(cx, cz, prevGroundY)
-            if (Math.abs(cy - prevGroundY) > 0.55) return false
-            if (world.isPointWalkable && !world.isPointWalkable(cx, cz, 0.38, prevGroundY)) {
-              return false
-            }
-            if (Math.hypot(cx - _tmpPlayerPos.x, cz - _tmpPlayerPos.z) < 0.9) return false
-            return true
-          }
-
           if (!yieldToPlayer && alongM >= -0.9 && alongM <= PLAYER_AVOIDANCE_RADIUS_M && Math.abs(playerLatM) < 1.05) {
             const prefSign =
               Math.abs(playerLatM) > 0.06 ? (playerLatM > 0 ? -1 : 1) : i % 2 === 0 ? 1 : -1
-            if (canStepLateral(prefSign * PLAYER_LATERAL_AVOID_OFFSET_M)) {
+            if (
+              canAvatarStepLateralZeroGC(
+                prefSign * PLAYER_LATERAL_AVOID_OFFSET_M,
+                _tmpCurvePos.x,
+                _tmpCurvePos.z,
+                splRx,
+                splRz,
+                prevGroundY,
+                _tmpPlayerPos.x,
+                _tmpPlayerPos.z,
+                sampleGroundY,
+                world.isPointWalkable,
+              )
+            ) {
               desiredAvoidOffsetM = prefSign * PLAYER_LATERAL_AVOID_OFFSET_M
             } else if (
               Math.abs(playerLatM) < 0.34 &&
-              canStepLateral(-prefSign * PLAYER_LATERAL_AVOID_OFFSET_M)
+              canAvatarStepLateralZeroGC(
+                -prefSign * PLAYER_LATERAL_AVOID_OFFSET_M,
+                _tmpCurvePos.x,
+                _tmpCurvePos.z,
+                splRx,
+                splRz,
+                prevGroundY,
+                _tmpPlayerPos.x,
+                _tmpPlayerPos.z,
+                sampleGroundY,
+                world.isPointWalkable,
+              )
             ) {
               desiredAvoidOffsetM = -prefSign * PLAYER_LATERAL_AVOID_OFFSET_M
             } else {
@@ -1625,16 +1680,16 @@ export function createNaHangAgentAvatars(
     }
     const showCullDistSq =
       isCaptureMode || currentQualityTier === 'high'
-        ? 420 * 420
+        ? 580 * 580
         : currentQualityTier === 'balanced'
-          ? 185 * 185
-          : 155 * 155
+          ? 420 * 420
+          : 260 * 260
     const hideCullDistSq =
       isCaptureMode || currentQualityTier === 'high'
-        ? 440 * 440
+        ? 620 * 620
         : currentQualityTier === 'balanced'
-          ? 205 * 205
-          : 170 * 170
+          ? 455 * 455
+          : 290 * 290
     const snappedCamera =
       Boolean(camera) &&
       (!hasPrevCullCamPos || _tmpCamPos.distanceToSquared(prevCullCamPos) > 25 * 25)

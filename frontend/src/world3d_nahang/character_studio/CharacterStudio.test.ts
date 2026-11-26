@@ -81,6 +81,7 @@ const ALL_HELD_PROPS: readonly GhibliHeldProp[] = [
   'loom_shuttle_beater',
   'forging_tongs_hammer',
   'tea_roasting_paddle',
+  'bamboo_fishing_rod',
   'none',
 ]
 
@@ -114,6 +115,7 @@ const ALL_ACTIVITY_POSES: readonly CharacterActivityPose[] = [
   'inspecting_clipboard',
   'serving_phin_coffee',
   'fishing_trap',
+  'fishing_rod_cast',
   'sketching_easel',
   'playing_flute',
   'playing_dan_tinh',
@@ -924,11 +926,17 @@ describe('CharacterStudio — 32-Joint Anatomy, Biomechanical IK, Atelier & Kazu
     expect(Number.isFinite(legacyRig.pelvisGroup.position.y)).toBe(true)
   })
 
-  it('Wave 2: verifies all 8 signature HeroPersonasCatalog villagers, LLM simulation agent resolver & AgentAvatar3D runtime', () => {
-    expect(HERO_PERSONAS_CATALOG).toHaveLength(8)
+  it('Wave 2: verifies all 31 HeroPersonasCatalog villagers (8 core + 23 all-corner), bamboo_fishing_rod & fishing_rod_cast, LLM resolver & AgentAvatar3D runtime', () => {
+    expect(HERO_PERSONAS_CATALOG).toHaveLength(31)
 
+    const seenIds = new Set<string>()
     for (let i = 0; i < HERO_PERSONAS_CATALOG.length; i++) {
       const entry = HERO_PERSONAS_CATALOG[i]
+      expect(entry.focalZone).toBeTruthy()
+      expect(entry.corridorId).toBeTruthy()
+      expect(seenIds.has(entry.id)).toBe(false)
+      seenIds.add(entry.id)
+
       const rig = assembleCharacterInStudio(entry.appearance, {
         id: entry.id,
         seed: 300 + i,
@@ -936,6 +944,8 @@ describe('CharacterStudio — 32-Joint Anatomy, Biomechanical IK, Atelier & Kazu
       expect(isStudioCharacterRig(rig)).toBe(true)
       assertFaceUnoccludedByHairAndHeadgear(rig, `HeroPersona:${entry.id}`)
       expect(assertKazuoOgaMaterials(rig.root)).toBeGreaterThan(8)
+      assertZeroBoxGeometry(rig.root, `HeroPersona:${entry.id}`)
+      assertSeamWeldedSmoothNormals(rig.root, `HeroPersona:${entry.id}`)
 
       solveCharacterMotionZeroGC(rig, {
         stridePhaseRad: 0.4,
@@ -948,6 +958,45 @@ describe('CharacterStudio — 32-Joint Anatomy, Biomechanical IK, Atelier & Kazu
       assertAllTransformsFinite(rig.root)
       rig.dispose()
     }
+
+    // Explicit bamboo_fishing_rod & fishing_rod_cast casting/mend choreography verification
+    const anglerRig = assembleCharacterInStudio(
+      makeSpec({
+        headgear: 'non_la_conical',
+        attire: {
+          style: 'river_fisher_shirt',
+          primaryColor: '#457463',
+          secondaryColor: '#cdb175',
+          accentColor: '#bd563e',
+          trouserColor: '#374239',
+          shoeColor: '#4d3525',
+        },
+        heldProp: 'bamboo_fishing_rod',
+      }),
+      { seed: 711 },
+    )
+    const rodGroup = anglerRig.propPivotR.getObjectByName('prop_bambooFishingRod')
+    expect(rodGroup).toBeDefined()
+    expect(rodGroup?.getObjectByName('prop_bambooRodBobber')).toBeDefined()
+    expect(assertKazuoOgaMaterials(anglerRig.root)).toBeGreaterThan(12)
+    assertZeroBoxGeometry(anglerRig.root, 'bamboo_fishing_rod')
+    assertSeamWeldedSmoothNormals(anglerRig.root, 'bamboo_fishing_rod')
+
+    for (let step = 0; step < 12; step++) {
+      solveCharacterMotionZeroGC(anglerRig, {
+        stridePhaseRad: 0,
+        gaitBlend: 0,
+        elapsedSec: step * 0.25,
+        dt: 1 / 30,
+        activityPose: 'fishing_rod_cast',
+        activityPhase: step * 0.45,
+      })
+    }
+    expect(anglerRig.shoulderR.rotation.x).toBeLessThan(-0.35)
+    expect(anglerRig.shoulderL.rotation.x).toBeLessThan(-0.55)
+    expect(anglerRig.state.gripModeR).toBe('cylindrical_grip')
+    assertAllTransformsFinite(anglerRig.root)
+    anglerRig.dispose()
 
     // Verify dynamic simulation agent cultural & age resolver
     const sampleAgents: Agent[] = [
@@ -1001,7 +1050,7 @@ describe('CharacterStudio — 32-Joint Anatomy, Biomechanical IK, Atelier & Kazu
     cam.updateMatrixWorld(true)
 
     const avatarsHandle = createNaHangAgentAvatars({ world })
-    expect(avatarsHandle.avatars.length).toBeGreaterThanOrEqual(8)
+    expect(avatarsHandle.avatars).toHaveLength(31)
     for (let step = 0; step < 8; step++) {
       avatarsHandle.update(1 / 30, step * (1 / 30), cam)
     }
