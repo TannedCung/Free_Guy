@@ -88,13 +88,33 @@ namespace FreeGuy.Simulation
         private Material GetOrBuildWakeMaterial(Material fallbackTemplate)
         {
             if (_wakeGouacheMaterial != null) return _wakeGouacheMaterial;
+            Shader foliage = Shader.Find("FreeGuy/GhibliFoliageInstanced");
+            if (foliage != null)
+            {
+                _wakeGouacheMaterial = new Material(foliage)
+                {
+                    name = "Mat_CorridorMovingWake_CArc",
+                    enableInstancing = false,
+                    renderQueue = 2998
+                };
+                if (_wakeGouacheMaterial.HasProperty("_SrcBlend")) _wakeGouacheMaterial.SetFloat("_SrcBlend", (float)BlendMode.One);
+                if (_wakeGouacheMaterial.HasProperty("_DstBlend")) _wakeGouacheMaterial.SetFloat("_DstBlend", (float)BlendMode.OneMinusSrcColor);
+                if (_wakeGouacheMaterial.HasProperty("_ZWrite")) _wakeGouacheMaterial.SetFloat("_ZWrite", 0.0f);
+                if (_wakeGouacheMaterial.HasProperty("_CullMode")) _wakeGouacheMaterial.SetFloat("_CullMode", 0.0f);
+                if (_wakeGouacheMaterial.HasProperty("_SwayAmplitude")) _wakeGouacheMaterial.SetFloat("_SwayAmplitude", 0.0f);
+                if (_wakeGouacheMaterial.HasProperty("_CastShadowFlag")) _wakeGouacheMaterial.SetFloat("_CastShadowFlag", 0.0f);
+                if (_wakeGouacheMaterial.HasProperty("_BaseColor")) _wakeGouacheMaterial.SetColor("_BaseColor", Color.white);
+                return _wakeGouacheMaterial;
+            }
+
             Shader gouache = Shader.Find("FreeGuy/GhibliGouacheLit");
             if (gouache == null && fallbackTemplate != null) gouache = fallbackTemplate.shader;
-            if (gouache == null) gouache = Shader.Find("Universal Render Pipeline/Lit");
+            if (gouache == null) gouache = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
             _wakeGouacheMaterial = new Material(gouache)
             {
                 name = "Mat_CorridorMovingWake_VCol",
-                enableInstancing = false
+                enableInstancing = false,
+                renderQueue = 2998
             };
             if (_wakeGouacheMaterial.HasProperty("_UseVertexColorAlbedo"))
             {
@@ -143,16 +163,107 @@ namespace FreeGuy.Simulation
             {
                 if (_cachedSampanWakeMesh == null)
                 {
-                    _cachedSampanWakeMesh = NaHangLandmarkSynthesizer.BuildWatercraftWakeMesh(compactSampan: true);
+                    _cachedSampanWakeMesh = BuildPolishedCurvedCArcWakeMesh(compactSampan: true);
                 }
                 return _cachedSampanWakeMesh;
             }
 
             if (_cachedCruiserWakeMesh == null)
             {
-                _cachedCruiserWakeMesh = NaHangLandmarkSynthesizer.BuildWatercraftWakeMesh(compactSampan: false);
+                _cachedCruiserWakeMesh = BuildPolishedCurvedCArcWakeMesh(compactSampan: false);
             }
             return _cachedCruiserWakeMesh;
+        }
+
+        private static Mesh BuildPolishedCurvedCArcWakeMesh(bool compactSampan)
+        {
+            GhibliMeshBuilder b = new GhibliMeshBuilder();
+            Color32 colCore = GhibliMeshBuilder.Hex("#ffffff");
+            Color32 colAqua = GhibliMeshBuilder.Hex("#9ef0e6");
+            Color32 colFade = new Color32(0, 0, 0, 255); // Screen blend: black dissolves cleanly to transparent
+
+            float scaleX = compactSampan ? 0.88f : 1.78f;
+            float scaleZ = compactSampan ? 1.0f : 1.85f;
+            float yLift = 0.032f;
+
+            // 1. Nested parabolic curved C-arc bow & hull-hugging wakes (port & starboard)
+            for (int arc = 0; arc < 3; arc++)
+            {
+                float arcStartZ = compactSampan ? (2.2f - arc * 1.45f) : (4.8f - arc * 2.5f);
+                float arcLenZ = (compactSampan ? 5.6f : 7.8f) + arc * 1.6f;
+                float baseHalfBeam = (compactSampan ? 0.56f : 1.18f) + arc * 0.24f;
+                float flareSpan = (compactSampan ? 1.25f : 1.85f) + arc * 0.42f;
+                float ribbonHalfW = (compactSampan ? 0.075f : 0.135f) * (1.0f - arc * 0.16f);
+                const int segs = 12;
+
+                for (int s = 0; s < segs; s++)
+                {
+                    float t0 = s / (float)segs;
+                    float t1 = (s + 1) / (float)segs;
+                    float fade0 = Mathf.Sin(Mathf.Pow(t0, 0.72f) * Mathf.PI);
+                    float fade1 = Mathf.Sin(Mathf.Pow(t1, 0.72f) * Mathf.PI);
+                    Color32 tint = arc == 0 ? colCore : colAqua;
+                    Color32 c0 = Color32.Lerp(colFade, tint, fade0 * (arc == 0 ? 0.94f : 0.72f));
+                    Color32 c1 = Color32.Lerp(colFade, tint, fade1 * (arc == 0 ? 0.94f : 0.72f));
+
+                    float z0 = arcStartZ - t0 * arcLenZ * scaleZ;
+                    float z1 = arcStartZ - t1 * arcLenZ * scaleZ;
+                    float x0 = (baseHalfBeam + Mathf.Sqrt(t0) * flareSpan) * scaleX;
+                    float x1 = (baseHalfBeam + Mathf.Sqrt(t1) * flareSpan) * scaleX;
+
+                    // Starboard & port curved C-arcs
+                    for (int side = -1; side <= 1; side += 2)
+                    {
+                        float sx0 = side * x0;
+                        float sx1 = side * x1;
+                        float hw0 = ribbonHalfW * (0.45f + 0.55f * fade0);
+                        float hw1 = ribbonHalfW * (0.45f + 0.55f * fade1);
+
+                        b.AddRibbonQuad(
+                            new Vector3(sx0 - hw0, yLift, z0),
+                            new Vector3(sx0 + hw0, yLift, z0),
+                            new Vector3(sx1 + hw1, yLift * 0.85f, z1),
+                            new Vector3(sx1 - hw1, yLift * 0.85f, z1),
+                            c0, c0, c1, c1,
+                            Vector2.zero, Vector2.zero, Vector2.zero, Vector2.zero,
+                            Vector3.up);
+                    }
+                }
+            }
+
+            // 2. Curved stern C-arc wash behind transom/rudder
+            float sternZ = compactSampan ? -4.1f : -8.2f;
+            float sternR = compactSampan ? 0.95f : 1.75f;
+            const int sternSegs = 10;
+            for (int s = 0; s < sternSegs; s++)
+            {
+                float u0 = s / (float)sternSegs;
+                float u1 = (s + 1) / (float)sternSegs;
+                float a0 = Mathf.Lerp(-Mathf.PI * 0.42f, Mathf.PI * 0.42f, u0);
+                float a1 = Mathf.Lerp(-Mathf.PI * 0.42f, Mathf.PI * 0.42f, u1);
+                float f0 = Mathf.Sin(u0 * Mathf.PI);
+                float f1 = Mathf.Sin(u1 * Mathf.PI);
+                Color32 sc0 = Color32.Lerp(colFade, colAqua, f0 * 0.78f);
+                Color32 sc1 = Color32.Lerp(colFade, colAqua, f1 * 0.78f);
+
+                Vector3 dir0 = new Vector3(Mathf.Sin(a0), 0f, -Mathf.Cos(a0));
+                Vector3 dir1 = new Vector3(Mathf.Sin(a1), 0f, -Mathf.Cos(a1));
+                Vector3 cPt0 = new Vector3(0f, yLift, sternZ) + dir0 * sternR;
+                Vector3 cPt1 = new Vector3(0f, yLift, sternZ) + dir1 * sternR;
+                float w0 = (compactSampan ? 0.08f : 0.14f) * (0.4f + 0.6f * f0);
+                float w1 = (compactSampan ? 0.08f : 0.14f) * (0.4f + 0.6f * f1);
+
+                b.AddRibbonQuad(
+                    cPt0 - dir0 * w0,
+                    cPt0 + dir0 * w0,
+                    cPt1 + dir1 * w1,
+                    cPt1 - dir1 * w1,
+                    sc0, sc0, sc1, sc1,
+                    Vector2.zero, Vector2.zero, Vector2.zero, Vector2.zero,
+                    Vector3.up);
+            }
+
+            return b.ToMesh(compactSampan ? "SampanCurvedCArcWake_Mesh" : "CruiserCurvedCArcWake_Mesh");
         }
 
         private Mesh GetOrBuildScooterBodyMesh()
@@ -608,11 +719,16 @@ namespace FreeGuy.Simulation
                     {
                         if (v.WakeTransform != null)
                         {
-                            // Keep moving V-wake skimming level on the water plane while pulsing softly with speed
-                            float wakeLenScale = Mathf.Clamp(v.SpeedMps * (v.IsSampan ? 0.24f : 0.19f), 0.76f, 1.24f)
+                            // Keep curved C-arc wake skimming level on the water plane while pulsing softly with speed
+                            float baseW = _heightSampler != null
+                                ? _heightSampler.SampleWaterSurfaceY(pos.x, pos.z)
+                                : pos.y;
+                            float heaveDelta = pos.y - baseW;
+                            float wakeLenScale = Mathf.Clamp(v.SpeedMps * (v.IsSampan ? 0.24f : 0.19f), 0.78f, 1.24f)
                                 * (1.0f + Mathf.Sin(timeSec * 4.1f + v.PhaseOffset) * 0.045f);
                             float wakeWidScale = 1.0f + Mathf.Cos(timeSec * 3.3f + v.PhaseOffset) * 0.035f;
-                            v.WakeTransform.localRotation = Quaternion.Euler(-v.SmoothedPitchDeg, 0f, -v.SmoothedRollDeg);
+                            v.WakeTransform.localPosition = new Vector3(0f, -heaveDelta, 0f);
+                            v.WakeTransform.localRotation = Quaternion.Inverse(Quaternion.Euler(v.SmoothedPitchDeg, 0f, v.SmoothedRollDeg));
                             v.WakeTransform.localScale = new Vector3(wakeWidScale, 1.0f, wakeLenScale);
                         }
                     }

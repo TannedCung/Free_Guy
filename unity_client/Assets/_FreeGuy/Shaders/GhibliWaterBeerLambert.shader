@@ -419,9 +419,48 @@ Shader "FreeGuy/GhibliWaterBeerLambert"
                 return silhouette;
             }
 
+            // Slackwater Shoal & Moored Sampan Cove Envelope (8 shoals + 3 sampans in Unity LH coordinates)
+            float SampleSlackwaterShoalEnvelope(float2 posXZ, float isRes)
+            {
+                if (isRes > 0.5)
+                {
+                    float s0 = 1.0 - smoothstep(14.0, 26.0, length(posXZ - float2(-244.0,  290.0))); // shoal_hao_nam_cove
+                    float s1 = 1.0 - smoothstep(15.0, 28.0, length(posXZ - float2( 522.0, -414.0))); // shoal_diem_cau_ca
+                    float s2 = 1.0 - smoothstep(13.0, 25.0, length(posXZ - float2( 538.0,  -12.0))); // shoal_eastern_island
+                    float s3 = 1.0 - smoothstep(15.0, 28.0, length(posXZ - float2(  16.0,  472.0))); // shoal_lang_chai_lagoon
+                    float s4 = 1.0 - smoothstep(14.0, 26.0, length(posXZ - float2( 232.0,  -62.0))); // shoal_dam_intake_cove
+                    return saturate(max(max(max(s0, s1), max(s2, s3)), s4));
+                }
+
+                float t0 = 1.0 - smoothstep(14.0, 26.0, length(posXZ - float2(-238.0, -162.0))); // shoal_dividing_mole_tailrace
+                float t1 = 1.0 - smoothstep(13.0, 25.0, length(posXZ - float2(-555.0, -354.0))); // shoal_con_nuoc_pool
+                float t2 = 1.0 - smoothstep(14.0, 28.0, length(posXZ - float2(-636.0, -435.0))); // shoal_gam_bridge_bar
+                float t3 = 1.0 - smoothstep(10.0, 22.0, length(posXZ - float2(-642.0, -412.0))); // sampan_gam_tailrace_angler
+                return saturate(max(max(t0, t1), max(t2, t3)));
+            }
+
+            // Warm honey-amber (#ffb84d) underwater lantern glow pools around moored sampans, piers & sheltered shoals
+            float SampleSlackwaterLanternPool(float2 posXZ, float isRes)
+            {
+                if (isRes > 0.5)
+                {
+                    float l0 = 1.0 - smoothstep(2.5, 17.5, length(posXZ - float2(-236.0,  296.0))); // sampan_hao_nam_angler
+                    float l1 = 1.0 - smoothstep(2.5, 17.5, length(posXZ - float2( 530.0, -412.0))); // sampan_diem_cau_ca_angler
+                    float l2 = 1.0 - smoothstep(4.0, 24.0, length(posXZ - float2(  16.0,  472.0))); // Làng Chài floating lanterns
+                    float l3 = 1.0 - smoothstep(3.0, 18.0, length(posXZ - float2(-244.0,  290.0))); // Hào Nam cove
+                    return saturate(max(max(l0, l1), max(l2, l3)));
+                }
+
+                float r0 = 1.0 - smoothstep(2.5, 18.0, length(posXZ - float2(-642.0, -412.0))); // sampan_gam_tailrace_angler
+                float r1 = 1.0 - smoothstep(3.0, 19.0, length(posXZ - float2(-555.0, -354.0))); // Cọn Nước / La Cà Quán pool
+                float r2 = 1.0 - smoothstep(3.0, 18.0, length(posXZ - float2(-238.0, -162.0))); // Dividing Mole pool
+                return saturate(max(r0, max(r1, r2)));
+            }
+
             // Habitat envelope covering Floating Aquaculture Coves (x in [-20..120], z in [400..560]) & Riverside Piers
             float SampleCoveAndPierFishHabitat(float2 posXZ, float isRes)
             {
+                float shoalEnv = SampleSlackwaterShoalEnvelope(posXZ, isRes);
                 if (isRes > 0.5)
                 {
                     float coveBox = smoothstep(-42.0, -16.0, posXZ.x) * (1.0 - smoothstep(116.0, 142.0, posXZ.x))
@@ -429,7 +468,7 @@ Shader "FreeGuy/GhibliWaterBeerLambert"
                     float dHaoNam = length(posXZ - float2(-284.85, 263.97));
                     float dCauCa  = length(posXZ - float2(494.59, -426.49));
                     float pierZones = max(1.0 - smoothstep(28.0, 66.0, dHaoNam), 1.0 - smoothstep(28.0, 66.0, dCauCa));
-                    return saturate(max(coveBox, pierZones));
+                    return saturate(max(max(coveBox, pierZones), shoalEnv));
                 }
 
                 // Downstream Sông Gâm riverside piers: La Cà Quán, Cọn Nước waterwheels, Tày Watermill & Bridge piers
@@ -438,12 +477,13 @@ Shader "FreeGuy/GhibliWaterBeerLambert"
                 float2 ab = segB - segA;
                 float tSeg = saturate(dot(posXZ - segA, ab) / max(1.0, dot(ab, ab)));
                 float dRiverCorridor = length(posXZ - (segA + ab * tSeg));
-                return 1.0 - smoothstep(36.0, 78.0, dRiverCorridor);
+                return saturate(max(1.0 - smoothstep(36.0, 78.0, dRiverCorridor), shoalEnv));
             }
 
             // Sheltered mirror cove / calm pond calmness factor [0..1] (high in coves, bays & quiet banks; lower in rapids)
             float SampleShelteredMirrorCalmness(float2 posXZ, float isRes, float rapidHotspot)
             {
+                float shoalEnv = SampleSlackwaterShoalEnvelope(posXZ, isRes);
                 if (isRes > 0.5)
                 {
                     float dHaoNam = length(posXZ - float2(-284.85, 263.97));
@@ -452,13 +492,13 @@ Shader "FreeGuy/GhibliWaterBeerLambert"
                     float shelteredCove = max(
                         max(1.0 - smoothstep(35.0, 130.0, dHaoNam), 1.0 - smoothstep(35.0, 130.0, dCauCa)),
                         1.0 - smoothstep(45.0, 145.0, dLangChai));
-                    return saturate(0.66 + 0.32 * shelteredCove);
+                    return saturate(0.68 + 0.30 * max(shelteredCove, shoalEnv));
                 }
 
                 float dCafe = length(posXZ - float2(-551.6, -405.3));
                 float dMill = length(posXZ - float2(-492.0, -380.0));
                 float riversidePool = max(1.0 - smoothstep(18.0, 68.0, dCafe), 1.0 - smoothstep(18.0, 62.0, dMill));
-                return saturate((0.28 + 0.44 * riversidePool) * (1.0 - saturate(rapidHotspot) * 0.78));
+                return saturate((0.30 + 0.48 * max(riversidePool, shoalEnv)) * (1.0 - saturate(rapidHotspot) * 0.72));
             }
 
             Varyings vert(Attributes IN)
@@ -555,23 +595,33 @@ Shader "FreeGuy/GhibliWaterBeerLambert"
                     (1.0 - smoothstep(14.0, 88.0, dBridge)) * 0.68);
 
                 float mirrorCalm01 = SampleShelteredMirrorCalmness(IN.positionWS.xz, isRes, rapidHotspot);
+                float shoalMask = SampleSlackwaterShoalEnvelope(IN.positionWS.xz, isRes);
+                float effectiveDepthM = lerp(depthM, min(depthM, 2.15), shoalMask * 0.85);
+                float crystalShallow01 = 1.0 - smoothstep(1.35, 2.65, effectiveDepthM);
 
-                // 1. Vivid Kazuo Oga Beer-Lambert Optical Absorption (Ref 6, Ref 8 & Ref 9):
-                //    Vivid jade-turquoise (#59cbc4) / crystal aqua (#8bd8e8) -> Mid cerulean-teal (#1e8898) -> Deep pond cobalt (#155373)
-                half3 vividTurqPigment = GhibliSRGB(0.349, 0.796, 0.769); // #59cbc4 (Ref 9 vivid turquoise)
-                half3 crystalAquaShoal = GhibliSRGB(0.545, 0.847, 0.910); // #8bd8e8 (Ref 8 sunlit stream clarity)
+                // 1. Lush Slackwater Emerald-Jade Beer-Lambert Optical Absorption:
+                //    Crystal shallow emerald (#44c298) -> deep jade (#1c7a78) for signedDepthM < 2.6,
+                //    transitioning cleanly into mid river teal (#1e8898) -> deep cobalt-emerald (#155373).
+                half3 emeraldShallow   = GhibliSRGB(0.267, 0.761, 0.596); // #44c298
+                half3 deepJade         = GhibliSRGB(0.110, 0.478, 0.471); // #1c7a78
+                half3 vividTurqPigment = GhibliSRGB(0.349, 0.796, 0.769); // #59cbc4
+                half3 crystalAquaShoal = GhibliSRGB(0.545, 0.847, 0.910); // #8bd8e8
                 half3 midPigment       = GhibliSRGB(0.118, 0.533, 0.596); // #1e8898
-                half3 deepPigment      = GhibliSRGB(0.082, 0.325, 0.451); // #155373 (Ref 6 deep pond cobalt-emerald)
+                half3 deepPigment      = GhibliSRGB(0.082, 0.325, 0.451); // #155373
 
-                half3 colShallow = lerp(vividTurqPigment, (half3)_ShallowColor.rgb, 0.35h);
-                colShallow = lerp(colShallow, crystalAquaShoal, (half)(isTail * 0.32));
-                half3 colMid     = lerp(midPigment,       (half3)_MidColor.rgb,     0.35h);
-                half3 colDeep    = lerp(deepPigment,      (half3)_DeepColor.rgb,    0.35h);
+                float jadeT = saturate(effectiveDepthM / 2.6);
+                half3 slackwaterJade = lerp(emeraldShallow, deepJade, (half)smoothstep(0.0, 1.0, jadeT));
 
-                float tMid  = saturate(1.0 - exp(-depthM * 0.62));
-                float tDeep = saturate(1.0 - exp(-max(0.0, depthM - 1.30) * 0.30));
+                half3 colShallow = lerp(emeraldShallow, lerp(vividTurqPigment, (half3)_ShallowColor.rgb, 0.35h), 0.32h);
+                colShallow = lerp(colShallow, crystalAquaShoal, (half)(isTail * 0.22));
+                half3 colMid     = lerp(deepJade, lerp(midPigment, (half3)_MidColor.rgb, 0.35h), 0.38h);
+                half3 colDeep    = lerp(deepPigment, (half3)_DeepColor.rgb, 0.35h);
+
+                float tMid  = saturate(1.0 - exp(-effectiveDepthM * 0.58));
+                float tDeep = saturate(1.0 - exp(-max(0.0, effectiveDepthM - 1.45) * 0.32));
                 half3 dayWaterBody = lerp(colShallow, colMid, (half)tMid);
-                dayWaterBody = lerp(dayWaterBody, colDeep, (half)(tDeep * 0.94));
+                dayWaterBody = lerp(dayWaterBody, slackwaterJade, (half)(crystalShallow01 * 0.65));
+                dayWaterBody = lerp(dayWaterBody, colDeep, (half)(tDeep * (1.0 - crystalShallow01 * 0.70) * 0.92));
 
                 // 2. Glitch-Free Dual-Phase Cosine Valve Flow Advection (zero UV stretch or loop snap!)
                 float cycleRate = lerp(0.115, 0.068, isRes);
@@ -657,18 +707,18 @@ Shader "FreeGuy/GhibliWaterBeerLambert"
                 float clearSunMask = (1.0 - overcast * 0.85);
 
                 // 2.5 Crystal-Clear Shallow Pebble-Bed Refraction (depth < 1.25m, Ref 8 & mountain/riverside streams!)
-                float shallowPebbleGate = (1.0 - smoothstep(0.58, 1.26, depthM)) * smoothstep(0.02, 0.12, depthM);
+                float shallowPebbleGate = (1.0 - smoothstep(0.58, 1.38, effectiveDepthM)) * smoothstep(0.02, 0.12, effectiveDepthM);
                 float pebbleDistFade = 1.0 - smoothstep(58.0, 128.0, camDist);
                 if ((quality >= 1.5 || camDist < 38.0) && shallowPebbleGate > 0.005 && pebbleDistFade > 0.005)
                 {
-                    float2 refractXZ = IN.positionWS.xz + nWS.xz * (depthM * 0.56) - sunDir.xz * (depthM * 0.24);
+                    float2 refractXZ = IN.positionWS.xz + nWS.xz * (effectiveDepthM * 0.56) - sunDir.xz * (effectiveDepthM * 0.24);
                     float sandBarMask = 0.0;
                     half3 pebbleBedCol = SampleGhibliSubmergedPebbleBed(refractXZ, sunDir.xz, dayF, sandBarMask);
 
-                    // Tint refracted pebbles through vivid crystal-aqua / jade-turquoise Beer-Lambert water column
-                    half3 waterVeilTint = lerp(vividTurqPigment, crystalAquaShoal, (half)(0.45 + 0.40 * sandBarMask));
-                    float beerTransmittance = exp(-depthM * 1.15) * (0.64 + 0.22 * isTail);
-                    half3 refractedShoal = lerp(dayWaterBody, lerp(pebbleBedCol, pebbleBedCol * waterVeilTint * 1.48h, 0.42h), (half)beerTransmittance);
+                    // Tint refracted pebbles through vivid crystal-aqua / emerald-jade Beer-Lambert water column
+                    half3 waterVeilTint = lerp(emeraldShallow, crystalAquaShoal, (half)(0.38 + 0.42 * sandBarMask));
+                    float beerTransmittance = exp(-effectiveDepthM * 1.05) * (0.66 + 0.22 * isTail);
+                    half3 refractedShoal = lerp(dayWaterBody, lerp(pebbleBedCol, pebbleBedCol * waterVeilTint * 1.44h, 0.44h), (half)beerTransmittance);
                     dayWaterBody = lerp(dayWaterBody, refractedShoal, (half)(shallowPebbleGate * pebbleDistFade * (1.0 - rapidHotspot * 0.65)));
                 }
 
@@ -686,22 +736,22 @@ Shader "FreeGuy/GhibliWaterBeerLambert"
                     half3 celIndigoShadow    = GhibliSRGB(0.118, 0.286, 0.408); // #1e4968 crisp Ref 8 cel indigo shadow
 
                     half3 collarPigment = lerp(viridianBankCollar, celIndigoShadow, (half)(0.46 + 0.42 * celShadowStep));
-                    float collarStrength = bankCollarBand * (0.34 + 0.48 * celShadowStep) * (0.45 + 0.55 * mirrorCalm01) * dayF;
-                    dayWaterBody = lerp(dayWaterBody, collarPigment, (half)clamp(collarStrength, 0.0, 0.68));
+                    float collarStrength = bankCollarBand * (0.30 + 0.42 * celShadowStep) * (0.45 + 0.55 * mirrorCalm01) * dayF;
+                    dayWaterBody = lerp(dayWaterBody, collarPigment, (half)clamp(collarStrength, 0.0, 0.58));
                 }
 
                 // 3. Diurnal & Magical Studio Ghibli Spirit-River Night Illumination
-                half3 nightShallow = GhibliSRGB(0.20, 0.66, 0.64);
+                half3 nightShallow = GhibliSRGB(0.18, 0.62, 0.58);
                 half3 nightMid     = GhibliSRGB(0.09, 0.38, 0.44);
                 half3 nightDeep    = GhibliSRGB(0.04, 0.18, 0.28);
-                half3 nightWaterBody = lerp(nightMid, nightShallow, (half)exp(-depthM * 0.65));
+                half3 nightWaterBody = lerp(nightMid, nightShallow, (half)exp(-effectiveDepthM * 0.65));
                 nightWaterBody = lerp(nightWaterBody, nightDeep, (half)(tDeep * 0.85));
 
                 half3 waterCol = lerp(dayWaterBody * (half)dayRadiance, nightWaterBody, (half)(nightGlow * 0.88));
 
                 // Sunlit shallow Voronoi caustic facets + nocturnal aqua current threads
                 float vorFacet = smoothstep(0.58, 0.86, vor);
-                float shallowCaustic = vorFacet * exp(-depthM * 0.55);
+                float shallowCaustic = vorFacet * exp(-effectiveDepthM * 0.55);
                 waterCol += colShallow * (half)(shallowCaustic * 0.20 * dayF * (1.0 - overcast * 0.6));
                 waterCol += GhibliSRGB(0.32, 0.84, 0.80) * (half)(nightGlow * (shallowCaustic * 0.18 + currentRibbon * 0.36));
 
@@ -711,12 +761,12 @@ Shader "FreeGuy/GhibliWaterBeerLambert"
                 waterCol = lerp(waterCol, streamTint, (half)clamp(currentRibbon * 0.50 * dayF, 0.0, 0.48));
 
                 // 3.5 Clear Shallow Cove & Pier Underwater Caustic Dapples, White Y-Network Caustics (Ref 9) & Fish Silhouettes
-                float clearShallowBand = smoothstep(0.14, 0.48, depthM) * (1.0 - smoothstep(3.45, 4.50, depthM));
+                float clearShallowBand = smoothstep(0.14, 0.48, effectiveDepthM) * (1.0 - smoothstep(3.45, 4.50, effectiveDepthM));
                 float underDistFade = 1.0 - smoothstep(78.0, 145.0, camDist);
                 if (quality >= 0.5 && clearShallowBand > 0.004 && underDistFade > 0.004)
                 {
                     float habitatMask = SampleCoveAndPierFishHabitat(IN.positionWS.xz, isRes);
-                    float2 seabedXZ = IN.positionWS.xz - sunDir.xz * (depthM * 0.34) + nWS.xz * (depthM * 0.52);
+                    float2 seabedXZ = IN.positionWS.xz - sunDir.xz * (effectiveDepthM * 0.34) + nWS.xz * (effectiveDepthM * 0.52);
 
                     // Delicate sunlit refracted seabed caustic web
                     float causA = GhibliWaterVoronoi(seabedXZ * 0.38, 1.32);
@@ -729,7 +779,7 @@ Shader "FreeGuy/GhibliWaterBeerLambert"
                     waterCol += causticPigment * (half)(causticDapple * 0.18 * causticWeight);
 
                     // Crisp white Y-shaped surface caustic network (Ref 9 vivid turquoise pond & clear stream margins)
-                    float yCausticFade = (1.0 - smoothstep(38.0, 92.0, camDist)) * (1.0 - smoothstep(2.1, 3.3, depthM));
+                    float yCausticFade = (1.0 - smoothstep(38.0, 92.0, camDist)) * (1.0 - smoothstep(2.1, 3.3, effectiveDepthM));
                     if (yCausticFade > 0.01 && (quality >= 1.5 || camDist < 38.0))
                     {
                         float yLine = SampleGhibliWhiteYCaustic(IN.positionWS.xz, nWS.xz, _FreeGuyTime);
@@ -741,7 +791,7 @@ Shader "FreeGuy/GhibliWaterBeerLambert"
                     }
 
                     // Subtle swimming dark-teal fish silhouettes near floating aquaculture coves & riverside piers
-                    float fishDepthGate = smoothstep(0.40, 0.72, depthM);
+                    float fishDepthGate = smoothstep(0.40, 0.72, effectiveDepthM);
                     float fishEnv = fishDepthGate * clearShallowBand * underDistFade * habitatMask * (1.0 - rapidHotspot * 0.85);
                     if (fishEnv > 0.01 && (quality >= 1.5 || camDist < 38.0))
                     {
@@ -755,8 +805,29 @@ Shader "FreeGuy/GhibliWaterBeerLambert"
                         half3 deepFishTeal = GhibliSRGB(0.039, 0.196, 0.247);
                         half3 dorsalGlint  = GhibliSRGB(0.098, 0.314, 0.325);
                         half3 fishCol = lerp(deepFishTeal, dorsalGlint, (half)(saturate(causticDapple) * 0.35 * dayF));
-                        float depthVeil = lerp(0.44, 0.24, saturate((depthM - 0.5) / 3.8));
+                        float depthVeil = lerp(0.44, 0.24, saturate((effectiveDepthM - 0.5) / 3.8));
                         waterCol = lerp(waterCol, fishCol, (half)(fishMask * depthVeil * lerp(0.55, 1.0, dayF)));
+                    }
+                }
+
+                // 3.8 Sunset / Night Honey-Amber (#ffb84d) Underwater Lantern Glow when _FreeGuyAtmosphereExtra.x > 0.45
+                float lanternAlphaBoost = 0.0;
+                float noctExtra = _FreeGuyAtmosphereExtra.x;
+                if (noctExtra > 0.45)
+                {
+                    float lanternGate = smoothstep(0.45, 0.72, noctExtra);
+                    float lanternPool = SampleSlackwaterLanternPool(IN.positionWS.xz, isRes);
+                    float shallowLantern = (1.0 - smoothstep(0.45, 2.75, effectiveDepthM)) * smoothstep(0.02, 0.18, depthM);
+                    float lanternNoise = 0.86 + 0.14 * sin(_FreeGuyTime * 2.85 + IN.positionWS.x * 0.35 - IN.positionWS.z * 0.28);
+                    float lanternField = saturate(max(lanternPool * 0.92, shallowLantern * (0.34 + 0.66 * shoalMask))) * lanternGate * lanternNoise;
+                    if (lanternField > 0.005)
+                    {
+                        half3 honeyAmber = GhibliSRGB(1.000, 0.722, 0.302); // #ffb84d
+                        half3 amberCore  = GhibliSRGB(1.000, 0.860, 0.520);
+                        half3 lanternCol = lerp(honeyAmber, amberCore, (half)smoothstep(0.45, 0.95, lanternField));
+                        waterCol = lerp(waterCol, lanternCol, (half)clamp(lanternField * 0.64, 0.0, 0.64));
+                        waterCol += honeyAmber * (half)(lanternField * 0.28);
+                        lanternAlphaBoost = lanternField * 0.22;
                     }
                 }
 
@@ -817,13 +888,43 @@ Shader "FreeGuy/GhibliWaterBeerLambert"
                     waterCol += sparkleTint * (half)(sparkles * sunCorridor * sparkleDistFade * clearSunMask * (0.32 + 0.88 * dayF));
                 }
 
-                // 6. Thin Bright-White Beaded Shoreline Lace (Ref 8) + Curved Stream Ribbons & Boulder V-Wakes (#62)
+                // 5.5 Crisp 2-Step Cel Sun-Ripple Ribbons (#ffffff core + #9ef0e6 aqua rim)
+                float celRibbonFade = (1.0 - smoothstep(48.0, 130.0, camDist)) * smoothstep(0.06, 0.28, depthM);
+                float celRimMask = 0.0;
+                float celCoreMask = 0.0;
+                if (quality >= 0.5 && celRibbonFade > 0.004)
+                {
+                    float2 rAxis = normalize(float2(-windDir.y, windDir.x) + perpDir * 0.25);
+                    float2 rPerp = float2(-rAxis.y, rAxis.x);
+                    float2 rCoord = float2(dot(IN.positionWS.xz, rPerp) * 0.55, dot(IN.positionWS.xz, rAxis) * 1.35);
+                    float rWarp = GhibliFbm2D(IN.positionWS.xz * 0.22 - windDir * (_FreeGuyTime * 0.16));
+                    float rFine = GhibliNoise2D(rCoord * 0.95 + float2(rWarp * 2.4, -_FreeGuyTime * 0.38));
+                    float rWave = 0.5 + 0.5 * sin(rCoord.y * 1.65 + rWarp * 5.2 - _FreeGuyTime * 1.75);
+                    float rCluster = smoothstep(0.36, 0.64, GhibliFbm2D(IN.positionWS.xz * 0.12 + float2(4.2, -3.1) - windDir * (_FreeGuyTime * 0.05)));
+                    float rSignal = (rWave * 0.46 + rFine * 0.54) * (0.58 + 0.42 * rCluster);
+                    float sunRibbonGate = celRibbonFade * (0.36 + 0.64 * mirrorCalm01) * (0.18 + 0.82 * dayF) * clearSunMask;
+                    celRimMask  = smoothstep(0.685, 0.715, rSignal) * sunRibbonGate;
+                    celCoreMask = smoothstep(0.755, 0.785, rSignal) * sunRibbonGate;
+
+                    half3 celAquaRim = GhibliSRGB(0.620, 0.941, 0.902); // #9ef0e6
+                    half3 celCoreWhite = half3(1.0h, 1.0h, 1.0h);       // #ffffff
+                    half3 rimLit = lerp(GhibliSRGB(0.45, 0.78, 0.78), celAquaRim, (half)smoothstep(0.08, 0.65, dayF));
+                    half3 coreLit = lerp(GhibliSRGB(0.78, 0.94, 0.96), celCoreWhite, (half)smoothstep(0.08, 0.65, dayF));
+                    waterCol = lerp(waterCol, rimLit, (half)(celRimMask * 0.85));
+                    waterCol = lerp(waterCol, coreLit, (half)(celCoreMask * 0.95));
+                }
+
+                // 6. Crisp Shoreline & Boulder Cel-Foam Collars + Curved Stream Ribbons & Boulder V-Wakes (#62)
                 float brushGrain = GhibliBrushGrain(IN.positionWS.xz * 0.30 + flowDir * (_FreeGuyTime * 0.20));
                 float beadScallop = GhibliNoise2D(IN.positionWS.xz * 0.95 + flowDir * (_FreeGuyTime * 0.35));
 
-                // Thin, crisp beaded bright-white shoreline foam lace (Ref 8 top-left bank)
-                float immediateLip = (1.0 - smoothstep(0.01, 0.19, depthM))
-                    * smoothstep(0.28, 0.62, beadScallop * 0.65 + brushGrain * 0.35);
+                // 2-step cel shoreline & emerging-rock foam collar (#9ef0e6 outer aqua step + #ffffff inner lip)
+                float collarBreath = sin(_FreeGuyTime * 1.95 - depthM * 12.0 + beadScallop * 3.8) * 0.035;
+                float collarDepth = max(0.0, depthM + collarBreath);
+                float celCollarOuter = (1.0 - smoothstep(0.22, 0.42, collarDepth))
+                    * smoothstep(0.24, 0.48, beadScallop * 0.55 + brushGrain * 0.45);
+                float immediateLip = (1.0 - smoothstep(0.02, 0.21, collarDepth))
+                    * smoothstep(0.26, 0.56, beadScallop * 0.65 + brushGrain * 0.35);
                 float shoreZone = (1.0 - smoothstep(0.05, 1.18, depthM)) * smoothstep(0.02, 0.06, depthM);
                 float ringWave = sin(depthM * 15.5 - _FreeGuyTime * 2.15 + (rA - 0.5) * 1.75 + (brushGrain - 0.5) * 1.1);
                 float lapRings = smoothstep(0.56, 0.90, ringWave) * shoreZone * smoothstep(0.32, 0.74, brushGrain);
@@ -837,20 +938,21 @@ Shader "FreeGuy/GhibliWaterBeerLambert"
                     boulderWake = SampleStreamBoulderVWakes(IN.positionWS.xz, flowDir, perpDir, _FreeGuyTime) * streamWakeBand;
                 }
 
-                // Aerated turquoise (#9be0dc) under-foam halo beneath boulder V-wakes & shoreline lace
-                float turqUnderlay = clamp(boulderWake.x * 0.68 + currentRibbon * 0.35 + immediateLip * 0.28, 0.0, 0.72);
-                waterCol = lerp(waterCol, aeratedTurquoise * (half)dayRadiance, (half)(turqUnderlay * dayF * 0.52));
+                // Aerated turquoise (#9be0dc / #9ef0e6) under-foam halo beneath boulder V-wakes & shoreline cel-foam collars
+                half3 celFoamCollarAqua = GhibliSRGB(0.620, 0.941, 0.902); // #9ef0e6
+                float turqUnderlay = clamp(boulderWake.x * 0.68 + currentRibbon * 0.35 + celCollarOuter * 0.85, 0.0, 0.86);
+                waterCol = lerp(waterCol, lerp(aeratedTurquoise, celFoamCollarAqua, (half)celCollarOuter) * (half)dayRadiance, (half)(turqUnderlay * (0.28 + 0.58 * dayF)));
 
                 float rapidWhitewater = smoothstep(0.32, 0.74, currentRibbon) * (0.14 + 0.68 * rapidHotspot);
                 float stormWhitecaps = smoothstep(0.72, 0.89, (rA + rB) * 0.5) * smoothstep(0.55, 0.95, windStr) * 0.28;
                 float foamFactor = clamp(
-                    immediateLip * 0.92 + lapRings * 0.56 + boulderWake.y * 0.88 + rapidWhitewater + stormWhitecaps,
+                    immediateLip * 0.95 + lapRings * 0.56 + boulderWake.y * 0.88 + rapidWhitewater + stormWhitecaps,
                     0.0,
-                    0.95);
+                    0.96);
 
-                half3 crispGouacheWhite = lerp((half3)_FoamColor.rgb, GhibliSRGB(0.980, 0.992, 0.969), 0.65h); // #fafdf7
-                half3 dayFoam = crispGouacheWhite * (half)lerp(0.72, 1.0, overcast * 0.45);
-                half3 nightFoam = GhibliSRGB(0.42, 0.78, 0.82);
+                half3 crispGouacheWhite = lerp((half3)_FoamColor.rgb, half3(1.0h, 1.0h, 1.0h), 0.75h); // #ffffff
+                half3 dayFoam = crispGouacheWhite * (half)lerp(0.78, 1.0, overcast * 0.35);
+                half3 nightFoam = GhibliSRGB(0.46, 0.80, 0.84);
                 half3 foamRadiance = lerp(nightFoam, dayFoam, (half)smoothstep(0.06, 0.68, dayF));
                 waterCol = lerp(waterCol, foamRadiance, (half)foamFactor);
 
@@ -863,11 +965,16 @@ Shader "FreeGuy/GhibliWaterBeerLambert"
                     waterCol = lerp(waterCol, skyHor, (half)(farWaterFade * 0.88));
                 }
 
-                // Smooth shoreline feather right at signedDepthM -> 0m (zero jagged stair-step aliasing!)
-                half alpha = (half)clamp(
-                    smoothstep(-0.04, 0.24, signedDepthM) * lerp(0.82, 0.98, saturate(depthM * 0.52)) + foamFactor * 0.48,
-                    0.0,
-                    0.98);
+                // Crystal-clear optical transmittance for signedDepthM < 2.6 so Queue 2980..2986 boulders, kelp, carp & rays read vividly,
+                // while cel sun-ripple ribbons & cel-foam collars boost surface alpha crisply and deep water (> 2.6m) stays richly opaque.
+                float edgeFeather = smoothstep(-0.04, 0.22, signedDepthM);
+                float tCrystal = smoothstep(1.95, 2.85, effectiveDepthM);
+                float shallowBeerAlpha = lerp(0.30, 0.50, saturate(effectiveDepthM / 2.6));
+                float deepBeerAlpha = lerp(0.50, 0.95, saturate(1.0 - exp(-max(0.0, effectiveDepthM - 1.80) * 0.42)));
+                float distAlphaBoost = smoothstep(150.0, 420.0, camDist) * 0.32 * (1.0 - shoalMask * 0.65);
+                float beerOpacity = saturate(lerp(shallowBeerAlpha, deepBeerAlpha, tCrystal) + distAlphaBoost);
+                float surfaceOpaqueBoost = saturate(foamFactor * 0.76 + celRimMask * 0.62 + celCoreMask * 0.82 + celCollarOuter * 0.45 + lanternAlphaBoost);
+                half alpha = (half)clamp(edgeFeather * lerp(beerOpacity, 0.97, surfaceOpaqueBoost), 0.0, 0.98);
                 return half4(waterCol, alpha);
             }
             ENDHLSL

@@ -6,19 +6,12 @@ using UnityEngine.Rendering;
 namespace FreeGuy.World
 {
     /// <summary>
-    /// Zero-GC Unity 6 URP runtime director for the 5 Studio Ghibli Vivid Koi Ponds &amp; Crystal Stream-Pools
-    /// defined in the cross-engine manifest <c>ghibli_vivid_ponds.json</c>:
-    ///  1. La Cà Quán Riverside Koi Garden Pond (Ref 9 — vivid jade-turquoise #59cbc4, 7 Kohaku Koi)
-    ///  2. Tày Watermill &amp; Forge Clear Stream Pool &amp; Stepped Weir (Ref 8 — pale-aqua sandbar #bee9ee,
-    ///     deep-indigo weir curtain #153758 + beaded white foam lace #ffffff, driftwood logs #9b8c82,
-    ///     swaying underwater ribbon eelgrass #56a872, 6 dappled mountain stream fish)
-    ///  3. Nà Tông Stilt Village Spring Pond (Ref 9 — vivid turquoise spring basin, 6 orange/white/gold Koi)
-    ///  4. Cây Nêu Meadow Creek Crossing Pool (Ref 8 — sunlit creek pool, driftwood logs, eelgrass, weir foam)
-    ///  5. Hào Nam Sheltered Crystal Cove Shoal (Ref 9 — vivid aqua-jade cove shoal beside Hào Nam Pier, 8 Koi)
-    ///
-    /// Flips Three.js right-handed [x, z] into left-handed Unity (+X = East, +Z = North via z_unity = -z_three),
-    /// synthesizes Kazuo Oga gouache meshes, and animates 3-segment carangiform S-wave Koi + phase-locked
-    /// crisp offset dark-teal floor shadows (#1e4c54) using preallocated Matrix4x4[] arrays with 0 B per-frame GC.
+    /// Zero-GC Unity 6 URP runtime director for the Studio Ghibli Vivid Koi Ponds, Crystal Stream-Pools,
+    /// 8 Slackwater crystal-water shoal reefs (depth-tinted boulders, waterline cel-foam collars, swaying
+    /// 3D kelp, ochre reeds, V-notched lily pads + pink/cream lotus blooms, orange/gold carp schools,
+    /// 12 deep spotted Cá Lăng / ray silhouettes, 6 back-floating river otters), and 3 moored wooden
+    /// sampan anglers with tapered bamboo rods, taut lines, bobbers, concentric expanding ripple rings,
+    /// and curved C-arc wakes from <c>Resources/ghibli_vivid_ponds.json</c>.
     /// </summary>
     public sealed class GhibliVividPondKoiDirector : MonoBehaviour
     {
@@ -30,6 +23,8 @@ namespace FreeGuy.World
         private static readonly int IdSunDir = Shader.PropertyToID("_FreeGuySunDir");
         private static readonly int IdAtmosphereExtra = Shader.PropertyToID("_FreeGuyAtmosphereExtra");
         private static readonly int IdQualityLevel = Shader.PropertyToID("_FreeGuyQualityLevel");
+
+        private static readonly Vector2 SmoothUv = new Vector2(2.0f, 0.0f);
 
         #region Cross-Engine JSON Schema (ghibli_vivid_ponds.json)
 
@@ -86,6 +81,51 @@ namespace FreeGuy.World
         }
 
         [Serializable]
+        public sealed class SlackwaterConfigJson
+        {
+            public float crystalShallowDepthM = 2.6f;
+            public int kelpBladesPerShoal = 26;
+            public int reedsPerShoal = 14;
+            public int lilyPadsPerShoal = 12;
+            public int lotusBloomsPerShoal = 4;
+            public int carpPerShoal = 9;
+            public int submergedBouldersPerShoal = 14;
+            public int deepShadowRayCountTotal = 12;
+            public int riverOtterCountTotal = 6;
+            public int celRibbonCountPerShoal = 10;
+        }
+
+        [Serializable]
+        public sealed class SlackwaterShoalJson
+        {
+            public string id;
+            public string name;
+            public string landmarkId;
+            public float[] centerXZ;
+            public float radiusM = 14.0f;
+            public float waterSurfaceY = 92.0f;
+            public float yawRad;
+            public int otterCount;
+            public bool hasReedPatch = true;
+            public bool hasLilyPads = true;
+        }
+
+        [Serializable]
+        public sealed class MooredSampanAnglerJson
+        {
+            public string id;
+            public string anglerName;
+            public string role;
+            public string landmarkId;
+            public float[] posXZ;
+            public float waterSurfaceY = 92.0f;
+            public float yawRad;
+            public float[] bobberOffsetXZ;
+            public string shirtHex = "#2f4e6d";
+            public string hatType = "conical_non_la";
+        }
+
+        [Serializable]
         public sealed class VividPondsPaletteJson
         {
             public string vividTurquoiseBedHex = "#59cbc4";
@@ -120,6 +160,14 @@ namespace FreeGuy.World
             public string streamFishSlateHex = "#2c3f4f";
             public string fishFloorShadowHex = "#1e4c54";
             public float fishFloorShadowBaseOpacity = 0.52f;
+            public string slackwaterEmeraldShallowHex = "#44c298";
+            public string slackwaterDeepJadeHex = "#1c7a78";
+            public string slackwaterHighlightRibbonHex = "#9ef0e6";
+            public string slackwaterTwilightLanternAmberHex = "#ffb84d";
+            public string slackwaterLotusPinkHex = "#f48fa4";
+            public string slackwaterLotusCreamHex = "#fff4e0";
+            public string slackwaterOtterPeltHex = "#5a4130";
+            public string slackwaterRayShadowHex = "#1a3c42";
         }
 
         [Serializable]
@@ -137,11 +185,16 @@ namespace FreeGuy.World
             public string version = "1.0.0";
             public string coordinateSystem = "unity_left_handed_y_up";
             public VividPondsPaletteJson palette = new VividPondsPaletteJson();
+            public SlackwaterConfigJson slackwaterConfig = new SlackwaterConfigJson();
+            public SlackwaterShoalJson[] slackwaterShoals = Array.Empty<SlackwaterShoalJson>();
+            public MooredSampanAnglerJson[] mooredSampanAnglers = Array.Empty<MooredSampanAnglerJson>();
             public VividPondQualityScalingJson qualityScaling = new VividPondQualityScalingJson();
             public VividPondZoneJson[] ponds = Array.Empty<VividPondZoneJson>();
         }
 
         #endregion
+
+        #region Preallocated Runtime Structs
 
         private struct PondRuntimeData
         {
@@ -158,7 +211,8 @@ namespace FreeGuy.World
         private struct FishRuntimeSlot
         {
             public int PondIndex;
-            public byte SpeciesIndex; // 0 = Kohaku Koi, 1 = Gold Koi, 2 = Stream Fish
+            public bool IsShoalCarp;
+            public byte SpeciesIndex; // 0 = Kohaku Koi, 1 = Gold Koi, 2 = Dappled Stream Fish
             public float OrbitPhase0;
             public float OrbitSpeedRadS;
             public float LobeHarmonicPhase;
@@ -169,6 +223,7 @@ namespace FreeGuy.World
             public float BodyLengthM;
             public float SwimPhase;
             public float WaveFreq;
+            public Vector2 CenterOffsetLocal;
             public Vector3 LastFishPosWS;
             public Vector3 LastShadowPosWS;
             public float LastYawRad;
@@ -183,6 +238,94 @@ namespace FreeGuy.World
             public float DriftRadiusM;
             public float Speed;
         }
+
+        private struct ShoalRuntimeData
+        {
+            public Vector2 CenterXZ;
+            public float RadiusM;
+            public float WaterSurfaceY;
+            public float YawRad;
+            public float CosYaw;
+            public float SinYaw;
+            public float SeedPhase;
+            public int OtterCount;
+            public bool HasReedPatch;
+            public bool HasLilyPads;
+        }
+
+        private struct RayRuntimeSlot
+        {
+            public int ShoalIndex;
+            public float OrbitPhase0;
+            public float OrbitSpeedRadS;
+            public float RadiusFracA;
+            public float RadiusFracB;
+            public float DirectionSign;
+            public float SubmergeDepthM;
+            public float BodyScale;
+            public float TailPhase;
+            public float TailFreq;
+            public Vector2 LocalBiasXZ;
+        }
+
+        private struct OtterRuntimeSlot
+        {
+            public Vector2 AnchorXZ;
+            public float WaterSurfaceY;
+            public float OrbitRadiusM;
+            public float OrbitPhase0;
+            public float OrbitSpeed;
+            public float BobPhase;
+            public float BaseYawDeg;
+            public float Scale;
+            public Vector3 CurrentPosWS;
+        }
+
+        private struct FoamCollarSlot
+        {
+            public Vector3 CenterWS;
+            public float Radius;
+            public float Phase;
+            public float BaseYawDeg;
+        }
+
+        private struct SwayPlantSlot
+        {
+            public Vector3 BasePosWS;
+            public float BaseYawDeg;
+            public float ScaleX;
+            public float ScaleY;
+            public float Phase;
+            public float SwayAmpDeg;
+            public float BobAmpM;
+        }
+
+        private struct SampanRuntimeSlot
+        {
+            public Vector2 PosXZ;
+            public float WaterSurfaceY;
+            public float YawDeg;
+            public Vector2 BobberWorldXZ;
+            public Vector3 RodTipLocalPos;
+            public float Phase;
+            public Transform SampanRoot;
+            public Transform LineTransform;
+            public Transform BobberTransform;
+            public Vector3 WakePosWS;
+            public float WakeYawDeg;
+        }
+
+        private struct RippleRingSlot
+        {
+            public int SourceKind; // 0 = sampan bobber, 1 = floating otter
+            public int SourceIndex;
+            public float PhaseOffset;
+            public float Speed;
+            public float MinRadius;
+            public float MaxRadius;
+        }
+
+        #endregion
 
         [Header("Cross-Engine Manifest & Optional Terrain Assets")]
         [SerializeField] private TextAsset pondManifestAsset = null;
@@ -214,11 +357,51 @@ namespace FreeGuy.World
         private Matrix4x4[] _shadowMidMatrices = Array.Empty<Matrix4x4>();
         private Matrix4x4[] _shadowTailMatrices = Array.Empty<Matrix4x4>();
 
-        // Preallocated eelgrass & surface Y-caustic Matrix4x4[] buffers
+        // Preallocated eelgrass & surface Y-caustic Matrix4x4[] buffers (for terrace ponds)
         private Matrix4x4[] _eelgrassMatrices = Array.Empty<Matrix4x4>();
         private CausticRuntimeSlot[] _causticSlots = Array.Empty<CausticRuntimeSlot>();
         private Matrix4x4[] _causticMatrices = Array.Empty<Matrix4x4>();
 
+        // Slackwater Reef & Sampan Angler Preallocated Runtime Buffers (ZERO per-frame GC!)
+        private ShoalRuntimeData[] _shoalRuntimes = Array.Empty<ShoalRuntimeData>();
+        private FishRuntimeSlot[] _shoalCarpSlots = Array.Empty<FishRuntimeSlot>();
+        private readonly Matrix4x4[][] _shoalCarpAntMatrices = new Matrix4x4[SpeciesCount][];
+        private readonly Matrix4x4[][] _shoalCarpMidMatrices = new Matrix4x4[SpeciesCount][];
+        private readonly Matrix4x4[][] _shoalCarpTailMatrices = new Matrix4x4[SpeciesCount][];
+        private readonly int[] _shoalCarpSpeciesCounts = new int[SpeciesCount];
+        private Matrix4x4[] _shoalCarpShAntMatrices = Array.Empty<Matrix4x4>();
+        private Matrix4x4[] _shoalCarpShMidMatrices = Array.Empty<Matrix4x4>();
+        private Matrix4x4[] _shoalCarpShTailMatrices = Array.Empty<Matrix4x4>();
+
+        private RayRuntimeSlot[] _raySlots = Array.Empty<RayRuntimeSlot>();
+        private Matrix4x4[] _rayBodyMatrices = Array.Empty<Matrix4x4>();
+        private Matrix4x4[] _rayTailMatrices = Array.Empty<Matrix4x4>();
+
+        private Matrix4x4[] _shoalKelpMatrices = Array.Empty<Matrix4x4>();
+        private SwayPlantSlot[] _reedSlots = Array.Empty<SwayPlantSlot>();
+        private Matrix4x4[] _reedMatrices = Array.Empty<Matrix4x4>();
+
+        private SwayPlantSlot[] _lilyPadSlots = Array.Empty<SwayPlantSlot>();
+        private Matrix4x4[] _lilyPadMatrices = Array.Empty<Matrix4x4>();
+        private SwayPlantSlot[] _lotusPinkSlots = Array.Empty<SwayPlantSlot>();
+        private Matrix4x4[] _lotusPinkMatrices = Array.Empty<Matrix4x4>();
+        private SwayPlantSlot[] _lotusCreamSlots = Array.Empty<SwayPlantSlot>();
+        private Matrix4x4[] _lotusCreamMatrices = Array.Empty<Matrix4x4>();
+
+        private OtterRuntimeSlot[] _otterSlots = Array.Empty<OtterRuntimeSlot>();
+        private Matrix4x4[] _otterMatrices = Array.Empty<Matrix4x4>();
+
+        private FoamCollarSlot[] _foamCollarSlots = Array.Empty<FoamCollarSlot>();
+        private Matrix4x4[] _foamCollarMatrices = Array.Empty<Matrix4x4>();
+
+        private SampanRuntimeSlot[] _sampanSlots = Array.Empty<SampanRuntimeSlot>();
+        private Matrix4x4[] _sampanWakeMatrices = Array.Empty<Matrix4x4>();
+
+        private RippleRingSlot[] _rippleSlots = Array.Empty<RippleRingSlot>();
+        private Matrix4x4[] _rippleMatrices = Array.Empty<Matrix4x4>();
+        private Vector4[] _rippleColors = Array.Empty<Vector4>();
+
+        // Shared Meshes
         private readonly Mesh[] _koiAntMeshes = new Mesh[SpeciesCount];
         private readonly Mesh[] _koiMidMeshes = new Mesh[SpeciesCount];
         private readonly Mesh[] _koiTailMeshes = new Mesh[SpeciesCount];
@@ -230,9 +413,40 @@ namespace FreeGuy.World
         private Mesh _staticBedsMesh;
         private Mesh _staticPropsAndWeirMesh;
 
-        private readonly List<UnityEngine.Object> _ownedRuntimeObjects = new List<UnityEngine.Object>(24);
+        private Mesh _shoalBouldersMesh;
+        private Mesh _shoalKelpMesh;
+        private Mesh _emergentReedMesh;
+        private Mesh _lilyPadMesh;
+        private Mesh _lotusPinkMesh;
+        private Mesh _lotusCreamMesh;
+        private Mesh _rayBodyMesh;
+        private Mesh _rayTailMesh;
+        private Mesh _riverOtterMesh;
+        private Mesh _foamCollarMesh;
+        private Mesh _rippleRingMesh;
+        private Mesh _curvedCArcWakeMesh;
+        private Mesh _unitFishingLineMesh;
+        private Mesh _bobberFloatMesh;
+
+        // Slackwater Queue-Tiered URP Materials
+        private Material _rayShadowMat;            // Queue 2980
+        private Material _shoalBoulderMat;         // Queue 2982
+        private Material _shoalCarpShadowMat;      // Queue 2983
+        private Material _shoalKelpMat;            // Queue 2984
+        private Material _shoalCarpMat;            // Queue 2986
+        private Material _otterMat;                // Queue 2995
+        private Material _foamCollarMat;           // Queue 2996
+        private Material _lilyLotusMat;            // Queue 2997
+        private Material _surfacePropsMat;         // Queue 2998 (non-instanced sampans/lines/bobbers)
+        private Material _surfacePropsInstancedMat;// Queue 2998 (instanced reeds)
+        private Material _surfaceRippleWakeMat;    // Queue 2998 (screen-blended concentric ripples + C-arc wakes)
+
+        private readonly List<UnityEngine.Object> _ownedRuntimeObjects = new List<UnityEngine.Object>(64);
+        private readonly List<GameObject> _ownedChildObjects = new List<GameObject>(16);
         private MaterialPropertyBlock _shadowPropBlock;
         private MaterialPropertyBlock _causticPropBlock;
+        private MaterialPropertyBlock _ripplePropBlock;
+        private Camera _cachedMainCamera;
 
         private int _totalKoiCount;
         private int _activeKoiCount;
@@ -240,6 +454,24 @@ namespace FreeGuy.World
         private int _activeEelgrassCount;
         private int _totalCausticCount;
         private int _activeCausticCount;
+
+        private int _totalShoalCarpCount;
+        private int _activeShoalCarpCount;
+        private int _totalRayCount;
+        private int _activeRayCount;
+        private int _totalShoalKelpCount;
+        private int _activeShoalKelpCount;
+        private int _totalReedCount;
+        private int _activeReedCount;
+        private int _totalLilyPadCount;
+        private int _activeLilyPadCount;
+        private int _totalLotusPinkCount;
+        private int _totalLotusCreamCount;
+        private int _totalOtterCount;
+        private int _totalFoamCollarCount;
+        private int _totalSampanCount;
+        private int _totalRippleCount;
+
         private int _appliedQualityLevel = -1;
         private float _swimClockSec;
         private bool _initialized;
@@ -247,6 +479,10 @@ namespace FreeGuy.World
         private bool _isHeadlessMode;
 
         public int PondCount => _pondRuntimes.Length;
+        public int ShoalCount => _shoalRuntimes.Length;
+        public int MooredSampanCount => _totalSampanCount;
+        public int DeepRayCount => _totalRayCount;
+        public int RiverOtterCount => _totalOtterCount;
         public int TotalKoiCount => _totalKoiCount;
         public int ActiveKoiCount => _activeKoiCount;
         public bool IsInitialized => _initialized;
@@ -263,7 +499,7 @@ namespace FreeGuy.World
         {
             if (m == null) return;
             m.enableInstancing = false;
-            m.renderQueue = 2994; // Draws cleanly over ReservoirWaterMesh (Queue 2990, ZWrite Off) for Hào Nam Cove Shoal!
+            m.renderQueue = 2994;
             if (m.HasProperty("_UseVertexColorAlbedo")) m.SetFloat("_UseVertexColorAlbedo", 1.0f);
             if (m.HasProperty("_Roughness")) m.SetFloat("_Roughness", 0.86f);
             if (m.HasProperty("_Metallic")) m.SetFloat("_Metallic", 0.02f);
@@ -286,7 +522,6 @@ namespace FreeGuy.World
         public static void ConfigurePondShadowMaterial(Material m)
         {
             if (m == null) return;
-            // Multiplicative cel pond-bed tint (Out = Src * Dst) turning sunlit #59cbc4 / #bee9ee bed into crisp #1e4c54!
             m.enableInstancing = true;
             m.renderQueue = 2996;
             if (m.HasProperty("_SrcBlend")) m.SetFloat("_SrcBlend", (float)BlendMode.DstColor);
@@ -315,7 +550,6 @@ namespace FreeGuy.World
         public static void ConfigurePondCausticMaterial(Material m)
         {
             if (m == null) return;
-            // Soft screen-additive white Y-caustic surface shimmer (Out = Src + Dst * (1 - Src))
             m.enableInstancing = true;
             m.renderQueue = 3002;
             if (m.HasProperty("_SrcBlend")) m.SetFloat("_SrcBlend", (float)BlendMode.One);
@@ -328,6 +562,13 @@ namespace FreeGuy.World
         }
 
         #endregion
+
+        private void Awake()
+        {
+            if (_shadowPropBlock == null) _shadowPropBlock = new MaterialPropertyBlock();
+            if (_causticPropBlock == null) _causticPropBlock = new MaterialPropertyBlock();
+            if (_ripplePropBlock == null) _ripplePropBlock = new MaterialPropertyBlock();
+        }
 
         public void SetHeightSampler(WorldHeightSampler sampler)
         {
@@ -386,6 +627,13 @@ namespace FreeGuy.World
                 }
             }
 
+            RebuildPonds();
+        }
+
+        public void RebuildPonds()
+        {
+            ReleaseOwnedRuntimeObjects();
+
             TextAsset sourceAsset = pondManifestAsset != null
                 ? pondManifestAsset
                 : Resources.Load<TextAsset>(DefaultResourceKey);
@@ -395,61 +643,143 @@ namespace FreeGuy.World
                 _manifest = JsonUtility.FromJson<GhibliVividPondsManifestJson>(sourceAsset.text);
             }
 
-            if (_manifest == null || _manifest.ponds == null || _manifest.ponds.Length == 0)
+            if (_manifest == null)
             {
                 _manifest = CreateFallbackManifest();
             }
+            if (_manifest.ponds == null) _manifest.ponds = Array.Empty<VividPondZoneJson>();
             if (_manifest.palette == null) _manifest.palette = new VividPondsPaletteJson();
             if (_manifest.qualityScaling == null) _manifest.qualityScaling = new VividPondQualityScalingJson();
+            if (_manifest.slackwaterConfig == null) _manifest.slackwaterConfig = new SlackwaterConfigJson();
+            if (_manifest.slackwaterShoals == null) _manifest.slackwaterShoals = Array.Empty<SlackwaterShoalJson>();
+            if (_manifest.mooredSampanAnglers == null) _manifest.mooredSampanAnglers = Array.Empty<MooredSampanAnglerJson>();
 
             EnsureMaterials();
             BuildMeshesAndRuntimeBuffers();
-            _initialized = true;
+            BuildSlackwaterShoalsAndSampans();
 
+            _initialized = true;
+            _appliedQualityLevel = -1;
             ApplyQualityLevel(ResolveShaderQualityLevel());
             StepSimulation(0f, 0f);
         }
 
+        private Shader ResolveSafeGouacheShader()
+        {
+            return Shader.Find("FreeGuy/GhibliGouacheLit")
+                ?? Shader.Find("FreeGuy/GhibliMatteGouache")
+                ?? (pondPropsMaterial != null ? pondPropsMaterial.shader : null)
+                ?? (koiInstancedMaterial != null ? koiInstancedMaterial.shader : null)
+                ?? Shader.Find("Universal Render Pipeline/Lit")
+                ?? Shader.Find("Universal Render Pipeline/Unlit")
+                ?? Shader.Find("Standard")
+                ?? Shader.Find("Sprites/Default");
+        }
+
+        private Shader ResolveSafeFoliageShader(Shader fallbackGouache)
+        {
+            return Shader.Find("FreeGuy/GhibliFoliageInstanced")
+                ?? (eelgrassInstancedMaterial != null ? eelgrassInstancedMaterial.shader : null)
+                ?? (causticInstancedMaterial != null ? causticInstancedMaterial.shader : null)
+                ?? fallbackGouache;
+        }
+
         private void EnsureMaterials()
         {
-            Shader gouacheShader = Shader.Find("FreeGuy/GhibliGouacheLit");
-            Shader foliageShader = Shader.Find("FreeGuy/GhibliFoliageInstanced");
-            Shader fallbackShader = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
+            Shader gouacheShader = ResolveSafeGouacheShader();
+            Shader foliageShader = ResolveSafeFoliageShader(gouacheShader);
 
             if (pondBedMaterial == null)
             {
-                pondBedMaterial = CreateOwnedMaterial(gouacheShader ?? fallbackShader, "Runtime_VividPondBed_Mat");
+                pondBedMaterial = CreateOwnedMaterial(gouacheShader, "Runtime_VividPondBed_Mat");
                 ConfigurePondBedMaterial(pondBedMaterial);
             }
             if (pondPropsMaterial == null)
             {
-                pondPropsMaterial = CreateOwnedMaterial(gouacheShader ?? fallbackShader, "Runtime_VividPondProps_Mat");
+                pondPropsMaterial = CreateOwnedMaterial(gouacheShader, "Runtime_VividPondProps_Mat");
                 ConfigurePondGouacheInstancedMaterial(pondPropsMaterial);
                 pondPropsMaterial.enableInstancing = false;
             }
             if (koiInstancedMaterial == null)
             {
-                koiInstancedMaterial = CreateOwnedMaterial(gouacheShader ?? fallbackShader, "Runtime_VividPondKoi_Mat");
+                koiInstancedMaterial = CreateOwnedMaterial(gouacheShader, "Runtime_VividPondKoi_Mat");
                 ConfigurePondGouacheInstancedMaterial(koiInstancedMaterial);
             }
             if (koiShadowMaterial == null)
             {
-                koiShadowMaterial = CreateOwnedMaterial(foliageShader ?? gouacheShader ?? fallbackShader, "Runtime_VividPondShadow_Mat");
+                koiShadowMaterial = CreateOwnedMaterial(foliageShader, "Runtime_VividPondShadow_Mat");
                 ConfigurePondShadowMaterial(koiShadowMaterial);
             }
             if (eelgrassInstancedMaterial == null)
             {
-                eelgrassInstancedMaterial = CreateOwnedMaterial(foliageShader ?? gouacheShader ?? fallbackShader, "Runtime_VividPondEelgrass_Mat");
+                eelgrassInstancedMaterial = CreateOwnedMaterial(foliageShader, "Runtime_VividPondEelgrass_Mat");
                 ConfigurePondEelgrassMaterial(eelgrassInstancedMaterial);
             }
             if (causticInstancedMaterial == null)
             {
-                causticInstancedMaterial = CreateOwnedMaterial(foliageShader ?? gouacheShader ?? fallbackShader, "Runtime_VividPondCaustic_Mat");
+                causticInstancedMaterial = CreateOwnedMaterial(foliageShader, "Runtime_VividPondCaustic_Mat");
                 ConfigurePondCausticMaterial(causticInstancedMaterial);
             }
 
+            // Slackwater Queue-Tiered Materials (underwater 2980..2986 -> water 2990 -> surface/floating 2995..2998)
+            _rayShadowMat = CreateQueuedGouacheMaterial(gouacheShader, "Runtime_SlackwaterRay_2980", 2980, instancing: true, roughness: 0.84f);
+            _shoalBoulderMat = CreateQueuedGouacheMaterial(gouacheShader, "Runtime_SlackwaterBoulders_2982", 2982, instancing: false, roughness: 0.88f);
+            _shoalCarpShadowMat = CreateOwnedMaterial(foliageShader, "Runtime_SlackwaterCarpShadow_2983");
+            ConfigurePondShadowMaterial(_shoalCarpShadowMat);
+            _shoalCarpShadowMat.renderQueue = 2983;
+
+            _shoalKelpMat = CreateOwnedMaterial(foliageShader, "Runtime_SlackwaterKelp_2984");
+            ConfigurePondEelgrassMaterial(_shoalKelpMat);
+            _shoalKelpMat.renderQueue = 2984;
+            if (_shoalKelpMat.HasProperty("_SwayAmplitude")) _shoalKelpMat.SetFloat("_SwayAmplitude", 0.25f);
+            if (_shoalKelpMat.HasProperty("_SteadyWindLean")) _shoalKelpMat.SetFloat("_SteadyWindLean", 0.12f);
+
+            _shoalCarpMat = CreateQueuedGouacheMaterial(gouacheShader, "Runtime_SlackwaterCarp_2986", 2986, instancing: true, roughness: 0.78f);
+            _otterMat = CreateQueuedGouacheMaterial(gouacheShader, "Runtime_SlackwaterOtter_2995", 2995, instancing: true, roughness: 0.82f);
+
+            _foamCollarMat = CreateScreenOverlayMaterial(foliageShader, "Runtime_SlackwaterFoamCollar_2996", 2996, new Color(0.96f, 0.99f, 0.99f, 1.0f));
+            _lilyLotusMat = CreateQueuedGouacheMaterial(gouacheShader, "Runtime_SlackwaterLilyLotus_2997", 2997, instancing: true, roughness: 0.80f);
+            _surfacePropsMat = CreateQueuedGouacheMaterial(gouacheShader, "Runtime_SlackwaterSampan_2998", 2998, instancing: false, roughness: 0.82f, emissiveWarmth: 2.4f);
+            _surfacePropsInstancedMat = CreateQueuedGouacheMaterial(gouacheShader, "Runtime_SlackwaterReeds_2998", 2998, instancing: true, roughness: 0.84f);
+            _surfaceRippleWakeMat = CreateScreenOverlayMaterial(foliageShader, "Runtime_SlackwaterRipplesWakes_2998", 2998, Color.white);
+
             if (_shadowPropBlock == null) _shadowPropBlock = new MaterialPropertyBlock();
             if (_causticPropBlock == null) _causticPropBlock = new MaterialPropertyBlock();
+            if (_ripplePropBlock == null) _ripplePropBlock = new MaterialPropertyBlock();
+        }
+
+        private Material CreateQueuedGouacheMaterial(
+            Shader shader,
+            string matName,
+            int renderQueue,
+            bool instancing,
+            float roughness,
+            float emissiveWarmth = 0.0f)
+        {
+            Material m = CreateOwnedMaterial(shader, matName);
+            m.enableInstancing = instancing;
+            m.renderQueue = renderQueue;
+            if (m.HasProperty("_UseVertexColorAlbedo")) m.SetFloat("_UseVertexColorAlbedo", 1.0f);
+            if (m.HasProperty("_Roughness")) m.SetFloat("_Roughness", roughness);
+            if (m.HasProperty("_Metallic")) m.SetFloat("_Metallic", 0.02f);
+            if (m.HasProperty("_EmissiveWindowWarmth")) m.SetFloat("_EmissiveWindowWarmth", emissiveWarmth);
+            return m;
+        }
+
+        private Material CreateScreenOverlayMaterial(Shader shader, string matName, int renderQueue, Color baseTint)
+        {
+            Material m = CreateOwnedMaterial(shader, matName);
+            m.enableInstancing = true;
+            m.renderQueue = renderQueue;
+            if (m.HasProperty("_SrcBlend")) m.SetFloat("_SrcBlend", (float)BlendMode.One);
+            if (m.HasProperty("_DstBlend")) m.SetFloat("_DstBlend", (float)BlendMode.OneMinusSrcColor);
+            if (m.HasProperty("_ZWrite")) m.SetFloat("_ZWrite", 0.0f);
+            if (m.HasProperty("_CullMode")) m.SetFloat("_CullMode", 0.0f);
+            if (m.HasProperty("_SwayAmplitude")) m.SetFloat("_SwayAmplitude", 0.0f);
+            if (m.HasProperty("_CastShadowFlag")) m.SetFloat("_CastShadowFlag", 0.0f);
+            if (m.HasProperty("_UseVertexColorAlbedo")) m.SetFloat("_UseVertexColorAlbedo", 1.0f);
+            if (m.HasProperty("_BaseColor")) m.SetColor("_BaseColor", baseTint);
+            return m;
         }
 
         private Material CreateOwnedMaterial(Shader shader, string matName)
@@ -491,6 +821,33 @@ namespace FreeGuy.World
             VividPondsPaletteJson pal = _manifest.palette ?? new VividPondsPaletteJson();
             int pondCount = ponds.Length;
             _pondRuntimes = new PondRuntimeData[pondCount];
+
+            // Build shared articulated fish & shadow meshes regardless of pondCount (shared by Slackwater carp too!)
+            for (int sp = 0; sp < SpeciesCount; sp++)
+            {
+                BuildArticulatedFishMeshes(
+                    sp,
+                    flatShadow: false,
+                    pal,
+                    out Mesh ant,
+                    out Mesh mid,
+                    out Mesh tail);
+                _koiAntMeshes[sp] = TrackOwnedMesh(ant);
+                _koiMidMeshes[sp] = TrackOwnedMesh(mid);
+                _koiTailMeshes[sp] = TrackOwnedMesh(tail);
+            }
+
+            BuildArticulatedFishMeshes(
+                0,
+                flatShadow: true,
+                pal,
+                out _shadowAntMesh,
+                out _shadowMidMesh,
+                out _shadowTailMesh);
+            TrackOwnedMesh(_shadowAntMesh);
+            TrackOwnedMesh(_shadowMidMesh);
+            TrackOwnedMesh(_shadowTailMesh);
+
             if (pondCount == 0)
             {
                 _allFishSlots = Array.Empty<FishRuntimeSlot>();
@@ -554,32 +911,7 @@ namespace FreeGuy.World
             _eelgrassClusterMesh = TrackOwnedMesh(BuildUnderwaterEelgrassClusterMesh(pal));
             _yCausticRibbonMesh = TrackOwnedMesh(BuildYCausticRibbonMesh(pal));
 
-            for (int sp = 0; sp < SpeciesCount; sp++)
-            {
-                BuildArticulatedFishMeshes(
-                    sp,
-                    flatShadow: false,
-                    pal,
-                    out Mesh ant,
-                    out Mesh mid,
-                    out Mesh tail);
-                _koiAntMeshes[sp] = TrackOwnedMesh(ant);
-                _koiMidMeshes[sp] = TrackOwnedMesh(mid);
-                _koiTailMeshes[sp] = TrackOwnedMesh(tail);
-            }
-
-            BuildArticulatedFishMeshes(
-                0,
-                flatShadow: true,
-                pal,
-                out _shadowAntMesh,
-                out _shadowMidMesh,
-                out _shadowTailMesh);
-            TrackOwnedMesh(_shadowAntMesh);
-            TrackOwnedMesh(_shadowMidMesh);
-            TrackOwnedMesh(_shadowTailMesh);
-
-            // 3. Preallocate ALL Runtime Arrays Once (0 B GC in Update / LateUpdate!)
+            // 3. Preallocate ALL Terrace Pond Runtime Arrays Once (0 B GC in Update / LateUpdate!)
             _totalKoiCount = fishSum;
             int fishCap = Mathf.Max(1, fishSum);
             _allFishSlots = new FishRuntimeSlot[fishCap];
@@ -612,6 +944,7 @@ namespace FreeGuy.World
                     _allFishSlots[fishCursor] = new FishRuntimeSlot
                     {
                         PondIndex = p,
+                        IsShoalCarp = false,
                         SpeciesIndex = speciesCode,
                         OrbitPhase0 = (f / (float)Mathf.Max(1, pz.fishCount)) * Mathf.PI * 2.0f + Hash11(seed + 2.3f) * 0.55f,
                         OrbitSpeedRadS = (pz.swimSpeedMps * speedVar) / (meanR * 0.62f),
@@ -623,6 +956,7 @@ namespace FreeGuy.World
                         BodyLengthM = pz.fishBodyLengthM * (0.86f + Hash11(seed + 13.9f) * 0.28f),
                         SwimPhase = Hash11(seed + 17.1f) * Mathf.PI * 2.0f,
                         WaveFreq = 5.4f + Hash11(seed + 21.5f) * 1.6f,
+                        CenterOffsetLocal = Vector2.zero,
                         LastFishPosWS = new Vector3(pr.CenterUnityXZ.x, pr.WaterSurfaceY - 0.18f, pr.CenterUnityXZ.y),
                         LastShadowPosWS = new Vector3(pr.CenterUnityXZ.x, pr.WaterSurfaceY - pr.ClearBedDepthM + 0.02f, pr.CenterUnityXZ.y),
                         LastYawRad = 0f
@@ -633,7 +967,6 @@ namespace FreeGuy.World
             }
             _activeKoiCount = _totalKoiCount;
 
-            // Populate Eelgrass Static Instanced Matrices
             _totalEelgrassCount = eelgrassSum;
             _eelgrassMatrices = new Matrix4x4[Mathf.Max(1, eelgrassSum)];
             int eelCursor = 0;
@@ -661,7 +994,6 @@ namespace FreeGuy.World
             }
             _activeEelgrassCount = _totalEelgrassCount;
 
-            // Populate Y-Caustic Slots
             _totalCausticCount = causticSum;
             int causticCap = Mathf.Max(1, causticSum);
             _causticSlots = new CausticRuntimeSlot[causticCap];
@@ -690,12 +1022,451 @@ namespace FreeGuy.World
             _activeCausticCount = _totalCausticCount;
         }
 
-        private void SpawnStaticChildRenderer(string childName, Mesh mesh, Material mat, bool receiveShadows)
+        private void BuildSlackwaterShoalsAndSampans()
         {
-            if (mesh == null || mesh.vertexCount == 0) return;
+            VividPondsPaletteJson pal = _manifest.palette ?? new VividPondsPaletteJson();
+            SlackwaterConfigJson cfg = _manifest.slackwaterConfig ?? new SlackwaterConfigJson();
+            SlackwaterShoalJson[] rawShoals = _manifest.slackwaterShoals ?? Array.Empty<SlackwaterShoalJson>();
+            MooredSampanAnglerJson[] rawSampans = _manifest.mooredSampanAnglers ?? Array.Empty<MooredSampanAnglerJson>();
+
+            bool isThreeRh = string.Equals(
+                _manifest.coordinateSystem,
+                "three_right_handed_y_up",
+                StringComparison.OrdinalIgnoreCase);
+
+            int shoalCount = rawShoals.Length;
+            _shoalRuntimes = new ShoalRuntimeData[shoalCount];
+            for (int s = 0; s < shoalCount; s++)
+            {
+                SlackwaterShoalJson sh = rawShoals[s];
+                float sx3 = (sh != null && sh.centerXZ != null && sh.centerXZ.Length >= 2) ? sh.centerXZ[0] : 0f;
+                float sz3 = (sh != null && sh.centerXZ != null && sh.centerXZ.Length >= 2) ? sh.centerXZ[1] : 0f;
+                Vector2 unityXZ = isThreeRh ? GeoProjector.ThreeRhToUnityLhXZ(sx3, sz3) : new Vector2(sx3, sz3);
+                float unityYaw = sh != null ? (isThreeRh ? -sh.yawRad : sh.yawRad) : 0f;
+                _shoalRuntimes[s] = new ShoalRuntimeData
+                {
+                    CenterXZ = unityXZ,
+                    RadiusM = sh != null ? Mathf.Max(6.0f, sh.radiusM) : 14.0f,
+                    WaterSurfaceY = sh != null ? sh.waterSurfaceY : 92.0f,
+                    YawRad = unityYaw,
+                    CosYaw = Mathf.Cos(unityYaw),
+                    SinYaw = Mathf.Sin(unityYaw),
+                    SeedPhase = s * 2.17f + 0.41f,
+                    OtterCount = sh != null ? Mathf.Max(0, sh.otterCount) : 0,
+                    HasReedPatch = sh == null || sh.hasReedPatch,
+                    HasLilyPads = sh == null || sh.hasLilyPads
+                };
+            }
+
+            if (shoalCount == 0 && rawSampans.Length == 0)
+            {
+                ClearSlackwaterCounts();
+                return;
+            }
+
+            // 1. Build Shared Slackwater Meshes
+            _shoalKelpMesh = TrackOwnedMesh(BuildSlackwaterKelpClusterMesh(pal));
+            _emergentReedMesh = TrackOwnedMesh(BuildOchreEmergentReedClusterMesh(pal));
+            _lilyPadMesh = TrackOwnedMesh(BuildVNotchedLilyPadMesh(pal));
+            _lotusPinkMesh = TrackOwnedMesh(BuildLotusBloomMesh(pal.slackwaterLotusPinkHex, pal.koiIvoryWhiteHex));
+            _lotusCreamMesh = TrackOwnedMesh(BuildLotusBloomMesh(pal.slackwaterLotusCreamHex, pal.slackwaterLotusPinkHex));
+            BuildDeepSpottedRayMeshes(pal, out _rayBodyMesh, out _rayTailMesh);
+            TrackOwnedMesh(_rayBodyMesh);
+            TrackOwnedMesh(_rayTailMesh);
+            _riverOtterMesh = TrackOwnedMesh(BuildBackFloatingOtterMesh(pal));
+            _foamCollarMesh = TrackOwnedMesh(BuildCelFoamCollarMesh(pal));
+            _rippleRingMesh = TrackOwnedMesh(BuildConcentricRippleRingMesh(pal));
+            _curvedCArcWakeMesh = TrackOwnedMesh(BuildMooredSampanCArcWakeMesh(pal));
+            _unitFishingLineMesh = TrackOwnedMesh(BuildUnitFishingLineMesh());
+            _bobberFloatMesh = TrackOwnedMesh(BuildRedWhiteBobberMesh());
+
+            // 2. Depth-Tinted Submerged & Emerging Boulders (Queue 2982) + Emerging Waterline Cel-Foam Collars (Queue 2996)
+            int bouldersPerShoal = Mathf.Max(1, cfg.submergedBouldersPerShoal);
+            int maxCollars = Mathf.Max(1, shoalCount * bouldersPerShoal);
+            List<FoamCollarSlot> collarInit = new List<FoamCollarSlot>(maxCollars);
+            _shoalBouldersMesh = TrackOwnedMesh(BuildSlackwaterBouldersMesh(bouldersPerShoal, pal, collarInit));
+            SpawnStaticChildRenderer("Slackwater_SubmergedAndEmergingBoulders", _shoalBouldersMesh, _shoalBoulderMat, receiveShadows: true);
+
+            _totalFoamCollarCount = collarInit.Count;
+            _foamCollarSlots = _totalFoamCollarCount > 0 ? collarInit.ToArray() : Array.Empty<FoamCollarSlot>();
+            _foamCollarMatrices = new Matrix4x4[Mathf.Max(1, _totalFoamCollarCount)];
+
+            // 3. Animated Swaying 3D Kelp (Queue 2984) & Emergent Ochre Reeds (Queue 2998)
+            int kelpPerShoal = Mathf.Max(0, cfg.kelpBladesPerShoal);
+            _totalShoalKelpCount = shoalCount * kelpPerShoal;
+            _shoalKelpMatrices = new Matrix4x4[Mathf.Max(1, _totalShoalKelpCount)];
+            int kelpCursor = 0;
+
+            int reedsPerShoal = Mathf.Max(0, cfg.reedsPerShoal);
+            List<SwayPlantSlot> reedList = new List<SwayPlantSlot>(Mathf.Max(1, shoalCount * reedsPerShoal));
+
+            for (int s = 0; s < shoalCount; s++)
+            {
+                ref ShoalRuntimeData sr = ref _shoalRuntimes[s];
+                for (int k = 0; k < kelpPerShoal; k++)
+                {
+                    float prefAng = k * 2.39996f + sr.SeedPhase * 1.3f;
+                    Vector2 wxz = FindVerifiedShoalPoint(in sr, prefAng, 0.14f, 0.78f, 0.38f, 3.2f, s * 100 + k, out float terrY);
+                    float maxTipHeight = 0.85f;
+                    float rootY = Mathf.Max(terrY + 0.02f, sr.WaterSurfaceY - 2.15f);
+                    rootY = Mathf.Min(rootY, sr.WaterSurfaceY - maxTipHeight - 0.10f);
+                    float sc = 0.82f + Hash11(s * 51.3f + k * 9.7f) * 0.45f;
+                    float scY = Mathf.Min(sc, Mathf.Max(0.45f, (sr.WaterSurfaceY - 0.12f - rootY) / 0.85f));
+                    Quaternion rot = Quaternion.Euler(0f, Hash11(k * 13.7f + s) * 360f, 0f);
+                    _shoalKelpMatrices[kelpCursor++] = Matrix4x4.TRS(new Vector3(wxz.x, rootY, wxz.y), rot, new Vector3(sc, scY, sc));
+                }
+
+                if (sr.HasReedPatch)
+                {
+                    float patchArcCenter = sr.YawRad + 0.9f;
+                    for (int r = 0; r < reedsPerShoal; r++)
+                    {
+                        float prefAng = patchArcCenter + ((r / (float)Mathf.Max(1, reedsPerShoal - 1)) - 0.5f) * 1.9f
+                            + (Hash11(s * 29.1f + r * 5.7f) - 0.5f) * 0.35f;
+                        Vector2 wxz = FindVerifiedShoalPoint(in sr, prefAng, 0.48f, 0.96f, 0.04f, 1.45f, s * 200 + r, out float terrY);
+                        float reedDepth = sr.WaterSurfaceY - terrY;
+                        float rootY = reedDepth <= 1.35f ? terrY - 0.05f : sr.WaterSurfaceY - 0.85f;
+                        float hScale = 0.82f + Hash11(s * 17.9f + r * 8.3f) * 0.48f;
+                        reedList.Add(new SwayPlantSlot
+                        {
+                            BasePosWS = new Vector3(wxz.x, rootY, wxz.y),
+                            BaseYawDeg = Hash11(r * 19.3f + s) * 360f,
+                            ScaleX = 0.88f + Hash11(r * 7.1f + s) * 0.32f,
+                            ScaleY = hScale,
+                            Phase = Hash11(r * 11.7f + s) * Mathf.PI * 2.0f,
+                            SwayAmpDeg = 3.2f + Hash11(r * 3.7f + s) * 2.4f,
+                            BobAmpM = 0f
+                        });
+                    }
+                }
+            }
+            _activeShoalKelpCount = _totalShoalKelpCount;
+            _totalReedCount = reedList.Count;
+            _reedSlots = _totalReedCount > 0 ? reedList.ToArray() : Array.Empty<SwayPlantSlot>();
+            _reedMatrices = new Matrix4x4[Mathf.Max(1, _totalReedCount)];
+            _activeReedCount = _totalReedCount;
+
+            // 4. V-Notched Lily Pads + Pink & Cream Lotus Blooms (Queue 2997)
+            int padsPerShoal = Mathf.Max(0, cfg.lilyPadsPerShoal);
+            int bloomsPerShoal = Mathf.Max(0, cfg.lotusBloomsPerShoal);
+            List<SwayPlantSlot> padList = new List<SwayPlantSlot>(Mathf.Max(1, shoalCount * padsPerShoal));
+            List<SwayPlantSlot> pinkList = new List<SwayPlantSlot>(Mathf.Max(1, shoalCount * bloomsPerShoal));
+            List<SwayPlantSlot> creamList = new List<SwayPlantSlot>(Mathf.Max(1, shoalCount * bloomsPerShoal));
+
+            for (int s = 0; s < shoalCount; s++)
+            {
+                ref ShoalRuntimeData sr = ref _shoalRuntimes[s];
+                if (!sr.HasLilyPads) continue;
+
+                int clusterCount = 3;
+                int bloomAssigned = 0;
+                for (int lp = 0; lp < padsPerShoal; lp++)
+                {
+                    int cl = lp % clusterCount;
+                    float clAng = sr.YawRad + cl * 2.15f + 0.5f;
+                    Vector2 clCenter = FindVerifiedShoalPoint(in sr, clAng, 0.28f, 0.72f, 0.25f, 3.8f, s * 300 + cl, out _);
+                    float localAng = lp * 2.39996f + cl * 1.1f;
+                    float localDist = 0.45f + (lp / (float)Mathf.Max(1, padsPerShoal)) * 1.85f;
+                    Vector2 padXZ = new Vector2(clCenter.x + Mathf.Cos(localAng) * localDist, clCenter.y + Mathf.Sin(localAng) * localDist);
+
+                    if (_heightSampler != null && (sr.WaterSurfaceY - _heightSampler.SampleTerrainHeight(padXZ.x, padXZ.y)) < 0.22f)
+                    {
+                        padXZ = clCenter + new Vector2(Mathf.Cos(localAng) * 0.42f, Mathf.Sin(localAng) * 0.42f);
+                    }
+
+                    float sc = 0.34f + Hash11(s * 43.7f + lp * 7.1f) * 0.24f;
+                    float yawDeg = Hash11(lp * 23.1f + s) * 360f;
+                    float phase = Hash11(lp * 13.3f + s) * Mathf.PI * 2.0f;
+                    padList.Add(new SwayPlantSlot
+                    {
+                        BasePosWS = new Vector3(padXZ.x, sr.WaterSurfaceY + 0.024f, padXZ.y),
+                        BaseYawDeg = yawDeg,
+                        ScaleX = sc,
+                        ScaleY = 1.0f,
+                        Phase = phase,
+                        SwayAmpDeg = 1.6f,
+                        BobAmpM = 0.008f
+                    });
+
+                    if (bloomAssigned < bloomsPerShoal && (lp % Mathf.Max(1, padsPerShoal / Mathf.Max(1, bloomsPerShoal)) == 0))
+                    {
+                        SwayPlantSlot bloom = new SwayPlantSlot
+                        {
+                            BasePosWS = new Vector3(padXZ.x + Mathf.Cos(yawDeg * Mathf.Deg2Rad) * 0.05f, sr.WaterSurfaceY + 0.036f, padXZ.y + Mathf.Sin(yawDeg * Mathf.Deg2Rad) * 0.05f),
+                            BaseYawDeg = yawDeg + 28f,
+                            ScaleX = sc * 0.68f,
+                            ScaleY = sc * 0.68f,
+                            Phase = phase,
+                            SwayAmpDeg = 1.6f,
+                            BobAmpM = 0.008f
+                        };
+                        if ((bloomAssigned % 2) == 0) pinkList.Add(bloom);
+                        else creamList.Add(bloom);
+                        bloomAssigned++;
+                    }
+                }
+            }
+
+            _totalLilyPadCount = padList.Count;
+            _lilyPadSlots = _totalLilyPadCount > 0 ? padList.ToArray() : Array.Empty<SwayPlantSlot>();
+            _lilyPadMatrices = new Matrix4x4[Mathf.Max(1, _totalLilyPadCount)];
+            _activeLilyPadCount = _totalLilyPadCount;
+
+            _totalLotusPinkCount = pinkList.Count;
+            _lotusPinkSlots = _totalLotusPinkCount > 0 ? pinkList.ToArray() : Array.Empty<SwayPlantSlot>();
+            _lotusPinkMatrices = new Matrix4x4[Mathf.Max(1, _totalLotusPinkCount)];
+
+            _totalLotusCreamCount = creamList.Count;
+            _lotusCreamSlots = _totalLotusCreamCount > 0 ? creamList.ToArray() : Array.Empty<SwayPlantSlot>();
+            _lotusCreamMatrices = new Matrix4x4[Mathf.Max(1, _totalLotusCreamCount)];
+
+            // 5. Orange/Gold Carp Schools Across All 8 Shoals (Queue 2986 + Bed Shadows Queue 2983)
+            int carpPerShoal = Mathf.Max(0, cfg.carpPerShoal);
+            _totalShoalCarpCount = shoalCount * carpPerShoal;
+            int carpCap = Mathf.Max(1, _totalShoalCarpCount);
+            _shoalCarpSlots = new FishRuntimeSlot[carpCap];
+            for (int sp = 0; sp < SpeciesCount; sp++)
+            {
+                _shoalCarpAntMatrices[sp] = new Matrix4x4[carpCap];
+                _shoalCarpMidMatrices[sp] = new Matrix4x4[carpCap];
+                _shoalCarpTailMatrices[sp] = new Matrix4x4[carpCap];
+            }
+            _shoalCarpShAntMatrices = new Matrix4x4[carpCap];
+            _shoalCarpShMidMatrices = new Matrix4x4[carpCap];
+            _shoalCarpShTailMatrices = new Matrix4x4[carpCap];
+
+            int carpCursor = 0;
+            for (int s = 0; s < shoalCount; s++)
+            {
+                ref ShoalRuntimeData sr = ref _shoalRuntimes[s];
+                Vector2 schoolCenterWorld = FindVerifiedShoalPoint(in sr, sr.YawRad, 0.05f, 0.42f, 0.45f, 6.5f, s * 400, out _);
+                Vector2 schoolCenterLocal = WorldToShoalLocalXZ(in sr, schoolCenterWorld);
+
+                for (int c = 0; c < carpPerShoal; c++)
+                {
+                    float seed = s * 113.7f + c * 19.3f;
+                    byte speciesCode = (byte)(c % 3 == 1 ? 1 : 0); // Vibrant Orange Kohaku & Gold Carp!
+                    _shoalCarpSlots[carpCursor++] = new FishRuntimeSlot
+                    {
+                        PondIndex = s,
+                        IsShoalCarp = true,
+                        SpeciesIndex = speciesCode,
+                        OrbitPhase0 = (c / (float)Mathf.Max(1, carpPerShoal)) * Mathf.PI * 2.0f + Hash11(seed + 1.7f) * 0.5f,
+                        OrbitSpeedRadS = (0.42f + Hash11(seed + 2.9f) * 0.24f) / Mathf.Max(2.2f, sr.RadiusM * 0.36f),
+                        LobeHarmonicPhase = Hash11(seed + 4.1f) * Mathf.PI * 2.0f,
+                        RadiusFracA = 0.22f + Hash11(seed + 6.7f) * 0.24f,
+                        RadiusFracB = 0.20f + Hash11(seed + 8.3f) * 0.24f,
+                        DirectionSign = (c % 2 == 0) ? 1.0f : -1.0f,
+                        SubmergeDepthM = 0.18f + Hash11(seed + 11.1f) * 0.34f,
+                        BodyLengthM = 0.56f + Hash11(seed + 14.3f) * 0.24f,
+                        SwimPhase = Hash11(seed + 17.9f) * Mathf.PI * 2.0f,
+                        WaveFreq = 5.6f + Hash11(seed + 21.1f) * 1.6f,
+                        CenterOffsetLocal = schoolCenterLocal,
+                        LastFishPosWS = new Vector3(schoolCenterWorld.x, sr.WaterSurfaceY - 0.25f, schoolCenterWorld.y),
+                        LastShadowPosWS = new Vector3(schoolCenterWorld.x, sr.WaterSurfaceY - 1.25f, schoolCenterWorld.y),
+                        LastYawRad = 0f
+                    };
+                }
+            }
+            _activeShoalCarpCount = _totalShoalCarpCount;
+
+            // 6. 12 Deep Spotted Cá Lăng / Ray Silhouettes (Queue 2980)
+            int targetRays = Mathf.Max(0, cfg.deepShadowRayCountTotal);
+            _totalRayCount = shoalCount > 0 ? targetRays : 0;
+            _raySlots = new RayRuntimeSlot[Mathf.Max(1, _totalRayCount)];
+            _rayBodyMatrices = new Matrix4x4[Mathf.Max(1, _totalRayCount)];
+            _rayTailMatrices = new Matrix4x4[Mathf.Max(1, _totalRayCount)];
+
+            for (int r = 0; r < _totalRayCount; r++)
+            {
+                int sIdx = r < shoalCount ? r : (r % shoalCount);
+                // Put extra rays on prominent waterfront/lagoon/bridge shoals
+                if (r >= shoalCount && shoalCount >= 7)
+                {
+                    int extraIdx = r - shoalCount;
+                    int[] featured = { 0, 1, 3, 6 };
+                    sIdx = featured[extraIdx % featured.Length];
+                }
+                ref ShoalRuntimeData sr = ref _shoalRuntimes[sIdx];
+                Vector2 rayBiasW = FindVerifiedShoalPoint(in sr, sr.YawRad + r * 1.4f, 0.15f, 0.55f, 1.35f, 7.5f, 600 + r, out _);
+                Vector2 rayBiasL = WorldToShoalLocalXZ(in sr, rayBiasW);
+                float seed = 500f + r * 29.3f;
+
+                _raySlots[r] = new RayRuntimeSlot
+                {
+                    ShoalIndex = sIdx,
+                    OrbitPhase0 = Hash11(seed + 1.3f) * Mathf.PI * 2.0f,
+                    OrbitSpeedRadS = 0.085f + Hash11(seed + 2.7f) * 0.045f,
+                    RadiusFracA = 0.24f + Hash11(seed + 4.1f) * 0.16f,
+                    RadiusFracB = 0.22f + Hash11(seed + 5.9f) * 0.16f,
+                    DirectionSign = (r % 2 == 0) ? 1.0f : -1.0f,
+                    SubmergeDepthM = 1.05f + Hash11(seed + 7.3f) * 0.55f,
+                    BodyScale = 0.92f + Hash11(seed + 9.7f) * 0.34f,
+                    TailPhase = Hash11(seed + 11.9f) * Mathf.PI * 2.0f,
+                    TailFreq = 2.6f + Hash11(seed + 13.1f) * 0.9f,
+                    LocalBiasXZ = rayBiasL
+                };
+            }
+            _activeRayCount = _totalRayCount;
+
+            // 7. 6 Back-Floating River Otters (Queue 2995)
+            int maxOtters = Mathf.Max(cfg.riverOtterCountTotal, shoalCount);
+            List<OtterRuntimeSlot> otterList = new List<OtterRuntimeSlot>(maxOtters);
+            for (int s = 0; s < shoalCount; s++)
+            {
+                ref ShoalRuntimeData sr = ref _shoalRuntimes[s];
+                for (int o = 0; o < sr.OtterCount; o++)
+                {
+                    if (cfg.riverOtterCountTotal > 0 && otterList.Count >= cfg.riverOtterCountTotal) break;
+                    Vector2 anchorXZ = FindVerifiedShoalPoint(in sr, sr.YawRad - 0.7f + o * 1.9f, 0.22f, 0.52f, 0.55f, 6.5f, 700 + s * 10 + o, out _);
+                    float seed = 700f + otterList.Count * 23.7f;
+                    otterList.Add(new OtterRuntimeSlot
+                    {
+                        AnchorXZ = anchorXZ,
+                        WaterSurfaceY = sr.WaterSurfaceY,
+                        OrbitRadiusM = 0.85f + Hash11(seed + 1.1f) * 0.65f,
+                        OrbitPhase0 = Hash11(seed + 2.3f) * Mathf.PI * 2.0f,
+                        OrbitSpeed = 0.22f + Hash11(seed + 3.7f) * 0.14f,
+                        BobPhase = Hash11(seed + 5.1f) * Mathf.PI * 2.0f,
+                        BaseYawDeg = Hash11(seed + 7.9f) * 360f,
+                        Scale = 0.95f + Hash11(seed + 9.3f) * 0.18f,
+                        CurrentPosWS = new Vector3(anchorXZ.x, sr.WaterSurfaceY + 0.01f, anchorXZ.y)
+                    });
+                }
+            }
+            _totalOtterCount = otterList.Count;
+            _otterSlots = _totalOtterCount > 0 ? otterList.ToArray() : Array.Empty<OtterRuntimeSlot>();
+            _otterMatrices = new Matrix4x4[Mathf.Max(1, _totalOtterCount)];
+
+            // 8. 3 Moored Wooden Sampan Anglers + Tapered Bamboo Rods + Taut Lines + Red/White Bobbers + Curved C-Arc Wakes (Queue 2998)
+            _totalSampanCount = rawSampans.Length;
+            _sampanSlots = new SampanRuntimeSlot[Mathf.Max(1, _totalSampanCount)];
+            _sampanWakeMatrices = new Matrix4x4[Mathf.Max(1, _totalSampanCount)];
+
+            for (int i = 0; i < _totalSampanCount; i++)
+            {
+                MooredSampanAnglerJson sa = rawSampans[i];
+                float px3 = (sa != null && sa.posXZ != null && sa.posXZ.Length >= 2) ? sa.posXZ[0] : 0f;
+                float pz3 = (sa != null && sa.posXZ != null && sa.posXZ.Length >= 2) ? sa.posXZ[1] : 0f;
+                Vector2 posXZ = isThreeRh ? GeoProjector.ThreeRhToUnityLhXZ(px3, pz3) : new Vector2(px3, pz3);
+
+                float bx3 = (sa != null && sa.bobberOffsetXZ != null && sa.bobberOffsetXZ.Length >= 2) ? sa.bobberOffsetXZ[0] : 2.5f;
+                float bz3 = (sa != null && sa.bobberOffsetXZ != null && sa.bobberOffsetXZ.Length >= 2) ? sa.bobberOffsetXZ[1] : -1.2f;
+                Vector2 bobOffXZ = isThreeRh ? GeoProjector.ThreeRhToUnityLhXZ(bx3, bz3) : new Vector2(bx3, bz3);
+                Vector2 bobWorldXZ = posXZ + bobOffXZ;
+
+                float yawRad = sa != null ? (isThreeRh ? -sa.yawRad : sa.yawRad) : 0f;
+                float yawDeg = yawRad * Mathf.Rad2Deg;
+                float waterY = sa != null ? sa.waterSurfaceY : 92.0f;
+
+                // Compute exact local rod tip pointing cleanly toward bobWorldXZ in sampan's local frame
+                Vector3 toBobberWorld = new Vector3(bobOffXZ.x, 0f, bobOffXZ.y);
+                Vector3 toBobberLocal = Quaternion.Euler(0f, -yawDeg, 0f) * toBobberWorld;
+                float bobHorizDist = Mathf.Max(1.6f, new Vector2(toBobberLocal.x, toBobberLocal.z).magnitude);
+                Vector3 dirLocalXZ = new Vector3(toBobberLocal.x, 0f, toBobberLocal.z).normalized;
+                float rodLen = Mathf.Clamp(bobHorizDist * 0.86f, 2.2f, 3.2f);
+                Vector3 rodButtLocal = new Vector3(0.08f, 0.72f, 0.42f);
+                Vector3 rodTipLocal = rodButtLocal + dirLocalXZ * rodLen + new Vector3(0f, 0.92f, 0f);
+
+                Mesh sampanMesh = TrackOwnedMesh(BuildMooredSampanAndAnglerMesh(
+                    sa != null ? sa.shirtHex : "#2f4e6d",
+                    rodButtLocal,
+                    rodTipLocal,
+                    dirLocalXZ,
+                    pal));
+
+                string childLabel = (sa != null && !string.IsNullOrEmpty(sa.id)) ? sa.id : $"Slackwater_Sampan_{i}";
+                GameObject sampanGo = SpawnStaticChildRenderer(childLabel, sampanMesh, _surfacePropsMat, receiveShadows: true);
+                sampanGo.transform.SetPositionAndRotation(new Vector3(posXZ.x, waterY, posXZ.y), Quaternion.Euler(0f, yawDeg, 0f));
+
+                GameObject lineGo = SpawnStaticChildRenderer($"{childLabel}_Line", _unitFishingLineMesh, _surfacePropsMat, receiveShadows: false);
+                GameObject bobberGo = SpawnStaticChildRenderer($"{childLabel}_Bobber", _bobberFloatMesh, _surfacePropsMat, receiveShadows: false);
+
+                _sampanSlots[i] = new SampanRuntimeSlot
+                {
+                    PosXZ = posXZ,
+                    WaterSurfaceY = waterY,
+                    YawDeg = yawDeg,
+                    BobberWorldXZ = bobWorldXZ,
+                    RodTipLocalPos = rodTipLocal,
+                    Phase = i * 2.09f + 0.55f,
+                    SampanRoot = sampanGo.transform,
+                    LineTransform = lineGo.transform,
+                    BobberTransform = bobberGo.transform,
+                    WakePosWS = new Vector3(posXZ.x, waterY + 0.025f, posXZ.y),
+                    WakeYawDeg = yawDeg
+                };
+            }
+
+            // 9. Concentric Expanding Ripple Rings around Bobbers (3 per bobber) + Floating Otters (1 per otter)
+            const int ringsPerBobber = 3;
+            int bobberRings = _totalSampanCount * ringsPerBobber;
+            int otterRings = _totalOtterCount;
+            _totalRippleCount = bobberRings + otterRings;
+            int rippleCap = Mathf.Max(1, _totalRippleCount);
+            _rippleSlots = new RippleRingSlot[rippleCap];
+            _rippleMatrices = new Matrix4x4[rippleCap];
+            _rippleColors = new Vector4[rippleCap];
+
+            int rpCursor = 0;
+            for (int b = 0; b < _totalSampanCount; b++)
+            {
+                for (int r = 0; r < ringsPerBobber; r++)
+                {
+                    _rippleSlots[rpCursor++] = new RippleRingSlot
+                    {
+                        SourceKind = 0,
+                        SourceIndex = b,
+                        PhaseOffset = r / (float)ringsPerBobber + b * 0.17f,
+                        Speed = 0.44f,
+                        MinRadius = 0.14f,
+                        MaxRadius = 1.18f
+                    };
+                }
+            }
+            for (int o = 0; o < _totalOtterCount; o++)
+            {
+                _rippleSlots[rpCursor++] = new RippleRingSlot
+                {
+                    SourceKind = 1,
+                    SourceIndex = o,
+                    PhaseOffset = o * 0.29f,
+                    Speed = 0.34f,
+                    MinRadius = 0.48f,
+                    MaxRadius = 1.32f
+                };
+            }
+        }
+
+        private void ClearSlackwaterCounts()
+        {
+            _totalShoalCarpCount = 0;
+            _activeShoalCarpCount = 0;
+            _totalRayCount = 0;
+            _activeRayCount = 0;
+            _totalShoalKelpCount = 0;
+            _activeShoalKelpCount = 0;
+            _totalReedCount = 0;
+            _activeReedCount = 0;
+            _totalLilyPadCount = 0;
+            _activeLilyPadCount = 0;
+            _totalLotusPinkCount = 0;
+            _totalLotusCreamCount = 0;
+            _totalOtterCount = 0;
+            _totalFoamCollarCount = 0;
+            _totalSampanCount = 0;
+            _totalRippleCount = 0;
+        }
+
+        private GameObject SpawnStaticChildRenderer(string childName, Mesh mesh, Material mat, bool receiveShadows)
+        {
             Transform existing = transform.Find(childName);
             GameObject go = existing != null ? existing.gameObject : new GameObject(childName);
-            go.transform.SetParent(transform, worldPositionStays: false);
+            if (existing == null)
+            {
+                go.transform.SetParent(transform, worldPositionStays: false);
+                _ownedChildObjects.Add(go);
+            }
 
             MeshFilter mf = go.GetComponent<MeshFilter>();
             if (mf == null) mf = go.AddComponent<MeshFilter>();
@@ -707,6 +1478,8 @@ namespace FreeGuy.World
             mr.shadowCastingMode = ShadowCastingMode.Off;
             mr.receiveShadows = receiveShadows;
             mr.motionVectorGenerationMode = MotionVectorGenerationMode.ForceNoMotion;
+            go.SetActive(mesh != null && mesh.vertexCount > 0);
+            return go;
         }
 
         public void ApplyQualityTier(string tierName)
@@ -756,6 +1529,22 @@ namespace FreeGuy.World
             _activeCausticCount = _totalCausticCount > 0
                 ? (clamped == 2 ? _totalCausticCount : Mathf.Max(5, Mathf.RoundToInt(_totalCausticCount * scale)))
                 : 0;
+
+            _activeShoalCarpCount = _totalShoalCarpCount > 0
+                ? (clamped == 2 ? _totalShoalCarpCount : Mathf.Max(16, Mathf.RoundToInt(_totalShoalCarpCount * scale)))
+                : 0;
+            _activeRayCount = _totalRayCount > 0
+                ? (clamped == 2 ? _totalRayCount : Mathf.Max(6, Mathf.RoundToInt(_totalRayCount * scale)))
+                : 0;
+            _activeShoalKelpCount = _totalShoalKelpCount > 0
+                ? (clamped == 2 ? _totalShoalKelpCount : Mathf.Max(24, Mathf.RoundToInt(_totalShoalKelpCount * scale)))
+                : 0;
+            _activeReedCount = _totalReedCount > 0
+                ? (clamped == 2 ? _totalReedCount : Mathf.Max(16, Mathf.RoundToInt(_totalReedCount * scale)))
+                : 0;
+            _activeLilyPadCount = _totalLilyPadCount > 0
+                ? (clamped == 2 ? _totalLilyPadCount : Mathf.Max(18, Mathf.RoundToInt(_totalLilyPadCount * scale)))
+                : 0;
         }
 
         public bool TryGetFishState(int activeIndex, out Vector3 fishPosWS, out Vector3 shadowPosWS, out float yawRad)
@@ -775,24 +1564,59 @@ namespace FreeGuy.World
             return true;
         }
 
+        private Camera ResolveMainCamera()
+        {
+            if (_cachedMainCamera != null && _cachedMainCamera.isActiveAndEnabled)
+            {
+                return _cachedMainCamera;
+            }
+            _cachedMainCamera = Camera.main;
+            return _cachedMainCamera;
+        }
+
         private bool CheckAnyPondWithinCameraRange(Camera cam)
         {
             if (_isHeadlessMode) return false;
-            if (cam == null || _pondRuntimes.Length == 0) return true;
-            float maxDist = _appliedQualityLevel <= 0 ? 115.0f : (_appliedQualityLevel == 1 ? 165.0f : 215.0f);
+            if (cam == null) return true;
+            if (_pondRuntimes.Length == 0 && _shoalRuntimes.Length == 0 && _totalSampanCount == 0) return true;
+
+            float maxDist = _appliedQualityLevel <= 0 ? 220.0f : (_appliedQualityLevel == 1 ? 320.0f : 440.0f);
             Vector3 camPos = cam.transform.position;
+
             for (int p = 0; p < _pondRuntimes.Length; p++)
             {
                 ref PondRuntimeData pr = ref _pondRuntimes[p];
                 float dx = camPos.x - pr.CenterUnityXZ.x;
                 float dz = camPos.z - pr.CenterUnityXZ.y;
                 float radius = Mathf.Max(pr.RadiusXZ.x, pr.RadiusXZ.y);
-                float edgeDist = Mathf.Max(0.0f, Mathf.Sqrt(dx * dx + dz * dz) - radius);
-                if (edgeDist <= maxDist)
+                if (Mathf.Max(0.0f, Mathf.Sqrt(dx * dx + dz * dz) - radius) <= maxDist)
                 {
                     return true;
                 }
             }
+
+            for (int s = 0; s < _shoalRuntimes.Length; s++)
+            {
+                ref ShoalRuntimeData sr = ref _shoalRuntimes[s];
+                float dx = camPos.x - sr.CenterXZ.x;
+                float dz = camPos.z - sr.CenterXZ.y;
+                if (Mathf.Max(0.0f, Mathf.Sqrt(dx * dx + dz * dz) - sr.RadiusM) <= maxDist)
+                {
+                    return true;
+                }
+            }
+
+            for (int b = 0; b < _totalSampanCount; b++)
+            {
+                ref SampanRuntimeSlot ss = ref _sampanSlots[b];
+                float dx = camPos.x - ss.PosXZ.x;
+                float dz = camPos.z - ss.PosXZ.y;
+                if ((dx * dx + dz * dz) <= maxDist * maxDist)
+                {
+                    return true;
+                }
+            }
+
             return false;
         }
 
@@ -804,7 +1628,7 @@ namespace FreeGuy.World
             {
                 ApplyQualityLevel(shaderQ);
             }
-            _anyPondInCameraRange = CheckAnyPondWithinCameraRange(Camera.main);
+            _anyPondInCameraRange = CheckAnyPondWithinCameraRange(ResolveMainCamera());
             if (_anyPondInCameraRange)
             {
                 StepSimulation(Time.deltaTime, Time.time);
@@ -818,8 +1642,10 @@ namespace FreeGuy.World
         }
 
         /// <summary>
-        /// Zero-GC per-frame simulation update for all Koi C^2 orbits, 3-segment carangiform S-wave
-        /// spine matrices, exact-phase offset pond-floor shadow matrices, and drifting surface Y-caustics.
+        /// Zero-GC per-frame simulation update for terrace pond Koi, Slackwater carp schools,
+        /// 12 deep spotted Cá Lăng / ray silhouettes, 6 back-floating river otters, 3 moored sampans
+        /// with animated fishing lines &amp; bobbers, expanding ripple rings, curved C-arc wakes,
+        /// rock foam collars, reeds, and lily/lotus sway.
         /// </summary>
         public void StepSimulation(float rawDt, float timeSec)
         {
@@ -828,6 +1654,16 @@ namespace FreeGuy.World
             _swimClockSec = timeSec > 0f ? timeSec : (_swimClockSec + dt);
 
             Vector3 sunDir = ResolveSunDirectionWS();
+            StepTerracePondFishAndCaustics(sunDir);
+            StepSlackwaterCarpSchools(sunDir);
+            StepDeepSpottedRays();
+            StepBackFloatingOtters();
+            StepSwayingPlantsAndFoamCollars();
+            StepMooredSampansAndRipples();
+        }
+
+        private void StepTerracePondFishAndCaustics(Vector3 sunDir)
+        {
             for (int sp = 0; sp < SpeciesCount; sp++)
             {
                 _speciesActiveCounts[sp] = 0;
@@ -839,7 +1675,6 @@ namespace FreeGuy.World
                 ref FishRuntimeSlot slot = ref _allFishSlots[slotIdx];
                 ref PondRuntimeData pr = ref _pondRuntimes[slot.PondIndex];
 
-                // 1. Smooth C^infinity Lissajous / figure-8 orbit + analytical tangent yaw
                 float u = slot.OrbitPhase0 + _swimClockSec * slot.OrbitSpeedRadS * slot.DirectionSign;
                 float rx = pr.RadiusXZ.x * slot.RadiusFracA;
                 float rz = pr.RadiusXZ.y * slot.RadiusFracB;
@@ -863,7 +1698,6 @@ namespace FreeGuy.World
                 float headingYawDeg = headingYawRad * Mathf.Rad2Deg;
                 float bankRollDeg = Mathf.Sin(2.0f * u + p1) * 4.6f * slot.DirectionSign;
 
-                // 2. Traveling Carangiform S-Wave Spine Angles (head -> mid -> caudal fan-tail)
                 float phase0 = _swimClockSec * slot.WaveFreq + slot.SwimPhase;
                 float headWaveDeg = Mathf.Sin(phase0) * 4.5f;
                 float midWaveDeg = Mathf.Sin(phase0 - 1.35f) * 12.5f;
@@ -876,7 +1710,6 @@ namespace FreeGuy.World
                 Quaternion qMid = Quaternion.Euler(0f, headingYawDeg + midWaveDeg, bankRollDeg * 0.7f);
                 Quaternion qTail = Quaternion.Euler(0f, headingYawDeg + tailWaveDeg, 0f);
 
-                // Socket joints keep all 3 overlapping fusiform spine segments seamlessly connected!
                 Vector3 midPivotOffset = qAnt * new Vector3(0f, 0f, -0.05f * len);
                 Vector3 tailPivotOffset = midPivotOffset + (qMid * new Vector3(0f, 0f, -0.17f * len));
 
@@ -886,7 +1719,6 @@ namespace FreeGuy.World
                 _koiMidMatrices[sp][spWrite] = Matrix4x4.TRS(fishPos + midPivotOffset, qMid, koiScale);
                 _koiTailMatrices[sp][spWrite] = Matrix4x4.TRS(fishPos + tailPivotOffset, qTail, koiScale);
 
-                // 3. Crisp Offset Floor Shadow: shadowPos = fishPos - sunDir * (fishDepth / max(sunDir.y, 0.35))
                 Vector3 shadowPos = ComputeShadowProjection(in pr, fishPos, sunDir);
                 Vector3 shadowScale = new Vector3(len * 1.03f, len * 0.16f, len * 1.03f);
                 Quaternion qShAnt = Quaternion.Euler(0f, headingYawDeg + headWaveDeg, 0f);
@@ -905,7 +1737,6 @@ namespace FreeGuy.World
                 slot.LastYawRad = headingYawRad;
             }
 
-            // 4. Gentle Surface Y-Caustic Drift
             for (int c = 0; c < _activeCausticCount; c++)
             {
                 ref CausticRuntimeSlot cs = ref _causticSlots[c];
@@ -920,11 +1751,276 @@ namespace FreeGuy.World
             }
         }
 
+        private void StepSlackwaterCarpSchools(Vector3 sunDir)
+        {
+            for (int sp = 0; sp < SpeciesCount; sp++)
+            {
+                _shoalCarpSpeciesCounts[sp] = 0;
+            }
+
+            for (int i = 0; i < _activeShoalCarpCount; i++)
+            {
+                ref FishRuntimeSlot slot = ref _shoalCarpSlots[i];
+                ref ShoalRuntimeData sr = ref _shoalRuntimes[slot.PondIndex];
+
+                float u = slot.OrbitPhase0 + _swimClockSec * slot.OrbitSpeedRadS * slot.DirectionSign;
+                float rx = sr.RadiusM * slot.RadiusFracA;
+                float rz = sr.RadiusM * slot.RadiusFracB;
+                float p1 = slot.LobeHarmonicPhase;
+
+                float lx = slot.CenterOffsetLocal.x + rx * (0.76f * Mathf.Sin(u) + 0.22f * Mathf.Sin(2.0f * u + p1));
+                float lz = slot.CenterOffsetLocal.y + rz * (0.74f * Mathf.Cos(u) + 0.24f * Mathf.Sin(2.0f * u - p1 * 0.7f));
+                float dlx = rx * (0.76f * Mathf.Cos(u) + 0.44f * Mathf.Cos(2.0f * u + p1)) * slot.DirectionSign;
+                float dlz = rz * (-0.74f * Mathf.Sin(u) + 0.48f * Mathf.Cos(2.0f * u - p1 * 0.7f)) * slot.DirectionSign;
+
+                Vector2 worldXZ = ShoalLocalToWorldXZ(in sr, lx, lz);
+                float vx = dlx * sr.CosYaw + dlz * sr.SinYaw;
+                float vz = -dlx * sr.SinYaw + dlz * sr.CosYaw;
+
+                float terrY = _heightSampler != null
+                    ? _heightSampler.SampleTerrainHeight(worldXZ.x, worldXZ.y)
+                    : (sr.WaterSurfaceY - 2.2f);
+                float bob = Mathf.Sin(_swimClockSec * 1.45f + slot.SwimPhase) * 0.016f;
+                float minFloorY = Mathf.Min(sr.WaterSurfaceY - 0.14f, terrY + 0.16f);
+                float fishY = Mathf.Clamp(sr.WaterSurfaceY - slot.SubmergeDepthM + bob, minFloorY, sr.WaterSurfaceY - 0.12f);
+                Vector3 fishPos = new Vector3(worldXZ.x, fishY, worldXZ.y);
+
+                float headingYawRad = Mathf.Atan2(vx, vz);
+                float headingYawDeg = headingYawRad * Mathf.Rad2Deg;
+                float bankRollDeg = Mathf.Sin(2.0f * u + p1) * 4.5f * slot.DirectionSign;
+
+                float phase0 = _swimClockSec * slot.WaveFreq + slot.SwimPhase;
+                float headWaveDeg = Mathf.Sin(phase0) * 4.5f;
+                float midWaveDeg = Mathf.Sin(phase0 - 1.35f) * 12.5f;
+                float tailWaveDeg = Mathf.Sin(phase0 - 2.75f) * 25.0f;
+
+                float len = slot.BodyLengthM;
+                Vector3 koiScale = new Vector3(len, len, len);
+
+                Quaternion qAnt = Quaternion.Euler(0f, headingYawDeg + headWaveDeg, bankRollDeg);
+                Quaternion qMid = Quaternion.Euler(0f, headingYawDeg + midWaveDeg, bankRollDeg * 0.7f);
+                Quaternion qTail = Quaternion.Euler(0f, headingYawDeg + tailWaveDeg, 0f);
+
+                Vector3 midPivotOffset = qAnt * new Vector3(0f, 0f, -0.05f * len);
+                Vector3 tailPivotOffset = midPivotOffset + (qMid * new Vector3(0f, 0f, -0.17f * len));
+
+                int sp = slot.SpeciesIndex;
+                int spWrite = _shoalCarpSpeciesCounts[sp]++;
+                _shoalCarpAntMatrices[sp][spWrite] = Matrix4x4.TRS(fishPos, qAnt, koiScale);
+                _shoalCarpMidMatrices[sp][spWrite] = Matrix4x4.TRS(fishPos + midPivotOffset, qMid, koiScale);
+                _shoalCarpTailMatrices[sp][spWrite] = Matrix4x4.TRS(fishPos + tailPivotOffset, qTail, koiScale);
+
+                float floorY = Mathf.Max(terrY + 0.03f, sr.WaterSurfaceY - 1.65f);
+                float depthAboveBed = Mathf.Max(0.08f, fishPos.y - floorY);
+                float shadowScaleProj = depthAboveBed / Mathf.Max(sunDir.y, 0.35f);
+                Vector3 shPos = new Vector3(fishPos.x - sunDir.x * shadowScaleProj, Mathf.Min(fishPos.y - 0.08f, floorY), fishPos.z - sunDir.z * shadowScaleProj);
+                Vector3 shScale = new Vector3(len * 1.03f, len * 0.16f, len * 1.03f);
+                Quaternion qShAnt = Quaternion.Euler(0f, headingYawDeg + headWaveDeg, 0f);
+                Quaternion qShMid = Quaternion.Euler(0f, headingYawDeg + midWaveDeg, 0f);
+                Quaternion qShTail = Quaternion.Euler(0f, headingYawDeg + tailWaveDeg, 0f);
+
+                Vector3 shMidOff = qShAnt * new Vector3(0f, 0f, -0.05f * len);
+                Vector3 shTailOff = shMidOff + (qShMid * new Vector3(0f, 0f, -0.17f * len));
+                _shoalCarpShAntMatrices[i] = Matrix4x4.TRS(shPos, qShAnt, shScale);
+                _shoalCarpShMidMatrices[i] = Matrix4x4.TRS(shPos + shMidOff, qShMid, shScale);
+                _shoalCarpShTailMatrices[i] = Matrix4x4.TRS(shPos + shTailOff, qShTail, shScale);
+
+                slot.LastFishPosWS = fishPos;
+                slot.LastShadowPosWS = shPos;
+                slot.LastYawRad = headingYawRad;
+            }
+        }
+
+        private void StepDeepSpottedRays()
+        {
+            for (int r = 0; r < _activeRayCount; r++)
+            {
+                ref RayRuntimeSlot rs = ref _raySlots[r];
+                ref ShoalRuntimeData sr = ref _shoalRuntimes[rs.ShoalIndex];
+
+                float u = rs.OrbitPhase0 + _swimClockSec * rs.OrbitSpeedRadS * rs.DirectionSign;
+                float rx = sr.RadiusM * rs.RadiusFracA;
+                float rz = sr.RadiusM * rs.RadiusFracB;
+
+                float lx = rs.LocalBiasXZ.x + rx * Mathf.Sin(u);
+                float lz = rs.LocalBiasXZ.y + rz * Mathf.Cos(u);
+                float dlx = rx * Mathf.Cos(u) * rs.DirectionSign;
+                float dlz = -rz * Mathf.Sin(u) * rs.DirectionSign;
+
+                Vector2 worldXZ = ShoalLocalToWorldXZ(in sr, lx, lz);
+                float vx = dlx * sr.CosYaw + dlz * sr.SinYaw;
+                float vz = -dlx * sr.SinYaw + dlz * sr.CosYaw;
+
+                float terrY = _heightSampler != null
+                    ? _heightSampler.SampleTerrainHeight(worldXZ.x, worldXZ.y)
+                    : (sr.WaterSurfaceY - 2.6f);
+                float heave = Mathf.Sin(_swimClockSec * 0.95f + rs.TailPhase) * 0.045f;
+                float minY = Mathf.Min(sr.WaterSurfaceY - 0.55f, terrY + 0.25f);
+                float rayY = Mathf.Clamp(sr.WaterSurfaceY - rs.SubmergeDepthM + heave, minY, sr.WaterSurfaceY - 0.45f);
+
+                float yawDeg = Mathf.Atan2(vx, vz) * Mathf.Rad2Deg;
+                float rollDeg = Mathf.Sin(u * 2.0f + rs.TailPhase) * 5.0f * rs.DirectionSign;
+                float wingWave = 1.0f + Mathf.Sin(_swimClockSec * rs.TailFreq + rs.TailPhase) * 0.045f;
+
+                float sc = rs.BodyScale;
+                Quaternion qBody = Quaternion.Euler(0f, yawDeg, rollDeg);
+                Vector3 posBody = new Vector3(worldXZ.x, rayY, worldXZ.y);
+                _rayBodyMatrices[r] = Matrix4x4.TRS(posBody, qBody, new Vector3(sc * wingWave, sc, sc));
+
+                float tailSwingDeg = Mathf.Sin(_swimClockSec * rs.TailFreq - 1.15f + rs.TailPhase) * 18.0f;
+                Quaternion qTail = Quaternion.Euler(0f, yawDeg + tailSwingDeg, rollDeg * 0.5f);
+                Vector3 tailAnchor = posBody + qBody * new Vector3(0f, 0f, -0.78f * sc);
+                _rayTailMatrices[r] = Matrix4x4.TRS(tailAnchor, qTail, new Vector3(sc, sc, sc));
+            }
+        }
+
+        private void StepBackFloatingOtters()
+        {
+            for (int o = 0; o < _totalOtterCount; o++)
+            {
+                ref OtterRuntimeSlot ot = ref _otterSlots[o];
+                float ang = ot.OrbitPhase0 + _swimClockSec * ot.OrbitSpeed;
+                float px = ot.AnchorXZ.x + Mathf.Cos(ang) * ot.OrbitRadiusM;
+                float pz = ot.AnchorXZ.y + Mathf.Sin(ang) * ot.OrbitRadiusM;
+                float bobY = Mathf.Sin(_swimClockSec * 1.85f + ot.BobPhase) * 0.015f;
+                float rollDeg = Mathf.Sin(_swimClockSec * 1.25f + ot.BobPhase) * 5.5f;
+                float pitchDeg = Mathf.Cos(_swimClockSec * 1.55f + ot.BobPhase) * 2.8f;
+                float yawDeg = ot.BaseYawDeg + Mathf.Sin(_swimClockSec * 0.48f + ot.BobPhase) * 14.0f;
+
+                Vector3 pos = new Vector3(px, ot.WaterSurfaceY + 0.008f + bobY, pz);
+                ot.CurrentPosWS = pos;
+                _otterMatrices[o] = Matrix4x4.TRS(pos, Quaternion.Euler(pitchDeg, yawDeg, rollDeg), new Vector3(ot.Scale, ot.Scale, ot.Scale));
+            }
+        }
+
+        private void StepSwayingPlantsAndFoamCollars()
+        {
+            // Emerging rock waterline cel-foam collars (Queue 2996)
+            for (int c = 0; c < _totalFoamCollarCount; c++)
+            {
+                ref FoamCollarSlot fc = ref _foamCollarSlots[c];
+                float pulse = 1.0f + Mathf.Sin(_swimClockSec * 2.05f + fc.Phase) * 0.055f;
+                float r = fc.Radius * pulse;
+                Quaternion rot = Quaternion.Euler(0f, fc.BaseYawDeg + Mathf.Sin(_swimClockSec * 0.45f + fc.Phase) * 4.0f, 0f);
+                _foamCollarMatrices[c] = Matrix4x4.TRS(fc.CenterWS, rot, new Vector3(r, 1.0f, r));
+            }
+
+            // Ochre emergent tubular reeds (Queue 2998)
+            for (int i = 0; i < _activeReedCount; i++)
+            {
+                ref SwayPlantSlot rs = ref _reedSlots[i];
+                float leanX = Mathf.Sin(_swimClockSec * 1.65f + rs.Phase) * rs.SwayAmpDeg;
+                float leanZ = Mathf.Cos(_swimClockSec * 1.35f + rs.Phase * 1.3f) * (rs.SwayAmpDeg * 0.7f);
+                Quaternion rot = Quaternion.Euler(leanX, rs.BaseYawDeg, leanZ);
+                _reedMatrices[i] = Matrix4x4.TRS(rs.BasePosWS, rot, new Vector3(rs.ScaleX, rs.ScaleY, rs.ScaleX));
+            }
+
+            // V-notched lily pads (Queue 2997)
+            for (int i = 0; i < _activeLilyPadCount; i++)
+            {
+                ref SwayPlantSlot lp = ref _lilyPadSlots[i];
+                float bob = Mathf.Sin(_swimClockSec * 1.55f + lp.Phase) * lp.BobAmpM;
+                float tilt = Mathf.Sin(_swimClockSec * 1.15f + lp.Phase) * lp.SwayAmpDeg;
+                Vector3 pos = new Vector3(lp.BasePosWS.x, lp.BasePosWS.y + bob, lp.BasePosWS.z);
+                _lilyPadMatrices[i] = Matrix4x4.TRS(pos, Quaternion.Euler(tilt, lp.BaseYawDeg, tilt * 0.7f), new Vector3(lp.ScaleX, 1.0f, lp.ScaleX));
+            }
+
+            // Pink & cream lotus blooms (Queue 2997)
+            for (int i = 0; i < _totalLotusPinkCount; i++)
+            {
+                ref SwayPlantSlot lb = ref _lotusPinkSlots[i];
+                float bob = Mathf.Sin(_swimClockSec * 1.55f + lb.Phase) * lb.BobAmpM;
+                float tilt = Mathf.Sin(_swimClockSec * 1.15f + lb.Phase) * lb.SwayAmpDeg;
+                Vector3 pos = new Vector3(lb.BasePosWS.x, lb.BasePosWS.y + bob, lb.BasePosWS.z);
+                _lotusPinkMatrices[i] = Matrix4x4.TRS(pos, Quaternion.Euler(tilt, lb.BaseYawDeg, tilt * 0.7f), new Vector3(lb.ScaleX, lb.ScaleY, lb.ScaleX));
+            }
+
+            for (int i = 0; i < _totalLotusCreamCount; i++)
+            {
+                ref SwayPlantSlot lb = ref _lotusCreamSlots[i];
+                float bob = Mathf.Sin(_swimClockSec * 1.55f + lb.Phase) * lb.BobAmpM;
+                float tilt = Mathf.Sin(_swimClockSec * 1.15f + lb.Phase) * lb.SwayAmpDeg;
+                Vector3 pos = new Vector3(lb.BasePosWS.x, lb.BasePosWS.y + bob, lb.BasePosWS.z);
+                _lotusCreamMatrices[i] = Matrix4x4.TRS(pos, Quaternion.Euler(tilt, lb.BaseYawDeg, tilt * 0.7f), new Vector3(lb.ScaleX, lb.ScaleY, lb.ScaleX));
+            }
+        }
+
+        private void StepMooredSampansAndRipples()
+        {
+            for (int i = 0; i < _totalSampanCount; i++)
+            {
+                ref SampanRuntimeSlot ss = ref _sampanSlots[i];
+                float heave = Mathf.Sin(_swimClockSec * 1.45f + ss.Phase) * 0.022f;
+                float pitch = Mathf.Sin(_swimClockSec * 1.25f + ss.Phase * 1.1f) * 1.15f;
+                float roll = Mathf.Cos(_swimClockSec * 1.05f + ss.Phase * 0.9f) * 1.55f;
+
+                Vector3 hullPos = new Vector3(ss.PosXZ.x, ss.WaterSurfaceY + heave, ss.PosXZ.y);
+                Quaternion hullRot = Quaternion.Euler(pitch, ss.YawDeg, roll);
+                if (ss.SampanRoot != null)
+                {
+                    ss.SampanRoot.SetPositionAndRotation(hullPos, hullRot);
+                }
+
+                // Gentle bobber float + occasional playful fish nibble dip
+                float nibbleWave = Mathf.Pow(Mathf.Max(0f, Mathf.Sin(_swimClockSec * 0.85f + ss.Phase)), 8.0f);
+                float bobberBob = Mathf.Sin(_swimClockSec * 2.4f + ss.Phase) * 0.014f - nibbleWave * 0.045f;
+                Vector3 bobberWS = new Vector3(ss.BobberWorldXZ.x, ss.WaterSurfaceY + bobberBob, ss.BobberWorldXZ.y);
+                if (ss.BobberTransform != null)
+                {
+                    ss.BobberTransform.SetPositionAndRotation(
+                        bobberWS,
+                        Quaternion.Euler(Mathf.Sin(_swimClockSec * 2.1f + ss.Phase) * 5.0f, ss.YawDeg, 0f));
+                }
+
+                Vector3 rodTipWS = hullPos + hullRot * ss.RodTipLocalPos;
+                Vector3 lineVec = bobberWS - rodTipWS;
+                float lineLen = Mathf.Max(0.05f, lineVec.magnitude);
+                if (ss.LineTransform != null)
+                {
+                    ss.LineTransform.SetPositionAndRotation(
+                        rodTipWS,
+                        Quaternion.LookRotation(lineVec / lineLen, Vector3.up));
+                    ss.LineTransform.localScale = new Vector3(1.0f, 1.0f, lineLen);
+                }
+
+                float wakePulse = 1.0f + Mathf.Sin(_swimClockSec * 1.65f + ss.Phase) * 0.035f;
+                _sampanWakeMatrices[i] = Matrix4x4.TRS(
+                    ss.WakePosWS,
+                    Quaternion.Euler(0f, ss.WakeYawDeg, 0f),
+                    new Vector3(wakePulse, 1.0f, wakePulse));
+            }
+
+            float dayFade = Mathf.Lerp(0.35f, 1.0f, ResolveDayFactor());
+            for (int r = 0; r < _totalRippleCount; r++)
+            {
+                ref RippleRingSlot rr = ref _rippleSlots[r];
+                float t01 = Mathf.Repeat(_swimClockSec * rr.Speed + rr.PhaseOffset, 1.0f);
+                float radius = Mathf.Lerp(rr.MinRadius, rr.MaxRadius, t01);
+
+                Vector3 origin = Vector3.zero;
+                if (rr.SourceKind == 0 && rr.SourceIndex < _totalSampanCount)
+                {
+                    ref SampanRuntimeSlot ss = ref _sampanSlots[rr.SourceIndex];
+                    origin = new Vector3(ss.BobberWorldXZ.x, ss.WaterSurfaceY + 0.022f, ss.BobberWorldXZ.y);
+                }
+                else if (rr.SourceKind == 1 && rr.SourceIndex < _totalOtterCount)
+                {
+                    Vector3 oPos = _otterSlots[rr.SourceIndex].CurrentPosWS;
+                    origin = new Vector3(oPos.x, _otterSlots[rr.SourceIndex].WaterSurfaceY + 0.022f, oPos.z);
+                }
+
+                _rippleMatrices[r] = Matrix4x4.TRS(origin, Quaternion.identity, new Vector3(radius, 1.0f, radius));
+
+                float alpha = Mathf.Sin(t01 * Mathf.PI) * (1.0f - t01 * 0.55f) * dayFade * (rr.SourceKind == 0 ? 0.92f : 0.62f);
+                _rippleColors[r] = new Vector4(alpha, alpha * 1.04f, alpha * 1.02f, 1.0f);
+            }
+        }
+
         private void SubmitInstancedBatches()
         {
             float dayFactor = ResolveDayFactor();
 
-            // 1. Crisp Offset Dark-Teal Floor Shadows (daytime & golden hour; skipped at moonlit night)
+            // 1. Terrace Ponds (Existing 4 garden/stream ponds)
             if (dayFactor > 0.14f && _activeKoiCount > 0 && koiShadowMaterial != null)
             {
                 float shadowStrength = 0.52f * Mathf.Clamp01((dayFactor - 0.14f) / 0.55f);
@@ -936,13 +2032,11 @@ namespace FreeGuy.World
                 DrawInstancedSafe(_shadowTailMesh, koiShadowMaterial, _shadowTailMatrices, _activeKoiCount, _shadowPropBlock);
             }
 
-            // 2. Swaying Underwater Ribbon Eelgrass (#56a872)
             if (_activeEelgrassCount > 0 && eelgrassInstancedMaterial != null)
             {
                 DrawInstancedSafe(_eelgrassClusterMesh, eelgrassInstancedMaterial, _eelgrassMatrices, _activeEelgrassCount, null);
             }
 
-            // 3. Articulated Carangiform Kohaku Koi & Dappled Mountain Stream Fish
             if (koiInstancedMaterial != null)
             {
                 for (int sp = 0; sp < SpeciesCount; sp++)
@@ -955,12 +2049,80 @@ namespace FreeGuy.World
                 }
             }
 
-            // 4. Delicate White Y-Shaped Surface Caustic Shimmer Lines (#f2fffd)
             if (dayFactor > 0.16f && _activeCausticCount > 0 && causticInstancedMaterial != null)
             {
                 float glow = 0.36f * Mathf.Clamp01((dayFactor - 0.16f) / 0.55f);
                 _causticPropBlock.SetColor(IdBaseColor, new Color(glow, glow * 1.04f, glow * 1.03f, 1.0f));
                 DrawInstancedSafe(_yCausticRibbonMesh, causticInstancedMaterial, _causticMatrices, _activeCausticCount, _causticPropBlock);
+            }
+
+            // 2. Slackwater Underwater Shoal Fauna & Flora (Queues 2980..2986, beneath Queue 2990 water!)
+            if (_activeRayCount > 0 && _rayShadowMat != null)
+            {
+                DrawInstancedSafe(_rayBodyMesh, _rayShadowMat, _rayBodyMatrices, _activeRayCount, null);
+                DrawInstancedSafe(_rayTailMesh, _rayShadowMat, _rayTailMatrices, _activeRayCount, null);
+            }
+
+            if (dayFactor > 0.14f && _activeShoalCarpCount > 0 && _shoalCarpShadowMat != null)
+            {
+                float shStr = 0.48f * Mathf.Clamp01((dayFactor - 0.14f) / 0.55f);
+                _shadowPropBlock.SetColor(IdBaseColor, Color.Lerp(Color.white, new Color(0.42f, 0.64f, 0.70f, 1.0f), shStr));
+                DrawInstancedSafe(_shadowAntMesh, _shoalCarpShadowMat, _shoalCarpShAntMatrices, _activeShoalCarpCount, _shadowPropBlock);
+                DrawInstancedSafe(_shadowMidMesh, _shoalCarpShadowMat, _shoalCarpShMidMatrices, _activeShoalCarpCount, _shadowPropBlock);
+                DrawInstancedSafe(_shadowTailMesh, _shoalCarpShadowMat, _shoalCarpShTailMatrices, _activeShoalCarpCount, _shadowPropBlock);
+            }
+
+            if (_activeShoalKelpCount > 0 && _shoalKelpMat != null)
+            {
+                DrawInstancedSafe(_shoalKelpMesh, _shoalKelpMat, _shoalKelpMatrices, _activeShoalKelpCount, null);
+            }
+
+            if (_shoalCarpMat != null)
+            {
+                for (int sp = 0; sp < SpeciesCount; sp++)
+                {
+                    int count = _shoalCarpSpeciesCounts[sp];
+                    if (count <= 0) continue;
+                    DrawInstancedSafe(_koiAntMeshes[sp], _shoalCarpMat, _shoalCarpAntMatrices[sp], count, null);
+                    DrawInstancedSafe(_koiMidMeshes[sp], _shoalCarpMat, _shoalCarpMidMatrices[sp], count, null);
+                    DrawInstancedSafe(_koiTailMeshes[sp], _shoalCarpMat, _shoalCarpTailMatrices[sp], count, null);
+                }
+            }
+
+            // 3. Slackwater Water Surface & Floating Ecology (Queues 2995..2998, above Queue 2990 water!)
+            if (_totalOtterCount > 0 && _otterMat != null)
+            {
+                DrawInstancedSafe(_riverOtterMesh, _otterMat, _otterMatrices, _totalOtterCount, null);
+            }
+
+            if (_totalFoamCollarCount > 0 && _foamCollarMat != null)
+            {
+                DrawInstancedSafe(_foamCollarMesh, _foamCollarMat, _foamCollarMatrices, _totalFoamCollarCount, null);
+            }
+
+            if (_lilyLotusMat != null)
+            {
+                if (_activeLilyPadCount > 0) DrawInstancedSafe(_lilyPadMesh, _lilyLotusMat, _lilyPadMatrices, _activeLilyPadCount, null);
+                if (_totalLotusPinkCount > 0) DrawInstancedSafe(_lotusPinkMesh, _lilyLotusMat, _lotusPinkMatrices, _totalLotusPinkCount, null);
+                if (_totalLotusCreamCount > 0) DrawInstancedSafe(_lotusCreamMesh, _lilyLotusMat, _lotusCreamMatrices, _totalLotusCreamCount, null);
+            }
+
+            if (_activeReedCount > 0 && _surfacePropsInstancedMat != null)
+            {
+                DrawInstancedSafe(_emergentReedMesh, _surfacePropsInstancedMat, _reedMatrices, _activeReedCount, null);
+            }
+
+            if (_surfaceRippleWakeMat != null)
+            {
+                if (_totalSampanCount > 0)
+                {
+                    DrawInstancedSafe(_curvedCArcWakeMesh, _surfaceRippleWakeMat, _sampanWakeMatrices, _totalSampanCount, null);
+                }
+                if (_totalRippleCount > 0)
+                {
+                    _ripplePropBlock.SetVectorArray(IdBaseColor, _rippleColors);
+                    DrawInstancedSafe(_rippleRingMesh, _surfaceRippleWakeMat, _rippleMatrices, _totalRippleCount, _ripplePropBlock);
+                }
             }
         }
 
@@ -985,7 +2147,673 @@ namespace FreeGuy.World
                 layer: 0);
         }
 
-        #region Procedural Kazuo Oga Mesh Synthesis
+        #region Slackwater Procedural Mesh Synthesis
+
+        private Vector2 FindVerifiedShoalPoint(
+            in ShoalRuntimeData sr,
+            float preferredAngleRad,
+            float minRadiusFrac,
+            float maxRadiusFrac,
+            float minWaterDepthM,
+            float maxWaterDepthM,
+            int seedIdx,
+            out float outTerrY)
+        {
+            float baseFrac = Mathf.Lerp(minRadiusFrac, maxRadiusFrac, Hash11(seedIdx * 17.3f + 3.1f));
+            Vector2 bestXZ = ShoalLocalToWorldXZ(in sr, Mathf.Cos(preferredAngleRad) * sr.RadiusM * baseFrac, Mathf.Sin(preferredAngleRad) * sr.RadiusM * baseFrac);
+            outTerrY = _heightSampler != null
+                ? _heightSampler.SampleTerrainHeight(bestXZ.x, bestXZ.y)
+                : (sr.WaterSurfaceY - 1.5f);
+
+            if (_heightSampler == null)
+            {
+                return bestXZ;
+            }
+
+            float bestScore = float.MaxValue;
+            const int attempts = 16;
+            for (int a = 0; a < attempts; a++)
+            {
+                float ang = preferredAngleRad + (a == 0 ? 0f : (a % 2 == 1 ? 1f : -1f) * ((a + 1) / 2) * 0.42f);
+                float rFrac = Mathf.Lerp(minRadiusFrac, maxRadiusFrac, Hash11(seedIdx * 19.7f + a * 7.3f));
+                Vector2 cand = ShoalLocalToWorldXZ(in sr, Mathf.Cos(ang) * sr.RadiusM * rFrac, Mathf.Sin(ang) * sr.RadiusM * rFrac);
+                float ty = _heightSampler.SampleTerrainHeight(cand.x, cand.y);
+                float depth = sr.WaterSurfaceY - ty;
+
+                if (depth >= minWaterDepthM && depth <= maxWaterDepthM)
+                {
+                    outTerrY = ty;
+                    return cand;
+                }
+
+                float penalty = depth < minWaterDepthM
+                    ? (minWaterDepthM - depth) * 10.0f
+                    : (depth - maxWaterDepthM);
+                if (penalty < bestScore)
+                {
+                    bestScore = penalty;
+                    bestXZ = cand;
+                    outTerrY = ty;
+                }
+            }
+            return bestXZ;
+        }
+
+        private Mesh BuildSlackwaterBouldersMesh(int bouldersPerShoal, VividPondsPaletteJson pal, List<FoamCollarSlot> outCollars)
+        {
+            GhibliMeshBuilder b = new GhibliMeshBuilder();
+            Color32 stoneWarm = GhibliMeshBuilder.Hex(pal.mossyBoulderWarmHex);
+            Color32 stoneMid = GhibliMeshBuilder.Hex(pal.mossyBoulderStoneHex);
+            Color32 mossCap = GhibliMeshBuilder.Hex(pal.mossyBoulderCapHex);
+            Color32 deepJadeTint = GhibliMeshBuilder.Hex(pal.slackwaterDeepJadeHex);
+            Color32 deepSkirt = GhibliMeshBuilder.Hex(pal.celRimShadowTealHex);
+
+            for (int s = 0; s < _shoalRuntimes.Length; s++)
+            {
+                ref ShoalRuntimeData sr = ref _shoalRuntimes[s];
+                for (int k = 0; k < bouldersPerShoal; k++)
+                {
+                    bool emerging = (k % 3) == 0;
+                    float prefAng = k * 2.39996f + sr.SeedPhase * 0.7f;
+                    Vector2 wxz = FindVerifiedShoalPoint(
+                        in sr,
+                        prefAng,
+                        emerging ? 0.24f : 0.14f,
+                        0.84f,
+                        emerging ? 0.20f : 0.40f,
+                        emerging ? 2.4f : 4.2f,
+                        s * 50 + k,
+                        out float terrY);
+
+                    float waterDepth = sr.WaterSurfaceY - terrY;
+                    if (waterDepth < 0.18f) continue;
+
+                    float seed = s * 41.9f + k * 13.7f;
+                    float radX = (emerging ? 0.78f : 0.62f) + Hash11(seed + 1.1f) * 0.68f;
+                    float radZ = radX * (0.76f + Hash11(seed + 2.3f) * 0.34f);
+
+                    float topY;
+                    if (emerging)
+                    {
+                        topY = sr.WaterSurfaceY + 0.16f + Hash11(seed + 3.7f) * 0.36f;
+                        outCollars.Add(new FoamCollarSlot
+                        {
+                            CenterWS = new Vector3(wxz.x, sr.WaterSurfaceY + 0.025f, wxz.y),
+                            Radius = Mathf.Max(radX, radZ) * 1.06f,
+                            Phase = Hash11(seed + 4.9f) * Mathf.PI * 2.0f,
+                            BaseYawDeg = Hash11(seed + 5.3f) * 360f
+                        });
+                    }
+                    else
+                    {
+                        float subDepth = 0.26f + Hash11(seed + 3.7f) * 1.08f;
+                        topY = Mathf.Max(terrY + 0.38f, sr.WaterSurfaceY - subDepth);
+                    }
+
+                    float skirtBottomY = Mathf.Min(terrY - 0.35f, sr.WaterSurfaceY - Mathf.Max(1.45f, waterDepth + 0.25f));
+                    float radY = Mathf.Max(0.45f, (topY - Mathf.Max(terrY - 0.1f, sr.WaterSurfaceY - 1.85f)) * 0.72f);
+                    Vector3 center = new Vector3(wxz.x, topY - radY, wxz.y);
+                    Quaternion rot = Quaternion.Euler(0f, Hash11(seed + 6.1f) * 360f, 0f);
+
+                    Color32 upperCol = emerging
+                        ? Color32.Lerp(stoneWarm, mossCap, 0.42f)
+                        : Color32.Lerp(stoneMid, deepJadeTint, 0.38f);
+                    Color32 midCol = Color32.Lerp(stoneMid, deepJadeTint, emerging ? 0.45f : 0.62f);
+                    Color32 botCol = Color32.Lerp(deepJadeTint, deepSkirt, 0.55f);
+
+                    b.AddStratifiedKarstBoulderLobe(
+                        center,
+                        center,
+                        new Vector3(radX, radY, radZ),
+                        skirtBottomY,
+                        rings: 5,
+                        sectors: 9,
+                        upperCol,
+                        midCol,
+                        botCol,
+                        seed,
+                        rot);
+                }
+            }
+
+            return b.ToMesh("Slackwater_SubmergedBoulders_Mesh");
+        }
+
+        private static Mesh BuildSlackwaterKelpClusterMesh(VividPondsPaletteJson pal)
+        {
+            GhibliMeshBuilder b = new GhibliMeshBuilder();
+            Color32 colBase = GhibliMeshBuilder.Hex("#367d52");
+            Color32 colMid = GhibliMeshBuilder.Hex(pal.eelgrassRibbonHex);
+            Color32 colTip = GhibliMeshBuilder.Hex(pal.eelgrassTipHex);
+            const int blades = 5;
+            const int segs = 6;
+
+            for (int bl = 0; bl < blades; bl++)
+            {
+                float yaw = bl * 72f + (bl % 2) * 18f;
+                Quaternion rot = Quaternion.Euler(0f, yaw, 0f);
+                float hBlade = 0.68f + (bl % 3) * 0.14f;
+                float curlOut = 0.16f + (bl % 2) * 0.09f;
+                float phase = bl * 0.23f;
+
+                for (int s = 0; s < segs; s++)
+                {
+                    float v0 = s / (float)segs;
+                    float v1 = (s + 1) / (float)segs;
+                    float hw0 = 0.044f * (1.0f - v0 * 0.72f);
+                    float hw1 = 0.044f * (1.0f - v1 * 0.72f);
+
+                    float wave0 = Mathf.Sin(v0 * Mathf.PI * 1.6f + phase) * 0.045f * v0;
+                    float wave1 = Mathf.Sin(v1 * Mathf.PI * 1.6f + phase) * 0.045f * v1;
+                    Vector3 c0 = rot * new Vector3(wave0, v0 * hBlade, v0 * v0 * curlOut);
+                    Vector3 c1 = rot * new Vector3(wave1, v1 * hBlade, v1 * v1 * curlOut);
+                    Vector3 side = rot * Vector3.right;
+
+                    Color32 col0 = v0 < 0.5f
+                        ? Color32.Lerp(colBase, colMid, v0 * 2f)
+                        : Color32.Lerp(colMid, colTip, (v0 - 0.5f) * 2f);
+                    Color32 col1 = v1 < 0.5f
+                        ? Color32.Lerp(colBase, colMid, v1 * 2f)
+                        : Color32.Lerp(colMid, colTip, (v1 - 0.5f) * 2f);
+
+                    b.AddRibbonQuad(
+                        c0 - side * hw0,
+                        c0 + side * hw0,
+                        c1 + side * hw1,
+                        c1 - side * hw1,
+                        col0, col0, col1, col1,
+                        new Vector2(v0, phase),
+                        new Vector2(v0, phase),
+                        new Vector2(v1, phase),
+                        new Vector2(v1, phase),
+                        rot * Vector3.up);
+                }
+            }
+
+            return b.ToMesh("Slackwater_KelpCluster_Mesh");
+        }
+
+        private static Mesh BuildOchreEmergentReedClusterMesh(VividPondsPaletteJson pal)
+        {
+            GhibliMeshBuilder b = new GhibliMeshBuilder();
+            Color32 reedRoot = GhibliMeshBuilder.Hex("#64693d");
+            Color32 reedOchre = GhibliMeshBuilder.Hex("#c49f54");
+            Color32 reedTip = GhibliMeshBuilder.Hex("#e0c47a");
+            Color32 cattailDark = GhibliMeshBuilder.Hex("#5c3a24");
+
+            for (int r = 0; r < 5; r++)
+            {
+                float ang = r * 1.2566f + 0.3f;
+                float offR = 0.04f + (r % 2) * 0.04f;
+                Vector3 basePos = new Vector3(Mathf.Cos(ang) * offR, 0f, Mathf.Sin(ang) * offR);
+                float h = 0.92f + (r % 3) * 0.24f;
+                Quaternion tilt = Quaternion.Euler((r % 2 == 0 ? 5f : -4f), ang * Mathf.Rad2Deg, 4f);
+
+                Vector3 mid = basePos + tilt * new Vector3(0f, h * 0.52f, 0.03f);
+                Vector3 top = basePos + tilt * new Vector3(0f, h, 0.08f);
+
+                b.AddTubeAlongPolyline(new[] { basePos, mid, top }, 0.022f, 0.011f, 5, reedRoot, reedOchre, capEnds: true, uvMeta: SmoothUv);
+                if (r % 2 == 0)
+                {
+                    Vector3 catStart = Vector3.Lerp(mid, top, 0.52f);
+                    Vector3 catEnd = Vector3.Lerp(mid, top, 0.86f);
+                    b.AddTubeAlongPolyline(new[] { catStart, catEnd }, 0.028f, 0.024f, 6, cattailDark, cattailDark, capEnds: true, uvMeta: SmoothUv);
+                }
+                else
+                {
+                    b.AddCylinderY(top, 0.09f, 0.012f, 0.002f, 4, reedTip, tilt, uvMeta: SmoothUv);
+                }
+            }
+
+            return b.ToMesh("Slackwater_OchreReeds_Mesh");
+        }
+
+        private static Mesh BuildVNotchedLilyPadMesh(VividPondsPaletteJson pal)
+        {
+            GhibliMeshBuilder b = new GhibliMeshBuilder();
+            Color32 padCenter = GhibliMeshBuilder.Hex("#509a3c");
+            Color32 padBody = GhibliMeshBuilder.Hex("#79cc44");
+            Color32 padRim = GhibliMeshBuilder.Hex("#a2e864");
+
+            const int sectors = 14;
+            const float notchHalfRad = 0.34f; // ~39 deg crisp V-notch
+            float startAng = notchHalfRad;
+            float endAng = Mathf.PI * 2.0f - notchHalfRad;
+            Vector3 c = new Vector3(0f, 0.0f, 0f);
+
+            for (int i = 0; i < sectors; i++)
+            {
+                float a0 = Mathf.Lerp(startAng, endAng, i / (float)sectors);
+                float a1 = Mathf.Lerp(startAng, endAng, (i + 1) / (float)sectors);
+                float rMid0 = 0.55f + 0.03f * Mathf.Sin(a0 * 3f);
+                float rMid1 = 0.55f + 0.03f * Mathf.Sin(a1 * 3f);
+                float rOut0 = 1.0f + 0.04f * Mathf.Sin(a0 * 5f);
+                float rOut1 = 1.0f + 0.04f * Mathf.Sin(a1 * 5f);
+
+                Vector3 m0 = new Vector3(Mathf.Cos(a0) * rMid0, 0.002f, Mathf.Sin(a0) * rMid0);
+                Vector3 m1 = new Vector3(Mathf.Cos(a1) * rMid1, 0.002f, Mathf.Sin(a1) * rMid1);
+                Vector3 o0 = new Vector3(Mathf.Cos(a0) * rOut0, 0.015f, Mathf.Sin(a0) * rOut0);
+                Vector3 o1 = new Vector3(Mathf.Cos(a1) * rOut1, 0.015f, Mathf.Sin(a1) * rOut1);
+
+                b.AddShadedTri(c, m1, m0, padCenter, padBody, padBody, SmoothUv, SmoothUv, SmoothUv, Vector3.up);
+                b.AddRibbonQuad(m0, m1, o1, o0, padBody, padBody, padRim, padRim, SmoothUv, SmoothUv, SmoothUv, SmoothUv, Vector3.up);
+            }
+
+            return b.ToMesh("Slackwater_VNotchedLilyPad_Mesh");
+        }
+
+        private static Mesh BuildLotusBloomMesh(string outerPetalHex, string innerPetalHex)
+        {
+            GhibliMeshBuilder b = new GhibliMeshBuilder();
+            Color32 colOuter = GhibliMeshBuilder.Hex(outerPetalHex);
+            Color32 colInner = GhibliMeshBuilder.Hex(innerPetalHex);
+            Color32 colStamen = GhibliMeshBuilder.Hex("#f5c542");
+
+            // Golden receptacle center
+            b.AddCylinderY(Vector3.zero, 0.14f, 0.08f, 0.11f, 7, colStamen, uvMeta: SmoothUv);
+
+            // Outer flared ring of 8 pointed lotus petals
+            for (int i = 0; i < 8; i++)
+            {
+                float yaw = i * 45f;
+                Quaternion q = Quaternion.Euler(0f, yaw, 0f);
+                Vector3 p0 = q * new Vector3(-0.07f, 0.02f, 0.06f);
+                Vector3 p1 = q * new Vector3(0.07f, 0.02f, 0.06f);
+                Vector3 p2 = q * new Vector3(0.11f, 0.14f, 0.24f);
+                Vector3 p3 = q * new Vector3(-0.11f, 0.14f, 0.24f);
+                Vector3 tip = q * new Vector3(0f, 0.22f, 0.36f);
+                Vector3 n = (q * new Vector3(0f, 0.85f, -0.52f)).normalized;
+
+                b.AddRibbonQuad(p0, p1, p2, p3, colOuter, colOuter, colOuter, colOuter, SmoothUv, SmoothUv, SmoothUv, SmoothUv, n);
+                b.AddShadedTri(p3, p2, tip, colOuter, colOuter, colInner, SmoothUv, SmoothUv, SmoothUv, n);
+                b.AddRibbonQuad(p1, p0, p3, p2, colOuter, colOuter, colOuter, colOuter, SmoothUv, SmoothUv, SmoothUv, SmoothUv, -n);
+                b.AddShadedTri(p2, p3, tip, colOuter, colOuter, colInner, SmoothUv, SmoothUv, SmoothUv, -n);
+            }
+
+            // Inner upright ring of 6 cupped petals
+            for (int i = 0; i < 6; i++)
+            {
+                float yaw = i * 60f + 22f;
+                Quaternion q = Quaternion.Euler(0f, yaw, 0f);
+                Vector3 p0 = q * new Vector3(-0.05f, 0.06f, 0.05f);
+                Vector3 p1 = q * new Vector3(0.05f, 0.06f, 0.05f);
+                Vector3 p2 = q * new Vector3(0.08f, 0.22f, 0.15f);
+                Vector3 p3 = q * new Vector3(-0.08f, 0.22f, 0.15f);
+                Vector3 tip = q * new Vector3(0f, 0.32f, 0.21f);
+                Vector3 n = (q * new Vector3(0f, 0.65f, -0.76f)).normalized;
+
+                b.AddRibbonQuad(p0, p1, p2, p3, colInner, colInner, colInner, colInner, SmoothUv, SmoothUv, SmoothUv, SmoothUv, n);
+                b.AddShadedTri(p3, p2, tip, colInner, colInner, colInner, SmoothUv, SmoothUv, SmoothUv, n);
+                b.AddRibbonQuad(p1, p0, p3, p2, colInner, colInner, colInner, colInner, SmoothUv, SmoothUv, SmoothUv, SmoothUv, -n);
+                b.AddShadedTri(p2, p3, tip, colInner, colInner, colInner, SmoothUv, SmoothUv, SmoothUv, -n);
+            }
+
+            return b.ToMesh("Slackwater_LotusBloom_Mesh");
+        }
+
+        private static void BuildDeepSpottedRayMeshes(VividPondsPaletteJson pal, out Mesh outBodyMesh, out Mesh outTailMesh)
+        {
+            Color32 darkBody = GhibliMeshBuilder.Hex(pal.slackwaterRayShadowHex);
+            Color32 slateRim = GhibliMeshBuilder.Hex("#285260");
+            Color32 spotAqua = GhibliMeshBuilder.Hex("#a6e2ee");
+            Color32 spotBright = GhibliMeshBuilder.Hex("#c6f2f8");
+
+            // 1. Broad Diamond/Manta Pectoral Disc (ref_water_closeup2.jpg)
+            GhibliMeshBuilder bBody = new GhibliMeshBuilder();
+            Vector3 nose = new Vector3(0f, 0.02f, 1.05f);
+            Vector3 lw1 = new Vector3(-0.72f, 0.04f, 0.42f);
+            Vector3 rw1 = new Vector3(0.72f, 0.04f, 0.42f);
+            Vector3 lw2 = new Vector3(-1.32f, -0.02f, -0.18f);
+            Vector3 rw2 = new Vector3(1.32f, -0.02f, -0.18f);
+            Vector3 lw3 = new Vector3(-0.62f, 0.01f, -0.68f);
+            Vector3 rw3 = new Vector3(0.62f, 0.01f, -0.68f);
+            Vector3 pelvis = new Vector3(0f, 0.03f, -0.82f);
+            Vector3 spineTop = new Vector3(0f, 0.14f, 0.10f);
+            Vector3 spineBelly = new Vector3(0f, -0.08f, 0.10f);
+
+            // Dorsal wing facets (sloping softly down to slate edges)
+            bBody.AddShadedTri(nose, lw1, spineTop, slateRim, slateRim, darkBody, SmoothUv, SmoothUv, SmoothUv, Vector3.up);
+            bBody.AddShadedTri(nose, spineTop, rw1, slateRim, darkBody, slateRim, SmoothUv, SmoothUv, SmoothUv, Vector3.up);
+            bBody.AddShadedTri(lw1, lw2, spineTop, slateRim, slateRim, darkBody, SmoothUv, SmoothUv, SmoothUv, Vector3.up);
+            bBody.AddShadedTri(rw1, spineTop, rw2, slateRim, darkBody, slateRim, SmoothUv, SmoothUv, SmoothUv, Vector3.up);
+            bBody.AddShadedTri(lw2, lw3, spineTop, slateRim, slateRim, darkBody, SmoothUv, SmoothUv, SmoothUv, Vector3.up);
+            bBody.AddShadedTri(rw2, spineTop, rw3, slateRim, darkBody, slateRim, SmoothUv, SmoothUv, SmoothUv, Vector3.up);
+            bBody.AddShadedTri(lw3, pelvis, spineTop, slateRim, darkBody, darkBody, SmoothUv, SmoothUv, SmoothUv, Vector3.up);
+            bBody.AddShadedTri(pelvis, rw3, spineTop, darkBody, slateRim, darkBody, SmoothUv, SmoothUv, SmoothUv, Vector3.up);
+
+            // Ventral underside
+            bBody.AddTri(nose, spineBelly, lw1, darkBody, Vector3.down, SmoothUv);
+            bBody.AddTri(nose, rw1, spineBelly, darkBody, Vector3.down, SmoothUv);
+            bBody.AddTri(lw1, spineBelly, lw2, darkBody, Vector3.down, SmoothUv);
+            bBody.AddTri(rw1, rw2, spineBelly, darkBody, Vector3.down, SmoothUv);
+            bBody.AddTri(lw2, spineBelly, lw3, darkBody, Vector3.down, SmoothUv);
+            bBody.AddTri(rw2, rw3, spineBelly, darkBody, Vector3.down, SmoothUv);
+            bBody.AddTri(lw3, spineBelly, pelvis, darkBody, Vector3.down, SmoothUv);
+            bBody.AddTri(pelvis, spineBelly, rw3, darkBody, Vector3.down, SmoothUv);
+
+            // Signature crisp pale-aqua dorsal spots (ref_water_closeup2.jpg)
+            (float x, float z, float r)[] spots =
+            {
+                ( 0.00f,  0.52f, 0.085f),
+                (-0.26f,  0.46f, 0.075f), ( 0.26f,  0.46f, 0.075f),
+                (-0.52f,  0.14f, 0.095f), ( 0.52f,  0.14f, 0.095f),
+                (-0.18f,  0.16f, 0.090f), ( 0.18f,  0.16f, 0.090f),
+                (-0.88f, -0.08f, 0.085f), ( 0.88f, -0.08f, 0.085f),
+                (-0.42f, -0.22f, 0.105f), ( 0.42f, -0.22f, 0.105f),
+                ( 0.00f, -0.18f, 0.095f),
+                (-0.24f, -0.46f, 0.080f), ( 0.24f, -0.46f, 0.080f),
+                (-0.62f, -0.38f, 0.072f), ( 0.62f, -0.38f, 0.072f)
+            };
+            for (int i = 0; i < spots.Length; i++)
+            {
+                var sp = spots[i];
+                float surfY = Mathf.Lerp(0.145f, 0.025f, Mathf.Clamp01(Mathf.Abs(sp.x) / 1.15f + Mathf.Abs(sp.z - 0.10f) * 0.45f));
+                Color32 sCol = (i % 3 == 0) ? spotBright : spotAqua;
+                bBody.AddGouacheSphere(new Vector3(sp.x, surfY, sp.z), new Vector3(sp.r, 0.024f, sp.r * 0.9f), 3, 6, sCol, sCol, uvMeta: SmoothUv);
+            }
+
+            outBodyMesh = bBody.ToMesh("Slackwater_DeepSpottedRayBody_Mesh");
+
+            // 2. Long Tapering Whip Tail
+            GhibliMeshBuilder bTail = new GhibliMeshBuilder();
+            bTail.AddTubeAlongPolyline(
+                new[]
+                {
+                    new Vector3(0f, 0.03f, 0.04f),
+                    new Vector3(0f, 0.01f, -0.55f),
+                    new Vector3(0f, -0.01f, -1.15f),
+                    new Vector3(0f, -0.02f, -1.68f)
+                },
+                0.068f, 0.010f, 6, darkBody, slateRim, capEnds: true, uvMeta: SmoothUv);
+            outTailMesh = bTail.ToMesh("Slackwater_DeepSpottedRayTail_Mesh");
+        }
+
+        private static Mesh BuildBackFloatingOtterMesh(VividPondsPaletteJson pal)
+        {
+            GhibliMeshBuilder b = new GhibliMeshBuilder();
+            Color32 peltBrown = GhibliMeshBuilder.Hex(pal.slackwaterOtterPeltHex);
+            Color32 bellyCream = GhibliMeshBuilder.Hex("#b89874");
+            Color32 snoutCream = GhibliMeshBuilder.Hex("#d4ba96");
+            Color32 darkNoseEye = GhibliMeshBuilder.Hex("#1b1512");
+
+            // Torso floating supine (+Y belly, -Y back)
+            b.AddGouacheSphere(new Vector3(0f, 0.01f, 0.0f), new Vector3(0.16f, 0.11f, 0.34f), 6, 10, peltBrown, bellyCream, uvMeta: SmoothUv);
+            // Chest & head tilted lightly upward (+Y)
+            b.AddGouacheSphere(new Vector3(0f, 0.09f, 0.34f), new Vector3(0.135f, 0.115f, 0.145f), 5, 8, peltBrown, snoutCream, uvMeta: SmoothUv);
+            // Snout, dark button nose & eyes
+            b.AddGouacheSphere(new Vector3(0f, 0.16f, 0.42f), new Vector3(0.068f, 0.045f, 0.055f), 4, 6, snoutCream, snoutCream, uvMeta: SmoothUv);
+            b.AddGouacheSphere(new Vector3(0f, 0.19f, 0.45f), new Vector3(0.025f, 0.020f, 0.022f), 3, 5, darkNoseEye, darkNoseEye, uvMeta: SmoothUv);
+            b.AddGouacheSphere(new Vector3(-0.055f, 0.175f, 0.39f), new Vector3(0.018f, 0.018f, 0.018f), 3, 5, darkNoseEye, darkNoseEye, uvMeta: SmoothUv);
+            b.AddGouacheSphere(new Vector3(0.055f, 0.175f, 0.39f), new Vector3(0.018f, 0.018f, 0.018f), 3, 5, darkNoseEye, darkNoseEye, uvMeta: SmoothUv);
+
+            // Rounded ears
+            b.AddGouacheSphere(new Vector3(-0.10f, 0.10f, 0.30f), new Vector3(0.030f, 0.030f, 0.024f), 3, 5, peltBrown, peltBrown, uvMeta: SmoothUv);
+            b.AddGouacheSphere(new Vector3(0.10f, 0.10f, 0.30f), new Vector3(0.030f, 0.030f, 0.024f), 3, 5, peltBrown, peltBrown, uvMeta: SmoothUv);
+
+            // Cute front paws tucked on chest + rear flippers paddling
+            b.AddGouacheSphere(new Vector3(-0.09f, 0.13f, 0.14f), new Vector3(0.042f, 0.035f, 0.068f), 4, 6, peltBrown, peltBrown, Quaternion.Euler(15f, 18f, 0f), uvMeta: SmoothUv);
+            b.AddGouacheSphere(new Vector3(0.09f, 0.13f, 0.14f), new Vector3(0.042f, 0.035f, 0.068f), 4, 6, peltBrown, peltBrown, Quaternion.Euler(15f, -18f, 0f), uvMeta: SmoothUv);
+            b.AddGouacheSphere(new Vector3(-0.12f, 0.03f, -0.32f), new Vector3(0.052f, 0.028f, 0.11f), 4, 6, peltBrown, peltBrown, Quaternion.Euler(0f, -22f, 0f), uvMeta: SmoothUv);
+            b.AddGouacheSphere(new Vector3(0.12f, 0.03f, -0.32f), new Vector3(0.052f, 0.028f, 0.11f), 4, 6, peltBrown, peltBrown, Quaternion.Euler(0f, 22f, 0f), uvMeta: SmoothUv);
+
+            // Sleek tapering tail trailing smoothly backward into water
+            b.AddTubeAlongPolyline(
+                new[]
+                {
+                    new Vector3(0f, 0.00f, -0.28f),
+                    new Vector3(0f, -0.03f, -0.52f),
+                    new Vector3(0.04f, -0.05f, -0.76f)
+                },
+                0.065f, 0.018f, 6, peltBrown, peltBrown, capEnds: true, uvMeta: SmoothUv);
+
+            return b.ToMesh("Slackwater_RiverOtter_Mesh");
+        }
+
+        private static Mesh BuildCelFoamCollarMesh(VividPondsPaletteJson pal)
+        {
+            GhibliMeshBuilder b = new GhibliMeshBuilder();
+            Color32 colCore = GhibliMeshBuilder.Hex("#ffffff");
+            Color32 colAqua = GhibliMeshBuilder.Hex(pal.slackwaterHighlightRibbonHex);
+            Color32 colFade = new Color32(0, 0, 0, 255);
+
+            const int segs = 20;
+            for (int i = 0; i < segs; i++)
+            {
+                float a0 = (i / (float)segs) * Mathf.PI * 2.0f;
+                float a1 = ((i + 1) / (float)segs) * Mathf.PI * 2.0f;
+                float wob0 = 1.0f + 0.09f * Mathf.Sin(a0 * 4.0f) + 0.05f * Mathf.Cos(a0 * 7.0f);
+                float wob1 = 1.0f + 0.09f * Mathf.Sin(a1 * 4.0f) + 0.05f * Mathf.Cos(a1 * 7.0f);
+
+                Vector3 d0 = new Vector3(Mathf.Cos(a0), 0f, Mathf.Sin(a0));
+                Vector3 d1 = new Vector3(Mathf.Cos(a1), 0f, Mathf.Sin(a1));
+
+                Vector3 r0A = d0 * (0.94f * wob0);
+                Vector3 r1A = d1 * (0.94f * wob1);
+                Vector3 r0B = d0 * (1.10f * wob0);
+                Vector3 r1B = d1 * (1.10f * wob1);
+                Vector3 r0C = d0 * (1.28f * wob0);
+                Vector3 r1C = d1 * (1.28f * wob1);
+
+                // Crisp white core band + aqua outer cel step
+                b.AddRibbonQuad(r0A, r1A, r1B, r0B, colCore, colCore, colAqua, colAqua, Vector2.zero, Vector2.zero, Vector2.zero, Vector2.zero, Vector3.up);
+                b.AddRibbonQuad(r0B, r1B, r1C, r0C, colAqua, colAqua, colFade, colFade, Vector2.zero, Vector2.zero, Vector2.zero, Vector2.zero, Vector3.up);
+            }
+
+            return b.ToMesh("Slackwater_CelFoamCollar_Mesh");
+        }
+
+        private static Mesh BuildConcentricRippleRingMesh(VividPondsPaletteJson pal)
+        {
+            GhibliMeshBuilder b = new GhibliMeshBuilder();
+            Color32 colWhite = GhibliMeshBuilder.Hex("#ffffff");
+            Color32 colAqua = GhibliMeshBuilder.Hex(pal.slackwaterHighlightRibbonHex);
+            Color32 colFade = new Color32(0, 0, 0, 255);
+
+            const int segs = 24;
+            for (int i = 0; i < segs; i++)
+            {
+                float a0 = (i / (float)segs) * Mathf.PI * 2.0f;
+                float a1 = ((i + 1) / (float)segs) * Mathf.PI * 2.0f;
+                Vector3 d0 = new Vector3(Mathf.Cos(a0), 0f, Mathf.Sin(a0));
+                Vector3 d1 = new Vector3(Mathf.Cos(a1), 0f, Mathf.Sin(a1));
+
+                b.AddRibbonQuad(d0 * 0.90f, d1 * 0.90f, d1 * 0.98f, d0 * 0.98f, colFade, colFade, colWhite, colWhite, Vector2.zero, Vector2.zero, Vector2.zero, Vector2.zero, Vector3.up);
+                b.AddRibbonQuad(d0 * 0.98f, d1 * 0.98f, d1 * 1.07f, d0 * 1.07f, colWhite, colWhite, colAqua, colAqua, Vector2.zero, Vector2.zero, Vector2.zero, Vector2.zero, Vector3.up);
+                b.AddRibbonQuad(d0 * 1.07f, d1 * 1.07f, d1 * 1.14f, d0 * 1.14f, colAqua, colAqua, colFade, colFade, Vector2.zero, Vector2.zero, Vector2.zero, Vector2.zero, Vector3.up);
+            }
+
+            return b.ToMesh("Slackwater_ConcentricRippleRing_Mesh");
+        }
+
+        private static Mesh BuildMooredSampanCArcWakeMesh(VividPondsPaletteJson pal)
+        {
+            GhibliMeshBuilder b = new GhibliMeshBuilder();
+            Color32 colCore = GhibliMeshBuilder.Hex("#ffffff");
+            Color32 colAqua = GhibliMeshBuilder.Hex(pal.slackwaterHighlightRibbonHex);
+            Color32 colFade = new Color32(0, 0, 0, 255);
+
+            // 2 concentric graceful C-arc ripples wrapping gently around moored sampan (ref_water_closeup1 & 2)
+            for (int arc = 0; arc < 2; arc++)
+            {
+                float rLong = 2.65f + arc * 0.62f;
+                float rBeam = 1.08f + arc * 0.36f;
+                float halfW = arc == 0 ? 0.055f : 0.042f;
+                Color32 arcCol = arc == 0 ? colCore : colAqua;
+                const int segs = 18;
+
+                for (int s = 0; s < segs; s++)
+                {
+                    float u0 = s / (float)segs;
+                    float u1 = (s + 1) / (float)segs;
+                    float a0 = Mathf.Lerp(-Mathf.PI * 0.78f, Mathf.PI * 0.78f, u0);
+                    float a1 = Mathf.Lerp(-Mathf.PI * 0.78f, Mathf.PI * 0.78f, u1);
+                    float f0 = Mathf.Sin(u0 * Mathf.PI);
+                    float f1 = Mathf.Sin(u1 * Mathf.PI);
+
+                    Color32 c0 = Color32.Lerp(colFade, arcCol, f0 * (arc == 0 ? 0.85f : 0.68f));
+                    Color32 c1 = Color32.Lerp(colFade, arcCol, f1 * (arc == 0 ? 0.85f : 0.68f));
+
+                    Vector3 p0 = new Vector3(Mathf.Sin(a0) * rBeam, 0f, -Mathf.Cos(a0) * rLong);
+                    Vector3 p1 = new Vector3(Mathf.Sin(a1) * rBeam, 0f, -Mathf.Cos(a1) * rLong);
+                    Vector3 n0 = new Vector3(Mathf.Sin(a0), 0f, -Mathf.Cos(a0)).normalized;
+                    Vector3 n1 = new Vector3(Mathf.Sin(a1), 0f, -Mathf.Cos(a1)).normalized;
+
+                    b.AddRibbonQuad(
+                        p0 - n0 * halfW,
+                        p0 + n0 * halfW,
+                        p1 + n1 * halfW,
+                        p1 - n1 * halfW,
+                        c0, c0, c1, c1,
+                        Vector2.zero, Vector2.zero, Vector2.zero, Vector2.zero,
+                        Vector3.up);
+                }
+            }
+
+            return b.ToMesh("Slackwater_MooredSampanCArcWake_Mesh");
+        }
+
+        private static Mesh BuildMooredSampanAndAnglerMesh(
+            string shirtHex,
+            Vector3 rodButtLocal,
+            Vector3 rodTipLocal,
+            Vector3 castDirLocalXZ,
+            VividPondsPaletteJson pal)
+        {
+            GhibliMeshBuilder b = new GhibliMeshBuilder();
+
+            Color32 cedarLight = GhibliMeshBuilder.Hex("#c48f56");
+            Color32 cedarWarm = GhibliMeshBuilder.Hex("#9c6838");
+            Color32 hullDark = GhibliMeshBuilder.Hex("#5e3c22");
+            Color32 gunwaleRed = GhibliMeshBuilder.Hex("#c9422e");
+            Color32 creamTrim = GhibliMeshBuilder.Hex("#efe5d0");
+            Color32 bambooGold = GhibliMeshBuilder.Hex("#cbb064");
+            Color32 bambooNode = GhibliMeshBuilder.Hex("#5a4224");
+            Color32 hatStraw = GhibliMeshBuilder.Hex("#dfc484");
+            Color32 hatRim = GhibliMeshBuilder.Hex("#a68448");
+            Color32 shirtCol = GhibliMeshBuilder.Hex(shirtHex);
+            Color32 trouserCol = GhibliMeshBuilder.Hex("#263547");
+            Color32 skinCol = GhibliMeshBuilder.Hex("#eab894");
+            Color32 lanternAmber = GhibliMeshBuilder.Hex(pal.slackwaterTwilightLanternAmberHex, nightGlow: 246);
+            Color32 ropeCol = GhibliMeshBuilder.Hex("#b59868");
+
+            // 1. Cedar Wooden Boat Hull (~4.5m long x 1.54m beam, red gunwale trim matching ref_water_closeup1.jpg)
+            (float z, float hbTop, float hbBot, float botY, float topY)[] hullStations =
+            {
+                (-2.15f, 0.44f, 0.30f, -0.06f, 0.46f),
+                (-1.20f, 0.72f, 0.56f, -0.08f, 0.42f),
+                ( 0.00f, 0.77f, 0.60f, -0.08f, 0.42f),
+                ( 1.25f, 0.68f, 0.48f, -0.06f, 0.46f),
+                ( 2.25f, 0.06f, 0.03f,  0.04f, 0.62f)
+            };
+            Vector3[][] rings = new Vector3[hullStations.Length][];
+            Color32[] cols = new Color32[hullStations.Length];
+            for (int i = 0; i < hullStations.Length; i++)
+            {
+                var st = hullStations[i];
+                rings[i] = new[]
+                {
+                    new Vector3(-st.hbTop, st.topY, st.z),
+                    new Vector3(-st.hbBot, st.botY, st.z),
+                    new Vector3( 0f,       st.botY - 0.02f, st.z),
+                    new Vector3( st.hbBot, st.botY, st.z),
+                    new Vector3( st.hbTop, st.topY, st.z)
+                };
+                cols[i] = hullDark;
+            }
+            b.AddLoftedCrossSections(rings, cols, capStart: true, capEnd: true, uvMeta: SmoothUv);
+
+            // Slatted cedar floor & 3 bench thwarts
+            b.AddBox(new Vector3(0f, 0.14f, -0.10f), new Vector3(0.96f, 0.06f, 3.35f), cedarLight, uvMeta: SmoothUv);
+            foreach (float tz in new[] { -1.35f, 0.10f, 1.30f })
+            {
+                float tw = Mathf.Abs(tz) > 1.0f ? 1.18f : 1.44f;
+                b.AddBox(new Vector3(0f, 0.34f, tz), new Vector3(tw, 0.06f, 0.32f), cedarWarm, uvMeta: SmoothUv);
+            }
+
+            // Bold vermilion-red gunwale sheer rails + cream inner trim
+            for (int side = -1; side <= 1; side += 2)
+            {
+                Vector3[] railPts =
+                {
+                    new Vector3(side * 0.44f, 0.47f, -2.15f),
+                    new Vector3(side * 0.72f, 0.43f, -1.20f),
+                    new Vector3(side * 0.77f, 0.43f,  0.00f),
+                    new Vector3(side * 0.68f, 0.47f,  1.25f),
+                    new Vector3(side * 0.06f, 0.62f,  2.25f)
+                };
+                b.AddTubeAlongPolyline(railPts, 0.055f, 0.048f, 6, gunwaleRed, gunwaleRed, capEnds: true, uvMeta: SmoothUv);
+                for (int k = 0; k < railPts.Length; k++) railPts[k].y -= 0.055f;
+                b.AddTubeAlongPolyline(railPts, 0.028f, 0.026f, 5, creamTrim, creamTrim, capEnds: true, uvMeta: SmoothUv);
+            }
+
+            // Resting wooden oar + coiled mooring rope + warm glowing bow lantern
+            b.AddTubeAlongPolyline(
+                new[] { new Vector3(-0.32f, 0.48f, -1.55f), new Vector3(-0.66f, 0.46f, 0.85f) },
+                0.024f, 0.020f, 5, cedarWarm, cedarLight, uvMeta: SmoothUv);
+            b.AddBox(new Vector3(-0.70f, 0.46f, 1.05f), new Vector3(0.14f, 0.024f, 0.44f), cedarLight, Quaternion.Euler(0f, -8f, 0f), uvMeta: SmoothUv);
+            b.AddTorusRing(new Vector3(0.22f, 0.22f, 1.55f), 0.16f, 0.030f, 8, 5, ropeCol, uvMeta: SmoothUv);
+            b.AddCylinderY(new Vector3(0f, 0.56f, 1.88f), 0.16f, 0.065f, 0.072f, 7, lanternAmber, uvMeta: SmoothUv);
+            b.AddCylinderY(new Vector3(0f, 0.72f, 1.88f), 0.05f, 0.105f, 0.02f, 7, hullDark, uvMeta: SmoothUv);
+
+            // 2. Seated Conical-Hat (Nón Lá) Angler oriented cleanly toward bobber direction
+            Quaternion anglerRot = Quaternion.LookRotation(castDirLocalXZ, Vector3.up);
+            Vector3 seatBase = new Vector3(0f, 0.37f, 0.10f);
+            Vector3 P(float x, float y, float z) => seatBase + anglerRot * new Vector3(x, y, z);
+
+            // Seated legs, torso, shoulders, head, Nón lá conical hat
+            b.AddBox(P(-0.11f, -0.04f, 0.16f), new Vector3(0.14f, 0.13f, 0.34f), trouserCol, anglerRot, uvMeta: SmoothUv);
+            b.AddBox(P( 0.11f, -0.04f, 0.16f), new Vector3(0.14f, 0.13f, 0.34f), trouserCol, anglerRot, uvMeta: SmoothUv);
+            b.AddBox(P(0f, 0.26f, 0f), new Vector3(0.36f, 0.46f, 0.22f), shirtCol, anglerRot * Quaternion.Euler(10f, 0f, 0f), uvMeta: SmoothUv);
+            b.AddGouacheSphere(P(0f, 0.58f, 0.04f), new Vector3(0.105f, 0.115f, 0.105f), 5, 8, skinCol, skinCol, uvMeta: SmoothUv);
+            b.AddCylinderY(P(0f, 0.64f, 0.04f), 0.24f, 0.36f, 0.02f, 12, hatStraw, anglerRot * Quaternion.Euler(6f, 0f, 0f), uvMeta: SmoothUv);
+            b.AddTorusRing(P(0f, 0.64f, 0.04f), 0.36f, 0.016f, 12, 4, hatRim, anglerRot * Quaternion.Euler(6f, 0f, 0f), uvMeta: SmoothUv);
+
+            // Angler arms reaching forward to grip bamboo rod butt
+            b.AddTubeAlongPolyline(new[] { P(-0.19f, 0.40f, 0.02f), rodButtLocal }, 0.048f, 0.036f, 5, shirtCol, skinCol, uvMeta: SmoothUv);
+            b.AddTubeAlongPolyline(new[] { P( 0.19f, 0.40f, 0.02f), rodButtLocal + castDirLocalXZ * 0.18f + new Vector3(0f, 0.06f, 0f) }, 0.048f, 0.036f, 5, shirtCol, skinCol, uvMeta: SmoothUv);
+
+            // 3. Tapered Segmented Curved Bamboo Rod ending cleanly at rodTipLocal
+            const int rodSegs = 7;
+            Vector3[] rodSpine = new Vector3[rodSegs];
+            for (int s = 0; s < rodSegs; s++)
+            {
+                float u = s / (float)(rodSegs - 1);
+                Vector3 lin = Vector3.Lerp(rodButtLocal, rodTipLocal, u);
+                lin.y += Mathf.Sin(u * Mathf.PI) * 0.28f; // Graceful natural bamboo flex arch!
+                rodSpine[s] = lin;
+            }
+            b.AddTubeAlongPolyline(rodSpine, 0.022f, 0.0045f, 5, bambooGold, hatStraw, capEnds: true, uvMeta: SmoothUv);
+            for (int n = 1; n < rodSegs - 1; n++)
+            {
+                float u = n / (float)(rodSegs - 1);
+                float nodeR = Mathf.Lerp(0.022f, 0.006f, u) * 1.28f;
+                b.AddGouacheSphere(rodSpine[n], new Vector3(nodeR, nodeR * 0.7f, nodeR), 3, 5, bambooNode, bambooNode, uvMeta: SmoothUv);
+            }
+
+            return b.ToMesh("Slackwater_MooredSampan_Mesh");
+        }
+
+        private static Mesh BuildUnitFishingLineMesh()
+        {
+            GhibliMeshBuilder b = new GhibliMeshBuilder();
+            Color32 lineCol = GhibliMeshBuilder.Hex("#eaf4f2");
+            b.AddCylinderY(Vector3.zero, 1.0f, 0.0045f, 0.0040f, 4, lineCol, Quaternion.Euler(90f, 0f, 0f), capTop: false, uvMeta: SmoothUv);
+            return b.ToMesh("Slackwater_FishingLine_Mesh");
+        }
+
+        private static Mesh BuildRedWhiteBobberMesh()
+        {
+            GhibliMeshBuilder b = new GhibliMeshBuilder();
+            Color32 ivory = GhibliMeshBuilder.Hex("#fcfbf7");
+            Color32 crimson = GhibliMeshBuilder.Hex("#e03424");
+            b.AddGouacheSphere(new Vector3(0f, -0.01f, 0f), new Vector3(0.056f, 0.068f, 0.056f), 5, 8, ivory, crimson, uvMeta: SmoothUv);
+            b.AddCylinderY(new Vector3(0f, 0.045f, 0f), 0.085f, 0.010f, 0.006f, 5, ivory, uvMeta: SmoothUv);
+            return b.ToMesh("Slackwater_Bobber_Mesh");
+        }
+
+        #endregion
+
+        #region Procedural Kazuo Oga Terrace Pond Mesh Synthesis
 
         private Mesh BuildStaticPondBedsMesh(VividPondZoneJson[] ponds, VividPondsPaletteJson pal)
         {
@@ -1134,7 +2962,6 @@ namespace FreeGuy.World
                 PondRuntimeData pr = _pondRuntimes[p];
                 float pondYawDeg = Mathf.Atan2(pr.SinYaw, pr.CosYaw) * Mathf.Rad2Deg;
 
-                // 1. Submerged Weathered Driftwood Logs (Ref 8!)
                 if (pz.driftwoodLogs != null)
                 {
                     for (int l = 0; l < pz.driftwoodLogs.Length; l++)
@@ -1159,7 +2986,6 @@ namespace FreeGuy.World
                             Color32.Lerp(colLog, colLogSun, 0.35f),
                             logRot);
 
-                        // Broken weathered knot stub
                         b.AddCylinderY(
                             logCenter + new Vector3(0.08f, dl.radiusM * 0.55f, -0.06f),
                             dl.lengthM * 0.24f,
@@ -1171,7 +2997,6 @@ namespace FreeGuy.World
                     }
                 }
 
-                // 2. Mossy Rim Boulders & Submerged Pebbles (Ref 8 & Ref 9!)
                 float weirCenterUnity = pz.weir != null
                     ? (isThreeRh ? -pz.weir.upstreamAngleRad : pz.weir.upstreamAngleRad)
                     : 0f;
@@ -1219,11 +3044,9 @@ namespace FreeGuy.World
                         Quaternion.Euler(0f, peb * 47f, 0f));
                 }
 
-                // 3. Overhanging Bright-Chartreuse Bank Ferns (Ref 8 & Ref 9!)
                 for (int f = 0; f < pz.bankFernTuftCount; f++)
                 {
                     float theta = (f / (float)Mathf.Max(1, pz.bankFernTuftCount)) * Mathf.PI * 2.0f + 0.19f;
-
                     float contour = SampleContourRadius(theta, pr.ShapeLobeAmp, pr.SeedPhase);
                     Vector2 wxz = LocalToWorldUnityXZ(in pr, Mathf.Cos(theta) * pr.RadiusXZ.x * contour * 1.04f, Mathf.Sin(theta) * pr.RadiusXZ.y * contour * 1.04f);
                     float baseY = pr.WaterSurfaceY + 0.14f + Hash11(f * 14.3f + p) * 0.14f;
@@ -1248,7 +3071,6 @@ namespace FreeGuy.World
                     }
                 }
 
-                // 4. Stepped Dark-Indigo Waterfall Weir Sheet + Beaded White Foam Lace & Shoreline Foam (Ref 8!)
                 if (pz.weir != null && pz.weir.enabled && pz.weir.crestRiseM > 0.05f)
                 {
                     int arcSegs = 24;
@@ -1291,7 +3113,6 @@ namespace FreeGuy.World
                         }
                     }
 
-                    // Scalloped beaded white foam lace puffs along the weir plunge toe!
                     int beads = Mathf.Max(12, pz.weir.foamBeadCount);
                     for (int bd = 0; bd < beads; bd++)
                     {
@@ -1305,7 +3126,6 @@ namespace FreeGuy.World
                     }
                 }
 
-                // Thin pure-white shoreline foam ribbon along sandy stream bank (Ref 8!)
                 if (pz.shorelineFoamArc > 0.08f)
                 {
                     int segs = 24;
@@ -1439,8 +3259,8 @@ namespace FreeGuy.World
             Color32 bodyBase = flatShadow ? shadowCol : ivory;
             Color32 tailTint = flatShadow ? shadowCol : (speciesIndex == 2 ? slate : ivory);
             float yScale = flatShadow ? 0.08f : 0.86f;
+            Vector2 uv = flatShadow ? Vector2.zero : SmoothUv;
 
-            // 1. Anterior Head + Plump Shoulders + Wide Fan-Shaped Pectoral Fins (z in [-0.06..+0.34])
             GhibliMeshBuilder bAnt = new GhibliMeshBuilder();
             bAnt.AddCylinderY(
                 new Vector3(0f, 0f, -0.06f),
@@ -1449,7 +3269,8 @@ namespace FreeGuy.World
                 0.105f,
                 8,
                 saddlePrimary,
-                Quaternion.Euler(90f, 0f, 0f));
+                Quaternion.Euler(90f, 0f, 0f),
+                uvMeta: uv);
             bAnt.AddCylinderY(
                 new Vector3(0f, 0f, 0.17f),
                 0.17f,
@@ -1457,28 +3278,28 @@ namespace FreeGuy.World
                 0.026f,
                 8,
                 bodyBase,
-                Quaternion.Euler(90f, 0f, 0f));
+                Quaternion.Euler(90f, 0f, 0f),
+                uvMeta: uv);
             if (!flatShadow)
             {
-                // Crown Kohaku orange/gold cap + dark eyes
-                bAnt.AddBox(new Vector3(0f, 0.055f * yScale, 0.19f), new Vector3(0.11f, 0.045f, 0.12f), saddlePrimary);
-                bAnt.AddBox(new Vector3(-0.065f, 0.03f, 0.22f), new Vector3(0.024f, 0.024f, 0.028f), eyeDark);
-                bAnt.AddBox(new Vector3(0.065f, 0.03f, 0.22f), new Vector3(0.024f, 0.024f, 0.028f), eyeDark);
+                bAnt.AddBox(new Vector3(0f, 0.055f * yScale, 0.19f), new Vector3(0.11f, 0.045f, 0.12f), saddlePrimary, uvMeta: uv);
+                bAnt.AddBox(new Vector3(-0.065f, 0.03f, 0.22f), new Vector3(0.024f, 0.024f, 0.028f), eyeDark, uvMeta: uv);
+                bAnt.AddBox(new Vector3(0.065f, 0.03f, 0.22f), new Vector3(0.024f, 0.024f, 0.028f), eyeDark, uvMeta: uv);
             }
-            // Wide fluttering cream-ivory pectoral fan-fins (signature Ref 9 silhouette!)
-            foreach (float side in new[] { -1f, 1f })
+            for (int si = -1; si <= 1; si += 2)
             {
+                float side = si;
                 bAnt.AddQuad(
                     new Vector3(side * 0.085f, -0.015f * yScale, 0.14f),
                     new Vector3(side * 0.245f, -0.020f * yScale, 0.08f),
                     new Vector3(side * 0.220f, -0.020f * yScale, -0.03f),
                     new Vector3(side * 0.080f, -0.015f * yScale, 0.02f),
                     bodyBase,
-                    Vector3.up);
+                    Vector3.up,
+                    uv);
             }
             outAntMesh = bAnt.ToMesh(flatShadow ? "KoiShadowAnt_Mesh" : $"KoiSpecies{speciesIndex}Ant_Mesh");
 
-            // 2. Mid Calico Trunk + Dorsal Fin + Pelvic Fins (local origin at anterior socket, z in [-0.19..+0.03])
             GhibliMeshBuilder bMid = new GhibliMeshBuilder();
             bMid.AddCylinderY(
                 new Vector3(0f, 0f, -0.19f),
@@ -1487,31 +3308,34 @@ namespace FreeGuy.World
                 0.120f,
                 8,
                 bodyBase,
-                Quaternion.Euler(90f, 0f, 0f));
+                Quaternion.Euler(90f, 0f, 0f),
+                uvMeta: uv);
             if (!flatShadow)
             {
-                Color32 midSaddle = speciesIndex == 2 ? slate : orange;
-                bMid.AddBox(new Vector3(0f, 0.052f, -0.08f), new Vector3(0.14f, 0.055f, 0.13f), midSaddle);
+                Color32 midSaddle = speciesIndex == 2 ? slate : saddlePrimary;
+                bMid.AddBox(new Vector3(0f, 0.052f, -0.08f), new Vector3(0.14f, 0.055f, 0.13f), midSaddle, uvMeta: uv);
                 bMid.AddQuad(
                     new Vector3(0f, 0.07f, 0.01f),
                     new Vector3(0f, 0.145f, -0.04f),
                     new Vector3(0f, 0.125f, -0.15f),
                     new Vector3(0f, 0.055f, -0.17f),
                     bodyBase,
-                    Vector3.right);
+                    Vector3.right,
+                    uv);
             }
-            foreach (float side in new[] { -1f, 1f })
+            for (int si = -1; si <= 1; si += 2)
             {
+                float side = si;
                 bMid.AddTri(
                     new Vector3(side * 0.06f, -0.02f * yScale, -0.04f),
                     new Vector3(side * 0.14f, -0.025f * yScale, -0.11f),
                     new Vector3(side * 0.05f, -0.02f * yScale, -0.14f),
                     bodyBase,
-                    Vector3.up);
+                    Vector3.up,
+                    uv);
             }
             outMidMesh = bMid.ToMesh(flatShadow ? "KoiShadowMid_Mesh" : $"KoiSpecies{speciesIndex}Mid_Mesh");
 
-            // 3. Posterior Peduncle + Wide Bilobed Flowing Caudal Fan-Tail (local origin at mid socket, z in [-0.30..+0.02])
             GhibliMeshBuilder bTail = new GhibliMeshBuilder();
             bTail.AddCylinderY(
                 new Vector3(0f, 0f, -0.11f),
@@ -1520,22 +3344,24 @@ namespace FreeGuy.World
                 0.066f,
                 7,
                 flatShadow ? shadowCol : saddlePrimary,
-                Quaternion.Euler(90f, 0f, 0f));
-            // Left & right flowing fan-tail lobes
+                Quaternion.Euler(90f, 0f, 0f),
+                uvMeta: uv);
             bTail.AddQuad(
                 new Vector3(0f, 0f, -0.09f),
                 new Vector3(-0.155f, 0.018f * yScale, -0.27f),
                 new Vector3(-0.045f, 0.012f * yScale, -0.30f),
                 new Vector3(0f, 0f, -0.21f),
                 tailTint,
-                Vector3.up);
+                Vector3.up,
+                uv);
             bTail.AddQuad(
                 new Vector3(0f, 0f, -0.09f),
                 new Vector3(0f, 0f, -0.21f),
                 new Vector3(0.045f, 0.012f * yScale, -0.30f),
                 new Vector3(0.155f, 0.018f * yScale, -0.27f),
                 tailTint,
-                Vector3.up);
+                Vector3.up,
+                uv);
             outTailMesh = bTail.ToMesh(flatShadow ? "KoiShadowTail_Mesh" : $"KoiSpecies{speciesIndex}Tail_Mesh");
         }
 
@@ -1555,6 +3381,22 @@ namespace FreeGuy.World
             return new Vector2(
                 pr.CenterUnityXZ.x + lx * pr.CosYaw + lz * pr.SinYaw,
                 pr.CenterUnityXZ.y - lx * pr.SinYaw + lz * pr.CosYaw);
+        }
+
+        private static Vector2 ShoalLocalToWorldXZ(in ShoalRuntimeData sr, float lx, float lz)
+        {
+            return new Vector2(
+                sr.CenterXZ.x + lx * sr.CosYaw + lz * sr.SinYaw,
+                sr.CenterXZ.y - lx * sr.SinYaw + lz * sr.CosYaw);
+        }
+
+        private static Vector2 WorldToShoalLocalXZ(in ShoalRuntimeData sr, Vector2 worldXZ)
+        {
+            float dx = worldXZ.x - sr.CenterXZ.x;
+            float dz = worldXZ.y - sr.CenterXZ.y;
+            return new Vector2(
+                dx * sr.CosYaw - dz * sr.SinYaw,
+                dx * sr.SinYaw + dz * sr.CosYaw);
         }
 
         private static float SampleContourRadius(float thetaRad, float lobeAmp, float seedPhase)
@@ -1664,28 +3506,39 @@ namespace FreeGuy.World
             return new GhibliVividPondsManifestJson
             {
                 coordinateSystem = "unity_left_handed_y_up",
-                ponds = Array.Empty<VividPondZoneJson>()
+                ponds = Array.Empty<VividPondZoneJson>(),
+                slackwaterConfig = new SlackwaterConfigJson(),
+                slackwaterShoals = Array.Empty<SlackwaterShoalJson>(),
+                mooredSampanAnglers = Array.Empty<MooredSampanAnglerJson>()
             };
         }
 
         #endregion
 
-        private void OnDestroy()
+        private void ReleaseOwnedRuntimeObjects()
         {
+            for (int i = 0; i < _ownedChildObjects.Count; i++)
+            {
+                GameObject go = _ownedChildObjects[i];
+                if (go == null) continue;
+                if (Application.isPlaying) Destroy(go);
+                else DestroyImmediate(go);
+            }
+            _ownedChildObjects.Clear();
+
             for (int i = 0; i < _ownedRuntimeObjects.Count; i++)
             {
                 UnityEngine.Object obj = _ownedRuntimeObjects[i];
                 if (obj == null) continue;
-                if (Application.isPlaying)
-                {
-                    Destroy(obj);
-                }
-                else
-                {
-                    DestroyImmediate(obj);
-                }
+                if (Application.isPlaying) Destroy(obj);
+                else DestroyImmediate(obj);
             }
             _ownedRuntimeObjects.Clear();
+        }
+
+        private void OnDestroy()
+        {
+            ReleaseOwnedRuntimeObjects();
         }
     }
 }
