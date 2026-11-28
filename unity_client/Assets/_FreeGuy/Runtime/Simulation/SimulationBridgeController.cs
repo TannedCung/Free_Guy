@@ -117,6 +117,48 @@ namespace FreeGuy.Simulation
         }
 
         [Serializable]
+        private sealed class GhibliCornerVillagerJson
+        {
+            public string id = "";
+            public string name = "";
+            public string shortName = "";
+            public string fullName = "";
+            public string occupation = "";
+            public string cornerId = "";
+            public string landmarkId = "";
+            public string emoji = "";
+            public string walkActivity = "";
+            public string stationActivity = "";
+            public string utterance = "";
+            public string ageTier = "adult";
+            public float heightM = 1.65f;
+            public string bodyBuild = "average";
+            public float widthScale = 1.0f;
+            public string glasses = "none";
+            public string hatType = "none";
+            public string hatColorHex = "";
+            public string attireStyle = "tay_cham_indigo_tunic";
+            public string primaryClothHex = "";
+            public string secondaryClothHex = "";
+            public string accentClothHex = "";
+            public string trouserHex = "";
+            public string shoeHex = "";
+            public string heldProp = "none";
+            public string stationPose = "";
+            public float walkSpeedMps = 1.20f;
+            public float initialU = 0.25f;
+        }
+
+        [Serializable]
+        private sealed class GhibliVillagersEveryCornerResourceJson
+        {
+            public string schemaVersion = "1.0.0";
+            public string regionSlug = "na_hang";
+            public string coordinateSystem = "unity_left_handed_y_up";
+            public GhibliCornerVillagerJson[] villagers = Array.Empty<GhibliCornerVillagerJson>();
+        }
+
+        [Serializable]
         private sealed class WhisperCommandPayload
         {
             public string persona_id = "";
@@ -291,11 +333,11 @@ namespace FreeGuy.Simulation
         private OfflinePatrolState[] _offlinePatrols = Array.Empty<OfflinePatrolState>();
         private MasterArtisanStationDef[] _masterArtisans = Array.Empty<MasterArtisanStationDef>();
 
-        private readonly SocialEncounterSlot[] _socialEncounters = new SocialEncounterSlot[8];
-        private readonly PairCooldownSlot[] _pairCooldowns = new PairCooldownSlot[24];
-        private readonly WhisperOverrideSlot[] _whisperOverrides = new WhisperOverrideSlot[16];
-        private readonly StringBuilder _bubbleJsonSb = new StringBuilder(4096);
-        private readonly StringBuilder _rosterJsonSb = new StringBuilder(3584);
+        private readonly SocialEncounterSlot[] _socialEncounters = new SocialEncounterSlot[16];
+        private readonly PairCooldownSlot[] _pairCooldowns = new PairCooldownSlot[48];
+        private readonly WhisperOverrideSlot[] _whisperOverrides = new WhisperOverrideSlot[32];
+        private readonly StringBuilder _bubbleJsonSb = new StringBuilder(12288);
+        private readonly StringBuilder _rosterJsonSb = new StringBuilder(12288);
         private int _nextDialogueExchangeIndex;
         private float _simulationSpeedMultiplier = 1.0f;
 
@@ -368,8 +410,8 @@ namespace FreeGuy.Simulation
             {
                 agentManager.SetQualityLevel(level);
                 agentManager.SetDistanceCullBudget(
-                    level <= 0 ? 175.0f : (level == 1 ? 195.0f : 450.0f),
-                    15.0f);
+                    level <= 0 ? 280.0f : (level == 1 ? 420.0f : 580.0f),
+                    level <= 0 ? 30.0f : (level == 1 ? 35.0f : 40.0f));
             }
             if (_cumulusCloudRingObject != null)
             {
@@ -1186,12 +1228,133 @@ namespace FreeGuy.Simulation
                 )
             };
 
-            PersonaStatePayload[] personas = new PersonaStatePayload[defs.Length];
-            patrolStates = new OfflinePatrolState[defs.Length];
+            var allDefs = new List<(
+                string id,
+                string name,
+                string role,
+                string landmarkId,
+                string emoji,
+                string walkAct,
+                string stationAct,
+                string utterance,
+                string ageTier,
+                float heightScale,
+                float bodyBuild,
+                string buildType,
+                bool glasses,
+                string hat,
+                string hatColorHex,
+                string attire,
+                string prop,
+                string primaryHex,
+                string secondaryHex,
+                string accentHex,
+                string trouserHex,
+                string shoeHex,
+                float walkSpeed,
+                float initialU,
+                Vector2[] waypointsXZ)>(36);
+            var seenIds = new HashSet<string>(StringComparer.Ordinal);
 
             for (int i = 0; i < defs.Length; i++)
             {
                 var d = defs[i];
+                seenIds.Add(d.id);
+                allDefs.Add((
+                    d.id, d.name, d.role, d.landmarkId, d.emoji, d.walkAct, d.stationAct, d.utterance,
+                    d.ageTier, d.heightScale, d.bodyBuild, "", d.glasses, d.hat, "", d.attire, d.prop,
+                    d.primaryHex, d.secondaryHex, d.accentHex, "", "", d.walkSpeed, d.initialU, d.waypointsXZ));
+            }
+
+            TextAsset cornerAsset = Resources.Load<TextAsset>("ghibli_villagers_every_corner");
+            if (cornerAsset != null && !string.IsNullOrEmpty(cornerAsset.text))
+            {
+                GhibliVillagersEveryCornerResourceJson cornerManifest =
+                    JsonUtility.FromJson<GhibliVillagersEveryCornerResourceJson>(cornerAsset.text);
+                if (cornerManifest != null && cornerManifest.villagers != null && cornerManifest.villagers.Length > 0)
+                {
+                    // Pre-converted unity_left_handed_y_up specs MUST NOT flip Z again!
+                    bool isThreeRh = string.Equals(
+                        cornerManifest.coordinateSystem,
+                        "three_right_handed_y_up",
+                        StringComparison.OrdinalIgnoreCase);
+
+                    List<Vector2[]> parsedWaypoints = ExtractVillagerWaypointsXZ(cornerAsset.text, cornerManifest.villagers.Length);
+                    for (int i = 0; i < cornerManifest.villagers.Length; i++)
+                    {
+                        GhibliCornerVillagerJson cv = cornerManifest.villagers[i];
+                        if (cv == null || string.IsNullOrEmpty(cv.id) || !seenIds.Add(cv.id))
+                        {
+                            continue;
+                        }
+
+                        Vector2[] wps = i < parsedWaypoints.Count ? parsedWaypoints[i] : Array.Empty<Vector2>();
+                        if (wps == null || wps.Length < 2)
+                        {
+                            continue;
+                        }
+                        if (isThreeRh)
+                        {
+                            for (int p = 0; p < wps.Length; p++)
+                            {
+                                wps[p] = new Vector2(wps[p].x, -wps[p].y);
+                            }
+                        }
+                        if (wps.Length < 4)
+                        {
+                            // Pad loops with 2-3 waypoints to 4 knots so closed Catmull-Rom patrols always step cleanly
+                            Vector2[] padded = new Vector2[4];
+                            for (int k = 0; k < 4; k++)
+                            {
+                                padded[k] = wps[k % wps.Length];
+                            }
+                            wps = padded;
+                        }
+
+                        string ageTier = string.IsNullOrEmpty(cv.ageTier) ? "adult" : cv.ageTier;
+                        float refAgeHeight = ageTier == "child" ? 1.23f : (ageTier == "youth" ? 1.53f : (ageTier == "elder" ? 1.58f : 1.66f));
+                        float hScale = cv.heightM > 0.5f ? Mathf.Clamp(cv.heightM / refAgeHeight, 0.82f, 1.16f) : 1.0f;
+                        float bBuild = cv.widthScale > 0.1f ? Mathf.Clamp((cv.widthScale - 1.0f) / 0.14f, -1.0f, 1.0f) : 0.0f;
+                        bool hasGlasses = !string.IsNullOrEmpty(cv.glasses) &&
+                            !string.Equals(cv.glasses, "none", StringComparison.OrdinalIgnoreCase) &&
+                            !string.Equals(cv.glasses, "false", StringComparison.OrdinalIgnoreCase);
+
+                        allDefs.Add((
+                            cv.id,
+                            !string.IsNullOrEmpty(cv.name) ? cv.name : cv.id,
+                            !string.IsNullOrEmpty(cv.occupation) ? cv.occupation : "Na Hang Villager",
+                            !string.IsNullOrEmpty(cv.landmarkId) ? cv.landmarkId : cv.cornerId,
+                            !string.IsNullOrEmpty(cv.emoji) ? cv.emoji : "🌿",
+                            !string.IsNullOrEmpty(cv.walkActivity) ? cv.walkActivity : "Strolling Na Hang village path",
+                            !string.IsNullOrEmpty(cv.stationActivity) ? cv.stationActivity : "Taking in Na Hang mountain views",
+                            cv.utterance ?? "",
+                            ageTier,
+                            hScale,
+                            bBuild,
+                            cv.bodyBuild ?? "",
+                            hasGlasses,
+                            !string.IsNullOrEmpty(cv.hatType) ? cv.hatType : "none",
+                            cv.hatColorHex ?? "",
+                            !string.IsNullOrEmpty(cv.attireStyle) ? cv.attireStyle : "tay_cham_indigo_tunic",
+                            !string.IsNullOrEmpty(cv.heldProp) ? cv.heldProp : "none",
+                            !string.IsNullOrEmpty(cv.primaryClothHex) ? cv.primaryClothHex : "#293b63",
+                            !string.IsNullOrEmpty(cv.secondaryClothHex) ? cv.secondaryClothHex : "#bd563e",
+                            !string.IsNullOrEmpty(cv.accentClothHex) ? cv.accentClothHex : "#ece5d4",
+                            cv.trouserHex ?? "",
+                            cv.shoeHex ?? "",
+                            cv.walkSpeedMps > 0.2f ? cv.walkSpeedMps : 1.20f,
+                            Mathf.Repeat(cv.initialU, 1.0f),
+                            wps));
+                    }
+                }
+            }
+
+            PersonaStatePayload[] personas = new PersonaStatePayload[allDefs.Count];
+            patrolStates = new OfflinePatrolState[allDefs.Count];
+
+            for (int i = 0; i < allDefs.Count; i++)
+            {
+                var d = allDefs[i];
                 Vector3[] knots = new Vector3[d.waypointsXZ.Length];
                 float loopLen = 0f;
 
@@ -1239,13 +1402,17 @@ namespace FreeGuy.Simulation
                         age_tier = d.ageTier,
                         height_scale = d.heightScale,
                         body_build = d.bodyBuild,
+                        build_type = d.buildType,
                         has_glasses = d.glasses,
                         hat_type = d.hat,
+                        hat_color = d.hatColorHex,
                         clothing_style = d.attire,
                         held_prop = d.prop,
                         primary_cloth_hex = d.primaryHex,
                         secondary_cloth_hex = d.secondaryHex,
-                        accent_cloth_hex = d.accentHex
+                        accent_cloth_hex = d.accentHex,
+                        pants_color = d.trouserHex,
+                        shoe_color = d.shoeHex
                     }
                 };
 
@@ -1267,6 +1434,82 @@ namespace FreeGuy.Simulation
             }
 
             return personas;
+        }
+
+        private static List<Vector2[]> ExtractVillagerWaypointsXZ(string rawJson, int expectedCount)
+        {
+            var result = new List<Vector2[]>(Mathf.Max(0, expectedCount));
+            if (string.IsNullOrEmpty(rawJson))
+            {
+                return result;
+            }
+
+            int arrKey = rawJson.IndexOf("\"villagers\"", StringComparison.Ordinal);
+            if (arrKey < 0)
+            {
+                return result;
+            }
+            int arrOpen = rawJson.IndexOf('[', arrKey + 11);
+            if (arrOpen < 0)
+            {
+                return result;
+            }
+
+            bool inString = false;
+            bool escaped = false;
+            int braceDepth = 0;
+            int objStart = -1;
+
+            for (int i = arrOpen + 1; i < rawJson.Length; i++)
+            {
+                char ch = rawJson[i];
+                if (inString)
+                {
+                    if (escaped)
+                    {
+                        escaped = false;
+                    }
+                    else if (ch == '\\')
+                    {
+                        escaped = true;
+                    }
+                    else if (ch == '"')
+                    {
+                        inString = false;
+                    }
+                    continue;
+                }
+
+                if (ch == '"')
+                {
+                    inString = true;
+                    continue;
+                }
+                if (ch == '{')
+                {
+                    if (braceDepth == 0)
+                    {
+                        objStart = i;
+                    }
+                    braceDepth++;
+                }
+                else if (ch == '}')
+                {
+                    braceDepth--;
+                    if (braceDepth == 0 && objStart >= 0)
+                    {
+                        string slice = rawJson.Substring(objStart, i - objStart + 1);
+                        result.Add(WorldVectorsManifest.ParsePolyline2D(slice, "waypointsXZ"));
+                        objStart = -1;
+                    }
+                }
+                else if (ch == ']' && braceDepth == 0)
+                {
+                    break;
+                }
+            }
+
+            return result;
         }
 
         private static Vector2 EnsureDryWalkablePoint(WorldHeightSampler sampler, Vector2 pt)
@@ -1428,6 +1671,33 @@ namespace FreeGuy.Simulation
             if (cameraDirector != null)
             {
                 cameraDirector.FlyToPreset(presetId);
+            }
+        }
+
+        public void SetCinematicMode(string flag)
+        {
+            ResolveBridgeSubsystemRefs();
+            if (cameraDirector != null)
+            {
+                cameraDirector.SendMessage("OnBridgeSetCinematicMode", flag ?? "", SendMessageOptions.DontRequireReceiver);
+            }
+        }
+
+        public void StepCinematicShot(string deltaStr)
+        {
+            ResolveBridgeSubsystemRefs();
+            if (cameraDirector != null)
+            {
+                cameraDirector.SendMessage("OnBridgeStepCinematicShot", deltaStr ?? "1", SendMessageOptions.DontRequireReceiver);
+            }
+        }
+
+        public void JumpToCinematicShot(string indexStr)
+        {
+            ResolveBridgeSubsystemRefs();
+            if (cameraDirector != null)
+            {
+                cameraDirector.SendMessage("OnBridgeJumpToCinematicShot", indexStr ?? "0", SendMessageOptions.DontRequireReceiver);
             }
         }
 

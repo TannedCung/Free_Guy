@@ -36,6 +36,7 @@ namespace FreeGuy.Characters
         private const int SubCraftBambooFlute = 8;
         private const int SubCraftDaoRitualDrum = 9;
         private const int SubCraftServeCoffee = 10;
+        private const int SubCraftFishingRod = 11;
 
         private static readonly int HashSpeed = Animator.StringToHash("Speed");
         private static readonly int HashSlope = Animator.StringToHash("Slope");
@@ -506,7 +507,8 @@ namespace FreeGuy.Characters
                                canonicalProp == "dan_tinh_lute" ||
                                canonicalProp == "plein_air_sketchbook" ||
                                canonicalProp == "dam_clipboard_gauge" ||
-                               canonicalProp == "hv_insulated_meter") ? 0.30f : 1.0f;
+                               canonicalProp == "hv_insulated_meter" ||
+                               canonicalProp == "bamboo_fishing_rod") ? 0.30f : 1.0f;
 
             float armAmpDeg = Mathf.Lerp(22.0f, 38.0f, _runBlend) * _gaitBlend;
             float armSwingLDeg = Mathf.Cos(pL) * armAmpDeg * propDampL;
@@ -878,15 +880,86 @@ namespace FreeGuy.Characters
 
                 case ActivityFishRaft:
                 {
-                    // Balanced rowing / bamboo pole sweep / lifting đó tre fish trap on Sông Gâm
-                    float stroke = Mathf.Sin(t * 2.0f);
-                    spinePitch = (8.0f + stroke * 9.5f) * w;
-                    spineYaw = Mathf.Cos(t * 2.0f) * 4.5f * w;
-                    shLPitch = (-42f - stroke * 22f) * w;
-                    elbLPitch = (-46f + stroke * 18f) * w;
-                    shRPitch = (-44f - stroke * 22f) * w;
-                    elbRPitch = (-48f + stroke * 18f) * w;
-                    headPitch = -stroke * 4.5f * w;
+                    if (subCraftMode == SubCraftFishingRod)
+                    {
+                        // Two-handed bamboo fishing rod cycle: brief wind-up & crisp forward cast, then calm tending & waterward bobber gaze
+                        float u = Mathf.Repeat(t * 0.22f, 1.0f);
+                        float windUp = u < 0.16f ? Mathf.SmoothStep(0f, 1f, u / 0.16f) : 0f;
+                        float castLerp = (u >= 0.16f && u < 0.28f) ? Mathf.SmoothStep(0f, 1f, (u - 0.16f) / 0.12f) : 0f;
+                        float settle = (u >= 0.28f && u < 0.40f) ? Mathf.SmoothStep(0f, 1f, (u - 0.28f) / 0.12f) : (u >= 0.40f ? 1f : 0f);
+
+                        float breathTend = Mathf.Sin(t * 1.45f);
+                        float microJig = Mathf.Sin(t * 2.9f) * 0.5f + Mathf.Cos(t * 0.85f) * 0.5f;
+
+                        float shRBase = -36f + breathTend * 2.8f;
+                        float elbRBase = -58f - breathTend * 3.5f;
+                        float wrRBase = 6f + microJig * 4.5f;
+                        float shLBase = -30f + breathTend * 1.8f;
+                        float elbLBase = -56f - breathTend * 2.2f;
+                        float spineBase = 4.5f + breathTend * 0.8f;
+
+                        if (u < 0.16f)
+                        {
+                            shRPitch = Mathf.Lerp(shRBase, -68f, windUp) * w;
+                            elbRPitch = Mathf.Lerp(elbRBase, -82f, windUp) * w;
+                            wrRPitch = Mathf.Lerp(wrRBase, -14f, windUp) * w;
+                            shLPitch = Mathf.Lerp(shLBase, -46f, windUp) * w;
+                            elbLPitch = Mathf.Lerp(elbLBase, -66f, windUp) * w;
+                            spinePitch = Mathf.Lerp(spineBase, -1.5f, windUp) * w;
+                        }
+                        else if (u < 0.28f)
+                        {
+                            shRPitch = Mathf.Lerp(-68f, -24f, castLerp) * w;
+                            elbRPitch = Mathf.Lerp(-82f, -34f, castLerp) * w;
+                            wrRPitch = Mathf.Lerp(-14f, 16f, castLerp) * w;
+                            shLPitch = Mathf.Lerp(-46f, -28f, castLerp) * w;
+                            elbLPitch = Mathf.Lerp(-66f, -44f, castLerp) * w;
+                            spinePitch = Mathf.Lerp(-1.5f, 9.5f, castLerp) * w;
+                        }
+                        else if (u < 0.40f)
+                        {
+                            shRPitch = Mathf.Lerp(-24f, shRBase, settle) * w;
+                            elbRPitch = Mathf.Lerp(-34f, elbRBase, settle) * w;
+                            wrRPitch = Mathf.Lerp(16f, wrRBase, settle) * w;
+                            shLPitch = Mathf.Lerp(-28f, shLBase, settle) * w;
+                            elbLPitch = Mathf.Lerp(-44f, elbLBase, settle) * w;
+                            spinePitch = Mathf.Lerp(9.5f, spineBase, settle) * w;
+                        }
+                        else
+                        {
+                            shRPitch = shRBase * w;
+                            elbRPitch = elbRBase * w;
+                            wrRPitch = wrRBase * w;
+                            shLPitch = shLBase * w;
+                            elbLPitch = elbLBase * w;
+                            spinePitch = spineBase * w;
+                        }
+
+                        spineYaw = Mathf.Sin(t * 0.62f) * 3.0f * w;
+                        shLYaw = 14f * w;
+                        shLRoll = 8f * w;
+                        wrLRoll = microJig * 3.5f * w;
+                        shRYaw = -8f * w;
+                        shRRoll = -6f * w;
+                        wrRRoll = microJig * 5.0f * w;
+
+                        // Calm waterward gaze tracking the floating bobber
+                        headPitch = (6.5f + Mathf.Sin(t * 0.90f) * 2.6f) * w;
+                        headYaw = Mathf.Sin(t * 0.55f) * 6.0f * w;
+                        headRoll = Mathf.Sin(t * 0.70f) * 1.8f * w;
+                    }
+                    else
+                    {
+                        // Balanced rowing / bamboo pole sweep / lifting đó tre fish trap on Sông Gâm
+                        float stroke = Mathf.Sin(t * 2.0f);
+                        spinePitch = (8.0f + stroke * 9.5f) * w;
+                        spineYaw = Mathf.Cos(t * 2.0f) * 4.5f * w;
+                        shLPitch = (-42f - stroke * 22f) * w;
+                        elbLPitch = (-46f + stroke * 18f) * w;
+                        shRPitch = (-44f - stroke * 22f) * w;
+                        elbRPitch = (-48f + stroke * 18f) * w;
+                        headPitch = -stroke * 4.5f * w;
+                    }
                     break;
                 }
 
@@ -1232,7 +1305,7 @@ namespace FreeGuy.Characters
                 return ActivityMusicFluteLute;
             }
             if (ContainsIgnoreCase(activity, "weave") || ContainsIgnoreCase(activity, "weaving") ||
-                ContainsIgnoreCase(activity, "brocade") || ContainsIgnoreCase(activity, "loom") ||
+                ContainsIgnoreCase(activity, "brocade") || ContainsWordIgnoreCase(activity, "loom") ||
                 ContainsIgnoreCase(activity, "shuttle") || ContainsIgnoreCase(activity, "thổ cẩm") ||
                 ContainsIgnoreCase(activity, "craft") || ContainsIgnoreCase(activity, "distill") ||
                 ContainsIgnoreCase(activity, "men lá") || ContainsIgnoreCase(activity, "rượu") ||
@@ -1243,20 +1316,22 @@ namespace FreeGuy.Characters
                 return ActivityWeaveCraft;
             }
             if (ContainsIgnoreCase(activity, "inspect") || ContainsIgnoreCase(activity, "telemetry") ||
-                ContainsIgnoreCase(activity, "dam") || ContainsIgnoreCase(activity, "penstock") ||
+                ContainsWordIgnoreCase(activity, "dam") || ContainsIgnoreCase(activity, "penstock") ||
                 ContainsIgnoreCase(activity, "turbine") || ContainsIgnoreCase(activity, "gauge"))
             {
                 return ActivityInspect;
             }
-            if (ContainsIgnoreCase(activity, "tea") || ContainsIgnoreCase(activity, "roast") ||
-                ContainsIgnoreCase(activity, "wok") || ContainsIgnoreCase(activity, "harvest") ||
+            if (ContainsWordIgnoreCase(activity, "tea") || ContainsIgnoreCase(activity, "roast") ||
+                ContainsWordIgnoreCase(activity, "wok") || ContainsIgnoreCase(activity, "harvest") ||
                 ContainsIgnoreCase(activity, "forage") || ContainsIgnoreCase(activity, "herb"))
             {
                 return ActivityTeaHarvest;
             }
             if (ContainsIgnoreCase(activity, "fish") || ContainsIgnoreCase(activity, "boat") ||
                 ContainsIgnoreCase(activity, "raft") || ContainsIgnoreCase(activity, "marina") ||
-                ContainsIgnoreCase(activity, "oar"))
+                ContainsWordIgnoreCase(activity, "oar") || ContainsIgnoreCase(activity, "bobber") ||
+                ContainsIgnoreCase(activity, "casting") || ContainsIgnoreCase(activity, "bamboo rod") ||
+                ContainsIgnoreCase(activity, "bamboo pole"))
             {
                 return ActivityFishRaft;
             }
@@ -1326,12 +1401,75 @@ namespace FreeGuy.Characters
                 return SubCraftDanTinhLute;
             }
 
+            if (activityId == ActivityFishRaft)
+            {
+                if (canonicalProp == "bamboo_fishing_rod" ||
+                    ContainsIgnoreCase(activity, "bobber") ||
+                    ContainsIgnoreCase(activity, "casting") ||
+                    ContainsIgnoreCase(activity, "bamboo rod") ||
+                    ContainsIgnoreCase(activity, "bamboo pole"))
+                {
+                    return SubCraftFishingRod;
+                }
+                return SubCraftNone;
+            }
+
             if (activityId == ActivityConverse && canonicalProp == "phin_coffee_tray")
             {
                 return SubCraftServeCoffee;
             }
 
             return SubCraftNone;
+        }
+
+        private static bool ContainsWordIgnoreCase(string haystack, string wordLower)
+        {
+            if (string.IsNullOrEmpty(haystack) || string.IsNullOrEmpty(wordLower))
+            {
+                return false;
+            }
+            int hLen = haystack.Length;
+            int wLen = wordLower.Length;
+            if (wLen > hLen)
+            {
+                return false;
+            }
+            char first = wordLower[0];
+            int maxStart = hLen - wLen;
+            for (int i = 0; i <= maxStart; i++)
+            {
+                if (i > 0 && IsAsciiAlphaNum(haystack[i - 1]))
+                {
+                    continue;
+                }
+                if (i + wLen < hLen && IsAsciiAlphaNum(haystack[i + wLen]))
+                {
+                    continue;
+                }
+                if (ToLowerFast(haystack[i]) != first)
+                {
+                    continue;
+                }
+                bool match = true;
+                for (int j = 1; j < wLen; j++)
+                {
+                    if (ToLowerFast(haystack[i + j]) != wordLower[j])
+                    {
+                        match = false;
+                        break;
+                    }
+                }
+                if (match)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private static bool IsAsciiAlphaNum(char c)
+        {
+            return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
         }
 
         private static bool ContainsIgnoreCase(string haystack, string needleLower)

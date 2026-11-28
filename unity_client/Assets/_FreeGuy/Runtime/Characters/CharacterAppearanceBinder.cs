@@ -295,6 +295,9 @@ namespace FreeGuy.Characters
                 case "bamboo_fish_trap":
                 case "fishing_net":
                     return "bamboo_fish_trap";
+                case "bamboo_fishing_rod":
+                case "river_fishing_rod":
+                    return "bamboo_fishing_rod";
                 case "coiled_mooring_rope":
                 case "bamboo_pole":
                     return "coiled_mooring_rope";
@@ -492,6 +495,15 @@ namespace FreeGuy.Characters
                     RestShoulderRPitchDeg = -32f;
                     RestShoulderRRollDeg = 4f;
                     RestElbowRPitchDeg = -58f;
+                    break;
+                case "bamboo_fishing_rod":
+                    // Natural shore-angler carry: right forearm poised forward holding bamboo rod clear of knees, left hand steadying foregrip
+                    RestShoulderLPitchDeg = -16f;
+                    RestShoulderLRollDeg = 4f;
+                    RestElbowLPitchDeg = -32f;
+                    RestShoulderRPitchDeg = -28f;
+                    RestShoulderRRollDeg = -4f;
+                    RestElbowRPitchDeg = -54f;
                     break;
                 case "dam_clipboard_gauge":
                 case "hv_insulated_meter":
@@ -1066,6 +1078,91 @@ namespace FreeGuy.Characters
                     AddPart(_socketPartsScratch, GetLatheConeMesh(), new Vector3(0f, 0.050f, 0.232f), new Vector3(0f, 45f, 0f), new Vector3(0.046f, 0.038f, 0.026f), steel);
                     break;
 
+                case "bamboo_fishing_rod":
+                {
+                    // Tapered 5-section segmented bamboo culm (passing cleanly through palm grip at 0,0,0)
+                    // + dark culm nodes + rattan grip wrap + brass line guides + taut silk line + crimson/cream bobber
+                    Vector3[] rodPts =
+                    {
+                        new Vector3(0f, -0.014f, -0.16f),
+                        new Vector3(0f,  0.008f,  0.14f),
+                        new Vector3(0f,  0.072f,  0.48f),
+                        new Vector3(0f,  0.162f,  0.84f),
+                        new Vector3(0f,  0.252f,  1.18f),
+                        new Vector3(0f,  0.312f,  1.50f)
+                    };
+                    float[] rodDiams = { 0.026f, 0.021f, 0.0165f, 0.0125f, 0.009f, 0.0065f };
+
+                    // Butt cap & brass butt ferrule
+                    AddPart(_socketPartsScratch, GetSphereMesh(), rodPts[0], Vector3.zero, new Vector3(0.029f, 0.029f, 0.029f), darkIronwood);
+                    AddPart(_socketPartsScratch, GetTorusMesh(), new Vector3(0f, -0.012f, -0.145f), new Vector3(86f, 0f, 0f), new Vector3(0.015f, 0.012f, 0.015f), brass);
+
+                    for (int s = 0; s < rodPts.Length - 1; s++)
+                    {
+                        Vector3 a = rodPts[s];
+                        Vector3 b = rodPts[s + 1];
+                        Vector3 seg = b - a;
+                        float segLen = seg.magnitude;
+                        Vector3 segEuler = Quaternion.FromToRotation(Vector3.up, seg / Mathf.Max(1e-4f, segLen)).eulerAngles;
+                        float segDiam = (rodDiams[s] + rodDiams[s + 1]) * 0.5f;
+
+                        AddPart(_socketPartsScratch, GetCylinderMesh(), (a + b) * 0.5f, segEuler, new Vector3(segDiam, segLen, segDiam), bamboo);
+
+                        if (s >= 1)
+                        {
+                            // Dark natural bamboo culm node ring at each joint
+                            float nodeR = rodDiams[s] * 0.72f;
+                            AddPart(_socketPartsScratch, GetTorusMesh(), a, segEuler, new Vector3(nodeR, nodeR * 0.65f, nodeR), darkIronwood);
+                        }
+                    }
+
+                    // Rattan grip wrap across palm (0, 0, 0) + foregrip brass winding check
+                    AddPart(_socketPartsScratch, GetCylinderMesh(), new Vector3(0f, -0.003f, -0.035f), new Vector3(86f, 0f, 0f), new Vector3(0.031f, 0.21f, 0.031f), smokedRattan);
+                    for (int g = 0; g < 6; g++)
+                    {
+                        float gz = -0.120f + g * 0.034f;
+                        float gy = Mathf.Lerp(-0.011f, 0.002f, g / 5f);
+                        AddPart(_socketPartsScratch, GetTorusMesh(), new Vector3(0f, gy, gz), new Vector3(86f, 0f, 0f), new Vector3(0.017f, 0.012f, 0.017f), (g % 2 == 0) ? darkIronwood : smokedRattan);
+                    }
+                    AddPart(_socketPartsScratch, GetTorusMesh(), new Vector3(0f, 0.003f, 0.072f), new Vector3(86f, 0f, 0f), new Vector3(0.0155f, 0.014f, 0.0155f), brass);
+
+                    // Crimson silk thread whippings & brass line guides along upper culm + tip-top eye
+                    for (int g = 2; g <= 4; g++)
+                    {
+                        Vector3 nodePt = rodPts[g];
+                        Vector3 segDir = (rodPts[g + 1] - rodPts[g - 1]).normalized;
+                        Vector3 segEuler = Quaternion.FromToRotation(Vector3.up, segDir).eulerAngles;
+                        float whipDiam = rodDiams[g] * 1.18f;
+                        float ringR = Mathf.Lerp(0.011f, 0.007f, (g - 2) / 2f);
+
+                        AddPart(_socketPartsScratch, GetCylinderMesh(), nodePt, segEuler, new Vector3(whipDiam, 0.022f, whipDiam), crimson);
+                        AddPart(_socketPartsScratch, GetCylinderMesh(), nodePt + new Vector3(0f, -0.008f, 0f), Vector3.zero, new Vector3(0.0035f, 0.012f, 0.0035f), brass);
+                        AddPart(_socketPartsScratch, GetFineHoopTorusMesh(), nodePt + new Vector3(0f, -0.015f, 0f), new Vector3(90f, 0f, 0f), new Vector3(ringR, ringR * 2.2f, ringR), brass);
+                    }
+                    AddPart(_socketPartsScratch, GetCylinderMesh(), rodPts[5], new Vector3(79f, 0f, 0f), new Vector3(0.0085f, 0.016f, 0.0085f), crimson);
+                    AddPart(_socketPartsScratch, GetFineHoopTorusMesh(), rodPts[5] + new Vector3(0f, -0.006f, 0.005f), new Vector3(90f, 0f, 0f), new Vector3(0.0065f, 0.014f, 0.0065f), brass);
+
+                    // Taut silk fishing line along guides and down from tip-top to crimson/cream bobber
+                    Vector3 guideStart = rodPts[2] + new Vector3(0f, -0.015f, 0f);
+                    Vector3 guideEnd = rodPts[5] + new Vector3(0f, -0.007f, 0.005f);
+                    Vector3 guideSpan = guideEnd - guideStart;
+                    Vector3 guideEuler = Quaternion.FromToRotation(Vector3.up, guideSpan.normalized).eulerAngles;
+                    AddPart(_socketPartsScratch, GetCylinderMesh(), (guideStart + guideEnd) * 0.5f, guideEuler, new Vector3(0.0030f, guideSpan.magnitude, 0.0030f), cream);
+
+                    Vector3 lineTop = rodPts[5] + new Vector3(0f, -0.007f, 0.005f);
+                    Vector3 bobberCenter = new Vector3(0f, -0.210f, 1.520f);
+                    Vector3 dropSpan = bobberCenter - lineTop;
+                    Vector3 dropEuler = Quaternion.FromToRotation(Vector3.up, dropSpan.normalized).eulerAngles;
+                    AddPart(_socketPartsScratch, GetCylinderMesh(), (lineTop + bobberCenter) * 0.5f, dropEuler, new Vector3(0.0032f, dropSpan.magnitude, 0.0032f), cream);
+
+                    // Traditional crimson & cream two-tone river bobber + brass equator band
+                    AddPart(_socketPartsScratch, GetSphereMesh(), bobberCenter + new Vector3(0f, 0.014f, 0f), Vector3.zero, new Vector3(0.025f, 0.028f, 0.025f), crimson);
+                    AddPart(_socketPartsScratch, GetTorusMesh(), bobberCenter + new Vector3(0f, 0.004f, 0f), Vector3.zero, new Vector3(0.013f, 0.011f, 0.013f), brass);
+                    AddPart(_socketPartsScratch, GetLatheConeMesh(), bobberCenter + new Vector3(0f, -0.015f, 0f), new Vector3(180f, 0f, 0f), new Vector3(0.024f, 0.042f, 0.024f), cream);
+                    AddPart(_socketPartsScratch, GetCylinderMesh(), bobberCenter + new Vector3(0f, -0.038f, 0f), Vector3.zero, new Vector3(0.004f, 0.014f, 0.004f), darkIronwood);
+                    break;
+                }
+
                 default: // tea_roasting_paddle
                     // Seasoned wooden Shan Tuyết tea-wok stirring paddle + fragrant roasted tea leaves
                     AddPart(_socketPartsScratch, GetCylinderMesh(), new Vector3(0f, 0.005f, 0.145f), new Vector3(82f, 0f, 0f), new Vector3(0.019f, 0.40f, 0.019f), bamboo);
@@ -1329,7 +1426,9 @@ namespace FreeGuy.Characters
                 case "dan_tinh_lute": return "Prop_DanTinh";
                 case "forging_tongs_hammer": return "Prop_ForgeHammer";
                 case "tea_roasting_paddle": return "Prop_TeaPaddle";
-                case "river_fishing_rod": return "Prop_BambooFishingRod";
+                case "bamboo_fishing_rod":
+                case "river_fishing_rod":
+                    return "Prop_BambooFishingRod";
                 case "wine_ladle": return "Prop_WineLadle";
                 case "night_lantern": return "Prop_NightLantern";
                 default: return null;

@@ -38,9 +38,9 @@ namespace FreeGuy.Simulation
 
         [SerializeField] private GameObject villagerHumanoidPrefab;
 
-        private readonly Dictionary<string, VillagerEntity> _agentsById = new Dictionary<string, VillagerEntity>(32);
-        private readonly List<VillagerEntity> _agentList = new List<VillagerEntity>(32);
-        private readonly HashSet<string> _syncScratchIds = new HashSet<string>(32);
+        private readonly Dictionary<string, VillagerEntity> _agentsById = new Dictionary<string, VillagerEntity>(64);
+        private readonly List<VillagerEntity> _agentList = new List<VillagerEntity>(64);
+        private readonly HashSet<string> _syncScratchIds = new HashSet<string>(64);
 
         private WorldHeightSampler _heightSampler;
         private GeoProjector _projector = GeoProjector.CreateDefaultNaHang();
@@ -50,8 +50,8 @@ namespace FreeGuy.Simulation
         private Camera _mainCam;
         private int _camLookupCounter;
         private int _qualityLevel = 1;
-        private float _cullShowDistM = 195.0f;
-        private float _cullHideDistM = 210.0f;
+        private float _cullShowDistM = 420.0f;
+        private float _cullHideDistM = 455.0f;
         private bool _hasCustomCullBudget;
         private bool _anyDistanceCulled;
         private bool _isHeadlessMode;
@@ -78,18 +78,18 @@ namespace FreeGuy.Simulation
             {
                 if (_qualityLevel == 0)
                 {
-                    _cullShowDistM = 175.0f;
-                    _cullHideDistM = 190.0f;
+                    _cullShowDistM = 280.0f;
+                    _cullHideDistM = 310.0f;
                 }
                 else if (_qualityLevel == 1)
                 {
-                    _cullShowDistM = 195.0f;
-                    _cullHideDistM = 210.0f;
+                    _cullShowDistM = 420.0f;
+                    _cullHideDistM = 455.0f;
                 }
                 else
                 {
-                    _cullShowDistM = 450.0f;
-                    _cullHideDistM = 480.0f;
+                    _cullShowDistM = 580.0f;
+                    _cullHideDistM = 620.0f;
                 }
             }
             if (_qualityLevel >= 2 || _isHeadlessMode)
@@ -656,8 +656,10 @@ namespace FreeGuy.Simulation
 
             Vector3 camPos = hasCam ? cam.transform.position : Vector3.zero;
             int frameCount = Time.frameCount;
-            const float farThrottleSq = 145f * 145f;
-            const float cullAnimSq = 320f * 320f;
+            float farThrottleDist = _qualityLevel <= 0 ? 210f : (_qualityLevel == 1 ? 310f : 420f);
+            float cullAnimDist = _qualityLevel <= 0 ? 310f : (_qualityLevel == 1 ? 460f : 620f);
+            float farThrottleSq = farThrottleDist * farThrottleDist;
+            float cullAnimSq = cullAnimDist * cullAnimDist;
             float showSq = _cullShowDistM * _cullShowDistM;
             float hideSq = _cullHideDistM * _cullHideDistM;
             bool anyCulledNow = false;
