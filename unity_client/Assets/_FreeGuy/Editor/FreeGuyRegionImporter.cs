@@ -1176,6 +1176,15 @@ namespace FreeGuy.Editor
             colorAdj.contrast.value = 8.0f;
             colorAdj.saturation.value = 6.0f;
 
+            DepthOfField dof = profile.Add<DepthOfField>(overrides: true);
+            dof.mode.value = DepthOfFieldMode.Off;
+            dof.focusDistance.value = 12.0f;
+            dof.aperture.value = 3.2f;
+            dof.focalLength.value = 52.0f;
+            dof.bladeCount.value = 6;
+            dof.bladeCurvature.value = 0.85f;
+            dof.active = false;
+
             AssetDatabase.CreateAsset(profile, profilePath);
 
             GameObject volGo = new GameObject("Global Ghibli PostProcess Volume");

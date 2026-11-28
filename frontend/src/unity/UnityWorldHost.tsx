@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, useCallback } from 'react'
+import cameraPresetsJson from '@regions/na_hang/camera_presets.json' with { type: 'json' }
 import {
   CAMERA_PRESET_BUTTONS,
   CRAFT_STATION_METAS,
@@ -7,6 +8,7 @@ import {
   SIM_PACE_BUTTONS,
   WEATHER_PRESETS,
   findCraftStationMeta,
+  type CinematicShotSpec,
   type CraftStationMeta,
   type CraftTourStationId,
   type DiurnalPresetId,
@@ -96,6 +98,50 @@ const UNITY_ADDRESSABLES_URL = (
 ).replace(/\/+$/, '')
 
 const UNITY_LOADER_URL = `${UNITY_BUILD_BASE_URL}/FreeGuyWeb.loader.js?v=2.10.0`
+
+const CINEMATIC_REEL_SHOTS: ReadonlyArray<CinematicShotSpec> = (
+  (cameraPresetsJson as { cinematicReelShots?: unknown[] }).cinematicReelShots ?? []
+).map((raw) => {
+  const s = raw as Record<string, unknown>
+  const vec3 = (v: unknown): readonly [number, number, number] => {
+    const arr = Array.isArray(v) ? v : [0, 0, 0]
+    return [Number(arr[0] ?? 0), Number(arr[1] ?? 0), Number(arr[2] ?? 0)]
+  }
+  return {
+    id: String(s.id ?? ''),
+    title: String(s.title ?? ''),
+    subtitle: String(s.subtitle ?? ''),
+    corner: String(s.corner ?? ''),
+    shotType: String(s.shotType ?? ''),
+    posStart: vec3(s.posStart),
+    posEnd: vec3(s.posEnd),
+    targetStart: vec3(s.targetStart),
+    targetEnd: vec3(s.targetEnd),
+    fovDeg: Number(s.fovDeg ?? 36),
+    durationSec: Number(s.durationSec ?? 5),
+    dofFocusM: Number(s.dofFocusM ?? 12),
+    dofAperture: Number(s.dofAperture ?? 3.2),
+    diurnal: String(s.diurnal ?? 'day'),
+    stationId: s.stationId ? String(s.stationId) : null,
+    focusPersonaId: s.focusPersonaId ? String(s.focusPersonaId) : null,
+  }
+})
+
+function normalizeCinemaParam(raw: string | null | undefined): boolean | null {
+  if (raw === null || raw === undefined || raw.trim() === '') return null
+  const trimmed = raw.trim().toLowerCase()
+  if (trimmed === '1' || trimmed === 'true' || trimmed === 'on') return true
+  if (trimmed === '0' || trimmed === 'false' || trimmed === 'off') return false
+  return null
+}
+
+function normalizeShotParam(raw: string | null | undefined): number | null {
+  if (raw === null || raw === undefined || raw.trim() === '') return null
+  const parsed = Number(raw.trim())
+  if (!Number.isFinite(parsed) || CINEMATIC_REEL_SHOTS.length === 0) return null
+  const idx = Math.trunc(parsed)
+  return Math.max(0, Math.min(CINEMATIC_REEL_SHOTS.length - 1, idx))
+}
 
 function normalizePresetParam(raw: string | null | undefined): NaHangPresetId | null {
   if (!raw) return null
@@ -352,6 +398,8 @@ interface ParsedUrlBootParams {
   cutaway: boolean | null
   sluice: number | null
   station: CraftTourStationId | null
+  cinema: boolean
+  shot: number | null
 }
 
 function readUrlBootParams(
@@ -366,6 +414,9 @@ function readUrlBootParams(
   const search = typeof window !== 'undefined' ? window.location.search : ''
   const params = new URLSearchParams(search)
   const rawSimHud = (params.get('simhud') || '').trim().toLowerCase()
+  const parsedShot = normalizeShotParam(params.get('shot'))
+  const parsedCinema = normalizeCinemaParam(params.get('cinema'))
+  const cinema = parsedCinema !== null ? parsedCinema : parsedShot !== null
   return {
     capture: Boolean(propCapture) || params.get('capture') === '1',
     simHud: rawSimHud === '1' || rawSimHud === 'true',
@@ -376,6 +427,8 @@ function readUrlBootParams(
     cutaway: normalizeCutawayParam(propCutaway ?? params.get('cutaway')),
     sluice: normalizeSluiceParam(propSluice ?? params.get('sluice')),
     station: normalizeStationParam(propStation ?? params.get('station')),
+    cinema,
+    shot: parsedShot,
   }
 }
 
@@ -547,6 +600,11 @@ export default function UnityWorldHost({
   const [activeStationId, setActiveStationId] = useState<CraftTourStationId | null>(
     initialBoot.station,
   )
+  const [cinematicActive, setCinematicActive] = useState<boolean>(initialBoot.cinema)
+  const [cinematicShotIndex, setCinematicShotIndex] = useState<number>(initialBoot.shot ?? 0)
+  const cinematicActiveRef = useRef<boolean>(cinematicActive)
+  const cinematicShotIndexRef = useRef<number>(cinematicShotIndex)
+  const unityCinemaStateSyncedRef = useRef<boolean>(false)
   const [graphicsApi, setGraphicsApi] = useState<UnityGraphicsApiKind>(detectInitialGraphicsApi)
   const [musicMode, setMusicMode] = useState<UnityMusicMode>(isCaptureMode ? 'muted' : 'auto')
   const [audioUnlocked, setAudioUnlocked] = useState(false)
@@ -590,6 +648,14 @@ export default function UnityWorldHost({
   useEffect(() => {
     onAutoDowngradeQualityRef.current = onAutoDowngradeQuality
   }, [onAutoDowngradeQuality])
+
+  useEffect(() => {
+    cinematicActiveRef.current = cinematicActive
+  }, [cinematicActive])
+
+  useEffect(() => {
+    cinematicShotIndexRef.current = cinematicShotIndex
+  }, [cinematicShotIndex])
 
   const applyBootQueryPresetsToUnity = useCallback(() => {
     const bp = readUrlBootParams(
@@ -636,6 +702,20 @@ export default function UnityWorldHost({
         setSelectedVillager(buildSelectedFromStationMeta(meta))
       }
       sendToBridge('FocusCraftStation', bp.station)
+    }
+    if (bp.cinema) {
+      const targetShot = bp.shot ?? 0
+      setCinematicActive(true)
+      cinematicActiveRef.current = true
+      setCinematicShotIndex(targetShot)
+      cinematicShotIndexRef.current = targetShot
+      setActiveStationId(null)
+      setControlledPersonaId(null)
+      setFollowedPersonaId(null)
+      sendToBridge('SetCinematicMode', '1')
+      if (bp.shot !== null) {
+        sendToBridge('JumpToCinematicShot', String(targetShot))
+      }
     }
     if (bp.capture) {
       sendToBridge('SetMusicMode', 'muted')
@@ -829,6 +909,22 @@ export default function UnityWorldHost({
         }
         if (typeof payload.sluiceOpening === 'number' && Number.isFinite(payload.sluiceOpening)) {
           setSluiceRatio(Math.max(0, Math.min(1, payload.sluiceOpening)))
+        }
+      } else if (detail.type === 'cinematic_state') {
+        unityCinemaStateSyncedRef.current = true
+        if (typeof payload.active === 'boolean') {
+          setCinematicActive(payload.active)
+          cinematicActiveRef.current = payload.active
+        }
+        if (
+          typeof payload.shotIndex === 'number' &&
+          Number.isFinite(payload.shotIndex) &&
+          CINEMATIC_REEL_SHOTS.length > 0
+        ) {
+          const total = CINEMATIC_REEL_SHOTS.length
+          const clamped = ((Math.trunc(payload.shotIndex) % total) + total) % total
+          setCinematicShotIndex(clamped)
+          cinematicShotIndexRef.current = clamped
         }
       } else if (detail.type === 'player_control_changed') {
         const controlled = Boolean(payload.controlled)
@@ -1055,7 +1151,64 @@ export default function UnityWorldHost({
     })
   }, [unlockBrowserWebAudio, sendToBridge])
 
-  // Keep HUD preset & [C] cutaway synchronized when user presses [1]..[7], [C], or [Escape]
+  const handleToggleCinematic = useCallback(() => {
+    unlockBrowserWebAudio()
+    const next = !cinematicActiveRef.current
+    cinematicActiveRef.current = next
+    setCinematicActive(next)
+    if (next) {
+      setActiveStationId(null)
+      setControlledPersonaId(null)
+      setFollowedPersonaId(null)
+    }
+    sendToBridge('SetCinematicMode', next ? '1' : '0')
+  }, [unlockBrowserWebAudio, sendToBridge])
+
+  const handleStepCinematic = useCallback(
+    (delta: number) => {
+      if (CINEMATIC_REEL_SHOTS.length === 0) return
+      unlockBrowserWebAudio()
+      const total = CINEMATIC_REEL_SHOTS.length
+      setActiveStationId(null)
+      setControlledPersonaId(null)
+      setFollowedPersonaId(null)
+      if (!cinematicActiveRef.current) {
+        const startIdx = delta >= 0 ? 0 : total - 1
+        cinematicActiveRef.current = true
+        cinematicShotIndexRef.current = startIdx
+        setCinematicActive(true)
+        setCinematicShotIndex(startIdx)
+        sendToBridge('SetCinematicMode', '1')
+        sendToBridge('JumpToCinematicShot', String(startIdx))
+        return
+      }
+      const nextIdx = (((cinematicShotIndexRef.current + delta) % total) + total) % total
+      cinematicShotIndexRef.current = nextIdx
+      setCinematicShotIndex(nextIdx)
+      sendToBridge('StepCinematicShot', String(delta))
+    },
+    [unlockBrowserWebAudio, sendToBridge],
+  )
+
+  // Auto-advance across all 12 @Hmdnshi_Yuri cinematic reel shots when active
+  useEffect(() => {
+    if (status !== 'ready' || !cinematicActive || CINEMATIC_REEL_SHOTS.length === 0) {
+      return
+    }
+    const shot = CINEMATIC_REEL_SHOTS[cinematicShotIndex] ?? CINEMATIC_REEL_SHOTS[0]
+    const baseMs = Math.max(500, Math.round((shot?.durationSec ?? 5.0) * 1000))
+    const delayMs = unityCinemaStateSyncedRef.current ? baseMs + 250 : baseMs
+    const timerId = window.setTimeout(() => {
+      const total = CINEMATIC_REEL_SHOTS.length
+      const nextIdx = (cinematicShotIndexRef.current + 1) % total
+      cinematicShotIndexRef.current = nextIdx
+      setCinematicShotIndex(nextIdx)
+      sendToBridge('JumpToCinematicShot', String(nextIdx))
+    }, delayMs)
+    return () => window.clearTimeout(timerId)
+  }, [status, cinematicActive, cinematicShotIndex, sendToBridge])
+
+  // Keep HUD preset, [C] cutaway & [V] cinema synchronized when user presses [1]..[7], [C], [V], or [Escape]
   useEffect(() => {
     if (status !== 'ready') return
     const handleKeyDown = (ev: KeyboardEvent) => {
@@ -1075,16 +1228,27 @@ export default function UnityWorldHost({
         setActiveStationId(null)
         setControlledPersonaId(null)
         setFollowedPersonaId(null)
+        if (cinematicActiveRef.current) {
+          cinematicActiveRef.current = false
+          setCinematicActive(false)
+        }
       } else if (ev.key === 'c' || ev.key === 'C') {
         handleToggleCutaway()
+      } else if (ev.key === 'v' || ev.key === 'V') {
+        handleToggleCinematic()
       } else if (ev.key === 'Escape') {
+        if (cinematicActiveRef.current) {
+          cinematicActiveRef.current = false
+          setCinematicActive(false)
+          sendToBridge('SetCinematicMode', '0')
+        }
         setControlledPersonaId(null)
         setFollowedPersonaId(null)
       }
     }
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [status, handleToggleCutaway])
+  }, [status, handleToggleCutaway, handleToggleCinematic, sendToBridge])
 
   const handleSelectDiurnal = (next: DiurnalPresetId) => {
     unlockBrowserWebAudio()
@@ -1104,6 +1268,8 @@ export default function UnityWorldHost({
     setActiveStationId(null)
     setControlledPersonaId(null)
     setFollowedPersonaId(null)
+    cinematicActiveRef.current = false
+    setCinematicActive(false)
     sendToBridge('FlyToCameraPreset', next)
   }
 
@@ -1128,6 +1294,8 @@ export default function UnityWorldHost({
 
   const handleFocusCraftStation = (stationMeta: CraftStationMeta) => {
     unlockBrowserWebAudio()
+    cinematicActiveRef.current = false
+    setCinematicActive(false)
     setActiveStationId(stationMeta.id)
     setControlledPersonaId(null)
     setFollowedPersonaId(null)
@@ -1171,6 +1339,8 @@ export default function UnityWorldHost({
 
   const handleFollowVillagerOnly = (personaId: string) => {
     unlockBrowserWebAudio()
+    cinematicActiveRef.current = false
+    setCinematicActive(false)
     setFollowedPersonaId(personaId)
     setControlledPersonaId(null)
     setActiveStationId(null)
@@ -1184,6 +1354,8 @@ export default function UnityWorldHost({
 
   const handleFollowOrControlVillager = (personaId: string) => {
     unlockBrowserWebAudio()
+    cinematicActiveRef.current = false
+    setCinematicActive(false)
     setFollowedPersonaId(null)
     setControlledPersonaId(personaId)
     setActiveStationId(null)
@@ -1237,6 +1409,8 @@ export default function UnityWorldHost({
       isArtisan: entry.isArtisan,
     })
     if (flyCamera) {
+      cinematicActiveRef.current = false
+      setCinematicActive(false)
       setControlledPersonaId(null)
       setFollowedPersonaId(null)
       setActiveStationId(null)
@@ -1295,6 +1469,7 @@ export default function UnityWorldHost({
   }
 
   const activeStationMeta = findTourStationMeta(activeStationId)
+  const activeCinemaShot = CINEMATIC_REEL_SHOTS[cinematicShotIndex] ?? null
   const sluicePct = Math.round(sluiceRatio * 100)
   const showHud = status === 'ready' && (!isCaptureMode || isSimHudMode)
   const effectiveHeadless = Boolean(headless) && !isCaptureMode
@@ -1399,8 +1574,17 @@ export default function UnityWorldHost({
             ? handleFocusCraftStation(activeStationMeta)
             : handleCycleCraftTour(1)
         }
+        cinematicActive={cinematicActive}
+        cinematicShotIndex={cinematicShotIndex}
+        cinematicShotCount={CINEMATIC_REEL_SHOTS.length}
+        cinematicShotTitle={activeCinemaShot?.title ?? null}
+        cinematicShotSubtitle={activeCinemaShot?.subtitle ?? null}
+        onToggleCinematic={handleToggleCinematic}
+        onStepCinematic={handleStepCinematic}
         activePreset={activePreset}
-        suppressPresetHighlight={Boolean(controlledPersonaId || followedPersonaId || activeStationId)}
+        suppressPresetHighlight={Boolean(
+          controlledPersonaId || followedPersonaId || activeStationId || cinematicActive,
+        )}
         onSelectPreset={handleSelectCameraPreset}
         telemetry={telemetry}
         telemetryText={

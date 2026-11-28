@@ -1,8 +1,13 @@
 using System;
 using System.Collections.Generic;
+using System.Text;
+using FreeGuy.Atmosphere;
 using FreeGuy.Gameplay;
+using FreeGuy.Simulation;
 using FreeGuy.World;
 using UnityEngine;
+using UnityEngine.Rendering;
+using UnityEngine.Rendering.Universal;
 
 namespace FreeGuy.CameraSystem
 {
@@ -64,6 +69,46 @@ namespace FreeGuy.CameraSystem
         }
 
         [Serializable]
+        private sealed class CinematicReelShotJson
+        {
+            public string id = "";
+            public string title = "";
+            public string subtitle = "";
+            public string corner = "";
+            public string shotType = "";
+            public float[] posStart;
+            public float[] posEnd;
+            public float[] targetStart;
+            public float[] targetEnd;
+            public float fovDeg = 36.0f;
+            public float durationSec = 5.0f;
+            public float dofFocusM = 12.0f;
+            public float dofAperture = 3.2f;
+            public string diurnal = "day";
+            public string stationId = "";
+            public string focusPersonaId = "";
+        }
+
+        private struct CinematicShotData
+        {
+            public string Id;
+            public string Title;
+            public string Subtitle;
+            public string ShotType;
+            public Vector3 PosStart;
+            public Vector3 PosEnd;
+            public Vector3 TargetStart;
+            public Vector3 TargetEnd;
+            public float FovDeg;
+            public float DurationSec;
+            public float DofFocusM;
+            public float DofAperture;
+            public string Diurnal;
+            public string StationId;
+            public string FocusPersonaId;
+        }
+
+        [Serializable]
         private sealed class CameraPresetsResourceJson
         {
             public string coordinateSystem = "unity_left_handed_y_up";
@@ -72,6 +117,7 @@ namespace FreeGuy.CameraSystem
             public CameraPresetManifest[] extraPresets;
             public CameraPresetManifest[] closeupPresets;
             public CameraStationPoseJson[] stationPoses;
+            public CinematicReelShotJson[] cinematicReelShots;
         }
 
         private float _minOrbitClearanceM = 2.4f;
@@ -162,10 +208,25 @@ namespace FreeGuy.CameraSystem
                 ConvertPresetArrayRhToLh(_cachedSpec.presets);
                 ConvertPresetArrayRhToLh(_cachedSpec.extraPresets);
                 ConvertPresetArrayRhToLh(_cachedSpec.closeupPresets);
+                ConvertCinematicShotsRhToLh(_cachedSpec.cinematicReelShots);
                 _cachedSpec.coordinateSystem = "unity_left_handed_y_up";
             }
 
             return _cachedSpec;
+        }
+
+        private static void ConvertCinematicShotsRhToLh(CinematicReelShotJson[] arr)
+        {
+            if (arr == null) return;
+            for (int i = 0; i < arr.Length; i++)
+            {
+                CinematicReelShotJson s = arr[i];
+                if (s == null) continue;
+                if (s.posStart != null && s.posStart.Length >= 3) s.posStart[2] = -s.posStart[2];
+                if (s.posEnd != null && s.posEnd.Length >= 3) s.posEnd[2] = -s.posEnd[2];
+                if (s.targetStart != null && s.targetStart.Length >= 3) s.targetStart[2] = -s.targetStart[2];
+                if (s.targetEnd != null && s.targetEnd.Length >= 3) s.targetEnd[2] = -s.targetEnd[2];
+            }
         }
 
         private static void ConvertPresetArrayRhToLh(CameraPresetManifest[] arr)
@@ -218,11 +279,73 @@ namespace FreeGuy.CameraSystem
                 _desiredPitchDeg = cfg.overviewDefaultPitchDeg;
                 _currentPitchDeg = cfg.overviewDefaultPitchDeg;
             }
+
+            UnpackCinematicShots(spec);
+        }
+
+        private void UnpackCinematicShots(CameraPresetsResourceJson spec)
+        {
+            if (spec == null || spec.cinematicReelShots == null || spec.cinematicReelShots.Length == 0)
+            {
+                _cinematicShots = Array.Empty<CinematicShotData>();
+                return;
+            }
+
+            int count = spec.cinematicReelShots.Length;
+            if (_cinematicShots.Length != count)
+            {
+                _cinematicShots = new CinematicShotData[count];
+            }
+
+            for (int i = 0; i < count; i++)
+            {
+                CinematicReelShotJson src = spec.cinematicReelShots[i];
+                if (src == null) continue;
+                _cinematicShots[i] = new CinematicShotData
+                {
+                    Id = src.id ?? "",
+                    Title = src.title ?? "",
+                    Subtitle = src.subtitle ?? "",
+                    ShotType = src.shotType ?? "",
+                    PosStart = ToVec3(src.posStart),
+                    PosEnd = ToVec3(src.posEnd),
+                    TargetStart = ToVec3(src.targetStart),
+                    TargetEnd = ToVec3(src.targetEnd),
+                    FovDeg = Mathf.Clamp(src.fovDeg > 5f ? src.fovDeg : 36.0f, 31.0f, 44.0f),
+                    DurationSec = Mathf.Max(0.5f, src.durationSec > 0.1f ? src.durationSec : 5.0f),
+                    DofFocusM = Mathf.Max(0.5f, src.dofFocusM > 0.1f ? src.dofFocusM : 12.0f),
+                    DofAperture = Mathf.Clamp(src.dofAperture > 0.5f ? src.dofAperture : 3.2f, 1.4f, 16.0f),
+                    Diurnal = string.IsNullOrEmpty(src.diurnal) ? "day" : src.diurnal,
+                    StationId = src.stationId ?? "",
+                    FocusPersonaId = src.focusPersonaId ?? ""
+                };
+            }
+        }
+
+        private static Vector3 ToVec3(float[] xyz)
+        {
+            return xyz != null && xyz.Length >= 3
+                ? new Vector3(xyz[0], xyz[1], xyz[2])
+                : Vector3.zero;
         }
 
         private CameraPresetManifest[] _presets = Array.Empty<CameraPresetManifest>();
+        private CinematicShotData[] _cinematicShots = Array.Empty<CinematicShotData>();
         private WorldHeightSampler _heightSampler;
         private PlayerAvatarController _playerController;
+        private GhibliAtmosphereController _atmosphereController;
+        private SimulationBridgeController _bridgeController;
+        private Volume _cachedGlobalVolume;
+        private DepthOfField _cachedDof;
+        private bool _subsystemsCached;
+        private bool _dofLookupAttempted;
+        private bool _lastDofApplied;
+        private bool _lastDofActive;
+        private float _lastDofFocusM = -1f;
+        private float _lastDofAperture = -1f;
+        private float _lastQualityForDof = -1f;
+        private static readonly int QualityLevelShaderId = Shader.PropertyToID("_FreeGuyQualityLevel");
+
         private Transform _followTarget;
         private CameraMode _mode = CameraMode.OrbitPreset;
         private string _activePresetId = "overview";
@@ -230,9 +353,31 @@ namespace FreeGuy.CameraSystem
         private string _pendingPresetId;
         private string _pendingStationId;
         private bool _pendingPresetImmediate;
+        private bool _pendingCinemaStart;
+        private int _pendingCinemaShotIndex;
         private bool _isCaptureUrl;
         private bool _isCloseUpInspection;
+        private bool _isVillagerPortrait;
         private bool _hasCustomPoseApplied;
+
+        // Cinematic reel & dynamic FOV state (zero-GC)
+        private const float DefaultFallbackFovDeg = 48.0f;
+        private const float PortraitFovDeg = 34.0f;
+        private const float PortraitDistanceM = 3.40f;
+        private const float PortraitTargetHeightM = 1.32f;
+        private const float PortraitEyeLiftM = 0.56f;
+        private float _defaultFovDeg = DefaultFallbackFovDeg;
+        private float _desiredFovDeg = DefaultFallbackFovDeg;
+        private float _currentFovDeg = DefaultFallbackFovDeg;
+        private bool _fovInitialized;
+
+        private bool _cinematicActive;
+        private int _cinematicShotIndex;
+        private float _cinematicShotElapsedSec;
+        private float _cinematicTotalElapsedSec;
+        private float _lastCinematicBridgeCommandTime = -10f;
+        private string _preCinemaDiurnal = "day";
+        private readonly StringBuilder _cinemaEventSb = new StringBuilder(128);
 
         // Desired vs exponentially damped spherical orbit state
         private Vector3 _desiredPivot = new Vector3(44f, 68f, 32f);
@@ -266,6 +411,8 @@ namespace FreeGuy.CameraSystem
         public string ActivePresetId => _activePresetId;
         public string ActiveStationId => _activeStationId;
         public bool IsCloseUpInspection => _isCloseUpInspection;
+        public bool IsCinematicActive => _cinematicActive;
+        public int CinematicShotIndex => _cinematicShotIndex;
         public bool IsHeadlessMode => _isHeadlessMode;
         public Transform FollowTarget => _followTarget;
         public Camera TargetCamera => targetCamera;
@@ -275,6 +422,13 @@ namespace FreeGuy.CameraSystem
             if (cam != null)
             {
                 targetCamera = cam;
+                if (!_fovInitialized && cam.fieldOfView > 10f)
+                {
+                    _defaultFovDeg = cam.fieldOfView;
+                    _desiredFovDeg = _defaultFovDeg;
+                    _currentFovDeg = _defaultFovDeg;
+                    _fovInitialized = true;
+                }
             }
         }
 
@@ -291,9 +445,23 @@ namespace FreeGuy.CameraSystem
             {
                 targetCamera = Camera.main;
             }
+            if (targetCamera != null && targetCamera.fieldOfView > 10f)
+            {
+                _defaultFovDeg = targetCamera.fieldOfView;
+                _desiredFovDeg = _defaultFovDeg;
+                _currentFovDeg = _defaultFovDeg;
+                _fovInitialized = true;
+            }
             ApplyControllerConfigFromResources();
             _playerController = GetComponent<PlayerAvatarController>();
-            DetectUrlBootFlags(out _isCaptureUrl, out string urlPreset, out string urlStation);
+            EnsureSubsystemsCached();
+            EnsureDofVolumeCached();
+            DetectUrlBootFlags(
+                out _isCaptureUrl,
+                out string urlPreset,
+                out string urlStation,
+                out bool urlCinema,
+                out int urlShot);
             if (!string.IsNullOrEmpty(urlStation))
             {
                 _pendingStationId = urlStation;
@@ -302,6 +470,11 @@ namespace FreeGuy.CameraSystem
             {
                 _pendingPresetId = urlPreset;
                 _pendingPresetImmediate = true;
+            }
+            if (urlCinema)
+            {
+                _pendingCinemaStart = true;
+                _pendingCinemaShotIndex = urlShot >= 0 ? urlShot : 0;
             }
         }
 
@@ -324,8 +497,15 @@ namespace FreeGuy.CameraSystem
             {
                 _playerController = GetComponent<PlayerAvatarController>();
             }
+            EnsureSubsystemsCached();
+            EnsureDofVolumeCached();
 
-            DetectUrlBootFlags(out bool captureFlag, out string urlPreset, out string urlStation);
+            DetectUrlBootFlags(
+                out bool captureFlag,
+                out string urlPreset,
+                out string urlStation,
+                out bool urlCinema,
+                out int urlShot);
             if (captureFlag)
             {
                 _isCaptureUrl = true;
@@ -334,9 +514,22 @@ namespace FreeGuy.CameraSystem
             {
                 _pendingStationId = urlStation;
             }
+            if (urlCinema && !_pendingCinemaStart)
+            {
+                _pendingCinemaStart = true;
+                _pendingCinemaShotIndex = urlShot >= 0 ? urlShot : 0;
+            }
 
             if (_hasCustomPoseApplied)
             {
+                return;
+            }
+
+            if (_pendingCinemaStart && _cinematicShots.Length > 0)
+            {
+                int startShot = _pendingCinemaShotIndex;
+                _pendingCinemaStart = false;
+                SetCinematicMode(true, startShot, immediate: _isCaptureUrl);
                 return;
             }
 
@@ -363,8 +556,11 @@ namespace FreeGuy.CameraSystem
 
         public void SetFollowTarget(Transform target)
         {
+            StopCinematicInternal(restoreDiurnal: true, emitToReact: true);
             _followTarget = target;
             _isPresetFlying = false;
+            _isVillagerPortrait = false;
+            _desiredFovDeg = _defaultFovDeg;
 
             if (target != null)
             {
@@ -395,6 +591,8 @@ namespace FreeGuy.CameraSystem
 
         public void FlyToPreset(string presetId, bool immediate = false)
         {
+            StopCinematicInternal(restoreDiurnal: true, emitToReact: true);
+
             if (string.IsNullOrEmpty(presetId))
             {
                 presetId = "overview";
@@ -427,6 +625,8 @@ namespace FreeGuy.CameraSystem
             _activePresetId = chosen.id;
             _activeStationId = "";
             _isCloseUpInspection = false;
+            _isVillagerPortrait = false;
+            _desiredFovDeg = _defaultFovDeg;
             _mode = CameraMode.OrbitPreset;
             _followTarget = null;
             targetCamera.nearClipPlane = 0.50f;
@@ -447,6 +647,8 @@ namespace FreeGuy.CameraSystem
                 _currentDistance = _desiredDistance;
                 _currentYawDeg = _desiredYawDeg;
                 _currentPitchDeg = _desiredPitchDeg;
+                UpdateCameraFov(0f, snapImmediate: true);
+                UpdateDepthOfFieldState(false, 12.0f, 3.2f);
                 ApplyLookTransform(safeEndPos, _currentPivot);
                 return;
             }
@@ -457,11 +659,13 @@ namespace FreeGuy.CameraSystem
 
         /// <summary>
         /// Flies (or snaps immediately when immediate=true or ?capture=1) to an unobstructed 1.8m-scale
-        /// close-up craft/cutaway inspection pose, lowering floor clearance to +0.65m so indoor &amp; under-eave
-        /// camera angles never get pushed onto pavilion or workshop roofs.
+        /// close-up craft/cutaway inspection pose (or 3.4m 3/4 Ghibli portrait when focusing a villager),
+        /// lowering floor clearance to +0.50m so indoor &amp; under-eave camera angles never push onto roofs.
         /// </summary>
         public void FlyToCustomPose(Vector3 camPos, Vector3 lookTarget, bool immediate = false)
         {
+            StopCinematicInternal(restoreDiurnal: true, emitToReact: true);
+
             if (targetCamera == null)
             {
                 targetCamera = Camera.main;
@@ -476,6 +680,31 @@ namespace FreeGuy.CameraSystem
             _isCloseUpInspection = true;
             _hasCustomPoseApplied = true;
             targetCamera.nearClipPlane = 0.20f;
+
+            // Villager focus calls SetActiveStationId("") before FlyToCustomPose: refine into 3/4 Ghibli portrait (3.4m, +1.32m, 34 deg FOV).
+            if (string.IsNullOrEmpty(_activeStationId))
+            {
+                lookTarget.y += 0.07f;
+                float dx = camPos.x - lookTarget.x;
+                float dz = camPos.z - lookTarget.z;
+                float planarLen = Mathf.Sqrt(dx * dx + dz * dz);
+                if (planarLen > 0.05f)
+                {
+                    float horizDist = Mathf.Sqrt(Mathf.Max(1.0f, PortraitDistanceM * PortraitDistanceM - PortraitEyeLiftM * PortraitEyeLiftM));
+                    float inv = horizDist / planarLen;
+                    camPos = new Vector3(
+                        lookTarget.x + dx * inv,
+                        lookTarget.y + PortraitEyeLiftM,
+                        lookTarget.z + dz * inv);
+                }
+                _isVillagerPortrait = true;
+                _desiredFovDeg = PortraitFovDeg;
+            }
+            else
+            {
+                _isVillagerPortrait = false;
+                _desiredFovDeg = _defaultFovDeg;
+            }
 
             Vector3 safeEndPos = ClampCameraPosition(camPos, _minCloseUpClearanceM);
             DecomposeOrbitOffset(safeEndPos - lookTarget, out float dist, out float yawDeg, out float pitchDeg);
@@ -492,12 +721,372 @@ namespace FreeGuy.CameraSystem
                 _currentDistance = _desiredDistance;
                 _currentYawDeg = _desiredYawDeg;
                 _currentPitchDeg = _desiredPitchDeg;
+                UpdateCameraFov(0f, snapImmediate: true);
+                UpdateDepthOfFieldState(true, Mathf.Clamp(dist, 1.5f, 18.0f), _isVillagerPortrait ? 2.8f : 3.4f);
                 ApplyLookTransform(safeEndPos, _currentPivot);
                 return;
             }
 
             SyncCurrentOrbitFromCameraPose(_currentPivot);
             _isPresetFlying = true;
+        }
+
+        public void OnBridgeSetCinematicMode(string flag)
+        {
+            _lastCinematicBridgeCommandTime = Time.unscaledTime;
+            string cleaned = string.IsNullOrEmpty(flag) ? "" : flag.Trim().ToLowerInvariant();
+            if (cleaned == "toggle")
+            {
+                ToggleCinematicMode();
+                return;
+            }
+            bool enable = cleaned == "1" || cleaned == "true" || cleaned == "on" || cleaned == "start";
+            if (enable && _cinematicActive)
+            {
+                return;
+            }
+            SetCinematicMode(enable, _cinematicShotIndex, immediate: _isCaptureUrl);
+        }
+
+        public void OnBridgeStepCinematicShot(string deltaStr)
+        {
+            _lastCinematicBridgeCommandTime = Time.unscaledTime;
+            int delta = 1;
+            if (!string.IsNullOrEmpty(deltaStr) && int.TryParse(deltaStr.Trim(), out int parsed) && parsed != 0)
+            {
+                delta = parsed;
+            }
+            StepCinematicShot(delta);
+        }
+
+        public void OnBridgeJumpToCinematicShot(string indexStr)
+        {
+            _lastCinematicBridgeCommandTime = Time.unscaledTime;
+            if (_cinematicShots.Length == 0)
+            {
+                ApplyControllerConfigFromResources();
+            }
+            if (_cinematicShots.Length == 0) return;
+
+            int idx = 0;
+            if (!string.IsNullOrEmpty(indexStr) && int.TryParse(indexStr.Trim(), out int parsed))
+            {
+                idx = parsed;
+            }
+            int len = _cinematicShots.Length;
+            int targetIdx = ((idx % len) + len) % len;
+            if (_cinematicActive && _cinematicShotIndex == targetIdx && _cinematicShotElapsedSec < 0.45f)
+            {
+                return;
+            }
+            SetCinematicMode(true, targetIdx, immediate: _isCaptureUrl);
+        }
+
+        public void ToggleCinematicMode()
+        {
+            SetCinematicMode(!_cinematicActive, _cinematicShotIndex, immediate: _isCaptureUrl);
+        }
+
+        public void StepCinematicShot(int delta)
+        {
+            if (_cinematicShots.Length == 0)
+            {
+                ApplyControllerConfigFromResources();
+            }
+            if (_cinematicShots.Length == 0) return;
+
+            int len = _cinematicShots.Length;
+            if (!_cinematicActive)
+            {
+                int startIdx = delta >= 0 ? 0 : len - 1;
+                SetCinematicMode(true, startIdx, immediate: _isCaptureUrl);
+                return;
+            }
+            int nextIdx = (((_cinematicShotIndex + delta) % len) + len) % len;
+            EnterCinematicShot(nextIdx, immediate: _isCaptureUrl);
+            EmitCinematicStateToReact();
+        }
+
+        public void SetCinematicMode(bool active, int startShotIndex = -1, bool immediate = false)
+        {
+            if (!active)
+            {
+                if (_cinematicActive)
+                {
+                    SyncOrbitStateFromCurrentCamera();
+                }
+                StopCinematicInternal(restoreDiurnal: true, emitToReact: true);
+                return;
+            }
+
+            if (_cinematicShots.Length == 0)
+            {
+                ApplyControllerConfigFromResources();
+            }
+            if (_cinematicShots.Length == 0)
+            {
+                return;
+            }
+
+            EnsureSubsystemsCached();
+            if (!_cinematicActive)
+            {
+                _preCinemaDiurnal = (_atmosphereController != null && !string.IsNullOrEmpty(_atmosphereController.CurrentDiurnalPreset))
+                    ? _atmosphereController.CurrentDiurnalPreset
+                    : "day";
+            }
+
+            if (_playerController != null && _playerController.HasControlledAvatar && _bridgeController != null)
+            {
+                _bridgeController.TakeControlOfAgent("");
+            }
+
+            _mode = CameraMode.OrbitPreset;
+            _followTarget = null;
+            _isPresetFlying = false;
+            _isCloseUpInspection = false;
+            _isVillagerPortrait = false;
+            _activeStationId = "";
+            _cinematicActive = true;
+            _hasCustomPoseApplied = true;
+
+            int len = _cinematicShots.Length;
+            int targetIdx = startShotIndex >= 0 ? ((startShotIndex % len) + len) % len : 0;
+            EnterCinematicShot(targetIdx, immediate);
+            EmitCinematicStateToReact();
+        }
+
+        private void EnterCinematicShot(int index, bool immediate)
+        {
+            if (_cinematicShots.Length == 0) return;
+            int len = _cinematicShots.Length;
+            _cinematicShotIndex = ((index % len) + len) % len;
+            _cinematicShotElapsedSec = 0f;
+
+            CinematicShotData shot = _cinematicShots[_cinematicShotIndex];
+            _desiredFovDeg = shot.FovDeg;
+
+            EnsureSubsystemsCached();
+            if (_atmosphereController != null && !string.IsNullOrEmpty(shot.Diurnal))
+            {
+                _atmosphereController.SetDiurnalPreset(shot.Diurnal);
+            }
+
+            if (targetCamera != null)
+            {
+                targetCamera.nearClipPlane = 0.20f;
+                if (immediate)
+                {
+                    UpdateCameraFov(0f, snapImmediate: true);
+                    Vector3 pos = ClampCameraPosition(shot.PosStart, _minCloseUpClearanceM);
+                    ApplyLookTransform(pos, shot.TargetStart);
+                    UpdateDepthOfFieldState(true, shot.DofFocusM, shot.DofAperture);
+                }
+            }
+        }
+
+        private void StopCinematicInternal(bool restoreDiurnal, bool emitToReact)
+        {
+            bool wasActive = _cinematicActive;
+            _cinematicActive = false;
+            _desiredFovDeg = _defaultFovDeg;
+            if (targetCamera != null && !_isCloseUpInspection)
+            {
+                targetCamera.nearClipPlane = 0.50f;
+            }
+            if (wasActive && restoreDiurnal && _atmosphereController != null && !string.IsNullOrEmpty(_preCinemaDiurnal))
+            {
+                _atmosphereController.SetDiurnalPreset(_preCinemaDiurnal);
+            }
+            if (wasActive)
+            {
+                UpdateDepthOfFieldState(false, 12.0f, 3.2f);
+                if (emitToReact)
+                {
+                    EmitCinematicStateToReact();
+                }
+            }
+        }
+
+        private void StepCinematicShotCamera(float dt)
+        {
+            if (targetCamera == null || _cinematicShots.Length == 0) return;
+
+            _cinematicTotalElapsedSec += dt;
+            _cinematicShotElapsedSec += dt;
+
+            float currentDur = Mathf.Max(0.5f, _cinematicShots[_cinematicShotIndex].DurationSec);
+            if (_cinematicShotElapsedSec >= currentDur)
+            {
+                int nextIdx = (_cinematicShotIndex + 1) % _cinematicShots.Length;
+                EnterCinematicShot(nextIdx, immediate: false);
+                EmitCinematicStateToReact();
+                currentDur = Mathf.Max(0.5f, _cinematicShots[_cinematicShotIndex].DurationSec);
+            }
+
+            CinematicShotData shot = _cinematicShots[_cinematicShotIndex];
+            float t = Mathf.Clamp01(_cinematicShotElapsedSec / currentDur);
+            // C2-continuous quintic Hermite ease for smooth studio-grade dolly acceleration & settle
+            float e = t * t * t * (t * (t * 6.0f - 15.0f) + 10.0f);
+
+            Vector3 pos = Vector3.LerpUnclamped(shot.PosStart, shot.PosEnd, e);
+            Vector3 look = Vector3.LerpUnclamped(shot.TargetStart, shot.TargetEnd, e);
+
+            // Subtle Miyazaki handheld breathing sway (~0.22Hz & ~0.37Hz)
+            Vector3 fwd = look - pos;
+            float spanM = fwd.magnitude;
+            if (spanM > 1e-4f)
+            {
+                fwd /= spanM;
+            }
+            else
+            {
+                fwd = Vector3.forward;
+            }
+            Vector3 right = Vector3.Cross(Vector3.up, fwd);
+            if (right.sqrMagnitude > 1e-5f) right.Normalize();
+            else right = Vector3.right;
+            Vector3 up = Vector3.Cross(fwd, right);
+
+            float swayAmp = Mathf.Clamp(spanM * 0.0022f, 0.025f, 0.14f);
+            float phase1 = _cinematicTotalElapsedSec * (Mathf.PI * 2.0f * 0.22f);
+            float phase2 = _cinematicTotalElapsedSec * (Mathf.PI * 2.0f * 0.37f);
+            float swayX = (Mathf.Sin(phase1) * 0.62f + Mathf.Sin(phase2 + 1.15f) * 0.38f) * swayAmp;
+            float swayY = (Mathf.Cos(phase1 * 0.92f + 0.4f) * 0.58f + Mathf.Sin(phase2 * 1.04f + 2.2f) * 0.42f) * (swayAmp * 0.7f);
+
+            pos += right * swayX + up * swayY;
+            look += right * (swayX * 0.25f) + up * (swayY * 0.25f);
+            pos = ClampCameraPosition(pos, _minCloseUpClearanceM);
+
+            targetCamera.nearClipPlane = 0.20f;
+            _desiredFovDeg = shot.FovDeg;
+            UpdateCameraFov(dt, snapImmediate: false);
+            UpdateDepthOfFieldState(true, shot.DofFocusM, shot.DofAperture);
+            ApplyLookTransform(pos, look);
+        }
+
+        private void UpdateCameraFov(float dt, bool snapImmediate)
+        {
+            if (targetCamera == null) return;
+            if (snapImmediate || _isCaptureUrl)
+            {
+                _currentFovDeg = _desiredFovDeg;
+            }
+            else
+            {
+                float alpha = ExpDamp(5.5f, dt);
+                _currentFovDeg = Mathf.Abs(_currentFovDeg - _desiredFovDeg) < 0.015f
+                    ? _desiredFovDeg
+                    : Mathf.Lerp(_currentFovDeg, _desiredFovDeg, alpha);
+            }
+
+            if (Mathf.Abs(targetCamera.fieldOfView - _currentFovDeg) > 1e-4f)
+            {
+                targetCamera.fieldOfView = _currentFovDeg;
+            }
+        }
+
+        private void EnsureSubsystemsCached()
+        {
+            if (_subsystemsCached) return;
+            _subsystemsCached = true;
+            _bridgeController = GetComponent<SimulationBridgeController>() ?? FindFirstObjectByType<SimulationBridgeController>();
+            _atmosphereController = GetComponent<GhibliAtmosphereController>() ?? FindFirstObjectByType<GhibliAtmosphereController>();
+        }
+
+        private void EnsureDofVolumeCached()
+        {
+            if (_dofLookupAttempted) return;
+            _dofLookupAttempted = true;
+
+            Volume[] volumes = FindObjectsByType<Volume>(FindObjectsSortMode.None);
+            for (int i = 0; i < volumes.Length; i++)
+            {
+                Volume vol = volumes[i];
+                if (vol != null && vol.isGlobal)
+                {
+                    _cachedGlobalVolume = vol;
+                    break;
+                }
+            }
+
+            if (_cachedGlobalVolume == null) return;
+            VolumeProfile prof = Application.isPlaying ? _cachedGlobalVolume.profile : _cachedGlobalVolume.sharedProfile;
+            if (prof == null) return;
+            if (!prof.TryGet(out _cachedDof) && Application.isPlaying)
+            {
+                _cachedDof = prof.Add<DepthOfField>(overrides: true);
+                _cachedDof.mode.value = DepthOfFieldMode.Off;
+                _cachedDof.active = false;
+            }
+        }
+
+        private void UpdateDepthOfFieldState(bool wantDof, float focusDistanceM, float aperture)
+        {
+            if (!_dofLookupAttempted)
+            {
+                EnsureDofVolumeCached();
+            }
+            if (_cachedDof == null) return;
+
+            float qualityLevel = Shader.GetGlobalFloat(QualityLevelShaderId);
+            // High tier (qualityLevel >= 1.5f) enables Bokeh DOF on close-ups & cinema shots; Fast tier & overview disable it.
+            bool enableBokeh = wantDof && qualityLevel >= 1.5f;
+
+            if (_lastDofApplied &&
+                enableBokeh == _lastDofActive &&
+                Mathf.Abs(qualityLevel - _lastQualityForDof) < 0.05f &&
+                (!enableBokeh || (Mathf.Abs(focusDistanceM - _lastDofFocusM) < 0.02f && Mathf.Abs(aperture - _lastDofAperture) < 0.02f)))
+            {
+                return;
+            }
+
+            _lastDofApplied = true;
+            _lastDofActive = enableBokeh;
+            _lastQualityForDof = qualityLevel;
+
+            if (!enableBokeh)
+            {
+                _cachedDof.mode.overrideState = true;
+                _cachedDof.mode.value = DepthOfFieldMode.Off;
+                _cachedDof.active = false;
+                return;
+            }
+
+            float clampedFocus = Mathf.Clamp(focusDistanceM, 0.5f, 120.0f);
+            float clampedAperture = Mathf.Clamp(aperture, 1.4f, 16.0f);
+            _lastDofFocusM = clampedFocus;
+            _lastDofAperture = clampedAperture;
+
+            _cachedDof.active = true;
+            _cachedDof.mode.overrideState = true;
+            _cachedDof.mode.value = DepthOfFieldMode.Bokeh;
+            _cachedDof.focusDistance.overrideState = true;
+            _cachedDof.focusDistance.value = clampedFocus;
+            _cachedDof.aperture.overrideState = true;
+            _cachedDof.aperture.value = clampedAperture;
+            _cachedDof.focalLength.overrideState = true;
+            _cachedDof.focalLength.value = 52.0f;
+            _cachedDof.bladeCount.overrideState = true;
+            _cachedDof.bladeCount.value = 6;
+            _cachedDof.bladeCurvature.overrideState = true;
+            _cachedDof.bladeCurvature.value = 0.85f;
+        }
+
+        private void EmitCinematicStateToReact()
+        {
+            EnsureSubsystemsCached();
+            if (_bridgeController == null) return;
+
+            _cinemaEventSb.Clear();
+            _cinemaEventSb.Append("{\"active\":");
+            _cinemaEventSb.Append(_cinematicActive ? "true" : "false");
+            _cinemaEventSb.Append(",\"shotIndex\":");
+            _cinemaEventSb.Append(_cinematicShotIndex);
+            _cinemaEventSb.Append(",\"shotCount\":");
+            _cinemaEventSb.Append(_cinematicShots.Length);
+            _cinemaEventSb.Append('}');
+            _bridgeController.EmitToReact("cinematic_state", _cinemaEventSb.ToString());
         }
 
         /// <summary>
@@ -674,6 +1263,11 @@ namespace FreeGuy.CameraSystem
 
             if (_isHeadlessMode)
             {
+                if (_cinematicActive)
+                {
+                    StepCinematicShotCamera(dt);
+                    return;
+                }
                 if (_mode == CameraMode.ThirdPersonFollow && _followTarget != null)
                 {
                     StepThirdPersonFollowPose(dt);
@@ -694,9 +1288,29 @@ namespace FreeGuy.CameraSystem
 
             HandlePresetHotkeys();
 
+            if (_cinematicActive)
+            {
+                bool manualDragExit =
+                    (_leftDragging && Input.GetMouseButton(0) && mouseDeltaPx.sqrMagnitude > 4.0f) ||
+                    ((Input.GetMouseButton(1) || Input.GetMouseButton(2)) && mouseDeltaPx.sqrMagnitude > 4.0f);
+                bool manualWheelExit = Mathf.Abs(Input.mouseScrollDelta.y) > 0.01f;
+                if (manualDragExit || manualWheelExit)
+                {
+                    SyncOrbitStateFromCurrentCamera();
+                    StopCinematicInternal(restoreDiurnal: true, emitToReact: true);
+                }
+                else
+                {
+                    StepCinematicShotCamera(dt);
+                    return;
+                }
+            }
+
             if (_mode == CameraMode.ThirdPersonFollow && _followTarget != null)
             {
                 UpdateThirdPersonFollow(dt, mouseDeltaPx);
+                UpdateCameraFov(dt, snapImmediate: false);
+                UpdateDepthOfFieldState(false, 12.0f, 3.2f);
                 return;
             }
 
@@ -706,6 +1320,11 @@ namespace FreeGuy.CameraSystem
             }
 
             UpdateFreeOrbitAndPan(dt, mouseDeltaPx);
+            UpdateCameraFov(dt, snapImmediate: false);
+            UpdateDepthOfFieldState(
+                _isCloseUpInspection,
+                Mathf.Clamp(_currentDistance, 1.5f, 18.0f),
+                _isVillagerPortrait ? 2.8f : 3.4f);
         }
 
         private void UpdateThirdPersonFollow(float dt, Vector2 mouseDeltaPx)
@@ -927,6 +1546,22 @@ namespace FreeGuy.CameraSystem
             else if (Input.GetKeyDown(KeyCode.Alpha4) || Input.GetKeyDown(KeyCode.Keypad4)) FlyToPreset("4");
             else if (Input.GetKeyDown(KeyCode.Alpha5) || Input.GetKeyDown(KeyCode.Keypad5)) FlyToPreset("5");
             else if (Input.GetKeyDown(KeyCode.Alpha6) || Input.GetKeyDown(KeyCode.Keypad6)) FlyToPreset("6");
+            else if (Input.GetKeyDown(KeyCode.V) &&
+                     !Input.GetKey(KeyCode.LeftControl) &&
+                     !Input.GetKey(KeyCode.RightControl) &&
+                     !Input.GetKey(KeyCode.LeftCommand) &&
+                     !Input.GetKey(KeyCode.RightCommand) &&
+                     !Input.GetKey(KeyCode.LeftAlt) &&
+                     !Input.GetKey(KeyCode.RightAlt) &&
+                     (Time.unscaledTime - _lastCinematicBridgeCommandTime) > 0.18f)
+            {
+                ToggleCinematicMode();
+            }
+            else if (_cinematicActive && Input.GetKeyDown(KeyCode.Escape))
+            {
+                SyncOrbitStateFromCurrentCamera();
+                StopCinematicInternal(restoreDiurnal: true, emitToReact: true);
+            }
         }
 
         private Vector2 SampleMouseDeltaPixels()
@@ -1083,11 +1718,18 @@ namespace FreeGuy.CameraSystem
             return 1.0f - Mathf.Exp(-Mathf.Max(0.01f, lambda) * Mathf.Max(0.0f, dt));
         }
 
-        private static void DetectUrlBootFlags(out bool isCapture, out string presetParam, out string stationParam)
+        private static void DetectUrlBootFlags(
+            out bool isCapture,
+            out string presetParam,
+            out string stationParam,
+            out bool cinemaFlag,
+            out int shotIndex)
         {
             isCapture = false;
             presetParam = null;
             stationParam = null;
+            cinemaFlag = false;
+            shotIndex = -1;
 
             string url = Application.absoluteURL;
             if (string.IsNullOrEmpty(url))
@@ -1106,6 +1748,20 @@ namespace FreeGuy.CameraSystem
             if (TryReadQueryParam(url, "station", out string stationVal) && !string.IsNullOrEmpty(stationVal))
             {
                 stationParam = stationVal;
+            }
+            if (TryReadQueryParam(url, "shot", out string shotVal) &&
+                int.TryParse(shotVal, out int parsedShot))
+            {
+                shotIndex = parsedShot;
+            }
+            if (TryReadQueryParam(url, "cinema", out string cinVal) && !string.IsNullOrEmpty(cinVal))
+            {
+                string norm = cinVal.Trim().ToLowerInvariant();
+                cinemaFlag = norm == "1" || norm == "true" || norm == "on";
+            }
+            else if (shotIndex >= 0)
+            {
+                cinemaFlag = true;
             }
         }
 

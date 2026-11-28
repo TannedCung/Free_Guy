@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState, useCallback, useMemo } from 'react'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
+import cameraPresetsJson from '@regions/na_hang/camera_presets.json' with { type: 'json' }
 import type { DiurnalPresetId, NaHangWeatherId } from './contracts'
 import {
   CAMERA_PRESET_BUTTONS,
+  type CinematicShotSpec,
   type NaHangPresetId,
   type World3DCanvasProps,
 } from '../world_shared/contracts'
@@ -276,8 +278,72 @@ interface DevTelemetrySnapshot {
 }
 
 
+const DEFAULT_CAMERA_FOV_DEG = 46
+const PORTRAIT_CAMERA_FOV_DEG = 34
+const PORTRAIT_TARGET_HEIGHT_M = 1.32
+const PORTRAIT_EYE_LIFT_M = 0.56
+const PORTRAIT_HORIZ_DIST_M = 3.35
+
+const CINEMATIC_REEL_SHOTS: ReadonlyArray<CinematicShotSpec> = (
+  (cameraPresetsJson as { cinematicReelShots?: unknown[] }).cinematicReelShots ?? []
+).map((raw) => {
+  const s = raw as Record<string, unknown>
+  const vec3 = (v: unknown): readonly [number, number, number] => {
+    const arr = Array.isArray(v) ? v : [0, 0, 0]
+    return [Number(arr[0] ?? 0), Number(arr[1] ?? 0), Number(arr[2] ?? 0)]
+  }
+  return {
+    id: String(s.id ?? ''),
+    title: String(s.title ?? ''),
+    subtitle: String(s.subtitle ?? ''),
+    corner: String(s.corner ?? ''),
+    shotType: String(s.shotType ?? ''),
+    posStart: vec3(s.posStart),
+    posEnd: vec3(s.posEnd),
+    targetStart: vec3(s.targetStart),
+    targetEnd: vec3(s.targetEnd),
+    fovDeg: Number(s.fovDeg ?? 36),
+    durationSec: Number(s.durationSec ?? 5),
+    dofFocusM: Number(s.dofFocusM ?? 12),
+    dofAperture: Number(s.dofAperture ?? 3.2),
+    diurnal: String(s.diurnal ?? 'day'),
+    stationId: s.stationId ? String(s.stationId) : null,
+    focusPersonaId: s.focusPersonaId ? String(s.focusPersonaId) : null,
+  }
+})
+
+function normalizeCinemaQueryBoot(): { active: boolean; shotIndex: number } {
+  if (typeof window === 'undefined' || CINEMATIC_REEL_SHOTS.length === 0) {
+    return { active: false, shotIndex: 0 }
+  }
+  const params = new URLSearchParams(window.location.search)
+  const rawShot = params.get('shot')
+  let parsedShot: number | null = null
+  if (rawShot !== null && rawShot.trim() !== '') {
+    const n = Number(rawShot.trim())
+    if (Number.isFinite(n)) {
+      parsedShot = Math.max(0, Math.min(CINEMATIC_REEL_SHOTS.length - 1, Math.trunc(n)))
+    }
+  }
+  const rawCinema = (params.get('cinema') || '').trim().toLowerCase()
+  const explicitCinema =
+    rawCinema === '1' || rawCinema === 'true' || rawCinema === 'on'
+      ? true
+      : rawCinema === '0' || rawCinema === 'false' || rawCinema === 'off'
+        ? false
+        : null
+  const active = explicitCinema !== null ? explicitCinema : parsedShot !== null
+  return { active, shotIndex: parsedShot ?? 0 }
+}
+
 function cubicEaseInOut(t: number): number {
   return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2
+}
+
+/** C2-continuous quintic Hermite ease for studio-grade camera dolly tracks */
+function smoothstepC2(t: number): number {
+  const x = t < 0 ? 0 : t > 1 ? 1 : t
+  return x * x * x * (x * (x * 6 - 15) + 10)
 }
 
 /**
@@ -458,6 +524,9 @@ interface RuntimeController {
   resetPlayerFollowAnchor: () => void
   setDiurnal: (preset: DiurnalPresetId) => void
   setWeatherState: (weather: NaHangWeatherId) => void
+  setCinematicMode: (active: boolean, shotIndex?: number) => void
+  stepCinematicShot: (delta: number) => void
+  jumpToCinematicShot: (index: number) => void
   setFollowTarget: (target: ActiveFollowTarget | null) => void
   setSelectedAvatarId: (id: string | null) => void
   setDevDebug: (enabled: boolean) => void
@@ -491,6 +560,11 @@ const _desiredPlayerAnchor = new THREE.Vector3()
 const _rayOrigin = new THREE.Vector3()
 const _rayDir = new THREE.Vector3()
 const _dropHit = new THREE.Vector3()
+const _cinemaDollyPos = new THREE.Vector3()
+const _cinemaDollyTarget = new THREE.Vector3()
+const _cinemaFwd = new THREE.Vector3()
+const _cinemaRight = new THREE.Vector3()
+const _cinemaUp = new THREE.Vector3()
 const _walkTestCam = new THREE.PerspectiveCamera(46, 16 / 9, 0.3, 5400)
 const _capsuleStepScratch: CapsuleMoveResult = {
   x: 0,
@@ -533,11 +607,14 @@ export function World3DCanvas({
     if (typeof window === 'undefined') return false
     return new URLSearchParams(window.location.search).get('capture') === '1'
   })
+  const [bootCinema] = useState<{ active: boolean; shotIndex: number }>(normalizeCinemaQueryBoot)
 
   const worldModel = useMemo(() => getNaHangWorldModel(), [])
   const dropPlaces = useMemo(() => buildNaHangDropPlaces(worldModel), [worldModel])
 
   const [activePreset, setActivePreset] = useState<NaHangPresetId>('overview')
+  const [cinematicActive, setCinematicActive] = useState<boolean>(bootCinema.active)
+  const [cinematicShotIndex, setCinematicShotIndex] = useState<number>(bootCinema.shotIndex)
   const [diurnal, setDiurnal] = useState<DiurnalPresetId>('day')
   const [weather, setWeather] = useState<NaHangWeatherId>('sunny_breeze')
   const [audioMixerOpen, setAudioMixerOpen] = useState<boolean>(false)
@@ -612,6 +689,7 @@ export function World3DCanvas({
   const applyQualityTierRef = useRef<(tier: 'fast' | 'balanced' | 'high') => void>(() => {})
   const onAutoDowngradeQualityRef = useRef(onAutoDowngradeQuality)
   const mechanicsOpenRef = useRef<boolean>(mechanicsOpen)
+  const bootCinemaRef = useRef<{ active: boolean; shotIndex: number }>(bootCinema)
   const headlessRef = useRef<boolean>(Boolean(headless) && !isCaptureMode)
   const applyHeadlessModeRef = useRef<(next: boolean) => void>(() => {})
 
@@ -712,7 +790,7 @@ export function World3DCanvas({
     const sharedUniforms = createGhibliShaderUniforms(world.TAILRACE_WATER_Y)
 
     const scene = new THREE.Scene()
-    const camera = new THREE.PerspectiveCamera(46, initW / initH, 0.3, 5400)
+    const camera = new THREE.PerspectiveCamera(DEFAULT_CAMERA_FOV_DEG, initW / initH, 0.3, 5400)
     camera.position.copy(presets.overview.position)
 
     const controls = new OrbitControls(camera, renderer.domElement)
@@ -1446,14 +1524,129 @@ export function World3DCanvas({
     let simElapsedSec = 0
     let lastCaptureSimT = 0
 
+    // Zero-GC @Hmdnshi_Yuri Studio Ghibli Cinematic Reel + dynamic FOV controller
+    let cinemaActiveRuntime = false
+    let cinemaShotIdxRuntime = bootCinemaRef.current.shotIndex
+    let cinemaShotElapsedSec = 0
+    let desiredCameraFovDeg = DEFAULT_CAMERA_FOV_DEG
+    let preCinemaDiurnal: DiurnalPresetId = 'day'
+
+    const syncCameraFov = (stepDt: number, immediate = false): void => {
+      const nextFov = immediate
+        ? desiredCameraFovDeg
+        : Math.abs(camera.fov - desiredCameraFovDeg) < 0.015
+          ? desiredCameraFovDeg
+          : THREE.MathUtils.lerp(camera.fov, desiredCameraFovDeg, 1.0 - Math.exp(-5.5 * stepDt))
+      if (Math.abs(nextFov - camera.fov) > 1e-4) {
+        camera.fov = nextFov
+        camera.updateProjectionMatrix()
+      }
+    }
+
+    const resolveShotDiurnal = (raw: string | undefined): DiurnalPresetId => {
+      if (raw === 'dawn' || raw === 'day' || raw === 'golden_sunset' || raw === 'night') {
+        return raw
+      }
+      return 'day'
+    }
+
+    const enterCinematicShotRuntime = (index: number, immediate = false): void => {
+      if (CINEMATIC_REEL_SHOTS.length === 0) return
+      const total = CINEMATIC_REEL_SHOTS.length
+      const nextIdx = ((index % total) + total) % total
+      cinemaShotIdxRuntime = nextIdx
+      cinemaShotElapsedSec = 0
+      setCinematicShotIndex(nextIdx)
+
+      const shot = CINEMATIC_REEL_SHOTS[nextIdx]
+      desiredCameraFovDeg = THREE.MathUtils.clamp(shot.fovDeg, 31, 44)
+      const shotDiurnal = resolveShotDiurnal(shot.diurnal)
+      skySys.setDiurnalPreset(shotDiurnal, immediate)
+      setDiurnal(shotDiurnal)
+
+      if (immediate) {
+        _cinemaDollyPos.set(shot.posStart[0], shot.posStart[1], shot.posStart[2])
+        _cinemaDollyTarget.set(shot.targetStart[0], shot.targetStart[1], shot.targetStart[2])
+        clampCameraAboveTerrain(world, _cinemaDollyPos, 0.55, collisionSys.sampleTrueWalkableSurfaceY)
+        camera.position.copy(_cinemaDollyPos)
+        controls.target.copy(_cinemaDollyTarget)
+        syncCameraFov(0, true)
+        camera.lookAt(controls.target)
+        camera.updateMatrixWorld()
+      }
+    }
+
+    const setCinematicModeRuntime = (
+      active: boolean,
+      shotIndex?: number,
+      immediate = false,
+      restoreDiurnalOnExit = true,
+    ): void => {
+      if (!active) {
+        const wasActive = cinemaActiveRuntime
+        cinemaActiveRuntime = false
+        desiredCameraFovDeg = DEFAULT_CAMERA_FOV_DEG
+        if (wasActive) {
+          setCinematicActive(false)
+          if (restoreDiurnalOnExit) {
+            skySys.setDiurnalPreset(preCinemaDiurnal, immediate)
+            setDiurnal(preCinemaDiurnal)
+          }
+          if (immediate) {
+            syncCameraFov(0, true)
+          }
+        }
+        return
+      }
+
+      if (CINEMATIC_REEL_SHOTS.length === 0) return
+      if (!cinemaActiveRuntime) {
+        preCinemaDiurnal = skySys.getDiurnalPreset()
+      }
+      if (isControllingPlayerRef.current) {
+        isControllingPlayerRef.current = false
+        setIsControllingPlayer(false)
+      }
+      tweenActive = false
+      currentFollowTarget = null
+      npcFollowAnchorInit = false
+      followAnchorInitialized = false
+      currentSelectedAvatarId = null
+      setFollowTargetState(null)
+      setSelectedArtisan(null)
+      setSelectedVillager(null)
+      setSelectedFauna(null)
+      setSelectedLandmark(null)
+
+      cinemaActiveRuntime = true
+      setCinematicActive(true)
+      const targetIdx = shotIndex !== undefined ? shotIndex : cinemaShotIdxRuntime
+      enterCinematicShotRuntime(targetIdx, immediate)
+    }
+
+    const stepCinematicShotRuntime = (delta: number, immediate = false): void => {
+      if (CINEMATIC_REEL_SHOTS.length === 0) return
+      const total = CINEMATIC_REEL_SHOTS.length
+      if (!cinemaActiveRuntime) {
+        const startIdx = delta >= 0 ? 0 : total - 1
+        setCinematicModeRuntime(true, startIdx, immediate)
+        return
+      }
+      const nextIdx = (((cinemaShotIdxRuntime + delta) % total) + total) % total
+      enterCinematicShotRuntime(nextIdx, immediate)
+    }
+
     const pressedKeys = new Set<string>()
 
     const flyToPreset = (presetId: NaHangPresetId, immediate = false): void => {
+      setCinematicModeRuntime(false, undefined, immediate, true)
+      desiredCameraFovDeg = DEFAULT_CAMERA_FOV_DEG
       const spec = presets[presetId] ?? presets.overview
       currentFollowTarget = null
       npcFollowAnchorInit = false
       if (immediate) {
         tweenActive = false
+        syncCameraFov(0, true)
         camera.position.copy(spec.position)
         controls.target.copy(spec.target)
         camera.lookAt(spec.target)
@@ -1470,6 +1663,8 @@ export function World3DCanvas({
     }
 
     const flyToPoint = (x: number, y: number, z: number): void => {
+      setCinematicModeRuntime(false, undefined, false, true)
+      desiredCameraFovDeg = DEFAULT_CAMERA_FOV_DEG
       currentFollowTarget = null
       npcFollowAnchorInit = false
       tweenStartPos.copy(camera.position)
@@ -1490,6 +1685,8 @@ export function World3DCanvas({
       targetZ: number,
       durationSec = 0.9,
     ): void => {
+      setCinematicModeRuntime(false, undefined, false, true)
+      desiredCameraFovDeg = DEFAULT_CAMERA_FOV_DEG
       currentFollowTarget = null
       npcFollowAnchorInit = false
       tweenStartPos.copy(camera.position)
@@ -1503,6 +1700,8 @@ export function World3DCanvas({
     }
 
     const flyToPlayer3rdPerson = (x: number, y: number, z: number, yawRad = 0): void => {
+      setCinematicModeRuntime(false, undefined, false, true)
+      desiredCameraFovDeg = DEFAULT_CAMERA_FOV_DEG
       currentFollowTarget = null
       npcFollowAnchorInit = false
       followAnchorInitialized = false
@@ -1517,6 +1716,8 @@ export function World3DCanvas({
       artisanId: string,
       immediate = false,
     ): CraftArtisanInstance | null => {
+      setCinematicModeRuntime(false, undefined, immediate, true)
+      desiredCameraFovDeg = DEFAULT_CAMERA_FOV_DEG
       const ca = assemblySys.getCraftArtisanById(artisanId)
       if (!ca) return null
       const idx = assemblySys.craftArtisans.findIndex((item) => item.id === ca.id)
@@ -1538,6 +1739,7 @@ export function World3DCanvas({
       setFollowTargetState(nextFollow)
       if (immediate) {
         tweenActive = false
+        syncCameraFov(0, true)
         camera.position.copy(_desiredFollowCam)
         controls.target.copy(_followLook)
         camera.lookAt(controls.target)
@@ -1557,6 +1759,8 @@ export function World3DCanvas({
     }
 
     const focusMillView = (view: MillWorkshopFocusView, immediate = false): void => {
+      setCinematicModeRuntime(false, undefined, immediate, true)
+      desiredCameraFovDeg = DEFAULT_CAMERA_FOV_DEG
       if (isControllingPlayerRef.current) {
         isControllingPlayerRef.current = false
         setIsControllingPlayer(false)
@@ -1578,6 +1782,7 @@ export function World3DCanvas({
       clampCameraAboveTerrain(world, _desiredFollowCam, 1.25)
       if (immediate) {
         tweenActive = false
+        syncCameraFov(0, true)
         camera.position.copy(_desiredFollowCam)
         controls.target.copy(_followLook)
         camera.lookAt(controls.target)
@@ -1596,6 +1801,7 @@ export function World3DCanvas({
     }
 
     const focusVillagerPortrait = (villagerId: string): AgentAvatarInstance | null => {
+      setCinematicModeRuntime(false, undefined, false, true)
       const av = avatarSys.getAvatarById(villagerId)
       if (!av) return null
       if (isControllingPlayerRef.current) {
@@ -1604,17 +1810,25 @@ export function World3DCanvas({
       }
       currentSelectedAvatarId = av.id
       avatarSys.getFollowTarget(av.id, _followPos, _followLook)
+      // Flattering 3/4 Ghibli portrait camera: ~3.4m distance, +1.32m chest/eye target height, 34 deg FOV
+      _followLook.set(_followPos.x, _followPos.y + PORTRAIT_TARGET_HEIGHT_M, _followPos.z)
       const yaw = av.headingYawRad
       const fwdX = Math.sin(yaw)
       const fwdZ = Math.cos(yaw)
       const sideX = Math.cos(yaw)
       const sideZ = -Math.sin(yaw)
-      _desiredFollowCam.set(
-        _followPos.x + fwdX * 5.2 + sideX * 2.6,
-        Math.max(_followPos.y + 2.35, world.getWalkableHeight(_followPos.x + fwdX * 5.2, _followPos.z + fwdZ * 5.2) + 2.0),
-        _followPos.z + fwdZ * 5.2 + sideZ * 2.6,
+      const dirX = fwdX * 0.84 + sideX * 0.54
+      const dirZ = fwdZ * 0.84 + sideZ * 0.54
+      const dirLen = Math.hypot(dirX, dirZ) || 1
+      const camX = _followPos.x + (dirX / dirLen) * PORTRAIT_HORIZ_DIST_M
+      const camZ = _followPos.z + (dirZ / dirLen) * PORTRAIT_HORIZ_DIST_M
+      const camY = Math.max(
+        _followPos.y + PORTRAIT_TARGET_HEIGHT_M + PORTRAIT_EYE_LIFT_M,
+        world.getWalkableHeight(camX, camZ) + 0.95,
       )
-      clampCameraAboveTerrain(world, _desiredFollowCam, 1.65)
+      _desiredFollowCam.set(camX, camY, camZ)
+      clampCameraAboveTerrain(world, _desiredFollowCam, 0.95, collisionSys.sampleTrueWalkableSurfaceY)
+      desiredCameraFovDeg = PORTRAIT_CAMERA_FOV_DEG
       const nextFollow: ActiveFollowTarget = { kind: 'villager', id: av.id }
       currentFollowTarget = nextFollow
       npcFollowAnchorInit = false
@@ -1634,6 +1848,8 @@ export function World3DCanvas({
     }
 
     const focusFaunaPortrait = (faunaId: string): SelectedFaunaInfo | null => {
+      setCinematicModeRuntime(false, undefined, false, true)
+      desiredCameraFovDeg = DEFAULT_CAMERA_FOV_DEG
       const f = faunaMap.get(faunaId)
       if (!f) return null
       if (isControllingPlayerRef.current) {
@@ -1675,7 +1891,9 @@ export function World3DCanvas({
       outAnchor: THREE.Vector3,
     ): boolean => {
       if (target.kind === 'villager') {
-        return avatarSys.getFollowTarget(target.id, _followPos, outAnchor)
+        if (!avatarSys.getFollowTarget(target.id, _followPos, outAnchor)) return false
+        outAnchor.set(_followPos.x, _followPos.y + PORTRAIT_TARGET_HEIGHT_M, _followPos.z)
+        return true
       }
       if (target.kind === 'artisan') {
         const ca = assemblySys.getCraftArtisanById(target.id)
@@ -1949,6 +2167,9 @@ export function World3DCanvas({
     stepSimulation(1 / 30, 0.5)
     lastCaptureSimT = 0.5
     simElapsedSec = 0.5
+    if (bootCinemaRef.current.active && CINEMATIC_REEL_SHOTS.length > 0) {
+      setCinematicModeRuntime(true, bootCinemaRef.current.shotIndex, true)
+    }
     syncShadowUpdateCadence(true)
     renderer.render(scene, camera)
 
@@ -1960,6 +2181,9 @@ export function World3DCanvas({
     }
     window.__naHangSetCamera = (px, py, pz, tx, ty, tz) => {
       manualCaptureOverride = true
+      setCinematicModeRuntime(false, undefined, true, false)
+      desiredCameraFovDeg = DEFAULT_CAMERA_FOV_DEG
+      syncCameraFov(0, true)
       tweenActive = false
       currentFollowTarget = null
       npcFollowAnchorInit = false
@@ -2407,7 +2631,13 @@ export function World3DCanvas({
       },
       setDiurnal: (p) => skySys.setDiurnalPreset(p, false),
       setWeatherState: (w) => skySys.setWeather(w, false),
+      setCinematicMode: (active, shotIndex) => setCinematicModeRuntime(active, shotIndex, false),
+      stepCinematicShot: (delta) => stepCinematicShotRuntime(delta, false),
+      jumpToCinematicShot: (index) => setCinematicModeRuntime(true, index, false),
       setFollowTarget: (target) => {
+        if (target === null) {
+          desiredCameraFovDeg = DEFAULT_CAMERA_FOV_DEG
+        }
         currentFollowTarget = target
         npcFollowAnchorInit = false
         tweenActive = false
@@ -2443,8 +2673,17 @@ export function World3DCanvas({
     const onPointerDown = (ev: PointerEvent): void => {
       pointerDownX = ev.clientX
       pointerDownY = ev.clientY
+      if (cinemaActiveRuntime) {
+        setCinematicModeRuntime(false, undefined, false, true)
+      }
       if (!isCaptureMode && !audioSys.getMixerState().muted && !audioSys.getMixerState().unlocked) {
         void audioSys.unlock()
+      }
+    }
+
+    const onWheelExitCinema = (): void => {
+      if (cinemaActiveRuntime) {
+        setCinematicModeRuntime(false, undefined, false, true)
       }
     }
 
@@ -2550,14 +2789,10 @@ export function World3DCanvas({
         return
       }
 
-      // 2. Walking 7D Personas
+      // 2. Walking 7D Personas -> flattering 3/4 Ghibli portrait camera (3.4m, +1.32m, 34 deg FOV)
       const hitAv = avatarSys.pickAvatarAtNDC(ndcX, ndcY, camera)
       if (hitAv) {
-        currentSelectedAvatarId = hitAv.id
-        setSelectedVillager(formatVillagerInfo(hitAv))
-        setSelectedArtisan(null)
-        setSelectedFauna(null)
-        setSelectedLandmark(null)
+        focusVillagerPortrait(hitAv.id)
         return
       }
 
@@ -2671,6 +2906,12 @@ export function World3DCanvas({
         return
       }
 
+      if (key === 'v' && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
+        ev.preventDefault()
+        setCinematicModeRuntime(!cinemaActiveRuntime)
+        return
+      }
+
       if (key === '8' && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
         focusMillView('sawmill_cutaway', false)
         return
@@ -2715,6 +2956,11 @@ export function World3DCanvas({
           setIsControllingPlayer(false)
           return
         }
+        if (cinemaActiveRuntime) {
+          setCinematicModeRuntime(false, undefined, false, true)
+          return
+        }
+        desiredCameraFovDeg = DEFAULT_CAMERA_FOV_DEG
         currentFollowTarget = null
         npcFollowAnchorInit = false
         currentSelectedAvatarId = null
@@ -2751,6 +2997,7 @@ export function World3DCanvas({
     renderer.domElement.addEventListener('pointerdown', onPointerDown)
     renderer.domElement.addEventListener('pointermove', onPointerMove)
     renderer.domElement.addEventListener('pointerup', onPointerUp)
+    renderer.domElement.addEventListener('wheel', onWheelExitCinema, { passive: true })
     window.addEventListener('pointerup', onGlobalUserGesture, { capture: true })
     window.addEventListener('click', onGlobalUserGesture, { capture: true })
     window.addEventListener('touchend', onGlobalUserGesture, { capture: true })
@@ -2788,6 +3035,74 @@ export function World3DCanvas({
       controllingNow: boolean,
       allowWasdPan: boolean,
     ): void => {
+      // Zero-GC @Hmdnshi_Yuri Studio Ghibli Cinematic Reel (C2 Hermite dolly + handheld breathing sway + dynamic FOV)
+      if (cinemaActiveRuntime && CINEMATIC_REEL_SHOTS.length > 0) {
+        cinemaShotElapsedSec += stepDt
+        let shot = CINEMATIC_REEL_SHOTS[cinemaShotIdxRuntime] ?? CINEMATIC_REEL_SHOTS[0]
+        let durationSec = Math.max(0.5, shot.durationSec || 5.0)
+        if (cinemaShotElapsedSec >= durationSec) {
+          enterCinematicShotRuntime((cinemaShotIdxRuntime + 1) % CINEMATIC_REEL_SHOTS.length, false)
+          shot = CINEMATIC_REEL_SHOTS[cinemaShotIdxRuntime] ?? CINEMATIC_REEL_SHOTS[0]
+          durationSec = Math.max(0.5, shot.durationSec || 5.0)
+        }
+
+        const t = Math.min(1, cinemaShotElapsedSec / durationSec)
+        const e = smoothstepC2(t)
+        _cinemaDollyPos.set(
+          shot.posStart[0] + (shot.posEnd[0] - shot.posStart[0]) * e,
+          shot.posStart[1] + (shot.posEnd[1] - shot.posStart[1]) * e,
+          shot.posStart[2] + (shot.posEnd[2] - shot.posStart[2]) * e,
+        )
+        _cinemaDollyTarget.set(
+          shot.targetStart[0] + (shot.targetEnd[0] - shot.targetStart[0]) * e,
+          shot.targetStart[1] + (shot.targetEnd[1] - shot.targetStart[1]) * e,
+          shot.targetStart[2] + (shot.targetEnd[2] - shot.targetStart[2]) * e,
+        )
+
+        // Subtle Miyazaki handheld breathing sway (~0.22Hz & ~0.37Hz)
+        _cinemaFwd.subVectors(_cinemaDollyTarget, _cinemaDollyPos)
+        const spanM = _cinemaFwd.length()
+        if (spanM > 1e-4) {
+          _cinemaFwd.multiplyScalar(1 / spanM)
+        } else {
+          _cinemaFwd.set(0, 0, -1)
+        }
+        _cinemaRight.crossVectors(_cinemaFwd, _upAxis)
+        if (_cinemaRight.lengthSq() > 1e-5) {
+          _cinemaRight.normalize()
+        } else {
+          _cinemaRight.set(1, 0, 0)
+        }
+        _cinemaUp.crossVectors(_cinemaRight, _cinemaFwd)
+
+        const swayAmp = Math.min(0.14, Math.max(0.025, spanM * 0.0022))
+        const phase1 = simElapsedSec * (Math.PI * 2 * 0.22)
+        const phase2 = simElapsedSec * (Math.PI * 2 * 0.37)
+        const swayX = (Math.sin(phase1) * 0.62 + Math.sin(phase2 + 1.15) * 0.38) * swayAmp
+        const swayY =
+          (Math.cos(phase1 * 0.92 + 0.4) * 0.58 + Math.sin(phase2 * 1.04 + 2.2) * 0.42) *
+          (swayAmp * 0.7)
+
+        _cinemaDollyPos.addScaledVector(_cinemaRight, swayX)
+        _cinemaDollyPos.addScaledVector(_cinemaUp, swayY)
+        _cinemaDollyTarget.addScaledVector(_cinemaRight, swayX * 0.25)
+        _cinemaDollyTarget.addScaledVector(_cinemaUp, swayY * 0.25)
+
+        clampCameraAboveTerrain(
+          world,
+          _cinemaDollyPos,
+          0.55,
+          collisionSys.sampleTrueWalkableSurfaceY,
+        )
+        camera.position.copy(_cinemaDollyPos)
+        controls.target.copy(_cinemaDollyTarget)
+        desiredCameraFovDeg = THREE.MathUtils.clamp(shot.fovDeg, 31, 44)
+        syncCameraFov(stepDt, false)
+        camera.lookAt(controls.target)
+        camera.updateMatrixWorld()
+        return
+      }
+
       // Smooth cubic ease-in-out preset / focus flight OR delta-coupled 360° Orbit Follow-Cam
       if (tweenActive) {
         tweenElapsed += stepDt
@@ -2876,6 +3191,7 @@ export function World3DCanvas({
         currentFollowTarget || camSpan < 18.0 ? 1.25 : controllingNow ? 2.4 : 3.8,
         collisionSys.sampleTrueWalkableSurfaceY,
       )
+      syncCameraFov(stepDt, false)
       if (allowWasdPan) {
         controls.update()
       } else {
@@ -3222,6 +3538,7 @@ export function World3DCanvas({
       renderer.domElement.removeEventListener('pointerdown', onPointerDown)
       renderer.domElement.removeEventListener('pointermove', onPointerMove)
       renderer.domElement.removeEventListener('pointerup', onPointerUp)
+      renderer.domElement.removeEventListener('wheel', onWheelExitCinema)
       window.removeEventListener('pointerup', onGlobalUserGesture, { capture: true })
       window.removeEventListener('click', onGlobalUserGesture, { capture: true })
       window.removeEventListener('touchend', onGlobalUserGesture, { capture: true })
@@ -3579,6 +3896,26 @@ export function World3DCanvas({
     [selectedFauna],
   )
 
+  const handleToggleCinematic = useCallback(() => {
+    const ctrl = ctrlRef.current
+    if (!ctrl || CINEMATIC_REEL_SHOTS.length === 0) return
+    if (!ctrl.audioSys.getMixerState().unlocked && !ctrl.audioSys.getMixerState().muted) {
+      void ctrl.audioSys.unlock()
+    }
+    ctrl.setCinematicMode(!cinematicActive)
+  }, [cinematicActive])
+
+  const handleStepCinematic = useCallback((delta: number) => {
+    const ctrl = ctrlRef.current
+    if (!ctrl || CINEMATIC_REEL_SHOTS.length === 0) return
+    if (!ctrl.audioSys.getMixerState().unlocked && !ctrl.audioSys.getMixerState().muted) {
+      void ctrl.audioSys.unlock()
+    }
+    ctrl.stepCinematicShot(delta)
+  }, [])
+
+  const activeCinemaShot = CINEMATIC_REEL_SHOTS[cinematicShotIndex] ?? null
+
   return (
     <div
       className={`relative w-full h-full overflow-hidden select-none bg-[#1c2d35] ${className}`}
@@ -3629,9 +3966,16 @@ export function World3DCanvas({
         }
         onCycleCraftTour={handleCycleArtisan}
         onClickCraftTour={() => handleCycleArtisan(1)}
+        cinematicActive={cinematicActive}
+        cinematicShotIndex={cinematicShotIndex}
+        cinematicShotCount={CINEMATIC_REEL_SHOTS.length}
+        cinematicShotTitle={activeCinemaShot?.title ?? null}
+        cinematicShotSubtitle={activeCinemaShot?.subtitle ?? null}
+        onToggleCinematic={handleToggleCinematic}
+        onStepCinematic={handleStepCinematic}
         presets={CAMERA_PRESET_BUTTONS}
         activePreset={activePreset}
-        suppressPresetHighlight={isControllingPlayer}
+        suppressPresetHighlight={isControllingPlayer || cinematicActive}
         useShortPresetLabels
         onSelectPreset={handleSelectPreset}
         telemetry={{
