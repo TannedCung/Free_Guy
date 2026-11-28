@@ -16,7 +16,6 @@
  */
 import * as THREE from 'three'
 import rawKineticCorridors from '@regions/na_hang/kinetic_corridors.json' with { type: 'json' }
-import { KAZUO_OGA_PALETTE } from './contracts'
 import type { NaHangWorldModel, Vec2XZ } from './core/worldTypes'
 import {
   createGhibliGouacheMaterial,
@@ -745,36 +744,121 @@ function resolveForestedHillsidePerchSpot(
 }
 
 /**
- * Builds a painterly Studio Ghibli V-wake foam chevron ribbon trailing aft (-Z) behind a cruising vessel.
+ * Builds painterly Studio Ghibli curved C-arc gouache surface wake ribbons hugging bow-to-beam
+ * and trailing in concentric crescents aft (-Z) behind a cruising vessel.
  */
 function createBoatWakeChevronMesh(
   lengthM: number,
   spreadWidthM: number,
   wakeMat: THREE.MeshStandardMaterial,
+  variant: 'hao_nam_cruiser' | 'wooden_sampan' = 'wooden_sampan',
 ): THREE.Mesh {
+  const isCruiser = variant === 'hao_nam_cruiser'
+  const zBow = isCruiser ? 9.15 : 4.18
+  const zStern = isCruiser ? -9.1 : -4.2
+  const halfBeamM = isCruiser ? 1.88 : 0.85
+
+  const posArr: number[] = []
+  const colArr: number[] = []
+  const idxArr: number[] = []
+  const colCore = new THREE.Color('#ffffff')
+  const colRim = new THREE.Color('#9ef0e6')
+  const tmpCol = new THREE.Color()
+
+  const pushCurvedRibbon = (
+    pts: ReadonlyArray<readonly [number, number]>,
+    peakHalfW: number,
+    aquaTint: number,
+  ): void => {
+    const segs = pts.length - 1
+    if (segs < 1) return
+    const baseV = posArr.length / 3
+    for (let i = 0; i <= segs; i++) {
+      const t = i / segs
+      const [px, pz] = pts[i]
+      const prev = pts[Math.max(0, i - 1)]
+      const next = pts[Math.min(segs, i + 1)]
+      let tx = next[0] - prev[0]
+      let tz = next[1] - prev[1]
+      const tl = Math.hypot(tx, tz) || 1.0
+      tx /= tl
+      tz /= tl
+      const nx = -tz
+      const nz = tx
+
+      const taper = Math.pow(Math.sin(t * Math.PI), 0.72)
+      const hw = Math.max(0.004, peakHalfW * taper)
+      tmpCol.copy(colCore).lerp(colRim, aquaTint * (0.35 + 0.65 * Math.abs(t - 0.35)))
+
+      posArr.push(px - nx * hw, 0.0, pz - nz * hw)
+      colArr.push(tmpCol.r, tmpCol.g, tmpCol.b)
+      posArr.push(px + nx * hw, 0.0, pz + nz * hw)
+      colArr.push(tmpCol.r, tmpCol.g, tmpCol.b)
+
+      if (i < segs) {
+        const b = baseV + i * 2
+        idxArr.push(b, b + 1, b + 3, b, b + 3, b + 2)
+      }
+    }
+  }
+
+  const arcSteps = 14
+  for (const side of [-1, 1]) {
+    // 1. Inner hull-hugging curved C-arc wake (kissing bow cutwater -> sweeping past beam -> flaring aft)
+    const innerPts: Array<readonly [number, number]> = []
+    for (let i = 0; i <= arcSteps; i++) {
+      const t = i / arcSteps
+      const z = zBow + 0.14 - t * (zBow - zStern + lengthM * 0.36)
+      const bowBulge = Math.sin(Math.min(1.0, t * 1.45) * Math.PI * 0.5)
+      const xMag =
+        0.04 +
+        bowBulge * (halfBeamM + (isCruiser ? 0.28 : 0.20)) +
+        Math.pow(Math.max(0.0, t - 0.18), 1.32) * (spreadWidthM * 0.62)
+      innerPts.push([side * xMag, z])
+    }
+    pushCurvedRibbon(innerPts, isCruiser ? 0.22 : 0.12, 0.18)
+
+    // 2. Outer concentric curved C-arc gouache ripple ribbon
+    const outerPts: Array<readonly [number, number]> = []
+    for (let i = 0; i <= arcSteps; i++) {
+      const t = i / arcSteps
+      const z = zBow - lengthM * 0.14 - t * (zBow - zStern + lengthM * 0.44)
+      const bowBulge = Math.sin(Math.min(1.0, t * 1.35) * Math.PI * 0.5)
+      const xMag =
+        halfBeamM * 0.42 +
+        bowBulge * (halfBeamM + (isCruiser ? 0.92 : 0.54)) +
+        Math.pow(t, 1.35) * (spreadWidthM * 0.84)
+      outerPts.push([side * xMag, z])
+    }
+    pushCurvedRibbon(outerPts, isCruiser ? 0.15 : 0.085, 0.55)
+  }
+
+  // 3. Twin curved transverse stern C-arc ripple crests trailing aft of transom
+  for (let arcIdx = 0; arcIdx < 2; arcIdx++) {
+    const sternPts: Array<readonly [number, number]> = []
+    const arcHalfW = (halfBeamM + 0.45) * (1.0 + arcIdx * 0.48)
+    const zBase = zStern - (isCruiser ? 0.65 : 0.38) - arcIdx * (isCruiser ? 1.45 : 0.82)
+    const curveBack = isCruiser ? 1.15 + arcIdx * 0.45 : 0.62 + arcIdx * 0.26
+    const sternSteps = 10
+    for (let i = 0; i <= sternSteps; i++) {
+      const u = (i / sternSteps) * 2.0 - 1.0
+      const x = u * arcHalfW
+      const z = zBase - (1.0 - u * u) * curveBack
+      sternPts.push([x, z])
+    }
+    pushCurvedRibbon(sternPts, isCruiser ? 0.13 : 0.075, 0.35 + arcIdx * 0.30)
+  }
+
   const geo = new THREE.BufferGeometry()
-  // Twin feathered V-arms starting near bow (`z = +lengthM * 0.26`) flaring aft to `z = -lengthM * 0.95`
-  const zBow = lengthM * 0.26
-  const zStern = -lengthM * 0.95
-  const positions = new Float32Array([
-    // Port V-wake arm
-    0.0, 0.0, zBow,
-    -0.38, 0.0, zBow - 1.1,
-    -spreadWidthM, 0.0, zStern,
-    -spreadWidthM * 0.62, 0.0, zStern,
-    // Starboard V-wake arm
-    0.0, 0.0, zBow,
-    0.38, 0.0, zBow - 1.1,
-    spreadWidthM * 0.62, 0.0, zStern,
-    spreadWidthM, 0.0, zStern,
-  ])
-  const indices = [0, 1, 2, 0, 2, 3, 4, 6, 5, 5, 6, 7]
-  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3))
-  geo.setIndex(indices)
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(posArr, 3))
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(colArr, 3))
+  geo.setIndex(idxArr)
   geo.computeVertexNormals()
+  geo.computeBoundingSphere()
 
   const mesh = new THREE.Mesh(geo, wakeMat)
-  mesh.position.y = 0.045
+  mesh.position.y = 0.055
+  mesh.renderOrder = 14
   mesh.receiveShadow = false
   mesh.castShadow = false
   return mesh
@@ -957,18 +1041,22 @@ export function createNaHangKineticCorridors(
   }
 
   // ==========================================================================
-  // 1. Cruising `Hào Nam` Tour Boats & Wooden Sampans (6 Vessels + V-Wakes)
+  // 1. Cruising `Hào Nam` Tour Boats & Wooden Sampans (6 Vessels + Curved C-Arc Wakes)
   // ==========================================================================
   const wakeMat = createGhibliGouacheMaterial({
-    color: KAZUO_OGA_PALETTE.foamCream,
+    color: '#ffffff',
+    vertexColors: true,
     roughness: 0.88,
     metalness: 0.01,
     transparent: true,
-    opacity: 0.62,
+    opacity: 0.72,
     side: THREE.DoubleSide,
     sharedUniforms,
   })
   wakeMat.depthWrite = false
+  wakeMat.polygonOffset = true
+  wakeMat.polygonOffsetFactor = -4
+  wakeMat.polygonOffsetUnits = -4
 
   const pierLm = world.landmarks.hao_nam_pier
   const lcLm = world.landmarks.lang_chai_floating_village
@@ -1052,7 +1140,12 @@ export function createNaHangKineticCorridors(
     const built = createNaHangTourBoatGroup({ variant })
     for (const m of built.nocturnalMaterials) nocturnalMaterials.push(m)
     const isCruiser = variant === 'hao_nam_cruiser'
-    const wakeMesh = createBoatWakeChevronMesh(isCruiser ? 15.5 : 7.4, isCruiser ? 3.8 : 1.75, wakeMat)
+    const wakeMesh = createBoatWakeChevronMesh(
+      isCruiser ? 18.6 : 8.4,
+      isCruiser ? 4.2 : 2.05,
+      wakeMat,
+      variant,
+    )
     built.group.add(wakeMesh)
 
     loop.curve.getPointAt(u0, _ptB)
@@ -1281,6 +1374,7 @@ export function createNaHangKineticCorridors(
   const carpCount = 24
   const carpInstanced = new THREE.InstancedMesh(carpGeo, carpMat, carpCount)
   carpInstanced.name = 'golden_carp_schools'
+  carpInstanced.renderOrder = 5
   carpInstanced.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
   root.add(carpInstanced)
 
@@ -1433,6 +1527,7 @@ export function createNaHangKineticCorridors(
       seed: egSeed,
       sharedUniforms,
     })
+    rig.strikeRippleRing.renderOrder = 14
     const contourArc = buildShallowWadingContourArc(world, eh.x, eh.z, eh.waterY, eh.isWater, idx)
     addDebugCurve(contourArc.curve, 36)
 
@@ -1895,7 +1990,13 @@ export function createNaHangKineticCorridors(
       }),
     },
   ]
-  for (const df of duckFlocks) root.add(df.flock.group)
+  for (const df of duckFlocks) {
+    for (const dk of df.flock.ducks) {
+      dk.wakeRipple.renderOrder = 14
+      dk.wakeRippleOuter.renderOrder = 14
+    }
+    root.add(df.flock.group)
+  }
 
   // 6E. Three 5-Segment Carangiform Burst-and-Coast `Cá Lăng` & `Cá Chép Vàng` Schools in Crystal Shallows
   const cafeFishPocket = resolveCalmWaterLoopPocket(
@@ -1985,7 +2086,12 @@ export function createNaHangKineticCorridors(
       }),
     },
   ]
-  for (const sf of sinuousFishSchools) root.add(sf.school.group)
+  for (const sf of sinuousFishSchools) {
+    sf.school.group.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) obj.renderOrder = 5
+    })
+    root.add(sf.school.group)
+  }
 
   // 6F. Three `Bướm Phượng Xanh` (`Papilio paris`) Swallowtail Butterfly Swarms (Flower-Hop & Lissajous Flight)
   const butterflySwarms: Array<{
@@ -2709,7 +2815,9 @@ export function createNaHangKineticCorridors(
       if (b.flagNode) {
         b.flagNode.rotation.y = Math.sin(elapsedSec * 5.8 + b.phaseOffset) * (0.14 + 0.18 * gust)
       }
-      b.wakeMesh.scale.x = 0.94 + Math.sin(elapsedSec * 2.6 + b.phaseOffset) * 0.06
+      b.wakeMesh.position.y = Math.max(0.035, 0.055 - waveHeave)
+      b.wakeMesh.scale.x = 0.96 + Math.sin(elapsedSec * 2.4 + b.phaseOffset) * 0.04
+      b.wakeMesh.scale.z = 0.98 + Math.cos(elapsedSec * 2.1 + b.phaseOffset) * 0.03
       if (hasCamPos) {
         const dxB = camX - _ptB.x
         const dzB = camZ - _ptB.z

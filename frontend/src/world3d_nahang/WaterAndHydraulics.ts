@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import rawNaHangFieldsSpec from '@regions/na_hang/nahang_fields_spec.json' with { type: 'json' }
+import rawVividPondsSpec from '@regions/na_hang/ghibli_vivid_ponds.json' with { type: 'json' }
 import {
   bindSharedGhibliUniforms,
   createGhibliGouacheMaterial,
@@ -904,6 +905,43 @@ float ghibliOgaDancingSparkles(
   return activeCell * twinkle * clamp(crispOvalDab * 1.35 + microCross, 0.0, 1.85);
 }
 
+// Crisp 2-step cel sun-ripple ribbons over calm water:
+// Returns x = #9ef0e6 aqua highlight rim mask, y = #ffffff pure specular ripple core mask.
+vec2 sampleGhibliCelSunRippleRibbons(
+  vec2 worldXZ,
+  vec2 rippleAxis,
+  vec2 normalXZ,
+  float timeSec
+) {
+  vec2 p = worldXZ + normalXZ * 1.45;
+  vec2 ax = normalize(rippleAxis + vec2(0.0001, 0.0));
+  vec2 ay = vec2(-ax.y, ax.x);
+  float uAlong = dot(p, ax);
+  float vAcross = dot(p, ay);
+
+  float wavePhaseA =
+    sin(uAlong * 0.38 - timeSec * 0.72) * 0.92 +
+    (ghibliFbm2D(p * 0.14) - 0.5) * 1.45;
+  float bandA = 0.5 + 0.5 * sin(vAcross * 1.42 + wavePhaseA - timeSec * 0.95);
+
+  float wavePhaseB =
+    cos(uAlong * 0.56 + timeSec * 0.62) * 0.85 +
+    (ghibliFbm2D(p * 0.22 + vec2(5.1, -3.7)) - 0.5) * 1.15;
+  float bandB = 0.5 + 0.5 * cos(vAcross * 2.15 - wavePhaseB + timeSec * 0.84);
+
+  float breakMask = smoothstep(
+    0.42,
+    0.78,
+    ghibliFbm2D(vec2(uAlong * 0.11 - timeSec * 0.04, vAcross * 0.24))
+  );
+  float brushChop = smoothstep(0.32, 0.76, ghibliNoise2D(p * 0.42 + ax * (timeSec * 0.25)));
+  float ribbonField = max(bandA * 0.92, bandB * 0.84) * breakMask * (0.62 + 0.38 * brushChop);
+
+  float aquaRim = smoothstep(0.56, 0.62, ribbonField);
+  float whiteCore = smoothstep(0.73, 0.78, ribbonField);
+  return vec2(aquaRim, whiteCore);
+}
+
 // Crystal-clear shallow pebble-bed & sunlit sandbar refraction (Ref 8 & babbling mountain streams):
 // Warm ochre (#c89d66), muted terracotta (#b56b52), mossy jade (#4a7d5e), river slate (#667582).
 vec3 sampleGhibliSubmergedPebbleBed(
@@ -1139,6 +1177,52 @@ function createBeerLambertWaterMaterial(
   skirtHalfExtentM: number,
   isTailrace: boolean
 ): THREE.ShaderMaterial {
+  const sx = terrain.worldWidthM / 1440.0
+  const sz = terrain.worldDepthM / 1120.0
+  const vividPal = (rawVividPondsSpec as {
+    palette?: Record<string, unknown>
+    slackwaterConfig?: { crystalShallowDepthM?: number }
+    mooredSampanAnglers?: ReadonlyArray<{
+      posXZ: readonly [number, number]
+      waterSurfaceY: number
+    }>
+  })
+  const shallowCrystalDepthM = vividPal.slackwaterConfig?.crystalShallowDepthM ?? 2.6
+  const emeraldShallowHex =
+    typeof vividPal.palette?.slackwaterEmeraldShallowHex === 'string'
+      ? vividPal.palette.slackwaterEmeraldShallowHex
+      : '#44c298'
+  const deepJadeHex =
+    typeof vividPal.palette?.slackwaterDeepJadeHex === 'string'
+      ? vividPal.palette.slackwaterDeepJadeHex
+      : '#1c7a78'
+  const highlightRibbonHex =
+    typeof vividPal.palette?.slackwaterHighlightRibbonHex === 'string'
+      ? vividPal.palette.slackwaterHighlightRibbonHex
+      : '#9ef0e6'
+  const lanternAmberHex =
+    typeof vividPal.palette?.slackwaterTwilightLanternAmberHex === 'string'
+      ? vividPal.palette.slackwaterTwilightLanternAmberHex
+      : '#ffb84d'
+
+  const lanternPools: THREE.Vector4[] = []
+  const sampanSpecs = vividPal.mooredSampanAnglers ?? []
+  for (let i = 0; i < 3; i++) {
+    const s = sampanSpecs[i]
+    if (s) {
+      lanternPools.push(
+        new THREE.Vector4(s.posXZ[0] * sx, s.waterSurfaceY, s.posXZ[1] * sz, 15.5)
+      )
+    } else {
+      lanternPools.push(new THREE.Vector4(0, -999, 0, 1.0))
+    }
+  }
+  lanternPools.push(
+    new THREE.Vector4(-268.0 * sx, terrain.reservoirWaterY, -294.0 * sz, 18.0),
+    new THREE.Vector4(16.0 * sx, terrain.reservoirWaterY, -472.0 * sz, 20.0),
+    new THREE.Vector4(-548.0 * sx, terrain.tailraceWaterY, 400.0 * sz, 18.0)
+  )
+
   const uniforms: Record<string, THREE.IUniform> = {
     uBathymetryMap: { value: bathymetryTexture },
     uFoamMap: { value: foamTexture },
@@ -1147,10 +1231,16 @@ function createBeerLambertWaterMaterial(
       value: new THREE.Vector2(terrain.worldWidthM * 0.5, terrain.worldDepthM * 0.5),
     },
     uIsTailrace: { value: isTailrace ? 1.0 : 0.0 },
+    uCrystalShallowDepthM: { value: shallowCrystalDepthM },
+    uColShallowEmerald: { value: new THREE.Color(emeraldShallowHex) },
+    uColDeepJade: { value: new THREE.Color(deepJadeHex) },
     uColShallowJade: { value: new THREE.Color('#59cbc4') },
     uColMidTurquoise: { value: new THREE.Color('#1e8898') },
     uColDeepEmerald: { value: new THREE.Color('#155373') },
+    uColAquaHighlightRim: { value: new THREE.Color(highlightRibbonHex) },
+    uColLanternAmber: { value: new THREE.Color(lanternAmberHex) },
     uColFoamCream: { value: new THREE.Color('#fafdf7') },
+    uLanternPools: { value: lanternPools },
     uSkirtHalfExtent: { value: skirtHalfExtentM },
     uFlowRate: { value: 0.85 },
     uPlungeImpactXZ: { value: hotspots.plungeImpactXZ.clone() },
@@ -1201,10 +1291,16 @@ function createBeerLambertWaterMaterial(
       uniform vec2 uWorldSize;
       uniform vec2 uHalfWorldSize;
       uniform float uIsTailrace;
+      uniform float uCrystalShallowDepthM;
+      uniform vec3 uColShallowEmerald;
+      uniform vec3 uColDeepJade;
       uniform vec3 uColShallowJade;
       uniform vec3 uColMidTurquoise;
       uniform vec3 uColDeepEmerald;
+      uniform vec3 uColAquaHighlightRim;
+      uniform vec3 uColLanternAmber;
       uniform vec3 uColFoamCream;
+      uniform vec4 uLanternPools[6];
       uniform float uSkirtHalfExtent;
       uniform float uFlowRate;
       uniform vec2 uPlungeImpactXZ;
@@ -1418,28 +1514,32 @@ function createBeerLambertWaterMaterial(
         vec3 sunDir = normalize(uSunDirection);
         float clearSunMask = 1.0 - smoothstep(0.45, 0.95, uWetness) * 0.65;
 
-        // 4. Vivid Kazuo Oga Beer-Lambert Absorption (Ref 6, Ref 8 & Ref 9):
-        //    Vivid jade-turquoise (#59cbc4) / crystal shoal aqua (#8bd8e8) -> mid teal (#1e8898) -> deep cobalt (#155373)
+        // 4. Vivid Kazuo Oga Beer-Lambert Absorption & Lush Emerald-Jade Watercolor Tint (#44c298 -> #1c7a78):
+        //    Crystal-clear shallow optical zone (depth < 2.6m) grades cleanly into deep jade & abyssal cobalt.
         vec3 crystalAquaShoal = ghibliSrgb(0.545, 0.847, 0.910); // #8bd8e8
-        vec3 shallowStop = mix(uColShallowJade, crystalAquaShoal, uIsTailrace * 0.32);
-        float shallowMix = exp(-depth * 0.72);
-        float deepMix = 1.0 - exp(-max(0.0, depth - 1.15) * 0.34);
-        vec3 dayWaterBody = mix(uColMidTurquoise, shallowStop, shallowMix);
-        dayWaterBody = mix(dayWaterBody, uColDeepEmerald, deepMix * 0.92);
+        vec3 shallowEmeraldStop = mix(uColShallowEmerald, mix(uColShallowJade, crystalAquaShoal, 0.45), uIsTailrace * 0.28);
+        vec3 shallowStop = shallowEmeraldStop;
+        float shallowZone01 = clamp(depth / max(0.25, uCrystalShallowDepthM), 0.0, 1.0);
+        float emeraldToJade = smoothstep(0.06, 1.0, shallowZone01);
+        vec3 dayWaterBody = mix(shallowEmeraldStop, uColDeepJade, emeraldToJade);
+        float midDeepMix = 1.0 - exp(-max(0.0, depth - uCrystalShallowDepthM * 0.72) * 0.34);
+        dayWaterBody = mix(dayWaterBody, mix(uColMidTurquoise, uColDeepEmerald, 0.65), midDeepMix * 0.68);
+        float abyssMix = 1.0 - exp(-max(0.0, depth - uCrystalShallowDepthM) * 0.38);
+        dayWaterBody = mix(dayWaterBody, uColDeepEmerald, abyssMix * 0.55);
 
-        // 4.2 Crystal-Clear Shallow Pebble-Bed Refraction (depth < 1.25m, Ref 8 & La Cà Quán / riverside shallows!)
-        float shallowPebbleGate = (1.0 - smoothstep(0.58, 1.26, depth)) * smoothstep(0.02, 0.11, depth);
+        // 4.2 Crystal-Clear Shallow Pebble-Bed Refraction (depth < 1.85m, Ref 8 & Slackwater coves!)
+        float shallowPebbleGate = (1.0 - smoothstep(0.75, 1.85, depth)) * smoothstep(0.02, 0.11, depth);
         float pebbleDistFade = 1.0 - smoothstep(58.0, 128.0, camDist);
         if ((uQualityLevel >= 1.5 || camDist < 38.0) && uQualityLevel >= 0.5 && shallowPebbleGate > 0.005 && pebbleDistFade > 0.005) {
           vec2 refractXZ = vWorldPos.xz + normalW.xz * (depth * 0.56) - sunDir.xz * (depth * 0.24);
           float sandBarMask = 0.0;
           vec3 pebbleBedCol = sampleGhibliSubmergedPebbleBed(refractXZ, sunDir.xz, uDayFactor, sandBarMask);
-          vec3 waterVeilTint = mix(uColShallowJade, crystalAquaShoal, 0.45 + 0.40 * sandBarMask);
-          float beerTransmittance = exp(-depth * 1.15) * (0.64 + 0.22 * uIsTailrace);
+          vec3 waterVeilTint = mix(shallowEmeraldStop, crystalAquaShoal, 0.35 + 0.40 * sandBarMask);
+          float bedTransmittance = exp(-depth * 0.85) * (0.58 + 0.22 * uIsTailrace);
           vec3 refractedShoal = mix(
             dayWaterBody,
-            mix(pebbleBedCol, pebbleBedCol * waterVeilTint * 1.48, 0.42),
-            beerTransmittance
+            mix(pebbleBedCol, pebbleBedCol * waterVeilTint * 1.48, 0.45),
+            bedTransmittance
           );
           dayWaterBody = mix(
             dayWaterBody,
@@ -1462,20 +1562,49 @@ function createBeerLambertWaterMaterial(
           dayWaterBody = mix(dayWaterBody, collarPigment, clamp(collarStrength, 0.0, 0.68));
         }
 
-        // Magical Glowing Studio Ghibli Spirit-River & Reservoir at Night
+        // Magical Glowing Studio Ghibli Spirit-River & Twilight Honey-Amber (#ffb84d) Lantern Penetration
         float diurnalRadiance = mix(0.68, 1.0, smoothstep(0.0, 0.85, uDayFactor));
         float nightGlow = 1.0 - smoothstep(0.08, 0.56, uDayFactor);
+        float deepMix = 1.0 - exp(-max(0.0, depth - 1.15) * 0.34);
         vec3 nightSpiritShallow = vec3(0.11, 0.56, 0.53);
         vec3 nightSpiritMid = vec3(0.036, 0.28, 0.32);
         vec3 nightSpiritDeep = vec3(0.015, 0.125, 0.195);
         vec3 nightWaterBody = mix(nightSpiritMid, nightSpiritShallow, exp(-depth * 0.65));
         nightWaterBody = mix(nightWaterBody, nightSpiritDeep, deepMix * 0.82);
 
+        float twilightLanternGate = 1.0 - smoothstep(0.14, 0.64, uDayFactor);
+        float lanternPoolMask = 0.0;
+        if (twilightLanternGate > 0.005) {
+          for (int li = 0; li < 6; li++) {
+            vec4 lPool = uLanternPools[li];
+            if (abs(vWorldPos.y - lPool.y) < 12.0) {
+              float dL = length(vWorldPos.xz - lPool.xz);
+              float rL = max(1.0, lPool.w);
+              if (dL < rL) {
+                float uL = dL / rL;
+                float radialFalloff = exp(-uL * uL * 3.15) * (1.0 - smoothstep(0.68, 1.0, uL));
+                float flicker = 0.88 + 0.12 * sin(uTime * 2.35 + float(li) * 2.1 + rA * 2.6);
+                lanternPoolMask = max(lanternPoolMask, radialFalloff * flicker);
+              }
+            }
+          }
+        }
+        float shallowWaterDepthPenetration = exp(-depth * 0.28) * smoothstep(0.03, 0.22, depth);
+        float lanternPenetration = clamp(
+          lanternPoolMask * twilightLanternGate * (0.45 + 0.55 * shallowWaterDepthPenetration),
+          0.0,
+          1.0
+        );
+
         vec3 waterBodyCol = mix(
           dayWaterBody * diurnalRadiance,
           nightWaterBody * diurnalRadiance,
           nightGlow * 0.88
         );
+        // Warm honey-amber (#ffb84d) underwater glow penetrating shallow coves when uDayFactor drops
+        vec3 warmLanternWater = mix(uColLanternAmber * 0.72, uColLanternAmber * 1.18, 0.42 + 0.58 * vor);
+        waterBodyCol = mix(waterBodyCol, warmLanternWater, clamp(lanternPenetration * 0.86, 0.0, 0.88));
+        waterBodyCol += uColLanternAmber * (lanternPenetration * (0.32 + 0.24 * exp(-depth * 0.45)));
 
         // Sunlit shallow caustic facets + nocturnal spirit-threads + Ref 9 White Y-Network Surface Caustics
         float vorFacet = smoothstep(0.58, 0.86, vor);
@@ -1563,6 +1692,7 @@ function createBeerLambertWaterMaterial(
             ? (1.0 - smoothstep(95.0, 220.0, camDist))
             : (1.0 - smoothstep(380.0, 1150.0, camDist));
         float sparkleDistFade = sparkleRangeFade * smoothstep(0.18, 0.85, depth);
+        float celRibbonAlpha = 0.0;
         if (uQualityLevel >= 0.5 && sparkleDistFade > 0.005) {
           vec2 rippleCrestAxis = normalize(vec2(-uWindDir.y, uWindDir.x) + flowPerp * 0.35);
           float sunCorridor =
@@ -1574,6 +1704,30 @@ function createBeerLambertWaterMaterial(
                ghibliOgaDancingSparkles(vWorldPos.xz - normalW.xz * 1.3, rippleCrestAxis, 6.40, uTime * 0.88, 2.7) * 0.85);
           vec3 sparkleTint = mix(vec3(0.55, 0.94, 0.98), mix(warmIvoryGlint, uSunColor, 0.22), uDayFactor);
           litWater += sparkleTint * sparkles * sunCorridor * sparkleDistFade * clearSunMask * (0.34 + 0.88 * uDayFactor);
+
+          // Crisp 2-step cel sun-ripple ribbons (#ffffff core + #9ef0e6 aqua highlight rim) over calm water
+          float calmRippleGate =
+            smoothstep(0.28, 0.72, mirrorCalm01) *
+            (1.0 - smoothstep(110.0, 260.0, camDist)) *
+            smoothstep(0.08, 0.36, depth) *
+            clearSunMask *
+            (0.22 + 0.78 * uDayFactor) *
+            (1.0 - clamp(rapidHotspot, 0.0, 1.0) * 0.72);
+          if (calmRippleGate > 0.01) {
+            vec2 celRib = sampleGhibliCelSunRippleRibbons(vWorldPos.xz, rippleCrestAxis, normalW.xz, uTime);
+            float aquaMask = celRib.x * calmRippleGate * 0.78;
+            float coreMask = celRib.y * calmRippleGate * 0.92;
+            vec3 celRimTint = mix(uColAquaHighlightRim * 0.72, uColAquaHighlightRim, uDayFactor);
+            vec3 celCoreWhite = ghibliSrgb(1.0, 1.0, 1.0) * (0.48 + 0.56 * uDayFactor);
+            litWater = mix(litWater, celRimTint, clamp(aquaMask, 0.0, 0.82));
+            litWater = mix(litWater, celCoreWhite, clamp(coreMask, 0.0, 0.95));
+            celRibbonAlpha = max(aquaMask * 0.72, coreMask * 0.94);
+          }
+        }
+
+        // Re-apply subtle honey-amber surface shimmer near moored sampans at twilight/night
+        if (lanternPenetration > 0.01) {
+          litWater += uColLanternAmber * (lanternPenetration * (0.18 + 0.16 * vor));
         }
 
         // 7. Thin Beaded Bright-White Shoreline Lace (Ref 8) + Curved Stream Ribbons & Boulder V-Wakes (#62)
@@ -1633,8 +1787,25 @@ function createBeerLambertWaterMaterial(
         vec3 horizonSkyCol = mix(uSkyHorizonColor, mix(uSunColor, vec3(1.0, 0.70, 0.44), 0.45), sunGlow * 0.72);
         litWater = mix(litWater, horizonSkyCol, rimFade * 0.94);
 
-        // Silky-smooth shoreline feather right at signedDepth -> 0m
-        float alpha = clamp(smoothstep(0.002, 0.24, depth) + foamMask * 0.58, 0.0, 0.98);
+        // Shallow crystal-clear Beer-Lambert optical transmittance for depth < 2.6m so submerged boulders,
+        // kelp, carp & ray shadows shine crisply through the surface, ramping smoothly to 0.94 in deep water.
+        float shallowCrystalGate = 1.0 - smoothstep(1.55, uCrystalShallowDepthM + 0.65, depth);
+        float opticalExtinction = mix(0.68, 0.30, shallowCrystalGate) * (1.0 - 0.14 * mirrorCalm01);
+        float opticalTransmittance = exp(-depth * opticalExtinction);
+        float shoreFeather = smoothstep(0.002, 0.16, depth);
+        float lanternClarityBoost = 1.0 - lanternPenetration * 0.28;
+        float baseWaterAlpha =
+          shoreFeather *
+          clamp(
+            (1.0 - opticalTransmittance * mix(0.48, 0.88, shallowCrystalGate)) * lanternClarityBoost,
+            0.22,
+            0.94
+          );
+        float alpha = clamp(
+          max(baseWaterAlpha, max(foamMask * 0.92, celRibbonAlpha * 0.90)),
+          0.0,
+          0.98
+        );
 
         gl_FragColor = vec4(litWater, alpha);
         #include <tonemapping_fragment>
@@ -4108,13 +4279,13 @@ export function createNaHangWaterAndHydraulics(
 
   const reservoirMesh = new THREE.Mesh(reservoirGeom, reservoirMat)
   reservoirMesh.name = 'NaHangReservoirWaterMesh'
-  reservoirMesh.renderOrder = 2
+  reservoirMesh.renderOrder = 12
   reservoirMesh.matrixAutoUpdate = false
   reservoirMesh.updateMatrix()
 
   const tailraceMesh = new THREE.Mesh(tailraceGeom, tailraceMat)
   tailraceMesh.name = 'NaHangTailraceAndLoRiverMesh'
-  tailraceMesh.renderOrder = 2
+  tailraceMesh.renderOrder = 12
   tailraceMesh.matrixAutoUpdate = false
   tailraceMesh.updateMatrix()
 
@@ -4158,7 +4329,7 @@ export function createNaHangWaterAndHydraulics(
     spillwayMat
   )
   spillwaySheetMesh.name = 'NaHangSpillwayWaterSheetMesh'
-  spillwaySheetMesh.renderOrder = 4
+  spillwaySheetMesh.renderOrder = 14
   spillwaySheetMesh.matrixAutoUpdate = false
   spillwaySheetMesh.updateMatrix()
 
@@ -4167,7 +4338,7 @@ export function createNaHangWaterAndHydraulics(
     curtainVeilMat
   )
   waterfallCurtainMesh.name = 'NaHangSkiJumpWaterfallCurtainMesh'
-  waterfallCurtainMesh.renderOrder = 4
+  waterfallCurtainMesh.renderOrder = 14
   waterfallCurtainMesh.matrixAutoUpdate = false
   waterfallCurtainMesh.updateMatrix()
 
@@ -4176,7 +4347,7 @@ export function createNaHangWaterAndHydraulics(
     plungeCauldronMat
   )
   plungeCauldronMesh.name = 'NaHangPlungePoolImpactCauldronMesh'
-  plungeCauldronMesh.renderOrder = 3
+  plungeCauldronMesh.renderOrder = 13
   plungeCauldronMesh.matrixAutoUpdate = false
   plungeCauldronMesh.updateMatrix()
 
@@ -4185,7 +4356,7 @@ export function createNaHangWaterAndHydraulics(
     tailraceFoamMat
   )
   tailraceFoamMesh.name = 'NaHangTailraceFoamRibbonMesh'
-  tailraceFoamMesh.renderOrder = 3
+  tailraceFoamMesh.renderOrder = 13
   tailraceFoamMesh.matrixAutoUpdate = false
   tailraceFoamMesh.updateMatrix()
 
@@ -4194,7 +4365,7 @@ export function createNaHangWaterAndHydraulics(
     mistRainbowMat
   )
   mistRainbowMesh.name = 'NaHangWaterfallMistRainbowMesh'
-  mistRainbowMesh.renderOrder = 6
+  mistRainbowMesh.renderOrder = 16
   mistRainbowMesh.matrixAutoUpdate = false
   mistRainbowMesh.updateMatrix()
 
@@ -4208,7 +4379,7 @@ export function createNaHangWaterAndHydraulics(
   )
   const sprayPlumeMesh = new THREE.InstancedMesh(mistGeom, mistMat, MIST_PUFF_COUNT)
   sprayPlumeMesh.name = 'NaHangPlungePoolSprayPlume'
-  sprayPlumeMesh.renderOrder = 5
+  sprayPlumeMesh.renderOrder = 15
   sprayPlumeMesh.frustumCulled = false
 
   const puffRole = new Uint8Array(MIST_PUFF_COUNT) // 0 = ski-jump nappe spray veil, 1 = cauldron mist veil, 2 = low stilling-basin skirt
