@@ -1183,7 +1183,7 @@ function createBeerLambertWaterMaterial(
     palette?: Record<string, unknown>
     slackwaterConfig?: { crystalShallowDepthM?: number }
     mooredSampanAnglers?: ReadonlyArray<{
-      posXZ: readonly [number, number]
+      posXZ: readonly number[]
       waterSurfaceY: number
     }>
   })
