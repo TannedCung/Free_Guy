@@ -1588,7 +1588,7 @@ namespace FreeGuy.Simulation
             {
                 if (firstLiveFrame || _simulationSpeedMultiplier > 0.001f)
                 {
-                    agentManager.SyncPersonas(frame.personas, isOfflineSeed: false, pruneUnlistedOfflineDefaults: firstLiveFrame);
+                    agentManager.SyncPersonas(frame.personas, isOfflineSeed: false, pruneUnlistedOfflineDefaults: false);
                     SyncMasterArtisans();
                     ApplyActiveSocialAndWhisperOverrides();
                 }
@@ -1619,7 +1619,7 @@ namespace FreeGuy.Simulation
             AgentListWrapper parsed = JsonUtility.FromJson<AgentListWrapper>(wrapped);
             if (parsed != null && parsed.agents != null && parsed.agents.Length > 0)
             {
-                agentManager.SyncPersonas(parsed.agents, isOfflineSeed: false, pruneUnlistedOfflineDefaults: firstLiveFrame);
+                agentManager.SyncPersonas(parsed.agents, isOfflineSeed: false, pruneUnlistedOfflineDefaults: false);
                 SyncMasterArtisans();
                 ApplyActiveSocialAndWhisperOverrides();
             }
@@ -2485,8 +2485,8 @@ namespace FreeGuy.Simulation
                 HandleVillagerClickSelection();
             }
 
-            // Smooth multi-waypoint landmark patrol loops when running standalone /map3d without live FastAPI v2 socket
-            if (!_receivedLiveBackendFrame && _offlinePatrols.Length > 0 && agentManager != null)
+            // Smooth multi-waypoint landmark patrol loops across standalone + offline corner villagers
+            if (_offlinePatrols.Length > 0 && agentManager != null)
             {
                 if (_simulationSpeedMultiplier > 0.001f)
                 {
@@ -2609,6 +2609,10 @@ namespace FreeGuy.Simulation
             {
                 ref OfflinePatrolState st = ref _offlinePatrols[i];
                 if (st.LoopKnots == null || st.LoopKnots.Length < 4)
+                {
+                    continue;
+                }
+                if (_receivedLiveBackendFrame && !agentManager.IsOfflineDefaultPersona(st.PersonaId))
                 {
                     continue;
                 }

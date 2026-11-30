@@ -529,7 +529,7 @@
       "heldProp": "bamboo_fishing_rod",
       "stationPose": "fishing_rod_cast",
       "walkSpeedMps": 1.1,
-      "initialU": 0.62,
+      "initialU": 0.0,
       "waypointsXZ": [
         [-143.3, 120.2],
         [-155.0, 118.0],

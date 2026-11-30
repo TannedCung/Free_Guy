@@ -139,7 +139,7 @@ export function WorldHudShell({
   suppressPresetHighlight = false,
   useShortPresetLabels = false,
   onSelectPreset,
-  telemetry = { fps: 60, agents: 14, spatialVoices: 0 },
+  telemetry = { fps: 60, agents: 41, spatialVoices: 0 },
   telemetryText,
   devTelemetrySlot,
   topLeftHeaderSlot,
@@ -493,23 +493,25 @@ export function WorldHudShell({
       {bottomCenterExtraSlot}
 
       {/* Bottom-Center [1]..[N] Camera Preset Dock */}
-      <div className="pointer-events-auto absolute bottom-2.5 left-1/2 z-10 flex -translate-x-1/2 flex-wrap items-center gap-1 rounded-xl border border-[#e6dfd0]/20 bg-[#1b2c33]/94 px-2.5 py-1 text-[10.5px] shadow-lg">
-        {presets.map((p) => (
-          <button
-            key={p.id}
-            type="button"
-            onClick={() => onSelectPreset(p.id)}
-            className={`rounded-md px-2 py-0.5 font-semibold transition ${
-              activePreset === p.id && !suppressPresetHighlight
-                ? 'bg-[#8bc44a] text-[#172617]'
-                : 'bg-[#253b44] text-[#ece5d5] hover:bg-[#32505c]'
-            }`}
-          >
-            <span className="mr-1 opacity-70">[{p.key}]</span>
-            {useShortPresetLabels ? p.shortLabel : p.label}
-          </button>
-        ))}
-      </div>
+      {!cinematicActive && (
+        <div className="pointer-events-auto absolute bottom-2.5 left-1/2 z-10 flex -translate-x-1/2 flex-wrap items-center gap-1 rounded-xl border border-[#e6dfd0]/20 bg-[#1b2c33]/94 px-2.5 py-1 text-[10.5px] shadow-lg">
+          {presets.map((p) => (
+            <button
+              key={p.id}
+              type="button"
+              onClick={() => onSelectPreset(p.id)}
+              className={`rounded-md px-2 py-0.5 font-semibold transition ${
+                activePreset === p.id && !suppressPresetHighlight
+                  ? 'bg-[#8bc44a] text-[#172617]'
+                  : 'bg-[#253b44] text-[#ece5d5] hover:bg-[#32505c]'
+              }`}
+            >
+              <span className="mr-1 opacity-70">[{p.key}]</span>
+              {useShortPresetLabels ? p.shortLabel : p.label}
+            </button>
+          ))}
+        </div>
+      )}
 
       {/* Bottom-Right Live Telemetry Pill */}
       <div
@@ -526,11 +528,11 @@ export function WorldHudShell({
         <>
           <div
             data-testid="cinematic-letterbox-top"
-            className="pointer-events-none fixed inset-x-0 top-0 z-[5] h-[5.5vh] bg-gradient-to-b from-[#091216]/95 to-[#091216]/65"
+            className="pointer-events-none absolute inset-x-0 top-0 z-[8] h-[8.5vh] border-b border-[#e6dfd0]/10 bg-[#070d10]/94"
           />
           <div
             data-testid="cinematic-letterbox-bottom"
-            className="pointer-events-none fixed inset-x-0 bottom-0 z-[5] flex h-[6.5vh] flex-col items-center justify-center bg-gradient-to-t from-[#091216]/95 to-[#091216]/70 px-6 text-center"
+            className="pointer-events-none absolute inset-x-0 bottom-0 z-[8] flex h-[9.5vh] flex-col items-center justify-center border-t border-[#e6dfd0]/10 bg-[#070d10]/94 px-6 text-center"
           >
             {cinematicShotTitle && (
               <div className="text-[11px] font-semibold tracking-wide text-[#f6efe0] drop-shadow">

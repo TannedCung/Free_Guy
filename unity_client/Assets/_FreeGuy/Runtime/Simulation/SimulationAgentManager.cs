@@ -62,6 +62,13 @@ namespace FreeGuy.Simulation
         public string LocallyControlledPersonaId => _locallyControlledPersonaId;
         public bool IsHeadlessMode => _isHeadlessMode;
 
+        public bool IsOfflineDefaultPersona(string personaId) =>
+            !string.IsNullOrEmpty(personaId) &&
+            _agentsById.TryGetValue(personaId, out VillagerEntity ent) &&
+            ent != null &&
+            ent.IsSeededOfflineDefault &&
+            !ent.IsPlayerControlled;
+
         public void ApplyHeadlessState(bool headless)
         {
             _isHeadlessMode = headless;

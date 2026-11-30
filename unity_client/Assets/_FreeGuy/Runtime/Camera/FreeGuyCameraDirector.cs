@@ -301,7 +301,7 @@ namespace FreeGuy.CameraSystem
             {
                 CinematicReelShotJson src = spec.cinematicReelShots[i];
                 if (src == null) continue;
-                _cinematicShots[i] = new CinematicShotData
+                CinematicShotData shotData = new CinematicShotData
                 {
                     Id = src.id ?? "",
                     Title = src.title ?? "",
@@ -319,6 +319,26 @@ namespace FreeGuy.CameraSystem
                     StationId = src.stationId ?? "",
                     FocusPersonaId = src.focusPersonaId ?? ""
                 };
+                if (!string.IsNullOrEmpty(src.stationId) &&
+                    _stationPoseMap.TryGetValue(src.stationId, out CameraStationPoseJson stPose) &&
+                    stPose != null &&
+                    stPose.pos_xyz != null && stPose.pos_xyz.Length >= 3 &&
+                    stPose.target_xyz != null && stPose.target_xyz.Length >= 3)
+                {
+                    Vector3 basePos = ToVec3(stPose.pos_xyz);
+                    Vector3 baseTarget = ToVec3(stPose.target_xyz);
+                    Vector3 flatFwd = baseTarget - basePos;
+                    flatFwd.y = 0f;
+                    Vector3 right = flatFwd.sqrMagnitude > 1e-4f
+                        ? Vector3.Cross(Vector3.up, flatFwd.normalized)
+                        : Vector3.right;
+                    shotData.PosStart = basePos - right * 0.35f;
+                    shotData.PosEnd = basePos + right * 0.55f + Vector3.up * 0.08f;
+                    shotData.TargetStart = baseTarget;
+                    shotData.TargetEnd = baseTarget + Vector3.up * 0.03f;
+                    shotData.DofFocusM = Mathf.Clamp(Vector3.Distance(basePos, baseTarget), 1.4f, 6.0f);
+                }
+                _cinematicShots[i] = shotData;
             }
         }
 
@@ -529,7 +549,7 @@ namespace FreeGuy.CameraSystem
             {
                 int startShot = _pendingCinemaShotIndex;
                 _pendingCinemaStart = false;
-                SetCinematicMode(true, startShot, immediate: _isCaptureUrl);
+                ApplyCinematicMode(true, startShot, immediate: _isCaptureUrl);
                 return;
             }
 
@@ -745,7 +765,7 @@ namespace FreeGuy.CameraSystem
             {
                 return;
             }
-            SetCinematicMode(enable, _cinematicShotIndex, immediate: _isCaptureUrl);
+            ApplyCinematicMode(enable, _cinematicShotIndex, immediate: _isCaptureUrl);
         }
 
         public void OnBridgeStepCinematicShot(string deltaStr)
@@ -779,12 +799,12 @@ namespace FreeGuy.CameraSystem
             {
                 return;
             }
-            SetCinematicMode(true, targetIdx, immediate: _isCaptureUrl);
+            ApplyCinematicMode(true, targetIdx, immediate: _isCaptureUrl);
         }
 
         public void ToggleCinematicMode()
         {
-            SetCinematicMode(!_cinematicActive, _cinematicShotIndex, immediate: _isCaptureUrl);
+            ApplyCinematicMode(!_cinematicActive, _cinematicShotIndex, immediate: _isCaptureUrl);
         }
 
         public void StepCinematicShot(int delta)
@@ -799,7 +819,7 @@ namespace FreeGuy.CameraSystem
             if (!_cinematicActive)
             {
                 int startIdx = delta >= 0 ? 0 : len - 1;
-                SetCinematicMode(true, startIdx, immediate: _isCaptureUrl);
+                ApplyCinematicMode(true, startIdx, immediate: _isCaptureUrl);
                 return;
             }
             int nextIdx = (((_cinematicShotIndex + delta) % len) + len) % len;
@@ -807,7 +827,7 @@ namespace FreeGuy.CameraSystem
             EmitCinematicStateToReact();
         }
 
-        public void SetCinematicMode(bool active, int startShotIndex = -1, bool immediate = false)
+        public void ApplyCinematicMode(bool active, int startShotIndex = -1, bool immediate = false)
         {
             if (!active)
             {
