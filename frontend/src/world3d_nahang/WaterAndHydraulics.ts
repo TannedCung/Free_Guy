@@ -1019,8 +1019,12 @@ float sampleGhibliWhiteYCaustic(vec2 worldXZ, vec2 nXZ, float timeSec) {
     sin(timeSec * 0.92 + worldXZ.y * 0.48),
     cos(timeSec * 0.79 - worldXZ.x * 0.44)
   ) * 0.16;
-  vec2 q = (worldXZ + nXZ * 1.35) * 0.62 + shimmer;
-  float d1 = ghibliCobbleVoronoiWater(q, 0.78, edgeDist, cellHash, pillowGrad);
+  vec2 fbmWarp = vec2(
+    ghibliFbm2D(worldXZ * 0.44 + vec2(timeSec * 0.14, -timeSec * 0.11)) - 0.5,
+    ghibliFbm2D(worldXZ * 0.44 + vec2(-timeSec * 0.12 + 5.7, timeSec * 0.15)) - 0.5
+  ) * 0.85;
+  vec2 q = (worldXZ + nXZ * 1.35) * 0.58 + shimmer + fbmWarp;
+  float d1 = ghibliCobbleVoronoiWater(q, 0.84, edgeDist, cellHash, pillowGrad);
 
   float thinEdge = 1.0 - smoothstep(0.012, 0.064, edgeDist);
   float yCornerFocus = smoothstep(0.14, 0.34, d1);

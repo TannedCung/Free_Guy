@@ -3949,7 +3949,7 @@ export function createGhibliVividPondsAndKoi(
   const rayUniforms: Record<string, THREE.IUniform> = {
     uPondTime: { value: 0.0 },
     uColRayBody: { value: colSwRayBody },
-    uColRaySpot: { value: new THREE.Color('#8fcfd6') },
+    uColRaySpot: { value: new THREE.Color('#4d8c92') },
   }
   bindSharedGhibliUniforms(rayUniforms, sharedUniforms)
   const rayMat = new THREE.ShaderMaterial({
@@ -3995,8 +3995,8 @@ export function createGhibliVividPondsAndKoi(
         float spotMask = (1.0 - smoothstep(0.18, 0.34, length(fp + (h - 0.5) * 0.25))) * step(0.46, h);
         float bodyZone = 1.0 - smoothstep(0.55, 0.75, vUv.y);
         float edgeFade = 1.0 - smoothstep(0.42, 0.74, abs(vLocalPos.x));
-        vec3 col = mix(uColRayBody, uColRaySpot, spotMask * bodyZone * 0.85) * dayLuma;
-        float alpha = clamp((0.86 - (1.0 - bodyZone) * 0.18) * (0.65 + 0.35 * edgeFade), 0.0, 0.90);
+        vec3 col = mix(uColRayBody, uColRaySpot, spotMask * bodyZone * 0.36) * dayLuma;
+        float alpha = clamp((0.46 - (1.0 - bodyZone) * 0.14) * (0.55 + 0.45 * edgeFade), 0.0, 0.48);
         gl_FragColor = vec4(col, alpha);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
