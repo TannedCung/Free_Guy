@@ -329,14 +329,15 @@ namespace FreeGuy.CameraSystem
                     Vector3 baseTarget = ToVec3(stPose.target_xyz);
                     Vector3 flatFwd = baseTarget - basePos;
                     flatFwd.y = 0f;
+                    Vector3 dirToCam = flatFwd.sqrMagnitude > 1e-4f ? (-flatFwd.normalized) : Vector3.right;
                     Vector3 right = flatFwd.sqrMagnitude > 1e-4f
                         ? Vector3.Cross(Vector3.up, flatFwd.normalized)
-                        : Vector3.right;
-                    shotData.PosStart = basePos - right * 0.35f;
-                    shotData.PosEnd = basePos + right * 0.55f + Vector3.up * 0.08f;
-                    shotData.TargetStart = baseTarget;
-                    shotData.TargetEnd = baseTarget + Vector3.up * 0.03f;
-                    shotData.DofFocusM = Mathf.Clamp(Vector3.Distance(basePos, baseTarget), 1.4f, 6.0f);
+                        : Vector3.forward;
+                    shotData.PosStart = baseTarget + dirToCam * 2.75f + right * 0.65f + Vector3.up * 0.42f;
+                    shotData.PosEnd = baseTarget + dirToCam * 2.55f + right * 0.95f + Vector3.up * 0.46f;
+                    shotData.TargetStart = baseTarget + Vector3.up * 0.06f;
+                    shotData.TargetEnd = baseTarget + Vector3.up * 0.08f;
+                    shotData.DofFocusM = 2.85f;
                 }
                 _cinematicShots[i] = shotData;
             }
@@ -795,7 +796,7 @@ namespace FreeGuy.CameraSystem
             }
             int len = _cinematicShots.Length;
             int targetIdx = ((idx % len) + len) % len;
-            if (_cinematicActive && _cinematicShotIndex == targetIdx && _cinematicShotElapsedSec < 0.45f)
+            if (!_isCaptureUrl && _cinematicActive && _cinematicShotIndex == targetIdx && _cinematicShotElapsedSec < 0.45f)
             {
                 return;
             }
@@ -936,7 +937,7 @@ namespace FreeGuy.CameraSystem
             _cinematicShotElapsedSec += dt;
 
             float currentDur = Mathf.Max(0.5f, _cinematicShots[_cinematicShotIndex].DurationSec);
-            if (_cinematicShotElapsedSec >= currentDur)
+            if (!_isCaptureUrl && _cinematicShotElapsedSec >= currentDur)
             {
                 int nextIdx = (_cinematicShotIndex + 1) % _cinematicShots.Length;
                 EnterCinematicShot(nextIdx, immediate: false);
@@ -945,7 +946,7 @@ namespace FreeGuy.CameraSystem
             }
 
             CinematicShotData shot = _cinematicShots[_cinematicShotIndex];
-            float t = Mathf.Clamp01(_cinematicShotElapsedSec / currentDur);
+            float t = _isCaptureUrl ? 0.22f : Mathf.Clamp01(_cinematicShotElapsedSec / currentDur);
             // C2-continuous quintic Hermite ease for smooth studio-grade dolly acceleration & settle
             float e = t * t * t * (t * (t * 6.0f - 15.0f) + 10.0f);
 

@@ -540,7 +540,7 @@ export function WorldHudShell({
               </div>
             )}
             {cinematicShotSubtitle && (
-              <div className="text-[9.5px] tracking-wider text-[#9ef0e6]/90">
+              <div className="max-w-[54vw] truncate text-[9.5px] tracking-wider text-[#9ef0e6]/90">
                 {cinematicShotSubtitle}
               </div>
             )}
