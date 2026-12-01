@@ -1,0 +1,18 @@
+{
+  "domain": "music_signature",
+  "assets": [
+    {
+      "id": "bgm_nahang_signature_theme",
+      "domain": "music_signature",
+      "kind": "bgm_track",
+      "url": "/assets/na_hang_audio/bgm/bgm_nahang_signature_theme.ogg",
+      "loop": false,
+      "spatial": false,
+      "codec": "vorbis",
+      "sampleRate": 48000,
+      "channels": 2,
+      "durationSec": 246.0,
+      "bytes": 4560137
+    }
+  ]
+}

@@ -1,7 +1,7 @@
 {
   "version": 1,
   "format": "ogg_vorbis_48khz",
-  "totalAssets": 60,
+  "totalAssets": 61,
   "assets": [
     {
       "id": "bird_hoami_01",
@@ -431,6 +431,19 @@
       "channels": 2,
       "durationSec": 210.0,
       "bytes": 3297468
+    },
+    {
+      "id": "bgm_nahang_signature_theme",
+      "domain": "music_signature",
+      "kind": "bgm_track",
+      "url": "/assets/na_hang_audio/bgm/bgm_nahang_signature_theme.ogg",
+      "loop": false,
+      "spatial": false,
+      "codec": "vorbis",
+      "sampleRate": 48000,
+      "channels": 2,
+      "durationSec": 246.0,
+      "bytes": 4560137
     },
     {
       "id": "bgm_day_shan_tuyet_clouds",

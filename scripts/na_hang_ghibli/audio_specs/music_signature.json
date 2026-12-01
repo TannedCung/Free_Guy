@@ -1,0 +1,192 @@
+{
+  "domain": "music_signature",
+  "assets": [
+    {
+      "id": "bgm_nahang_signature_theme",
+      "kind": "bgm_track",
+      "duration_sec": 246.0,
+      "min_duration_sec": 195.0,
+      "force_instrumental": true,
+      "composition_plan": {
+        "positive_global_styles": [
+          "purely instrumental iconic main title acoustic chamber film score",
+          "unforgettable singable pentatonic-Lydian signature leitmotif",
+          "Northern Vietnam Tay highland folk instruments and sweeping chamber orchestra fusion",
+          "G Lydian and G major add9 at 88 BPM buoyant lyrical four-four pulse",
+          "close-mic Vietnamese three-string hollow gourd silk lute dan tinh with pentatonic grace slides",
+          "soaring breathy highland bamboo transverse flute sao truc with warm natural vibrato",
+          "delicate ceremonial brass jingle-ring chain xoc nhac rhythmic shimmer",
+          "warm upright felt piano bell octaves and rolling ninth arpeggios",
+          "singing solo cello, sweeping legato and pizzicato string orchestra, and sparkling celesta",
+          "continuous flowing acoustic motion in warm timber concert hall"
+        ],
+        "negative_global_styles": [
+          "vocals",
+          "singing",
+          "lyrics",
+          "spoken word",
+          "choir",
+          "synthesizers",
+          "electronic beats",
+          "rock drums",
+          "electric guitar",
+          "distortion",
+          "abrupt ending",
+          "dead silence",
+          "long silent pauses",
+          "dropouts"
+        ],
+        "sections": [
+          {
+            "section_name": "Signature Call - Iconic Dan Tinh and Felt Piano Leitmotif",
+            "duration_ms": 32000,
+            "positive_local_styles": [
+              "G Lydian and G major add9 at 88 BPM continuous flowing pulse",
+              "hooky memorable pentatonic-Lydian main motif on close-mic three-string hollow gourd lute dan tinh with upward grace slides",
+              "warm upright felt piano open fifths and C major ninth sharp-eleven bell chords answering the motif",
+              "faint delicate ceremonial brass jingle rings xoc nhac shimmer and soft sustained cello fifth"
+            ],
+            "negative_local_styles": [
+              "vocals",
+              "singing",
+              "lyrics",
+              "synthesizers",
+              "rock drums",
+              "heavy brass",
+              "dead silence",
+              "long silent pauses",
+              "dropouts"
+            ],
+            "lines": []
+          },
+          {
+            "section_name": "Flight Over Emerald Gorge - Sao Truc Sings Main Theme",
+            "duration_ms": 36000,
+            "positive_local_styles": [
+              "G Lydian 88 BPM Cmaj9 sharp-eleven to Bm7 to Em9 to D13sus4 to Gadd9 progression",
+              "breathy highland bamboo transverse flute sao truc singing the soaring lyrical main theme with grace-note trills",
+              "rolling warm upright felt piano ninth arpeggios and nimble dan tinh gourd lute counter-plucks",
+              "buoyant warm pizzicato chamber strings and sustained solo cello bass"
+            ],
+            "negative_local_styles": [
+              "vocals",
+              "singing",
+              "lyrics",
+              "synthesizers",
+              "rock drums",
+              "dead silence",
+              "long silent pauses",
+              "dropouts"
+            ],
+            "lines": []
+          },
+          {
+            "section_name": "Joyous Tay Stilt Village and River Dance",
+            "duration_ms": 38000,
+            "positive_local_styles": [
+              "spirited G major add9 and E pentatonic 88 BPM graceful triplet lilt",
+              "virtuosic infectious three-string hollow gourd lute dan tinh lead melody with expressive sliding ornaments",
+              "crisp ceremonial brass jingle-ring chain xoc nhac celebratory folk pulse",
+              "dancing upright felt piano sixths and octaves, lively spiccato and pizzicato strings, playful sao truc flute answers"
+            ],
+            "negative_local_styles": [
+              "vocals",
+              "singing",
+              "lyrics",
+              "synthesizers",
+              "rock drums",
+              "dead silence",
+              "long silent pauses",
+              "dropouts"
+            ],
+            "lines": []
+          },
+          {
+            "section_name": "Nostalgic Misty Valley Heartbeat - Cello and Piano Bridge",
+            "duration_ms": 32000,
+            "positive_local_styles": [
+              "tender intimate E minor ninth and C Lydian bridge at 88 BPM continuous gentle motion",
+              "singing expressive solo cello and high upright felt piano trading the signature motif",
+              "continuous flowing felt piano ninth arpeggios and warm sustained violin harmonic pad",
+              "delicate three-string gourd lute dan tinh silk harmonics and sparkling celesta dewdrops"
+            ],
+            "negative_local_styles": [
+              "vocals",
+              "singing",
+              "lyrics",
+              "synthesizers",
+              "rock drums",
+              "dead silence",
+              "long silent pauses",
+              "dropouts"
+            ],
+            "lines": []
+          },
+          {
+            "section_name": "Grand Panoramic Signature Climax - Full Strings and Tay Ensemble",
+            "duration_ms": 42000,
+            "positive_local_styles": [
+              "goosebump panoramic climax with chromatic-mediant lift Ebmaj9 to F6/9 to Cmaj9 sharp-eleven to Gmaj9 at 88 BPM",
+              "sweeping lush legato chamber string orchestra and soaring upper-octave bamboo flute sao truc carrying full signature theme",
+              "radiant two-handed upright felt piano octave bell chords and rolling arpeggios",
+              "passionate three-string gourd lute dan tinh counterpoint, shimmering xoc nhac brass jingles, and sparkling celesta"
+            ],
+            "negative_local_styles": [
+              "vocals",
+              "singing",
+              "lyrics",
+              "synthesizers",
+              "rock drums",
+              "electric guitar",
+              "dead silence",
+              "long silent pauses",
+              "dropouts"
+            ],
+            "lines": []
+          },
+          {
+            "section_name": "Golden Valley Afterglow Dialogue",
+            "duration_ms": 34000,
+            "positive_local_styles": [
+              "warm glowing Cmaj7 sharp-eleven to Bm7 to Am9 to Gadd9 resolution at 88 BPM",
+              "lyrical solo cello, breathy bamboo transverse flute sao truc, and close-mic dan tinh gourd lute echoing signature hook",
+              "continuous gentle upright felt piano rolling ninth voicings as lush chamber strings warmly subside"
+            ],
+            "negative_local_styles": [
+              "vocals",
+              "singing",
+              "lyrics",
+              "synthesizers",
+              "rock drums",
+              "dead silence",
+              "long silent pauses",
+              "dropouts"
+            ],
+            "lines": []
+          },
+          {
+            "section_name": "Cyclic Signature Return - Dan Tinh and Felt Piano Leitmotif",
+            "duration_ms": 32000,
+            "positive_local_styles": [
+              "G Lydian and G major add9 at 88 BPM returning to exact opening register and continuous gentle pulse",
+              "close-mic three-string hollow gourd lute dan tinh restating the iconic pentatonic-Lydian hook",
+              "warm upright felt piano open fifths and Gadd9 bell chords with soft sustained cello fifth and faint xoc nhac shimmer resolving smoothly"
+            ],
+            "negative_local_styles": [
+              "vocals",
+              "singing",
+              "lyrics",
+              "synthesizers",
+              "rock drums",
+              "abrupt ending",
+              "dead silence",
+              "long silent pauses",
+              "dropouts"
+            ],
+            "lines": []
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -87,8 +87,14 @@ class CDP:
 
 def main() -> int:
     vite_port = free_port()
+    vite_js = (
+        "import('vite').then(async ({createServer}) => {"
+        f"const s = await createServer({{ server: {{ port: {vite_port}, host: '127.0.0.1', strictPort: true, watch: {{ usePolling: true, interval: 10000 }} }} }});"
+        "await s.listen();"
+        "})"
+    )
     vite = subprocess.Popen(
-        [str(FRONTEND / "node_modules/.bin/vite"), "--port", str(vite_port), "--strictPort", "--host", "127.0.0.1"],
+        ["node", "-e", vite_js],
         cwd=FRONTEND,
         stdin=subprocess.PIPE,
         stdout=subprocess.DEVNULL,
@@ -191,12 +197,28 @@ def main() -> int:
         assert bridge_diag["contextState"] == "running"
         assert bridge_diag["unlocked"] is True
         assert bridge_diag["assetBankReady"] is True
-        assert bridge_diag["assetBankTotalCount"] == 60
+        assert bridge_diag["assetBankTotalCount"] == 61
         assert bridge_diag["assetBankLoadedCount"] >= 17
         assert bridge_diag["musicUsingAsset"] is True
-        assert bridge_diag["musicAssetId"] == "bgm_day_terraces"
+        assert bridge_diag["musicAssetId"] == "bgm_nahang_signature_theme"
         assert 4 <= bridge_diag["activeSpatialVoices"] <= 36
         assert spillway_diag["cascadeRoarProximity"] > bridge_diag["cascadeRoarProximity"]
+
+        # Click the new `✨ Signature` HUD button and verify `musicMode == 'signature_theme'` & `musicSuite == 'signature_theme'`
+        clicked_sig = cdp.eval_js(
+            """new Promise(resolve => {
+              const btns = Array.from(document.querySelectorAll('button'));
+              const sigBtn = btns.find(b => b.textContent?.includes('Signature'));
+              if (sigBtn) sigBtn.click();
+              requestAnimationFrame(() => requestAnimationFrame(() => resolve(Boolean(sigBtn))));
+            })""",
+            await_promise=True,
+        )
+        assert clicked_sig is True, "Expected ✨ Signature button in Audio Mixer HUD"
+        sig_diag = cdp.eval_js("window.__naHangAudioDiagnostics()")
+        assert sig_diag["musicMode"] == "signature_theme", f"Expected signature_theme mode, got {sig_diag}"
+        assert sig_diag["musicSuite"] == "signature_theme", f"Expected signature_theme suite, got {sig_diag}"
+        assert sig_diag["musicAssetId"] == "bgm_nahang_signature_theme"
         assert not cdp.errors, f"Unexpected runtime errors: {cdp.errors}"
         print(f"SUCCESS: Phase 6 live WebAudio + HUD check passed! Proof saved to {OUT_PNG}")
         return 0

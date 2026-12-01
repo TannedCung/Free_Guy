@@ -245,9 +245,9 @@ export interface SpatialAudioSpecialistModule {
   dispose(): void
 }
 
-export type NaHangMusicMode = 'auto_diurnal' | 'hat_then_dan_tinh'
+export type NaHangMusicMode = 'auto_diurnal' | 'signature_theme' | 'hat_then_dan_tinh'
 
-export type NaHangMusicSuiteId = DiurnalPresetId | 'hat_then_dan_tinh'
+export type NaHangMusicSuiteId = DiurnalPresetId | 'signature_theme' | 'hat_then_dan_tinh'
 
 export interface NonSpatialMusicModule {
   readonly name: string

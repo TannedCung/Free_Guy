@@ -1030,4 +1030,88 @@ describe('Phase 6 Multi-Specialist Spatial Soundscape & Musical Score Integratio
 
     engine.dispose()
   })
+
+  it('opens daytime score with bgm_nahang_signature_theme and pins signature_theme mode across diurnal presets with 0 3D PannerNodes', async () => {
+    const mockCtx = createFullMockAudioContext()
+    const rawCtx = mockCtx as unknown as AudioContext
+    const stereoBgm = (sec: number) => rawCtx.createBuffer(2, Math.round(sec * 24000), 24000)
+
+    const engine = createNaHangSpatialAudioEngine({
+      world,
+      placedStructures,
+      spillwayProfileSpec: spillwaySpec,
+      kineticEntities,
+      getAvatars: () => [],
+      createAudioContext: () => rawCtx,
+      assetBankOptions: {
+        initialBuffers: {
+          bgm_nahang_signature_theme: stereoBgm(12.0),
+          bgm_day_terraces: stereoBgm(10.0),
+          bgm_night_starlight: stereoBgm(10.0),
+        },
+        disableNetworkFetch: true,
+      },
+    })
+
+    expect(await engine.unlock()).toBe(true)
+
+    const cam = new THREE.PerspectiveCamera(45, 16 / 9, 0.5, 4000)
+    cam.position.set(0, 120, 0)
+    cam.lookAt(0, 100, -100)
+    cam.updateMatrixWorld()
+
+    for (let i = 0; i < 6; i++) {
+      mockCtx.advanceTime(0.1)
+      engine.update({
+        dt: 0.1,
+        elapsedSec: (i + 1) * 0.1,
+        camera: cam,
+        diurnal: 'day',
+        nocturnalFactor: 0,
+        weather: 'sunny_breeze',
+        windStrength: 0.35,
+        windDirX: 0.82,
+        windDirZ: 0.57,
+        rainIntensity: 0,
+        spillwayFlowRate: 0.85,
+        player: { active: false, x: 0, y: 0, z: 0, isMoving: false, isRunning: false },
+      })
+    }
+
+    const dayDiag = engine.getDiagnostics()
+    expect(dayDiag.musicMode).toBe('auto_diurnal')
+    expect(dayDiag.musicSuite).toBe('day')
+    expect(dayDiag.musicUsingAsset).toBe(true)
+    expect(dayDiag.musicAssetId).toBe('bgm_nahang_signature_theme')
+
+    // Switch to `signature_theme` mode while sky is `night` -> keeps playing `bgm_nahang_signature_theme`
+    const pannersBefore = mockCtx.getPanner3dCount()
+    engine.setMusicMode('signature_theme')
+    for (let i = 0; i < 20; i++) {
+      mockCtx.advanceTime(0.1)
+      engine.update({
+        dt: 0.1,
+        elapsedSec: 1.0 + i * 0.1,
+        camera: cam,
+        diurnal: 'night',
+        nocturnalFactor: 1,
+        weather: 'clear',
+        windStrength: 0.2,
+        windDirX: 0.82,
+        windDirZ: 0.57,
+        rainIntensity: 0,
+        spillwayFlowRate: 0.85,
+        player: { active: false, x: 0, y: 0, z: 0, isMoving: false, isRunning: false },
+      })
+    }
+
+    const sigDiag = engine.getDiagnostics()
+    expect(sigDiag.musicMode).toBe('signature_theme')
+    expect(sigDiag.musicSuite).toBe('signature_theme')
+    expect(sigDiag.musicUsingAsset).toBe(true)
+    expect(sigDiag.musicAssetId).toBe('bgm_nahang_signature_theme')
+    expect(mockCtx.getPanner3dCount()).toBe(pannersBefore)
+
+    engine.dispose()
+  })
 })

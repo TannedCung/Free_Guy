@@ -499,7 +499,12 @@ export function createNaHangSpatialAudioEngine(
         cascadeRoarProximity: 0,
         riverFlowAlignmentDot: 0,
         musicMode,
-        musicSuite: musicMode === 'hat_then_dan_tinh' ? 'hat_then_dan_tinh' : lastDiurnal,
+        musicSuite:
+          musicMode === 'hat_then_dan_tinh'
+            ? 'hat_then_dan_tinh'
+            : musicMode === 'signature_theme'
+              ? 'signature_theme'
+              : lastDiurnal,
         musicCueName: 'awaiting_unlock',
         musicIsResting: false,
         musicDuckingDb: 0,
@@ -526,7 +531,12 @@ export function createNaHangSpatialAudioEngine(
     }
     const villageTel = villageMod?.getTelemetry()
     const musicStatus = musicMod?.getMusicStatus() ?? {
-      suite: musicMode === 'hat_then_dan_tinh' ? 'hat_then_dan_tinh' : lastDiurnal,
+      suite:
+        musicMode === 'hat_then_dan_tinh'
+          ? 'hat_then_dan_tinh'
+          : musicMode === 'signature_theme'
+            ? 'signature_theme'
+            : lastDiurnal,
       isResting: false,
       activeCueName: 'none',
       duckingDb: 0,

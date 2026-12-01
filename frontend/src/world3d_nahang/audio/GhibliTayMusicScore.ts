@@ -36,6 +36,13 @@ interface BgmMovementSpec {
 }
 
 const SUITE_BGM_PLAYLISTS: Record<NaHangMusicSuiteId, ReadonlyArray<BgmMovementSpec>> = {
+  signature_theme: [
+    {
+      assetId: 'bgm_nahang_signature_theme',
+      title:
+        'Legend of Sông Gâm & Đàn Tính — Na Hang Signature Theme (Đàn Tính, Sáo Trúc, Felt Piano & Strings)',
+    },
+  ],
   dawn: [
     {
       assetId: 'bgm_dawn_mist',
@@ -47,6 +54,11 @@ const SUITE_BGM_PLAYLISTS: Record<NaHangMusicSuiteId, ReadonlyArray<BgmMovementS
     },
   ],
   day: [
+    {
+      assetId: 'bgm_nahang_signature_theme',
+      title:
+        'Legend of Sông Gâm & Đàn Tính — Na Hang Signature Theme (Đàn Tính, Sáo Trúc, Felt Piano & Strings)',
+    },
     {
       assetId: 'bgm_day_terraces',
       title: 'Sunlit Tày Terraces — I. Pastoral Stroll (G Lydian Piano & Đàn Tính)',
@@ -1606,7 +1618,91 @@ function buildHatThenDanTinhSuite(): DiurnalSuiteSpec {
   }
 }
 
+function buildSignatureThemeSuite(): DiurnalSuiteSpec {
+  const bpm = 88 // G Lydian / G add9 signature main leitmotif
+  const ev: ScoreEvent[] = []
+
+  // Bars 1-2: Iconic Đàn Tính pentatonic-Lydian call answered by Felt Piano open fifths & Cmaj9#11
+  addRolledPianoChord(ev, 0.0, bpm, ['G2', 'D3', 'A3', 'B3', 'D4'], 4.0, 0.36, 0.032)
+  addDanTinhPhrase(ev, bpm, [
+    [0.5, 'D4', 0.75, 0.62],
+    [1.25, 'E4', 0.75, 0.58, 'D4'],
+    [2.0, 'G4', 1.0, 0.68, 'E4'],
+    [3.0, 'A4', 1.0, 0.64, 'G4'],
+  ])
+  addRolledPianoChord(ev, 4.0, bpm, ['C2', 'G2', 'E3', 'B3', 'F#4'], 4.0, 0.38, 0.034)
+  addDanTinhPhrase(ev, bpm, [
+    [4.0, 'B4', 1.25, 0.72, 'A4'],
+    [5.25, 'A4', 0.75, 0.58],
+    [6.0, 'F#4', 1.0, 0.64, 'G4'],
+    [7.0, 'G4', 1.0, 0.68],
+  ])
+  addXocNhacPattern(ev, bpm, [
+    [2.0, 0.22, 188],
+    [6.0, 0.24, 188],
+  ])
+
+  // Bars 3-4: Sáo Trúc highland bamboo flute sings the soaring main theme over lush strings & Cello
+  addStringsPad(ev, 8.0, bpm, ['B3', 'D4', 'A4'], ['E2', 'B2', 'G3'], 4.0, 0.34)
+  addRolledPianoChord(ev, 8.0, bpm, ['E2', 'B2', 'G3', 'D4', 'F#4'], 4.0, 0.38, 0.032)
+  addSaoTrucPhrase(ev, bpm, [
+    [8.0, 'D5', 1.25, 0.72, 'B4'],
+    [9.25, 'E5', 0.75, 0.66, 'D5'],
+    [10.0, 'F#5', 1.0, 0.76, 'E5'],
+    [11.0, 'G5', 1.0, 0.78],
+  ])
+  addCelloLine(ev, bpm, [
+    [8.0, 'E3', 2.0, 0.52],
+    [10.0, 'F#3', 2.0, 0.56, 'E3'],
+  ])
+
+  // Bars 5-6: Panoramic climax lift (Cmaj9#11 -> D13sus4 -> Gadd9) with Celesta & Đàn Tính
+  addStringsPad(ev, 12.0, bpm, ['C4', 'E4', 'B4'], ['C2', 'G2', 'D3'], 4.0, 0.38)
+  addRolledPianoChord(ev, 12.0, bpm, ['C2', 'G2', 'E3', 'B3', 'D4', 'F#4'], 2.0, 0.42, 0.03)
+  addRolledPianoChord(ev, 14.0, bpm, ['D2', 'A2', 'G3', 'B3', 'E4'], 2.0, 0.4, 0.03)
+  addSaoTrucPhrase(ev, bpm, [
+    [12.0, 'A5', 1.5, 0.8, 'G5'],
+    [13.5, 'B5', 0.5, 0.74, 'A5'],
+    [14.0, 'A5', 1.0, 0.72],
+    [15.0, 'F#5', 1.0, 0.66, 'G5'],
+  ])
+  addXocNhacPattern(ev, bpm, [
+    [12.0, 0.28, 190],
+    [14.0, 0.26, 190],
+  ])
+
+  // Bars 7-8: Warm Gadd9 resolution with Celesta dewdrops & Đàn Tính cyclic echo
+  addStringsPad(ev, 16.0, bpm, ['A3', 'B3', 'D4'], ['G2', 'D3', 'G3'], 5.5, 0.3)
+  addRolledPianoChord(ev, 16.0, bpm, ['G2', 'D3', 'A3', 'B3', 'G4'], 5.5, 0.36, 0.038)
+  addDanTinhPhrase(ev, bpm, [
+    [16.0, 'G4', 1.5, 0.66, 'E4'],
+    [17.5, 'A4', 1.0, 0.56, 'G4'],
+    [18.5, 'D5', 2.5, 0.62, 'B4'],
+  ])
+  addCelestaDrops(ev, bpm, [
+    [17.0, 'D6', 2.4, 0.32],
+    [18.5, 'B5', 2.6, 0.28],
+    [20.0, 'G5', 3.0, 0.26],
+  ])
+
+  return {
+    id: 'signature_theme',
+    suiteTitle: 'Legend of Sông Gâm & Đàn Tính — Na Hang Signature Theme',
+    restTitle: 'Legend of Sông Gâm & Đàn Tính — Valley Echo Rest',
+    cues: [
+      finalizeCue(
+        'signature_1',
+        'Legend of Sông Gâm & Đàn Tính — Na Hang Signature Theme (Đàn Tính, Sáo Trúc, Felt Piano & Strings)',
+        16.8,
+        8.5,
+        ev,
+      ),
+    ],
+  }
+}
+
 const MUSIC_SUITES: Record<NaHangMusicSuiteId, DiurnalSuiteSpec> = {
+  signature_theme: buildSignatureThemeSuite(),
   dawn: buildDawnSuite(),
   day: buildDaySuite(),
   golden_sunset: buildGoldenSunsetSuite(),
@@ -2807,6 +2903,7 @@ export function createGhibliTayMusicScore(
   let transitionCompleteTime = 0
 
   const cueIndices: Record<NaHangMusicSuiteId, number> = {
+    signature_theme: 0,
     dawn: 0,
     day: 0,
     golden_sunset: 0,
@@ -2815,6 +2912,7 @@ export function createGhibliTayMusicScore(
   }
 
   const movementCursors: Record<NaHangMusicSuiteId, number> = {
+    signature_theme: 0,
     dawn: 0,
     day: 0,
     golden_sunset: 0,
@@ -3220,7 +3318,11 @@ export function createGhibliTayMusicScore(
   }
 
   const resolveTargetSuite = (diurnal: DiurnalPresetId): NaHangMusicSuiteId =>
-    musicMode === 'hat_then_dan_tinh' ? 'hat_then_dan_tinh' : diurnal
+    musicMode === 'hat_then_dan_tinh'
+      ? 'hat_then_dan_tinh'
+      : musicMode === 'signature_theme'
+        ? 'signature_theme'
+        : diurnal
 
   const getActiveCue = (): ChamberCueSpec => {
     const suite = MUSIC_SUITES[activeSuiteId]
@@ -3300,6 +3402,9 @@ export function createGhibliTayMusicScore(
     if (nextMode === 'hat_then_dan_tinh') {
       cueIndices.hat_then_dan_tinh = 0
       movementCursors.hat_then_dan_tinh = 0
+    } else if (nextMode === 'signature_theme') {
+      cueIndices.signature_theme = 0
+      movementCursors.signature_theme = 0
     }
     const targetSuite = resolveTargetSuite(lastObservedDiurnal)
 

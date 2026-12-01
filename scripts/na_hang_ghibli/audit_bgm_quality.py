@@ -82,6 +82,7 @@ SEAM_DELTA_MAX_DB = 4.5
 SEAM_PEAK_MAX_DBFS = -0.5
 
 SUITE_ORDER = (
+    "signature_theme",
     "dawn",
     "day",
     "golden_sunset",
@@ -111,6 +112,8 @@ def dbfs_from_amplitude(amp: float) -> float:
 
 
 def infer_suite_from_id(asset_id: str) -> str:
+    if "signature" in asset_id:
+        return "signature_theme"
     if asset_id.startswith("bgm_dawn_"):
         return "dawn"
     if asset_id.startswith("bgm_day_"):
@@ -703,7 +706,7 @@ def main() -> int:
     suite_map: dict[str, str] = {}
     for suite_id, mov_ids in runtime_playlists.items():
         for mid in mov_ids:
-            suite_map[mid] = suite_id
+            suite_map.setdefault(mid, suite_id)
 
     track_reports_by_id: dict[str, dict[str, Any]] = {}
     slices_by_id: dict[str, TrackSeamSlices] = {}
@@ -754,9 +757,15 @@ def main() -> int:
 
     # 2. Cross-movement 4.2s Dual-Deck seams across intra-suite movement pairs
     suites_present: dict[str, list[str]] = {}
+    for suite_id, mov_ids in runtime_playlists.items():
+        valid_mids = [mid for mid in mov_ids if mid in slices_by_id]
+        if valid_mids:
+            suites_present[suite_id] = valid_mids
     for mid in ordered_ids:
         if mid in slices_by_id:
-            suites_present.setdefault(slices_by_id[mid].suite, []).append(mid)
+            sl_suite = slices_by_id[mid].suite
+            if mid not in suites_present.setdefault(sl_suite, []):
+                suites_present[sl_suite].append(mid)
 
     cross_seams: list[dict[str, Any]] = []
     for suite_id, mids in suites_present.items():
