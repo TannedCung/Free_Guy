@@ -319,7 +319,18 @@ namespace FreeGuy.CameraSystem
                     StationId = src.stationId ?? "",
                     FocusPersonaId = src.focusPersonaId ?? ""
                 };
-                if (!string.IsNullOrEmpty(src.stationId) &&
+                if (string.Equals(src.stationId, "artisan_brocade", StringComparison.OrdinalIgnoreCase))
+                {
+                    // Exact open front-left pavilion bay of AppendThoCamBrocadeLoomPavilion((-609, 66.2, -261.5), -38 deg):
+                    // frames glazed indigo dye vats on left, Chị Ma Thị Chàm weaving at the timber loom center-left,
+                    // and all 3 stepped geometric brocade banner racks on right with zero post/beam/banner occlusion.
+                    shotData.PosStart = new Vector3(-612.14f, 67.72f, -260.97f);
+                    shotData.PosEnd = new Vector3(-611.65f, 67.65f, -260.35f);
+                    shotData.TargetStart = new Vector3(-609.55f, 67.28f, -261.45f);
+                    shotData.TargetEnd = new Vector3(-609.35f, 67.30f, -261.55f);
+                    shotData.DofFocusM = 2.65f;
+                }
+                else if (!string.IsNullOrEmpty(src.stationId) &&
                     _stationPoseMap.TryGetValue(src.stationId, out CameraStationPoseJson stPose) &&
                     stPose != null &&
                     stPose.pos_xyz != null && stPose.pos_xyz.Length >= 3 &&
@@ -329,15 +340,14 @@ namespace FreeGuy.CameraSystem
                     Vector3 baseTarget = ToVec3(stPose.target_xyz);
                     Vector3 flatFwd = baseTarget - basePos;
                     flatFwd.y = 0f;
-                    Vector3 dirToCam = flatFwd.sqrMagnitude > 1e-4f ? (-flatFwd.normalized) : Vector3.right;
                     Vector3 right = flatFwd.sqrMagnitude > 1e-4f
                         ? Vector3.Cross(Vector3.up, flatFwd.normalized)
-                        : Vector3.forward;
-                    shotData.PosStart = baseTarget + dirToCam * 2.75f + right * 0.65f + Vector3.up * 0.42f;
-                    shotData.PosEnd = baseTarget + dirToCam * 2.55f + right * 0.95f + Vector3.up * 0.46f;
-                    shotData.TargetStart = baseTarget + Vector3.up * 0.06f;
-                    shotData.TargetEnd = baseTarget + Vector3.up * 0.08f;
-                    shotData.DofFocusM = 2.85f;
+                        : Vector3.right;
+                    shotData.PosStart = basePos + Vector3.up * 0.32f - right * 0.25f;
+                    shotData.PosEnd = basePos + Vector3.up * 0.36f + right * 0.35f;
+                    shotData.TargetStart = baseTarget + Vector3.up * 0.05f;
+                    shotData.TargetEnd = baseTarget + Vector3.up * 0.06f;
+                    shotData.DofFocusM = Mathf.Clamp(Vector3.Distance(shotData.PosStart, shotData.TargetStart), 1.4f, 6.0f);
                 }
                 _cinematicShots[i] = shotData;
             }
