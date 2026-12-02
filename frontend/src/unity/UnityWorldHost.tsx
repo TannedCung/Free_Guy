@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useCallback } from 'react'
+import { useEffect, useMemo, useRef, useState, useCallback } from 'react'
 import cameraPresetsJson from '@regions/na_hang/camera_presets.json' with { type: 'json' }
 import {
   CAMERA_PRESET_BUTTONS,
@@ -24,7 +24,6 @@ import {
   type UnityGraphicsApiKind,
   type UnityMusicMode,
   type UnitySimRosterEntry,
-  type UnityTelemetryState,
   type UnityVillagerBubble,
   type World3DCanvasProps,
 } from '../world_shared/contracts'
@@ -38,6 +37,8 @@ import {
   AUTO_DOWNGRADE_BALANCED_TO_FAST_FPS,
   computeTargetPixelRatio,
 } from '../utils/renderQuality'
+import { UnityOverlayBubbles, UnityTelemetrySync } from './UnityOverlayBubbles'
+import { createUnityLiveStore, formatUnityTelemetryText } from './unityLiveStore'
 
 export type {
   CraftStationMeta,
@@ -97,7 +98,7 @@ const UNITY_ADDRESSABLES_URL = (
   (import.meta.env.VITE_UNITY_ADDRESSABLES_URL as string | undefined) || '/unity-addressables'
 ).replace(/\/+$/, '')
 
-const UNITY_LOADER_URL = `${UNITY_BUILD_BASE_URL}/FreeGuyWeb.loader.js?v=2.10.0`
+const UNITY_LOADER_URL = `${UNITY_BUILD_BASE_URL}/FreeGuyWeb.loader.js?v=2.11.0`
 
 const CINEMATIC_REEL_SHOTS: ReadonlyArray<CinematicShotSpec> = (
   (cameraPresetsJson as { cinematicReelShots?: unknown[] }).cinematicReelShots ?? []
@@ -339,32 +340,6 @@ function parseVillagerBubbles(rawList: unknown): UnityVillagerBubble[] {
   return out
 }
 
-function deoverlapViewportBubbles(
-  bubbles: ReadonlyArray<UnityVillagerBubble>,
-  selectedId: string | null,
-): Array<UnityVillagerBubble & { renderNy: number; expanded: boolean }> {
-  if (bubbles.length === 0) return []
-  const decorated = bubbles.map((b) => {
-    const expanded = Boolean(b.chattingWith) || b.isWhispered || b.id === selectedId
-    const priority = (b.id === selectedId ? 1000 : 0) + (b.isWhispered ? 500 : 0) + (b.chattingWith ? 250 : 0) - b.dist
-    return { ...b, renderNy: b.ny, expanded, priority }
-  })
-  decorated.sort((a, b) => b.priority - a.priority)
-
-  for (let i = 1; i < decorated.length; i += 1) {
-    const cur = decorated[i]
-    for (let j = 0; j < i; j += 1) {
-      const placed = decorated[j]
-      const minDx = cur.expanded || placed.expanded ? 0.145 : 0.085
-      const minDy = cur.expanded || placed.expanded ? 0.068 : 0.040
-      if (Math.abs(cur.nx - placed.nx) < minDx && Math.abs(cur.renderNy - placed.renderNy) < minDy) {
-        cur.renderNy = Math.max(0.055, placed.renderNy - minDy)
-      }
-    }
-  }
-  return decorated
-}
-
 function parseSimRosterEntries(rawList: unknown): UnitySimRosterEntry[] {
   if (!Array.isArray(rawList)) return []
   const out: UnitySimRosterEntry[] = []
@@ -551,6 +526,7 @@ export default function UnityWorldHost({
   onAutoDowngradeQuality,
   headless = false,
 }: UnityWorldHostProps) {
+  const hostRootRef = useRef<HTMLDivElement | null>(null)
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const instanceRef = useRef<UnityInstanceHandle | null>(null)
   const installedBridgeRef = useRef<UnityWebAudioBridgeHandle | null>(null)
@@ -615,17 +591,18 @@ export default function UnityWorldHost({
   const [controlledPersonaId, setControlledPersonaId] = useState<string | null>(null)
   const [followedPersonaId, setFollowedPersonaId] = useState<string | null>(null)
   const [simSpeed, setSimSpeed] = useState<SimulationPaceMultiplier>(initialBoot.simSpeed ?? 1)
-  const [simDrawerOpen, setSimDrawerOpen] = useState<boolean>(initialBoot.simHud)
-  const [villagerBubbles, setVillagerBubbles] = useState<UnityVillagerBubble[]>([])
+  const [simDrawerOpen, setSimDrawerOpen] = useState<boolean>(initialBoot.simHud && !initialBoot.cinema)
   const [simRoster, setSimRoster] = useState<UnitySimRosterEntry[]>(() => [...DEFAULT_NA_HANG_ROSTER])
   const [activeChatCount, setActiveChatCount] = useState<number>(0)
   const [whisperTargetId, setWhisperTargetId] = useState<string>('ba_luyen')
   const [whisperDraft, setWhisperDraft] = useState<string>('')
-  const [telemetry, setTelemetry] = useState<UnityTelemetryState>({
-    fps: 60,
-    agents: agents?.length ?? 14,
-    spatialVoices: 0,
-  })
+  const [liveStore] = useState(() =>
+    createUnityLiveStore({
+      fps: 60,
+      agents: agents?.length || DEFAULT_NA_HANG_ROSTER.length,
+      spatialVoices: 0,
+    }),
+  )
 
   const sendToBridge = useCallback((methodName: string, payload: string) => {
     if (instanceRef.current) {
@@ -712,6 +689,7 @@ export default function UnityWorldHost({
       setActiveStationId(null)
       setControlledPersonaId(null)
       setFollowedPersonaId(null)
+      setSimDrawerOpen(false)
       sendToBridge('SetCinematicMode', '1')
       if (bp.shot !== null) {
         sendToBridge('JumpToCinematicShot', String(targetShot))
@@ -765,13 +743,13 @@ export default function UnityWorldHost({
         const instance = await window.createUnityInstance(
           canvasRef.current,
           {
-            dataUrl: `${UNITY_BUILD_BASE_URL}/FreeGuyWeb.data.unityweb?v=2.10.0`,
-            frameworkUrl: `${UNITY_BUILD_BASE_URL}/FreeGuyWeb.framework.js.unityweb?v=2.10.0`,
-            codeUrl: `${UNITY_BUILD_BASE_URL}/FreeGuyWeb.wasm.unityweb?v=2.10.0`,
+            dataUrl: `${UNITY_BUILD_BASE_URL}/FreeGuyWeb.data.unityweb?v=2.11.0`,
+            frameworkUrl: `${UNITY_BUILD_BASE_URL}/FreeGuyWeb.framework.js.unityweb?v=2.11.0`,
+            codeUrl: `${UNITY_BUILD_BASE_URL}/FreeGuyWeb.wasm.unityweb?v=2.11.0`,
             streamingAssetsUrl: UNITY_ADDRESSABLES_URL,
             companyName: 'FreeGuy',
             productName: 'NaHangGhibliWorld',
-            productVersion: '2.10.0',
+            productVersion: '2.11.0',
             devicePixelRatio: computeTargetPixelRatio(
               qualityTierRef.current,
               isCaptureModeRef.current,
@@ -875,13 +853,14 @@ export default function UnityWorldHost({
           }
         }
       } else if (detail.type === 'villager_bubbles') {
-        setVillagerBubbles(parseVillagerBubbles(payload.bubbles))
+        liveStore.setBubbles(parseVillagerBubbles(payload.bubbles))
         if (typeof payload.activeChats === 'number' && Number.isFinite(payload.activeChats)) {
-          setActiveChatCount(Math.max(0, Math.round(payload.activeChats)))
+          const nextChats = Math.max(0, Math.round(payload.activeChats))
+          setActiveChatCount((prev) => (prev === nextChats ? prev : nextChats))
         }
         const parsedSpeed = normalizeSimSpeedParam(payload.speed as number | string | undefined)
         if (parsedSpeed !== null) {
-          setSimSpeed(parsedSpeed)
+          setSimSpeed((prev) => (prev === parsedSpeed ? prev : parsedSpeed))
         }
       } else if (detail.type === 'sim_roster') {
         const parsedRoster = parseSimRosterEntries(payload.villagers)
@@ -951,7 +930,7 @@ export default function UnityWorldHost({
           setGraphicsApi((prev) => parseGraphicsApi(payload.graphicsApi, prev))
         }
         const fpsValue = Number(payload.fps ?? 60)
-        setTelemetry({
+        liveStore.setTelemetry({
           fps: fpsValue,
           agents: Number(payload.agents ?? 0),
           spatialVoices: Number(payload.spatialVoices ?? 0),
@@ -1013,7 +992,7 @@ export default function UnityWorldHost({
 
     window.addEventListener('freeguy:unity-event', handleUnityEvent)
     return () => window.removeEventListener('freeguy:unity-event', handleUnityEvent)
-  }, [onMapClick, onPlayerTileChange, applyBootQueryPresetsToUnity, sendToBridge])
+  }, [onMapClick, onPlayerTileChange, applyBootQueryPresetsToUnity, sendToBridge, liveStore])
 
   // Forward dynamic quality tier changes to Unity bridge after unity_ready
   useEffect(() => {
@@ -1160,6 +1139,7 @@ export default function UnityWorldHost({
       setActiveStationId(null)
       setControlledPersonaId(null)
       setFollowedPersonaId(null)
+      setSimDrawerOpen(false)
     }
     sendToBridge('SetCinematicMode', next ? '1' : '0')
   }, [unlockBrowserWebAudio, sendToBridge])
@@ -1172,6 +1152,7 @@ export default function UnityWorldHost({
       setActiveStationId(null)
       setControlledPersonaId(null)
       setFollowedPersonaId(null)
+      setSimDrawerOpen(false)
       if (!cinematicActiveRef.current) {
         const startIdx = delta >= 0 ? 0 : total - 1
         cinematicActiveRef.current = true
@@ -1192,7 +1173,7 @@ export default function UnityWorldHost({
 
   // Auto-advance across all 12 @Hmdnshi_Yuri cinematic reel shots when active
   useEffect(() => {
-    if (status !== 'ready' || !cinematicActive || CINEMATIC_REEL_SHOTS.length === 0) {
+    if (status !== 'ready' || !cinematicActive || isCaptureMode || CINEMATIC_REEL_SHOTS.length === 0) {
       return
     }
     const shot = CINEMATIC_REEL_SHOTS[cinematicShotIndex] ?? CINEMATIC_REEL_SHOTS[0]
@@ -1206,7 +1187,7 @@ export default function UnityWorldHost({
       sendToBridge('JumpToCinematicShot', String(nextIdx))
     }, delayMs)
     return () => window.clearTimeout(timerId)
-  }, [status, cinematicActive, cinematicShotIndex, sendToBridge])
+  }, [status, cinematicActive, isCaptureMode, cinematicShotIndex, sendToBridge])
 
   // Keep HUD preset, [C] cutaway & [V] cinema synchronized when user presses [1]..[7], [C], [V], or [Escape]
   useEffect(() => {
@@ -1374,21 +1355,29 @@ export default function UnityWorldHost({
     sendToBridge('SetSimulationSpeed', String(nextPace))
   }
 
-  const handleSelectBubbleVillager = (bubble: UnityVillagerBubble) => {
-    unlockBrowserWebAudio()
-    setWhisperTargetId(bubble.id)
-    setSelectedVillager((prev) => ({
-      id: bubble.id,
-      name: bubble.name,
-      occupation: prev?.id === bubble.id ? prev.occupation : bubble.isArtisan ? 'Master Craft Artisan' : 'Na Hang Villager',
-      activity: bubble.activity || 'Exploring Na Hang valley',
-      pronunciatio: bubble.emoji || '🌿',
-      utterance: bubble.utterance,
-      chattingWith: bubble.chattingWith || undefined,
-      isArtisan: bubble.isArtisan,
-    }))
-    sendToBridge('SelectVillager', bubble.id)
-  }
+  const handleSelectBubbleVillager = useCallback(
+    (bubble: UnityVillagerBubble) => {
+      unlockBrowserWebAudio()
+      setWhisperTargetId(bubble.id)
+      setSelectedVillager((prev) => ({
+        id: bubble.id,
+        name: bubble.name,
+        occupation:
+          prev?.id === bubble.id
+            ? prev.occupation
+            : bubble.isArtisan
+              ? 'Master Craft Artisan'
+              : 'Na Hang Villager',
+        activity: bubble.activity || 'Exploring Na Hang valley',
+        pronunciatio: bubble.emoji || '🌿',
+        utterance: bubble.utterance,
+        chattingWith: bubble.chattingWith || undefined,
+        isArtisan: bubble.isArtisan,
+      }))
+      sendToBridge('SelectVillager', bubble.id)
+    },
+    [unlockBrowserWebAudio, sendToBridge],
+  )
 
   const handleFocusRosterVillager = (entry: UnitySimRosterEntry, flyCamera: boolean) => {
     unlockBrowserWebAudio()
@@ -1430,19 +1419,7 @@ export default function UnityWorldHost({
       'WhisperToVillager',
       JSON.stringify({ persona_id: targetId, thought: cleanThought }),
     )
-    setVillagerBubbles((prev) =>
-      prev.map((b) =>
-        b.id === targetId
-          ? {
-              ...b,
-              emoji: '💭',
-              utterance: cleanThought,
-              activity: `Pondering whisper: ${cleanThought}`,
-              isWhispered: true,
-            }
-          : b,
-      ),
-    )
+    liveStore.applyWhisperToBubble(targetId, cleanThought)
     setSimRoster((prev) =>
       prev.map((r) =>
         r.id === targetId
@@ -1473,15 +1450,25 @@ export default function UnityWorldHost({
   const sluicePct = Math.round(sluiceRatio * 100)
   const showHud = status === 'ready' && (!isCaptureMode || isSimHudMode)
   const effectiveHeadless = Boolean(headless) && !isCaptureMode
-  const renderedBubbles =
-    showHud && !effectiveHeadless
-      ? deoverlapViewportBubbles(villagerBubbles, selectedVillager?.id ?? null)
-      : []
+  const selectedVillagerId = selectedVillager?.id ?? null
+  const worldBubblesSlot = useMemo(
+    () => (
+      <UnityOverlayBubbles
+        store={liveStore}
+        visible={showHud && !effectiveHeadless}
+        selectedVillagerId={selectedVillagerId}
+        onSelectBubble={handleSelectBubbleVillager}
+      />
+    ),
+    [liveStore, showHud, effectiveHeadless, selectedVillagerId, handleSelectBubbleVillager],
+  )
   const effectiveWhisperTargetId = selectedVillager?.id || whisperTargetId || 'ba_luyen'
-  const villagerTotal = simRoster.length || telemetry.agents || 14
+  const villagerTotal = simRoster.length || 14
+  const initialTelemetrySnapshot = liveStore.getTelemetry()
 
   return (
     <div
+      ref={hostRootRef}
       className={`relative overflow-hidden bg-[#1b2c33] text-[#f2ecdc] ${className}`}
       onPointerDown={unlockBrowserWebAudio}
     >
@@ -1586,70 +1573,14 @@ export default function UnityWorldHost({
           controlledPersonaId || followedPersonaId || activeStationId || cinematicActive,
         )}
         onSelectPreset={handleSelectCameraPreset}
-        telemetry={telemetry}
-        telemetryText={
-          effectiveHeadless
-            ? `Unity 6 URP (${graphicsApi}) · Headless 10 Hz (0 GPU) · ${telemetry.agents} Villagers · ${telemetry.spatialVoices}/24 Voices`
-            : undefined
-        }
-        worldBubblesSlot={
-          renderedBubbles.length > 0 ? (
-            <div
-              data-testid="unity-villager-bubbles-layer"
-              className="pointer-events-none absolute inset-0 z-[8] overflow-hidden"
-            >
-              {renderedBubbles.map((b) => {
-                const isSelected = selectedVillager?.id === b.id
-                const quoteText = b.utterance || b.activity
-                return (
-                  <button
-                    key={b.id}
-                    type="button"
-                    data-testid={`unity-villager-bubble-${b.id}`}
-                    onClick={() => handleSelectBubbleVillager(b)}
-                    style={{
-                      left: `${(b.nx * 100).toFixed(2)}%`,
-                      top: `${(b.renderNy * 100).toFixed(2)}%`,
-                      zIndex: b.expanded ? 14 : 9,
-                    }}
-                    className={`pointer-events-auto absolute -translate-x-1/2 -translate-y-full text-left transition-[left,top,transform] duration-75 ${
-                      b.expanded
-                        ? 'max-w-[242px] rounded-xl border-[1.5px] border-[#8c6d46] bg-[#f7f0dc]/96 px-2.5 py-1.5 text-[#23333d] shadow-[0_4px_14px_rgba(20,30,36,0.38)]'
-                        : 'max-w-[168px] rounded-full border border-[#8c6d46]/80 bg-[#f7f0dc]/93 px-2 py-0.5 text-[#23333d] shadow-[0_2px_8px_rgba(20,30,36,0.30)] hover:bg-[#fbf6e8]'
-                    } ${isSelected ? 'ring-2 ring-[#d98c2b]' : ''}`}
-                  >
-                    <div className="flex items-center gap-1">
-                      <span className="text-[11px] leading-none">{b.emoji}</span>
-                      <span className="truncate text-[10px] font-bold tracking-tight text-[#23333d]">
-                        {b.name}
-                      </span>
-                      {b.chattingWith && (
-                        <span className="shrink-0 rounded-full bg-[#bd563e]/18 px-1.5 py-0.2 text-[8.5px] font-bold text-[#8f2d2d]">
-                          💬 {b.chattingWith}
-                        </span>
-                      )}
-                      {b.isWhispered && !b.chattingWith && (
-                        <span className="shrink-0 rounded-full bg-[#334b78]/15 px-1.5 py-0.2 text-[8.5px] font-bold text-[#283c5e]">
-                          Whisper
-                        </span>
-                      )}
-                    </div>
-                    {b.expanded && quoteText && (
-                      <div className="mt-0.5 line-clamp-2 border-t border-[#8c6d46]/25 pt-0.5 text-[9.5px] italic leading-snug text-[#2d404d]">
-                        “{quoteText}”
-                      </div>
-                    )}
-                    {/* Hand-cut parchment speech pointer tail */}
-                    <span
-                      aria-hidden="true"
-                      className="pointer-events-none absolute -bottom-[5px] left-1/2 h-2 w-2 -translate-x-1/2 rotate-45 border-r border-b border-[#8c6d46] bg-[#f7f0dc]"
-                    />
-                  </button>
-                )
-              })}
-            </div>
-          ) : null
-        }
+        telemetry={initialTelemetrySnapshot}
+        telemetryText={formatUnityTelemetryText(
+          'Unity 6 URP',
+          graphicsApi,
+          effectiveHeadless,
+          initialTelemetrySnapshot,
+        )}
+        worldBubblesSlot={worldBubblesSlot}
         topLeftExtraSlot={
           <div className="flex flex-wrap items-center justify-between gap-1.5 border-t border-[#e6dfd0]/15 pt-1">
             <div className="flex items-center gap-1">
@@ -1968,6 +1899,14 @@ export default function UnityWorldHost({
             </div>
           ) : null
         }
+      />
+      <UnityTelemetrySync
+        store={liveStore}
+        containerRef={hostRootRef}
+        rendererName="Unity 6 URP"
+        graphicsApi={graphicsApi}
+        effectiveHeadless={effectiveHeadless}
+        visible={showHud}
       />
     </div>
   )

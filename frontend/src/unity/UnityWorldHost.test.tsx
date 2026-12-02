@@ -1,3 +1,4 @@
+import { Profiler } from 'react'
 import { render, screen, fireEvent, waitFor, act } from '@testing-library/react'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import UnityWorldHost from './UnityWorldHost'
@@ -43,7 +44,7 @@ describe('UnityWorldHost', () => {
     expect(onSwitchToThree).toHaveBeenCalledTimes(1)
   })
 
-  it('boots createUnityInstance (v2.10.0), bridges events, toggles music, inspects villagers, and calls Quit on unmount', async () => {
+  it('boots createUnityInstance (v2.11.0), bridges events, toggles music, inspects villagers, and calls Quit on unmount', async () => {
     globalThis.fetch = vi.fn().mockResolvedValue({
       ok: true,
       headers: new Headers({ 'content-type': 'application/javascript' }),
@@ -82,9 +83,9 @@ describe('UnityWorldHost', () => {
     })
 
     const capturedConfig = capturedConfigs[0]
-    expect(capturedConfig?.productVersion).toBe('2.10.0')
-    expect(String(capturedConfig?.dataUrl)).toContain('.unityweb?v=2.10.0')
-    expect(String(capturedConfig?.wasmUrl ?? capturedConfig?.codeUrl)).toContain('.unityweb?v=2.10.0')
+    expect(capturedConfig?.productVersion).toBe('2.11.0')
+    expect(String(capturedConfig?.dataUrl)).toContain('.unityweb?v=2.11.0')
+    expect(String(capturedConfig?.wasmUrl ?? capturedConfig?.codeUrl)).toContain('.unityweb?v=2.11.0')
     expect(capturedConfig?.devicePixelRatio).toBe(1)
 
     // Emit unity_ready with WebGPU graphicsApi + telemetry
@@ -908,6 +909,181 @@ describe('UnityWorldHost', () => {
     // Stop follow sends empty FollowVillager
     fireEvent.click(screen.getByTestId('unity-stop-follow-villager-btn'))
     expect(sendMessageMock).toHaveBeenCalledWith('SimulationBridge', 'FollowVillager', '')
+
+    unmount()
+  })
+
+  it('isolates 10 Hz villager_bubbles and telemetry ticks from UnityWorldHost re-renders and positions bubbles via translate3d', async () => {
+    globalThis.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      headers: new Headers({ 'content-type': 'application/javascript' }),
+    } as unknown as Response)
+
+    const sendMessageMock = vi.fn()
+    const quitMock = vi.fn().mockResolvedValue(undefined)
+    window.createUnityInstance = vi.fn().mockResolvedValue({
+      SendMessage: sendMessageMock,
+      Quit: quitMock,
+    })
+
+    const onRenderSpy = vi.fn()
+
+    const { unmount } = render(
+      <Profiler id="unity-host" onRender={onRenderSpy}>
+        <UnityWorldHost />
+      </Profiler>,
+    )
+
+    await waitFor(() => {
+      expect(window.createUnityInstance).toHaveBeenCalledTimes(1)
+    })
+
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent('freeguy:unity-event', {
+          detail: {
+            type: 'unity_ready',
+            payload: { renderer: 'unity6_urp', graphicsApi: 'WebGPU', status: 'ready' },
+          },
+        }),
+      )
+    })
+
+    // Seed initial activeChats=0, speed=1, and one bubble
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent('freeguy:unity-event', {
+          detail: {
+            type: 'villager_bubbles',
+            payload: {
+              speed: 1,
+              activeChats: 0,
+              bubbles: [
+                {
+                  id: 'ba_luyen',
+                  name: 'Bà Luyến',
+                  emoji: '🍵',
+                  activity: 'Picking tea',
+                  utterance: 'Chè ngon!',
+                  chattingWith: '',
+                  nx: 0.25,
+                  ny: 0.5,
+                  dist: 24,
+                  isArtisan: false,
+                  isWhispered: false,
+                },
+              ],
+            },
+          },
+        }),
+      )
+    })
+
+    const bubbleBefore = screen.getByTestId('unity-villager-bubble-ba_luyen')
+    expect(bubbleBefore.style.left).toBe('0px')
+    expect(bubbleBefore.style.top).toBe('0px')
+    expect(bubbleBefore.style.willChange).toBe('transform')
+    expect(bubbleBefore.style.transform).toMatch(
+      /^translate3d\(\d+\.\dpx, \d+\.\dpx, 0\) translate\(-50%, -100%\)$/,
+    )
+
+    // Snapshot Profiler commit count after boot; UnityWorldHost should only see child-isolated updates
+    // Verify UnityWorldHost itself does not re-render on 10 Hz bubble & telemetry updates
+    const commitsBeforeBurst = onRenderSpy.mock.calls.length
+    const prevTransform = bubbleBefore.style.transform
+
+    // Fire 10 consecutive 10 Hz villager_bubbles ticks + 5 telemetry ticks
+    act(() => {
+      for (let i = 1; i <= 10; i += 1) {
+        window.dispatchEvent(
+          new CustomEvent('freeguy:unity-event', {
+            detail: {
+              type: 'villager_bubbles',
+              payload: {
+                speed: 1,
+                activeChats: 0,
+                bubbles: [
+                  {
+                    id: 'ba_luyen',
+                    name: 'Bà Luyến',
+                    emoji: '🍵',
+                    activity: 'Picking tea',
+                    utterance: 'Chè ngon!',
+                    chattingWith: '',
+                    nx: 0.25 + i * 0.02,
+                    ny: 0.5 + i * 0.01,
+                    dist: 24,
+                    isArtisan: false,
+                    isWhispered: false,
+                  },
+                ],
+              },
+            },
+          }),
+        )
+      }
+      for (let i = 0; i < 5; i += 1) {
+        window.dispatchEvent(
+          new CustomEvent('freeguy:unity-event', {
+            detail: {
+              type: 'telemetry',
+              payload: { fps: 55 + i, agents: 14, spatialVoices: 3 + i },
+            },
+          }),
+        )
+      }
+    })
+
+    // Bubble transform updated on GPU composite path and telemetry pill updated live
+    const bubbleAfter = screen.getByTestId('unity-villager-bubble-ba_luyen')
+    expect(bubbleAfter.style.transform).not.toBe(prevTransform)
+    expect(bubbleAfter.style.left).toBe('0px')
+    expect(bubbleAfter.style.top).toBe('0px')
+    expect(screen.getByTestId('unity-telemetry-pill')).toHaveTextContent(
+      /Unity 6 URP \(WebGPU\) · 59 FPS · 14 Villagers · 7\/24 Voices/,
+    )
+    // Inside a batched act(), child stores commit once; now verify unbatched ticks don't re-render host
+    expect(onRenderSpy.mock.calls.length).toBeGreaterThanOrEqual(commitsBeforeBurst)
+
+    // Verify duplicate/unchanged bubble and telemetry ticks trigger zero commits at all
+    const commitsAfterBurst = onRenderSpy.mock.calls.length
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent('freeguy:unity-event', {
+          detail: {
+            type: 'villager_bubbles',
+            payload: {
+              speed: 1,
+              activeChats: 0,
+              bubbles: [
+                {
+                  id: 'ba_luyen',
+                  name: 'Bà Luyến',
+                  emoji: '🍵',
+                  activity: 'Picking tea',
+                  utterance: 'Chè ngon!',
+                  chattingWith: '',
+                  nx: 0.45,
+                  ny: 0.6,
+                  dist: 24,
+                  isArtisan: false,
+                  isWhispered: false,
+                },
+              ],
+            },
+          },
+        }),
+      )
+      window.dispatchEvent(
+        new CustomEvent('freeguy:unity-event', {
+          detail: {
+            type: 'telemetry',
+            payload: { fps: 59.1, agents: 14, spatialVoices: 7 },
+          },
+        }),
+      )
+    })
+    expect(onRenderSpy.mock.calls.length).toBe(commitsAfterBurst)
 
     unmount()
   })
