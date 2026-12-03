@@ -3660,3 +3660,22 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+
+# >>> fast-anything: tools.gis_to_unity.compile_region.compute_signed_distance_grid >>>
+# Uses the verified Rust port. FAST_ANYTHING_DISABLE=1 runs the Python above instead.
+# Undo with:  fast-anything disable tools.gis_to_unity.compile_region.compute_signed_distance_grid
+def _fast_anything_load():
+    import os, sys
+    if os.environ.get("FAST_ANYTHING_DISABLE"):
+        return None
+    lib = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../.fast/lib"))
+    if lib not in sys.path:
+        sys.path.append(lib)
+    try:
+        from fa_tools_gis_to_unity_compile_region_compute_signed_distance_grid import compute_signed_distance_grid
+    except ImportError:
+        return None
+    return compute_signed_distance_grid
+compute_signed_distance_grid = _fast_anything_load() or compute_signed_distance_grid
+del _fast_anything_load
+# <<< fast-anything: tools.gis_to_unity.compile_region.compute_signed_distance_grid <<<

@@ -31,7 +31,8 @@ class Maze:
         self.maze_name = maze_name
         # Reading in the meta information about the world. If you want tp see the
         # example variables, check out the maze_meta_info.json file.
-        meta_info = json.load(open(f"{env_matrix}/maze_meta_info.json"))
+        with open(f"{env_matrix}/maze_meta_info.json") as meta_f:
+            meta_info = json.load(meta_f)
         # <maze_width> and <maze_height> denote the number of tiles make up the
         # height and width of the map.
         self.maze_width = int(meta_info["maze_width"])
@@ -110,117 +111,79 @@ class Maze:
         # identical (e.g., 70 x 40).
         # example format: [['0', '0', ... '25309', '0',...], ['0',...]...]
         # 25309 is the collision bar number right now.
-        self.collision_maze = []
-        sector_maze: list[list[str]] = []
-        arena_maze: list[list[str]] = []
-        game_object_maze: list[list[str]] = []
-        spawning_location_maze: list[list[str]] = []
         tw: int = int(meta_info["maze_width"])
-        for i in range(0, len(collision_maze_raw), tw):
-            self.collision_maze += [collision_maze_raw[i : i + tw]]
-            sector_maze += [sector_maze_raw[i : i + tw]]
-            arena_maze += [arena_maze_raw[i : i + tw]]
-            game_object_maze += [game_object_maze_raw[i : i + tw]]
-            spawning_location_maze += [spawning_location_maze_raw[i : i + tw]]
+        self.collision_maze = [collision_maze_raw[i : i + tw] for i in range(0, len(collision_maze_raw), tw)]
+        sector_maze: list[list[str]] = [sector_maze_raw[i : i + tw] for i in range(0, len(collision_maze_raw), tw)]
+        arena_maze: list[list[str]] = [arena_maze_raw[i : i + tw] for i in range(0, len(collision_maze_raw), tw)]
+        game_object_maze: list[list[str]] = [
+            game_object_maze_raw[i : i + tw] for i in range(0, len(collision_maze_raw), tw)
+        ]
+        spawning_location_maze: list[list[str]] = [
+            spawning_location_maze_raw[i : i + tw] for i in range(0, len(collision_maze_raw), tw)
+        ]
 
-        # Once we are done loading in the maze, we now set up self.tiles. This is
-        # a matrix accessed by row:col where each access point is a dictionary
-        # that contains all the things that are taking place in that tile.
-        # More specifically, it contains information about its "world," "sector,"
-        # "arena," "game_object," "spawning_location," as well as whether it is a
-        # collision block, and a set of all events taking place in it.
-        # e.g., self.tiles[32][59] = {'world': 'double studio',
-        #            'sector': '', 'arena': '', 'game_object': '',
-        #            'spawning_location': '', 'collision': False, 'events': set()}
-        # e.g., self.tiles[9][58] = {'world': 'double studio',
-        #         'sector': 'double studio', 'arena': 'bedroom 2',
-        #         'game_object': 'bed', 'spawning_location': 'bedroom-2-a',
-        #         'collision': False,
-        #         'events': {('double studio:double studio:bedroom 2:bed',
-        #                    None, None)}}
+        # Build self.tiles, default game_object events, and reverse self.address_tiles
+        # in a single pass over (maze_height x maze_width).
         self.tiles = []
+        self.address_tiles = {}
+        sb_get = sb_dict.get
+        ab_get = ab_dict.get
+        gob_get = gob_dict.get
+        slb_get = slb_dict.get
+        address_tiles = self.address_tiles
         for i in range(self.maze_height):
             row: list[dict[str, Any]] = []
+            c_row = self.collision_maze[i]
+            s_row = sector_maze[i]
+            a_row = arena_maze[i]
+            g_row = game_object_maze[i]
+            sl_row = spawning_location_maze[i]
             for j in range(self.maze_width):
-                tile_details: dict[str, Any] = dict()
-                tile_details["world"] = wb
+                sector = sb_get(s_row[j], "")
+                arena = ab_get(a_row[j], "")
+                game_object = gob_get(g_row[j], "")
+                spawning_location = slb_get(sl_row[j], "")
+                events: set[Any] = set()
 
-                tile_details["sector"] = ""
-                if sector_maze[i][j] in sb_dict:
-                    tile_details["sector"] = sb_dict[sector_maze[i][j]]
-
-                tile_details["arena"] = ""
-                if arena_maze[i][j] in ab_dict:
-                    tile_details["arena"] = ab_dict[arena_maze[i][j]]
-
-                tile_details["game_object"] = ""
-                if game_object_maze[i][j] in gob_dict:
-                    tile_details["game_object"] = gob_dict[game_object_maze[i][j]]
-
-                tile_details["spawning_location"] = ""
-                if spawning_location_maze[i][j] in slb_dict:
-                    tile_details["spawning_location"] = slb_dict[spawning_location_maze[i][j]]
-
-                tile_details["collision"] = False
-                if self.collision_maze[i][j] != "0":
-                    tile_details["collision"] = True
-
-                tile_details["events"] = set()
-
-                row += [tile_details]
-            self.tiles += [row]
-        # Each game object occupies an event in the tile. We are setting up the
-        # default event value here.
-        for i in range(self.maze_height):
-            for j in range(self.maze_width):
-                if self.tiles[i][j]["game_object"]:
-                    object_name = ":".join(
-                        [
-                            self.tiles[i][j]["world"],
-                            self.tiles[i][j]["sector"],
-                            self.tiles[i][j]["arena"],
-                            self.tiles[i][j]["game_object"],
-                        ]
-                    )
-                    go_event = (object_name, None, None, None)
-                    self.tiles[i][j]["events"].add(go_event)
-
-        # Reverse tile access.
-        # <self.address_tiles> -- given a string address, we return a set of all
-        # tile coordinates belonging to that address (this is opposite of
-        # self.tiles that give you the string address given a coordinate). This is
-        # an optimization component for finding paths for the personas' movement.
-        # self.address_tiles['<spawn_loc>bedroom-2-a'] == {(58, 9)}
-        # self.address_tiles['double studio:recreation:pool table']
-        #   == {(29, 14), (31, 11), (30, 14), (32, 11), ...},
-        self.address_tiles = dict()
-        for i in range(self.maze_height):
-            for j in range(self.maze_width):
-                addresses = []
-                if self.tiles[i][j]["sector"]:
-                    add = f"{self.tiles[i][j]['world']}:"
-                    add += f"{self.tiles[i][j]['sector']}"
-                    addresses += [add]
-                if self.tiles[i][j]["arena"]:
-                    add = f"{self.tiles[i][j]['world']}:"
-                    add += f"{self.tiles[i][j]['sector']}:"
-                    add += f"{self.tiles[i][j]['arena']}"
-                    addresses += [add]
-                if self.tiles[i][j]["game_object"]:
-                    add = f"{self.tiles[i][j]['world']}:"
-                    add += f"{self.tiles[i][j]['sector']}:"
-                    add += f"{self.tiles[i][j]['arena']}:"
-                    add += f"{self.tiles[i][j]['game_object']}"
-                    addresses += [add]
-                if self.tiles[i][j]["spawning_location"]:
-                    add = f"<spawn_loc>{self.tiles[i][j]['spawning_location']}"
-                    addresses += [add]
-
-                for add in addresses:
-                    if add in self.address_tiles:
-                        self.address_tiles[add].add((j, i))
+                coord = (j, i)
+                if sector:
+                    add_s = f"{wb}:{sector}"
+                    if add_s in address_tiles:
+                        address_tiles[add_s].add(coord)
                     else:
-                        self.address_tiles[add] = set([(j, i)])
+                        address_tiles[add_s] = {coord}
+                if arena:
+                    add_a = f"{wb}:{sector}:{arena}"
+                    if add_a in address_tiles:
+                        address_tiles[add_a].add(coord)
+                    else:
+                        address_tiles[add_a] = {coord}
+                if game_object:
+                    object_name = f"{wb}:{sector}:{arena}:{game_object}"
+                    events.add((object_name, None, None, None))
+                    if object_name in address_tiles:
+                        address_tiles[object_name].add(coord)
+                    else:
+                        address_tiles[object_name] = {coord}
+                if spawning_location:
+                    add_sl = f"<spawn_loc>{spawning_location}"
+                    if add_sl in address_tiles:
+                        address_tiles[add_sl].add(coord)
+                    else:
+                        address_tiles[add_sl] = {coord}
+
+                row.append(
+                    {
+                        "world": wb,
+                        "sector": sector,
+                        "arena": arena,
+                        "game_object": game_object,
+                        "spawning_location": spawning_location,
+                        "collision": c_row[j] != "0",
+                        "events": events,
+                    }
+                )
+            self.tiles.append(row)
 
     def turn_coordinate_to_tile(self, px_coordinate: tuple[int, int]) -> tuple[int, int]:
         """
@@ -331,11 +294,7 @@ class Maze:
         if tile[1] - vision_r > top_end:
             top_end = tile[1] - vision_r
 
-        nearby_tiles = []
-        for i in range(left_end, right_end):
-            for j in range(top_end, bottom_end):
-                nearby_tiles += [(i, j)]
-        return nearby_tiles
+        return [(i, j) for i in range(left_end, right_end) for j in range(top_end, bottom_end)]
 
     def add_event_from_tile(self, curr_event: tuple[Any, ...], tile: tuple[int, int]) -> None:
         """

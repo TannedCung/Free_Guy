@@ -158,6 +158,8 @@ def path_finder_v2(a, start, end, collision_block_char, verbose=False):
             i, j = i, j + 1
             the_path.append((i, j))
             k -= 1
+        else:
+            break
 
     the_path.reverse()
     return the_path
@@ -267,3 +269,27 @@ if __name__ == "__main__":
     print("-===")
     path_finder_3(maze, start, end, "#")[0]
     path_finder_3(maze, start, end, "#")[1]
+
+
+# >>> fast-anything: backend_server.path_finder.path_finder_v2 >>>
+# Uses the verified Rust port. FAST_ANYTHING_DISABLE=1 runs the Python above instead.
+# Undo with:  fast-anything disable backend_server.path_finder.path_finder_v2
+def _fast_anything_load():
+    import os
+    import sys
+
+    if os.environ.get("FAST_ANYTHING_DISABLE"):
+        return None
+    lib = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../.fast/lib"))
+    if lib not in sys.path:
+        sys.path.append(lib)
+    try:
+        from fa_backend_server_path_finder_path_finder_v2 import path_finder_v2
+    except ImportError:
+        return None
+    return path_finder_v2
+
+
+path_finder_v2 = _fast_anything_load() or path_finder_v2
+del _fast_anything_load
+# <<< fast-anything: backend_server.path_finder.path_finder_v2 <<<
