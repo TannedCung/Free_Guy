@@ -5,6 +5,7 @@ import cameraPresetsJson from '@regions/na_hang/camera_presets.json' with { type
 import type { DiurnalPresetId, NaHangWeatherId } from './contracts'
 import {
   CAMERA_PRESET_BUTTONS,
+  DEFAULT_NA_HANG_ROSTER,
   type CinematicShotSpec,
   type NaHangPresetId,
   type World3DCanvasProps,
@@ -92,6 +93,307 @@ import { detectSoftwareOrConstrainedGpu } from '../utils/renderQuality'
 import { HEADLESS_TICK_INTERVAL_MS } from '../utils/headlessMode'
 
 export type MillWorkshopFocusView = 'sluice_wheel' | 'sawmill_cutaway' | 'forge_anvil_closeup'
+
+/**
+ * Pure zero-GC carved terrain height sampler for Na Hang Valley.
+ * Precomputes spillway chute axes, hoisted rockfill wing segments (`wingSegs`),
+ * wing/knee AABB early-out bounds, powerhouse axes, and compound terrace pads once
+ * so >100k boot/foliage queries allocate zero objects per call.
+ */
+// eslint-disable-next-line react-refresh/only-export-components
+export function createCarvedTerrainHeightSampler(
+  world: NaHangWorldModel,
+): (x: number, z: number) => number {
+  const weirPt = world.spillwayProfile.weirCenter
+  const chuteEndPt = world.spillwayProfile.chuteEnd
+  const dxCh = chuteEndPt[0] - weirPt[0]
+  const dzCh = chuteEndPt[1] - weirPt[1]
+  const lenCh = Math.hypot(dxCh, dzCh) || 1
+  const uxCh = dxCh / lenCh
+  const uzCh = dzCh / lenCh
+  const maxChuteReach = Math.max(lenCh + 14.0, 138.0)
+
+  const kneePt = world.damCrestPolyline[7]
+  const seEndPt = world.damCrestPolyline[world.damCrestPolyline.length - 1]
+  const dxSe = seEndPt[0] - kneePt[0]
+  const dzSe = seEndPt[1] - kneePt[1]
+  const lenSe = Math.hypot(dxSe, dzSe) || 1
+  const uxSe = dxSe / lenSe
+  const uzSe = dzSe / lenSe
+
+  const wingStartPt = world.damCrestPolyline[5]
+  const wingMidPt = world.damCrestPolyline[6]
+  const dxWingA = wingMidPt[0] - wingStartPt[0]
+  const dzWingA = wingMidPt[1] - wingStartPt[1]
+  const lenWingA = Math.hypot(dxWingA, dzWingA) || 1
+  const uxWingA = dxWingA / lenWingA
+  const uzWingA = dzWingA / lenWingA
+
+  const dxWingB = kneePt[0] - wingMidPt[0]
+  const dzWingB = kneePt[1] - wingMidPt[1]
+  const lenWingB = Math.hypot(dxWingB, dzWingB) || 1
+  const uxWingB = dxWingB / lenWingB
+  const uzWingB = dzWingB / lenWingB
+
+  // Hoisted once outside the hot sampler closure (0 allocations per call)
+  const wingSegs: ReadonlyArray<{
+    p0: readonly [number, number]
+    ux: number
+    uz: number
+    len: number
+  }> = [
+    { p0: wingStartPt, ux: uxWingA, uz: uzWingA, len: lenWingA },
+    { p0: wingMidPt, ux: uxWingB, uz: uzWingB, len: lenWingB },
+  ]
+  // Exact AABB around wing polyline `[5]->[6]->[7]` padded by 61m: outside this box,
+  // both `minAbsWingDist >= 61 > 60` and `rKnee >= 61 > 58`, so wing/knee carving is strictly zero.
+  const wingMinX = Math.min(wingStartPt[0], wingMidPt[0], kneePt[0]) - 61.0
+  const wingMaxX = Math.max(wingStartPt[0], wingMidPt[0], kneePt[0]) + 61.0
+  const wingMinZ = Math.min(wingStartPt[1], wingMidPt[1], kneePt[1]) - 61.0
+  const wingMaxZ = Math.max(wingStartPt[1], wingMidPt[1], kneePt[1]) + 61.0
+
+  const phAnchor = world.landmarks.powerhouse
+  const nwUx = -uzCh
+  const nwUz = uxCh
+  const phCx = phAnchor.x + uxCh * 8.5 + nwUx * 3.0
+  const phCz = phAnchor.z + uzCh * 8.5 + nwUz * 3.0
+
+  // Precomputed terrestrial compound terrace pads (preserves exact `world.getTerrainHeight(x, z)` at centers!)
+  const terracePadIds = [
+    { lm: world.landmarks.la_ca_quan_cafe, rInner: 8.5, rOuter: 19.0, maxCut: 1.8 },
+    { lm: world.landmarks.na_hang_camping, rInner: 10.5, rOuter: 22.0, maxCut: 1.2 },
+    { lm: world.landmarks.substation_220kv, rInner: 34.0, rOuter: 54.0, maxCut: 2.2 },
+    { lm: world.landmarks.tay_homestead_west_1, rInner: 7.5, rOuter: 15.5, maxCut: 1.3 },
+    { lm: world.landmarks.tay_homestead_west_2, rInner: 7.5, rOuter: 15.5, maxCut: 1.3 },
+    { lm: world.landmarks.tay_homestead_west_3, rInner: 7.5, rOuter: 15.5, maxCut: 1.3 },
+    { lm: world.landmarks.tay_homestead_west_4, rInner: 7.5, rOuter: 15.5, maxCut: 1.3 },
+    { lm: world.landmarks.tay_homestead_south_1, rInner: 7.5, rOuter: 15.5, maxCut: 1.3 },
+    { lm: world.landmarks.tay_homestead_south_2, rInner: 7.5, rOuter: 15.5, maxCut: 1.3 },
+    { lm: world.landmarks.tay_homestead_south_3, rInner: 7.5, rOuter: 15.5, maxCut: 1.3 },
+  ]
+  const terracePads = [
+    ...terracePadIds.map((p) => ({
+      x: p.lm.x,
+      z: p.lm.z,
+      centerY: world.getTerrainHeight(p.lm.x, p.lm.z),
+      rInner: p.rInner,
+      rOuter: p.rOuter,
+      maxCut: p.maxCut,
+    })),
+    { x: -584, z: 254, centerY: world.getTerrainHeight(-584, 254), rInner: 8.5, rOuter: 17.0, maxCut: 1.4 },
+    { x: -598, z: 274, centerY: world.getTerrainHeight(-598, 274), rInner: 5.5, rOuter: 12.0, maxCut: 1.1 },
+    { x: -622, z: 246, centerY: world.getTerrainHeight(-622, 246), rInner: 5.5, rOuter: 12.0, maxCut: 1.1 },
+    { x: -576, z: 236, centerY: world.getTerrainHeight(-576, 236), rInner: 8.0, rOuter: 16.5, maxCut: 1.6 },
+  ]
+  let padMinX = Infinity
+  let padMaxX = -Infinity
+  let padMinZ = Infinity
+  let padMaxZ = -Infinity
+  for (let i = 0; i < terracePads.length; i++) {
+    const tp = terracePads[i]
+    if (tp.x - tp.rOuter < padMinX) padMinX = tp.x - tp.rOuter
+    if (tp.x + tp.rOuter > padMaxX) padMaxX = tp.x + tp.rOuter
+    if (tp.z - tp.rOuter < padMinZ) padMinZ = tp.z - tp.rOuter
+    if (tp.z + tp.rOuter > padMaxZ) padMaxZ = tp.z + tp.rOuter
+  }
+
+  return (x: number, z: number): number => {
+    let h = world.getTerrainHeight(x, z)
+
+    // 1. Recess DEM strictly INSIDE the NW concrete ski-jump spillway chute (`latCh <= 39.8m`),
+    //    and cap overhanging outer chute flanks (`latCh = 39.2..62.0m`) WITHOUT ever lifting
+    //    `wallShoulderY` into a ridge at the chute toe or Dividing Mole neck!
+    const rxCh = x - weirPt[0]
+    const rzCh = z - weirPt[1]
+    const sCh = rxCh * uxCh + rzCh * uzCh
+    const seLatCh = rxCh * uzCh - rzCh * uxCh
+    const latCh = Math.abs(seLatCh)
+    if (sCh > -6.0 && sCh < maxChuteReach && latCh < 62.0) {
+      let chuteFloorTarget = 80.0
+      if (sCh <= 8.0) {
+        chuteFloorTarget = 80.0
+      } else if (sCh <= 56.0) {
+        chuteFloorTarget = THREE.MathUtils.lerp(80.0, 48.0, (sCh - 8.0) / 48.0)
+      } else if (sCh <= 84.0) {
+        chuteFloorTarget = 45.8
+      } else {
+        chuteFloorTarget = THREE.MathUtils.lerp(
+          45.8,
+          37.0,
+          THREE.MathUtils.clamp((sCh - 84.0) / 16.0, 0, 1),
+        )
+      }
+
+      if (latCh < 40.2) {
+        const wLong =
+          THREE.MathUtils.smoothstep(sCh, -6.0, 4.0) *
+          (1.0 - THREE.MathUtils.smoothstep(sCh, maxChuteReach - 14.0, maxChuteReach))
+        const wLat = 1.0 - THREE.MathUtils.smoothstep(latCh, 36.8, 40.2)
+        const w = wLong * wLat
+        if (w > 0.001) {
+          h = THREE.MathUtils.lerp(h, Math.min(h, chuteFloorTarget), w)
+        }
+      } else if (sCh > 2.0 && sCh < 92.0 && !world.isTailraceWater(x, z) && !world.isReservoirWater(x, z)) {
+        const wLongSh =
+          THREE.MathUtils.smoothstep(sCh, 2.0, 12.0) *
+          (1.0 - THREE.MathUtils.smoothstep(sCh, 76.0, 92.0))
+        const wLatSh =
+          THREE.MathUtils.smoothstep(latCh, 39.2, 41.5) *
+          (1.0 - THREE.MathUtils.smoothstep(latCh, 46.0, 62.0))
+        const wSh = wLongSh * wLatSh * 0.72
+        if (wSh > 0.001) {
+          const wallShoulderCapY = Math.max(world.TAILRACE_WATER_Y + 5.5, chuteFloorTarget + 7.2)
+          h = THREE.MathUtils.lerp(h, Math.min(h, wallShoulderCapY), wSh)
+        }
+      }
+    }
+
+    // 2. Recess DEM bulge inside the SE CFRD 1:1.45 stone riprap slope (`kneePt -> seEndPt`),
+    //    the Powerhouse-to-knee rockfill wing (`damCrestPolyline[5] -> kneePt`), AND the radial convex fan at `kneePt`!
+    const rxSe = x - kneePt[0]
+    const rzSe = z - kneePt[1]
+    const sSe = rxSe * uxSe + rzSe * uzSe
+    const dDownSe = -rxSe * uzSe + rzSe * uxSe
+    if (sSe > -6.0 && sSe < lenSe - 12.0 && dDownSe > 5.0 && dDownSe < 60.0) {
+      const wLong =
+        THREE.MathUtils.smoothstep(sSe, -6.0, 6.0) *
+        (1.0 - THREE.MathUtils.smoothstep(sSe, lenSe - 24.0, lenSe - 12.0))
+      const wDown =
+        THREE.MathUtils.smoothstep(dDownSe, 5.0, 9.0) *
+        (1.0 - THREE.MathUtils.smoothstep(dDownSe, 52.0, 60.0))
+      const w = wLong * wDown
+      if (w > 0.001) {
+        const riprapSlopeY = 96.5 - (dDownSe - 5.5) / 1.45 - 2.6
+        h = THREE.MathUtils.lerp(h, Math.min(h, riprapSlopeY), w)
+      }
+    }
+
+    if (x >= wingMinX && x <= wingMaxX && z >= wingMinZ && z <= wingMaxZ) {
+      // Compute true closest perpendicular distance to the 2-segment wing polyline `[5]->[6]->[7]`
+      // so concave turns NEVER carve inside `±5.2m` of the adjacent crest road segment!
+      let minAbsWingDist = Infinity
+      let bestSignedDownWing = -999.0
+      let bestAlongOk = false
+      for (let wi = 0; wi < wingSegs.length; wi++) {
+        const ws = wingSegs[wi]
+        const rxW = x - ws.p0[0]
+        const rzW = z - ws.p0[1]
+        const sClamped = THREE.MathUtils.clamp(rxW * ws.ux + rzW * ws.uz, 0, ws.len)
+        const cxW = ws.p0[0] + ws.ux * sClamped
+        const czW = ws.p0[1] + ws.uz * sClamped
+        const dSeg = Math.hypot(x - cxW, z - czW)
+        if (dSeg < minAbsWingDist) {
+          minAbsWingDist = dSeg
+          bestSignedDownWing = -(x - cxW) * ws.uz + (z - czW) * ws.ux
+          const rawS = rxW * ws.ux + rzW * ws.uz
+          bestAlongOk = (wi > 0 || rawS > 2.0) && (wi < wingSegs.length - 1 || rawS < ws.len + 16.0)
+        }
+      }
+      if (bestAlongOk && bestSignedDownWing > 5.0 && minAbsWingDist > 5.0 && minAbsWingDist < 60.0) {
+        const wDownW =
+          THREE.MathUtils.smoothstep(minAbsWingDist, 5.0, 8.2) *
+          (1.0 - THREE.MathUtils.smoothstep(minAbsWingDist, 50.0, 60.0))
+        if (wDownW > 0.001) {
+          const wingSlopeY = 96.5 - Math.max(0, minAbsWingDist - 5.2) / 1.45 - 3.4
+          h = THREE.MathUtils.lerp(h, Math.min(h, wingSlopeY), wDownW)
+        }
+      }
+
+      // Radial convex bend recession at `kneePt` (`[7]`) strictly outside `5.0m` crest core
+      const rKnee = Math.hypot(rxSe, rzSe)
+      if (rKnee > 5.0 && rKnee < 58.0 && (dDownSe > 3.5 || bestSignedDownWing > 3.5)) {
+        const wKnee =
+          THREE.MathUtils.smoothstep(rKnee, 5.0, 8.5) *
+          (1.0 - THREE.MathUtils.smoothstep(rKnee, 50.0, 58.0))
+        if (wKnee > 0.001) {
+          const kneeSlopeY = 96.5 - (rKnee - 5.5) / 1.45 - 3.2
+          h = THREE.MathUtils.lerp(h, Math.min(h, kneeSlopeY), wKnee)
+        }
+      }
+    }
+
+    // 3. Powerhouse draft-tube forebay, rear stepped Intake Retaining Headwall cut, & SE bank shoulder grading
+    const rxPh = x - phCx
+    const rzPh = z - phCz
+    const phLocalX = rxPh * nwUx + rzPh * nwUz
+    const phLocalZ = rxPh * uxCh + rzPh * uzCh
+    if (phLocalX > -45.0 && phLocalX < 25.0 && phLocalZ > 16.5 && phLocalZ < 48.0) {
+      const wPx =
+        THREE.MathUtils.smoothstep(phLocalX, -45.0, -40.0) *
+        (1.0 - THREE.MathUtils.smoothstep(phLocalX, 20.0, 25.0))
+      const wPz =
+        THREE.MathUtils.smoothstep(phLocalZ, 16.5, 20.0) *
+        (1.0 - THREE.MathUtils.smoothstep(phLocalZ, 40.0, 48.0))
+      const wP = wPx * wPz
+      if (wP > 0.001) {
+        h = THREE.MathUtils.lerp(h, Math.min(h, 39.2), wP)
+      }
+    } else if (phLocalX > -47.0 && phLocalX < 49.0 && phLocalZ > -52.0 && phLocalZ < -19.5) {
+      const wIx =
+        THREE.MathUtils.smoothstep(phLocalX, -47.0, -41.0) *
+        (1.0 - THREE.MathUtils.smoothstep(phLocalX, 43.0, 49.0))
+      const wIz =
+        THREE.MathUtils.smoothstep(phLocalZ, -52.0, -46.0) *
+        (1.0 - THREE.MathUtils.smoothstep(phLocalZ, -22.5, -19.5))
+      const wI = wIx * wIz
+      if (wI > 0.001) {
+        const uBack = THREE.MathUtils.clamp((-phLocalZ - 20.0) / 32.0, 0, 1)
+        const intakeCutY = 47.0 + uBack * 44.5
+        h = THREE.MathUtils.lerp(h, Math.min(h, intakeCutY), wI)
+      }
+    } else if (
+      phLocalX > 43.0 &&
+      phLocalX < 74.0 &&
+      phLocalZ > -18.0 &&
+      phLocalZ < 15.0 &&
+      !world.isTailraceWater(x, z)
+    ) {
+      const wBx =
+        THREE.MathUtils.smoothstep(phLocalX, 43.0, 47.5) *
+        (1.0 - THREE.MathUtils.smoothstep(phLocalX, 62.0, 74.0))
+      const wBz =
+        THREE.MathUtils.smoothstep(phLocalZ, -18.0, -12.0) *
+        (1.0 - THREE.MathUtils.smoothstep(phLocalZ, 9.5, 15.0))
+      const wB = wBx * wBz * 0.65
+      if (wB > 0.001) {
+        h = THREE.MathUtils.lerp(h, 53.0, wB)
+      }
+    }
+
+    // 4. Gentle perimeter terrace collar easing around terrestrial compounds (`centerY` strictly unchanged!)
+    if (x >= padMinX && x <= padMaxX && z >= padMinZ && z <= padMaxZ) {
+      for (let i = 0; i < terracePads.length; i++) {
+        const tp = terracePads[i]
+        const dxT = x - tp.x
+        const dzT = z - tp.z
+        if (Math.abs(dxT) > tp.rOuter || Math.abs(dzT) > tp.rOuter) continue
+        const r = Math.hypot(dxT, dzT)
+        if (r > 1.5 && r < tp.rOuter && !world.isTailraceWater(x, z) && !world.isReservoirWater(x, z)) {
+          const wIn = THREE.MathUtils.smoothstep(r, 1.5, tp.rInner * 0.55)
+          const wOut = 1.0 - THREE.MathUtils.smoothstep(r, tp.rInner, tp.rOuter)
+          const wPad = wIn * wOut * 0.68
+          if (wPad > 0.001) {
+            const clampedTarget = THREE.MathUtils.clamp(tp.centerY, h - tp.maxCut, h + tp.maxCut * 0.65)
+            h = THREE.MathUtils.lerp(h, clampedTarget, wPad)
+          }
+        }
+      }
+    }
+
+    // 5. Keep open-channel reservoir shoal vertices submerged (`<= RESERVOIR_WATER_Y - 1.8m`)
+    if (
+      world.isReservoirWater(x, z) &&
+      world.isReservoirWater(x + 8, z) &&
+      world.isReservoirWater(x - 8, z) &&
+      world.isReservoirWater(x, z + 8) &&
+      world.isReservoirWater(x, z - 8)
+    ) {
+      h = Math.min(h, world.RESERVOIR_WATER_Y - 1.85)
+    }
+
+    return h
+  }
+}
 
 export interface NaHangCollisionAndInteractTestApi {
   dropPlayerAt: (
@@ -216,6 +518,7 @@ declare global {
     __naHangFlyImmediate?: (presetId: string) => void
     __naHangFocusArtisan?: (idOrIndex: string | number, immediate?: boolean) => boolean
     __naHangFocusMillView?: (view: MillWorkshopFocusView, immediate?: boolean) => void
+    __naHangSetCinemaShot?: (shotIndex: number, immediate?: boolean) => void
     __naHangSetMillSluice?: (opening01: number) => void
     __naHangSetDamGates?: (opening01: number) => void
     __naHangSetCutaway?: (open: boolean | number) => void
@@ -607,6 +910,10 @@ export function World3DCanvas({
     if (typeof window === 'undefined') return false
     return new URLSearchParams(window.location.search).get('capture') === '1'
   })
+  const [isSimHudMode] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false
+    return new URLSearchParams(window.location.search).get('simhud') === '1'
+  })
   const [bootCinema] = useState<{ active: boolean; shotIndex: number }>(normalizeCinemaQueryBoot)
 
   const worldModel = useMemo(() => getNaHangWorldModel(), [])
@@ -802,273 +1109,15 @@ export function World3DCanvas({
     controls.target.copy(presets.overview.target)
     controls.update()
 
-    // Precompute spillway chute & SE CFRD rockfill prism axes so DEM never pokes through 3D hero faces
-    const weirPt = world.spillwayProfile.weirCenter
-    const chuteEndPt = world.spillwayProfile.chuteEnd
-    const dxCh = chuteEndPt[0] - weirPt[0]
-    const dzCh = chuteEndPt[1] - weirPt[1]
-    const lenCh = Math.hypot(dxCh, dzCh) || 1
-    const uxCh = dxCh / lenCh
-    const uzCh = dzCh / lenCh
-
-    const kneePt = world.damCrestPolyline[7]
-    const seEndPt = world.damCrestPolyline[world.damCrestPolyline.length - 1]
-    const dxSe = seEndPt[0] - kneePt[0]
-    const dzSe = seEndPt[1] - kneePt[1]
-    const lenSe = Math.hypot(dxSe, dzSe) || 1
-    const uxSe = dxSe / lenSe
-    const uzSe = dzSe / lenSe
-
-    const wingStartPt = world.damCrestPolyline[5]
-    const wingMidPt = world.damCrestPolyline[6]
-    const dxWingA = wingMidPt[0] - wingStartPt[0]
-    const dzWingA = wingMidPt[1] - wingStartPt[1]
-    const lenWingA = Math.hypot(dxWingA, dzWingA) || 1
-    const uxWingA = dxWingA / lenWingA
-    const uzWingA = dzWingA / lenWingA
-
-    const dxWingB = kneePt[0] - wingMidPt[0]
-    const dzWingB = kneePt[1] - wingMidPt[1]
-    const lenWingB = Math.hypot(dxWingB, dzWingB) || 1
-    const uxWingB = dxWingB / lenWingB
-    const uzWingB = dzWingB / lenWingB
-
-    const phAnchor = world.landmarks.powerhouse
-    const nwUx = -uzCh
-    const nwUz = uxCh
-    const phCx = phAnchor.x + uxCh * 8.5 + nwUx * 3.0
-    const phCz = phAnchor.z + uzCh * 8.5 + nwUz * 3.0
-
-    // Precomputed terrestrial compound terrace pads (preserves exact `world.getTerrainHeight(x, z)` at centers!)
-    const terracePadIds = [
-      { lm: world.landmarks.la_ca_quan_cafe, rInner: 8.5, rOuter: 19.0, maxCut: 1.8 },
-      { lm: world.landmarks.na_hang_camping, rInner: 10.5, rOuter: 22.0, maxCut: 1.2 },
-      { lm: world.landmarks.substation_220kv, rInner: 34.0, rOuter: 54.0, maxCut: 2.2 },
-      { lm: world.landmarks.tay_homestead_west_1, rInner: 7.5, rOuter: 15.5, maxCut: 1.3 },
-      { lm: world.landmarks.tay_homestead_west_2, rInner: 7.5, rOuter: 15.5, maxCut: 1.3 },
-      { lm: world.landmarks.tay_homestead_west_3, rInner: 7.5, rOuter: 15.5, maxCut: 1.3 },
-      { lm: world.landmarks.tay_homestead_west_4, rInner: 7.5, rOuter: 15.5, maxCut: 1.3 },
-      { lm: world.landmarks.tay_homestead_south_1, rInner: 7.5, rOuter: 15.5, maxCut: 1.3 },
-      { lm: world.landmarks.tay_homestead_south_2, rInner: 7.5, rOuter: 15.5, maxCut: 1.3 },
-      { lm: world.landmarks.tay_homestead_south_3, rInner: 7.5, rOuter: 15.5, maxCut: 1.3 },
-    ]
-    const terracePads = [
-      ...terracePadIds.map((p) => ({
-        x: p.lm.x,
-        z: p.lm.z,
-        centerY: world.getTerrainHeight(p.lm.x, p.lm.z),
-        rInner: p.rInner,
-        rOuter: p.rOuter,
-        maxCut: p.maxCut,
-      })),
-      { x: -584, z: 254, centerY: world.getTerrainHeight(-584, 254), rInner: 8.5, rOuter: 17.0, maxCut: 1.4 },
-      { x: -598, z: 274, centerY: world.getTerrainHeight(-598, 274), rInner: 5.5, rOuter: 12.0, maxCut: 1.1 },
-      { x: -622, z: 246, centerY: world.getTerrainHeight(-622, 246), rInner: 5.5, rOuter: 12.0, maxCut: 1.1 },
-      { x: -576, z: 236, centerY: world.getTerrainHeight(-576, 236), rInner: 8.0, rOuter: 16.5, maxCut: 1.6 },
-    ]
-
-    const sampleCarvedTerrainHeight = (x: number, z: number): number => {
-      let h = world.getTerrainHeight(x, z)
-
-      // 1. Recess DEM strictly INSIDE the NW concrete ski-jump spillway chute (`latCh <= 39.8m`),
-      //    and cap overhanging outer chute flanks (`latCh = 39.2..62.0m`) WITHOUT ever lifting
-      //    `wallShoulderY` into a ridge at the chute toe or Dividing Mole neck!
-      const rxCh = x - weirPt[0]
-      const rzCh = z - weirPt[1]
-      const sCh = rxCh * uxCh + rzCh * uzCh
-      const seLatCh = rxCh * uzCh - rzCh * uxCh
-      const latCh = Math.abs(seLatCh)
-      const maxChuteReach = Math.max(lenCh + 14.0, 138.0)
-      if (sCh > -6.0 && sCh < maxChuteReach && latCh < 62.0) {
-        let chuteFloorTarget = 80.0
-        if (sCh <= 8.0) {
-          chuteFloorTarget = 80.0
-        } else if (sCh <= 56.0) {
-          chuteFloorTarget = THREE.MathUtils.lerp(80.0, 48.0, (sCh - 8.0) / 48.0)
-        } else if (sCh <= 84.0) {
-          chuteFloorTarget = 45.8
-        } else {
-          chuteFloorTarget = THREE.MathUtils.lerp(
-            45.8,
-            37.0,
-            THREE.MathUtils.clamp((sCh - 84.0) / 16.0, 0, 1),
-          )
-        }
-
-        if (latCh < 40.2) {
-          const wLong =
-            THREE.MathUtils.smoothstep(sCh, -6.0, 4.0) *
-            (1.0 - THREE.MathUtils.smoothstep(sCh, maxChuteReach - 14.0, maxChuteReach))
-          const wLat = 1.0 - THREE.MathUtils.smoothstep(latCh, 36.8, 40.2)
-          const w = wLong * wLat
-          if (w > 0.001) {
-            h = THREE.MathUtils.lerp(h, Math.min(h, chuteFloorTarget), w)
-          }
-        } else if (sCh > 2.0 && sCh < 92.0 && !world.isTailraceWater(x, z) && !world.isReservoirWater(x, z)) {
-          const wLongSh =
-            THREE.MathUtils.smoothstep(sCh, 2.0, 12.0) *
-            (1.0 - THREE.MathUtils.smoothstep(sCh, 76.0, 92.0))
-          const wLatSh =
-            THREE.MathUtils.smoothstep(latCh, 39.2, 41.5) *
-            (1.0 - THREE.MathUtils.smoothstep(latCh, 46.0, 62.0))
-          const wSh = wLongSh * wLatSh * 0.72
-          if (wSh > 0.001) {
-            const wallShoulderCapY = Math.max(world.TAILRACE_WATER_Y + 5.5, chuteFloorTarget + 7.2)
-            h = THREE.MathUtils.lerp(h, Math.min(h, wallShoulderCapY), wSh)
-          }
-        }
-      }
-
-      // 2. Recess DEM bulge inside the SE CFRD 1:1.45 stone riprap slope (`kneePt -> seEndPt`),
-      //    the Powerhouse-to-knee rockfill wing (`damCrestPolyline[5] -> kneePt`), AND the radial convex fan at `kneePt`!
-      const rxSe = x - kneePt[0]
-      const rzSe = z - kneePt[1]
-      const sSe = rxSe * uxSe + rzSe * uzSe
-      const dDownSe = -rxSe * uzSe + rzSe * uxSe
-      if (sSe > -6.0 && sSe < lenSe - 12.0 && dDownSe > 5.0 && dDownSe < 60.0) {
-        const wLong = THREE.MathUtils.smoothstep(sSe, -6.0, 6.0) * (1.0 - THREE.MathUtils.smoothstep(sSe, lenSe - 24.0, lenSe - 12.0))
-        const wDown = THREE.MathUtils.smoothstep(dDownSe, 5.0, 9.0) * (1.0 - THREE.MathUtils.smoothstep(dDownSe, 52.0, 60.0))
-        const w = wLong * wDown
-        if (w > 0.001) {
-          const riprapSlopeY = 96.5 - (dDownSe - 5.5) / 1.45 - 2.6
-          h = THREE.MathUtils.lerp(h, Math.min(h, riprapSlopeY), w)
-        }
-      }
-
-      const wingSegs: ReadonlyArray<{
-        p0: readonly [number, number]
-        ux: number
-        uz: number
-        len: number
-      }> = [
-        { p0: wingStartPt, ux: uxWingA, uz: uzWingA, len: lenWingA },
-        { p0: wingMidPt, ux: uxWingB, uz: uzWingB, len: lenWingB },
-      ]
-      // Compute true closest perpendicular distance to the 2-segment wing polyline `[5]->[6]->[7]`
-      // so concave turns NEVER carve inside `±5.2m` of the adjacent crest road segment!
-      let minAbsWingDist = Infinity
-      let bestSignedDownWing = -999.0
-      let bestAlongOk = false
-      for (let wi = 0; wi < wingSegs.length; wi++) {
-        const ws = wingSegs[wi]
-        const rxW = x - ws.p0[0]
-        const rzW = z - ws.p0[1]
-        const sClamped = THREE.MathUtils.clamp(rxW * ws.ux + rzW * ws.uz, 0, ws.len)
-        const cxW = ws.p0[0] + ws.ux * sClamped
-        const czW = ws.p0[1] + ws.uz * sClamped
-        const dSeg = Math.hypot(x - cxW, z - czW)
-        if (dSeg < minAbsWingDist) {
-          minAbsWingDist = dSeg
-          bestSignedDownWing = -(x - cxW) * ws.uz + (z - czW) * ws.ux
-          const rawS = rxW * ws.ux + rzW * ws.uz
-          bestAlongOk = (wi > 0 || rawS > 2.0) && (wi < wingSegs.length - 1 || rawS < ws.len + 16.0)
-        }
-      }
-      if (bestAlongOk && bestSignedDownWing > 5.0 && minAbsWingDist > 5.0 && minAbsWingDist < 60.0) {
-        const wDownW =
-          THREE.MathUtils.smoothstep(minAbsWingDist, 5.0, 8.2) *
-          (1.0 - THREE.MathUtils.smoothstep(minAbsWingDist, 50.0, 60.0))
-        if (wDownW > 0.001) {
-          const wingSlopeY = 96.5 - Math.max(0, minAbsWingDist - 5.2) / 1.45 - 3.4
-          h = THREE.MathUtils.lerp(h, Math.min(h, wingSlopeY), wDownW)
-        }
-      }
-
-      // Radial convex bend recession at `kneePt` (`[7]`) strictly outside `5.0m` crest core
-      const rKnee = Math.hypot(rxSe, rzSe)
-      if (rKnee > 5.0 && rKnee < 58.0 && (dDownSe > 3.5 || bestSignedDownWing > 3.5)) {
-        const wKnee =
-          THREE.MathUtils.smoothstep(rKnee, 5.0, 8.5) *
-          (1.0 - THREE.MathUtils.smoothstep(rKnee, 50.0, 58.0))
-        if (wKnee > 0.001) {
-          const kneeSlopeY = 96.5 - (rKnee - 5.5) / 1.45 - 3.2
-          h = THREE.MathUtils.lerp(h, Math.min(h, kneeSlopeY), wKnee)
-        }
-      }
-
-      // 3. Powerhouse draft-tube forebay, rear stepped Intake Retaining Headwall cut, & SE bank shoulder grading
-      const rxPh = x - phCx
-      const rzPh = z - phCz
-      const phLocalX = rxPh * nwUx + rzPh * nwUz
-      const phLocalZ = rxPh * uxCh + rzPh * uzCh
-      if (phLocalX > -45.0 && phLocalX < 25.0 && phLocalZ > 16.5 && phLocalZ < 48.0) {
-        const wPx =
-          THREE.MathUtils.smoothstep(phLocalX, -45.0, -40.0) *
-          (1.0 - THREE.MathUtils.smoothstep(phLocalX, 20.0, 25.0))
-        const wPz =
-          THREE.MathUtils.smoothstep(phLocalZ, 16.5, 20.0) *
-          (1.0 - THREE.MathUtils.smoothstep(phLocalZ, 40.0, 48.0))
-        const wP = wPx * wPz
-        if (wP > 0.001) {
-          h = THREE.MathUtils.lerp(h, Math.min(h, 39.2), wP)
-        }
-      } else if (phLocalX > -47.0 && phLocalX < 49.0 && phLocalZ > -52.0 && phLocalZ < -19.5) {
-        const wIx =
-          THREE.MathUtils.smoothstep(phLocalX, -47.0, -41.0) *
-          (1.0 - THREE.MathUtils.smoothstep(phLocalX, 43.0, 49.0))
-        const wIz =
-          THREE.MathUtils.smoothstep(phLocalZ, -52.0, -46.0) *
-          (1.0 - THREE.MathUtils.smoothstep(phLocalZ, -22.5, -19.5))
-        const wI = wIx * wIz
-        if (wI > 0.001) {
-          const uBack = THREE.MathUtils.clamp((-phLocalZ - 20.0) / 32.0, 0, 1)
-          const intakeCutY = 47.0 + uBack * 44.5
-          h = THREE.MathUtils.lerp(h, Math.min(h, intakeCutY), wI)
-        }
-      } else if (
-        phLocalX > 43.0 &&
-        phLocalX < 74.0 &&
-        phLocalZ > -18.0 &&
-        phLocalZ < 15.0 &&
-        !world.isTailraceWater(x, z)
-      ) {
-        const wBx =
-          THREE.MathUtils.smoothstep(phLocalX, 43.0, 47.5) *
-          (1.0 - THREE.MathUtils.smoothstep(phLocalX, 62.0, 74.0))
-        const wBz =
-          THREE.MathUtils.smoothstep(phLocalZ, -18.0, -12.0) *
-          (1.0 - THREE.MathUtils.smoothstep(phLocalZ, 9.5, 15.0))
-        const wB = wBx * wBz * 0.65
-        if (wB > 0.001) {
-          h = THREE.MathUtils.lerp(h, 53.0, wB)
-        }
-      }
-
-      // 4. Gentle perimeter terrace collar easing around terrestrial compounds (`centerY` strictly unchanged!)
-      for (let i = 0; i < terracePads.length; i++) {
-        const tp = terracePads[i]
-        const dxT = x - tp.x
-        const dzT = z - tp.z
-        if (Math.abs(dxT) > tp.rOuter || Math.abs(dzT) > tp.rOuter) continue
-        const r = Math.hypot(dxT, dzT)
-        if (r > 1.5 && r < tp.rOuter && !world.isTailraceWater(x, z) && !world.isReservoirWater(x, z)) {
-          const wIn = THREE.MathUtils.smoothstep(r, 1.5, tp.rInner * 0.55)
-          const wOut = 1.0 - THREE.MathUtils.smoothstep(r, tp.rInner, tp.rOuter)
-          const wPad = wIn * wOut * 0.68
-          if (wPad > 0.001) {
-            const clampedTarget = THREE.MathUtils.clamp(tp.centerY, h - tp.maxCut, h + tp.maxCut * 0.65)
-            h = THREE.MathUtils.lerp(h, clampedTarget, wPad)
-          }
-        }
-      }
-
-      // 5. Keep open-channel reservoir shoal vertices submerged (`<= RESERVOIR_WATER_Y - 1.8m`)
-      if (
-        world.isReservoirWater(x, z) &&
-        world.isReservoirWater(x + 8, z) &&
-        world.isReservoirWater(x - 8, z) &&
-        world.isReservoirWater(x, z + 8) &&
-        world.isReservoirWater(x, z - 8)
-      ) {
-        h = Math.min(h, world.RESERVOIR_WATER_Y - 1.85)
-      }
-
-      return h
-    }
+    // Precomputed zero-GC carved terrain height sampler (hoisted wingSegs + AABB guards)
+    const sampleCarvedTerrainHeight = createCarvedTerrainHeightSampler(world)
 
     // Forward reference so `terrainAccess.isStructureFootprint` uses exact assembled footprints
     let assemblyRef: WorldAssemblySystem | null = null
     const normalScratch = new THREE.Vector3()
+    const nonNaturalLandmarks = Object.values(world.landmarks).filter(
+      (lm) => lm.category !== 'natural_feature',
+    )
     const terrainAccess: NaHangTerrainAccess = {
       worldWidthM: world.WORLD_WIDTH_M,
       worldDepthM: world.WORLD_DEPTH_M,
@@ -1088,8 +1137,8 @@ export function World3DCanvas({
       getRoadDistance: (x, z) => world.queryRoadNearest(x, z).distanceM,
       isStructureFootprint: (x, z) => {
         if (assemblyRef) return assemblyRef.isStructureFootprint(x, z)
-        for (const lm of Object.values(world.landmarks)) {
-          if (lm.category === 'natural_feature') continue
+        for (let i = 0; i < nonNaturalLandmarks.length; i++) {
+          const lm = nonNaturalLandmarks[i]
           if (
             Math.abs(x - lm.x) <= lm.footprintM[0] * 0.56 + 6 &&
             Math.abs(z - lm.z) <= lm.footprintM[1] * 0.56 + 6
@@ -1151,6 +1200,7 @@ export function World3DCanvas({
       sharedUniforms,
       meadowClearings: assemblySys.meadowClearings,
       fieldsSpec: NAHANG_FIELDS_SPEC,
+      chunkedMeadowsOnly: true,
     })
     scene.add(foliageSys.group)
 
@@ -1966,6 +2016,15 @@ export function World3DCanvas({
       return 0.0
     }
 
+    const interactiveUpdateScratch = {
+      dt: 0,
+      elapsedSec: 0,
+      player: interactivePlayerScratch,
+      rainIntensity: 0,
+      wetness: 0,
+      cameraPos: camera.position,
+    }
+
     const syncInteractiveWorldZeroGC = (dt: number, absTimeSec: number): void => {
       if (playerSys.getPosition(_playerPos)) {
         const groundY = collisionSys.sampleTrueWalkableSurfaceY(
@@ -2000,15 +2059,11 @@ export function World3DCanvas({
         hasPrevPlayerFrame = false
       }
 
-      const rainInt = computeRainIntensityZeroGC()
-      interactiveSys.update({
-        dt,
-        elapsedSec: absTimeSec,
-        player: interactivePlayerScratch,
-        rainIntensity: rainInt,
-        wetness: sharedUniforms.uWetness.value,
-        cameraPos: camera.position,
-      })
+      interactiveUpdateScratch.dt = dt
+      interactiveUpdateScratch.elapsedSec = absTimeSec
+      interactiveUpdateScratch.rainIntensity = computeRainIntensityZeroGC()
+      interactiveUpdateScratch.wetness = sharedUniforms.uWetness.value
+      interactiveSys.update(interactiveUpdateScratch)
 
       const prompt = interactiveSys.getActivePrompt()
       const nextKey = prompt ? `${prompt.id}|${prompt.actionLabel}` : ''
@@ -2072,6 +2127,8 @@ export function World3DCanvas({
       }
     }
 
+    const shadowRecompileMats = new Set<THREE.Material>()
+
     const applySceneQualityTier = (rawTier: 'fast' | 'balanced' | 'high'): void => {
       balancedSubscaled = false
       lowFpsConsecutiveWindows = 0
@@ -2093,21 +2150,38 @@ export function World3DCanvas({
 
       sharedUniforms.uQualityLevel.value = tier === 'fast' ? 0 : tier === 'balanced' ? 1 : 2
 
+      const prevShadowEnabled = renderer.shadowMap.enabled
+      const prevShadowType = renderer.shadowMap.type
       const nextShadowEnabled = tier !== 'fast'
-      renderer.shadowMap.type = tier === 'high' ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap
+      const nextShadowType = tier === 'high' ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap
+      renderer.shadowMap.enabled = nextShadowEnabled
+      renderer.shadowMap.type = nextShadowType
       renderer.shadowMap.autoUpdate = tier === 'high'
-      if (renderer.shadowMap.enabled !== nextShadowEnabled) {
-        renderer.shadowMap.enabled = nextShadowEnabled
+
+      // Only mark unique shadow-receiving MeshStandardMaterials for shader recompile when
+      // a shadow-map shader define (`USE_SHADOWMAP` or `SHADOWMAP_TYPE_*`) actually changes.
+      const shadowDefinesChanged =
+        prevShadowEnabled !== nextShadowEnabled ||
+        (nextShadowEnabled && prevShadowType !== nextShadowType)
+      if (shadowDefinesChanged) {
+        shadowRecompileMats.clear()
         scene.traverse((obj) => {
-          if (!(obj instanceof THREE.Mesh)) return
-          const mats = Array.isArray(obj.material) ? obj.material : [obj.material]
-          for (let i = 0; i < mats.length; i++) {
-            const m = mats[i]
-            if (m instanceof THREE.MeshStandardMaterial) {
-              m.needsUpdate = true
+          if (!(obj instanceof THREE.Mesh) || !obj.receiveShadow) return
+          const mat = obj.material
+          if (Array.isArray(mat)) {
+            for (let i = 0; i < mat.length; i++) {
+              const m = mat[i]
+              if (m instanceof THREE.MeshStandardMaterial && !shadowRecompileMats.has(m)) {
+                shadowRecompileMats.add(m)
+                m.needsUpdate = true
+              }
             }
+          } else if (mat instanceof THREE.MeshStandardMaterial && !shadowRecompileMats.has(mat)) {
+            shadowRecompileMats.add(mat)
+            mat.needsUpdate = true
           }
         })
+        shadowRecompileMats.clear()
         renderer.shadowMap.needsUpdate = true
       } else if (nextShadowEnabled) {
         renderer.shadowMap.needsUpdate = true
@@ -2250,6 +2324,9 @@ export function World3DCanvas({
     }
     window.__naHangFocusMillView = (view: MillWorkshopFocusView, immediate = true) => {
       focusMillView(view, immediate)
+    }
+    window.__naHangSetCinemaShot = (shotIndex: number, immediate = true) => {
+      setCinematicModeRuntime(true, shotIndex, immediate)
     }
     window.__naHangSetMillSluice = (opening01: number) => {
       const clamped = Math.max(0, Math.min(1, opening01))
@@ -3200,9 +3277,23 @@ export function World3DCanvas({
       }
     }
 
+    const audioUpdateScratch = {
+      dt: 0,
+      elapsedSec: 0,
+      camera,
+      diurnal: skySys.getDiurnalPreset(),
+      nocturnalFactor: 0,
+      weather: skySys.getWeather(),
+      windStrength: 0,
+      windDirX: 0,
+      windDirZ: 0,
+      rainIntensity: 0,
+      spillwayFlowRate: 0,
+      coupledMechanics: assemblySys.mechanics.snapshot,
+      player: playerAudioScratch,
+    }
+
     const pumpSpatialAudio = (dt: number): void => {
-      const activeWeather = skySys.getWeather()
-      const rainTarget = computeRainIntensityZeroGC()
       if (interactivePlayerScratch.active) {
         playerAudioScratch.active = true
         playerAudioScratch.x = interactivePlayerScratch.x
@@ -3216,21 +3307,18 @@ export function World3DCanvas({
         playerAudioScratch.isRunning = false
       }
       const mechSnap = assemblySys.mechanics.snapshot
-      audioSys.update({
-        dt,
-        elapsedSec: simElapsedSec,
-        camera,
-        diurnal: skySys.getDiurnalPreset(),
-        nocturnalFactor: skySys.getNocturnalFactor(),
-        weather: activeWeather,
-        windStrength: sharedUniforms.uWindStrength.value,
-        windDirX: sharedUniforms.uWindDir.value.x,
-        windDirZ: sharedUniforms.uWindDir.value.y,
-        rainIntensity: rainTarget,
-        spillwayFlowRate: 0.05 + 0.92 * mechSnap.spillwayDischarge01,
-        coupledMechanics: mechSnap,
-        player: playerAudioScratch,
-      })
+      audioUpdateScratch.dt = dt
+      audioUpdateScratch.elapsedSec = simElapsedSec
+      audioUpdateScratch.diurnal = skySys.getDiurnalPreset()
+      audioUpdateScratch.nocturnalFactor = skySys.getNocturnalFactor()
+      audioUpdateScratch.weather = skySys.getWeather()
+      audioUpdateScratch.windStrength = sharedUniforms.uWindStrength.value
+      audioUpdateScratch.windDirX = sharedUniforms.uWindDir.value.x
+      audioUpdateScratch.windDirZ = sharedUniforms.uWindDir.value.y
+      audioUpdateScratch.rainIntensity = computeRainIntensityZeroGC()
+      audioUpdateScratch.spillwayFlowRate = 0.05 + 0.92 * mechSnap.spillwayDischarge01
+      audioUpdateScratch.coupledMechanics = mechSnap
+      audioSys.update(audioUpdateScratch)
     }
 
     const runHeadlessStep = (totalRawDtSec: number, nowMs: number): void => {
@@ -3301,6 +3389,8 @@ export function World3DCanvas({
       headlessTickCount++
     }
 
+    let lastCompassHeadingTenth = NaN
+
     const animate = (nowMs: number): void => {
       if (isRuntimeHeadless) {
         rafId = 0
@@ -3339,12 +3429,19 @@ export function World3DCanvas({
       renderer.render(scene, camera)
       renderFrameCount++
 
-      // Live rotating Compass Rose SVG update via DOM ref (`0` React re-renders!)
+      // Live rotating Compass Rose SVG update via DOM ref (`0` React re-renders, dirty-checked for 0 DOM writes when stationary)
       if (compassDialRef.current) {
         camera.getWorldDirection(_camForward)
         // North is `-Z`: heading 0 deg when looking `-Z`, +90 deg when looking `+X` (East)
         const headingDeg = (Math.atan2(_camForward.x, -_camForward.z) * 180) / Math.PI
-        compassDialRef.current.setAttribute('transform', `rotate(${(-headingDeg).toFixed(1)} 16 16)`)
+        const headingTenth = Math.round(-headingDeg * 10)
+        if (headingTenth !== lastCompassHeadingTenth) {
+          lastCompassHeadingTenth = headingTenth
+          compassDialRef.current.setAttribute(
+            'transform',
+            `rotate(${(headingTenth * 0.1).toFixed(1)} 16 16)`,
+          )
+        }
       }
 
       // Throttled Player & Coupled Mechanics Telemetry HUD (`~4.5 Hz` UI, `<= 0.7 Hz` API)
@@ -3556,6 +3653,7 @@ export function World3DCanvas({
       delete window.__naHangFlyImmediate
       delete window.__naHangFocusArtisan
       delete window.__naHangFocusMillView
+      delete window.__naHangSetCinemaShot
       delete window.__naHangSetMillSluice
       delete window.__naHangSetDamGates
       delete window.__naHangSetCutaway
@@ -3923,9 +4021,9 @@ export function World3DCanvas({
     >
       <div ref={hostRef} className="w-full h-full" />
 
-      {/* Progressive-Disclosure Spatial HUD & Drop Wizard (<= 12% viewport occlusion; hidden in ?capture=1) */}
+      {/* Progressive-Disclosure Spatial HUD & Drop Wizard (<= 12% viewport occlusion; hidden in ?capture=1 unless ?simhud=1) */}
       <WorldHudShell
-        visible={!isCaptureMode}
+        visible={!isCaptureMode || isSimHudMode}
         rendererName="Three.js"
         graphicsApi="WebGL"
         diurnal={diurnal}
@@ -3980,7 +4078,7 @@ export function World3DCanvas({
         onSelectPreset={handleSelectPreset}
         telemetry={{
           fps: telemetry.fps,
-          agents: agents?.length ?? 14,
+          agents: agents?.length || DEFAULT_NA_HANG_ROSTER.length,
           spatialVoices: telemetry.activeSpatialVoices,
         }}
         telemetryText={

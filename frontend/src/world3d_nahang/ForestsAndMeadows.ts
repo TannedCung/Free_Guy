@@ -86,6 +86,13 @@ export interface ForestsAndMeadowsOptions {
   fieldsSpec?: NaHangFieldsSpecLike
   /** Maximum instanced grass tufts across clearings, hillsides, verges & banks (default: 52000) */
   maxGrassTufts?: number
+  /**
+   * When true (live camera-culled runtime such as `World3DCanvas`), skip allocating
+   * redundant monolithic `grassMeadowMesh`/`meadowWildflowerMesh`/`meadowFernMesh` GPU buffers
+   * (~63k matrices & colors) because spatial `meadowChunkRecords` render all meadows once
+   * `cameraPos` is supplied. Defaults to `false` so unit tests inspecting global meshes remain exact.
+   */
+  chunkedMeadowsOnly?: boolean
 }
 
 interface SharedMeadowPaletteSpec {
@@ -123,16 +130,23 @@ interface Round2BreezeSpecExtension {
   readonly wildflowerDrifts?: Partial<SharedWildflowerDriftsSpec>
 }
 
+let _cachedWindRisesMeadowConfig: {
+  palette: SharedMeadowPaletteSpec
+  blade: SharedBladeProfileSpec
+  wildflowers: SharedWildflowerDriftsSpec
+} | null = null
+
 function getWindRisesMeadowConfig(): {
   palette: SharedMeadowPaletteSpec
   blade: SharedBladeProfileSpec
   wildflowers: SharedWildflowerDriftsSpec
 } {
+  if (_cachedWindRisesMeadowConfig) return _cachedWindRisesMeadowConfig
   const ext = GHIBLI_BREEZE_AND_KOMOREBI_SPEC as unknown as Round2BreezeSpecExtension
   const mp = ext.meadowPalette
   const bp = ext.bladeProfile
   const wd = ext.wildflowerDrifts
-  return {
+  _cachedWindRisesMeadowConfig = {
     palette: {
       rootViridianHex: mp?.rootViridianHex ?? '#356f30',
       troughEmeraldHex: mp?.troughEmeraldHex ?? '#448537',
@@ -160,6 +174,7 @@ function getWindRisesMeadowConfig(): {
       whiteTipHeightScale: wd?.whiteTipHeightScale ?? 1.15,
     },
   }
+  return _cachedWindRisesMeadowConfig
 }
 
 export interface ForestsAndMeadowsSystem {
@@ -177,6 +192,7 @@ export interface ForestsAndMeadowsSystem {
   readonly canopySunbeamAnchors: ReadonlyArray<CanopySunbeamAnchor>
   setInteractor(x: number, y: number, z: number, active: boolean, radiusM?: number): void
   applyQualityTier?: (tier: 'fast' | 'balanced' | 'high') => void
+  getChunkSyncStats?: () => { runs: number; skips: number }
   update(dt: number, timeSec: number, cameraPos?: THREE.Vector3): void
   dispose(): void
 }
@@ -3329,6 +3345,9 @@ interface FoliageChunkRecord {
   maxY: number
   minZ: number
   maxZ: number
+  centerX: number
+  centerY: number
+  centerZ: number
 }
 
 function buildSpatialChunkedInstancedLayer(
@@ -3358,16 +3377,19 @@ function buildSpatialChunkedInstancedLayer(
       maxY: 0,
       minZ: 0,
       maxZ: 0,
+      centerX: 0,
+      centerY: 0,
+      centerZ: 0,
     })
     return fallback
   }
 
-  const buckets = new Map<string, { cx: number; cz: number; list: InstanceTransformColor[] }>()
+  const buckets = new Map<number, { cx: number; cz: number; list: InstanceTransformColor[] }>()
   for (let i = 0; i < items.length; i++) {
     const it = items[i]
     const cx = Math.floor(it.x / chunkSizeM)
     const cz = Math.floor(it.z / chunkSizeM)
-    const key = `${cx}:${cz}`
+    const key = (cx + 4096) * 8192 + (cz + 4096)
     let bucket = buckets.get(key)
     if (!bucket) {
       bucket = { cx, cz, list: [] }
@@ -3386,18 +3408,27 @@ function buildSpatialChunkedInstancedLayer(
     }
 
     const bb = mesh.boundingBox
+    const minX = bb ? bb.min.x : bucket.cx * chunkSizeM
+    const maxX = bb ? bb.max.x : (bucket.cx + 1) * chunkSizeM
+    const minY = bb ? bb.min.y : 0
+    const maxY = bb ? bb.max.y : 200
+    const minZ = bb ? bb.min.z : bucket.cz * chunkSizeM
+    const maxZ = bb ? bb.max.z : (bucket.cz + 1) * chunkSizeM
     chunkRecords.push({
       mesh,
       kind,
       baseCastShadow: castShadow,
       lod0Geom: geom,
       lod1Geom,
-      minX: bb ? bb.min.x : bucket.cx * chunkSizeM,
-      maxX: bb ? bb.max.x : (bucket.cx + 1) * chunkSizeM,
-      minY: bb ? bb.min.y : 0,
-      maxY: bb ? bb.max.y : 200,
-      minZ: bb ? bb.min.z : bucket.cz * chunkSizeM,
-      maxZ: bb ? bb.max.z : (bucket.cz + 1) * chunkSizeM,
+      minX,
+      maxX,
+      minY,
+      maxY,
+      minZ,
+      maxZ,
+      centerX: (minX + maxX) * 0.5,
+      centerY: (minY + maxY) * 0.5,
+      centerZ: (minZ + maxZ) * 0.5,
     })
   })
 
@@ -3419,6 +3450,9 @@ interface MeadowChunkRecord {
   maxY: number
   minZ: number
   maxZ: number
+  centerX: number
+  centerY: number
+  centerZ: number
 }
 
 function buildMeadowChunkedLayer(
@@ -3429,16 +3463,17 @@ function buildMeadowChunkedLayer(
   kind: MeadowChunkKind,
   group: THREE.Group,
   meadowChunkRecords: MeadowChunkRecord[],
-  lod1Geom?: THREE.BufferGeometry
+  lod1Geom?: THREE.BufferGeometry,
+  initialVisible = false
 ): void {
   if (items.length === 0) return
 
-  const buckets = new Map<string, { cx: number; cz: number; list: InstanceTransformColor[] }>()
+  const buckets = new Map<number, { cx: number; cz: number; list: InstanceTransformColor[] }>()
   for (let i = 0; i < items.length; i++) {
     const it = items[i]
     const cx = Math.floor(it.x / MEADOW_CHUNK_SIZE_M)
     const cz = Math.floor(it.z / MEADOW_CHUNK_SIZE_M)
-    const key = `${cx}:${cz}`
+    const key = (cx + 4096) * 8192 + (cz + 4096)
     let bucket = buckets.get(key)
     if (!bucket) {
       bucket = { cx, cz, list: [] }
@@ -3451,23 +3486,32 @@ function buildMeadowChunkedLayer(
     const permutedBucket = permuteForUniformTierScaling(bucket.list)
     const chunkName = `${baseName}_c${bucket.cx}_${bucket.cz}`
     const mesh = populateInstancedMesh(lod0Geom, mat, permutedBucket, chunkName, false)
-    // Stay hidden until cameraPos arrives so unit tests reading unculled global meshes remain exact
-    mesh.visible = false
+    // Stay hidden until cameraPos arrives unless running in chunkedMeadowsOnly mode
+    mesh.visible = initialVisible
     group.add(mesh)
 
     const bb = mesh.boundingBox
+    const minX = bb ? bb.min.x : bucket.cx * MEADOW_CHUNK_SIZE_M
+    const maxX = bb ? bb.max.x : (bucket.cx + 1) * MEADOW_CHUNK_SIZE_M
+    const minY = bb ? bb.min.y : 0
+    const maxY = bb ? bb.max.y : 200
+    const minZ = bb ? bb.min.z : bucket.cz * MEADOW_CHUNK_SIZE_M
+    const maxZ = bb ? bb.max.z : (bucket.cz + 1) * MEADOW_CHUNK_SIZE_M
     meadowChunkRecords.push({
       mesh,
       kind,
       baseCount: permutedBucket.length,
       lod0Geom,
       lod1Geom,
-      minX: bb ? bb.min.x : bucket.cx * MEADOW_CHUNK_SIZE_M,
-      maxX: bb ? bb.max.x : (bucket.cx + 1) * MEADOW_CHUNK_SIZE_M,
-      minY: bb ? bb.min.y : 0,
-      maxY: bb ? bb.max.y : 200,
-      minZ: bb ? bb.min.z : bucket.cz * MEADOW_CHUNK_SIZE_M,
-      maxZ: bb ? bb.max.z : (bucket.cz + 1) * MEADOW_CHUNK_SIZE_M,
+      minX,
+      maxX,
+      minY,
+      maxY,
+      minZ,
+      maxZ,
+      centerX: (minX + maxX) * 0.5,
+      centerY: (minY + maxY) * 0.5,
+      centerZ: (minZ + maxZ) * 0.5,
     })
   })
 }
@@ -4473,9 +4517,12 @@ export function createNaHangForestsAndMeadows(
     })
   }
 
-  const grassList = permuteForUniformTierScaling(rawGrassList)
-  const wildflowerList = permuteForUniformTierScaling(rawWildflowerList)
-  const fernList = permuteForUniformTierScaling(rawFernList)
+  const chunkedMeadowsOnly = options.chunkedMeadowsOnly ?? false
+  const grassList = chunkedMeadowsOnly ? rawGrassList : permuteForUniformTierScaling(rawGrassList)
+  const wildflowerList = chunkedMeadowsOnly
+    ? rawWildflowerList
+    : permuteForUniformTierScaling(rawWildflowerList)
+  const fernList = chunkedMeadowsOnly ? rawFernList : permuteForUniformTierScaling(rawFernList)
 
   // Build Geometries & Materials
   const crownGeomA = buildBroadleafCrownGeometry('cho_chi_wide')
@@ -4661,35 +4708,68 @@ export function createNaHangForestsAndMeadows(
     BANANA_CHUNK_SIZE_M
   )
 
-  // Single 1-draw-call GPU-instanced meadow layers (permits O(1) zero-GC quality tier count scaling: 100% / 65% / 32%)
-  const grassMeadowMesh = populateInstancedMesh(
-    grassGeom,
-    grassMaterial,
-    grassList,
-    'NaHangGroundBlendedRibbonGrass',
-    false
-  )
-  group.add(grassMeadowMesh)
+  const baseGrassCount = grassList.length
+  const baseWildflowerCount = wildflowerList.length
+  const baseFernCount = fernList.length
 
-  const meadowWildflowerMesh = populateInstancedMesh(
-    wildflowerGeom,
-    wildflowerMaterial,
-    wildflowerList,
-    'NaHangMeadowWildflowers',
-    false
-  )
-  group.add(meadowWildflowerMesh)
+  const createMeadowMetadataStub = (
+    geom: THREE.BufferGeometry,
+    mat: THREE.Material,
+    name: string,
+    reportedCount: number
+  ): THREE.InstancedMesh => {
+    const stub = new THREE.InstancedMesh(geom, mat, 1)
+    stub.name = name
+    stub.count = reportedCount
+    stub.visible = false
+    stub.castShadow = false
+    stub.receiveShadow = true
+    stub.matrixAutoUpdate = false
+    return stub
+  }
 
-  const meadowFernMesh = populateInstancedMesh(
-    fernGeom,
-    fernMaterial,
-    fernList,
-    'NaHangMeadowFernAndShrubs',
-    false
-  )
-  group.add(meadowFernMesh)
+  // Monolithic meadow InstancedMeshes are skipped when `chunkedMeadowsOnly` is enabled (live camera-culled runtime),
+  // saving ~4.2 MB of duplicate Float32Array/GPU instance buffers and ~63k matrix compositions during boot.
+  const grassMeadowMesh = chunkedMeadowsOnly
+    ? createMeadowMetadataStub(grassGeom, grassMaterial, 'NaHangGroundBlendedRibbonGrass', baseGrassCount)
+    : populateInstancedMesh(
+        grassGeom,
+        grassMaterial,
+        grassList,
+        'NaHangGroundBlendedRibbonGrass',
+        false
+      )
+  if (!chunkedMeadowsOnly) {
+    group.add(grassMeadowMesh)
+  }
 
-  // 180m × 180m 2-Ring spatial meadow chunks (LOD0 15-blade close-up <= 52m, LOD1 3-blade midground, > 215m culled)
+  const meadowWildflowerMesh = chunkedMeadowsOnly
+    ? createMeadowMetadataStub(wildflowerGeom, wildflowerMaterial, 'NaHangMeadowWildflowers', baseWildflowerCount)
+    : populateInstancedMesh(
+        wildflowerGeom,
+        wildflowerMaterial,
+        wildflowerList,
+        'NaHangMeadowWildflowers',
+        false
+      )
+  if (!chunkedMeadowsOnly) {
+    group.add(meadowWildflowerMesh)
+  }
+
+  const meadowFernMesh = chunkedMeadowsOnly
+    ? createMeadowMetadataStub(fernGeom, fernMaterial, 'NaHangMeadowFernAndShrubs', baseFernCount)
+    : populateInstancedMesh(
+        fernGeom,
+        fernMaterial,
+        fernList,
+        'NaHangMeadowFernAndShrubs',
+        false
+      )
+  if (!chunkedMeadowsOnly) {
+    group.add(meadowFernMesh)
+  }
+
+  // 48m × 48m spatial meadow chunks (LOD0 15-blade close-up, LOD1 3-blade midground, far culled)
   const meadowChunkRecords: MeadowChunkRecord[] = []
   buildMeadowChunkedLayer(
     grassGeom,
@@ -4699,7 +4779,8 @@ export function createNaHangForestsAndMeadows(
     'grass',
     group,
     meadowChunkRecords,
-    grassGeomLod1
+    grassGeomLod1,
+    chunkedMeadowsOnly
   )
   buildMeadowChunkedLayer(
     wildflowerGeom,
@@ -4709,7 +4790,8 @@ export function createNaHangForestsAndMeadows(
     'wildflower',
     group,
     meadowChunkRecords,
-    wildflowerGeomLod1
+    wildflowerGeomLod1,
+    chunkedMeadowsOnly
   )
   buildMeadowChunkedLayer(
     fernGeom,
@@ -4718,12 +4800,10 @@ export function createNaHangForestsAndMeadows(
     'NaHangMeadowFernChunk',
     'fern',
     group,
-    meadowChunkRecords
+    meadowChunkRecords,
+    undefined,
+    chunkedMeadowsOnly
   )
-
-  const baseGrassCount = grassList.length
-  const baseWildflowerCount = wildflowerList.length
-  const baseFernCount = fernList.length
 
   group.matrixAutoUpdate = false
   group.updateMatrix()
@@ -4733,6 +4813,18 @@ export function createNaHangForestsAndMeadows(
   let camX = 0
   let camY = 0
   let camZ = 0
+
+  // Camera-motion dirty tracking: skip scanning all meadow/canopy chunks when camera is stationary
+  // (0.10m squared threshold is sub-pixel against 48m-200m chunks and 23m-320m LOD thresholds).
+  const CAMERA_SYNC_EPS_SQ = 0.01
+  let lastSyncHasCam = false
+  let lastSyncX = NaN
+  let lastSyncY = NaN
+  let lastSyncZ = NaN
+  let lastSyncTier: 'fast' | 'balanced' | 'high' | null = null
+  let chunksDirty = true
+  let chunkSyncRuns = 0
+  let chunkSyncSkips = 0
 
   const syncMeadowQualityScale = (): void => {
     const ms = GHIBLI_BREEZE_AND_KOMOREBI_SPEC.meadowScatter
@@ -4745,7 +4837,7 @@ export function createNaHangForestsAndMeadows(
     meadowFernMesh.count =
       baseFernCount === 0 ? 0 : Math.max(1, Math.round(baseFernCount * tierScale))
 
-    if (!hasCameraPos) {
+    if (!hasCameraPos && !chunkedMeadowsOnly) {
       grassMeadowMesh.visible = grassMeadowMesh.count > 0
       meadowWildflowerMesh.visible = meadowWildflowerMesh.count > 0
       meadowFernMesh.visible = meadowFernMesh.count > 0
@@ -4756,7 +4848,29 @@ export function createNaHangForestsAndMeadows(
     }
   }
 
-  const syncChunksToCamera = (): void => {
+  const syncChunksToCamera = (force = false): void => {
+    if (
+      !force &&
+      !chunksDirty &&
+      lastSyncHasCam === hasCameraPos &&
+      lastSyncTier === qualityTier &&
+      (!hasCameraPos ||
+        (camX - lastSyncX) * (camX - lastSyncX) +
+          (camY - lastSyncY) * (camY - lastSyncY) +
+          (camZ - lastSyncZ) * (camZ - lastSyncZ) <
+          CAMERA_SYNC_EPS_SQ)
+    ) {
+      chunkSyncSkips++
+      return
+    }
+    chunkSyncRuns++
+    chunksDirty = false
+    lastSyncHasCam = hasCameraPos
+    lastSyncX = camX
+    lastSyncY = camY
+    lastSyncZ = camZ
+    lastSyncTier = qualityTier
+
     const ms = GHIBLI_BREEZE_AND_KOMOREBI_SPEC.meadowScatter
     const tierScale =
       qualityTier === 'high' ? 1.0 : qualityTier === 'balanced' ? ms.balancedScale : ms.fastScale
@@ -4778,11 +4892,24 @@ export function createNaHangForestsAndMeadows(
     const fernMaxSq = isFast ? 56 * 56 : isBalanced ? 60 * 60 : 240 * 240
 
     if (!hasCameraPos) {
-      grassMeadowMesh.visible = grassMeadowMesh.count > 0
-      meadowWildflowerMesh.visible = meadowWildflowerMesh.count > 0
-      meadowFernMesh.visible = meadowFernMesh.count > 0
-      for (let i = 0; i < meadowChunkRecords.length; i++) {
-        meadowChunkRecords[i].mesh.visible = false
+      if (chunkedMeadowsOnly) {
+        grassMeadowMesh.visible = false
+        meadowWildflowerMesh.visible = false
+        meadowFernMesh.visible = false
+        for (let i = 0; i < meadowChunkRecords.length; i++) {
+          const rec = meadowChunkRecords[i]
+          rec.mesh.visible = rec.baseCount > 0
+          if (rec.baseCount > 0) {
+            rec.mesh.count = Math.max(1, Math.round(rec.baseCount * tierScale))
+          }
+        }
+      } else {
+        grassMeadowMesh.visible = grassMeadowMesh.count > 0
+        meadowWildflowerMesh.visible = meadowWildflowerMesh.count > 0
+        meadowFernMesh.visible = meadowFernMesh.count > 0
+        for (let i = 0; i < meadowChunkRecords.length; i++) {
+          meadowChunkRecords[i].mesh.visible = false
+        }
       }
     } else {
       grassMeadowMesh.visible = false
@@ -4808,9 +4935,9 @@ export function createNaHangForestsAndMeadows(
         else if (camZ > rec.maxZ) dz = camZ - rec.maxZ
 
         const distSq = dx * dx + dy * dy + dz * dz
-        const dcx = camX - (rec.minX + rec.maxX) * 0.5
-        const dcy = camY - (rec.minY + rec.maxY) * 0.5
-        const dcz = camZ - (rec.minZ + rec.maxZ) * 0.5
+        const dcx = camX - rec.centerX
+        const dcy = camY - rec.centerY
+        const dcz = camZ - rec.centerZ
         const centerDistSq = dcx * dcx + dcy * dcy + dcz * dcz
         if (rec.kind === 'grass') {
           if (distSq > grassMaxSq) {
@@ -4877,9 +5004,9 @@ export function createNaHangForestsAndMeadows(
       else if (camZ > rec.maxZ) dz = camZ - rec.maxZ
 
       const distSq = dx * dx + dy * dy + dz * dz
-      const dcx = camX - (rec.minX + rec.maxX) * 0.5
-      const dcy = camY - (rec.minY + rec.maxY) * 0.5
-      const dcz = camZ - (rec.minZ + rec.maxZ) * 0.5
+      const dcx = camX - rec.centerX
+      const dcy = camY - rec.centerY
+      const dcz = camZ - rec.centerZ
       const centerDistSq = dcx * dcx + dcy * dcy + dcz * dcz
       const visible =
         rec.kind === 'trunk'
@@ -4909,9 +5036,15 @@ export function createNaHangForestsAndMeadows(
 
   const applyQualityTier = (tier: 'fast' | 'balanced' | 'high'): void => {
     qualityTier = tier
+    chunksDirty = true
     syncMeadowQualityScale()
-    syncChunksToCamera()
+    syncChunksToCamera(true)
   }
+
+  const getChunkSyncStats = (): { runs: number; skips: number } => ({
+    runs: chunkSyncRuns,
+    skips: chunkSyncSkips,
+  })
 
   const setInteractor = (
     x: number,
@@ -4993,6 +5126,7 @@ export function createNaHangForestsAndMeadows(
     canopySunbeamAnchors,
     setInteractor,
     applyQualityTier,
+    getChunkSyncStats,
     update,
     dispose,
   }

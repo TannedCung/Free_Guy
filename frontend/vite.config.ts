@@ -1,4 +1,5 @@
 import fs from 'node:fs'
+import type { OutgoingHttpHeader, OutgoingHttpHeaders, ServerResponse } from 'node:http'
 import path from 'node:path'
 import { defineConfig } from 'vitest/config'
 import type { Plugin } from 'vite'
@@ -28,37 +29,121 @@ if (process.env.VITE_HTTPS === '1' && !httpsConfig) {
   )
 }
 
-function unityBrotliHeadersPlugin(): Plugin {
-  const applyBrotliHeaders = (
-    url: string | undefined,
-    setHeader: (name: string, value: string) => void,
-  ) => {
-    if (!url || !url.startsWith('/unity-build/')) return
-    const clean = url.split('?')[0]
-    if (clean.endsWith('.wasm.br')) {
-      setHeader('Content-Encoding', 'br')
-      setHeader('Content-Type', 'application/wasm')
-    } else if (clean.endsWith('.js.br')) {
-      setHeader('Content-Encoding', 'br')
-      setHeader('Content-Type', 'application/javascript')
-    } else if (clean.endsWith('.data.br')) {
-      setHeader('Content-Encoding', 'br')
-      setHeader('Content-Type', 'application/octet-stream')
+export interface UnityBrotliHeaders {
+  contentEncoding: 'br'
+  contentType: 'application/wasm' | 'application/javascript' | 'application/octet-stream'
+}
+
+export function resolveUnityBrotliHeaders(url: string | undefined): UnityBrotliHeaders | null {
+  if (!url || !url.startsWith('/unity-build/')) return null
+  const clean = url.split('?')[0]
+  if (clean.endsWith('.wasm.unityweb') || clean.endsWith('.wasm.br')) {
+    return { contentEncoding: 'br', contentType: 'application/wasm' }
+  }
+  if (
+    clean.endsWith('.framework.js.unityweb') ||
+    clean.endsWith('.js.unityweb') ||
+    clean.endsWith('.js.br')
+  ) {
+    return { contentEncoding: 'br', contentType: 'application/javascript' }
+  }
+  if (clean.endsWith('.data.unityweb') || clean.endsWith('.data.br')) {
+    return { contentEncoding: 'br', contentType: 'application/octet-stream' }
+  }
+  return null
+}
+
+function stripContentHeaders(headers: OutgoingHttpHeaders): OutgoingHttpHeaders {
+  const cleaned: OutgoingHttpHeaders = {}
+  for (const [key, value] of Object.entries(headers)) {
+    const lower = key.toLowerCase()
+    if (lower !== 'content-type' && lower !== 'content-encoding') {
+      cleaned[key] = value
     }
   }
+  return cleaned
+}
 
+function extractContentType(
+  headers: OutgoingHttpHeaders | OutgoingHttpHeader[] | undefined,
+  res: ServerResponse,
+): string {
+  if (headers && typeof headers === 'object' && !Array.isArray(headers)) {
+    for (const [key, value] of Object.entries(headers)) {
+      if (key.toLowerCase() === 'content-type' && value !== undefined) {
+        return Array.isArray(value) ? value.join(', ') : String(value)
+      }
+    }
+  }
+  const existing = res.getHeader('content-type')
+  if (existing === undefined) return ''
+  return Array.isArray(existing) ? existing.join(', ') : String(existing)
+}
+
+function applyUnityBrotliHeadersMiddleware(
+  req: { url?: string },
+  res: ServerResponse,
+  next: () => void,
+): void {
+  const matched = resolveUnityBrotliHeaders(req.url)
+  if (!matched) {
+    next()
+    return
+  }
+
+  // Intercept writeHead so static middleware (sirv in vite dev/preview) cannot
+  // overwrite Content-Type with application/octet-stream for .unityweb payloads,
+  // while leaving SPA index.html (text/html) and 4xx/5xx error responses untouched.
+  const origWriteHead = res.writeHead.bind(res)
+  res.writeHead = ((
+    statusCode: number,
+    statusMessageOrHeaders?: string | OutgoingHttpHeaders | OutgoingHttpHeader[],
+    maybeHeaders?: OutgoingHttpHeaders | OutgoingHttpHeader[],
+  ) => {
+    const rawHeaders =
+      typeof statusMessageOrHeaders === 'string' ? maybeHeaders : statusMessageOrHeaders
+    const contentType = extractContentType(rawHeaders, res).toLowerCase()
+    const isHtmlFallback = contentType.includes('text/html')
+
+    if (statusCode >= 200 && statusCode < 400 && !isHtmlFallback) {
+      res.setHeader('Content-Encoding', matched.contentEncoding)
+      res.setHeader('Content-Type', matched.contentType)
+      if (typeof statusMessageOrHeaders === 'string') {
+        const sanitized =
+          maybeHeaders && typeof maybeHeaders === 'object' && !Array.isArray(maybeHeaders)
+            ? stripContentHeaders(maybeHeaders)
+            : maybeHeaders
+        return origWriteHead(statusCode, statusMessageOrHeaders, sanitized)
+      }
+      const sanitized =
+        statusMessageOrHeaders &&
+        typeof statusMessageOrHeaders === 'object' &&
+        !Array.isArray(statusMessageOrHeaders)
+          ? stripContentHeaders(statusMessageOrHeaders)
+          : statusMessageOrHeaders
+      return origWriteHead(statusCode, sanitized)
+    }
+
+    if (typeof statusMessageOrHeaders === 'string') {
+      return origWriteHead(statusCode, statusMessageOrHeaders, maybeHeaders)
+    }
+    return origWriteHead(statusCode, statusMessageOrHeaders)
+  }) as typeof res.writeHead
+
+  next()
+}
+
+function unityBrotliHeadersPlugin(): Plugin {
   return {
     name: 'freeguy-unity-brotli-headers',
     configureServer(server) {
       server.middlewares.use((req, res, next) => {
-        applyBrotliHeaders(req.url, (k, v) => res.setHeader(k, v))
-        next()
+        applyUnityBrotliHeadersMiddleware(req, res, next)
       })
     },
     configurePreviewServer(server) {
       server.middlewares.use((req, res, next) => {
-        applyBrotliHeaders(req.url, (k, v) => res.setHeader(k, v))
-        next()
+        applyUnityBrotliHeadersMiddleware(req, res, next)
       })
     },
   }

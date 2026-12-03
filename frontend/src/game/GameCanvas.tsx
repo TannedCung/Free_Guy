@@ -5,6 +5,97 @@ import type { Agent } from '../api/simulations'
 // Asset base path (served from frontend/public/assets/)
 const ASSETS = '/assets/the_ville/visuals'
 const TILE_WIDTH = 32
+const MIN_CAMERA_ZOOM = 0.25
+const MAX_CAMERA_ZOOM = 2.0
+const DEFAULT_CANVAS_WIDTH = 1280
+const DEFAULT_CANVAS_HEIGHT = 720
+
+export interface TilesetRangeLike {
+  firstgid: number
+  total: number
+}
+
+export interface TilemapLayerDataLike {
+  data: ReadonlyArray<ReadonlyArray<{ index: number } | null | undefined>>
+}
+
+/**
+ * Resolves the exact subset of tilesets actually referenced by non-empty tiles in a tilemap layer.
+ * Avoids binding all 15 tilesets on every layer (reduces bindings on `the_ville_jan7.json` from 137 to 42).
+ */
+// eslint-disable-next-line react-refresh/only-export-components
+export function resolveUsedTilesetsForLayer<T extends TilesetRangeLike>(
+  layerData: TilemapLayerDataLike | null | undefined,
+  candidateTilesets: ReadonlyArray<T>,
+): T[] {
+  if (!layerData || !Array.isArray(layerData.data) || candidateTilesets.length === 0) {
+    return [...candidateTilesets]
+  }
+  const used = new Set<T>()
+  const rows = layerData.data
+  for (let r = 0; r < rows.length; r++) {
+    const row = rows[r]
+    if (!row) continue
+    for (let c = 0; c < row.length; c++) {
+      const tile = row[c]
+      if (!tile || tile.index <= 0) continue
+      const idx = tile.index
+      for (let t = 0; t < candidateTilesets.length; t++) {
+        const ts = candidateTilesets[t]
+        if (idx >= ts.firstgid && idx < ts.firstgid + ts.total) {
+          used.add(ts)
+          break
+        }
+      }
+    }
+  }
+  return used.size > 0 ? candidateTilesets.filter((ts) => used.has(ts)) : [...candidateTilesets]
+}
+
+/**
+ * Computes a viewport-sized Phaser canvas dimension from the host element, avoiding
+ * allocating a hardcoded 4300×2800 (12 MP) WebGL framebuffer.
+ */
+// eslint-disable-next-line react-refresh/only-export-components
+export function computeCanvasViewportSize(
+  clientWidth: number,
+  clientHeight: number,
+): { width: number; height: number } {
+  const width = clientWidth > 0 ? Math.round(clientWidth) : DEFAULT_CANVAS_WIDTH
+  const height = clientHeight > 0 ? Math.round(clientHeight) : DEFAULT_CANVAS_HEIGHT
+  return { width: Math.max(1, width), height: Math.max(1, height) }
+}
+
+/**
+ * Updates a Phaser text label's position and text only when they actually change,
+ * avoiding per-frame Canvas2D re-rasterization and WebGL texture re-uploads.
+ */
+// eslint-disable-next-line react-refresh/only-export-components
+export function syncAgentLabelIfDirty(
+  label: {
+    x: number
+    y: number
+    text: string
+    setPosition(x: number, y: number): unknown
+    setText(value: string): unknown
+  } | undefined,
+  nextX: number,
+  nextY: number,
+  nextText: string,
+): { moved: boolean; textUpdated: boolean } {
+  if (!label) return { moved: false, textUpdated: false }
+  let moved = false
+  let textUpdated = false
+  if (label.x !== nextX || label.y !== nextY) {
+    label.setPosition(nextX, nextY)
+    moved = true
+  }
+  if (label.text !== nextText) {
+    label.setText(nextText)
+    textUpdated = true
+  }
+  return { moved, textUpdated }
+}
 
 // ─── Bridge: shared mutable state between React and Phaser ───────────────────
 
@@ -219,21 +310,32 @@ export default function GameCanvas({
         walls,
       ].filter((t): t is Phaser.Tilemaps.Tileset => t !== null)
 
-      map.createLayer('Bottom Ground', tileset_group_1, 0, 0)
-      map.createLayer('Exterior Ground', tileset_group_1, 0, 0)
-      map.createLayer('Exterior Decoration L1', tileset_group_1, 0, 0)
-      map.createLayer('Exterior Decoration L2', tileset_group_1, 0, 0)
-      map.createLayer('Interior Ground', tileset_group_1, 0, 0)
+      const layerTilesets = (name: string) =>
+        resolveUsedTilesetsForLayer(map.getLayer(name), tileset_group_1)
+
+      map.createLayer('Bottom Ground', layerTilesets('Bottom Ground'), 0, 0)
+      map.createLayer('Exterior Ground', layerTilesets('Exterior Ground'), 0, 0)
+      map.createLayer('Exterior Decoration L1', layerTilesets('Exterior Decoration L1'), 0, 0)
+      map.createLayer('Exterior Decoration L2', layerTilesets('Exterior Decoration L2'), 0, 0)
+      map.createLayer('Interior Ground', layerTilesets('Interior Ground'), 0, 0)
       map.createLayer(
         'Wall',
-        [CuteRPG_Field_C, walls].filter((t): t is Phaser.Tilemaps.Tileset => t !== null),
+        resolveUsedTilesetsForLayer(
+          map.getLayer('Wall'),
+          [CuteRPG_Field_C, walls].filter((t): t is Phaser.Tilemaps.Tileset => t !== null),
+        ),
         0,
         0,
       )
-      map.createLayer('Interior Furniture L1', tileset_group_1, 0, 0)
-      const interiorFurnitureL2 = map.createLayer('Interior Furniture L2 ', tileset_group_1, 0, 0)
-      const foregroundL1 = map.createLayer('Foreground L1', tileset_group_1, 0, 0)
-      const foregroundL2 = map.createLayer('Foreground L2', tileset_group_1, 0, 0)
+      map.createLayer('Interior Furniture L1', layerTilesets('Interior Furniture L1'), 0, 0)
+      const interiorFurnitureL2 = map.createLayer(
+        'Interior Furniture L2 ',
+        layerTilesets('Interior Furniture L2 '),
+        0,
+        0,
+      )
+      const foregroundL1 = map.createLayer('Foreground L1', layerTilesets('Foreground L1'), 0, 0)
+      const foregroundL2 = map.createLayer('Foreground L2', layerTilesets('Foreground L2'), 0, 0)
       foregroundL1?.setDepth(2)
       foregroundL2?.setDepth(2)
       interiorFurnitureL2?.setDepth(1)
@@ -291,11 +393,13 @@ export default function GameCanvas({
         repeat: -1,
       })
 
-      // Camera: follows invisible player sprite (keyboard pan)
+      // Camera: follows invisible player sprite (keyboard pan + drag-pan + wheel zoom)
+      this.physics.world.setBounds(0, 0, map.widthInPixels, map.heightInPixels)
       const player = this.physics.add
         .sprite(800, 288, 'atlas', 'misa-front')
         .setSize(30, 40)
         .setOffset(0, 0)
+        .setCollideWorldBounds(true)
       player.setDepth(-1)
 
       const camera = this.cameras.main
@@ -310,13 +414,62 @@ export default function GameCanvas({
       this.data.set('player', player)
       this.data.set('cursors', cursors)
 
+      // Drag-to-pan (when not in dropMode) & smooth wheel zoom inside viewport-sized canvas
+      let isDragging = false
+      let lastDragX = 0
+      let lastDragY = 0
+
       // Drop-mode: convert pointer click → tile coordinates → React callback
       this.input.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
-        if (!dropModeRef.current) return
-        const tileX = Math.floor(pointer.worldX / TILE_WIDTH)
-        const tileY = Math.floor(pointer.worldY / TILE_WIDTH)
-        onMapClickRef.current?.(tileX, tileY)
+        if (dropModeRef.current) {
+          const tileX = Math.floor(pointer.worldX / TILE_WIDTH)
+          const tileY = Math.floor(pointer.worldY / TILE_WIDTH)
+          onMapClickRef.current?.(tileX, tileY)
+          return
+        }
+        isDragging = true
+        lastDragX = pointer.x
+        lastDragY = pointer.y
       })
+
+      this.input.on('pointermove', (pointer: Phaser.Input.Pointer) => {
+        if (!isDragging || !pointer.isDown || dropModeRef.current) return
+        const zoom = Math.max(MIN_CAMERA_ZOOM, camera.zoom)
+        const dx = (pointer.x - lastDragX) / zoom
+        const dy = (pointer.y - lastDragY) / zoom
+        lastDragX = pointer.x
+        lastDragY = pointer.y
+        player.setPosition(
+          Phaser.Math.Clamp(player.x - dx, 0, map.widthInPixels),
+          Phaser.Math.Clamp(player.y - dy, 0, map.heightInPixels),
+        )
+      })
+
+      this.input.on('pointerup', () => {
+        isDragging = false
+      })
+
+      this.input.on(
+        'wheel',
+        (
+          _pointer: Phaser.Input.Pointer,
+          _currentlyOver: Phaser.GameObjects.GameObject[],
+          _deltaX: number,
+          deltaY: number,
+        ) => {
+          const fitMinZoom = Math.min(
+            camera.width / Math.max(1, map.widthInPixels),
+            camera.height / Math.max(1, map.heightInPixels),
+          )
+          const minZoom = Math.max(MIN_CAMERA_ZOOM, fitMinZoom)
+          const nextZoom = Phaser.Math.Clamp(
+            camera.zoom * (deltaY > 0 ? 0.9 : 1.1),
+            minZoom,
+            MAX_CAMERA_ZOOM,
+          )
+          camera.setZoom(nextZoom)
+        },
+      )
 
       // Create sprites for any agents that arrived before the scene was ready
       for (const [id, target] of bridge.agentTargets) {
@@ -345,8 +498,12 @@ export default function GameCanvas({
           body.setVelocityY(speed)
           player.anims.play('misa-front-walk', true)
         } else {
-          player.anims.stop()
-          player.setTexture('atlas', 'misa-front')
+          if (player.anims.isPlaying) {
+            player.anims.stop()
+          }
+          if (player.frame.name !== 'misa-front') {
+            player.setTexture('atlas', 'misa-front')
+          }
         }
       }
 
@@ -382,22 +539,35 @@ export default function GameCanvas({
             sprite.anims.play(dy > 0 ? 'misa-front-walk' : 'misa-back-walk', true)
           }
         } else {
-          body.setVelocity(0)
-          body.reset(target.targetX, target.targetY)
-          sprite.anims.stop()
-          sprite.setTexture('atlas', 'misa-front')
+          if (
+            body.velocity.x !== 0 ||
+            body.velocity.y !== 0 ||
+            sprite.x !== target.targetX ||
+            sprite.y !== target.targetY
+          ) {
+            body.setVelocity(0)
+            body.reset(target.targetX, target.targetY)
+          }
+          if (sprite.anims.isPlaying) {
+            sprite.anims.stop()
+          }
+          if (sprite.frame.name !== 'misa-front') {
+            sprite.setTexture('atlas', 'misa-front')
+          }
         }
 
-        label?.setPosition(sprite.x - 6, sprite.y - 74)
-        label?.setText(target.pronunciatio)
+        syncAgentLabelIfDirty(label, sprite.x - 6, sprite.y - 74, target.pronunciatio)
       }
     }
 
+    const hostEl = containerRef.current
+    const initialSize = computeCanvasViewportSize(hostEl.clientWidth, hostEl.clientHeight)
+
     const config: Phaser.Types.Core.GameConfig = {
       type: Phaser.AUTO,
-      width: 4300,
-      height: 2800,
-      parent: containerRef.current,
+      width: initialSize.width,
+      height: initialSize.height,
+      parent: hostEl,
       pixelArt: true,
       physics: {
         default: 'arcade',
@@ -405,17 +575,31 @@ export default function GameCanvas({
       },
       scene: { preload, create, update },
       scale: {
-        mode: Phaser.Scale.FIT,
-        autoCenter: Phaser.Scale.CENTER_BOTH,
+        mode: Phaser.Scale.RESIZE,
+        autoCenter: Phaser.Scale.NO_CENTER,
       },
     }
 
-    gameRef.current = new Phaser.Game(config)
+    const game = new Phaser.Game(config)
+    gameRef.current = game
     if (headlessRef.current || (typeof document !== 'undefined' && document.hidden)) {
-      gameRef.current.loop.sleep()
+      game.loop.sleep()
+    }
+
+    let resizeObserver: ResizeObserver | null = null
+    if (typeof ResizeObserver !== 'undefined') {
+      resizeObserver = new ResizeObserver(() => {
+        const next = computeCanvasViewportSize(hostEl.clientWidth, hostEl.clientHeight)
+        if (game.scale.width !== next.width || game.scale.height !== next.height) {
+          game.scale.resize(next.width, next.height)
+        }
+      })
+      resizeObserver.observe(hostEl)
     }
 
     return () => {
+      resizeObserver?.disconnect()
+      resizeObserver = null
       gameRef.current?.destroy(true)
       gameRef.current = null
       bridge.scene = null
