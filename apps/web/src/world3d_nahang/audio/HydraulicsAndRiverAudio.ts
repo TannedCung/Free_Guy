@@ -32,6 +32,7 @@ import type {
 import {
   buildFlowSplineStations,
   projectFlowSplineTriad,
+  setAudioParamTargetPruned,
   type FlowSplineStation3D,
   type FlowTriadProjectionResult,
 } from './spatialPool'
@@ -104,11 +105,7 @@ function mulberry32(seed: number): () => number {
 }
 
 function setParamSmooth(param: AudioParam, value: number, audioTime: number, tauSec: number): void {
-  if (typeof param.setTargetAtTime === 'function') {
-    param.setTargetAtTime(value, audioTime, tauSec)
-  } else {
-    param.value = value
-  }
+  setAudioParamTargetPruned(param, value, audioTime, tauSec, 0.005)
 }
 
 function safeConnectModulator(modulator: AudioNode, target: AudioParam): void {
@@ -523,12 +520,14 @@ export function createHydraulicsAndRiverAudio(
     playbackRate: number,
     offsetRatio: number,
     trimGain: number,
+    fallbackSources?: ReadonlyArray<AudioScheduledSourceNode>,
   ): ManagedAssetLoopHandle | null => {
     if (!assetBank) return null
     const handle = assetBank.bindManagedLoop({
       assetId,
       destination,
       fallbackGainNode,
+      fallbackSources,
       playbackRate,
       offsetRatio,
       trimGain,
@@ -567,7 +566,7 @@ export function createHydraulicsAndRiverAudio(
   srcRiverUp.connect(upBandHigh)
   upBandHigh.connect(upGainHigh)
   upGainHigh.connect(fallbackRiverUpGain)
-  startSineLfo(0.37, 0.07, upGainHigh.gain)
+  const upLfo = startSineLfo(0.37, 0.07, upGainHigh.gain)
 
   const loopUpGentle = attachLoop(
     'river_gentle_loop',
@@ -576,6 +575,7 @@ export function createHydraulicsAndRiverAudio(
     1.04,
     0.05,
     0.62,
+    [srcRiverUp, upLfo],
   )
   const loopUpRiffle = attachLoop(
     'river_riffle_loop',
@@ -614,8 +614,8 @@ export function createHydraulicsAndRiverAudio(
   srcRiverCtrWater.connect(ctrCurrentFilter)
   ctrCurrentFilter.connect(ctrCurrentGain)
   ctrCurrentGain.connect(fallbackRiverCtrGain)
-  startSineLfo(0.31, 52.0, ctrCurrentFilter.frequency)
-  startSineLfo(0.31, 0.09, ctrCurrentGain.gain)
+  const ctrLfo1 = startSineLfo(0.31, 52.0, ctrCurrentFilter.frequency)
+  const ctrLfo2 = startSineLfo(0.31, 0.09, ctrCurrentGain.gain)
 
   const loopCtrRiffle = attachLoop(
     'river_riffle_loop',
@@ -624,6 +624,7 @@ export function createHydraulicsAndRiverAudio(
     1.0,
     0.37,
     0.66,
+    [srcRiverCtrPink, srcRiverCtrWater, ctrLfo1, ctrLfo2],
   )
   const loopCtrRapids = attachLoop(
     'river_rapids_loop',
@@ -661,8 +662,8 @@ export function createHydraulicsAndRiverAudio(
   srcRiverDn.connect(dnWashHigh)
   dnWashHigh.connect(dnGainHigh)
   dnGainHigh.connect(fallbackRiverDnGain)
-  startSineLfo(0.23, 46.0, dnWashHigh.frequency)
-  startSineLfo(0.23, 0.08, dnGainLow.gain)
+  const dnLfo1 = startSineLfo(0.23, 46.0, dnWashHigh.frequency)
+  const dnLfo2 = startSineLfo(0.23, 0.08, dnGainLow.gain)
 
   const loopDnRiffle = attachLoop(
     'river_riffle_loop',
@@ -671,6 +672,7 @@ export function createHydraulicsAndRiverAudio(
     0.96,
     0.79,
     0.85,
+    [srcRiverDn, dnLfo1, dnLfo2],
   )
 
   // ==========================================================================
@@ -712,7 +714,7 @@ export function createHydraulicsAndRiverAudio(
   srcChutePink.connect(chuteRoarFilter)
   chuteRoarFilter.connect(chuteRoarGain)
   chuteRoarGain.connect(fallbackSpillChuteGain)
-  startSineLfo(0.34, 145.0, chuteFoamFilter.frequency)
+  const chuteLfo = startSineLfo(0.34, 145.0, chuteFoamFilter.frequency)
 
   const loopSpillChute = attachLoop(
     'spillway_chute_loop',
@@ -721,6 +723,7 @@ export function createHydraulicsAndRiverAudio(
     1.0,
     0.11,
     0.92,
+    [srcChuteWater, srcChutePink, chuteLfo],
   )
 
   // 2b. `spillway_plunge_boil`:
@@ -760,9 +763,9 @@ export function createHydraulicsAndRiverAudio(
   plungeMistFilter.connect(plungeMistGain)
   plungeMistGain.connect(fallbackPlungeBoilGain)
 
-  startSineLfo(0.42, 18.0, plungeSubFilter.frequency)
-  startSineLfo(0.42, 0.14, plungeSubGain.gain)
-  startSineLfo(0.19, 0.06, plungeMistGain.gain)
+  const plungeLfo1 = startSineLfo(0.42, 18.0, plungeSubFilter.frequency)
+  const plungeLfo2 = startSineLfo(0.42, 0.14, plungeSubGain.gain)
+  const plungeLfo3 = startSineLfo(0.19, 0.06, plungeMistGain.gain)
 
   const loopPlungeBoil = attachLoop(
     'spillway_plunge_loop',
@@ -771,6 +774,7 @@ export function createHydraulicsAndRiverAudio(
     0.98,
     0.29,
     0.95,
+    [srcPlungeBrown, srcPlungePink, plungeLfo1, plungeLfo2, plungeLfo3],
   )
 
   // ==========================================================================
@@ -813,11 +817,11 @@ export function createHydraulicsAndRiverAudio(
   pontoonSlapFilter.connect(pontoonGain)
   pontoonGain.connect(fallbackCoveLapGain)
 
-  startSineLfo(0.28, 0.13, coveLapGain.gain)
-  startSineLfo(0.41, 0.1, coveLapGain.gain)
-  startSineLfo(0.28, 72.0, coveLapFilter.frequency)
-  startSineLfo(0.41, 54.0, coveLapFilter.frequency)
-  startSineLfo(0.41, 0.06, pontoonGain.gain)
+  const coveLfo1 = startSineLfo(0.28, 0.13, coveLapGain.gain)
+  const coveLfo2 = startSineLfo(0.41, 0.1, coveLapGain.gain)
+  const coveLfo3 = startSineLfo(0.28, 72.0, coveLapFilter.frequency)
+  const coveLfo4 = startSineLfo(0.41, 54.0, coveLapFilter.frequency)
+  const coveLfo5 = startSineLfo(0.41, 0.06, pontoonGain.gain)
 
   const loopCoveLap = attachLoop(
     'cove_lapping_loop',
@@ -826,6 +830,7 @@ export function createHydraulicsAndRiverAudio(
     0.98,
     0.17,
     0.9,
+    [srcCoveWater, srcCovePontoon, coveLfo1, coveLfo2, coveLfo3, coveLfo4, coveLfo5],
   )
 
   // ==========================================================================

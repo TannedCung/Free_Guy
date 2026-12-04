@@ -133,23 +133,45 @@ interface GouacheMaterialOptions {
   emissiveIntensity?: number
 }
 
+const _tayVernacularMatCache = new Map<string, THREE.MeshStandardMaterial>()
+
 /**
  * Enforces Studio Ghibli look-dev gate: roughness >= 0.74, metalness <= 0.08.
+ * Reuses cached non-emissive palette materials across repeated Tày vernacular buildings.
  */
 function createGouacheMaterial(opts: GouacheMaterialOptions): THREE.MeshStandardMaterial {
+  const roughness = Math.max(0.74, opts.roughness ?? 0.86)
+  const metalness = Math.min(0.08, opts.metalness ?? 0.02)
+  const side = opts.side ?? THREE.FrontSide
+  const bumpScale = opts.bumpScale ?? 0.015
+  if (!opts.emissive) {
+    const key = `${opts.color}|${Math.round(roughness * 100)}|${Math.round(metalness * 100)}|${opts.map?.uuid ?? ''}|${opts.bumpMap?.uuid ?? ''}|${Math.round(bumpScale * 1000)}|${side}`
+    const cached = _tayVernacularMatCache.get(key)
+    if (cached) return cached
+    const mat = new THREE.MeshStandardMaterial({
+      color: new THREE.Color(opts.color),
+      roughness,
+      metalness,
+      map: opts.map ?? null,
+      bumpMap: opts.bumpMap ?? null,
+      bumpScale,
+      side,
+    })
+    mat.userData.__ghibliSharedPaletteMat = true
+    _tayVernacularMatCache.set(key, mat)
+    return mat
+  }
   const mat = new THREE.MeshStandardMaterial({
     color: new THREE.Color(opts.color),
-    roughness: Math.max(0.74, opts.roughness ?? 0.86),
-    metalness: Math.min(0.08, opts.metalness ?? 0.02),
+    roughness,
+    metalness,
     map: opts.map ?? null,
     bumpMap: opts.bumpMap ?? null,
-    bumpScale: opts.bumpScale ?? 0.015,
-    side: opts.side ?? THREE.FrontSide,
+    bumpScale,
+    side,
   })
-  if (opts.emissive) {
-    mat.emissive = new THREE.Color(opts.emissive)
-    mat.emissiveIntensity = opts.emissiveIntensity ?? 0.85
-  }
+  mat.emissive = new THREE.Color(opts.emissive)
+  mat.emissiveIntensity = opts.emissiveIntensity ?? 0.85
   return mat
 }
 

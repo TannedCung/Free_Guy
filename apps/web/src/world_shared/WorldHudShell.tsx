@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { memo, useState, type ReactNode } from 'react'
 import {
   CAMERA_PRESET_BUTTONS,
   CRAFT_STATION_METAS,
@@ -98,7 +98,9 @@ export interface WorldHudShellProps {
   children?: ReactNode
 }
 
-export function WorldHudShell({
+const HUD_CONTAINER_CONTAIN_STYLE = { contain: 'layout style paint' } as const
+
+export const WorldHudShell = memo(function WorldHudShell({
   visible = true,
   rendererName = 'Unity 6 URP',
   graphicsApi = 'WebGL2',
@@ -183,7 +185,10 @@ export function WorldHudShell({
       {worldBubblesSlot}
 
       {/* Top-Left Compact Atmosphere, Audio, Quality, [C] Cutaway, Sluice Flow & Craft Tour Bar */}
-      <div className="pointer-events-auto absolute top-2.5 left-3 z-10 flex max-w-[520px] flex-col gap-1 rounded-xl border border-[#e6dfd0]/20 bg-[#1b2c33]/94 px-2.5 py-1.5 text-[10px] text-[#f2ecdc] shadow-lg">
+      <div
+        style={HUD_CONTAINER_CONTAIN_STYLE}
+        className="pointer-events-auto absolute top-2.5 left-3 z-10 flex max-w-[520px] flex-col gap-1 rounded-xl border border-[#e6dfd0]/25 bg-[#1b2c33]/96 px-2.5 py-1.5 text-[10px] text-[#f2ecdc] shadow-md"
+      >
         {topLeftHeaderSlot}
 
         {/* Row 1: Diurnal Sun Presets + Graphics API / Quality + Music Controls */}
@@ -494,7 +499,10 @@ export function WorldHudShell({
 
       {/* Bottom-Center [1]..[N] Camera Preset Dock */}
       {!cinematicActive && (
-        <div className="pointer-events-auto absolute bottom-2.5 left-1/2 z-10 flex -translate-x-1/2 flex-wrap items-center gap-1 rounded-xl border border-[#e6dfd0]/20 bg-[#1b2c33]/94 px-2.5 py-1 text-[10.5px] shadow-lg">
+        <div
+          style={HUD_CONTAINER_CONTAIN_STYLE}
+          className="pointer-events-auto absolute bottom-2.5 left-1/2 z-10 flex -translate-x-1/2 flex-wrap items-center gap-1 rounded-xl border border-[#e6dfd0]/25 bg-[#1b2c33]/96 px-2.5 py-1 text-[10.5px] shadow-md"
+        >
           {presets.map((p) => (
             <button
               key={p.id}
@@ -516,7 +524,8 @@ export function WorldHudShell({
       {/* Bottom-Right Live Telemetry Pill */}
       <div
         data-testid="unity-telemetry-pill"
-        className="pointer-events-none absolute bottom-2.5 right-3 z-10 rounded-lg border border-[#e6dfd0]/15 bg-[#1b2c33]/92 px-2.5 py-1 text-[10px] text-[#cfd8d3]"
+        style={HUD_CONTAINER_CONTAIN_STYLE}
+        className="pointer-events-none absolute bottom-2.5 right-3 z-10 rounded-lg border border-[#e6dfd0]/20 bg-[#1b2c33]/95 px-2.5 py-1 text-[10px] text-[#cfd8d3]"
       >
         {telemetryText ??
           `${rendererName} (${graphicsApi}) · ${Math.round(telemetry.fps)} FPS · ${telemetry.agents} Villagers · ${telemetry.spatialVoices}/24 Voices`}
@@ -550,4 +559,4 @@ export function WorldHudShell({
       {children}
     </>
   )
-}
+})

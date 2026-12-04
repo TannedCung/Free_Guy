@@ -26,6 +26,7 @@ import {
   type GhibliShaderUniforms,
   type NaHangTerrainAccess,
 } from './GhibliMaterials'
+import { coalesceBelowJoints } from './GhibliMeshCoalescer'
 
 export type VividPondPaletteType = 'vivid_turquoise_koi_pond' | 'clear_aqua_weir_stream'
 export type VividFishSpecies = 'kohaku_koi' | 'kohaku_gold_koi' | 'dappled_stream_fish'
@@ -4111,6 +4112,7 @@ export function createGhibliVividPondsAndKoi(
 
   // 7H. 3 Moored Weathered Cedar Sampans, Nón lá Anglers, Catenary Lines, Bobber Ripples & C-Arc Wakes
   const mooredSampanRigs: MooredSampanAnglerRuntime[] = []
+  const sampanCoalesceMatCache = new Map<string, THREE.MeshStandardMaterial>()
   for (let i = 0; i < mooredSampanSpecs.length; i++) {
     const rig = buildMooredSampanAnglerRig(
       mooredSampanSpecs[i],
@@ -4119,6 +4121,18 @@ export function createGhibliVividPondsAndKoi(
       disposableGeometries,
       disposableMaterials
     )
+    // Collapse ~29 individual sampan/angler/prop leaf meshes per boat into 3-4 indexed draw calls
+    // while keeping animated hullPivot, rodPivot, bobberMesh & twilight bowLanternMat intact!
+    coalesceBelowJoints(rig.root, [rig.hullPivot, rig.rodPivot, rig.bobberMesh], {
+      protectedMaterials: new Set<THREE.Material>([rig.bowLanternMat]),
+      sharedUniforms,
+      sharedMaterialCache: sampanCoalesceMatCache,
+      extraGeometries: disposableGeometries,
+      extraMaterials: disposableMaterials,
+      bakeLowEmissive: true,
+      mergeFrontWithDoubleSide: true,
+      pruneEmptyGroups: true,
+    })
     mooredSampanRigs.push(rig)
     slackwaterGroup.add(rig.root)
   }
@@ -4464,146 +4478,202 @@ export function createGhibliVividPondsAndKoi(
     }
 
     // 2. Slackwater Shoal Carp Schools, Deep Rays, Back-Floating Otters & Moored Sampan Anglers
-    const activeSwCarp = swCarpMesh.count
-    swCarpMesh.visible = activeSwCarp > 0
-    swCarpShadowMesh.visible = dayFactor > 0.08 && activeSwCarp > 0
-    for (let i = 0; i < activeSwCarp; i++) {
-      const sl = swCarpSlots[i]
-      const bkt = sl.bucket
-      const sh = bkt.shoal
-      const u = sl.orbitPhase0 + swimClockSec * sl.orbitSpeedRadS * sl.directionSign
-      const rx = bkt.carpLoopRadiusM * sl.radiusFracA
-      const rz = bkt.carpLoopRadiusM * sl.radiusFracB
-      const p1 = sl.lobeHarmonicPhase
-      const lx = rx * (0.76 * Math.sin(u) + 0.22 * Math.sin(2.0 * u + p1))
-      const lz = rz * (0.74 * Math.cos(u) + 0.24 * Math.sin(2.0 * u - p1 * 0.7))
-      const vx = rx * (0.76 * Math.cos(u) + 0.44 * Math.cos(2.0 * u + p1)) * sl.directionSign
-      const vz = rz * (-0.74 * Math.sin(u) + 0.48 * Math.cos(2.0 * u - p1 * 0.7)) * sl.directionSign
+    //    Camera-distance culled so offscreen coves skip CPU terrain sampling & 7 GPU buffer uploads/frame!
+    let updateSlackwaterShoals = true
+    let anySampanNear = true
+    if (cameraPos) {
+      const maxSwDist =
+        currentTier === 'fast' ? 105.0 : currentTier === 'balanced' ? 140.0 : 165.0
+      let minSwEdgeDist = Infinity
+      for (let i = 0; i < slackwaterShoals.length; i++) {
+        const sh = slackwaterShoals[i]
+        const dist =
+          Math.hypot(cameraPos.x - sh.centerXZ[0], cameraPos.z - sh.centerXZ[1]) - sh.radiusM
+        const edgeDist = dist > 0.0 ? dist : 0.0
+        if (edgeDist < minSwEdgeDist) minSwEdgeDist = edgeDist
+      }
+      if (minSwEdgeDist > maxSwDist) {
+        updateSlackwaterShoals = false
+      }
 
-      const wx = sl.centerX + lx
-      const wz = sl.centerZ + lz
-      const bedY = sampleTerrainY(terrain, wx, wz, sh.waterSurfaceY - 1.2)
-      const safeFloor = Math.min(sh.waterSurfaceY - 0.14, bedY + 0.14)
-      const targetY = sh.waterSurfaceY - sl.submergeDepthM + Math.sin(swimClockSec * 1.4 + sl.swimPhase) * 0.016
-      const wy = Math.min(sh.waterSurfaceY - 0.11, Math.max(safeFloor, targetY))
-      const yawRad = Math.atan2(vx, vz)
-
-      _swEuler.set(0, yawRad, Math.sin(2.0 * u + p1) * 0.07 * sl.directionSign, 'YXZ')
-      _swQuat.setFromEuler(_swEuler)
-      _swPos.set(wx, wy, wz)
-      _swScale.set(sl.bodyLengthM, sl.bodyLengthM, sl.bodyLengthM)
-      _swMat.compose(_swPos, _swQuat, _swScale)
-      swCarpMesh.setMatrixAt(i, _swMat)
-
-      const depthAboveBed = Math.max(0.08, wy - bedY)
-      const denomY = Math.max(_sunDirScratch.y, 0.35)
-      const off = depthAboveBed / denomY
-      const sx = wx - _sunDirScratch.x * off
-      const sz = wz - _sunDirScratch.z * off
-      const sBedY = sampleTerrainY(terrain, sx, sz, bedY)
-      const sy = Math.min(wy - 0.06, sBedY + 0.022)
-      _swEuler.set(0, yawRad, 0, 'YXZ')
-      _swQuat.setFromEuler(_swEuler)
-      _swPos.set(sx, sy, sz)
-      _swScale.set(sl.bodyLengthM * 1.04, sl.bodyLengthM * 0.25, sl.bodyLengthM * 1.04)
-      _swMat.compose(_swPos, _swQuat, _swScale)
-      swCarpShadowMesh.setMatrixAt(i, _swMat)
-    }
-    swCarpMesh.instanceMatrix.needsUpdate = true
-    swCarpShadowMesh.instanceMatrix.needsUpdate = true
-
-    const activeRays = deepRayMesh.count
-    deepRayMesh.visible = activeRays > 0
-    for (let i = 0; i < activeRays; i++) {
-      const rs = raySlots[i]
-      const u = rs.phase0 + swimClockSec * rs.speedRadS * rs.directionSign
-      const lx = rs.rx * Math.sin(u)
-      const lz = rs.rz * Math.sin(u) * Math.cos(u) * 1.45
-      const dlx = rs.rx * Math.cos(u) * rs.directionSign
-      const dlz = rs.rz * (Math.cos(2.0 * u) * 1.45) * rs.directionSign
-      const cosR = Math.cos(rs.yawRad)
-      const sinR = Math.sin(rs.yawRad)
-      const wx = rs.centerX + lx * cosR + lz * sinR
-      const wz = rs.centerZ - lx * sinR + lz * cosR
-      const vx = dlx * cosR + dlz * sinR
-      const vz = -dlx * sinR + dlz * cosR
-      const bedY = sampleTerrainY(terrain, wx, wz, rs.waterSurfaceY - 2.4)
-      const wy = Math.min(rs.waterSurfaceY - 0.45, Math.max(bedY + 0.32, rs.waterSurfaceY - rs.submergeM))
-      const yawRad = Math.atan2(vx, vz)
-
-      _swPos.set(wx, wy, wz)
-      _swEuler.set(0, yawRad, Math.sin(u) * 0.05 * rs.directionSign, 'YXZ')
-      _swQuat.setFromEuler(_swEuler)
-      _swScale.set(rs.scaleM, rs.scaleM, rs.scaleM)
-      _swMat.compose(_swPos, _swQuat, _swScale)
-      deepRayMesh.setMatrixAt(i, _swMat)
-    }
-    deepRayMesh.instanceMatrix.needsUpdate = true
-
-    for (let i = 0; i < otterSlots.length; i++) {
-      const ot = otterSlots[i]
-      const u = ot.phase0 + swimClockSec * 0.24
-      const ox = ot.centerX + Math.sin(u) * ot.driftRadiusM
-      const oz = ot.centerZ + Math.cos(u * 0.8) * ot.driftRadiusM * 0.65
-      const yaw = ot.yaw0 + Math.sin(u * 0.6) * 0.35
-      const heave = Math.sin(swimClockSec * 1.9 + ot.phase0) * 0.012
-      const roll = Math.sin(swimClockSec * 1.35 + ot.phase0) * 0.14
-
-      _swPos.set(ox, ot.waterSurfaceY - 0.015 + heave, oz)
-      _swEuler.set(0.03 * Math.cos(swimClockSec * 1.6 + ot.phase0), yaw, roll, 'YXZ')
-      _swQuat.setFromEuler(_swEuler)
-      _swScale.set(1.05, 1.05, 1.05)
-      _swMat.compose(_swPos, _swQuat, _swScale)
-      otterMesh.setMatrixAt(i, _swMat)
-
-      _swPos.set(ox, ot.waterSurfaceY + 0.022, oz)
-      _swEuler.set(0, yaw, 0)
-      _swQuat.setFromEuler(_swEuler)
-      const rPulse = 1.0 + 0.14 * Math.sin(swimClockSec * 2.1 + ot.phase0)
-      _swScale.set(0.42 * rPulse, 1.0, 0.68 * rPulse)
-      _swMat.compose(_swPos, _swQuat, _swScale)
-      otterRippleMesh.setMatrixAt(i, _swMat)
-    }
-    otterMesh.instanceMatrix.needsUpdate = true
-    otterRippleMesh.instanceMatrix.needsUpdate = true
-
-    const twilightFactor = 1.0 - scalarSmoothstep(0.14, 0.64, dayFactor)
-    const bobberGlowEmissive = 0.22 + twilightFactor * 2.4
-    let rRingIdx = 0
-    for (let i = 0; i < mooredSampanRigs.length; i++) {
-      const rig = mooredSampanRigs[i]
-      const sp = rig.spec
-      const tP = swimClockSec + rig.phaseSeed
-      const heave = Math.sin(tP * 1.35) * 0.018
-      const pitch = Math.sin(tP * 1.05) * 0.022
-      const roll = Math.cos(tP * 1.25) * 0.026
-
-      rig.hullPivot.position.y = heave
-      rig.hullPivot.rotation.set(pitch, 0, roll)
-      rig.bowLanternMat.emissiveIntensity = bobberGlowEmissive
-
-      const nibble = Math.max(0.0, Math.sin(tP * 0.55) - 0.72) * 3.5
-      const nibbleDip = Math.sin(tP * 8.5) * nibble * 0.032
-      rig.rodPivot.rotation.x = -0.04 * nibble + Math.sin(tP * 1.1) * 0.012
-      rig.bobberMesh.position.y = Math.sin(tP * 2.3) * 0.014 - nibbleDip
-
-      const bx = sp.posXZ[0] + sp.bobberOffsetXZ[0]
-      const bz = sp.posXZ[1] + sp.bobberOffsetXZ[1]
-      for (let k = 0; k < 3; k++) {
-        const life = (swimClockSec * 0.42 + rig.phaseSeed * 0.19 + k / 3.0) % 1.0
-        const ringRad = 0.16 + life * (0.95 + nibble * 0.35)
-        const alpha = (1.0 - life) * (0.62 + nibble * 0.22)
-        _swPos.set(bx, sp.waterSurfaceY + 0.025, bz)
-        _swQuat.identity()
-        _swScale.set(ringRad, 1.0, ringRad)
-        _swMat.compose(_swPos, _swQuat, _swScale)
-        bobberRippleMesh.setMatrixAt(rRingIdx, _swMat)
-        bobberRippleAlpha[rRingIdx] = alpha
-        rRingIdx++
+      const maxSampanDistSq = (maxSwDist + 20.0) * (maxSwDist + 20.0)
+      anySampanNear = false
+      for (let i = 0; i < mooredSampanRigs.length; i++) {
+        const sp = mooredSampanRigs[i].spec
+        const dxS = cameraPos.x - sp.posXZ[0]
+        const dzS = cameraPos.z - sp.posXZ[1]
+        const near = dxS * dxS + dzS * dzS <= maxSampanDistSq
+        mooredSampanRigs[i].root.visible = near
+        if (near) anySampanNear = true
+      }
+    } else {
+      for (let i = 0; i < mooredSampanRigs.length; i++) {
+        mooredSampanRigs[i].root.visible = true
       }
     }
-    bobberRippleMesh.instanceMatrix.needsUpdate = true
-    bobberRippleAttr.needsUpdate = true
+
+    rockFoamCollarMesh.visible = updateSlackwaterShoals && rockFoamCollarMesh.count > 0
+    swKelpMesh.visible = updateSlackwaterShoals && swKelpMesh.count > 0
+    ochreReedsMesh.visible = updateSlackwaterShoals && ochreReedsMesh.count > 0
+    lilyPadMesh.visible = updateSlackwaterShoals && lilyPadMesh.count > 0
+    lotusBloomMesh.visible = updateSlackwaterShoals && lotusBloomMesh.count > 0
+    celRippleRibbonMesh.visible = updateSlackwaterShoals && dayFactor > 0.1 && celRippleRibbonMesh.count > 0
+
+    if (updateSlackwaterShoals) {
+      const activeSwCarp = swCarpMesh.count
+      swCarpMesh.visible = activeSwCarp > 0
+      swCarpShadowMesh.visible = dayFactor > 0.08 && activeSwCarp > 0
+      for (let i = 0; i < activeSwCarp; i++) {
+        const sl = swCarpSlots[i]
+        const bkt = sl.bucket
+        const sh = bkt.shoal
+        const u = sl.orbitPhase0 + swimClockSec * sl.orbitSpeedRadS * sl.directionSign
+        const rx = bkt.carpLoopRadiusM * sl.radiusFracA
+        const rz = bkt.carpLoopRadiusM * sl.radiusFracB
+        const p1 = sl.lobeHarmonicPhase
+        const lx = rx * (0.76 * Math.sin(u) + 0.22 * Math.sin(2.0 * u + p1))
+        const lz = rz * (0.74 * Math.cos(u) + 0.24 * Math.sin(2.0 * u - p1 * 0.7))
+        const vx = rx * (0.76 * Math.cos(u) + 0.44 * Math.cos(2.0 * u + p1)) * sl.directionSign
+        const vz = rz * (-0.74 * Math.sin(u) + 0.48 * Math.cos(2.0 * u - p1 * 0.7)) * sl.directionSign
+
+        const wx = sl.centerX + lx
+        const wz = sl.centerZ + lz
+        const bedY = sampleTerrainY(terrain, wx, wz, sh.waterSurfaceY - 1.2)
+        const safeFloor = Math.min(sh.waterSurfaceY - 0.14, bedY + 0.14)
+        const targetY = sh.waterSurfaceY - sl.submergeDepthM + Math.sin(swimClockSec * 1.4 + sl.swimPhase) * 0.016
+        const wy = Math.min(sh.waterSurfaceY - 0.11, Math.max(safeFloor, targetY))
+        const yawRad = Math.atan2(vx, vz)
+
+        _swEuler.set(0, yawRad, Math.sin(2.0 * u + p1) * 0.07 * sl.directionSign, 'YXZ')
+        _swQuat.setFromEuler(_swEuler)
+        _swPos.set(wx, wy, wz)
+        _swScale.set(sl.bodyLengthM, sl.bodyLengthM, sl.bodyLengthM)
+        _swMat.compose(_swPos, _swQuat, _swScale)
+        swCarpMesh.setMatrixAt(i, _swMat)
+
+        const depthAboveBed = Math.max(0.08, wy - bedY)
+        const denomY = Math.max(_sunDirScratch.y, 0.35)
+        const off = depthAboveBed / denomY
+        const sx = wx - _sunDirScratch.x * off
+        const sz = wz - _sunDirScratch.z * off
+        const sBedY = sampleTerrainY(terrain, sx, sz, bedY)
+        const sy = Math.min(wy - 0.06, sBedY + 0.022)
+        _swEuler.set(0, yawRad, 0, 'YXZ')
+        _swQuat.setFromEuler(_swEuler)
+        _swPos.set(sx, sy, sz)
+        _swScale.set(sl.bodyLengthM * 1.04, sl.bodyLengthM * 0.25, sl.bodyLengthM * 1.04)
+        _swMat.compose(_swPos, _swQuat, _swScale)
+        swCarpShadowMesh.setMatrixAt(i, _swMat)
+      }
+      swCarpMesh.instanceMatrix.needsUpdate = true
+      swCarpShadowMesh.instanceMatrix.needsUpdate = true
+
+      const activeRays = deepRayMesh.count
+      deepRayMesh.visible = activeRays > 0
+      for (let i = 0; i < activeRays; i++) {
+        const rs = raySlots[i]
+        const u = rs.phase0 + swimClockSec * rs.speedRadS * rs.directionSign
+        const lx = rs.rx * Math.sin(u)
+        const lz = rs.rz * Math.sin(u) * Math.cos(u) * 1.45
+        const dlx = rs.rx * Math.cos(u) * rs.directionSign
+        const dlz = rs.rz * (Math.cos(2.0 * u) * 1.45) * rs.directionSign
+        const cosR = Math.cos(rs.yawRad)
+        const sinR = Math.sin(rs.yawRad)
+        const wx = rs.centerX + lx * cosR + lz * sinR
+        const wz = rs.centerZ - lx * sinR + lz * cosR
+        const vx = dlx * cosR + dlz * sinR
+        const vz = -dlx * sinR + dlz * cosR
+        const bedY = sampleTerrainY(terrain, wx, wz, rs.waterSurfaceY - 2.4)
+        const wy = Math.min(rs.waterSurfaceY - 0.45, Math.max(bedY + 0.32, rs.waterSurfaceY - rs.submergeM))
+        const yawRad = Math.atan2(vx, vz)
+
+        _swPos.set(wx, wy, wz)
+        _swEuler.set(0, yawRad, Math.sin(u) * 0.05 * rs.directionSign, 'YXZ')
+        _swQuat.setFromEuler(_swEuler)
+        _swScale.set(rs.scaleM, rs.scaleM, rs.scaleM)
+        _swMat.compose(_swPos, _swQuat, _swScale)
+        deepRayMesh.setMatrixAt(i, _swMat)
+      }
+      deepRayMesh.instanceMatrix.needsUpdate = true
+
+      otterMesh.visible = otterSlots.length > 0
+      otterRippleMesh.visible = otterSlots.length > 0
+      for (let i = 0; i < otterSlots.length; i++) {
+        const ot = otterSlots[i]
+        const u = ot.phase0 + swimClockSec * 0.24
+        const ox = ot.centerX + Math.sin(u) * ot.driftRadiusM
+        const oz = ot.centerZ + Math.cos(u * 0.8) * ot.driftRadiusM * 0.65
+        const yaw = ot.yaw0 + Math.sin(u * 0.6) * 0.35
+        const heave = Math.sin(swimClockSec * 1.9 + ot.phase0) * 0.012
+        const roll = Math.sin(swimClockSec * 1.35 + ot.phase0) * 0.14
+
+        _swPos.set(ox, ot.waterSurfaceY - 0.015 + heave, oz)
+        _swEuler.set(0.03 * Math.cos(swimClockSec * 1.6 + ot.phase0), yaw, roll, 'YXZ')
+        _swQuat.setFromEuler(_swEuler)
+        _swScale.set(1.05, 1.05, 1.05)
+        _swMat.compose(_swPos, _swQuat, _swScale)
+        otterMesh.setMatrixAt(i, _swMat)
+
+        _swPos.set(ox, ot.waterSurfaceY + 0.022, oz)
+        _swEuler.set(0, yaw, 0)
+        _swQuat.setFromEuler(_swEuler)
+        const rPulse = 1.0 + 0.14 * Math.sin(swimClockSec * 2.1 + ot.phase0)
+        _swScale.set(0.42 * rPulse, 1.0, 0.68 * rPulse)
+        _swMat.compose(_swPos, _swQuat, _swScale)
+        otterRippleMesh.setMatrixAt(i, _swMat)
+      }
+      otterMesh.instanceMatrix.needsUpdate = true
+      otterRippleMesh.instanceMatrix.needsUpdate = true
+    } else {
+      swCarpMesh.visible = false
+      swCarpShadowMesh.visible = false
+      deepRayMesh.visible = false
+      otterMesh.visible = false
+      otterRippleMesh.visible = false
+    }
+
+    sampanWakeMesh.visible = anySampanNear && sampanWakeMesh.count > 0
+    sampanLanternPoolMesh.visible = anySampanNear && dayFactor < 0.64 && sampanLanternPoolMesh.count > 0
+    bobberRippleMesh.visible = anySampanNear && bobberRippleMesh.count > 0
+    if (anySampanNear) {
+      const twilightFactor = 1.0 - scalarSmoothstep(0.14, 0.64, dayFactor)
+      const bobberGlowEmissive = 0.22 + twilightFactor * 2.4
+      let rRingIdx = 0
+      for (let i = 0; i < mooredSampanRigs.length; i++) {
+        const rig = mooredSampanRigs[i]
+        const sp = rig.spec
+        const tP = swimClockSec + rig.phaseSeed
+        const heave = Math.sin(tP * 1.35) * 0.018
+        const pitch = Math.sin(tP * 1.05) * 0.022
+        const roll = Math.cos(tP * 1.25) * 0.026
+
+        rig.hullPivot.position.y = heave
+        rig.hullPivot.rotation.set(pitch, 0, roll)
+        rig.bowLanternMat.emissiveIntensity = bobberGlowEmissive
+
+        const nibble = Math.max(0.0, Math.sin(tP * 0.55) - 0.72) * 3.5
+        const nibbleDip = Math.sin(tP * 8.5) * nibble * 0.032
+        rig.rodPivot.rotation.x = -0.04 * nibble + Math.sin(tP * 1.1) * 0.012
+        rig.bobberMesh.position.y = Math.sin(tP * 2.3) * 0.014 - nibbleDip
+
+        const bx = sp.posXZ[0] + sp.bobberOffsetXZ[0]
+        const bz = sp.posXZ[1] + sp.bobberOffsetXZ[1]
+        for (let k = 0; k < 3; k++) {
+          const life = (swimClockSec * 0.42 + rig.phaseSeed * 0.19 + k / 3.0) % 1.0
+          const ringRad = 0.16 + life * (0.95 + nibble * 0.35)
+          const alpha = (1.0 - life) * (0.62 + nibble * 0.22)
+          _swPos.set(bx, sp.waterSurfaceY + 0.025, bz)
+          _swQuat.identity()
+          _swScale.set(ringRad, 1.0, ringRad)
+          _swMat.compose(_swPos, _swQuat, _swScale)
+          bobberRippleMesh.setMatrixAt(rRingIdx, _swMat)
+          bobberRippleAlpha[rRingIdx] = alpha
+          rRingIdx++
+        }
+      }
+      bobberRippleMesh.instanceMatrix.needsUpdate = true
+      bobberRippleAttr.needsUpdate = true
+    }
   }
 
   function sampleFishState(
@@ -4651,6 +4721,70 @@ export function createGhibliVividPondsAndKoi(
 
   applyQualityTier(options.initialQualityTier ?? 'high')
   update(0.0, 0.0)
+
+  // Compute tight bounding spheres & re-enable frustum culling on all 19 InstancedMeshes,
+  // and freeze static matrices on non-moving pond beds/boulders/reeds/lilies/wakes.
+  const staticInstancedPondMeshes: THREE.InstancedMesh[] = [
+    eelgrassMesh,
+    causticMesh,
+    rockFoamCollarMesh,
+    swKelpMesh,
+    ochreReedsMesh,
+    lilyPadMesh,
+    lotusBloomMesh,
+    celRippleRibbonMesh,
+    sampanWakeMesh,
+    sampanLanternPoolMesh,
+  ]
+  for (let i = 0; i < staticInstancedPondMeshes.length; i++) {
+    const im = staticInstancedPondMeshes[i]
+    if (im.count > 0) {
+      im.computeBoundingSphere()
+      im.frustumCulled = true
+    }
+    im.updateMatrix()
+    im.matrixAutoUpdate = false
+  }
+  const dynamicInstancedPondMeshes: THREE.InstancedMesh[] = [
+    koiMesh,
+    shadowMesh,
+    swCarpMesh,
+    swCarpShadowMesh,
+    deepRayMesh,
+    otterMesh,
+    otterRippleMesh,
+    bobberRippleMesh,
+  ]
+  for (let i = 0; i < dynamicInstancedPondMeshes.length; i++) {
+    const im = dynamicInstancedPondMeshes[i]
+    if (im.count > 0) {
+      im.computeBoundingSphere()
+      if (im.boundingSphere) {
+        im.boundingSphere.radius += 24.0
+      }
+      im.frustumCulled = true
+    }
+    im.updateMatrix()
+    im.matrixAutoUpdate = false
+  }
+  for (let i = 0; i < group.children.length; i++) {
+    const ch = group.children[i]
+    if (ch instanceof THREE.Mesh && !(ch instanceof THREE.InstancedMesh)) {
+      ch.updateMatrix()
+      ch.matrixAutoUpdate = false
+    }
+  }
+  for (let i = 0; i < slackwaterGroup.children.length; i++) {
+    const ch = slackwaterGroup.children[i]
+    if (ch instanceof THREE.Mesh && !(ch instanceof THREE.InstancedMesh)) {
+      ch.updateMatrix()
+      ch.matrixAutoUpdate = false
+    }
+  }
+  group.updateMatrix()
+  group.matrixAutoUpdate = false
+  slackwaterGroup.updateMatrix()
+  slackwaterGroup.matrixAutoUpdate = false
 
   return {
     group,

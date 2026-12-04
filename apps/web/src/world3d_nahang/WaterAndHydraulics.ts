@@ -64,7 +64,103 @@ const BATHYMETRY_LUT_RES = 512
 /** Exact 0.0m shoreline lands on integer byte 34/255 = 2.0 / 15.0 (zero shoreline quantization error) */
 const BATHY_DEPTH_MIN_M = -2.0
 const BATHY_DEPTH_SPAN_M = 15.0
-const MIST_PUFF_COUNT = 58
+const MIST_PUFF_COUNT = 14
+
+const WATER_VORONOI_LUT_RES = 256
+const WATER_VORONOI_LUT_PERIOD = 16
+let cachedWaterVoronoiLutTexture: THREE.DataTexture | null = null
+
+function wrapVoronoiHash22(ix: number, iy: number, period: number): [number, number] {
+  const wx = ((ix % period) + period) % period
+  const wy = ((iy % period) + period) % period
+  let n1 =
+    Math.imul(wx + 374761393, 668265263) ^
+    Math.imul(wy + 1274126177, 2246822519) ^
+    Math.imul(307, 3266489917)
+  n1 = Math.imul(n1 ^ (n1 >>> 13), 1274126177)
+  n1 = (n1 ^ (n1 >>> 16)) >>> 0
+  let n2 =
+    Math.imul(wx + 2246822519, 3266489917) ^
+    Math.imul(wy + 374761393, 668265263) ^
+    Math.imul(419, 1274126177)
+  n2 = Math.imul(n2 ^ (n2 >>> 13), 1274126177)
+  n2 = (n2 ^ (n2 >>> 16)) >>> 0
+  return [n1 / 4294967295, n2 / 4294967295]
+}
+
+/**
+ * Module-cached 256×256 seamless periodic RGBA8 Voronoi LUT (`period = 16` cells):
+ *  - `R`: `edgeDist = clamp(d2 - d1, 0, 1)`
+ *  - `G`: `cellHash` per Voronoi cell
+ *  - `BA`: `pillowGrad.xy * 0.5 + 0.5` (from which `d1 = length(pillowGrad)`)
+ * Replaces 27 nested 3×3 Voronoi `sqrt` loop iterations per water pixel with 3 bilinear LUT fetches!
+ */
+function getSharedWaterVoronoiLutTexture(): THREE.DataTexture {
+  if (cachedWaterVoronoiLutTexture) {
+    return cachedWaterVoronoiLutTexture
+  }
+  const res = WATER_VORONOI_LUT_RES
+  const period = WATER_VORONOI_LUT_PERIOD
+  const jitter = 0.84
+  const data = new Uint8Array(res * res * 4)
+
+  for (let py = 0; py < res; py++) {
+    const gy = ((py + 0.5) / res) * period
+    const iy = Math.floor(gy)
+    const fy = gy - iy
+    for (let px = 0; px < res; px++) {
+      const gx = ((px + 0.5) / res) * period
+      const ix = Math.floor(gx)
+      const fx = gx - ix
+
+      let d1 = 8.0
+      let d2 = 8.0
+      let bestHash = 0.5
+      let bestDx = 0.0
+      let bestDy = 0.0
+
+      for (let dj = -1; dj <= 1; dj++) {
+        for (let di = -1; di <= 1; di++) {
+          const [rx, ry] = wrapVoronoiHash22(ix + di, iy + dj, period)
+          const sx = di + 0.5 + (rx - 0.5) * jitter
+          const sy = dj + 0.5 + (ry - 0.5) * jitter
+          const dx = fx - sx
+          const dy = fy - sy
+          const dist = Math.hypot(dx, dy)
+          if (dist < d1) {
+            d2 = d1
+            d1 = dist
+            bestDx = dx
+            bestDy = dy
+            const h = rx * 0.63 + ry * 0.37
+            bestHash = h - Math.floor(h)
+          } else if (dist < d2) {
+            d2 = dist
+          }
+        }
+      }
+
+      const edgeDist = Math.max(0.0, Math.min(1.0, d2 - d1))
+      const idx = (py * res + px) * 4
+      data[idx] = Math.round(edgeDist * 255)
+      data[idx + 1] = Math.round(Math.max(0.0, Math.min(1.0, bestHash)) * 255)
+      data[idx + 2] = Math.round(Math.max(0.0, Math.min(1.0, bestDx * 0.5 + 0.5)) * 255)
+      data[idx + 3] = Math.round(Math.max(0.0, Math.min(1.0, bestDy * 0.5 + 0.5)) * 255)
+    }
+  }
+
+  const tex = new THREE.DataTexture(data, res, res, THREE.RGBAFormat, THREE.UnsignedByteType)
+  tex.name = 'NaHangWaterCobbleVoronoiLUT256'
+  tex.wrapS = THREE.RepeatWrapping
+  tex.wrapT = THREE.RepeatWrapping
+  tex.minFilter = THREE.LinearFilter
+  tex.magFilter = THREE.LinearFilter
+  tex.generateMipmaps = false
+  tex.colorSpace = THREE.NoColorSpace
+  tex.needsUpdate = true
+  cachedWaterVoronoiLutTexture = tex
+  return tex
+}
 
 // Pre-allocated scratch math objects — ZERO heap allocations inside `update(dt, timeSec)`!
 const _mistPos = new THREE.Vector3()
@@ -246,6 +342,8 @@ function bakeBathymetryAndFlowTexture(terrain: NaHangTerrainAccess): THREE.DataT
 
   const smoothTail = blurScalarGrid(tailDepth, res, 7)
   const smoothRes = blurScalarGrid(resDepth, res, 7)
+  const flowXGrid = new Float32Array(total)
+  const flowZGrid = new Float32Array(total)
   const data = new Uint8Array(total * 4)
 
   for (let iz = 0; iz < res; iz++) {
@@ -326,15 +424,25 @@ function bakeBathymetryAndFlowTexture(terrain: NaHangTerrainAccess): THREE.DataT
       }
 
       const vLen = Math.hypot(vx, vz) || 1.0
-      vx /= vLen
-      vz /= vLen
-
-      const k4 = k * 4
-      data[k4] = clampByte(((resDepth[k] - BATHY_DEPTH_MIN_M) / BATHY_DEPTH_SPAN_M) * 255.0)
-      data[k4 + 1] = clampByte(((tailDepth[k] - BATHY_DEPTH_MIN_M) / BATHY_DEPTH_SPAN_M) * 255.0)
-      data[k4 + 2] = clampByte((vx * 0.5 + 0.5) * 255.0)
-      data[k4 + 3] = clampByte((vz * 0.5 + 0.5) * 255.0)
+      flowXGrid[k] = vx / vLen
+      flowZGrid[k] = vz / vLen
     }
+  }
+
+  // Pre-blur flow vectors once on CPU so fragment shader uses 1 tap instead of a 5-tap cross filter!
+  const smoothFlowX = blurScalarGrid(flowXGrid, res, 3)
+  const smoothFlowZ = blurScalarGrid(flowZGrid, res, 3)
+  for (let k = 0; k < total; k++) {
+    let vx = smoothFlowX[k]
+    let vz = smoothFlowZ[k]
+    const vLen = Math.hypot(vx, vz) || 1.0
+    vx /= vLen
+    vz /= vLen
+    const k4 = k * 4
+    data[k4] = clampByte(((resDepth[k] - BATHY_DEPTH_MIN_M) / BATHY_DEPTH_SPAN_M) * 255.0)
+    data[k4 + 1] = clampByte(((tailDepth[k] - BATHY_DEPTH_MIN_M) / BATHY_DEPTH_SPAN_M) * 255.0)
+    data[k4 + 2] = clampByte((vx * 0.5 + 0.5) * 255.0)
+    data[k4 + 3] = clampByte((vz * 0.5 + 0.5) * 255.0)
   }
 
   const tex = new THREE.DataTexture(data, res, res, THREE.RGBAFormat, THREE.UnsignedByteType)
@@ -748,7 +856,20 @@ function buildContouredWaterGeometry(
         if (!anyRaw && minGround > waterY + 3.8) continue
       }
 
-      indices.push(a, d, b, b, d, e)
+      // Trim strictly dry-land triangles (`signedDepth <= -0.5m` on all 3 vertices & outside wet mask)
+      // to reduce discarded dry-land water fragments while preserving full shoreline transition strips.
+      const keepTri1 =
+        (rawMask[a] | rawMask[d] | rawMask[b]) !== 0 ||
+        waterMeta[a * 3] > -0.5 ||
+        waterMeta[d * 3] > -0.5 ||
+        waterMeta[b * 3] > -0.5
+      if (keepTri1) indices.push(a, d, b)
+      const keepTri2 =
+        (rawMask[b] | rawMask[d] | rawMask[e]) !== 0 ||
+        waterMeta[b * 3] > -0.5 ||
+        waterMeta[d * 3] > -0.5 ||
+        waterMeta[e * 3] > -0.5
+      if (keepTri2) indices.push(b, d, e)
     }
   }
 
@@ -811,17 +932,13 @@ function computeRiverHotspots(
  *  - Curved gouache stream whitewater ribbons & parabolic V-shaped boulder wakes (#fafdf7 over #9be0dc)
  */
 const GHIBLI_WATER_OPTICS_GLSL = /* glsl */ `
+uniform sampler2D uWaterVoronoiLut;
+
 vec3 ghibliSrgb(float r, float g, float b) {
   return pow(clamp(vec3(r, g, b), 0.0, 1.0), vec3(2.2));
 }
 
-vec2 ghibliHash22Water(vec2 p) {
-  vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
-  p3 += dot(p3, p3.yzx + 33.33);
-  return fract((p3.xx + p3.yz) * p3.zy);
-}
-
-// Analytical 9-tap cellular Voronoi cobble/pebble solver (zero derivative instructions!)
+// Precomputed periodic 256×256 RGBA8 Voronoi LUT lookup (replaces 9-tap nested sqrt loop!)
 float ghibliCobbleVoronoiWater(
   vec2 p,
   float jitter,
@@ -829,36 +946,11 @@ float ghibliCobbleVoronoiWater(
   out float outCellHash,
   out vec2 outPillowGrad
 ) {
-  vec2 ip = floor(p);
-  vec2 fp = fract(p);
-
-  float d1 = 8.0;
-  float d2 = 8.0;
-  float bestHash = 0.5;
-  vec2 bestVec = vec2(0.0);
-
-  for (int j = -1; j <= 1; j++) {
-    for (int i = -1; i <= 1; i++) {
-      vec2 nb = vec2(float(i), float(j));
-      vec2 rnd = ghibliHash22Water(ip + nb);
-      vec2 site = nb + 0.5 + (rnd - 0.5) * jitter;
-      vec2 diff = fp - site;
-      float dist = length(diff);
-      if (dist < d1) {
-        d2 = d1;
-        d1 = dist;
-        bestVec = diff;
-        bestHash = fract(rnd.x * 0.63 + rnd.y * 0.37);
-      } else if (dist < d2) {
-        d2 = dist;
-      }
-    }
-  }
-
-  outEdgeDist = max(0.0, d2 - d1);
-  outCellHash = bestHash;
-  outPillowGrad = bestVec;
-  return d1;
+  vec4 s = texture2D(uWaterVoronoiLut, p * 0.0625);
+  outEdgeDist = s.r;
+  outCellHash = s.g;
+  outPillowGrad = s.ba * 2.0 - 1.0;
+  return length(outPillowGrad);
 }
 
 // Periodic LUT-backed cellular Voronoi ripple highlight for painterly Studio Ghibli water facets
@@ -1257,6 +1349,7 @@ function createBeerLambertWaterMaterial(
     uPowerhouseDraftXZ: { value: hotspots.powerhouseDraftXZ.clone() },
     uBridgeXZ: { value: hotspots.bridgeXZ.clone() },
     uNoiseLut: sharedUniforms.uNoiseLut,
+    uWaterVoronoiLut: { value: getSharedWaterVoronoiLutTexture() },
     uQualityLevel: sharedUniforms.uQualityLevel,
   }
   bindSharedGhibliUniforms(uniforms, sharedUniforms)
@@ -1368,16 +1461,7 @@ function createBeerLambertWaterMaterial(
         vec4 lutSample = texture2D(uBathymetryMap, lutUv);
         float lutSignedDepth = (mix(lutSample.r, lutSample.g, uIsTailrace) * ${BATHY_DEPTH_SPAN_M.toFixed(1)}) + (${BATHY_DEPTH_MIN_M.toFixed(1)});
 
-        vec2 fC = lutSample.ba * 2.0 - 1.0;
-        vec2 lutFlow = fC;
-        if (uQualityLevel >= 1.5) {
-          vec2 texelStep = 2.5 / vec2(${BATHYMETRY_LUT_RES}.0);
-          vec2 fL = texture2D(uBathymetryMap, clamp(lutUv - vec2(texelStep.x, 0.0), 0.0009, 0.9991)).ba * 2.0 - 1.0;
-          vec2 fR = texture2D(uBathymetryMap, clamp(lutUv + vec2(texelStep.x, 0.0), 0.0009, 0.9991)).ba * 2.0 - 1.0;
-          vec2 fD = texture2D(uBathymetryMap, clamp(lutUv - vec2(0.0, texelStep.y), 0.0009, 0.9991)).ba * 2.0 - 1.0;
-          vec2 fU = texture2D(uBathymetryMap, clamp(lutUv + vec2(0.0, texelStep.y), 0.0009, 0.9991)).ba * 2.0 - 1.0;
-          lutFlow = (fC * 2.0 + fL + fR + fD + fU) / 6.0;
-        }
+        vec2 lutFlow = lutSample.ba * 2.0 - 1.0;
         float lutFlowLen = length(lutFlow);
         vec2 analyticDir = evalSmoothAnalyticalFlowDir(vWorldPos.xz, uIsTailrace);
         vec2 safeLutFlow = lutFlowLen > 0.05 ? (lutFlow / lutFlowLen) : analyticDir;
@@ -3267,6 +3351,7 @@ function createMirrorRicePaddyWaterMaterial(
     uColShallowTurq: { value: new THREE.Color('#59cbc4') },
     uColBundCollar: { value: new THREE.Color('#174d3f') },
     uNoiseLut: sharedUniforms.uNoiseLut,
+    uWaterVoronoiLut: { value: getSharedWaterVoronoiLutTexture() },
     uQualityLevel: sharedUniforms.uQualityLevel,
   }
   bindSharedGhibliUniforms(uniforms, sharedUniforms)
@@ -3790,6 +3875,7 @@ function createBabblingMountainStreamMaterial(
     uColCrystalAqua: { value: new THREE.Color('#8bd8e8') },
     uColFoamWhite: { value: new THREE.Color('#fafdf7') },
     uNoiseLut: sharedUniforms.uNoiseLut,
+    uWaterVoronoiLut: { value: getSharedWaterVoronoiLutTexture() },
     uQualityLevel: sharedUniforms.uQualityLevel,
   }
   bindSharedGhibliUniforms(uniforms, sharedUniforms)
@@ -4404,14 +4490,14 @@ export function createNaHangWaterAndHydraulics(
     const f2 = sampleCpuGouacheFbm(i * 2.41 - 6.7, i * 1.37 + 8.2)
     const f3 = sampleCpuGouacheFbm(i * 0.83 + 5.4, i * 2.19 - 1.8)
 
-    const role = i < 16 ? 0 : i < 44 ? 1 : 2
+    const role = i < 4 ? 0 : i < 10 ? 1 : 2
     puffRole[i] = role
     puffPhase[i] = (i * 0.61803398875) % 1.0
     puffSpeed[i] = role === 0 ? 0.28 + f1 * 0.16 : role === 1 ? 0.18 + f1 * 0.12 : 0.14 + f1 * 0.09
-    // Keep lateral slots tightly overlapping across the 4-bay plunge curtain (zero stray side blobs!)
-    puffLateral[i] = (((i % 8) + 0.5) / 8.0 - 0.5) * 1.68 + (f2 - 0.5) * 0.28
+    // Keep lateral slots evenly overlapping across the 4-bay plunge curtain with 4x less overdraw
+    puffLateral[i] = (((i % 5) + 0.5) / 5.0 - 0.5) * 1.64 + (f2 - 0.5) * 0.24
     puffForward[i] = f3 - 0.5
-    puffBaseSize[i] = role === 0 ? 22.0 + f2 * 10.0 : role === 1 ? 27.0 + f2 * 13.0 : 30.0 + f2 * 15.0
+    puffBaseSize[i] = role === 0 ? 30.0 + f2 * 12.0 : role === 1 ? 36.0 + f2 * 15.0 : 40.0 + f2 * 18.0
     puffSpin[i] = (f1 - 0.5) * 1.15
     puffSeed[i] = f1
   }

@@ -25,6 +25,7 @@ namespace FreeGuy.World
     {
         private const int MaxMatricesPerBatch = 1023;
         private const float ChunkSizeM = 200.0f;
+        private const float GrassChunkSizeM = 45.0f;
         private const float DiagInvSqrt2 = 0.70710678f;
 
         private static readonly int IdBaseColor = Shader.PropertyToID("_BaseColor");
@@ -76,6 +77,17 @@ namespace FreeGuy.World
             public InstancedSubBatch[] FireflyBatches = Array.Empty<InstancedSubBatch>();
             public InstancedSubBatch[] KomorebiShaftBatches = Array.Empty<InstancedSubBatch>();
             public InstancedSubBatch[] SunlitPollenBatches = Array.Empty<InstancedSubBatch>();
+        }
+
+        private sealed class GrassFineChunk
+        {
+            public Bounds BoundsWS;
+            public GameObject ChunkRoot;
+            public MeshRenderer GrassDetail;
+            public MeshRenderer WildflowerDetail;
+            public bool GrassVisible;
+            public bool WildflowerVisible;
+            public InstancedSubBatch[] GrassLod0Batches = Array.Empty<InstancedSubBatch>();
         }
 
         private sealed class ChunkAccumulator
@@ -258,9 +270,11 @@ namespace FreeGuy.World
         private float _lodSplitDistM = 190.0f;
         private float _grassLod0DistM = 52.0f;
         private readonly List<BiomeChunk> _chunks = new List<BiomeChunk>(64);
-        private readonly List<Mesh> _bakedChunkMeshes = new List<Mesh>(256);
+        private readonly List<GrassFineChunk> _grassChunks = new List<GrassFineChunk>(256);
+        private readonly List<Mesh> _bakedChunkMeshes = new List<Mesh>(512);
         private readonly List<Material> _bakedChunkMaterials = new List<Material>(8);
         private readonly Plane[] _frustumPlanes = new Plane[6];
+        private Camera _cachedMainCamera;
 
         private Mesh[] _broadleafVariantMeshes;
         private Mesh[] _broadleafLod1VariantMeshes;
@@ -405,9 +419,9 @@ namespace FreeGuy.World
                 maxFireflyCullDistanceM = 250.0f;
                 maxKomorebiCullDistanceM = 460.0f;
                 maxPollenCullDistanceM = 175.0f;
-                _shadowTreeDistM = 520.0f;
-                _lodSplitDistM = 260.0f;
-                _grassLod0DistM = 52.0f;
+                _shadowTreeDistM = 240.0f;
+                _lodSplitDistM = 220.0f;
+                _grassLod0DistM = 48.0f;
             }
         }
 
@@ -810,6 +824,15 @@ namespace FreeGuy.World
             }
             _chunks.Clear();
 
+            for (int i = 0; i < _grassChunks.Count; i++)
+            {
+                if (_grassChunks[i].ChunkRoot != null)
+                {
+                    DestroyUnityObject(_grassChunks[i].ChunkRoot);
+                }
+            }
+            _grassChunks.Clear();
+
             for (int i = 0; i < _bakedChunkMeshes.Count; i++)
             {
                 DestroyUnityObject(_bakedChunkMeshes[i]);
@@ -932,6 +955,36 @@ namespace FreeGuy.World
                 int cx = Mathf.Clamp(Mathf.FloorToInt((wx + halfW) / ChunkSizeM), 0, cols - 1);
                 int rz = Mathf.Clamp(Mathf.FloorToInt((wz + halfD) / ChunkSizeM), 0, rows - 1);
                 return grid[rz * cols + cx];
+            }
+
+            // Dedicated 45m x 45m fine-grain grid for meadow grass & wildflowers so 15-blade LOD0 tufts
+            // stay strictly inside the foreground radius (~32-48m) instead of lighting up entire 200m chunks!
+            int grassCols = Mathf.Max(1, Mathf.CeilToInt(worldW / GrassChunkSizeM));
+            int grassRows = Mathf.Max(1, Mathf.CeilToInt(worldD / GrassChunkSizeM));
+            ChunkAccumulator[] grassGrid = new ChunkAccumulator[grassRows * grassCols];
+            for (int r = 0; r < grassRows; r++)
+            {
+                float zMin = -halfD + r * GrassChunkSizeM;
+                float zMax = Mathf.Min(halfD, zMin + GrassChunkSizeM);
+                for (int c = 0; c < grassCols; c++)
+                {
+                    float xMin = -halfW + c * GrassChunkSizeM;
+                    float xMax = Mathf.Min(halfW, xMin + GrassChunkSizeM);
+                    grassGrid[r * grassCols + c] = new ChunkAccumulator
+                    {
+                        MinX = xMin,
+                        MaxX = xMax,
+                        MinZ = zMin,
+                        MaxZ = zMax
+                    };
+                }
+            }
+
+            ChunkAccumulator GetGrassChunkAt(float wx, float wz)
+            {
+                int cx = Mathf.Clamp(Mathf.FloorToInt((wx + halfW) / GrassChunkSizeM), 0, grassCols - 1);
+                int rz = Mathf.Clamp(Mathf.FloorToInt((wz + halfD) / GrassChunkSizeM), 0, grassRows - 1);
+                return grassGrid[rz * grassCols + cx];
             }
 
             RoadSegment2D[] roadSegments = BuildRoadSpillwayAndSightlineSegments(manifest);
@@ -1323,7 +1376,7 @@ namespace FreeGuy.World
                         TryPlaceGrassTuft(
                             pt.x, pt.y, r1, r2, 1.04f,
                             scatterMap, heightSampler, worldW, worldD, halfW, halfD,
-                            roadSegments, landmarkCircles, exclusionBoxes, paddyParcels, GetChunkAt, ref placedGrass);
+                            roadSegments, landmarkCircles, exclusionBoxes, paddyParcels, GetGrassChunkAt, ref placedGrass);
                     }
                 }
             }
@@ -1339,7 +1392,7 @@ namespace FreeGuy.World
                     exclusionBoxes,
                     marginX,
                     marginZ,
-                    GetChunkAt,
+                    GetGrassChunkAt,
                     maxGrassTufts,
                     ref placedGrass,
                     ref grassHaltonIdx);
@@ -1373,7 +1426,7 @@ namespace FreeGuy.World
                     TryPlaceGrassTuft(
                         px, pz, r1, r2, 1.04f - edgeT * 0.22f,
                         scatterMap, heightSampler, worldW, worldD, halfW, halfD,
-                        roadSegments, landmarkCircles, exclusionBoxes, paddyParcels, GetChunkAt, ref placedGrass);
+                        roadSegments, landmarkCircles, exclusionBoxes, paddyParcels, GetGrassChunkAt, ref placedGrass);
                 }
             }
 
@@ -1394,7 +1447,7 @@ namespace FreeGuy.World
                 TryPlaceGrassTuft(
                     px, pz, r1, r2, 0.98f,
                     scatterMap, heightSampler, worldW, worldD, halfW, halfD,
-                    roadSegments, landmarkCircles, exclusionBoxes, paddyParcels, GetChunkAt, ref placedGrass);
+                    roadSegments, landmarkCircles, exclusionBoxes, paddyParcels, GetGrassChunkAt, ref placedGrass);
             }
             GrassInstanceCount = placedGrass;
 
@@ -1440,7 +1493,7 @@ namespace FreeGuy.World
                             preferCountryLanePoppy: true,
                             _whiteTipHeightScale,
                             scatterMap, heightSampler, worldW, worldD, halfW, halfD,
-                            roadSegments, landmarkCircles, exclusionBoxes, paddyParcels, GetChunkAt, ref placedWildflowers);
+                            roadSegments, landmarkCircles, exclusionBoxes, paddyParcels, GetGrassChunkAt, ref placedWildflowers);
                     }
                 }
             }
@@ -1456,7 +1509,7 @@ namespace FreeGuy.World
                     exclusionBoxes,
                     marginX,
                     marginZ,
-                    GetChunkAt,
+                    GetGrassChunkAt,
                     maxWildflowers,
                     ref placedWildflowers,
                     ref wfSeedIdx);
@@ -1496,7 +1549,7 @@ namespace FreeGuy.World
                         preferCountryLanePoppy: false,
                         _whiteTipHeightScale,
                         scatterMap, heightSampler, worldW, worldD, halfW, halfD,
-                        roadSegments, landmarkCircles, exclusionBoxes, paddyParcels, GetChunkAt, ref placedWildflowers);
+                        roadSegments, landmarkCircles, exclusionBoxes, paddyParcels, GetGrassChunkAt, ref placedWildflowers);
                 }
             }
 
@@ -1522,7 +1575,7 @@ namespace FreeGuy.World
                     preferCountryLanePoppy: false,
                     _whiteTipHeightScale,
                     scatterMap, heightSampler, worldW, worldD, halfW, halfD,
-                    roadSegments, landmarkCircles, exclusionBoxes, paddyParcels, GetChunkAt, ref placedWildflowers);
+                    roadSegments, landmarkCircles, exclusionBoxes, paddyParcels, GetGrassChunkAt, ref placedWildflowers);
             }
             WildflowerInstanceCount = placedWildflowers;
 
@@ -1851,6 +1904,49 @@ namespace FreeGuy.World
                 _chunks.Add(biomeChunk);
                 TotalInstanceCount += chunkTotal;
                 chunkIdx++;
+            }
+
+            // Finalize 45m x 45m fine-grain grass & wildflower chunks (cuts foreground LOD0 grass triangles 4-8x!)
+            int grassChunkIdx = 0;
+            for (int i = 0; i < grassGrid.Length; i++)
+            {
+                ChunkAccumulator gAcc = grassGrid[i];
+                int gTotal = gAcc.GrassMatrices.Count + gAcc.WildflowerMatrices.Count;
+                if (gTotal == 0)
+                {
+                    continue;
+                }
+
+                float minY = gAcc.MinY < 5000f ? gAcc.MinY : 30f;
+                float maxY = gAcc.MaxY > -5000f ? gAcc.MaxY : 120f;
+                Vector3 center = new Vector3((gAcc.MinX + gAcc.MaxX) * 0.5f, (minY + maxY) * 0.5f, (gAcc.MinZ + gAcc.MaxZ) * 0.5f);
+                Vector3 size = new Vector3(gAcc.MaxX - gAcc.MinX + 4f, Mathf.Max(6f, maxY - minY + 4f), gAcc.MaxZ - gAcc.MinZ + 4f);
+
+                GameObject gRoot = new GameObject($"GrassFineChunk_{grassChunkIdx}");
+                gRoot.transform.SetParent(transform, worldPositionStays: false);
+                gRoot.transform.SetPositionAndRotation(Vector3.zero, Quaternion.identity);
+                gRoot.transform.localScale = Vector3.one;
+
+                GrassFineChunk fineChunk = new GrassFineChunk
+                {
+                    BoundsWS = new Bounds(center, size),
+                    ChunkRoot = gRoot,
+                    GrassVisible = false,
+                    WildflowerVisible = false,
+                    GrassDetail = BakeChunkLayerRenderer(gRoot.transform, $"GChunk{grassChunkIdx}_Grass_LOD1", _grassLod1Mesh, _grassBakedMat, gAcc.GrassMatrices, gAcc.GrassColors, castShadows: false),
+                    WildflowerDetail = BakeChunkLayerRenderer(gRoot.transform, $"GChunk{grassChunkIdx}_Wildflower", wildflowerMesh, _wildflowerBakedMat, gAcc.WildflowerMatrices, gAcc.WildflowerColors, castShadows: false),
+                    GrassLod0Batches = BuildSubBatches(gAcc.GrassMatrices, gAcc.GrassColors)
+                };
+
+                if (gRoot.transform.childCount == 0)
+                {
+                    DestroyUnityObject(gRoot);
+                    fineChunk.ChunkRoot = null;
+                }
+
+                _grassChunks.Add(fineChunk);
+                TotalInstanceCount += gTotal;
+                grassChunkIdx++;
             }
         }
 
@@ -2731,15 +2827,20 @@ namespace FreeGuy.World
 
         private void LateUpdate()
         {
-            Camera cam = Camera.main;
-            if (cam == null)
+            Camera cam = _cachedMainCamera;
+            if (cam == null || !cam.isActiveAndEnabled)
             {
-                return;
+                cam = Camera.main;
+                _cachedMainCamera = cam;
+                if (cam == null)
+                {
+                    return;
+                }
             }
 
             Vector3 camPos = cam.transform.position;
             UpdateFoliageInteractorGlobals(cam, camPos);
-            if (_chunks.Count == 0)
+            if (_chunks.Count == 0 && _grassChunks.Count == 0)
             {
                 return;
             }
@@ -2862,6 +2963,42 @@ namespace FreeGuy.World
                 if (drawFireflies && distSq <= maxFireflySq)
                 {
                     DrawBatchArray(fireflyMesh, fireflyMaterial, chunk.FireflyBatches, ShadowCastingMode.Off);
+                }
+            }
+
+            // 45m x 45m fine-grain meadow grass & wildflower frustum/LOD pass (full 15-blade LOD0 strictly within foreground radius!)
+            float maxGrassOrWfSq = Mathf.Max(drawGrass ? maxGrassSq : 0f, drawWildflowers ? maxWildflowerSq : 0f);
+            for (int i = 0; i < _grassChunks.Count; i++)
+            {
+                GrassFineChunk gChunk = _grassChunks[i];
+                bool inRangeAndFrustum = false;
+                float distSq = float.MaxValue;
+                if (maxGrassOrWfSq > 0f)
+                {
+                    Vector3 closest = gChunk.BoundsWS.ClosestPoint(camPos);
+                    distSq = (closest - camPos).sqrMagnitude;
+                    inRangeAndFrustum = (distSq <= maxGrassOrWfSq) && GeometryUtility.TestPlanesAABB(_frustumPlanes, gChunk.BoundsWS);
+                }
+
+                bool wantGrassLod0 = inRangeAndFrustum && drawGrass && (_grassLod0DistM > 0.0f) && (distSq <= grassLod0Sq);
+                bool wantGrassLod1 = inRangeAndFrustum && drawGrass && !wantGrassLod0 && (distSq <= maxGrassSq);
+                bool wantWildflower = inRangeAndFrustum && drawWildflowers && (distSq <= maxWildflowerSq);
+
+                if (wantGrassLod1 != gChunk.GrassVisible)
+                {
+                    gChunk.GrassVisible = wantGrassLod1;
+                    if (gChunk.GrassDetail != null) gChunk.GrassDetail.enabled = wantGrassLod1;
+                }
+
+                if (wantWildflower != gChunk.WildflowerVisible)
+                {
+                    gChunk.WildflowerVisible = wantWildflower;
+                    if (gChunk.WildflowerDetail != null) gChunk.WildflowerDetail.enabled = wantWildflower;
+                }
+
+                if (wantGrassLod0)
+                {
+                    DrawBatchArray(grassTuftMesh, grassTuftMaterial, gChunk.GrassLod0Batches, ShadowCastingMode.Off);
                 }
             }
         }

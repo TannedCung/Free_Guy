@@ -33,7 +33,11 @@ import type {
   SpatialAudioSpecialistModule,
   SpecialistWorldInitDeps,
 } from './audioContracts'
-import { classifyFootstepSurface, computeRadialDopplerRatio } from './spatialPool'
+import {
+  classifyFootstepSurface,
+  computeRadialDopplerRatio,
+  setAudioParamTargetPruned,
+} from './spatialPool'
 
 // ============================================================================
 // Module-Level Constants & Pure Zero-GC Math Helpers
@@ -166,7 +170,7 @@ function insertSoftShaper(
   if (typeof ctx.createWaveShaper !== 'function') return null
   const shaper = ctx.createWaveShaper()
   shaper.curve = curve
-  shaper.oversample = '2x'
+  shaper.oversample = 'none'
   trackedNodes.push(shaper)
   return shaper
 }
@@ -261,6 +265,7 @@ export function createVillageAndMechanicalAudio(
     assetId: string
     destination: AudioNode
     fallbackGainNode?: GainNode | null
+    fallbackSources?: ReadonlyArray<AudioScheduledSourceNode>
     playbackRate?: number
     offsetRatio?: number
     trimGain?: number
@@ -314,14 +319,6 @@ export function createVillageAndMechanicalAudio(
     cruiserFallbackGain.gain.value = 1.0
     cruiserFallbackGain.connect(cruiserBranchGain)
 
-    const cruiserLoop = bindLoop({
-      assetId: 'boat_diesel_loop',
-      destination: cruiserBranchGain,
-      fallbackGainNode: cruiserFallbackGain,
-      offsetRatio: slotIdx === 0 ? 0.0 : 0.43,
-      trimGain: 0.92,
-    })
-
     const dieselFundOsc = startContinuousOsc('triangle', 46.0)
     const dieselHarmOsc = startContinuousOsc('sawtooth', 92.0)
     const fundMix = trackNode(ctx.createGain())
@@ -370,6 +367,15 @@ export function createVillageAndMechanicalAudio(
     wakeBandpass.connect(wakeGain)
     wakeGain.connect(cruiserFallbackGain)
 
+    const cruiserLoop = bindLoop({
+      assetId: 'boat_diesel_loop',
+      destination: cruiserBranchGain,
+      fallbackGainNode: cruiserFallbackGain,
+      fallbackSources: [dieselFundOsc, dieselHarmOsc, pistonLfo, wakeSrc],
+      offsetRatio: slotIdx === 0 ? 0.0 : 0.43,
+      trimGain: 0.92,
+    })
+
     cruiserBranchGain.connect(voice.input)
 
     // Branch B: `wooden_sampan` (`boat_oar_slosh_loop` + procedural fallback)
@@ -379,14 +385,6 @@ export function createVillageAndMechanicalAudio(
     const sampanFallbackGain = trackNode(ctx.createGain())
     sampanFallbackGain.gain.value = 1.0
     sampanFallbackGain.connect(sampanBranchGain)
-
-    const sampanLoop = bindLoop({
-      assetId: 'boat_oar_slosh_loop',
-      destination: sampanBranchGain,
-      fallbackGainNode: sampanFallbackGain,
-      offsetRatio: slotIdx === 0 ? 0.11 : 0.59,
-      trimGain: 0.94,
-    })
 
     const sloshSrc = startLoopBuffer(shared.waterTextureNoise, 0.91 + slotIdx * 1.73)
     const sloshBandpass = trackNode(ctx.createBiquadFilter())
@@ -422,6 +420,15 @@ export function createVillageAndMechanicalAudio(
     hullOsc.connect(hullLp)
     hullLp.connect(hullGain)
     hullGain.connect(sampanFallbackGain)
+
+    const sampanLoop = bindLoop({
+      assetId: 'boat_oar_slosh_loop',
+      destination: sampanBranchGain,
+      fallbackGainNode: sampanFallbackGain,
+      fallbackSources: [sloshSrc, oarCadenceLfo, hullOsc, puttLfo],
+      offsetRatio: slotIdx === 0 ? 0.11 : 0.59,
+      trimGain: 0.94,
+    })
 
     sampanBranchGain.connect(voice.input)
 
@@ -461,14 +468,6 @@ export function createVillageAndMechanicalAudio(
     const scooterFallbackGain = trackNode(ctx.createGain())
     scooterFallbackGain.gain.value = 1.0
     scooterFallbackGain.connect(voice.input)
-
-    const engineLoop = bindLoop({
-      assetId: 'scooter_engine_loop',
-      destination: voice.input,
-      fallbackGainNode: scooterFallbackGain,
-      offsetRatio: slotIdx === 0 ? 0.0 : 0.51,
-      trimGain: 0.94,
-    })
 
     const baseFundHz = slotIdx === 0 ? 77.5 : 79.2
 
@@ -519,6 +518,15 @@ export function createVillageAndMechanicalAudio(
     }
     mufflerResonance.connect(exhaustLowpass)
     exhaustLowpass.connect(scooterFallbackGain)
+
+    const engineLoop = bindLoop({
+      assetId: 'scooter_engine_loop',
+      destination: voice.input,
+      fallbackGainNode: scooterFallbackGain,
+      fallbackSources: [oscSub, oscFund, oscHarm, flutterLfo],
+      offsetRatio: slotIdx === 0 ? 0.0 : 0.51,
+      trimGain: 0.94,
+    })
 
     // Subtle tire road-roll pinkNoise bandpass at 900 Hz (adds tactile bridge/asphalt contact)
     const tireNoiseSrc = startLoopBuffer(shared.pinkNoise, 0.47 + slotIdx * 1.89)
@@ -599,15 +607,6 @@ export function createVillageAndMechanicalAudio(
     wwFallbackGain.gain.value = 1.0
     wwFallbackGain.connect(voice.input)
 
-    const loopHandle = bindLoop({
-      assetId: 'waterwheel_loop',
-      destination: voice.input,
-      fallbackGainNode: wwFallbackGain,
-      offsetRatio: assetOffsetRatio,
-      playbackRate: basePlaybackRate,
-      trimGain: 0.94,
-    })
-
     // Fallback synthesis: cascading bamboo-tube water pour (bandpass 480–1850 Hz)
     const pourSrc = startLoopBuffer(shared.waterTextureNoise, bufOffset)
     const pourBp = trackNode(ctx.createBiquadFilter())
@@ -641,6 +640,16 @@ export function createVillageAndMechanicalAudio(
     bambooPeak.connect(pourModGain)
     pourModGain.connect(wwFallbackGain)
 
+    const loopHandle = bindLoop({
+      assetId: 'waterwheel_loop',
+      destination: voice.input,
+      fallbackGainNode: wwFallbackGain,
+      fallbackSources: [pourSrc, wheelLfo, cupLfo],
+      offsetRatio: assetOffsetRatio,
+      playbackRate: basePlaybackRate,
+      trimGain: 0.94,
+    })
+
     return {
       anchor,
       voice,
@@ -673,15 +682,6 @@ export function createVillageAndMechanicalAudio(
   const millFallbackGain = trackNode(ctx.createGain())
   millFallbackGain.gain.value = 1.0
   millFallbackGain.connect(millGearsVoice.input)
-
-  const millGearsLoop = bindLoop({
-    assetId: 'waterwheel_loop',
-    destination: millGearsVoice.input,
-    fallbackGainNode: millFallbackGain,
-    offsetRatio: 0.29,
-    playbackRate: 1.0,
-    trimGain: 0.92,
-  })
 
   // Warm filtered low-wood modal gear-train rumble (wooden crown & lantern cogs + timber axle)
   const millGearBrownSrc = startLoopBuffer(shared.brownNoise, 0.63)
@@ -740,6 +740,16 @@ export function createVillageAndMechanicalAudio(
   millAxleLp.connect(millAxleGain)
   millAxleGain.connect(millFallbackGain)
 
+  const millGearsLoop = bindLoop({
+    assetId: 'waterwheel_loop',
+    destination: millGearsVoice.input,
+    fallbackGainNode: millFallbackGain,
+    fallbackSources: [millSplashSrc, millBucketLfo, millAxleOsc],
+    offsetRatio: 0.29,
+    playbackRate: 1.0,
+    trimGain: 0.92,
+  })
+
   // --------------------------------------------------------------------------
   // 3B. 342 MW Powerhouse Turbine Hall (`powerhouse_hum_loop`)
   // --------------------------------------------------------------------------
@@ -769,14 +779,6 @@ export function createVillageAndMechanicalAudio(
     const phFallbackGain = trackNode(ctx.createGain())
     phFallbackGain.gain.value = 1.0
     phFallbackGain.connect(powerhouseVoice.input)
-
-    powerhouseLoop = bindLoop({
-      assetId: 'powerhouse_hum_loop',
-      destination: powerhouseVoice.input,
-      fallbackGainNode: phFallbackGain,
-      offsetRatio: 0.17,
-      trimGain: 0.92,
-    })
 
     // Fallback synthesis: 50 Hz turbine + 100 Hz stator + 140 Hz penstock rumble
     const osc50 = startContinuousOsc('sine', 50.0)
@@ -824,6 +826,15 @@ export function createVillageAndMechanicalAudio(
     g140.connect(hallLowpass)
     penstockGain.connect(hallLowpass)
     hallLowpass.connect(phFallbackGain)
+
+    powerhouseLoop = bindLoop({
+      assetId: 'powerhouse_hum_loop',
+      destination: powerhouseVoice.input,
+      fallbackGainNode: phFallbackGain,
+      fallbackSources: [osc50, osc50Warm, osc100, osc140, penstockSrc],
+      offsetRatio: 0.17,
+      trimGain: 0.92,
+    })
   }
 
   // --------------------------------------------------------------------------
@@ -851,14 +862,6 @@ export function createVillageAndMechanicalAudio(
     const subFallbackGain = trackNode(ctx.createGain())
     subFallbackGain.gain.value = 1.0
     subFallbackGain.connect(substationVoice.input)
-
-    substationLoop = bindLoop({
-      assetId: 'switchyard_corona_loop',
-      destination: substationVoice.input,
-      fallbackGainNode: subFallbackGain,
-      offsetRatio: 0.31,
-      trimGain: 0.88,
-    })
 
     // Fallback synthesis: 100 Hz + 200 Hz magnetostriction + 4.5–7.5 kHz corona sizzle
     const xf100 = startContinuousOsc('triangle', 100.0)
@@ -906,6 +909,15 @@ export function createVillageAndMechanicalAudio(
     coronaHp.connect(coronaBp)
     coronaBp.connect(substationCoronaGain)
     substationCoronaGain.connect(subFallbackGain)
+
+    substationLoop = bindLoop({
+      assetId: 'switchyard_corona_loop',
+      destination: substationVoice.input,
+      fallbackGainNode: subFallbackGain,
+      fallbackSources: [xf100, xf200, coronaPink, coronaMicro],
+      offsetRatio: 0.31,
+      trimGain: 0.88,
+    })
   }
 
   // --------------------------------------------------------------------------
@@ -929,16 +941,10 @@ export function createVillageAndMechanicalAudio(
     cafeFallbackGain.gain.value = 1.0
     cafeFallbackGain.connect(cafeVoice.input)
 
-    cafeLoop = bindLoop({
-      assetId: 'cafe_murmur_loop',
-      destination: cafeVoice.input,
-      fallbackGainNode: cafeFallbackGain,
-      offsetRatio: 0.23,
-      trimGain: 0.92,
-    })
-
+    const cafeFallbackSources: AudioScheduledSourceNode[] = []
     const murmurSrcA = startLoopBuffer(shared.pinkNoise, 0.59)
     const murmurSrcB = startLoopBuffer(shared.pinkNoise, 2.63)
+    cafeFallbackSources.push(murmurSrcA, murmurSrcB)
 
     const verandaLowpass = trackNode(ctx.createBiquadFilter())
     verandaLowpass.type = 'lowpass'
@@ -960,6 +966,7 @@ export function createVillageAndMechanicalAudio(
       const g = trackNode(ctx.createGain())
       g.gain.value = baseGainVal
       const lfo = startContinuousOsc('sine', lfoHz)
+      cafeFallbackSources.push(lfo)
       const depth = trackNode(ctx.createGain())
       depth.gain.value = lfoDepthVal
       lfo.connect(depth)
@@ -976,6 +983,7 @@ export function createVillageAndMechanicalAudio(
     const phraseGate = trackNode(ctx.createGain())
     phraseGate.gain.value = 0.72
     const phraseLfo = startContinuousOsc('sine', 0.27)
+    cafeFallbackSources.push(phraseLfo)
     const phraseDepth = trackNode(ctx.createGain())
     phraseDepth.gain.value = 0.22
     phraseLfo.connect(phraseDepth)
@@ -983,6 +991,15 @@ export function createVillageAndMechanicalAudio(
 
     verandaLowpass.connect(phraseGate)
     phraseGate.connect(cafeFallbackGain)
+
+    cafeLoop = bindLoop({
+      assetId: 'cafe_murmur_loop',
+      destination: cafeVoice.input,
+      fallbackGainNode: cafeFallbackGain,
+      fallbackSources: cafeFallbackSources,
+      offsetRatio: 0.23,
+      trimGain: 0.92,
+    })
   }
 
   // --------------------------------------------------------------------------
@@ -1015,14 +1032,6 @@ export function createVillageAndMechanicalAudio(
     const distFallbackGain = trackNode(ctx.createGain())
     distFallbackGain.gain.value = 1.0
     distFallbackGain.connect(distilleryVoice.input)
-
-    distilleryLoop = bindLoop({
-      assetId: 'hearth_fire_loop',
-      destination: distilleryVoice.input,
-      fallbackGainNode: distFallbackGain,
-      offsetRatio: 0.09,
-      trimGain: 0.94,
-    })
 
     const hearthDraftSrc = startLoopBuffer(shared.brownNoise, 1.17)
     const hearthDraftBp = trackNode(ctx.createBiquadFilter())
@@ -1076,6 +1085,15 @@ export function createVillageAndMechanicalAudio(
     copperBpA.connect(simmerGain)
     copperBpB.connect(simmerGain)
     simmerGain.connect(distFallbackGain)
+
+    distilleryLoop = bindLoop({
+      assetId: 'hearth_fire_loop',
+      destination: distilleryVoice.input,
+      fallbackGainNode: distFallbackGain,
+      fallbackSources: [hearthDraftSrc, flameLfo, emberSrc, simmerSrc, simmerLfo],
+      offsetRatio: 0.09,
+      trimGain: 0.94,
+    })
   }
 
   const campingAnchor = resolveStructureAnchor(
@@ -1100,15 +1118,6 @@ export function createVillageAndMechanicalAudio(
     const campFallbackGain = trackNode(ctx.createGain())
     campFallbackGain.gain.value = 1.0
     campFallbackGain.connect(campfireVoice.input)
-
-    campfireLoop = bindLoop({
-      assetId: 'hearth_fire_loop',
-      destination: campfireVoice.input,
-      fallbackGainNode: campFallbackGain,
-      offsetRatio: 0.61,
-      playbackRate: 0.93,
-      trimGain: 0.9,
-    })
 
     const fireLowSrc = startLoopBuffer(shared.brownNoise, 3.31)
     const fireLowBp = trackNode(ctx.createBiquadFilter())
@@ -1137,6 +1146,16 @@ export function createVillageAndMechanicalAudio(
     fireSparkleSrc.connect(fireSparkleBp)
     fireSparkleBp.connect(fireSparkleGain)
     fireSparkleGain.connect(campFallbackGain)
+
+    campfireLoop = bindLoop({
+      assetId: 'hearth_fire_loop',
+      destination: campfireVoice.input,
+      fallbackGainNode: campFallbackGain,
+      fallbackSources: [fireLowSrc, campFlickerLfo, fireSparkleSrc],
+      offsetRatio: 0.61,
+      playbackRate: 0.93,
+      trimGain: 0.9,
+    })
   }
 
   // --------------------------------------------------------------------------
@@ -2289,24 +2308,30 @@ export function createVillageAndMechanicalAudio(
       const doppler = computeRadialDopplerRatio(lx, ly, lz, bx, by, bz, vx, 0, vz)
 
       const isCruiser = boat.variant === 'hao_nam_cruiser'
-      slot.cruiserBranchGain.gain.setTargetAtTime(isCruiser ? 1.0 : 0.0, audioTime, 0.05)
-      slot.sampanBranchGain.gain.setTargetAtTime(isCruiser ? 0.0 : 1.0, audioTime, 0.05)
+      setAudioParamTargetPruned(slot.cruiserBranchGain.gain, isCruiser ? 1.0 : 0.0, audioTime, 0.05)
+      setAudioParamTargetPruned(slot.sampanBranchGain.gain, isCruiser ? 0.0 : 1.0, audioTime, 0.05)
 
       if (isCruiser) {
         const cruiserSpeedRatio = clamp((boat.speedMps / 4.2) * slot.slotPitchTrim, 0.82, 1.2)
         slot.cruiserLoop?.setPlaybackRate(doppler * cruiserSpeedRatio, audioTime)
-        slot.dieselFundOsc.frequency.setTargetAtTime(46.0 * doppler, audioTime, 0.045)
-        slot.dieselHarmOsc.frequency.setTargetAtTime(92.0 * doppler, audioTime, 0.045)
-        slot.pistonLfo.frequency.setTargetAtTime(slot.basePistonHz * doppler, audioTime, 0.05)
-        slot.wakeBandpass.frequency.setTargetAtTime(595.0 * doppler, audioTime, 0.05)
+        if (!slot.cruiserLoop?.isAssetActive()) {
+          setAudioParamTargetPruned(slot.dieselFundOsc.frequency, 46.0 * doppler, audioTime, 0.045, 0.1)
+          setAudioParamTargetPruned(slot.dieselHarmOsc.frequency, 92.0 * doppler, audioTime, 0.045, 0.2)
+          setAudioParamTargetPruned(slot.pistonLfo.frequency, slot.basePistonHz * doppler, audioTime, 0.05, 0.05)
+          setAudioParamTargetPruned(slot.wakeBandpass.frequency, 595.0 * doppler, audioTime, 0.05, 1.0)
+        }
       } else {
         const sampanSpeedRatio = clamp((boat.speedMps / 2.4) * slot.slotPitchTrim, 0.84, 1.18)
         slot.sampanLoop?.setPlaybackRate(doppler * sampanSpeedRatio, audioTime)
-        slot.sloshBandpass.frequency.setTargetAtTime(
-          435.0 * (0.92 + 0.08 * doppler),
-          audioTime,
-          0.05,
-        )
+        if (!slot.sampanLoop?.isAssetActive()) {
+          setAudioParamTargetPruned(
+            slot.sloshBandpass.frequency,
+            435.0 * (0.92 + 0.08 * doppler),
+            audioTime,
+            0.05,
+            1.0,
+          )
+        }
       }
 
       const nightCalm = 1.0 - 0.28 * nocturnal
@@ -2384,20 +2409,24 @@ export function createVillageAndMechanicalAudio(
         continue
       }
 
-      const fundHz = slot.baseFundHz * dopplerRatio
-      slot.oscSub.frequency.setTargetAtTime(fundHz * 0.5, audioTime, 0.035)
-      slot.oscFund.frequency.setTargetAtTime(fundHz, audioTime, 0.035)
-      slot.oscHarm.frequency.setTargetAtTime(fundHz * 2.0, audioTime, 0.035)
-      slot.exhaustLowpass.frequency.setTargetAtTime(480.0 * dopplerRatio, audioTime, 0.04)
-      slot.tireBandpass.frequency.setTargetAtTime(
+      if (!slot.engineLoop?.isAssetActive()) {
+        const fundHz = slot.baseFundHz * dopplerRatio
+        setAudioParamTargetPruned(slot.oscSub.frequency, fundHz * 0.5, audioTime, 0.035, 0.1)
+        setAudioParamTargetPruned(slot.oscFund.frequency, fundHz, audioTime, 0.035, 0.15)
+        setAudioParamTargetPruned(slot.oscHarm.frequency, fundHz * 2.0, audioTime, 0.035, 0.25)
+        setAudioParamTargetPruned(slot.exhaustLowpass.frequency, 480.0 * dopplerRatio, audioTime, 0.04, 1.0)
+      }
+      setAudioParamTargetPruned(
+        slot.tireBandpass.frequency,
         900.0 * (0.9 + 0.1 * dopplerRatio),
         audioTime,
         0.045,
+        2.0,
       )
 
       const nearBridge =
         bridgeAnchor.found && Math.hypot(sx - bridgeAnchor.x, sz - bridgeAnchor.z) < 56.0
-      slot.tireGain.gain.setTargetAtTime(nearBridge ? 0.16 : 0.095, audioTime, 0.05)
+      setAudioParamTargetPruned(slot.tireGain.gain, nearBridge ? 0.16 : 0.095, audioTime, 0.05)
 
       const nightTrafficQuieting = 1.0 - 0.35 * nocturnal
       slot.voice.updatePoseAndGain(sx, sy, sz, 0.46 * prox * nightTrafficQuieting, audioTime)
@@ -2430,8 +2459,10 @@ export function createVillageAndMechanicalAudio(
       const riverSpeed = cm ? clamp(cm.riverWheelSpeedFactor, 0.35, 1.85) : 1.0
       if (cm) {
         ww.loopHandle?.setPlaybackRate(ww.basePlaybackRate * riverSpeed, audioTime)
-        ww.wheelLfo?.frequency.setTargetAtTime(ww.baseCadenceHz * riverSpeed, audioTime, 0.08)
-        ww.cupLfo?.frequency.setTargetAtTime(ww.baseCadenceHz * 6.0 * riverSpeed, audioTime, 0.08)
+        if (!ww.loopHandle?.isAssetActive()) {
+          setAudioParamTargetPruned(ww.wheelLfo?.frequency, ww.baseCadenceHz * riverSpeed, audioTime, 0.08, 0.01)
+          setAudioParamTargetPruned(ww.cupLfo?.frequency, ww.baseCadenceHz * 6.0 * riverSpeed, audioTime, 0.08, 0.02)
+        }
       }
       ww.voice.updatePoseAndGain(wx, wy, wz, 0.46 * prox, audioTime)
 
@@ -2473,14 +2504,19 @@ export function createVillageAndMechanicalAudio(
       const millPlaybackRate = 0.76 + 0.34 * clamp(wheelOmega / 2.45, 0.0, 1.3)
 
       millGearsLoop?.setPlaybackRate(millPlaybackRate, audioTime)
-      millBucketLfo.frequency.setTargetAtTime(
-        Math.max(0.15, 2.8 * millPlaybackRate),
-        audioTime,
-        0.06,
-      )
-      millAxleOsc.frequency.setTargetAtTime(82.0 * millPlaybackRate, audioTime, 0.06)
-      millCogMeshBp.frequency.setTargetAtTime(312.0 * millPlaybackRate, audioTime, 0.06)
-      millGearRumbleGain.gain.setTargetAtTime(
+      if (!millGearsLoop?.isAssetActive()) {
+        setAudioParamTargetPruned(
+          millBucketLfo.frequency,
+          Math.max(0.15, 2.8 * millPlaybackRate),
+          audioTime,
+          0.06,
+          0.02,
+        )
+        setAudioParamTargetPruned(millAxleOsc.frequency, 82.0 * millPlaybackRate, audioTime, 0.06, 0.2)
+      }
+      setAudioParamTargetPruned(millCogMeshBp.frequency, 312.0 * millPlaybackRate, audioTime, 0.06, 1.0)
+      setAudioParamTargetPruned(
+        millGearRumbleGain.gain,
         0.18 * clamp(omegaNorm, 0.0, 1.0),
         audioTime,
         0.05,
@@ -2534,11 +2570,13 @@ export function createVillageAndMechanicalAudio(
       if (cm) {
         const turbineRate = clamp(0.84 + 0.24 * (cm.turbineOmegaRadS / 12.5), 0.5, 1.6)
         powerhouseLoop?.setPlaybackRate(turbineRate, audioTime)
-        phOsc50?.frequency.setTargetAtTime(50.0 * turbineRate, audioTime, 0.06)
-        phOsc50Warm?.frequency.setTargetAtTime(50.0 * turbineRate, audioTime, 0.06)
-        phOsc100?.frequency.setTargetAtTime(100.0 * turbineRate, audioTime, 0.06)
-        phOsc140?.frequency.setTargetAtTime(140.0 * turbineRate, audioTime, 0.06)
-        phHallLowpass?.frequency.setTargetAtTime(242.0 + 178.0 * cutawayAmount01, audioTime, 0.06)
+        if (!powerhouseLoop?.isAssetActive()) {
+          setAudioParamTargetPruned(phOsc50?.frequency, 50.0 * turbineRate, audioTime, 0.06, 0.1)
+          setAudioParamTargetPruned(phOsc50Warm?.frequency, 50.0 * turbineRate, audioTime, 0.06, 0.1)
+          setAudioParamTargetPruned(phOsc100?.frequency, 100.0 * turbineRate, audioTime, 0.06, 0.2)
+          setAudioParamTargetPruned(phOsc140?.frequency, 140.0 * turbineRate, audioTime, 0.06, 0.2)
+          setAudioParamTargetPruned(phHallLowpass?.frequency, 242.0 + 178.0 * cutawayAmount01, audioTime, 0.06, 1.0)
+        }
         loadFactor = 0.82 + 0.26 * clamp(cm.turbineOmegaRadS / 12.5, 0, 1.5)
       }
       powerhouseVoice.updatePoseAndGain(
@@ -2566,7 +2604,9 @@ export function createVillageAndMechanicalAudio(
       }
       coronaWeatherBoost += 0.35 * clamp(frame.rainIntensity, 0, 1)
 
-      substationCoronaGain.gain.setTargetAtTime(0.055 * coronaWeatherBoost, audioTime, 0.08)
+      if (!substationLoop?.isAssetActive()) {
+        setAudioParamTargetPruned(substationCoronaGain.gain, 0.055 * coronaWeatherBoost, audioTime, 0.08)
+      }
       const assetWeatherTrim = 0.78 + 0.22 * clamp((coronaWeatherBoost - 1.0) * 0.65, 0, 1.2)
       substationLoop?.setTrimGain(assetWeatherTrim, audioTime, 0.12)
       substationVoice.updatePoseAndGain(sx, sy, sz, 0.42 * prox, audioTime)
@@ -2650,8 +2690,10 @@ export function createVillageAndMechanicalAudio(
       if (cm) {
         const glow = clamp(cm.hearthGlow01, 0.0, 1.0)
         hearthWarmthScale = 0.68 + 0.52 * glow
-        distHearthDraftBp?.frequency.setTargetAtTime(165.0 + 75.0 * glow, audioTime, 0.08)
-        distEmberGain?.gain.setTargetAtTime(0.07 + 0.1 * glow, audioTime, 0.08)
+        if (!distilleryLoop?.isAssetActive()) {
+          setAudioParamTargetPruned(distHearthDraftBp?.frequency, 165.0 + 75.0 * glow, audioTime, 0.08, 0.5)
+          setAudioParamTargetPruned(distEmberGain?.gain, 0.07 + 0.1 * glow, audioTime, 0.08)
+        }
         distilleryLoop?.setTrimGain(0.76 + 0.28 * glow, audioTime, 0.08)
       }
       distilleryVoice.updatePoseAndGain(

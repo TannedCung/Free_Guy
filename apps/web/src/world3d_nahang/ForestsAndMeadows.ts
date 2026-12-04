@@ -1056,6 +1056,55 @@ function buildBananaPalmGeometries(): {
   stemGeometry.setIndex(stemIndices)
   stemGeometry.computeBoundingSphere()
 
+  // Low-poly 24-tri LOD1 pseudostem cluster (3 tapered 4-sided stems, identical silhouette >45m)
+  const lod1Pos: number[] = []
+  const lod1Norm: number[] = []
+  const lod1Uv: number[] = []
+  const lod1Col: number[] = []
+  const lod1Idx: number[] = []
+  const lod1Stems: ReadonlyArray<readonly [number, number, number, number, number, number]> = [
+    stems[0],
+    stems[1],
+    stems[2],
+  ]
+  for (const [ox, oz, sh, sr, lx, lz] of lod1Stems) {
+    const baseV = lod1Pos.length / 3
+    const rSegs = 4
+    const embedY = -0.65
+    for (let j = 0; j <= 1; j++) {
+      const t = j
+      const y = embedY + t * (sh - embedY)
+      const r = sr * (1.2 - t * 0.42)
+      const cx = ox + t * lx
+      const cz = oz + t * lz
+      vCol.copy(j === 0 ? colSheathBase : colCrownShaft)
+      for (let i = 0; i <= rSegs; i++) {
+        const a = (i / rSegs) * Math.PI * 2
+        const nx = Math.cos(a)
+        const nz = Math.sin(a)
+        lod1Pos.push(cx + nx * r, y, cz + nz * r)
+        lod1Norm.push(nx, 0.12, nz)
+        lod1Uv.push(i / rSegs, t)
+        lod1Col.push(vCol.r, vCol.g, vCol.b)
+      }
+    }
+    const stride = rSegs + 1
+    for (let i = 0; i < rSegs; i++) {
+      const a = baseV + i
+      const b = a + 1
+      const c = a + stride
+      const d = c + 1
+      lod1Idx.push(a, c, b, b, c, d)
+    }
+  }
+  const stemLod1Geometry = new THREE.BufferGeometry()
+  stemLod1Geometry.setAttribute('position', new THREE.Float32BufferAttribute(lod1Pos, 3))
+  stemLod1Geometry.setAttribute('normal', new THREE.Float32BufferAttribute(lod1Norm, 3))
+  stemLod1Geometry.setAttribute('uv', new THREE.Float32BufferAttribute(lod1Uv, 2))
+  stemLod1Geometry.setAttribute('color', new THREE.Float32BufferAttribute(lod1Col, 3))
+  stemLod1Geometry.setIndex(lod1Idx)
+  stemLod1Geometry.computeBoundingSphere()
+
   const populateFrondChunk = (chunk: GeometryChunk, lod: 0 | 1): void => {
     const lenSegs = lod === 0 ? 8 : 4
     const widSegs = lod === 0 ? 4 : 2
@@ -1193,7 +1242,7 @@ function buildBananaPalmGeometries(): {
     new THREE.Vector3(0.08, 2.75, 0.18)
   )
 
-  return { stemGeometry, frondCrownGeometry, frondCrownLod1Geometry }
+  return { stemGeometry, stemLod1Geometry, frondCrownGeometry, frondCrownLod1Geometry }
 }
 
 /**
@@ -3330,7 +3379,7 @@ function populateInstancedMesh(
 }
 
 const FOLIAGE_CHUNK_SIZE_M = 200
-const BANANA_CHUNK_SIZE_M = 80
+const BANANA_CHUNK_SIZE_M = 180
 type FoliageChunkKind = 'canopy' | 'trunk' | 'banana_canopy' | 'banana_trunk'
 
 interface FoliageChunkRecord {
@@ -4538,7 +4587,8 @@ export function createNaHangForestsAndMeadows(
 
   const { culmGeometry, leafCrownGeometry } = buildBambooGeometries()
   const bambooLeafCrownLod1 = buildBambooLeafCrownLod1Geometry()
-  const { stemGeometry, frondCrownGeometry, frondCrownLod1Geometry } = buildBananaPalmGeometries()
+  const { stemGeometry, stemLod1Geometry, frondCrownGeometry, frondCrownLod1Geometry } =
+    buildBananaPalmGeometries()
   const grassGeom = buildRibbonGrassTuftGeometry()
   const grassGeomLod1 = buildRibbonGrassTuftLod1Geometry()
   const wildflowerGeom = buildGhibliWildflowerTuftGeometry()
@@ -4704,7 +4754,7 @@ export function createNaHangForestsAndMeadows(
     'banana_trunk',
     group,
     chunkRecords,
-    undefined,
+    stemLod1Geometry,
     BANANA_CHUNK_SIZE_M
   )
 
@@ -4876,20 +4926,21 @@ export function createNaHangForestsAndMeadows(
       qualityTier === 'high' ? 1.0 : qualityTier === 'balanced' ? ms.balancedScale : ms.fastScale
     const isFast = qualityTier === 'fast'
     const isBalanced = qualityTier === 'balanced'
-    const treeCullSq = isFast ? 290 * 290 : isBalanced ? 320 * 320 : 1750 * 1750
-    const trunkCullSq = isFast ? 75 * 75 : isBalanced ? 85 * 85 : 400 * 400
-    const bananaCullSq = isFast ? 90 * 90 : isBalanced ? 110 * 110 : 1400 * 1400
-    const lodSplitSq = isFast ? 64 * 64 : isBalanced ? 72 * 72 : 320 * 320
-    const bananaLodSplitSq = isBalanced ? 32 * 32 : lodSplitSq
-    const canopyShadowSq = isBalanced ? 90 * 90 : 460 * 460
-    const trunkShadowSq = isBalanced ? 65 * 65 : 460 * 460
-    const bananaShadowSq = isBalanced ? 70 * 70 : 380 * 380
+    const treeCullSq = isFast ? 290 * 290 : isBalanced ? 320 * 320 : 950 * 950
+    const trunkCullSq = isFast ? 75 * 75 : isBalanced ? 85 * 85 : 185 * 185
+    const bananaCullSq = isFast ? 90 * 90 : isBalanced ? 110 * 110 : 420 * 420
+    const lodSplitSq = isFast ? 64 * 64 : isBalanced ? 72 * 72 : 105 * 105
+    const bananaLodSplitSq = isFast ? 32 * 32 : isBalanced ? 32 * 32 : 55 * 55
+    const bananaStemLodSplitSq = 45 * 45
+    const canopyShadowSq = isBalanced ? 90 * 90 : 210 * 210
+    const trunkShadowSq = isBalanced ? 65 * 65 : 155 * 155
+    const bananaShadowSq = isBalanced ? 70 * 70 : 165 * 165
 
-    const grassLod0Sq = isFast ? -1 : isBalanced ? 23 * 23 : 68 * 68
-    const grassMaxSq = isFast ? 50 * 50 : isBalanced ? 54 * 54 : 215 * 215
-    const wildflowerLod0Sq = isFast ? -1 : isBalanced ? 23 * 23 : 105 * 105
-    const wildflowerMaxSq = isFast ? 44 * 44 : isBalanced ? 48 * 48 : 195 * 195
-    const fernMaxSq = isFast ? 56 * 56 : isBalanced ? 60 * 60 : 240 * 240
+    const grassLod0Sq = isFast ? -1 : isBalanced ? 23 * 23 : 42 * 42
+    const grassMaxSq = isFast ? 50 * 50 : isBalanced ? 54 * 54 : 140 * 140
+    const wildflowerLod0Sq = isFast ? -1 : isBalanced ? 23 * 23 : 50 * 50
+    const wildflowerMaxSq = isFast ? 44 * 44 : isBalanced ? 48 * 48 : 125 * 125
+    const fernMaxSq = isFast ? 56 * 56 : isBalanced ? 60 * 60 : 140 * 140
 
     if (!hasCameraPos) {
       if (chunkedMeadowsOnly) {
@@ -5015,8 +5066,13 @@ export function createNaHangForestsAndMeadows(
             ? distSq <= bananaCullSq
             : distSq <= treeCullSq
       rec.mesh.visible = visible
-      if (rec.kind === 'canopy' || rec.kind === 'banana_canopy') {
-        const splitSq = rec.kind === 'banana_canopy' ? bananaLodSplitSq : lodSplitSq
+      if (rec.kind === 'canopy' || rec.kind === 'banana_canopy' || rec.kind === 'banana_trunk') {
+        const splitSq =
+          rec.kind === 'banana_canopy'
+            ? bananaLodSplitSq
+            : rec.kind === 'banana_trunk'
+              ? bananaStemLodSplitSq
+              : lodSplitSq
         const targetGeom = rec.lod1Geom && centerDistSq > splitSq ? rec.lod1Geom : rec.lod0Geom
         if (rec.mesh.geometry !== targetGeom) {
           rec.mesh.geometry = targetGeom
@@ -5091,6 +5147,7 @@ export function createNaHangForestsAndMeadows(
     leafCrownGeometry.dispose()
     bambooLeafCrownLod1.dispose()
     stemGeometry.dispose()
+    stemLod1Geometry.dispose()
     frondCrownGeometry.dispose()
     frondCrownLod1Geometry.dispose()
     grassGeom.dispose()

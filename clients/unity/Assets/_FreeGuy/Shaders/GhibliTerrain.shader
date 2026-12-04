@@ -13,7 +13,7 @@ Shader "FreeGuy/GhibliTerrain"
     }
     SubShader
     {
-        Tags { "RenderType"="Opaque" "RenderPipeline"="UniversalPipeline" "Queue"="Geometry-50" }
+        Tags { "RenderType"="Opaque" "RenderPipeline"="UniversalPipeline" "Queue"="Geometry+20" }
 
         HLSLINCLUDE
         #include "Includes/GhibliLighting.hlsl"

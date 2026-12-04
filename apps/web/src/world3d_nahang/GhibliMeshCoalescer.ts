@@ -40,6 +40,12 @@ export interface CoalesceStaticGouacheOptions {
    * closed-limb meshes into the bone's `THREE.DoubleSide` bucket (leaving `THREE.BackSide` separate).
    */
   mergeFrontWithDoubleSide?: boolean
+  /** When true, removes empty non-excluded `THREE.Group` shells left behind after flattening. */
+  pruneEmptyGroups?: boolean
+  /** When true, marks newly created coalesced meshes as static (`matrixAutoUpdate = false`). */
+  freezeStaticMatrices?: boolean
+  /** Optional set collecting geometries from removed leaf meshes for safe deferred disposal. */
+  replacedGeometries?: Set<THREE.BufferGeometry>
 }
 
 const _tmpNormMat = new THREE.Matrix3()
@@ -159,6 +165,8 @@ function mergeSameMaterialTexturedBucketsIntoTarget(
   target: THREE.Object3D,
   texBuckets: Map<string, Array<{ mesh: THREE.Mesh & { material: THREE.MeshStandardMaterial }; relMatrix: THREE.Matrix4 }>>,
   extraGeometries?: THREE.BufferGeometry[],
+  freezeStaticMatrices = false,
+  replacedGeometries?: Set<THREE.BufferGeometry>,
 ): number {
   let removed = 0
   texBuckets.forEach((entries) => {
@@ -166,9 +174,16 @@ function mergeSameMaterialTexturedBucketsIntoTarget(
     const prepared: THREE.BufferGeometry[] = []
     for (let i = 0; i < entries.length; i++) {
       const e = entries[i]
-      const g = e.mesh.geometry.index ? e.mesh.geometry.toNonIndexed() : e.mesh.geometry.clone()
+      const g = e.mesh.geometry.clone()
       g.applyMatrix4(e.relMatrix)
       if (!g.attributes.normal) g.computeVertexNormals()
+      // Ensure every bucket member is indexed so merged output preserves GPU post-transform vertex cache
+      if (!g.index) {
+        const count = g.attributes.position.count
+        const seq = count <= 65535 ? new Uint16Array(count) : new Uint32Array(count)
+        for (let k = 0; k < count; k++) seq[k] = k
+        g.setIndex(new THREE.BufferAttribute(seq, 1))
+      }
       prepared.push(g)
     }
 
@@ -201,7 +216,12 @@ function mergeSameMaterialTexturedBucketsIntoTarget(
         mergedMesh.name = `${target.name || 'group'}_tex_coalesced`
         mergedMesh.castShadow = entries.some((e) => e.mesh.castShadow)
         mergedMesh.receiveShadow = entries.some((e) => e.mesh.receiveShadow)
+        if (freezeStaticMatrices) {
+          mergedMesh.updateMatrix()
+          mergedMesh.matrixAutoUpdate = false
+        }
         for (let i = 0; i < entries.length; i++) {
+          replacedGeometries?.add(entries[i].mesh.geometry)
           entries[i].mesh.removeFromParent()
         }
         target.add(mergedMesh)
@@ -257,33 +277,28 @@ function buildVertexColoredTransformedGeo(
   pos: Float32Array
   norm: Float32Array
   col: Float32Array
+  idx: Uint32Array
   vertCount: number
+  indexCount: number
 } | null {
   if (!transformMatrix) {
     mesh.updateMatrix()
   }
   const rawGeo = mesh.geometry
-  const src = rawGeo.index ? rawGeo.toNonIndexed() : rawGeo
-  const posAttr = src.getAttribute('position')
+  const posAttr = rawGeo.getAttribute('position')
   if (!posAttr || posAttr.count === 0) {
-    if (src !== rawGeo) src.dispose()
     return null
   }
 
-  let normAttr = src.getAttribute('normal')
+  let normAttr = rawGeo.getAttribute('normal')
   let computedNormalsGeo: THREE.BufferGeometry | null = null
   if (!normAttr) {
-    if (src === rawGeo) {
-      computedNormalsGeo = src.clone()
-      computedNormalsGeo.computeVertexNormals()
-      normAttr = computedNormalsGeo.getAttribute('normal')
-    } else {
-      src.computeVertexNormals()
-      normAttr = src.getAttribute('normal')
-    }
+    computedNormalsGeo = rawGeo.clone()
+    computedNormalsGeo.computeVertexNormals()
+    normAttr = computedNormalsGeo.getAttribute('normal')
   }
 
-  const activeGeo = computedNormalsGeo ?? src
+  const activeGeo = computedNormalsGeo ?? rawGeo
   const existingColorAttr = activeGeo.getAttribute('color')
   const hasExistingColor = Boolean(mat.vertexColors && existingColorAttr)
   const texPixels =
@@ -311,10 +326,7 @@ function buildVertexColoredTransformedGeo(
   const eb = bakeEmissive ? mat.emissive.b * mat.emissiveIntensity : 0
 
   for (let i = 0; i < vertCount; i++) {
-    const outIdx = flipWinding
-      ? i - (i % 3) + (i % 3 === 0 ? 0 : i % 3 === 1 ? 2 : 1)
-      : i
-    const o3 = outIdx * 3
+    const o3 = i * 3
 
     _tmpVec.fromBufferAttribute(posAttr, i).applyMatrix4(m)
     posOut[o3] = _tmpVec.x
@@ -365,10 +377,38 @@ function buildVertexColoredTransformedGeo(
     }
   }
 
-  if (computedNormalsGeo) computedNormalsGeo.dispose()
-  if (src !== rawGeo) src.dispose()
+  // Preserve indexing (100% indexed output -> 2-3x smaller GPU VBOs & intact post-transform vertex cache)
+  const rawIndex = rawGeo.index
+  const indexCount = rawIndex ? rawIndex.count : vertCount
+  const idxOut = new Uint32Array(indexCount)
+  if (rawIndex) {
+    const srcIdx = rawIndex.array
+    if (flipWinding) {
+      for (let i = 0; i + 2 < indexCount; i += 3) {
+        idxOut[i] = srcIdx[i]
+        idxOut[i + 1] = srcIdx[i + 2]
+        idxOut[i + 2] = srcIdx[i + 1]
+      }
+    } else {
+      for (let i = 0; i < indexCount; i++) {
+        idxOut[i] = srcIdx[i]
+      }
+    }
+  } else if (flipWinding) {
+    for (let i = 0; i + 2 < indexCount; i += 3) {
+      idxOut[i] = i
+      idxOut[i + 1] = i + 2
+      idxOut[i + 2] = i + 1
+    }
+  } else {
+    for (let i = 0; i < indexCount; i++) {
+      idxOut[i] = i
+    }
+  }
 
-  return { pos: posOut, norm: normOut, col: colOut, vertCount }
+  if (computedNormalsGeo) computedNormalsGeo.dispose()
+
+  return { pos: posOut, norm: normOut, col: colOut, idx: idxOut, vertCount, indexCount }
 }
 
 type CoalescibleMesh = THREE.Mesh & { material: THREE.MeshStandardMaterial }
@@ -385,6 +425,8 @@ function mergeBucketsIntoTarget(
   bakeProceduralMapsAndLowEmissive = false,
   bakeLowEmissive = false,
   mergeFrontWithDoubleSide = false,
+  freezeStaticMatrices = false,
+  replacedGeometries?: Set<THREE.BufferGeometry>,
 ): number {
   let mergedMeshesRemoved = 0
 
@@ -395,9 +437,12 @@ function mergeBucketsIntoTarget(
       pos: Float32Array
       norm: Float32Array
       col: Float32Array
+      idx: Uint32Array
       vertCount: number
+      indexCount: number
     }> = []
     let totalVerts = 0
+    let totalIndices = 0
     for (let i = 0; i < bucket.length; i++) {
       const m = bucket[i]
       const baked = buildVertexColoredTransformedGeo(
@@ -410,25 +455,36 @@ function mergeBucketsIntoTarget(
       if (!baked) continue
       parts.push(baked)
       totalVerts += baked.vertCount
+      totalIndices += baked.indexCount
     }
-    if (parts.length < 2 || totalVerts === 0) return
+    if (parts.length < 2 || totalVerts === 0 || totalIndices === 0) return
 
     const mergedPos = new Float32Array(totalVerts * 3)
     const mergedNorm = new Float32Array(totalVerts * 3)
     const mergedCol = new Float32Array(totalVerts * 3)
-    let offsetFloats = 0
+    const mergedIdx =
+      totalVerts <= 65535 ? new Uint16Array(totalIndices) : new Uint32Array(totalIndices)
+    let offsetVerts = 0
+    let offsetIdx = 0
     for (let i = 0; i < parts.length; i++) {
       const p = parts[i]
+      const offsetFloats = offsetVerts * 3
       mergedPos.set(p.pos, offsetFloats)
       mergedNorm.set(p.norm, offsetFloats)
       mergedCol.set(p.col, offsetFloats)
-      offsetFloats += p.vertCount * 3
+      const pIdx = p.idx
+      for (let k = 0; k < p.indexCount; k++) {
+        mergedIdx[offsetIdx + k] = pIdx[k] + offsetVerts
+      }
+      offsetVerts += p.vertCount
+      offsetIdx += p.indexCount
     }
 
     const mergedGeo = new THREE.BufferGeometry()
     mergedGeo.setAttribute('position', new THREE.BufferAttribute(mergedPos, 3))
     mergedGeo.setAttribute('normal', new THREE.BufferAttribute(mergedNorm, 3))
     mergedGeo.setAttribute('color', new THREE.BufferAttribute(mergedCol, 3))
+    mergedGeo.setIndex(new THREE.BufferAttribute(mergedIdx, 1))
     mergedGeo.computeBoundingBox()
     mergedGeo.computeBoundingSphere()
     extraGeometries?.push(mergedGeo)
@@ -445,8 +501,13 @@ function mergeBucketsIntoTarget(
     mergedMesh.name = `${target.name || 'group'}_coalesced`
     mergedMesh.castShadow = bucket.some((m) => m.castShadow)
     mergedMesh.receiveShadow = bucket.some((m) => m.receiveShadow)
+    if (freezeStaticMatrices) {
+      mergedMesh.updateMatrix()
+      mergedMesh.matrixAutoUpdate = false
+    }
 
     for (let i = 0; i < bucket.length; i++) {
+      replacedGeometries?.add(bucket[i].geometry)
       bucket[i].removeFromParent()
     }
     target.add(mergedMesh)
@@ -454,6 +515,23 @@ function mergeBucketsIntoTarget(
   })
 
   return mergedMeshesRemoved
+}
+
+function pruneEmptyUnexcludedGroups(
+  root: THREE.Object3D,
+  excludeObjects?: ReadonlySet<THREE.Object3D>,
+): void {
+  const walk = (node: THREE.Object3D): void => {
+    for (let i = node.children.length - 1; i >= 0; i--) {
+      const child = node.children[i]
+      if (excludeObjects?.has(child)) continue
+      walk(child)
+      if (child.type === 'Group' && child.children.length === 0) {
+        node.remove(child)
+      }
+    }
+  }
+  walk(root)
 }
 
 /**
@@ -480,6 +558,9 @@ export function coalesceStaticGouacheLeafMeshes(
   const bakeProceduralMapsAndLowEmissive = Boolean(opts?.bakeProceduralMapsAndLowEmissive)
   const bakeLowEmissive = Boolean(opts?.bakeLowEmissive)
   const mergeFrontWithDoubleSide = Boolean(opts?.mergeFrontWithDoubleSide)
+  const pruneEmptyGroups = Boolean(opts?.pruneEmptyGroups)
+  const freezeStaticMatrices = Boolean(opts?.freezeStaticMatrices)
+  const replacedGeometries = opts?.replacedGeometries
 
   const sharedMatCache =
     opts?.sharedMaterialCache ?? new Map<string, THREE.MeshStandardMaterial>()
@@ -583,12 +664,19 @@ export function coalesceStaticGouacheLeafMeshes(
       bakeProceduralMapsAndLowEmissive,
       bakeLowEmissive,
       mergeFrontWithDoubleSide,
+      freezeStaticMatrices,
+      replacedGeometries,
     )
     totalRemoved += mergeSameMaterialTexturedBucketsIntoTarget(
       root,
       texBuckets,
       extraGeometries,
+      freezeStaticMatrices,
+      replacedGeometries,
     )
+    if (pruneEmptyGroups) {
+      pruneEmptyUnexcludedGroups(root, excludeObjects)
+    }
     return totalRemoved
   }
 
@@ -628,9 +716,17 @@ export function coalesceStaticGouacheLeafMeshes(
       undefined,
       getSharedVertexColorMat,
       extraGeometries,
+      false,
+      false,
+      false,
+      freezeStaticMatrices,
+      replacedGeometries,
     )
   }
 
+  if (pruneEmptyGroups) {
+    pruneEmptyUnexcludedGroups(root, excludeObjects)
+  }
   return mergedMeshesRemoved
 }
 

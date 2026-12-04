@@ -498,15 +498,15 @@ function resampleSmoothLatheProfile(
  */
 export function createOutwardVerticalLathe(
   pointsYRadius: ReadonlyArray<[number, number]>,
-  radialSegments = 12,
-  axialSegments = 14,
+  radialSegments = 10,
+  axialSegments = 10,
   closeBottom = false,
   closeTop = false,
 ): THREE.BufferGeometry {
-  const segs = Math.max(10, Math.min(14, radialSegments))
+  const segs = Math.max(8, Math.min(11, radialSegments))
   const lathePts = resampleSmoothLatheProfile(
     pointsYRadius,
-    axialSegments,
+    Math.min(10, axialSegments),
     closeBottom,
     closeTop,
   )
@@ -543,8 +543,8 @@ export function createOrganicKeelHullGeometry(
   normalBlend = 0.38,
   axialSegments = 16,
 ): THREE.BufferGeometry {
-  const segs = Math.max(10, Math.min(14, radialSegments))
-  const lathePts = resampleSmoothLatheProfile(profileZRadius, axialSegments, true, true)
+  const segs = Math.max(8, Math.min(12, radialSegments))
+  const lathePts = resampleSmoothLatheProfile(profileZRadius, Math.min(12, axialSegments), true, true)
   const geo = new THREE.LatheGeometry(lathePts, segs)
   // Proper rotation (+PI/2 around X, det = +1) maps +Y lathe axis -> +Z forward cleanly
   geo.rotateX(Math.PI * 0.5)
@@ -588,8 +588,8 @@ function createTaperedClosedTubeGeometry(
   scaleX = 1.0,
   scaleY = 1.0,
 ): THREE.BufferGeometry {
-  const tSegs = Math.max(8, Math.min(14, tubularSegments))
-  const rSegs = Math.max(6, Math.min(10, radialSegments))
+  const tSegs = Math.max(6, Math.min(10, tubularSegments))
+  const rSegs = Math.max(6, Math.min(8, radialSegments))
   const geo = new THREE.TubeGeometry(curve, tSegs, baseRadius, rSegs, false)
   const pos = geo.attributes.position as THREE.BufferAttribute
   const ringStride = rSegs + 1
@@ -1353,7 +1353,7 @@ export function buildAnatomicalAvianLeg(cfg: BuildAvianLegConfig): AvianAnatomic
 
   const hockCondyleGeo = trackCachedProtoGeo(tracker, `${legProtoKey}_hock`, () =>
     applyOutwardSphericalGouacheNormals(
-      new THREE.SphereGeometry(shankRadius * 1.34, 22, 16),
+      new THREE.SphereGeometry(shankRadius * 1.34, 10, 8),
       0,
       0,
       0,
@@ -1548,7 +1548,7 @@ function buildFoldedPoultryWingPair(
     const puffWingR = trackFaunaGeo(
       tracker,
       applyOutwardSphericalGouacheNormals(
-        new THREE.SphereGeometry(0.022, 24, 18),
+        new THREE.SphereGeometry(0.022, 10, 8),
         -0.010,
         0,
         0,
@@ -1763,7 +1763,7 @@ export function buildHighlandPoultryStudioRig(
     const puffGeo = trackFaunaGeo(
       tracker,
       applyOutwardSphericalGouacheNormals(
-        new THREE.SphereGeometry(0.044, 32, 26),
+        new THREE.SphereGeometry(0.044, 12, 9),
         0,
         0,
         0,
@@ -1776,7 +1776,7 @@ export function buildHighlandPoultryStudioRig(
     const backCapGeo = trackFaunaGeo(
       tracker,
       applyOutwardSphericalGouacheNormals(
-        new THREE.SphereGeometry(0.038, 28, 22),
+        new THREE.SphereGeometry(0.038, 12, 8),
         0,
         -0.012,
         0,
@@ -1797,7 +1797,7 @@ export function buildHighlandPoultryStudioRig(
     const chickNeckGeo = trackFaunaGeo(
       tracker,
       applyOutwardSphericalGouacheNormals(
-        new THREE.SphereGeometry(0.024, 24, 18),
+        new THREE.SphereGeometry(0.024, 10, 8),
         0,
         -0.008,
         -0.008,
@@ -1812,7 +1812,7 @@ export function buildHighlandPoultryStudioRig(
     const headGeo = trackFaunaGeo(
       tracker,
       applyOutwardSphericalGouacheNormals(
-        new THREE.SphereGeometry(0.0275, 28, 22),
+        new THREE.SphereGeometry(0.0275, 10, 8),
         0,
         -0.004,
         -0.004,
@@ -2133,7 +2133,7 @@ export function buildHighlandPoultryStudioRig(
     const skullGeo = trackFaunaGeo(
       tracker,
       applyOutwardSphericalGouacheNormals(
-        new THREE.SphereGeometry(0.032 * bScale, 28, 22),
+        new THREE.SphereGeometry(0.032 * bScale, 12, 9),
         0,
         0,
         0,
@@ -2186,7 +2186,7 @@ export function buildHighlandPoultryStudioRig(
         trackFaunaGeo(
           tracker,
           applyOutwardSphericalGouacheNormals(
-            new THREE.SphereGeometry(isRooster ? 0.0105 : 0.0065, 20, 16),
+            new THREE.SphereGeometry(isRooster ? 0.0105 : 0.0065, 8, 6),
             0,
             0,
             0,
@@ -2200,7 +2200,7 @@ export function buildHighlandPoultryStudioRig(
       headPivot.add(lobe)
 
       const iris = new THREE.Mesh(
-        trackFaunaGeo(tracker, new THREE.SphereGeometry(0.0058 * bScale, 18, 14)),
+        trackFaunaGeo(tracker, new THREE.SphereGeometry(0.0058 * bScale, 8, 6)),
         irisMat,
       )
       iris.position.set(s * 0.0235 * bScale, 0.006 * bScale, 0.015 * bScale)
@@ -2272,7 +2272,7 @@ export function buildHighlandPoultryStudioRig(
     const tailCushionGeo = trackFaunaGeo(
       tracker,
       applyOutwardSphericalGouacheNormals(
-        new THREE.SphereGeometry(0.038 * bScale, 24, 18),
+        new THREE.SphereGeometry(0.038 * bScale, 10, 8),
         0,
         -0.01,
         0.02,
@@ -2822,7 +2822,7 @@ export function buildWadingEgretStudioRig(
   const headGeo = trackFaunaGeo(
     tracker,
     applyOutwardSphericalGouacheNormals(
-      new THREE.SphereGeometry(0.024, 32, 24),
+      new THREE.SphereGeometry(0.024, 12, 9),
       0,
       -0.004,
       0,
@@ -3250,7 +3250,7 @@ export function buildSoaringEgretStudioRig(
 
   const skullGeo = trackFaunaGeo(
     tracker,
-    applyOutwardSphericalGouacheNormals(new THREE.SphereGeometry(0.0225, 28, 22), 0, 0, 0, 0.65),
+    applyOutwardSphericalGouacheNormals(new THREE.SphereGeometry(0.0225, 12, 9), 0, 0, 0, 0.65),
   )
   skullGeo.scale(0.80, 0.82, 1.34)
   headPivot.add(new THREE.Mesh(skullGeo, ivoryWingMat))
@@ -3733,7 +3733,7 @@ export function buildStreamDuckStudioRig(
   if (isDrake) {
     const collarGeo = trackFaunaGeo(
       tracker,
-      weldPositionSmoothNormals(new THREE.TorusGeometry(0.032, 0.0058, 18, 36), 1.5e-4, true),
+      weldPositionSmoothNormals(new THREE.TorusGeometry(0.032, 0.0058, 7, 16), 1.5e-4, true),
     )
     collarGeo.rotateX(Math.PI * 0.45)
     collarGeo.scale(0.95, 1.0, 1.02)
@@ -3750,7 +3750,7 @@ export function buildStreamDuckStudioRig(
   const skullGeo = trackFaunaGeo(
     tracker,
     applyOutwardSphericalGouacheNormals(
-      new THREE.SphereGeometry(0.038, 32, 24),
+      new THREE.SphereGeometry(0.038, 12, 9),
       0,
       0,
       0,
@@ -3764,7 +3764,7 @@ export function buildStreamDuckStudioRig(
     const capGeo = trackFaunaGeo(
       tracker,
       applyOutwardSphericalGouacheNormals(
-        new THREE.SphereGeometry(0.034, 26, 20),
+        new THREE.SphereGeometry(0.034, 10, 8),
         0,
         -0.014,
         0,
@@ -4211,8 +4211,8 @@ function buildSeamlessTelescopingFishSegmentGeo(
   zNomAnt: number,
   postOverlapM: number,
   antOverlapM: number,
-  radialSegments = 12,
-  axialSegments = 14,
+  radialSegments = 10,
+  axialSegments = 10,
 ): THREE.BufferGeometry {
   const zMinG = Math.max(master.zTailEnd, zNomPost - postOverlapM)
   const zMaxG = Math.min(master.zSnout, zNomAnt + antOverlapM)
@@ -4458,7 +4458,7 @@ export function buildCarangiformFishStudioRig(
   const eyeCs = master.sampleCrossSection(0.106)
   for (const s of [-1, 1] as const) {
     const eyeRing = new THREE.Mesh(
-      trackFaunaGeo(tracker, new THREE.SphereGeometry(0.0080, 18, 14)),
+      trackFaunaGeo(tracker, new THREE.SphereGeometry(0.0080, 8, 6)),
       eyeRingMat,
     )
     eyeRing.position.set(
@@ -4875,7 +4875,7 @@ export function buildPapilioButterflyStudioRig(
 
   const headGeo = trackFaunaGeo(
     tracker,
-    applyOutwardSphericalGouacheNormals(new THREE.SphereGeometry(0.0045, 20, 16), 0, 0, 0, 0.55),
+    applyOutwardSphericalGouacheNormals(new THREE.SphereGeometry(0.0045, 8, 6), 0, 0, 0, 0.55),
   )
   const headMesh = new THREE.Mesh(headGeo, thoraxMat)
   headMesh.position.set(0, 0.001, 0.027)

@@ -135,7 +135,7 @@ export default function WorldRendererSwitch({
       {isHeadless && !isTabHidden && !shouldHideToggle && (
         <div
           data-testid="headless-standby-banner"
-          className="pointer-events-auto absolute top-14 left-1/2 z-30 flex -translate-x-1/2 flex-wrap items-center gap-2.5 rounded-xl border border-[#4cb8a8]/45 bg-[#15242a]/95 px-3.5 py-2 text-xs text-[#ece5d5] shadow-2xl backdrop-blur-sm"
+          className="pointer-events-auto absolute top-14 left-1/2 z-30 flex -translate-x-1/2 flex-wrap items-center gap-2.5 rounded-xl border border-[#4cb8a8]/50 bg-[#15242a]/97 px-3.5 py-2 text-xs text-[#ece5d5] shadow-lg ring-1 ring-inset ring-[#9ff0e2]/15"
         >
           <div className="flex flex-col leading-tight">
             <div className="flex items-center gap-2 font-bold text-[#9ff0e2]">
@@ -177,7 +177,8 @@ export default function WorldRendererSwitch({
 
       {!shouldHideToggle && (
         <div
-          className="pointer-events-auto absolute top-2.5 right-3 z-30 flex flex-wrap items-center gap-1 rounded-lg border border-[#e6dfd0]/25 bg-[#1b2c33]/94 p-0.5 text-[10px] font-semibold text-[#ece5d5] shadow-md"
+          style={{ contain: 'layout style paint' }}
+          className="pointer-events-auto absolute top-2.5 right-3 z-30 flex flex-wrap items-center gap-1 rounded-lg border border-[#e6dfd0]/25 bg-[#1b2c33]/96 p-0.5 text-[10px] font-semibold text-[#ece5d5] shadow-md"
           title="Switch between Unity 6 Web (WebGPU/WebGL2) and the retained Three.js renderer"
         >
           <button

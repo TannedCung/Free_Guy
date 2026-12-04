@@ -16,6 +16,9 @@ import {
   type UnityLiveStore,
 } from './unityLiveStore'
 
+const MAX_VISIBLE_FLOATING_BUBBLES = 8
+const BUBBLE_LAYER_CONTAIN_STYLE = { contain: 'layout style paint' } as const
+
 interface ViewportSize {
   width: number
   height: number
@@ -52,13 +55,12 @@ const UnityBubblePill = memo(function UnityBubblePill({
         left: 0,
         top: 0,
         transform: `translate3d(${xPx.toFixed(1)}px, ${yPx.toFixed(1)}px, 0) translate(-50%, -100%)`,
-        willChange: 'transform',
         zIndex: b.expanded ? 14 : 9,
       }}
-      className={`pointer-events-auto absolute text-left transition-transform duration-75 ${
+      className={`pointer-events-auto absolute text-left ${
         b.expanded
-          ? 'max-w-[242px] rounded-xl border-[1.5px] border-[#8c6d46] bg-[#f7f0dc]/96 px-2.5 py-1.5 text-[#23333d] shadow-[0_4px_14px_rgba(20,30,36,0.38)]'
-          : 'max-w-[168px] rounded-full border border-[#8c6d46]/80 bg-[#f7f0dc]/93 px-2 py-0.5 text-[#23333d] shadow-[0_2px_8px_rgba(20,30,36,0.30)] hover:bg-[#fbf6e8]'
+          ? 'max-w-[242px] rounded-xl border-[1.5px] border-[#8c6d46] bg-[#f7f0dc]/96 px-2.5 py-1.5 text-[#23333d] shadow-[0_1px_2px_rgba(20,30,36,0.30)]'
+          : 'max-w-[168px] rounded-full border border-[#8c6d46]/80 bg-[#f7f0dc]/95 px-2 py-0.5 text-[#23333d] shadow-[0_1px_2px_rgba(20,30,36,0.24)] hover:bg-[#fbf6e8]'
       } ${isSelected ? 'ring-2 ring-[#d98c2b]' : ''}`}
     >
       <div className="flex items-center gap-1">
@@ -108,11 +110,13 @@ export const UnityOverlayBubbles = memo(function UnityOverlayBubbles({
   const bubbles = useSyncExternalStore(store.subscribeBubbles, store.getBubbles, store.getBubbles)
   const [viewportSize, setViewportSize] = useState<ViewportSize>(() => measureContainer(null))
 
-  const renderedBubbles = useMemo(
-    () =>
-      visible ? deoverlapViewportBubbles(bubbles, selectedVillagerId) : EMPTY_DEOVERLAPPED_BUBBLES,
-    [visible, bubbles, selectedVillagerId],
-  )
+  const renderedBubbles = useMemo(() => {
+    if (!visible) return EMPTY_DEOVERLAPPED_BUBBLES
+    const all = deoverlapViewportBubbles(bubbles, selectedVillagerId)
+    return all.length > MAX_VISIBLE_FLOATING_BUBBLES
+      ? all.slice(0, MAX_VISIBLE_FLOATING_BUBBLES)
+      : all
+  }, [visible, bubbles, selectedVillagerId])
 
   const hasBubbles = renderedBubbles.length > 0
 
@@ -144,6 +148,7 @@ export const UnityOverlayBubbles = memo(function UnityOverlayBubbles({
     <div
       ref={layerRef}
       data-testid="unity-villager-bubbles-layer"
+      style={BUBBLE_LAYER_CONTAIN_STYLE}
       className="pointer-events-none absolute inset-0 z-[8] overflow-hidden"
     >
       {renderedBubbles.map((b) => (

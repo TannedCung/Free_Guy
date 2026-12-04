@@ -1704,7 +1704,7 @@ export function createPoultryEgretFaunaShowcaseGroup(
   const trayRim = new THREE.Mesh(
     trackFaunaGeo(
       stageTracker,
-      weldPositionSmoothNormals(new THREE.TorusGeometry(0.34, 0.026, 18, 40), 1.5e-4, true),
+      weldPositionSmoothNormals(new THREE.TorusGeometry(0.34, 0.026, 8, 18), 1.5e-4, true),
     ),
     bambooMat,
   )
@@ -1771,7 +1771,7 @@ export function createPoultryEgretFaunaShowcaseGroup(
   // Normal-transferred multi-tuft Kazuo Oga wildflower shrubs (never single-sphere lollipops!)
   const puffSmallGeo = trackFaunaGeo(
     stageTracker,
-    applyOutwardSphericalGouacheNormals(new THREE.SphereGeometry(0.14, 22, 18), 0, -0.04, 0, 0.86),
+    applyOutwardSphericalGouacheNormals(new THREE.SphereGeometry(0.14, 12, 9), 0, -0.04, 0, 0.86),
   )
   const petalBloomGeo = trackFaunaGeo(
     stageTracker,

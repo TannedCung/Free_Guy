@@ -31,7 +31,7 @@ import type {
   SpatialAudioSpecialistModule,
   SpecialistWorldInitDeps,
 } from './audioContracts'
-import { computeRadialDopplerRatio } from './spatialPool'
+import { computeRadialDopplerRatio, setAudioParamTargetPruned } from './spatialPool'
 
 // ============================================================================
 // Constants & Internal Types (Strict Erasable Syntax — Zero `enum`, Zero `any`)
@@ -230,11 +230,7 @@ function paramExp(param: AudioParam, value: number, endTime: number): void {
 }
 
 function paramTarget(param: AudioParam, target: number, startTime: number, tau: number): void {
-  if (typeof param.setTargetAtTime === 'function') {
-    param.setTargetAtTime(target, startTime, Math.max(0.004, tau))
-  } else {
-    param.value = target
-  }
+  setAudioParamTargetPruned(param, target, startTime, tau, 0.004)
 }
 
 function connectToParam(source: AudioNode, targetParam: AudioParam): void {
@@ -815,6 +811,7 @@ export function createFaunaSpatialAudio(
         assetId: 'beehive_hum_loop',
         destination: voice.input,
         fallbackGainNode,
+        fallbackSources: [...oscs, wingNoise],
         offsetRatio: (0.17 + i * 0.41) % 1.0,
         playbackRate: 0.97 + i * 0.05,
         trimGain: 0.72,
@@ -1010,6 +1007,7 @@ export function createFaunaSpatialAudio(
         assetId: 'cicada_dusk_loop',
         destination: voice.input,
         fallbackGainNode: cicadaFallbackGain,
+        fallbackSources: [cicadaNoise, cicadaTymbalOsc, cicadaFmOsc, cicadaPulseLfo],
         offsetRatio: (0.13 + i * 0.31) % 1.0,
         playbackRate: 0.96 + i * 0.04,
         trimGain: 0.0001,
@@ -1020,6 +1018,7 @@ export function createFaunaSpatialAudio(
         assetId: 'cricket_frog_night_loop',
         destination: voice.input,
         fallbackGainNode: cricketFallbackGain,
+        fallbackSources: [cricketCarrier, cricketToothMod, cricketTrillLfo],
         offsetRatio: (0.29 + i * 0.37) % 1.0,
         playbackRate: 0.97 + i * 0.03,
         trimGain: 0.0001,
@@ -2623,8 +2622,12 @@ export function createFaunaSpatialAudio(
       const cove = coveEcologySets[i]
       const dist = Math.hypot(cove.x - lx, cove.y - ly, cove.z - lz)
       if (dist > 250.0 || (cicadaBase < 0.005 && cricketBase < 0.005)) {
-        paramTarget(cove.cicadaOutGain.gain, 0.0001, audioTime, 0.08)
-        paramTarget(cove.cricketOutGain.gain, 0.0001, audioTime, 0.08)
+        if (!cove.cicadaLoop?.isAssetActive()) {
+          paramTarget(cove.cicadaOutGain.gain, 0.0001, audioTime, 0.08)
+        }
+        if (!cove.cricketFrogLoop?.isAssetActive()) {
+          paramTarget(cove.cricketOutGain.gain, 0.0001, audioTime, 0.08)
+        }
         cove.cicadaLoop?.setTrimGain(0.0001, audioTime, 0.08)
         cove.cricketFrogLoop?.setTrimGain(0.0001, audioTime, 0.08)
         cove.voice.updatePoseAndGain(cove.x, cove.y, cove.z, 0, audioTime, 8200)
@@ -2639,8 +2642,12 @@ export function createFaunaSpatialAudio(
       const cicadaGainVal = clamp(cicadaBase * cicadaWave * 0.95, 0.0001, 1.2)
       const cricketGainVal = clamp(cricketBase * cricketGate * 0.9, 0.0001, 1.2)
 
-      paramTarget(cove.cicadaOutGain.gain, cicadaGainVal, audioTime, 0.075)
-      paramTarget(cove.cricketOutGain.gain, cricketGainVal, audioTime, 0.065)
+      if (!cove.cicadaLoop?.isAssetActive()) {
+        paramTarget(cove.cicadaOutGain.gain, cicadaGainVal, audioTime, 0.075)
+      }
+      if (!cove.cricketFrogLoop?.isAssetActive()) {
+        paramTarget(cove.cricketOutGain.gain, cricketGainVal, audioTime, 0.065)
+      }
 
       cove.cicadaLoop?.setTrimGain(
         clamp(cicadaBase * (0.72 + 0.28 * cicadaWave) * 0.72, 0.0001, 1.0),

@@ -490,7 +490,7 @@ function createSoftTeaPuffGeo(
   sy: number,
   sz: number,
 ): THREE.BufferGeometry {
-  const geo = new THREE.SphereGeometry(radius, 20, 16)
+  const geo = new THREE.SphereGeometry(radius, 10, 8)
   geo.scale(sx, sy, sz)
   computeSeamlessSmoothNormals(geo)
   const pos = geo.attributes.position as THREE.BufferAttribute
@@ -563,7 +563,7 @@ function attachShanTeaGuiOnBackSocket(
   const footRing = new THREE.Mesh(
     trackStudioGeo(
       tracker,
-      computeSeamlessSmoothNormals(new THREE.TorusGeometry(0.072 * H, 0.009 * H, 12, 28)),
+      computeSeamlessSmoothNormals(new THREE.TorusGeometry(0.072 * H, 0.009 * H, 7, 14)),
     ),
     rattanMat,
   )
@@ -574,7 +574,7 @@ function attachShanTeaGuiOnBackSocket(
   const topRim = new THREE.Mesh(
     trackStudioGeo(
       tracker,
-      computeSeamlessSmoothNormals(new THREE.TorusGeometry(0.136 * H, 0.012 * H, 14, 30)),
+      computeSeamlessSmoothNormals(new THREE.TorusGeometry(0.136 * H, 0.012 * H, 7, 16)),
     ),
     rattanMat,
   )
@@ -592,7 +592,7 @@ function attachShanTeaGuiOnBackSocket(
     const rib = new THREE.Mesh(
       trackStudioGeo(
         tracker,
-        computeSeamlessSmoothNormals(new THREE.TubeGeometry(ribCurve, 16, 0.0055 * H, 12, false)),
+        computeSeamlessSmoothNormals(new THREE.TubeGeometry(ribCurve, 10, 0.0055 * H, 6, false)),
       ),
       rattanMat,
     )
@@ -630,7 +630,7 @@ function attachShanTeaGuiOnBackSocket(
     const strap = new THREE.Mesh(
       trackStudioGeo(
         tracker,
-        computeSeamlessSmoothNormals(new THREE.TubeGeometry(strapCurve, 22, 0.011 * H, 14, false)),
+        computeSeamlessSmoothNormals(new THREE.TubeGeometry(strapCurve, 12, 0.011 * H, 7, false)),
       ),
       rattanMat,
     )
@@ -796,7 +796,7 @@ export function attachHeldPropFromAtelier(
       trackStudioGeo(
         tracker,
         computeSeamlessSmoothNormals(
-          new THREE.TorusGeometry(0.076 * H, 0.0082 * H, 14, 30, Math.PI),
+          new THREE.TorusGeometry(0.076 * H, 0.0082 * H, 7, 14, Math.PI),
         ),
       ),
       rattanMat,
@@ -826,7 +826,7 @@ export function attachHeldPropFromAtelier(
     const rim = new THREE.Mesh(
       trackStudioGeo(
         tracker,
-        computeSeamlessSmoothNormals(new THREE.TorusGeometry(0.096 * H, 0.0085 * H, 12, 28)),
+        computeSeamlessSmoothNormals(new THREE.TorusGeometry(0.096 * H, 0.0085 * H, 7, 14)),
       ),
       rattanMat,
     )
@@ -902,7 +902,7 @@ export function attachHeldPropFromAtelier(
       trackStudioGeo(
         tracker,
         computeSeamlessSmoothNormals(
-          new THREE.TorusGeometry(0.022 * H, 0.006 * H, 12, 26, Math.PI * 1.4),
+          new THREE.TorusGeometry(0.022 * H, 0.006 * H, 6, 12, Math.PI * 1.4),
         ),
       ),
       crimsonSilkMat,
@@ -926,7 +926,7 @@ export function attachHeldPropFromAtelier(
     const guard = new THREE.Mesh(
       trackStudioGeo(
         tracker,
-        computeSeamlessSmoothNormals(new THREE.TorusGeometry(0.013 * H, 0.0035 * H, 12, 24)),
+        computeSeamlessSmoothNormals(new THREE.TorusGeometry(0.013 * H, 0.0035 * H, 6, 12)),
       ),
       rubberMat,
     )
@@ -984,7 +984,7 @@ export function attachHeldPropFromAtelier(
     const trayRim = new THREE.Mesh(
       trackStudioGeo(
         tracker,
-        computeSeamlessSmoothNormals(new THREE.TorusGeometry(0.116 * H, 0.007 * H, 14, 32)),
+        computeSeamlessSmoothNormals(new THREE.TorusGeometry(0.116 * H, 0.007 * H, 7, 16)),
       ),
       darkIronwoodMat,
     )
@@ -1006,7 +1006,7 @@ export function attachHeldPropFromAtelier(
     const glassRim = new THREE.Mesh(
       trackStudioGeo(
         tracker,
-        computeSeamlessSmoothNormals(new THREE.TorusGeometry(0.024 * H, 0.003 * H, 12, 26)),
+        computeSeamlessSmoothNormals(new THREE.TorusGeometry(0.024 * H, 0.003 * H, 6, 12)),
       ),
       makeStudioGouacheMat(tracker, '#d8e8ec', 0.76),
     )
@@ -1033,7 +1033,7 @@ export function attachHeldPropFromAtelier(
     const phinKnob = new THREE.Mesh(
       trackStudioGeo(
         tracker,
-        computeSeamlessSmoothNormals(new THREE.SphereGeometry(0.0055 * H, 18, 14)),
+        computeSeamlessSmoothNormals(new THREE.SphereGeometry(0.0055 * H, 8, 6)),
       ),
       silverMat,
     )
@@ -1076,7 +1076,7 @@ export function attachHeldPropFromAtelier(
       trackStudioGeo(
         tracker,
         computeSeamlessSmoothNormals(
-          new THREE.TorusGeometry(0.012 * H, 0.003 * H, 12, 22, Math.PI),
+          new THREE.TorusGeometry(0.012 * H, 0.003 * H, 6, 12, Math.PI),
         ),
       ),
       makeStudioGouacheMat(tracker, '#cfe0d2', 0.78),
@@ -1111,7 +1111,7 @@ export function attachHeldPropFromAtelier(
     const carryLoop = new THREE.Mesh(
       trackStudioGeo(
         tracker,
-        computeSeamlessSmoothNormals(new THREE.TorusGeometry(0.028 * H, 0.0055 * H, 12, 26)),
+        computeSeamlessSmoothNormals(new THREE.TorusGeometry(0.028 * H, 0.0055 * H, 6, 12)),
       ),
       rattanMat,
     )
@@ -1167,7 +1167,7 @@ export function attachHeldPropFromAtelier(
       const hoop = new THREE.Mesh(
         trackStudioGeo(
           tracker,
-          computeSeamlessSmoothNormals(new THREE.TorusGeometry(hoopOffsets[h][1], 0.005 * H, 12, 28)),
+          computeSeamlessSmoothNormals(new THREE.TorusGeometry(hoopOffsets[h][1], 0.005 * H, 6, 14)),
         ),
         rattanMat,
       )
@@ -1199,7 +1199,7 @@ export function attachHeldPropFromAtelier(
       const loop = new THREE.Mesh(
         trackStudioGeo(
           tracker,
-          computeSeamlessSmoothNormals(new THREE.TorusGeometry(r, 0.0135 * H, 14, 30)),
+          computeSeamlessSmoothNormals(new THREE.TorusGeometry(r, 0.0135 * H, 7, 16)),
         ),
         c % 2 === 0 ? ropeMat : ropeShadeMat,
       )
@@ -1225,7 +1225,7 @@ export function attachHeldPropFromAtelier(
     const ropeTail = new THREE.Mesh(
       trackStudioGeo(
         tracker,
-        computeSeamlessSmoothNormals(new THREE.TubeGeometry(tailCurve, 18, 0.011 * H, 14, false)),
+        computeSeamlessSmoothNormals(new THREE.TubeGeometry(tailCurve, 10, 0.011 * H, 7, false)),
       ),
       ropeMat,
     )
@@ -1391,7 +1391,7 @@ export function attachHeldPropFromAtelier(
     const crossStrap = new THREE.Mesh(
       trackStudioGeo(
         tracker,
-        computeSeamlessSmoothNormals(new THREE.TubeGeometry(strapCurve, 22, 0.0095 * H, 14, false)),
+        computeSeamlessSmoothNormals(new THREE.TubeGeometry(strapCurve, 12, 0.0095 * H, 7, false)),
       ),
       rattanMat,
     )
@@ -1447,7 +1447,7 @@ export function attachHeldPropFromAtelier(
     const hubBead = new THREE.Mesh(
       trackStudioGeo(
         tracker,
-        computeSeamlessSmoothNormals(new THREE.SphereGeometry(0.011 * H, 20, 16)),
+        computeSeamlessSmoothNormals(new THREE.SphereGeometry(0.011 * H, 8, 6)),
       ),
       woodMat,
     )
@@ -1485,7 +1485,7 @@ export function attachHeldPropFromAtelier(
 
     const nodeRingGeo = trackStudioGeo(
       tracker,
-      computeSeamlessSmoothNormals(new THREE.TorusGeometry(0.01 * H, 0.0025 * H, 10, 22)),
+      computeSeamlessSmoothNormals(new THREE.TorusGeometry(0.01 * H, 0.0025 * H, 6, 12)),
     )
     for (const d of [0.04, 0.18]) {
       const nodeRing = new THREE.Mesh(nodeRingGeo, rattanMat)
@@ -1546,7 +1546,7 @@ export function attachHeldPropFromAtelier(
     const prongFinial = new THREE.Mesh(
       trackStudioGeo(
         tracker,
-        computeSeamlessSmoothNormals(new THREE.TorusGeometry(0.016 * H, 0.004 * H, 12, 24)),
+        computeSeamlessSmoothNormals(new THREE.TorusGeometry(0.016 * H, 0.004 * H, 6, 12)),
       ),
       brassMat,
     )
@@ -1572,7 +1572,7 @@ export function attachHeldPropFromAtelier(
     const clapper = new THREE.Mesh(
       trackStudioGeo(
         tracker,
-        computeSeamlessSmoothNormals(new THREE.SphereGeometry(0.011 * H, 20, 16)),
+        computeSeamlessSmoothNormals(new THREE.SphereGeometry(0.011 * H, 8, 6)),
       ),
       forgedIronMat,
     )
@@ -1708,7 +1708,7 @@ export function attachHeldPropFromAtelier(
     const holeMat = makeStudioGouacheMat(tracker, '#221b16', 0.88)
     const bandGeo = trackStudioGeo(
       tracker,
-      computeSeamlessSmoothNormals(new THREE.TorusGeometry(0.011 * H, 0.0026 * H, 10, 24)),
+      computeSeamlessSmoothNormals(new THREE.TorusGeometry(0.011 * H, 0.0026 * H, 6, 12)),
     )
     for (const rx of [-0.265, 0.095]) {
       const band = new THREE.Mesh(bandGeo, crimsonSilkMat)
@@ -1729,7 +1729,7 @@ export function attachHeldPropFromAtelier(
     const knot = new THREE.Mesh(
       trackStudioGeo(
         tracker,
-        computeSeamlessSmoothNormals(new THREE.SphereGeometry(0.0095 * H, 18, 14)),
+        computeSeamlessSmoothNormals(new THREE.SphereGeometry(0.0095 * H, 8, 6)),
       ),
       brassMat,
     )
@@ -1808,7 +1808,7 @@ export function attachHeldPropFromAtelier(
     const rosette = new THREE.Mesh(
       trackStudioGeo(
         tracker,
-        computeSeamlessSmoothNormals(new THREE.TorusGeometry(gourdR * 0.24, 0.0025 * H, 10, 26)),
+        computeSeamlessSmoothNormals(new THREE.TorusGeometry(gourdR * 0.24, 0.0025 * H, 6, 12)),
       ),
       darkIronwoodMat,
     )
@@ -1840,7 +1840,7 @@ export function attachHeldPropFromAtelier(
     const peghead = new THREE.Mesh(
       trackStudioGeo(
         tracker,
-        computeSeamlessSmoothNormals(new THREE.TubeGeometry(scrollCurve, 18, 0.0078 * H, 14, false)),
+        computeSeamlessSmoothNormals(new THREE.TubeGeometry(scrollCurve, 10, 0.0078 * H, 7, false)),
       ),
       darkIronwoodMat,
     )
@@ -1875,7 +1875,7 @@ export function attachHeldPropFromAtelier(
     const goldKnot = new THREE.Mesh(
       trackStudioGeo(
         tracker,
-        computeSeamlessSmoothNormals(new THREE.SphereGeometry(0.009 * H, 18, 14)),
+        computeSeamlessSmoothNormals(new THREE.SphereGeometry(0.009 * H, 8, 6)),
       ),
       brassMat,
     )
@@ -1912,7 +1912,7 @@ export function attachHeldPropFromAtelier(
     const xocRing = new THREE.Mesh(
       trackStudioGeo(
         tracker,
-        computeSeamlessSmoothNormals(new THREE.TorusGeometry(0.046 * H, 0.006 * H, 12, 26)),
+        computeSeamlessSmoothNormals(new THREE.TorusGeometry(0.046 * H, 0.006 * H, 6, 14)),
       ),
       brassMat,
     )
@@ -1920,7 +1920,7 @@ export function attachHeldPropFromAtelier(
     xocGroup.add(xocRing)
     const jingleGeo = trackStudioGeo(
       tracker,
-      computeSeamlessSmoothNormals(new THREE.SphereGeometry(0.012 * H, 20, 16)),
+      computeSeamlessSmoothNormals(new THREE.SphereGeometry(0.012 * H, 8, 6)),
     )
     for (let b = -1; b <= 1; b++) {
       const ang = b * 0.46
@@ -2258,7 +2258,7 @@ export function attachHeldPropFromAtelier(
       const ring = new THREE.Mesh(
         trackStudioGeo(
           tracker,
-          computeSeamlessSmoothNormals(new THREE.TorusGeometry(rNode, rNode * 0.26, 10, 22)),
+          computeSeamlessSmoothNormals(new THREE.TorusGeometry(rNode, rNode * 0.26, 6, 12)),
         ),
         bambooNodeMat,
       )
@@ -2314,7 +2314,7 @@ export function attachHeldPropFromAtelier(
         trackStudioGeo(
           tracker,
           computeSeamlessSmoothNormals(
-            new THREE.TorusGeometry(rCollar, 0.0022 * H, 10, 20),
+            new THREE.TorusGeometry(rCollar, 0.0022 * H, 6, 12),
           ),
         ),
         bambooNodeMat,
@@ -2328,7 +2328,7 @@ export function attachHeldPropFromAtelier(
     const buttCap = new THREE.Mesh(
       trackStudioGeo(
         tracker,
-        computeSeamlessSmoothNormals(new THREE.SphereGeometry(0.0135 * H, 18, 14)),
+        computeSeamlessSmoothNormals(new THREE.SphereGeometry(0.0135 * H, 8, 6)),
       ),
       bambooNodeMat,
     )

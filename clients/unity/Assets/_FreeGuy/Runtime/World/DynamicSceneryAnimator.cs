@@ -366,17 +366,19 @@ namespace FreeGuy.World
             mistModeChanged = false;
             if (mistPuffs != null && mistPuffs.Length > 0)
             {
-                bool useReducedMist = _isBalancedOrFast || (hasCam && (plungePoolOrigin - camPos).sqrMagnitude > (260.0f * 260.0f));
-                int targetMode = useReducedMist ? 1 : 0;
+                // Cap active overlapping mist puffs to ~10-12 larger soft billboards (instead of 21-64)
+                // to slash plunge-pool transparent overdraw by ~5x while preserving the billowing plume silhouette!
+                int targetMode = (_isBalancedOrFast || (hasCam && (plungePoolOrigin - camPos).sqrMagnitude > (200.0f * 200.0f))) ? 2 : 1;
                 if (forceRefresh || targetMode != _mistActiveMode)
                 {
                     _mistActiveMode = targetMode;
                     mistModeChanged = true;
+                    int stride = targetMode == 2 ? 6 : 5;
                     for (int i = 0; i < mistPuffs.Length; i++)
                     {
                         Transform puff = mistPuffs[i];
                         if (puff == null) continue;
-                        bool active = targetMode == 0 || (i % 3) == 1;
+                        bool active = (i % stride) == 1;
                         if (puff.gameObject.activeSelf != active)
                         {
                             puff.gameObject.SetActive(active);
@@ -421,10 +423,11 @@ namespace FreeGuy.World
             int count = mistPuffs.Length;
             float gateDrive = 0.72f + 0.42f * _smoothedGateOpening01;
             float flowVigor = Mathf.Clamp((0.45f + 0.55f * _smoothedRiverFlow) * gateDrive, 0.28f, 1.38f);
-            float scaleMul = _mistActiveMode == 1 ? 1.30f : 1.0f;
+            int stride = _mistActiveMode == 2 ? 6 : (_mistActiveMode == 1 ? 5 : 1);
+            float scaleMul = _mistActiveMode == 2 ? 1.62f : (_mistActiveMode == 1 ? 1.48f : 1.0f);
             for (int i = 0; i < count; i++)
             {
-                if (_mistActiveMode == 1 && (i % 3) != 1)
+                if (stride > 1 && (i % stride) != 1)
                 {
                     continue;
                 }

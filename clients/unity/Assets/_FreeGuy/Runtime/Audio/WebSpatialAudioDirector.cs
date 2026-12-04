@@ -95,6 +95,19 @@ namespace FreeGuy.Audio
         private float _wheelSpeed01 = 0.85f;
         private int _hammerStrikeCount;
         private int _lastSentStrikeCount = -1;
+        private bool _hasLastWebAudioSync;
+        private float _lastSentSpillway01;
+        private float _lastSentWind01;
+        private int _lastSentSubmerged;
+        private int _lastSentDiurnalCode;
+        private Vector3 _lastSentCamPos;
+        private Vector3 _lastSentCamFwd;
+        private int _lastSentWeatherCode;
+        private float _lastSentRain01;
+        private float _lastSentWorkshopProx01;
+        private float _lastSentSluice01;
+        private float _lastSentWheelSpeed01;
+        private int _lastSentCutawayFlag;
         private bool _cutawayOpen;
         private bool _hasExternalWheelRpm;
         private bool _immediateWorkshopSync;
@@ -338,11 +351,12 @@ namespace FreeGuy.Audio
             }
             ActiveSpatialVoices = active;
 
-            // 4. Throttled 10 Hz sync (+ exact-frame hammer strike push) to browser WebAudio engine
+            // 4. Throttled 10 Hz dirty-gated sync (+ exact-frame hammer strike push) to browser WebAudio engine
             _webSyncTimer += dt;
             if (_webSyncTimer >= 0.10f || _immediateWorkshopSync)
             {
                 _webSyncTimer = 0f;
+                bool forcedWorkshop = _immediateWorkshopSync;
                 _immediateWorkshopSync = false;
                 _lastSentStrikeCount = _hammerStrikeCount;
 #if UNITY_WEBGL && !UNITY_EDITOR
@@ -356,22 +370,66 @@ namespace FreeGuy.Audio
                 float rain01 = _atmosphereController != null
                     ? Mathf.Clamp01(_atmosphereController.RainIntensity)
                     : 0.0f;
-                FreeGuyJS_UpdateWebSoundscape(spillwayProximity01, wind01, submerged ? 1 : 0, diurnalCode);
-                FreeGuyJS_UpdateListenerPose(
-                    camPos.x,
-                    camPos.y,
-                    camPos.z,
-                    camFwd.x,
-                    camFwd.y,
-                    camFwd.z,
-                    weatherCode,
-                    rain01);
-                FreeGuyJS_UpdateWorkshopFoley(
-                    workshopProximity01,
-                    _sluiceOpening01,
-                    _wheelSpeed01,
-                    _hammerStrikeCount,
-                    _cutawayOpen ? 1 : 0);
+                int submergedFlag = submerged ? 1 : 0;
+                int cutawayFlag = _cutawayOpen ? 1 : 0;
+
+                bool soundscapeDirty = !_hasLastWebAudioSync
+                    || Mathf.Abs(spillwayProximity01 - _lastSentSpillway01) > 0.005f
+                    || Mathf.Abs(wind01 - _lastSentWind01) > 0.005f
+                    || submergedFlag != _lastSentSubmerged
+                    || diurnalCode != _lastSentDiurnalCode;
+                if (soundscapeDirty)
+                {
+                    _lastSentSpillway01 = spillwayProximity01;
+                    _lastSentWind01 = wind01;
+                    _lastSentSubmerged = submergedFlag;
+                    _lastSentDiurnalCode = diurnalCode;
+                    FreeGuyJS_UpdateWebSoundscape(spillwayProximity01, wind01, submergedFlag, diurnalCode);
+                }
+
+                bool listenerDirty = !_hasLastWebAudioSync
+                    || (camPos - _lastSentCamPos).sqrMagnitude > 0.0025f
+                    || (camFwd - _lastSentCamFwd).sqrMagnitude > 0.0004f
+                    || weatherCode != _lastSentWeatherCode
+                    || Mathf.Abs(rain01 - _lastSentRain01) > 0.005f;
+                if (listenerDirty)
+                {
+                    _lastSentCamPos = camPos;
+                    _lastSentCamFwd = camFwd;
+                    _lastSentWeatherCode = weatherCode;
+                    _lastSentRain01 = rain01;
+                    FreeGuyJS_UpdateListenerPose(
+                        camPos.x,
+                        camPos.y,
+                        camPos.z,
+                        camFwd.x,
+                        camFwd.y,
+                        camFwd.z,
+                        weatherCode,
+                        rain01);
+                }
+
+                bool workshopDirty = !_hasLastWebAudioSync
+                    || forcedWorkshop
+                    || Mathf.Abs(workshopProximity01 - _lastSentWorkshopProx01) > 0.005f
+                    || Mathf.Abs(_sluiceOpening01 - _lastSentSluice01) > 0.005f
+                    || Mathf.Abs(_wheelSpeed01 - _lastSentWheelSpeed01) > 0.005f
+                    || cutawayFlag != _lastSentCutawayFlag;
+                if (workshopDirty)
+                {
+                    _lastSentWorkshopProx01 = workshopProximity01;
+                    _lastSentSluice01 = _sluiceOpening01;
+                    _lastSentWheelSpeed01 = _wheelSpeed01;
+                    _lastSentCutawayFlag = cutawayFlag;
+                    FreeGuyJS_UpdateWorkshopFoley(
+                        workshopProximity01,
+                        _sluiceOpening01,
+                        _wheelSpeed01,
+                        _hammerStrikeCount,
+                        cutawayFlag);
+                }
+
+                _hasLastWebAudioSync = true;
 #endif
             }
         }

@@ -478,6 +478,30 @@ namespace FreeGuy.World
         private bool _anyPondInCameraRange = true;
         private bool _isHeadlessMode;
 
+        // Zero-GC per-pond & per-shoal frustum + distance culling state
+        private readonly Plane[] _frustumPlanes = new Plane[6];
+        private bool[] _pondVisible = Array.Empty<bool>();
+        private bool[] _shoalVisible = Array.Empty<bool>();
+        private bool[] _sampanVisible = Array.Empty<bool>();
+        private bool _cullingActive;
+        private bool _anyPondVisible = true;
+        private bool _anyShoalVisible = true;
+        private bool _anySampanVisible = true;
+        private Vector3 _cullCamPos;
+        private float _cullMaxDistSq = 260f * 260f;
+        private int _visibleKoiShadowCount;
+        private int _visibleCausticCount;
+        private int _visibleShoalCarpShadowCount;
+        private int _visibleRayCount;
+        private int _visibleOtterCount;
+        private int _visibleFoamCollarCount;
+        private int _visibleReedCount;
+        private int _visibleLilyPadCount;
+        private int _visibleLotusPinkCount;
+        private int _visibleLotusCreamCount;
+        private int _visibleSampanWakeCount;
+        private int _visibleRippleCount;
+
         public int PondCount => _pondRuntimes.Length;
         public int ShoalCount => _shoalRuntimes.Length;
         public int MooredSampanCount => _totalSampanCount;
@@ -1576,48 +1600,112 @@ namespace FreeGuy.World
 
         private bool CheckAnyPondWithinCameraRange(Camera cam)
         {
-            if (_isHeadlessMode) return false;
-            if (cam == null) return true;
-            if (_pondRuntimes.Length == 0 && _shoalRuntimes.Length == 0 && _totalSampanCount == 0) return true;
+            if (_isHeadlessMode)
+            {
+                _cullingActive = false;
+                _anyPondVisible = false;
+                _anyShoalVisible = false;
+                _anySampanVisible = false;
+                return false;
+            }
+            if (cam == null)
+            {
+                _cullingActive = false;
+                _anyPondVisible = true;
+                _anyShoalVisible = true;
+                _anySampanVisible = true;
+                return true;
+            }
+            if (_pondRuntimes.Length == 0 && _shoalRuntimes.Length == 0 && _totalSampanCount == 0)
+            {
+                _cullingActive = false;
+                _anyPondVisible = true;
+                _anyShoalVisible = true;
+                _anySampanVisible = true;
+                return true;
+            }
 
-            float maxDist = _appliedQualityLevel <= 0 ? 220.0f : (_appliedQualityLevel == 1 ? 320.0f : 440.0f);
+            if (_pondVisible.Length != _pondRuntimes.Length) _pondVisible = new bool[_pondRuntimes.Length];
+            if (_shoalVisible.Length != _shoalRuntimes.Length) _shoalVisible = new bool[_shoalRuntimes.Length];
+            if (_sampanVisible.Length != _totalSampanCount) _sampanVisible = new bool[_totalSampanCount];
+
+            GeometryUtility.CalculateFrustumPlanes(cam, _frustumPlanes);
+            float maxDist = _appliedQualityLevel <= 0 ? 180.0f : (_appliedQualityLevel == 1 ? 240.0f : 320.0f);
             Vector3 camPos = cam.transform.position;
+            _cullCamPos = camPos;
+            _cullMaxDistSq = maxDist * maxDist;
+            _cullingActive = true;
 
+            bool anyPond = false;
             for (int p = 0; p < _pondRuntimes.Length; p++)
             {
                 ref PondRuntimeData pr = ref _pondRuntimes[p];
                 float dx = camPos.x - pr.CenterUnityXZ.x;
                 float dz = camPos.z - pr.CenterUnityXZ.y;
                 float radius = Mathf.Max(pr.RadiusXZ.x, pr.RadiusXZ.y);
-                if (Mathf.Max(0.0f, Mathf.Sqrt(dx * dx + dz * dz) - radius) <= maxDist)
+                float maxRange = maxDist + radius;
+                bool vis = (dx * dx + dz * dz) <= maxRange * maxRange;
+                if (vis)
                 {
-                    return true;
+                    Bounds b = new Bounds(
+                        new Vector3(pr.CenterUnityXZ.x, pr.WaterSurfaceY - pr.ClearBedDepthM * 0.5f, pr.CenterUnityXZ.y),
+                        new Vector3(radius * 2.4f, Mathf.Max(4.0f, pr.ClearBedDepthM + 3.0f), radius * 2.4f));
+                    vis = GeometryUtility.TestPlanesAABB(_frustumPlanes, b);
                 }
+                _pondVisible[p] = vis;
+                if (vis) anyPond = true;
             }
 
+            bool anyShoal = false;
             for (int s = 0; s < _shoalRuntimes.Length; s++)
             {
                 ref ShoalRuntimeData sr = ref _shoalRuntimes[s];
                 float dx = camPos.x - sr.CenterXZ.x;
                 float dz = camPos.z - sr.CenterXZ.y;
-                if (Mathf.Max(0.0f, Mathf.Sqrt(dx * dx + dz * dz) - sr.RadiusM) <= maxDist)
+                float maxRange = maxDist + sr.RadiusM;
+                bool vis = (dx * dx + dz * dz) <= maxRange * maxRange;
+                if (vis)
                 {
-                    return true;
+                    Bounds b = new Bounds(
+                        new Vector3(sr.CenterXZ.x, sr.WaterSurfaceY - 1.0f, sr.CenterXZ.y),
+                        new Vector3(sr.RadiusM * 2.4f, 6.0f, sr.RadiusM * 2.4f));
+                    vis = GeometryUtility.TestPlanesAABB(_frustumPlanes, b);
                 }
+                _shoalVisible[s] = vis;
+                if (vis) anyShoal = true;
             }
 
-            for (int b = 0; b < _totalSampanCount; b++)
+            bool anySampan = false;
+            for (int bIdx = 0; bIdx < _totalSampanCount; bIdx++)
             {
-                ref SampanRuntimeSlot ss = ref _sampanSlots[b];
+                ref SampanRuntimeSlot ss = ref _sampanSlots[bIdx];
                 float dx = camPos.x - ss.PosXZ.x;
                 float dz = camPos.z - ss.PosXZ.y;
-                if ((dx * dx + dz * dz) <= maxDist * maxDist)
+                bool vis = (dx * dx + dz * dz) <= _cullMaxDistSq;
+                if (vis)
                 {
-                    return true;
+                    Bounds b = new Bounds(
+                        new Vector3(ss.PosXZ.x, ss.WaterSurfaceY + 0.5f, ss.PosXZ.y),
+                        new Vector3(14.0f, 6.0f, 14.0f));
+                    vis = GeometryUtility.TestPlanesAABB(_frustumPlanes, b);
                 }
+                _sampanVisible[bIdx] = vis;
+                if (vis) anySampan = true;
             }
 
-            return false;
+            _anyPondVisible = anyPond;
+            _anyShoalVisible = anyShoal;
+            _anySampanVisible = anySampan;
+            return anyPond || anyShoal || anySampan;
+        }
+
+        private bool IsPointVisibleInRange(Vector3 posWS, float padM)
+        {
+            if (!_cullingActive) return true;
+            float dx = posWS.x - _cullCamPos.x;
+            float dz = posWS.z - _cullCamPos.z;
+            if (dx * dx + dz * dz > _cullMaxDistSq) return false;
+            return GeometryUtility.TestPlanesAABB(_frustumPlanes, new Bounds(posWS, new Vector3(padM, padM, padM)));
         }
 
         private void Update()
@@ -1668,11 +1756,22 @@ namespace FreeGuy.World
             {
                 _speciesActiveCounts[sp] = 0;
             }
+            _visibleKoiShadowCount = 0;
+            _visibleCausticCount = 0;
+
+            if (_cullingActive && !_anyPondVisible)
+            {
+                return;
+            }
 
             for (int i = 0; i < _activeKoiCount; i++)
             {
                 int slotIdx = _activeFishIndices[i];
                 ref FishRuntimeSlot slot = ref _allFishSlots[slotIdx];
+                if (_cullingActive && (uint)slot.PondIndex < (uint)_pondVisible.Length && !_pondVisible[slot.PondIndex])
+                {
+                    continue;
+                }
                 ref PondRuntimeData pr = ref _pondRuntimes[slot.PondIndex];
 
                 float u = slot.OrbitPhase0 + _swimClockSec * slot.OrbitSpeedRadS * slot.DirectionSign;
@@ -1728,9 +1827,10 @@ namespace FreeGuy.World
                 Vector3 shMidOffset = qShAnt * new Vector3(0f, 0f, -0.05f * len);
                 Vector3 shTailOffset = shMidOffset + (qShMid * new Vector3(0f, 0f, -0.17f * len));
 
-                _shadowAntMatrices[i] = Matrix4x4.TRS(shadowPos, qShAnt, shadowScale);
-                _shadowMidMatrices[i] = Matrix4x4.TRS(shadowPos + shMidOffset, qShMid, shadowScale);
-                _shadowTailMatrices[i] = Matrix4x4.TRS(shadowPos + shTailOffset, qShTail, shadowScale);
+                int shWrite = _visibleKoiShadowCount++;
+                _shadowAntMatrices[shWrite] = Matrix4x4.TRS(shadowPos, qShAnt, shadowScale);
+                _shadowMidMatrices[shWrite] = Matrix4x4.TRS(shadowPos + shMidOffset, qShMid, shadowScale);
+                _shadowTailMatrices[shWrite] = Matrix4x4.TRS(shadowPos + shTailOffset, qShTail, shadowScale);
 
                 slot.LastFishPosWS = fishPos;
                 slot.LastShadowPosWS = shadowPos;
@@ -1740,6 +1840,10 @@ namespace FreeGuy.World
             for (int c = 0; c < _activeCausticCount; c++)
             {
                 ref CausticRuntimeSlot cs = ref _causticSlots[c];
+                if (!IsPointVisibleInRange(cs.BasePosWS, cs.Scale * 2.5f))
+                {
+                    continue;
+                }
                 float t = _swimClockSec * cs.Speed + cs.Phase;
                 float breath = cs.Scale * (0.90f + 0.16f * Mathf.Sin(t * 1.15f));
                 Vector3 pos = new Vector3(
@@ -1747,7 +1851,7 @@ namespace FreeGuy.World
                     cs.BasePosWS.y,
                     cs.BasePosWS.z + Mathf.Sin(t * 0.68f) * cs.DriftRadiusM);
                 Quaternion rot = Quaternion.Euler(0f, cs.BaseYawDeg + Mathf.Sin(t * 0.45f) * 8.0f, 0f);
-                _causticMatrices[c] = Matrix4x4.TRS(pos, rot, new Vector3(breath, 1.0f, breath));
+                _causticMatrices[_visibleCausticCount++] = Matrix4x4.TRS(pos, rot, new Vector3(breath, 1.0f, breath));
             }
         }
 
@@ -1757,10 +1861,20 @@ namespace FreeGuy.World
             {
                 _shoalCarpSpeciesCounts[sp] = 0;
             }
+            _visibleShoalCarpShadowCount = 0;
+
+            if (_cullingActive && !_anyShoalVisible)
+            {
+                return;
+            }
 
             for (int i = 0; i < _activeShoalCarpCount; i++)
             {
                 ref FishRuntimeSlot slot = ref _shoalCarpSlots[i];
+                if (_cullingActive && (uint)slot.PondIndex < (uint)_shoalVisible.Length && !_shoalVisible[slot.PondIndex])
+                {
+                    continue;
+                }
                 ref ShoalRuntimeData sr = ref _shoalRuntimes[slot.PondIndex];
 
                 float u = slot.OrbitPhase0 + _swimClockSec * slot.OrbitSpeedRadS * slot.DirectionSign;
@@ -1821,9 +1935,10 @@ namespace FreeGuy.World
 
                 Vector3 shMidOff = qShAnt * new Vector3(0f, 0f, -0.05f * len);
                 Vector3 shTailOff = shMidOff + (qShMid * new Vector3(0f, 0f, -0.17f * len));
-                _shoalCarpShAntMatrices[i] = Matrix4x4.TRS(shPos, qShAnt, shScale);
-                _shoalCarpShMidMatrices[i] = Matrix4x4.TRS(shPos + shMidOff, qShMid, shScale);
-                _shoalCarpShTailMatrices[i] = Matrix4x4.TRS(shPos + shTailOff, qShTail, shScale);
+                int shWrite = _visibleShoalCarpShadowCount++;
+                _shoalCarpShAntMatrices[shWrite] = Matrix4x4.TRS(shPos, qShAnt, shScale);
+                _shoalCarpShMidMatrices[shWrite] = Matrix4x4.TRS(shPos + shMidOff, qShMid, shScale);
+                _shoalCarpShTailMatrices[shWrite] = Matrix4x4.TRS(shPos + shTailOff, qShTail, shScale);
 
                 slot.LastFishPosWS = fishPos;
                 slot.LastShadowPosWS = shPos;
@@ -1833,9 +1948,19 @@ namespace FreeGuy.World
 
         private void StepDeepSpottedRays()
         {
+            _visibleRayCount = 0;
+            if (_cullingActive && !_anyShoalVisible)
+            {
+                return;
+            }
+
             for (int r = 0; r < _activeRayCount; r++)
             {
                 ref RayRuntimeSlot rs = ref _raySlots[r];
+                if (_cullingActive && (uint)rs.ShoalIndex < (uint)_shoalVisible.Length && !_shoalVisible[rs.ShoalIndex])
+                {
+                    continue;
+                }
                 ref ShoalRuntimeData sr = ref _shoalRuntimes[rs.ShoalIndex];
 
                 float u = rs.OrbitPhase0 + _swimClockSec * rs.OrbitSpeedRadS * rs.DirectionSign;
@@ -1865,20 +1990,32 @@ namespace FreeGuy.World
                 float sc = rs.BodyScale;
                 Quaternion qBody = Quaternion.Euler(0f, yawDeg, rollDeg);
                 Vector3 posBody = new Vector3(worldXZ.x, rayY, worldXZ.y);
-                _rayBodyMatrices[r] = Matrix4x4.TRS(posBody, qBody, new Vector3(sc * wingWave, sc, sc));
+                int rayWrite = _visibleRayCount++;
+                _rayBodyMatrices[rayWrite] = Matrix4x4.TRS(posBody, qBody, new Vector3(sc * wingWave, sc, sc));
 
                 float tailSwingDeg = Mathf.Sin(_swimClockSec * rs.TailFreq - 1.15f + rs.TailPhase) * 18.0f;
                 Quaternion qTail = Quaternion.Euler(0f, yawDeg + tailSwingDeg, rollDeg * 0.5f);
                 Vector3 tailAnchor = posBody + qBody * new Vector3(0f, 0f, -0.78f * sc);
-                _rayTailMatrices[r] = Matrix4x4.TRS(tailAnchor, qTail, new Vector3(sc, sc, sc));
+                _rayTailMatrices[rayWrite] = Matrix4x4.TRS(tailAnchor, qTail, new Vector3(sc, sc, sc));
             }
         }
 
         private void StepBackFloatingOtters()
         {
+            _visibleOtterCount = 0;
+            if (_cullingActive && !_anyShoalVisible)
+            {
+                return;
+            }
+
             for (int o = 0; o < _totalOtterCount; o++)
             {
                 ref OtterRuntimeSlot ot = ref _otterSlots[o];
+                Vector3 anchorPos = new Vector3(ot.AnchorXZ.x, ot.WaterSurfaceY, ot.AnchorXZ.y);
+                if (!IsPointVisibleInRange(anchorPos, ot.OrbitRadiusM * 2.5f + 4.0f))
+                {
+                    continue;
+                }
                 float ang = ot.OrbitPhase0 + _swimClockSec * ot.OrbitSpeed;
                 float px = ot.AnchorXZ.x + Mathf.Cos(ang) * ot.OrbitRadiusM;
                 float pz = ot.AnchorXZ.y + Mathf.Sin(ang) * ot.OrbitRadiusM;
@@ -1889,66 +2026,94 @@ namespace FreeGuy.World
 
                 Vector3 pos = new Vector3(px, ot.WaterSurfaceY + 0.008f + bobY, pz);
                 ot.CurrentPosWS = pos;
-                _otterMatrices[o] = Matrix4x4.TRS(pos, Quaternion.Euler(pitchDeg, yawDeg, rollDeg), new Vector3(ot.Scale, ot.Scale, ot.Scale));
+                _otterMatrices[_visibleOtterCount++] = Matrix4x4.TRS(pos, Quaternion.Euler(pitchDeg, yawDeg, rollDeg), new Vector3(ot.Scale, ot.Scale, ot.Scale));
             }
         }
 
         private void StepSwayingPlantsAndFoamCollars()
         {
+            _visibleFoamCollarCount = 0;
+            _visibleReedCount = 0;
+            _visibleLilyPadCount = 0;
+            _visibleLotusPinkCount = 0;
+            _visibleLotusCreamCount = 0;
+
+            if (_cullingActive && !_anyShoalVisible)
+            {
+                return;
+            }
+
             // Emerging rock waterline cel-foam collars (Queue 2996)
             for (int c = 0; c < _totalFoamCollarCount; c++)
             {
                 ref FoamCollarSlot fc = ref _foamCollarSlots[c];
+                if (!IsPointVisibleInRange(fc.CenterWS, fc.Radius * 2.5f + 2.0f)) continue;
                 float pulse = 1.0f + Mathf.Sin(_swimClockSec * 2.05f + fc.Phase) * 0.055f;
                 float r = fc.Radius * pulse;
                 Quaternion rot = Quaternion.Euler(0f, fc.BaseYawDeg + Mathf.Sin(_swimClockSec * 0.45f + fc.Phase) * 4.0f, 0f);
-                _foamCollarMatrices[c] = Matrix4x4.TRS(fc.CenterWS, rot, new Vector3(r, 1.0f, r));
+                _foamCollarMatrices[_visibleFoamCollarCount++] = Matrix4x4.TRS(fc.CenterWS, rot, new Vector3(r, 1.0f, r));
             }
 
             // Ochre emergent tubular reeds (Queue 2998)
             for (int i = 0; i < _activeReedCount; i++)
             {
                 ref SwayPlantSlot rs = ref _reedSlots[i];
+                if (!IsPointVisibleInRange(rs.BasePosWS, 4.0f)) continue;
                 float leanX = Mathf.Sin(_swimClockSec * 1.65f + rs.Phase) * rs.SwayAmpDeg;
                 float leanZ = Mathf.Cos(_swimClockSec * 1.35f + rs.Phase * 1.3f) * (rs.SwayAmpDeg * 0.7f);
                 Quaternion rot = Quaternion.Euler(leanX, rs.BaseYawDeg, leanZ);
-                _reedMatrices[i] = Matrix4x4.TRS(rs.BasePosWS, rot, new Vector3(rs.ScaleX, rs.ScaleY, rs.ScaleX));
+                _reedMatrices[_visibleReedCount++] = Matrix4x4.TRS(rs.BasePosWS, rot, new Vector3(rs.ScaleX, rs.ScaleY, rs.ScaleX));
             }
 
             // V-notched lily pads (Queue 2997)
             for (int i = 0; i < _activeLilyPadCount; i++)
             {
                 ref SwayPlantSlot lp = ref _lilyPadSlots[i];
+                if (!IsPointVisibleInRange(lp.BasePosWS, 3.0f)) continue;
                 float bob = Mathf.Sin(_swimClockSec * 1.55f + lp.Phase) * lp.BobAmpM;
                 float tilt = Mathf.Sin(_swimClockSec * 1.15f + lp.Phase) * lp.SwayAmpDeg;
                 Vector3 pos = new Vector3(lp.BasePosWS.x, lp.BasePosWS.y + bob, lp.BasePosWS.z);
-                _lilyPadMatrices[i] = Matrix4x4.TRS(pos, Quaternion.Euler(tilt, lp.BaseYawDeg, tilt * 0.7f), new Vector3(lp.ScaleX, 1.0f, lp.ScaleX));
+                _lilyPadMatrices[_visibleLilyPadCount++] = Matrix4x4.TRS(pos, Quaternion.Euler(tilt, lp.BaseYawDeg, tilt * 0.7f), new Vector3(lp.ScaleX, 1.0f, lp.ScaleX));
             }
 
             // Pink & cream lotus blooms (Queue 2997)
             for (int i = 0; i < _totalLotusPinkCount; i++)
             {
                 ref SwayPlantSlot lb = ref _lotusPinkSlots[i];
+                if (!IsPointVisibleInRange(lb.BasePosWS, 3.0f)) continue;
                 float bob = Mathf.Sin(_swimClockSec * 1.55f + lb.Phase) * lb.BobAmpM;
                 float tilt = Mathf.Sin(_swimClockSec * 1.15f + lb.Phase) * lb.SwayAmpDeg;
                 Vector3 pos = new Vector3(lb.BasePosWS.x, lb.BasePosWS.y + bob, lb.BasePosWS.z);
-                _lotusPinkMatrices[i] = Matrix4x4.TRS(pos, Quaternion.Euler(tilt, lb.BaseYawDeg, tilt * 0.7f), new Vector3(lb.ScaleX, lb.ScaleY, lb.ScaleX));
+                _lotusPinkMatrices[_visibleLotusPinkCount++] = Matrix4x4.TRS(pos, Quaternion.Euler(tilt, lb.BaseYawDeg, tilt * 0.7f), new Vector3(lb.ScaleX, lb.ScaleY, lb.ScaleX));
             }
 
             for (int i = 0; i < _totalLotusCreamCount; i++)
             {
                 ref SwayPlantSlot lb = ref _lotusCreamSlots[i];
+                if (!IsPointVisibleInRange(lb.BasePosWS, 3.0f)) continue;
                 float bob = Mathf.Sin(_swimClockSec * 1.55f + lb.Phase) * lb.BobAmpM;
                 float tilt = Mathf.Sin(_swimClockSec * 1.15f + lb.Phase) * lb.SwayAmpDeg;
                 Vector3 pos = new Vector3(lb.BasePosWS.x, lb.BasePosWS.y + bob, lb.BasePosWS.z);
-                _lotusCreamMatrices[i] = Matrix4x4.TRS(pos, Quaternion.Euler(tilt, lb.BaseYawDeg, tilt * 0.7f), new Vector3(lb.ScaleX, lb.ScaleY, lb.ScaleX));
+                _lotusCreamMatrices[_visibleLotusCreamCount++] = Matrix4x4.TRS(pos, Quaternion.Euler(tilt, lb.BaseYawDeg, tilt * 0.7f), new Vector3(lb.ScaleX, lb.ScaleY, lb.ScaleX));
             }
         }
 
         private void StepMooredSampansAndRipples()
         {
+            _visibleSampanWakeCount = 0;
+            _visibleRippleCount = 0;
+
+            if (_cullingActive && !_anySampanVisible && !_anyShoalVisible)
+            {
+                return;
+            }
+
             for (int i = 0; i < _totalSampanCount; i++)
             {
+                if (_cullingActive && (uint)i < (uint)_sampanVisible.Length && !_sampanVisible[i])
+                {
+                    continue;
+                }
                 ref SampanRuntimeSlot ss = ref _sampanSlots[i];
                 float heave = Mathf.Sin(_swimClockSec * 1.45f + ss.Phase) * 0.022f;
                 float pitch = Mathf.Sin(_swimClockSec * 1.25f + ss.Phase * 1.1f) * 1.15f;
@@ -1984,7 +2149,7 @@ namespace FreeGuy.World
                 }
 
                 float wakePulse = 1.0f + Mathf.Sin(_swimClockSec * 1.65f + ss.Phase) * 0.035f;
-                _sampanWakeMatrices[i] = Matrix4x4.TRS(
+                _sampanWakeMatrices[_visibleSampanWakeCount++] = Matrix4x4.TRS(
                     ss.WakePosWS,
                     Quaternion.Euler(0f, ss.WakeYawDeg, 0f),
                     new Vector3(wakePulse, 1.0f, wakePulse));
@@ -1994,12 +2159,13 @@ namespace FreeGuy.World
             for (int r = 0; r < _totalRippleCount; r++)
             {
                 ref RippleRingSlot rr = ref _rippleSlots[r];
-                float t01 = Mathf.Repeat(_swimClockSec * rr.Speed + rr.PhaseOffset, 1.0f);
-                float radius = Mathf.Lerp(rr.MinRadius, rr.MaxRadius, t01);
-
                 Vector3 origin = Vector3.zero;
                 if (rr.SourceKind == 0 && rr.SourceIndex < _totalSampanCount)
                 {
+                    if (_cullingActive && (uint)rr.SourceIndex < (uint)_sampanVisible.Length && !_sampanVisible[rr.SourceIndex])
+                    {
+                        continue;
+                    }
                     ref SampanRuntimeSlot ss = ref _sampanSlots[rr.SourceIndex];
                     origin = new Vector3(ss.BobberWorldXZ.x, ss.WaterSurfaceY + 0.022f, ss.BobberWorldXZ.y);
                 }
@@ -2007,12 +2173,20 @@ namespace FreeGuy.World
                 {
                     Vector3 oPos = _otterSlots[rr.SourceIndex].CurrentPosWS;
                     origin = new Vector3(oPos.x, _otterSlots[rr.SourceIndex].WaterSurfaceY + 0.022f, oPos.z);
+                    if (!IsPointVisibleInRange(origin, rr.MaxRadius * 2.5f + 2.0f))
+                    {
+                        continue;
+                    }
                 }
 
-                _rippleMatrices[r] = Matrix4x4.TRS(origin, Quaternion.identity, new Vector3(radius, 1.0f, radius));
+                float t01 = Mathf.Repeat(_swimClockSec * rr.Speed + rr.PhaseOffset, 1.0f);
+                float radius = Mathf.Lerp(rr.MinRadius, rr.MaxRadius, t01);
+
+                int ripWrite = _visibleRippleCount++;
+                _rippleMatrices[ripWrite] = Matrix4x4.TRS(origin, Quaternion.identity, new Vector3(radius, 1.0f, radius));
 
                 float alpha = Mathf.Sin(t01 * Mathf.PI) * (1.0f - t01 * 0.55f) * dayFade * (rr.SourceKind == 0 ? 0.92f : 0.62f);
-                _rippleColors[r] = new Vector4(alpha, alpha * 1.04f, alpha * 1.02f, 1.0f);
+                _rippleColors[ripWrite] = new Vector4(alpha, alpha * 1.04f, alpha * 1.02f, 1.0f);
             }
         }
 
@@ -2020,108 +2194,114 @@ namespace FreeGuy.World
         {
             float dayFactor = ResolveDayFactor();
 
-            // 1. Terrace Ponds (Existing 4 garden/stream ponds)
-            if (dayFactor > 0.14f && _activeKoiCount > 0 && koiShadowMaterial != null)
+            // 1. Terrace Ponds (Existing 4 garden/stream ponds — only submit visible ponds!)
+            if (!_cullingActive || _anyPondVisible)
             {
-                float shadowStrength = 0.52f * Mathf.Clamp01((dayFactor - 0.14f) / 0.55f);
-                Color filterTint = Color.Lerp(Color.white, new Color(0.42f, 0.64f, 0.70f, 1.0f), shadowStrength);
-                _shadowPropBlock.SetColor(IdBaseColor, filterTint);
-
-                DrawInstancedSafe(_shadowAntMesh, koiShadowMaterial, _shadowAntMatrices, _activeKoiCount, _shadowPropBlock);
-                DrawInstancedSafe(_shadowMidMesh, koiShadowMaterial, _shadowMidMatrices, _activeKoiCount, _shadowPropBlock);
-                DrawInstancedSafe(_shadowTailMesh, koiShadowMaterial, _shadowTailMatrices, _activeKoiCount, _shadowPropBlock);
-            }
-
-            if (_activeEelgrassCount > 0 && eelgrassInstancedMaterial != null)
-            {
-                DrawInstancedSafe(_eelgrassClusterMesh, eelgrassInstancedMaterial, _eelgrassMatrices, _activeEelgrassCount, null);
-            }
-
-            if (koiInstancedMaterial != null)
-            {
-                for (int sp = 0; sp < SpeciesCount; sp++)
+                if (dayFactor > 0.14f && _visibleKoiShadowCount > 0 && koiShadowMaterial != null)
                 {
-                    int count = _speciesActiveCounts[sp];
-                    if (count <= 0) continue;
-                    DrawInstancedSafe(_koiAntMeshes[sp], koiInstancedMaterial, _koiAntMatrices[sp], count, null);
-                    DrawInstancedSafe(_koiMidMeshes[sp], koiInstancedMaterial, _koiMidMatrices[sp], count, null);
-                    DrawInstancedSafe(_koiTailMeshes[sp], koiInstancedMaterial, _koiTailMatrices[sp], count, null);
-                }
-            }
+                    float shadowStrength = 0.52f * Mathf.Clamp01((dayFactor - 0.14f) / 0.55f);
+                    Color filterTint = Color.Lerp(Color.white, new Color(0.42f, 0.64f, 0.70f, 1.0f), shadowStrength);
+                    _shadowPropBlock.SetColor(IdBaseColor, filterTint);
 
-            if (dayFactor > 0.16f && _activeCausticCount > 0 && causticInstancedMaterial != null)
-            {
-                float glow = 0.36f * Mathf.Clamp01((dayFactor - 0.16f) / 0.55f);
-                _causticPropBlock.SetColor(IdBaseColor, new Color(glow, glow * 1.04f, glow * 1.03f, 1.0f));
-                DrawInstancedSafe(_yCausticRibbonMesh, causticInstancedMaterial, _causticMatrices, _activeCausticCount, _causticPropBlock);
+                    DrawInstancedSafe(_shadowAntMesh, koiShadowMaterial, _shadowAntMatrices, _visibleKoiShadowCount, _shadowPropBlock);
+                    DrawInstancedSafe(_shadowMidMesh, koiShadowMaterial, _shadowMidMatrices, _visibleKoiShadowCount, _shadowPropBlock);
+                    DrawInstancedSafe(_shadowTailMesh, koiShadowMaterial, _shadowTailMatrices, _visibleKoiShadowCount, _shadowPropBlock);
+                }
+
+                if (_activeEelgrassCount > 0 && eelgrassInstancedMaterial != null)
+                {
+                    DrawInstancedSafe(_eelgrassClusterMesh, eelgrassInstancedMaterial, _eelgrassMatrices, _activeEelgrassCount, null);
+                }
+
+                if (koiInstancedMaterial != null)
+                {
+                    for (int sp = 0; sp < SpeciesCount; sp++)
+                    {
+                        int count = _speciesActiveCounts[sp];
+                        if (count <= 0) continue;
+                        DrawInstancedSafe(_koiAntMeshes[sp], koiInstancedMaterial, _koiAntMatrices[sp], count, null);
+                        DrawInstancedSafe(_koiMidMeshes[sp], koiInstancedMaterial, _koiMidMatrices[sp], count, null);
+                        DrawInstancedSafe(_koiTailMeshes[sp], koiInstancedMaterial, _koiTailMatrices[sp], count, null);
+                    }
+                }
+
+                if (dayFactor > 0.16f && _visibleCausticCount > 0 && causticInstancedMaterial != null)
+                {
+                    float glow = 0.36f * Mathf.Clamp01((dayFactor - 0.16f) / 0.55f);
+                    _causticPropBlock.SetColor(IdBaseColor, new Color(glow, glow * 1.04f, glow * 1.03f, 1.0f));
+                    DrawInstancedSafe(_yCausticRibbonMesh, causticInstancedMaterial, _causticMatrices, _visibleCausticCount, _causticPropBlock);
+                }
             }
 
             // 2. Slackwater Underwater Shoal Fauna & Flora (Queues 2980..2986, beneath Queue 2990 water!)
-            if (_activeRayCount > 0 && _rayShadowMat != null)
+            if (!_cullingActive || _anyShoalVisible)
             {
-                DrawInstancedSafe(_rayBodyMesh, _rayShadowMat, _rayBodyMatrices, _activeRayCount, null);
-                DrawInstancedSafe(_rayTailMesh, _rayShadowMat, _rayTailMatrices, _activeRayCount, null);
-            }
-
-            if (dayFactor > 0.14f && _activeShoalCarpCount > 0 && _shoalCarpShadowMat != null)
-            {
-                float shStr = 0.48f * Mathf.Clamp01((dayFactor - 0.14f) / 0.55f);
-                _shadowPropBlock.SetColor(IdBaseColor, Color.Lerp(Color.white, new Color(0.42f, 0.64f, 0.70f, 1.0f), shStr));
-                DrawInstancedSafe(_shadowAntMesh, _shoalCarpShadowMat, _shoalCarpShAntMatrices, _activeShoalCarpCount, _shadowPropBlock);
-                DrawInstancedSafe(_shadowMidMesh, _shoalCarpShadowMat, _shoalCarpShMidMatrices, _activeShoalCarpCount, _shadowPropBlock);
-                DrawInstancedSafe(_shadowTailMesh, _shoalCarpShadowMat, _shoalCarpShTailMatrices, _activeShoalCarpCount, _shadowPropBlock);
-            }
-
-            if (_activeShoalKelpCount > 0 && _shoalKelpMat != null)
-            {
-                DrawInstancedSafe(_shoalKelpMesh, _shoalKelpMat, _shoalKelpMatrices, _activeShoalKelpCount, null);
-            }
-
-            if (_shoalCarpMat != null)
-            {
-                for (int sp = 0; sp < SpeciesCount; sp++)
+                if (_visibleRayCount > 0 && _rayShadowMat != null)
                 {
-                    int count = _shoalCarpSpeciesCounts[sp];
-                    if (count <= 0) continue;
-                    DrawInstancedSafe(_koiAntMeshes[sp], _shoalCarpMat, _shoalCarpAntMatrices[sp], count, null);
-                    DrawInstancedSafe(_koiMidMeshes[sp], _shoalCarpMat, _shoalCarpMidMatrices[sp], count, null);
-                    DrawInstancedSafe(_koiTailMeshes[sp], _shoalCarpMat, _shoalCarpTailMatrices[sp], count, null);
+                    DrawInstancedSafe(_rayBodyMesh, _rayShadowMat, _rayBodyMatrices, _visibleRayCount, null);
+                    DrawInstancedSafe(_rayTailMesh, _rayShadowMat, _rayTailMatrices, _visibleRayCount, null);
                 }
-            }
 
-            // 3. Slackwater Water Surface & Floating Ecology (Queues 2995..2998, above Queue 2990 water!)
-            if (_totalOtterCount > 0 && _otterMat != null)
-            {
-                DrawInstancedSafe(_riverOtterMesh, _otterMat, _otterMatrices, _totalOtterCount, null);
-            }
+                if (dayFactor > 0.14f && _visibleShoalCarpShadowCount > 0 && _shoalCarpShadowMat != null)
+                {
+                    float shStr = 0.48f * Mathf.Clamp01((dayFactor - 0.14f) / 0.55f);
+                    _shadowPropBlock.SetColor(IdBaseColor, Color.Lerp(Color.white, new Color(0.42f, 0.64f, 0.70f, 1.0f), shStr));
+                    DrawInstancedSafe(_shadowAntMesh, _shoalCarpShadowMat, _shoalCarpShAntMatrices, _visibleShoalCarpShadowCount, _shadowPropBlock);
+                    DrawInstancedSafe(_shadowMidMesh, _shoalCarpShadowMat, _shoalCarpShMidMatrices, _visibleShoalCarpShadowCount, _shadowPropBlock);
+                    DrawInstancedSafe(_shadowTailMesh, _shoalCarpShadowMat, _shoalCarpShTailMatrices, _visibleShoalCarpShadowCount, _shadowPropBlock);
+                }
 
-            if (_totalFoamCollarCount > 0 && _foamCollarMat != null)
-            {
-                DrawInstancedSafe(_foamCollarMesh, _foamCollarMat, _foamCollarMatrices, _totalFoamCollarCount, null);
-            }
+                if (_activeShoalKelpCount > 0 && _shoalKelpMat != null)
+                {
+                    DrawInstancedSafe(_shoalKelpMesh, _shoalKelpMat, _shoalKelpMatrices, _activeShoalKelpCount, null);
+                }
 
-            if (_lilyLotusMat != null)
-            {
-                if (_activeLilyPadCount > 0) DrawInstancedSafe(_lilyPadMesh, _lilyLotusMat, _lilyPadMatrices, _activeLilyPadCount, null);
-                if (_totalLotusPinkCount > 0) DrawInstancedSafe(_lotusPinkMesh, _lilyLotusMat, _lotusPinkMatrices, _totalLotusPinkCount, null);
-                if (_totalLotusCreamCount > 0) DrawInstancedSafe(_lotusCreamMesh, _lilyLotusMat, _lotusCreamMatrices, _totalLotusCreamCount, null);
-            }
+                if (_shoalCarpMat != null)
+                {
+                    for (int sp = 0; sp < SpeciesCount; sp++)
+                    {
+                        int count = _shoalCarpSpeciesCounts[sp];
+                        if (count <= 0) continue;
+                        DrawInstancedSafe(_koiAntMeshes[sp], _shoalCarpMat, _shoalCarpAntMatrices[sp], count, null);
+                        DrawInstancedSafe(_koiMidMeshes[sp], _shoalCarpMat, _shoalCarpMidMatrices[sp], count, null);
+                        DrawInstancedSafe(_koiTailMeshes[sp], _shoalCarpMat, _shoalCarpTailMatrices[sp], count, null);
+                    }
+                }
 
-            if (_activeReedCount > 0 && _surfacePropsInstancedMat != null)
-            {
-                DrawInstancedSafe(_emergentReedMesh, _surfacePropsInstancedMat, _reedMatrices, _activeReedCount, null);
+                // 3. Slackwater Water Surface & Floating Ecology (Queues 2995..2998, above Queue 2990 water!)
+                if (_visibleOtterCount > 0 && _otterMat != null)
+                {
+                    DrawInstancedSafe(_riverOtterMesh, _otterMat, _otterMatrices, _visibleOtterCount, null);
+                }
+
+                if (_visibleFoamCollarCount > 0 && _foamCollarMat != null)
+                {
+                    DrawInstancedSafe(_foamCollarMesh, _foamCollarMat, _foamCollarMatrices, _visibleFoamCollarCount, null);
+                }
+
+                if (_lilyLotusMat != null)
+                {
+                    if (_visibleLilyPadCount > 0) DrawInstancedSafe(_lilyPadMesh, _lilyLotusMat, _lilyPadMatrices, _visibleLilyPadCount, null);
+                    if (_visibleLotusPinkCount > 0) DrawInstancedSafe(_lotusPinkMesh, _lilyLotusMat, _lotusPinkMatrices, _visibleLotusPinkCount, null);
+                    if (_visibleLotusCreamCount > 0) DrawInstancedSafe(_lotusCreamMesh, _lilyLotusMat, _lotusCreamMatrices, _visibleLotusCreamCount, null);
+                }
+
+                if (_visibleReedCount > 0 && _surfacePropsInstancedMat != null)
+                {
+                    DrawInstancedSafe(_emergentReedMesh, _surfacePropsInstancedMat, _reedMatrices, _visibleReedCount, null);
+                }
             }
 
             if (_surfaceRippleWakeMat != null)
             {
-                if (_totalSampanCount > 0)
+                if (_visibleSampanWakeCount > 0)
                 {
-                    DrawInstancedSafe(_curvedCArcWakeMesh, _surfaceRippleWakeMat, _sampanWakeMatrices, _totalSampanCount, null);
+                    DrawInstancedSafe(_curvedCArcWakeMesh, _surfaceRippleWakeMat, _sampanWakeMatrices, _visibleSampanWakeCount, null);
                 }
-                if (_totalRippleCount > 0)
+                if (_visibleRippleCount > 0)
                 {
                     _ripplePropBlock.SetVectorArray(IdBaseColor, _rippleColors);
-                    DrawInstancedSafe(_rippleRingMesh, _surfaceRippleWakeMat, _rippleMatrices, _totalRippleCount, _ripplePropBlock);
+                    DrawInstancedSafe(_rippleRingMesh, _surfaceRippleWakeMat, _rippleMatrices, _visibleRippleCount, _ripplePropBlock);
                 }
             }
         }

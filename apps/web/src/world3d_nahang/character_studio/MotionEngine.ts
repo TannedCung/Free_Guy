@@ -1810,6 +1810,10 @@ export function solveCharacterMotionZeroGC(
   )
   rig.headPivot.rotation.set(st.headPitch * 0.64, st.headYaw * 0.66, st.headRoll * 0.68)
 
+  if (params.skipMicroBones) {
+    return
+  }
+
   // Residual ocular gaze (eyes arrive on target ahead of lagging head)
   const eyeResidualYaw = clamp(st.saccadeYaw - (st.headYaw - callerYaw) * 0.35, -0.22, 0.22)
   const eyeResidualPitch = clamp(st.saccadePitch - (st.headPitch - callerPitch) * 0.35, -0.14, 0.14)

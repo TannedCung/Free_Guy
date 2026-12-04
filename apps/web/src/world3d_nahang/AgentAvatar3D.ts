@@ -1208,8 +1208,9 @@ export function createNaHangAgentAvatars(
     const motionSignature = inferMotionSignatureForPersona(persona)
     const built = buildPersonaRig3D(persona, reg, idx * 37 + 19)
 
-    // Flatten static gouache sub-groups below each articulated bone (`11` macro joints on balanced/fast)
-    const useMacroJoints = !isCaptureMode && currentQualityTier !== 'high'
+    // Flatten static gouache sub-groups below 11 primary macro joints on all interactive tiers
+    // (preserving full close-up silhouette & stride/arm/head kinematics while cutting 51-74 DC -> ~11 DC/NPC).
+    const useMacroJoints = !isCaptureMode
     const coalescedExcludes = new Set<THREE.Object3D>()
     if (!useMacroJoints) {
       if (built.studioRig.eyelidL) coalescedExcludes.add(built.studioRig.eyelidL)
@@ -1229,6 +1230,7 @@ export function createNaHangAgentAvatars(
       extraMaterials: coalescedMats,
       bakeProceduralMapsAndLowEmissive: useMacroJoints,
       mergeFrontWithDoubleSide: useMacroJoints,
+      pruneEmptyGroups: true,
     })
     for (let g = 0; g < coalescedGeos.length; g++) reg.geometries.add(coalescedGeos[g])
     for (let m = 0; m < coalescedMats.length; m++) reg.basicMaterials.add(coalescedMats[m])
@@ -1678,18 +1680,20 @@ export function createNaHangAgentAvatars(
     if (kinematicsOnly) {
       return
     }
-    const showCullDistSq =
-      isCaptureMode || currentQualityTier === 'high'
-        ? 580 * 580
+    const showCullDistSq = isCaptureMode
+      ? 580 * 580
+      : currentQualityTier === 'high'
+        ? 220 * 220
         : currentQualityTier === 'balanced'
-          ? 420 * 420
-          : 260 * 260
-    const hideCullDistSq =
-      isCaptureMode || currentQualityTier === 'high'
-        ? 620 * 620
+          ? 185 * 185
+          : 140 * 140
+    const hideCullDistSq = isCaptureMode
+      ? 620 * 620
+      : currentQualityTier === 'high'
+        ? 245 * 245
         : currentQualityTier === 'balanced'
-          ? 455 * 455
-          : 290 * 290
+          ? 205 * 205
+          : 160 * 160
     const snappedCamera =
       Boolean(camera) &&
       (!hasPrevCullCamPos || _tmpCamPos.distanceToSquared(prevCullCamPos) > 25 * 25)
@@ -1904,6 +1908,7 @@ export function createNaHangAgentAvatars(
       _motionParams.activityPose = pose
       _motionParams.activityPhase = elapsedSec * 2.25 + i * 0.91
       _motionParams.talkIntensity = talkIntensity
+      _motionParams.skipMicroBones = Boolean(camera) && !isSelected && distSq > 22 * 22
 
       solveCharacterMotionZeroGC(av.characterRig, _motionParams)
 

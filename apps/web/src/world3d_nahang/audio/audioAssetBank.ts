@@ -369,16 +369,35 @@ export function createAudioAssetBank(
       source.start(now, offsetSec)
 
       // Smoothly crossfade out procedural fallback synthesis, then sever its graph connection
-      // so WebAudio stops pulling CPU from all upstream fallback oscillators & filters!
+      // and `.stop()` fallback oscillators/buffer sources so WebAudio frees them completely!
       const fbNode = loopOpts.fallbackGainNode
-      if (fbNode) {
-        fbNode.gain.setTargetAtTime(0.0, now, 0.14)
+      const fbSources = loopOpts.fallbackSources
+      if (fbNode || (fbSources && fbSources.length > 0)) {
+        if (fbNode) {
+          fbNode.gain.setTargetAtTime(0.0, now, 0.14)
+        }
         setTimeout(() => {
           if (handleDisposed || disposed) return
-          try {
-            fbNode.disconnect()
-          } catch {
-            // Ignore already disconnected
+          if (fbNode) {
+            try {
+              fbNode.disconnect()
+            } catch {
+              // Ignore already disconnected
+            }
+          }
+          if (fbSources) {
+            for (let i = 0; i < fbSources.length; i++) {
+              try {
+                fbSources[i].stop()
+              } catch {
+                // Ignore already stopped
+              }
+              try {
+                fbSources[i].disconnect()
+              } catch {
+                // Ignore already disconnected
+              }
+            }
           }
         }, 620)
       }

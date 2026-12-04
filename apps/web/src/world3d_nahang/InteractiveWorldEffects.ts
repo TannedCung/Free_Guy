@@ -511,7 +511,11 @@ export function createNaHangInteractiveWorldEffects(
   )
   const dustPuffMesh = new THREE.InstancedMesh(puffGeo, dustMat, MAX_DUST_PUFFS)
   dustPuffMesh.name = 'NaHangFootstepDustPuffs'
-  dustPuffMesh.frustumCulled = false
+  dustPuffMesh.frustumCulled = true
+  dustPuffMesh.visible = false
+  dustPuffMesh.matrixAutoUpdate = false
+  dustPuffMesh.updateMatrix()
+  dustPuffMesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1.0)
   dustPuffMesh.castShadow = false
   dustPuffMesh.receiveShadow = false
 
@@ -532,7 +536,11 @@ export function createNaHangInteractiveWorldEffects(
   )
   const waterRippleMesh = new THREE.InstancedMesh(rippleGeo, rippleMat, MAX_WATER_RIPPLES)
   waterRippleMesh.name = 'NaHangWaterEdgeRipples'
-  waterRippleMesh.frustumCulled = false
+  waterRippleMesh.frustumCulled = true
+  waterRippleMesh.visible = false
+  waterRippleMesh.matrixAutoUpdate = false
+  waterRippleMesh.updateMatrix()
+  waterRippleMesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1.0)
   waterRippleMesh.castShadow = false
   waterRippleMesh.receiveShadow = false
 
@@ -553,7 +561,11 @@ export function createNaHangInteractiveWorldEffects(
   )
   const vfxMoteMesh = new THREE.InstancedMesh(moteGeo, moteMat, MAX_VFX_MOTES)
   vfxMoteMesh.name = 'NaHangInteractionGouacheMotes'
-  vfxMoteMesh.frustumCulled = false
+  vfxMoteMesh.frustumCulled = true
+  vfxMoteMesh.visible = false
+  vfxMoteMesh.matrixAutoUpdate = false
+  vfxMoteMesh.updateMatrix()
+  vfxMoteMesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1.0)
   vfxMoteMesh.castShadow = false
   vfxMoteMesh.receiveShadow = false
 
@@ -575,7 +587,11 @@ export function createNaHangInteractiveWorldEffects(
   )
   const vfxRingWaveMesh = new THREE.InstancedMesh(ringWaveGeo, ringWaveMat, MAX_RING_WAVES)
   vfxRingWaveMesh.name = 'NaHangAcousticChimeRingWaves'
-  vfxRingWaveMesh.frustumCulled = false
+  vfxRingWaveMesh.frustumCulled = true
+  vfxRingWaveMesh.visible = false
+  vfxRingWaveMesh.matrixAutoUpdate = false
+  vfxRingWaveMesh.updateMatrix()
+  vfxRingWaveMesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1.0)
 
   // 1E. Sculpted Leaping Golden River Carp (`Cá Chép Sông Gâm`) for Pier & Fishing Cove casts
   const fishBodyGeo = trackGeo(new THREE.ConeGeometry(0.11, 0.52, 7))
@@ -593,7 +609,11 @@ export function createNaHangInteractiveWorldEffects(
   )
   const leapingFishMesh = new THREE.InstancedMesh(fishBodyGeo, fishMat, MAX_LEAPING_FISH)
   leapingFishMesh.name = 'NaHangLeapingCoveFish'
-  leapingFishMesh.frustumCulled = false
+  leapingFishMesh.frustumCulled = true
+  leapingFishMesh.visible = false
+  leapingFishMesh.matrixAutoUpdate = false
+  leapingFishMesh.updateMatrix()
+  leapingFishMesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1.0)
 
   const initParkedPool = (mesh: THREE.InstancedMesh, count: number): void => {
     for (let i = 0; i < count; i++) {
@@ -750,6 +770,27 @@ export function createNaHangInteractiveWorldEffects(
     return hashUnit(spawnSeed)
   }
 
+  const expandPoolSphereOnSpawn = (
+    mesh: THREE.InstancedMesh,
+    x: number,
+    y: number,
+    z: number,
+    padM: number
+  ): void => {
+    const sph = mesh.boundingSphere
+    if (!sph) return
+    if (!mesh.visible) {
+      sph.center.set(x, y, z)
+      sph.radius = padM
+    } else {
+      const dist = Math.hypot(x - sph.center.x, y - sph.center.y, z - sph.center.z)
+      if (dist + padM > sph.radius) {
+        sph.radius = dist + padM
+      }
+    }
+    mesh.visible = true
+  }
+
   const spawnSingleDustPuff = (
     x: number,
     y: number,
@@ -776,6 +817,7 @@ export function createNaHangInteractiveWorldEffects(
     _tmpColor.copy(_colDustWarm).lerp(_colDustOchre, ochreMix)
     dustPuffMesh.setColorAt(idx, _tmpColor)
     if (dustPuffMesh.instanceColor) dustPuffMesh.instanceColor.needsUpdate = true
+    expandPoolSphereOnSpawn(dustPuffMesh, x, y, z, Math.max(1.5, baseScale * 1.5))
   }
 
   const spawnSingleWaterRipple = (
@@ -801,6 +843,7 @@ export function createNaHangInteractiveWorldEffects(
     _tmpColor.copy(_colJadeWater).lerp(_colFoamCream, foamMix)
     waterRippleMesh.setColorAt(idx, _tmpColor)
     if (waterRippleMesh.instanceColor) waterRippleMesh.instanceColor.needsUpdate = true
+    expandPoolSphereOnSpawn(waterRippleMesh, x, y, z, Math.max(1.5, endR + 0.6))
   }
 
   const spawnSingleMote = (
@@ -831,6 +874,7 @@ export function createNaHangInteractiveWorldEffects(
     motePhase[idx] = nextRand() * Math.PI * 2
     vfxMoteMesh.setColorAt(idx, color)
     if (vfxMoteMesh.instanceColor) vfxMoteMesh.instanceColor.needsUpdate = true
+    expandPoolSphereOnSpawn(vfxMoteMesh, x, y, z, Math.max(2.0, baseScale * 2.0))
   }
 
   const spawnSingleRingWave = (
@@ -857,6 +901,7 @@ export function createNaHangInteractiveWorldEffects(
     waveEndR[idx] = endR
     vfxRingWaveMesh.setColorAt(idx, color)
     if (vfxRingWaveMesh.instanceColor) vfxRingWaveMesh.instanceColor.needsUpdate = true
+    expandPoolSphereOnSpawn(vfxRingWaveMesh, x, y, z, Math.max(2.0, endR + 0.8))
   }
 
   const spawnLeapingFishArc = (waterX: number, waterY: number, waterZ: number): void => {
@@ -874,6 +919,7 @@ export function createNaHangInteractiveWorldEffects(
     fishEndZ[idx] = waterZ + Math.sin(ang) * span * 0.5
     fishApexH[idx] = 1.35 + nextRand() * 0.45
     fishSplashed[idx] = 0
+    expandPoolSphereOnSpawn(leapingFishMesh, waterX, waterY + 1.0, waterZ, span + 2.0)
   }
 
   // --------------------------------------------------------------------------
@@ -2442,180 +2488,362 @@ export function createNaHangInteractiveWorldEffects(
       focusRingGroup.visible = false
     }
 
-    // 7F. Step All 5 Zero-GC InstancedMesh Particle Pools
+    // 7F. Step All 5 Zero-GC InstancedMesh Particle Pools (tight bounding spheres + idle hide)
     if (dt > 0) {
       // 1. Dust puffs
-      let dustDirty = false
-      for (let i = 0; i < MAX_DUST_PUFFS; i++) {
-        if (!dustActive[i]) continue
-        dustDirty = true
-        dustAge[i] += dt
-        if (dustAge[i] >= dustLife[i]) {
-          dustActive[i] = 0
-          dustPuffMesh.setMatrixAt(i, _parkedMat4)
-          continue
+      if (dustPuffMesh.visible) {
+        let dustDirty = false
+        let activeCount = 0
+        let minX = Infinity
+        let maxX = -Infinity
+        let minY = Infinity
+        let maxY = -Infinity
+        let minZ = Infinity
+        let maxZ = -Infinity
+        let maxPad = 0.5
+        for (let i = 0; i < MAX_DUST_PUFFS; i++) {
+          if (!dustActive[i]) continue
+          dustDirty = true
+          dustAge[i] += dt
+          if (dustAge[i] >= dustLife[i]) {
+            dustActive[i] = 0
+            dustPuffMesh.setMatrixAt(i, _parkedMat4)
+            continue
+          }
+          activeCount++
+          const u = dustAge[i] / dustLife[i]
+          const drag = Math.exp(-3.4 * dt)
+          dustVx[i] *= drag
+          dustVz[i] *= drag
+          dustPx[i] += dustVx[i] * dt
+          dustPy[i] += dustVy[i] * dt
+          dustPz[i] += dustVz[i] * dt
+          const px = dustPx[i]
+          const py = dustPy[i]
+          const pz = dustPz[i]
+          if (px < minX) minX = px
+          if (px > maxX) maxX = px
+          if (py < minY) minY = py
+          if (py > maxY) maxY = py
+          if (pz < minZ) minZ = pz
+          if (pz > maxZ) maxZ = pz
+          const billow = Math.sin(u * Math.PI) * (0.45 + 0.85 * u) * dustBaseScale[i]
+          if (billow > maxPad) maxPad = billow
+          _tmpPos.set(px, py, pz)
+          _tmpEuler.set(0, u * 1.4, 0)
+          _tmpQuat.setFromEuler(_tmpEuler)
+          _tmpScale.set(billow, billow * 0.72, billow)
+          _tmpMat4.compose(_tmpPos, _tmpQuat, _tmpScale)
+          dustPuffMesh.setMatrixAt(i, _tmpMat4)
         }
-        const u = dustAge[i] / dustLife[i]
-        const drag = Math.exp(-3.4 * dt)
-        dustVx[i] *= drag
-        dustVz[i] *= drag
-        dustPx[i] += dustVx[i] * dt
-        dustPy[i] += dustVy[i] * dt
-        dustPz[i] += dustVz[i] * dt
-        const billow = Math.sin(u * Math.PI) * (0.45 + 0.85 * u) * dustBaseScale[i]
-        _tmpPos.set(dustPx[i], dustPy[i], dustPz[i])
-        _tmpEuler.set(0, u * 1.4, 0)
-        _tmpQuat.setFromEuler(_tmpEuler)
-        _tmpScale.set(billow, billow * 0.72, billow)
-        _tmpMat4.compose(_tmpPos, _tmpQuat, _tmpScale)
-        dustPuffMesh.setMatrixAt(i, _tmpMat4)
+        if (dustDirty) dustPuffMesh.instanceMatrix.needsUpdate = true
+        dustPuffMesh.visible = activeCount > 0
+        if (activeCount > 0 && dustPuffMesh.boundingSphere) {
+          dustPuffMesh.boundingSphere.center.set(
+            0.5 * (minX + maxX),
+            0.5 * (minY + maxY),
+            0.5 * (minZ + maxZ)
+          )
+          dustPuffMesh.boundingSphere.radius =
+            0.5 * Math.hypot(maxX - minX, maxY - minY, maxZ - minZ) + maxPad + 0.5
+        }
       }
-      if (dustDirty) dustPuffMesh.instanceMatrix.needsUpdate = true
 
       // 2. Water ripples
-      let ripDirty = false
-      for (let i = 0; i < MAX_WATER_RIPPLES; i++) {
-        if (!ripActive[i]) continue
-        ripDirty = true
-        ripAge[i] += dt
-        if (ripAge[i] < 0) {
-          waterRippleMesh.setMatrixAt(i, _parkedMat4)
-          continue
+      if (waterRippleMesh.visible) {
+        let ripDirty = false
+        let activeCount = 0
+        let minX = Infinity
+        let maxX = -Infinity
+        let minY = Infinity
+        let maxY = -Infinity
+        let minZ = Infinity
+        let maxZ = -Infinity
+        let maxPad = 0.5
+        for (let i = 0; i < MAX_WATER_RIPPLES; i++) {
+          if (!ripActive[i]) continue
+          ripDirty = true
+          ripAge[i] += dt
+          if (ripAge[i] < 0) {
+            activeCount++
+            const px = ripPx[i]
+            const py = ripPy[i]
+            const pz = ripPz[i]
+            if (px < minX) minX = px
+            if (px > maxX) maxX = px
+            if (py < minY) minY = py
+            if (py > maxY) maxY = py
+            if (pz < minZ) minZ = pz
+            if (pz > maxZ) maxZ = pz
+            if (ripEndR[i] > maxPad) maxPad = ripEndR[i]
+            waterRippleMesh.setMatrixAt(i, _parkedMat4)
+            continue
+          }
+          if (ripAge[i] >= ripLife[i]) {
+            ripActive[i] = 0
+            waterRippleMesh.setMatrixAt(i, _parkedMat4)
+            continue
+          }
+          activeCount++
+          const u = ripAge[i] / ripLife[i]
+          const radius = ripStartR[i] + (ripEndR[i] - ripStartR[i]) * (1.0 - (1.0 - u) * (1.0 - u))
+          const thinFade = Math.max(0.02, 1.0 - u)
+          const px = ripPx[i]
+          const py = ripPy[i]
+          const pz = ripPz[i]
+          if (px < minX) minX = px
+          if (px > maxX) maxX = px
+          if (py < minY) minY = py
+          if (py > maxY) maxY = py
+          if (pz < minZ) minZ = pz
+          if (pz > maxZ) maxZ = pz
+          if (radius > maxPad) maxPad = radius
+          _tmpPos.set(px, py, pz)
+          _tmpQuat.identity()
+          _tmpScale.set(radius, thinFade, radius)
+          _tmpMat4.compose(_tmpPos, _tmpQuat, _tmpScale)
+          waterRippleMesh.setMatrixAt(i, _tmpMat4)
         }
-        if (ripAge[i] >= ripLife[i]) {
-          ripActive[i] = 0
-          waterRippleMesh.setMatrixAt(i, _parkedMat4)
-          continue
+        if (ripDirty) waterRippleMesh.instanceMatrix.needsUpdate = true
+        waterRippleMesh.visible = activeCount > 0
+        if (activeCount > 0 && waterRippleMesh.boundingSphere) {
+          waterRippleMesh.boundingSphere.center.set(
+            0.5 * (minX + maxX),
+            0.5 * (minY + maxY),
+            0.5 * (minZ + maxZ)
+          )
+          waterRippleMesh.boundingSphere.radius =
+            0.5 * Math.hypot(maxX - minX, maxY - minY, maxZ - minZ) + maxPad + 0.5
         }
-        const u = ripAge[i] / ripLife[i]
-        const radius = ripStartR[i] + (ripEndR[i] - ripStartR[i]) * (1.0 - (1.0 - u) * (1.0 - u))
-        const thinFade = Math.max(0.02, 1.0 - u)
-        _tmpPos.set(ripPx[i], ripPy[i], ripPz[i])
-        _tmpQuat.identity()
-        _tmpScale.set(radius, thinFade, radius)
-        _tmpMat4.compose(_tmpPos, _tmpQuat, _tmpScale)
-        waterRippleMesh.setMatrixAt(i, _tmpMat4)
       }
-      if (ripDirty) waterRippleMesh.instanceMatrix.needsUpdate = true
 
       // 3. Bespoke 3D Gouache Motes
-      let moteDirty = false
-      for (let i = 0; i < MAX_VFX_MOTES; i++) {
-        if (!moteActive[i]) continue
-        moteDirty = true
-        moteAge[i] += dt
-        if (moteAge[i] >= moteLife[i]) {
-          moteActive[i] = 0
-          vfxMoteMesh.setMatrixAt(i, _parkedMat4)
-          continue
-        }
-        const u = moteAge[i] / moteLife[i]
-        const st = moteStyle[i]
-        const swirl =
-          st === 2 || st === 3 ? Math.sin(currentElapsedSec * 5.2 + motePhase[i]) * 0.42 : 0.0
-        motePx[i] += (moteVx[i] + swirl) * dt
-        motePy[i] += moteVy[i] * dt
-        motePz[i] += (moteVz[i] + Math.cos(currentElapsedSec * 4.8 + motePhase[i]) * 0.22 * (st === 2 ? 1 : 0)) * dt
+      if (vfxMoteMesh.visible) {
+        let moteDirty = false
+        let activeCount = 0
+        let minX = Infinity
+        let maxX = -Infinity
+        let minY = Infinity
+        let maxY = -Infinity
+        let minZ = Infinity
+        let maxZ = -Infinity
+        let maxPad = 0.5
+        for (let i = 0; i < MAX_VFX_MOTES; i++) {
+          if (!moteActive[i]) continue
+          moteDirty = true
+          moteAge[i] += dt
+          if (moteAge[i] >= moteLife[i]) {
+            moteActive[i] = 0
+            vfxMoteMesh.setMatrixAt(i, _parkedMat4)
+            continue
+          }
+          activeCount++
+          const u = moteAge[i] / moteLife[i]
+          const st = moteStyle[i]
+          const swirl =
+            st === 2 || st === 3 ? Math.sin(currentElapsedSec * 5.2 + motePhase[i]) * 0.42 : 0.0
+          motePx[i] += (moteVx[i] + swirl) * dt
+          motePy[i] += moteVy[i] * dt
+          motePz[i] += (moteVz[i] + Math.cos(currentElapsedSec * 4.8 + motePhase[i]) * 0.22 * (st === 2 ? 1 : 0)) * dt
 
-        if (st === 0) {
-          // Steam expands gently as it rises, then shrinks softly to 0
-          moteVx[i] *= Math.exp(-1.8 * dt)
-          moteVz[i] *= Math.exp(-1.8 * dt)
-        } else if (st === 1) {
-          // Embers decelerate slightly with warm flicker
-          moteVy[i] -= 0.45 * dt
-        }
+          if (st === 0) {
+            // Steam expands gently as it rises, then shrinks softly to 0
+            moteVx[i] *= Math.exp(-1.8 * dt)
+            moteVz[i] *= Math.exp(-1.8 * dt)
+          } else if (st === 1) {
+            // Embers decelerate slightly with warm flicker
+            moteVy[i] -= 0.45 * dt
+          }
 
-        const env =
-          st === 0
-            ? Math.sin(Math.pow(u, 0.7) * Math.PI) * (0.6 + 0.9 * u)
-            : Math.sin(u * Math.PI)
-        const sc = Math.max(0.01, env * moteBaseScale[i])
-        _tmpPos.set(motePx[i], motePy[i], motePz[i])
-        _tmpEuler.set(u * 2.1, motePhase[i] + u * 3.0, st === 4 ? 0.6 : 0)
-        _tmpQuat.setFromEuler(_tmpEuler)
-        _tmpScale.set(sc, st === 4 ? sc * 0.45 : sc, sc)
-        _tmpMat4.compose(_tmpPos, _tmpQuat, _tmpScale)
-        vfxMoteMesh.setMatrixAt(i, _tmpMat4)
+          const env =
+            st === 0
+              ? Math.sin(Math.pow(u, 0.7) * Math.PI) * (0.6 + 0.9 * u)
+              : Math.sin(u * Math.PI)
+          const sc = Math.max(0.01, env * moteBaseScale[i])
+          const px = motePx[i]
+          const py = motePy[i]
+          const pz = motePz[i]
+          if (px < minX) minX = px
+          if (px > maxX) maxX = px
+          if (py < minY) minY = py
+          if (py > maxY) maxY = py
+          if (pz < minZ) minZ = pz
+          if (pz > maxZ) maxZ = pz
+          if (sc > maxPad) maxPad = sc
+          _tmpPos.set(px, py, pz)
+          _tmpEuler.set(u * 2.1, motePhase[i] + u * 3.0, st === 4 ? 0.6 : 0)
+          _tmpQuat.setFromEuler(_tmpEuler)
+          _tmpScale.set(sc, st === 4 ? sc * 0.45 : sc, sc)
+          _tmpMat4.compose(_tmpPos, _tmpQuat, _tmpScale)
+          vfxMoteMesh.setMatrixAt(i, _tmpMat4)
+        }
+        if (moteDirty) vfxMoteMesh.instanceMatrix.needsUpdate = true
+        vfxMoteMesh.visible = activeCount > 0
+        if (activeCount > 0 && vfxMoteMesh.boundingSphere) {
+          vfxMoteMesh.boundingSphere.center.set(
+            0.5 * (minX + maxX),
+            0.5 * (minY + maxY),
+            0.5 * (minZ + maxZ)
+          )
+          vfxMoteMesh.boundingSphere.radius =
+            0.5 * Math.hypot(maxX - minX, maxY - minY, maxZ - minZ) + maxPad + 0.5
+        }
       }
-      if (moteDirty) vfxMoteMesh.instanceMatrix.needsUpdate = true
 
       // 4. Acoustic / Chime Ring Waves
-      let waveDirty = false
-      for (let i = 0; i < MAX_RING_WAVES; i++) {
-        if (!waveActive[i]) continue
-        waveDirty = true
-        waveAge[i] += dt
-        if (waveAge[i] < 0) {
-          vfxRingWaveMesh.setMatrixAt(i, _parkedMat4)
-          continue
+      if (vfxRingWaveMesh.visible) {
+        let waveDirty = false
+        let activeCount = 0
+        let minX = Infinity
+        let maxX = -Infinity
+        let minY = Infinity
+        let maxY = -Infinity
+        let minZ = Infinity
+        let maxZ = -Infinity
+        let maxPad = 0.8
+        for (let i = 0; i < MAX_RING_WAVES; i++) {
+          if (!waveActive[i]) continue
+          waveDirty = true
+          waveAge[i] += dt
+          if (waveAge[i] < 0) {
+            activeCount++
+            const px = wavePx[i]
+            const py = wavePy[i]
+            const pz = wavePz[i]
+            if (px < minX) minX = px
+            if (px > maxX) maxX = px
+            if (py < minY) minY = py
+            if (py > maxY) maxY = py
+            if (pz < minZ) minZ = pz
+            if (pz > maxZ) maxZ = pz
+            if (waveEndR[i] > maxPad) maxPad = waveEndR[i]
+            vfxRingWaveMesh.setMatrixAt(i, _parkedMat4)
+            continue
+          }
+          if (waveAge[i] >= waveLife[i]) {
+            waveActive[i] = 0
+            vfxRingWaveMesh.setMatrixAt(i, _parkedMat4)
+            continue
+          }
+          activeCount++
+          const u = waveAge[i] / waveLife[i]
+          wavePy[i] += waveVy[i] * dt
+          const rad = waveStartR[i] + (waveEndR[i] - waveStartR[i]) * (1.0 - (1.0 - u) * (1.0 - u))
+          const ringThick = Math.max(0.02, Math.sin((1.0 - u * 0.85) * Math.PI * 0.5))
+          const px = wavePx[i]
+          const py = wavePy[i]
+          const pz = wavePz[i]
+          if (px < minX) minX = px
+          if (px > maxX) maxX = px
+          if (py < minY) minY = py
+          if (py > maxY) maxY = py
+          if (pz < minZ) minZ = pz
+          if (pz > maxZ) maxZ = pz
+          if (rad > maxPad) maxPad = rad
+          _tmpPos.set(px, py, pz)
+          _tmpQuat.identity()
+          _tmpScale.set(rad, ringThick, rad)
+          _tmpMat4.compose(_tmpPos, _tmpQuat, _tmpScale)
+          vfxRingWaveMesh.setMatrixAt(i, _tmpMat4)
         }
-        if (waveAge[i] >= waveLife[i]) {
-          waveActive[i] = 0
-          vfxRingWaveMesh.setMatrixAt(i, _parkedMat4)
-          continue
+        if (waveDirty) vfxRingWaveMesh.instanceMatrix.needsUpdate = true
+        vfxRingWaveMesh.visible = activeCount > 0
+        if (activeCount > 0 && vfxRingWaveMesh.boundingSphere) {
+          vfxRingWaveMesh.boundingSphere.center.set(
+            0.5 * (minX + maxX),
+            0.5 * (minY + maxY),
+            0.5 * (minZ + maxZ)
+          )
+          vfxRingWaveMesh.boundingSphere.radius =
+            0.5 * Math.hypot(maxX - minX, maxY - minY, maxZ - minZ) + maxPad + 0.5
         }
-        const u = waveAge[i] / waveLife[i]
-        wavePy[i] += waveVy[i] * dt
-        const rad = waveStartR[i] + (waveEndR[i] - waveStartR[i]) * (1.0 - (1.0 - u) * (1.0 - u))
-        const ringThick = Math.max(0.02, Math.sin((1.0 - u * 0.85) * Math.PI * 0.5))
-        _tmpPos.set(wavePx[i], wavePy[i], wavePz[i])
-        _tmpQuat.identity()
-        _tmpScale.set(rad, ringThick, rad)
-        _tmpMat4.compose(_tmpPos, _tmpQuat, _tmpScale)
-        vfxRingWaveMesh.setMatrixAt(i, _tmpMat4)
       }
-      if (waveDirty) vfxRingWaveMesh.instanceMatrix.needsUpdate = true
 
       // 5. Leaping Golden River Carp Arc
-      let fishDirty = false
-      for (let i = 0; i < MAX_LEAPING_FISH; i++) {
-        if (!fishActive[i]) continue
-        fishDirty = true
-        fishAge[i] += dt
-        if (fishAge[i] < 0) {
-          leapingFishMesh.setMatrixAt(i, _parkedMat4)
-          continue
-        }
-        if (fishAge[i] >= fishLife[i]) {
-          fishActive[i] = 0
-          leapingFishMesh.setMatrixAt(i, _parkedMat4)
-          if (!fishSplashed[i]) {
-            fishSplashed[i] = 1
-            spawnSingleWaterRipple(
-              fishEndX[i],
-              fishStartY[i],
-              fishEndZ[i],
-              0.2,
-              1.85,
-              0.95,
-              0,
-              0.5
-            )
+      if (leapingFishMesh.visible) {
+        let fishDirty = false
+        let activeCount = 0
+        let minX = Infinity
+        let maxX = -Infinity
+        let minY = Infinity
+        let maxY = -Infinity
+        let minZ = Infinity
+        let maxZ = -Infinity
+        for (let i = 0; i < MAX_LEAPING_FISH; i++) {
+          if (!fishActive[i]) continue
+          fishDirty = true
+          fishAge[i] += dt
+          if (fishAge[i] < 0) {
+            activeCount++
+            const fx = fishStartX[i]
+            const fy = fishStartY[i]
+            const fz = fishStartZ[i]
+            if (fx < minX) minX = fx
+            if (fx > maxX) maxX = fx
+            if (fy < minY) minY = fy
+            if (fy > maxY) maxY = fy
+            if (fz < minZ) minZ = fz
+            if (fz > maxZ) maxZ = fz
+            leapingFishMesh.setMatrixAt(i, _parkedMat4)
+            continue
           }
-          continue
+          if (fishAge[i] >= fishLife[i]) {
+            fishActive[i] = 0
+            leapingFishMesh.setMatrixAt(i, _parkedMat4)
+            if (!fishSplashed[i]) {
+              fishSplashed[i] = 1
+              spawnSingleWaterRipple(
+                fishEndX[i],
+                fishStartY[i],
+                fishEndZ[i],
+                0.2,
+                1.85,
+                0.95,
+                0,
+                0.5
+              )
+            }
+            continue
+          }
+          activeCount++
+          const u = fishAge[i] / fishLife[i]
+          const fx = fishStartX[i] + (fishEndX[i] - fishStartX[i]) * u
+          const fz = fishStartZ[i] + (fishEndZ[i] - fishStartZ[i]) * u
+          const fy = fishStartY[i] + 4.0 * fishApexH[i] * u * (1.0 - u)
+          if (fx < minX) minX = fx
+          if (fx > maxX) maxX = fx
+          if (fy < minY) minY = fy
+          if (fy > maxY) maxY = fy
+          if (fz < minZ) minZ = fz
+          if (fz > maxZ) maxZ = fz
+
+          const dx = fishEndX[i] - fishStartX[i]
+          const dz = fishEndZ[i] - fishStartZ[i]
+          const dyDu = 4.0 * fishApexH[i] * (1.0 - 2.0 * u)
+          const horizLen = Math.hypot(dx, dz) || 1.0
+          const yaw = Math.atan2(dx, dz) + Math.sin(u * 24.0) * 0.14
+          const pitch = -Math.atan2(dyDu, horizLen)
+
+          _tmpPos.set(fx, fy, fz)
+          _tmpEuler.set(pitch, yaw, 0, 'YXZ')
+          _tmpQuat.setFromEuler(_tmpEuler)
+          const sc = Math.min(1.0, Math.sin(u * Math.PI) * 2.4)
+          _tmpScale.set(sc, sc, sc)
+          _tmpMat4.compose(_tmpPos, _tmpQuat, _tmpScale)
+          leapingFishMesh.setMatrixAt(i, _tmpMat4)
         }
-        const u = fishAge[i] / fishLife[i]
-        const fx = fishStartX[i] + (fishEndX[i] - fishStartX[i]) * u
-        const fz = fishStartZ[i] + (fishEndZ[i] - fishStartZ[i]) * u
-        const fy = fishStartY[i] + 4.0 * fishApexH[i] * u * (1.0 - u)
-
-        const dx = fishEndX[i] - fishStartX[i]
-        const dz = fishEndZ[i] - fishStartZ[i]
-        const dyDu = 4.0 * fishApexH[i] * (1.0 - 2.0 * u)
-        const horizLen = Math.hypot(dx, dz) || 1.0
-        const yaw = Math.atan2(dx, dz) + Math.sin(u * 24.0) * 0.14
-        const pitch = -Math.atan2(dyDu, horizLen)
-
-        _tmpPos.set(fx, fy, fz)
-        _tmpEuler.set(pitch, yaw, 0, 'YXZ')
-        _tmpQuat.setFromEuler(_tmpEuler)
-        const sc = Math.min(1.0, Math.sin(u * Math.PI) * 2.4)
-        _tmpScale.set(sc, sc, sc)
-        _tmpMat4.compose(_tmpPos, _tmpQuat, _tmpScale)
-        leapingFishMesh.setMatrixAt(i, _tmpMat4)
+        if (fishDirty) leapingFishMesh.instanceMatrix.needsUpdate = true
+        leapingFishMesh.visible = activeCount > 0
+        if (activeCount > 0 && leapingFishMesh.boundingSphere) {
+          leapingFishMesh.boundingSphere.center.set(
+            0.5 * (minX + maxX),
+            0.5 * (minY + maxY),
+            0.5 * (minZ + maxZ)
+          )
+          leapingFishMesh.boundingSphere.radius =
+            0.5 * Math.hypot(maxX - minX, maxY - minY, maxZ - minZ) + 1.0
+        }
       }
-      if (fishDirty) leapingFishMesh.instanceMatrix.needsUpdate = true
     }
   }
 
