@@ -615,18 +615,19 @@ function createRibbedInsulatorGeometry(
   height: number,
   baseRadius: number,
   shedCount: number,
-  radialSegments = 10,
+  radialSegments = 7,
 ): THREE.LatheGeometry {
+  const effectiveSheds = Math.max(4, Math.min(shedCount, 7))
   const pts: THREE.Vector2[] = []
   pts.push(new THREE.Vector2(0.001, 0))
   pts.push(new THREE.Vector2(baseRadius * 1.15, 0))
   pts.push(new THREE.Vector2(baseRadius * 1.15, height * 0.06))
 
-  for (let i = 0; i < shedCount; i++) {
-    const t0 = 0.07 + (i / shedCount) * 0.85
-    const tMid = t0 + (0.45 / shedCount) * 0.85
-    const t1 = t0 + (0.9 / shedCount) * 0.85
-    const taper = 1 - (i / shedCount) * 0.22
+  for (let i = 0; i < effectiveSheds; i++) {
+    const t0 = 0.07 + (i / effectiveSheds) * 0.85
+    const tMid = t0 + (0.45 / effectiveSheds) * 0.85
+    const t1 = t0 + (0.9 / effectiveSheds) * 0.85
+    const taper = 1 - (i / effectiveSheds) * 0.22
     pts.push(new THREE.Vector2(baseRadius * 0.62 * taper, height * t0))
     pts.push(new THREE.Vector2(baseRadius * 1.28 * taper, height * tMid))
     pts.push(new THREE.Vector2(baseRadius * 0.6 * taper, height * t1))

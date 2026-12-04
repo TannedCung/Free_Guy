@@ -806,7 +806,7 @@ function attachRoleMicroRigAndWorkstation(
     const fingerRing = new THREE.Mesh(
       trackStudioGeo(
         tracker,
-        computeSeamlessSmoothNormals(new THREE.TorusGeometry(0.016 * H, 0.003 * H, 10, 24)),
+        computeSeamlessSmoothNormals(new THREE.TorusGeometry(0.016 * H, 0.003 * H, 6, 12)),
       ),
       brassMat,
     )
@@ -819,11 +819,11 @@ function attachRoleMicroRigAndWorkstation(
 
     const linkGeo = trackStudioGeo(
       tracker,
-      computeSeamlessSmoothNormals(new THREE.TorusGeometry(0.014 * H, 0.0028 * H, 10, 22)),
+      computeSeamlessSmoothNormals(new THREE.TorusGeometry(0.014 * H, 0.0028 * H, 6, 12)),
     )
     const bellBeadGeo = trackStudioGeo(
       tracker,
-      computeSeamlessSmoothNormals(new THREE.SphereGeometry(0.0085 * H, 18, 14)),
+      computeSeamlessSmoothNormals(new THREE.SphereGeometry(0.0085 * H, 8, 6)),
     )
     for (let k = 0; k < 3; k++) {
       const link = new THREE.Mesh(linkGeo, brassMat)
@@ -880,7 +880,7 @@ function attachRoleMicroRigAndWorkstation(
       const matTrim = new THREE.Mesh(
         trackStudioGeo(
           tracker,
-          computeSeamlessSmoothNormals(new THREE.TorusGeometry(0.462 * SH, 0.01, 12, 36)),
+          computeSeamlessSmoothNormals(new THREE.TorusGeometry(0.462 * SH, 0.01, 7, 18)),
         ),
         crimsonSilkMat,
       )
@@ -944,7 +944,7 @@ function attachRoleMicroRigAndWorkstation(
       const goldRim = new THREE.Mesh(
         trackStudioGeo(
           tracker,
-          computeSeamlessSmoothNormals(new THREE.TorusGeometry(0.132 * SH, 0.006 * SH, 12, 32)),
+          computeSeamlessSmoothNormals(new THREE.TorusGeometry(0.132 * SH, 0.006 * SH, 7, 16)),
         ),
         brassMat,
       )
@@ -1295,7 +1295,7 @@ function attachRoleMicroRigAndWorkstation(
     const gTie = new THREE.Mesh(
       trackStudioGeo(
         tracker,
-        computeSeamlessSmoothNormals(new THREE.TorusGeometry(0.018 * H, 0.004 * H, 12, 24)),
+        computeSeamlessSmoothNormals(new THREE.TorusGeometry(0.018 * H, 0.004 * H, 6, 12)),
       ),
       crimsonSilkMat,
     )
@@ -1351,7 +1351,7 @@ function attachRoleMicroRigAndWorkstation(
       const fireboxGlow = new THREE.Mesh(
         trackStudioGeo(
           tracker,
-          computeSeamlessSmoothNormals(new THREE.SphereGeometry(0.085 * SH, 22, 16)),
+          computeSeamlessSmoothNormals(new THREE.SphereGeometry(0.085 * SH, 12, 8)),
         ),
         hearthGlowMat,
       )
@@ -1395,7 +1395,7 @@ function attachRoleMicroRigAndWorkstation(
       const strawSeal = new THREE.Mesh(
         trackStudioGeo(
           tracker,
-          computeSeamlessSmoothNormals(new THREE.TorusGeometry(0.172 * SH, 0.022 * SH, 16, 32)),
+          computeSeamlessSmoothNormals(new THREE.TorusGeometry(0.172 * SH, 0.022 * SH, 8, 18)),
         ),
         makeStudioGouacheMat(tracker, KAZUO_OGA_PALETTE.strawOchre, 0.88),
       )
@@ -1429,7 +1429,7 @@ function attachRoleMicroRigAndWorkstation(
         trackStudioGeo(
           tracker,
           computeSeamlessSmoothNormals(
-            new THREE.TubeGeometry(pipeCurve, 20, 0.014 * SH, 16, false),
+            new THREE.TubeGeometry(pipeCurve, 12, 0.014 * SH, 8, false),
           ),
         ),
         bambooCulmMat,
@@ -1456,7 +1456,7 @@ function attachRoleMicroRigAndWorkstation(
       const dropMesh = new THREE.Mesh(
         trackStudioGeo(
           tracker,
-          computeSeamlessSmoothNormals(new THREE.SphereGeometry(0.009 * SH, 18, 14)),
+          computeSeamlessSmoothNormals(new THREE.SphereGeometry(0.009 * SH, 8, 6)),
         ),
         makeStudioGouacheMat(tracker, '#f5edd4', 0.76),
       )
@@ -1624,7 +1624,7 @@ function attachRoleMicroRigAndWorkstation(
         const goldBand = new THREE.Mesh(
           trackStudioGeo(
             tracker,
-            computeSeamlessSmoothNormals(new THREE.TorusGeometry(r, 0.007 * SH, 12, 32)),
+            computeSeamlessSmoothNormals(new THREE.TorusGeometry(r, 0.007 * SH, 7, 16)),
           ),
           brassMat,
         )
@@ -1722,7 +1722,7 @@ function attachRoleMicroRigAndWorkstation(
       const emberCore = new THREE.Mesh(
         trackStudioGeo(
           tracker,
-          computeSeamlessSmoothNormals(new THREE.SphereGeometry(0.092 * SH, 22, 16)),
+          computeSeamlessSmoothNormals(new THREE.SphereGeometry(0.092 * SH, 12, 8)),
         ),
         hearthEmberMat,
       )
@@ -1758,7 +1758,7 @@ function attachRoleMicroRigAndWorkstation(
       const wokRim = new THREE.Mesh(
         trackStudioGeo(
           tracker,
-          computeSeamlessSmoothNormals(new THREE.TorusGeometry(0.245 * SH, 0.01 * SH, 14, 36)),
+          computeSeamlessSmoothNormals(new THREE.TorusGeometry(0.245 * SH, 0.01 * SH, 7, 18)),
         ),
         castIronWokMat,
       )
@@ -1837,7 +1837,7 @@ function attachRoleMicroRigAndWorkstation(
     const hatRim = new THREE.Mesh(
       trackStudioGeo(
         tracker,
-        computeSeamlessSmoothNormals(new THREE.TorusGeometry(0.155 * H, 0.005 * H, 12, 32)),
+        computeSeamlessSmoothNormals(new THREE.TorusGeometry(0.155 * H, 0.005 * H, 7, 16)),
       ),
       bambooCulmMat,
     )
@@ -1926,7 +1926,7 @@ function attachRoleMicroRigAndWorkstation(
     // Forged brass bib rivets & waist tool loop on leather smithy apron
     const rivetGeo = trackStudioGeo(
       tracker,
-      computeSeamlessSmoothNormals(new THREE.SphereGeometry(0.0065 * H, 16, 12)),
+      computeSeamlessSmoothNormals(new THREE.SphereGeometry(0.0065 * H, 8, 6)),
     )
     for (const sx of [-0.055, 0.055]) {
       const rivet = new THREE.Mesh(rivetGeo, brassMat)
@@ -1936,7 +1936,7 @@ function attachRoleMicroRigAndWorkstation(
     const toolLoop = new THREE.Mesh(
       trackStudioGeo(
         tracker,
-        computeSeamlessSmoothNormals(new THREE.TorusGeometry(0.024 * H, 0.0045 * H, 10, 24)),
+        computeSeamlessSmoothNormals(new THREE.TorusGeometry(0.024 * H, 0.0045 * H, 6, 12)),
       ),
       forgedIronMat,
     )

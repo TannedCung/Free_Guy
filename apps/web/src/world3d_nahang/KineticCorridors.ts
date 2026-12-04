@@ -1382,6 +1382,8 @@ export function createNaHangKineticCorridors(
     focal: CorridorFocalId
     loop: { curve: THREE.CatmullRomCurve3; lengthM: number }
     waterY: number
+    centerX: number
+    centerZ: number
     stepParams: BurstAndCoastFishStepParams
   }> = [
     (() => {
@@ -1401,6 +1403,8 @@ export function createNaHangKineticCorridors(
         focal: 'bridge_pier_waterfront' as CorridorFocalId,
         waterY: world.RESERVOIR_WATER_Y,
         loop,
+        centerX: bcLm.x - 4,
+        centerZ: bcLm.z + 19,
         // Pre-allocated zero-GC step params object reused every frame
         stepParams: {
           dt: 0.016,
@@ -1430,6 +1434,8 @@ export function createNaHangKineticCorridors(
         focal: 'bridge_pier_waterfront' as CorridorFocalId,
         waterY: world.RESERVOIR_WATER_Y,
         loop,
+        centerX: pierLm.x + 18,
+        centerZ: pierLm.z - 3.5,
         stepParams: {
           dt: 0.016,
           elapsed: 0,
@@ -1458,6 +1464,8 @@ export function createNaHangKineticCorridors(
         focal: 'town_cafe_promenade' as CorridorFocalId,
         waterY: world.TAILRACE_WATER_Y,
         loop,
+        centerX: cafeLm.x - 19,
+        centerZ: cafeLm.z - 5,
         stepParams: {
           dt: 0.016,
           elapsed: 0,
@@ -2166,7 +2174,7 @@ export function createNaHangKineticCorridors(
 
   let currentQualityTier: RenderQualityTier = options.qualityTier ?? 'high'
   const isCaptureMode = Boolean(options.isCaptureMode)
-  const useMacroFaunaJoints = !isCaptureMode && currentQualityTier !== 'high'
+  const useMacroFaunaJoints = !isCaptureMode
 
   // Coalesce static solid-color gouache leaf meshes inside every kinetic Group/joint pivot
   // without altering any bone Groups or directly mutated leaf Mesh refs (`eyelids`, `hooves`, `wheels`).
@@ -2449,6 +2457,7 @@ export function createNaHangKineticCorridors(
       extraMaterials: coalescedMats,
       bakeProceduralMapsAndLowEmissive: useMacroFaunaJoints,
       mergeFrontWithDoubleSide: useMacroFaunaJoints,
+      pruneEmptyGroups: true,
     })
   }
   for (let i = 0; i < egretStates.length; i++) {
@@ -2481,6 +2490,7 @@ export function createNaHangKineticCorridors(
       extraMaterials: coalescedMats,
       bakeProceduralMapsAndLowEmissive: useMacroFaunaJoints,
       mergeFrontWithDoubleSide: useMacroFaunaJoints,
+      pruneEmptyGroups: true,
     })
   }
   for (let i = 0; i < birdStates.length; i++) {
@@ -2507,6 +2517,7 @@ export function createNaHangKineticCorridors(
       extraMaterials: coalescedMats,
       bakeProceduralMapsAndLowEmissive: useMacroFaunaJoints,
       mergeFrontWithDoubleSide: useMacroFaunaJoints,
+      pruneEmptyGroups: true,
     })
   }
   for (let i = 0; i < mammalPacks.length; i++) {
@@ -2542,6 +2553,7 @@ export function createNaHangKineticCorridors(
         extraMaterials: coalescedMats,
         bakeProceduralMapsAndLowEmissive: useMacroFaunaJoints,
         mergeFrontWithDoubleSide: useMacroFaunaJoints,
+        pruneEmptyGroups: true,
       })
     }
     for (let d = 0; d < pack.dogs.length; d++) {
@@ -2558,6 +2570,7 @@ export function createNaHangKineticCorridors(
         extraMaterials: coalescedMats,
         bakeProceduralMapsAndLowEmissive: useMacroFaunaJoints,
         mergeFrontWithDoubleSide: useMacroFaunaJoints,
+        pruneEmptyGroups: true,
       })
     }
   }
@@ -2599,6 +2612,7 @@ export function createNaHangKineticCorridors(
         extraMaterials: coalescedMats,
         bakeProceduralMapsAndLowEmissive: useMacroFaunaJoints,
         mergeFrontWithDoubleSide: useMacroFaunaJoints,
+        pruneEmptyGroups: true,
       })
     }
     // Also flatten static karst rocks & canopy perch branches inside the troop container (`mossyKarstAndCanopyPerchCluster`)
@@ -2630,6 +2644,7 @@ export function createNaHangKineticCorridors(
         extraMaterials: coalescedMats,
         bakeProceduralMapsAndLowEmissive: useMacroFaunaJoints,
         mergeFrontWithDoubleSide: useMacroFaunaJoints,
+        pruneEmptyGroups: true,
       })
     }
   }
@@ -2660,6 +2675,7 @@ export function createNaHangKineticCorridors(
         extraMaterials: coalescedMats,
         bakeProceduralMapsAndLowEmissive: useMacroFaunaJoints,
         mergeFrontWithDoubleSide: useMacroFaunaJoints,
+        pruneEmptyGroups: true,
       })
     }
   }
@@ -2684,6 +2700,7 @@ export function createNaHangKineticCorridors(
         extraMaterials: coalescedMats,
         bakeProceduralMapsAndLowEmissive: useMacroFaunaJoints,
         mergeFrontWithDoubleSide: useMacroFaunaJoints,
+        pruneEmptyGroups: true,
       })
     }
   }
@@ -2703,6 +2720,7 @@ export function createNaHangKineticCorridors(
         extraMaterials: coalescedMats,
         bakeProceduralMapsAndLowEmissive: useMacroFaunaJoints,
         mergeFrontWithDoubleSide: useMacroFaunaJoints,
+        pruneEmptyGroups: true,
       })
     }
   }
@@ -2746,36 +2764,46 @@ export function createNaHangKineticCorridors(
     const hasCamPos = Boolean(cameraPos)
     const isHighOrCapture = isCaptureMode || currentQualityTier === 'high'
     const isBalancedTier = !isCaptureMode && currentQualityTier === 'balanced'
-    const microFaunaCullSq = isHighOrCapture
+    const microFaunaCullSq = isCaptureMode
       ? 200 * 200
-      : isBalancedTier
-        ? 62 * 62
-        : 45 * 45
-    const smallFaunaCullSq = isHighOrCapture
+      : currentQualityTier === 'high'
+        ? 85 * 85
+        : isBalancedTier
+          ? 62 * 62
+          : 45 * 45
+    const smallFaunaCullSq = isCaptureMode
       ? 260 * 260
-      : isBalancedTier
-        ? 92 * 92
-        : 72 * 72
-    const medFaunaCullSq = isHighOrCapture
+      : currentQualityTier === 'high'
+        ? 120 * 120
+        : isBalancedTier
+          ? 92 * 92
+          : 72 * 72
+    const medFaunaCullSq = isCaptureMode
       ? 420 * 420
-      : isBalancedTier
-        ? 135 * 135
-        : 100 * 100
+      : currentQualityTier === 'high'
+        ? 175 * 175
+        : isBalancedTier
+          ? 135 * 135
+          : 100 * 100
     const throttleDistSq = isHighOrCapture
-      ? 190 * 190
+      ? 140 * 140
       : isBalancedTier
         ? 115 * 115
         : 75 * 75
-    const scooterCullSq = isHighOrCapture
+    const scooterCullSq = isCaptureMode
       ? 540 * 540
-      : isBalancedTier
-        ? 185 * 185
-        : 140 * 140
-    const boatCullSq = isHighOrCapture
+      : currentQualityTier === 'high'
+        ? 260 * 260
+        : isBalancedTier
+          ? 185 * 185
+          : 140 * 140
+    const boatCullSq = isCaptureMode
       ? 950 * 950
-      : isBalancedTier
-        ? 520 * 520
-        : 350 * 350
+      : currentQualityTier === 'high'
+        ? 560 * 560
+        : isBalancedTier
+          ? 520 * 520
+          : 350 * 350
     const windStrength = sharedUniforms?.uWindStrength.value ?? 0.42
     const windDirX = sharedUniforms?.uWindDir.value.x ?? 0.82
     const windDirZ = sharedUniforms?.uWindDir.value.y ?? 0.57
@@ -2977,32 +3005,49 @@ export function createNaHangKineticCorridors(
       dynamicObstacles[i].z = _ptB.z
     }
 
-    // 3. Burst-and-Coast Cove Carp Schools: hydrodynamic `dart -> coast -> swirl` (`0` allocations)
+    // 3. Burst-and-Coast Cove Carp Schools: camera-distance culled to avoid offscreen CPU+GPU uploads
     if (!headlessOnly) {
-      for (let c = 0; c < carpLoops.length; c++) {
-        carpLoops[c].stepParams.dt = dt
-        carpLoops[c].stepParams.elapsed = elapsedSec
+      let anyCarpNear = !hasCamPos
+      if (hasCamPos) {
+        const carpCullDist = isCaptureMode ? 800 : 420
+        const carpCullSq = carpCullDist * carpCullDist
+        for (let c = 0; c < carpLoops.length; c++) {
+          const cl = carpLoops[c]
+          const dxC = camX - cl.centerX
+          const dzC = camZ - cl.centerZ
+          if (dxC * dxC + dzC * dzC <= carpCullSq) {
+            anyCarpNear = true
+            break
+          }
+        }
       }
-      for (let i = 0; i < carpStates.length; i++) {
-        const cf = carpStates[i]
-        stepSingleBurstAndCoastFishZeroGC(cf.burstState, cf.stepParams)
+      carpInstanced.visible = anyCarpNear
+      if (anyCarpNear) {
+        for (let c = 0; c < carpLoops.length; c++) {
+          carpLoops[c].stepParams.dt = dt
+          carpLoops[c].stepParams.elapsed = elapsedSec
+        }
+        for (let i = 0; i < carpStates.length; i++) {
+          const cf = carpStates[i]
+          stepSingleBurstAndCoastFishZeroGC(cf.burstState, cf.stepParams)
 
-        const st = cf.burstState
-        const liveSurfaceY = world.getWaterSurfaceY(st.x, st.z) ?? cf.waterY
-        const swimY = Math.min(liveSurfaceY - 0.16, st.y)
-        // Tail-kick wiggle surges during `dart` bursts and relaxes during viscous `coast`
-        const wiggleOmega = 4.2 + st.speedScale * 4.4
-        const wiggleAmp = 0.08 + st.speedScale * 0.11
-        const swimWiggle = Math.sin(elapsedSec * wiggleOmega + cf.lateralPhase) * wiggleAmp
+          const st = cf.burstState
+          const liveSurfaceY = world.getWaterSurfaceY(st.x, st.z) ?? cf.waterY
+          const swimY = Math.min(liveSurfaceY - 0.16, st.y)
+          // Tail-kick wiggle surges during `dart` bursts and relaxes during viscous `coast`
+          const wiggleOmega = 4.2 + st.speedScale * 4.4
+          const wiggleAmp = 0.08 + st.speedScale * 0.11
+          const swimWiggle = Math.sin(elapsedSec * wiggleOmega + cf.lateralPhase) * wiggleAmp
 
-        _fishPos.set(st.x, swimY, st.z)
-        _fishEuler.set(st.pitchRad, st.yawRad + swimWiggle, st.rollRad)
-        _fishQuat.setFromEuler(_fishEuler)
-        _fishScale.setScalar(cf.scale)
-        _fishMat4.compose(_fishPos, _fishQuat, _fishScale)
-        carpInstanced.setMatrixAt(i, _fishMat4)
+          _fishPos.set(st.x, swimY, st.z)
+          _fishEuler.set(st.pitchRad, st.yawRad + swimWiggle, st.rollRad)
+          _fishQuat.setFromEuler(_fishEuler)
+          _fishScale.setScalar(cf.scale)
+          _fishMat4.compose(_fishPos, _fishQuat, _fishScale)
+          carpInstanced.setMatrixAt(i, _fishMat4)
+        }
+        carpInstanced.instanceMatrix.needsUpdate = true
       }
-      carpInstanced.instanceMatrix.needsUpdate = true
     }
 
     // 4. Stealth-Stalking & Foraging Shoreline Wading Egrets (`1.5m–3.5m` shallow contour arcs + S-neck spear strike)

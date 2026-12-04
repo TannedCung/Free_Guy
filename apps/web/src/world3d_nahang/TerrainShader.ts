@@ -66,7 +66,7 @@ const CORE_SEGMENTS_X = 256
 const CORE_SEGMENTS_Z = 224
 const SKIRT_SEGMENTS_PERIMETER = 128
 const SKIRT_SEGMENTS_RADIAL = 128
-const ROAD_CANVAS_RES = 4096
+const ROAD_CANVAS_RES = 2048
 
 const _tmpNormal = new THREE.Vector3()
 const _tmpNormal2 = new THREE.Vector3()
@@ -744,7 +744,7 @@ function createRoadOverlayTexture(
       tex.colorSpace = THREE.SRGBColorSpace
       tex.wrapS = THREE.ClampToEdgeWrapping
       tex.wrapT = THREE.ClampToEdgeWrapping
-      tex.anisotropy = 8
+      tex.anisotropy = 4
       tex.needsUpdate = true
       return { texture: tex, canvas }
     }
@@ -1039,7 +1039,7 @@ function createKazuoOgaTerrainMaterial(
     name: isSkirt ? 'NaHangHorizonSkirtGouache' : 'NaHangCoreTerrainGouache',
   })
 
-  mat.customProgramCacheKey = () => `nahang_terrain_kazuo_oga_v5_${isSkirt ? 'skirt' : 'core'}`
+  mat.customProgramCacheKey = () => `nahang_terrain_kazuo_oga_v6_${isSkirt ? 'skirt' : 'core'}`
 
   mat.onBeforeCompile = (shader: THREE.WebGLProgramParametersWithUniforms) => {
     bindSharedGhibliUniforms(shader.uniforms, sharedUniforms)
@@ -1533,6 +1533,72 @@ function createKazuoOgaTerrainMaterial(
           }
         }
         #include <opaque_fragment>
+        `
+      )
+      .replace(
+        '#include <lights_physical_pars_fragment>',
+        /* glsl */ `
+        #include <lights_physical_pars_fragment>
+        void RE_Direct_GhibliTerrainMatte(
+          const in IncidentLight directLight,
+          const in vec3 geometryPosition,
+          const in vec3 geometryNormal,
+          const in vec3 geometryViewDir,
+          const in vec3 geometryClearcoatNormal,
+          const in PhysicalMaterial material,
+          inout ReflectedLight reflectedLight
+        ) {
+          float dotNL = saturate( dot( geometryNormal, directLight.direction ) );
+          vec3 irradiance = dotNL * directLight.color;
+          reflectedLight.directDiffuse += irradiance * BRDF_Lambert( material.diffuseContribution );
+        }
+        void RE_IndirectDiffuse_GhibliTerrainMatte(
+          const in vec3 irradiance,
+          const in vec3 geometryPosition,
+          const in vec3 geometryNormal,
+          const in vec3 geometryViewDir,
+          const in vec3 geometryClearcoatNormal,
+          const in PhysicalMaterial material,
+          inout ReflectedLight reflectedLight
+        ) {
+          reflectedLight.indirectDiffuse += irradiance * BRDF_Lambert( material.diffuseContribution );
+        }
+        void RE_IndirectSpecular_GhibliTerrainMatte(
+          const in vec3 radiance,
+          const in vec3 irradiance,
+          const in vec3 clearcoatRadiance,
+          const in vec3 geometryPosition,
+          const in vec3 geometryNormal,
+          const in vec3 geometryViewDir,
+          const in vec3 geometryClearcoatNormal,
+          const in PhysicalMaterial material,
+          inout ReflectedLight reflectedLight
+        ) {
+          vec3 cosineWeightedIrradiance = irradiance * RECIPROCAL_PI;
+          reflectedLight.indirectDiffuse += material.diffuseContribution * ( cosineWeightedIrradiance * 0.94 + radiance * 0.04 );
+        }
+        #undef RE_Direct
+        #define RE_Direct RE_Direct_GhibliTerrainMatte
+        #undef RE_IndirectDiffuse
+        #define RE_IndirectDiffuse RE_IndirectDiffuse_GhibliTerrainMatte
+        #undef RE_IndirectSpecular
+        #define RE_IndirectSpecular RE_IndirectSpecular_GhibliTerrainMatte
+        `
+      )
+      .replace(
+        '#include <lights_physical_fragment>',
+        /* glsl */ `
+        PhysicalMaterial material;
+        material.diffuseColor = diffuseColor.rgb;
+        material.diffuseContribution = diffuseColor.rgb;
+        material.metalness = 0.0;
+        material.roughness = clamp( roughnessFactor, 0.32, 1.0 );
+        material.specularColor = vec3( 0.04 );
+        material.specularColorBlended = vec3( 0.04 );
+        material.specularF90 = 1.0;
+        material.dispersion = 0.0;
+        material.dfg = vec2( 0.04, 0.0 );
+        material.multiScatteringCompensation = vec3( 1.0 );
         `
       )
   }

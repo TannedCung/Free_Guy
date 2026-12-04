@@ -26,6 +26,27 @@ import { useSimulationSSE, type StepUpdatePayload } from '../hooks/useSimulation
 
 const POLL_INTERVAL_MS = 5000
 
+function agentsShallowEqual(prev: ReadonlyArray<Agent>, next: ReadonlyArray<Agent>): boolean {
+  if (prev === next) return true
+  if (prev.length !== next.length) return false
+  for (let i = 0; i < prev.length; i += 1) {
+    const a = prev[i]
+    const b = next[i]
+    if (
+      a.id !== b.id ||
+      a.name !== b.name ||
+      a.currently !== b.currently ||
+      a.pronunciatio !== b.pronunciatio ||
+      a.location?.x !== b.location?.x ||
+      a.location?.y !== b.location?.y ||
+      a.location?.maze !== b.location?.maze
+    ) {
+      return false
+    }
+  }
+  return true
+}
+
 // ─── Simulation picker (shown when no :id in URL) ────────────────────────────
 
 function SimulationPicker() {
@@ -768,9 +789,18 @@ function SimulationViewer({ simId }: { simId: string }) {
   const pollAgents = useCallback(() => {
     fetchSimulationAgents(simId)
       .then((data) => {
-        setAgents(data.agents)
-        setStep(data.step)
-        setLastPoll(new Date())
+        let changed = false
+        setAgents((prev) => {
+          if (agentsShallowEqual(prev, data.agents)) return prev
+          changed = true
+          return data.agents
+        })
+        setStep((prev) => {
+          if (prev === data.step) return prev
+          changed = true
+          return data.step
+        })
+        setLastPoll((prev) => (prev === null || changed ? new Date() : prev))
       })
       .catch((err: unknown) =>
         setError(err instanceof Error ? err.message : 'Failed to fetch agents'),

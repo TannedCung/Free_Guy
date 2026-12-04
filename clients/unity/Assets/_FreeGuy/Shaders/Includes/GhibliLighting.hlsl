@@ -26,6 +26,9 @@ float4 _FreeGuyAtmosphereExtra;  // x = nocturnalGlow, y = lightningFlash, z = o
 TEXTURE2D(_FreeGuyNoiseLUT);
 SAMPLER(sampler_FreeGuyNoiseLUT);
 float  _FreeGuyNoiseLutReady;
+TEXTURE2D(_FreeGuyVoronoiLUT);
+SAMPLER(sampler_FreeGuyVoronoiLUT);
+float  _FreeGuyVoronoiLutReady;
 TEXTURE2D(_FreeGuySkyCathedralLUT);
 SAMPLER(sampler_FreeGuySkyCathedralLUT);
 float  _FreeGuySkyLutReady;
@@ -246,6 +249,7 @@ float2 GhibliHash22(float2 p)
 }
 
 // Hand-chiseled cellular Voronoi flagstones & rounded river pebbles (zero derivative instructions)
+// Uses 256x256 seamless periodic _FreeGuyVoronoiLUT (1 bilinear tap) when bound, with procedural 3x3 fallback.
 float GhibliCobbleVoronoi(
     float2 p,
     float jitter,
@@ -253,6 +257,15 @@ float GhibliCobbleVoronoi(
     out float outCellHash,
     out float2 outPillowGrad)
 {
+    if (_FreeGuyVoronoiLutReady > 0.5)
+    {
+        float4 lut = SAMPLE_TEXTURE2D_LOD(_FreeGuyVoronoiLUT, sampler_FreeGuyVoronoiLUT, p * 0.0625, 0);
+        outEdgeDist = lut.r * 0.8;
+        outCellHash = lut.g;
+        outPillowGrad = lut.ba * 2.0 - 1.0;
+        return length(outPillowGrad);
+    }
+
     float2 ip = floor(p);
     float2 fp = frac(p);
 
@@ -394,14 +407,14 @@ float GhibliResolveWindStrength()
         : 0.46;
 }
 
-// Canonical Studio Ghibli "The Wind Rises" (Kaze Tachinu / Kazuo Oga) Meadow Palette
-half3 GhibliWindRisesRootViridian()  { return GhibliSRGB(0.208, 0.435, 0.188); } // #356f30
-half3 GhibliWindRisesTroughEmerald() { return GhibliSRGB(0.267, 0.522, 0.216); } // #448537
-half3 GhibliWindRisesMidMeadow()     { return GhibliSRGB(0.369, 0.643, 0.239); } // #5ea43d
-half3 GhibliWindRisesSpringBody()    { return GhibliSRGB(0.408, 0.690, 0.255); } // #68b041
-half3 GhibliWindRisesLushMeadow()    { return GhibliSRGB(0.447, 0.722, 0.267); } // #72b844
-half3 GhibliWindRisesGustCrest()     { return GhibliSRGB(0.675, 0.878, 0.369); } // #ace05e
-half3 GhibliWindRisesRimTip()        { return GhibliSRGB(0.776, 0.922, 0.459); } // #c6eb75
+// Canonical Studio Ghibli "The Wind Rises" (Kaze Tachinu / Kazuo Oga) Meadow Palette (precomputed exact linear RGB)
+half3 GhibliWindRisesRootViridian()  { return half3(0.0357h, 0.1587h, 0.0295h); } // #356f30
+half3 GhibliWindRisesTroughEmerald() { return half3(0.0579h, 0.2350h, 0.0383h); } // #448537
+half3 GhibliWindRisesMidMeadow()     { return half3(0.1122h, 0.3711h, 0.0466h); } // #5ea43d
+half3 GhibliWindRisesSpringBody()    { return half3(0.1385h, 0.4339h, 0.0529h); } // #68b041
+half3 GhibliWindRisesLushMeadow()    { return half3(0.1682h, 0.4800h, 0.0579h); } // #72b844
+half3 GhibliWindRisesGustCrest()     { return half3(0.4132h, 0.7446h, 0.1122h); } // #ace05e
+half3 GhibliWindRisesRimTip()        { return half3(0.5639h, 0.8317h, 0.1780h); } // #c6eb75
 
 // Shared wind-combed FBM wildflower drift swaths (driftFreqXZ = [0.055, 0.11]) for seamless 3D + terrain melt
 void SampleGhibliWindCombedWildflowerDrifts(float2 worldXZ, out float outWhiteCrest01, out float outSalmonRose01)
@@ -525,13 +538,14 @@ float SampleTravelingCloudShadow(float2 worldXZ, float timeSec)
 // - Peach-apricot halftone shadow terminator (#ff944d)
 // - Luminous cobalt-cerulean (#3b69ad) & viridian-teal (#2a6c72) lifted cast/form shadows
 // - Wet rain slate sheen & distant monsoon sheet-lightning bounce
-half3 EvaluateGhibliGouacheLighting(
+half3 EvaluateGhibliGouacheLightingEx(
     half3 baseAlbedoLinear,
     float3 normalWS,
     float3 positionWS,
     half shadowAtten,
     half brushScale,
-    half brushStrength)
+    half brushStrength,
+    out float outCloudAtten)
 {
     float3 sunDir = GhibliResolveSunDir();
     half3 sunCol = GhibliResolveSunColor();
@@ -559,6 +573,7 @@ half3 EvaluateGhibliGouacheLighting(
     // 2. Direct sunlit gouache step + soft cascade/cloud shadow integration
     float ndl = dot(normalWS, sunDir);
     float cloudAtten = SampleTravelingCloudShadow(positionWS.xz, _FreeGuyTime);
+    outCloudAtten = cloudAtten;
     float directShadow = saturate((float)shadowAtten) * cloudAtten;
 
     float brushJitter = (grain - 0.5) * 0.08;
@@ -566,10 +581,10 @@ half3 EvaluateGhibliGouacheLighting(
     float highBand = smoothstep(0.45, 0.84, ndl + brushJitter * 0.6);
     float directFactor = (0.76 * formLit + 0.26 * highBand) * directShadow;
 
-    // Warm sunlit ivory-gold & golden-hour honey poster-color light
+    // Warm sunlit ivory-gold & golden-hour honey poster-color light (precomputed exact linear constants)
     float goldenHourMask = saturate(1.0 - abs(dayF - 0.63) * 3.0) * (1.0 - overcast * 0.72);
     float sunlitDayCurve = lerp(dayF, pow(max(dayF, 0.0001), 0.66), 0.72);
-    half3 warmPosterGold = lerp(GhibliSRGB(1.000, 0.968, 0.840), GhibliSRGB(1.000, 0.845, 0.525), (half)goldenHourMask);
+    half3 warmPosterGold = lerp(half3(1.0000h, 0.9287h, 0.6739h), half3(1.0000h, 0.6829h, 0.2379h), (half)goldenHourMask);
     half3 warmSunTint = lerp(sunCol, warmPosterGold, 0.42h);
     half sunDirectScale = (half)(lerp(0.16, 1.02, sunlitDayCurve) * lerp(1.0, 0.46, overcast) * clamp(sunEnergy, 0.25, 1.38));
     half3 directLit = gouacheAlbedo * warmSunTint * (half)directFactor * sunDirectScale;
@@ -578,15 +593,15 @@ half3 EvaluateGhibliGouacheLighting(
     float formTerm = smoothstep(-0.18, 0.04, ndl) * (1.0 - smoothstep(0.06, 0.34, ndl)) * directShadow;
     float castPenumbra = smoothstep(0.08, 0.45, (float)shadowAtten) * (1.0 - smoothstep(0.50, 0.92, (float)shadowAtten)) * saturate(ndl + 0.15);
     float terminatorMask = saturate(formTerm + castPenumbra * 0.68) * (0.76 + 0.44 * grain) * sunlitDayCurve * (1.0 - overcast * 0.70);
-    half3 apricotPigment = lerp(GhibliSRGB(1.000, 0.588, 0.310), GhibliSRGB(1.000, 0.675, 0.350), (half)goldenHourMask);
+    half3 apricotPigment = lerp(half3(1.0000h, 0.3047h, 0.0783h), half3(1.0000h, 0.4132h, 0.1005h), (half)goldenHourMask);
     half3 warmTerminator = apricotPigment * (half3(0.045h, 0.032h, 0.020h) + gouacheAlbedo * 0.86h) * (half)(terminatorMask * (0.34 + 0.10 * goldenHourMask));
 
     // 4. Harmonized Kazuo Oga cobalt-cerulean (#3d6db2) & viridian-teal (#2b7076) sky shadows
     //    paired with warm sunlit meadow/courtyard upward ground-bounce onto eaves, walls & villager faces!
-    half3 cobaltShadowPigment = GhibliSRGB(0.239, 0.427, 0.698); // #3d6db2
-    half3 coolTealShadow      = GhibliSRGB(0.169, 0.439, 0.463); // #2b7076
-    half3 meadowBounce        = GhibliSRGB(0.325, 0.565, 0.355);
-    half3 sunlitCourtyardGold = lerp(GhibliSRGB(0.865, 0.745, 0.465), GhibliSRGB(0.985, 0.765, 0.435), (half)goldenHourMask);
+    half3 cobaltShadowPigment = half3(0.0466h, 0.1526h, 0.4451h); // #3d6db2
+    half3 coolTealShadow      = half3(0.0243h, 0.1619h, 0.1814h); // #2b7076
+    half3 meadowBounce        = half3(0.0862h, 0.2792h, 0.1035h);
+    half3 sunlitCourtyardGold = lerp(half3(0.7199h, 0.5148h, 0.1831h), half3(0.9662h, 0.5462h, 0.1587h), (half)goldenHourMask);
     half3 warmGroundPigment   = lerp(meadowBounce, sunlitCourtyardGold, 0.60h);
     half3 skyDomeFill         = lerp(cobaltShadowPigment, lerp(zenithCol, horizonCol, 0.42h), 0.54h);
 
@@ -603,7 +618,7 @@ half3 EvaluateGhibliGouacheLighting(
     float cloudShade01 = saturate((1.0 - cloudAtten) * 2.65);
     float lowSunBoost = 1.0 + 0.30 * goldenHourMask;
     half3 coolWash = lerp(coolTealShadow, cobaltShadowPigment, (half)saturate(0.38 + upMask * 0.42));
-    half3 cloudPoolPigment = GhibliSRGB(0.173, 0.388, 0.345); // #2c6358 cool viridian-cobalt cumulus shadow wash
+    half3 cloudPoolPigment = half3(0.0253h, 0.1246h, 0.0975h); // #2c6358 cool viridian-cobalt cumulus shadow wash
     coolWash = lerp(coolWash, cloudPoolPigment, (half)(cloudShade01 * 0.42 * upMask));
     half3 shadowLift = coolWash * (half3(0.032h, 0.048h, 0.064h) + gouacheAlbedo * 0.86h) * (half)(inShadeMask * lerp(0.15, 0.28, sunlitDayCurve) * lowSunBoost);
 
@@ -627,6 +642,25 @@ half3 EvaluateGhibliGouacheLighting(
     }
 
     return SoftGouacheHighlightRollOff(lit);
+}
+
+half3 EvaluateGhibliGouacheLighting(
+    half3 baseAlbedoLinear,
+    float3 normalWS,
+    float3 positionWS,
+    half shadowAtten,
+    half brushScale,
+    half brushStrength)
+{
+    float unusedCloudAtten;
+    return EvaluateGhibliGouacheLightingEx(
+        baseAlbedoLinear,
+        normalWS,
+        positionWS,
+        shadowAtten,
+        brushScale,
+        brushStrength,
+        unusedCloudAtten);
 }
 
 // Dual-tone stratified valley mist + azure karst ridge layering + warm solar Mie scatter:

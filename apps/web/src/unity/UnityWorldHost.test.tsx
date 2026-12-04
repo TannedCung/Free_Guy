@@ -982,7 +982,7 @@ describe('UnityWorldHost', () => {
     const bubbleBefore = screen.getByTestId('unity-villager-bubble-ba_luyen')
     expect(bubbleBefore.style.left).toBe('0px')
     expect(bubbleBefore.style.top).toBe('0px')
-    expect(bubbleBefore.style.willChange).toBe('transform')
+    expect(bubbleBefore.style.willChange).toBe('')
     expect(bubbleBefore.style.transform).toMatch(
       /^translate3d\(\d+\.\dpx, \d+\.\dpx, 0\) translate\(-50%, -100%\)$/,
     )
@@ -1084,6 +1084,66 @@ describe('UnityWorldHost', () => {
       )
     })
     expect(onRenderSpy.mock.calls.length).toBe(commitsAfterBurst)
+
+    // Verify repeated 1 Hz sim_roster ticks with drawer closed do not re-render UnityWorldHost
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent('freeguy:unity-event', {
+          detail: {
+            type: 'sim_roster',
+            payload: {
+              speed: 1,
+              activeChats: 0,
+              villagers: [
+                {
+                  id: 'ba_luyen',
+                  name: 'Bà Luyến',
+                  role: 'Tea master',
+                  emoji: '🍵',
+                  isArtisan: false,
+                  activity: 'Picking tea',
+                  utterance: 'Chè ngon!',
+                  mood: 'calm',
+                  chattingWith: '',
+                  zone: 'tea_hills',
+                },
+              ],
+            },
+          },
+        }),
+      )
+    })
+    const commitsAfterFirstRoster = onRenderSpy.mock.calls.length
+    act(() => {
+      for (let i = 0; i < 4; i += 1) {
+        window.dispatchEvent(
+          new CustomEvent('freeguy:unity-event', {
+            detail: {
+              type: 'sim_roster',
+              payload: {
+                speed: 1,
+                activeChats: 0,
+                villagers: [
+                  {
+                    id: 'ba_luyen',
+                    name: 'Bà Luyến',
+                    role: 'Tea master',
+                    emoji: '🍵',
+                    isArtisan: false,
+                    activity: `Picking tea step ${i}`,
+                    utterance: 'Chè ngon!',
+                    mood: 'calm',
+                    chattingWith: '',
+                    zone: 'tea_hills',
+                  },
+                ],
+              },
+            },
+          }),
+        )
+      }
+    })
+    expect(onRenderSpy.mock.calls.length).toBe(commitsAfterFirstRoster)
 
     unmount()
   })

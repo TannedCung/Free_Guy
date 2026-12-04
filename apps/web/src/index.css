@@ -107,7 +107,6 @@ body {
     linear-gradient(90deg, var(--retro-sky-wash) 1px, transparent 1px) 0 0 / 20px 20px,
     linear-gradient(var(--retro-sun-wash) 1px, transparent 1px) 0 0 / 20px 20px,
     var(--retro-paper);
-  background-attachment: fixed;
 }
 
 /* ─── Typography utilities ───────────────────────────────────── */

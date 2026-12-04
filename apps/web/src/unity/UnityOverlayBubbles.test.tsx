@@ -129,12 +129,43 @@ describe('UnityOverlayBubbles & UnityLiveStore', () => {
     const pill = screen.getByTestId('unity-villager-bubble-ba_luyen')
     expect(pill.style.left).toBe('0px')
     expect(pill.style.top).toBe('0px')
-    expect(pill.style.willChange).toBe('transform')
+    expect(pill.style.willChange).toBe('')
+    expect(pill.className).not.toContain('transition-transform')
     expect(pill.style.transform).toContain('translate3d(')
     expect(pill.style.transform).toContain('translate(-50%, -100%)')
 
     fireEvent.click(pill)
     expect(onSelectBubble).toHaveBeenCalledTimes(1)
+  })
+
+  it('caps visible floating DOM bubbles to 8 highest-priority villagers to minimize compositor layers', () => {
+    const onHostCommit = vi.fn()
+    const onSelectBubble = vi.fn()
+    const store = createUnityLiveStore({ fps: 60, agents: 14, spatialVoices: 0 })
+
+    render(<MockHost store={store} onHostCommit={onHostCommit} onSelectBubble={onSelectBubble} />)
+
+    act(() => {
+      const fourteenBubbles: UnityVillagerBubble[] = Array.from({ length: 14 }, (_, idx) =>
+        makeBubble({
+          id: `villager_${idx}`,
+          name: `Villager ${idx}`,
+          nx: 0.12 + (idx % 7) * 0.12,
+          ny: 0.25 + Math.floor(idx / 7) * 0.35,
+          dist: 10 + idx * 5,
+          isWhispered: idx === 13,
+        }),
+      )
+      store.setBubbles(fourteenBubbles)
+    })
+
+    const renderedPills = screen.getAllByTestId(/^unity-villager-bubble-/)
+    expect(renderedPills).toHaveLength(8)
+    // Whispered villager gets top priority even though dist is farthest
+    expect(screen.getByTestId('unity-villager-bubble-villager_13')).toBeTruthy()
+    // Closest villagers fill the remaining 7 slots
+    expect(screen.getByTestId('unity-villager-bubble-villager_0')).toBeTruthy()
+    expect(screen.queryByTestId('unity-villager-bubble-villager_12')).toBeNull()
   })
 
   it('formats active and headless telemetry strings consistently', () => {

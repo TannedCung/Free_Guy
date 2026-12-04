@@ -206,6 +206,8 @@ export interface AudioAssetBankApi {
     assetId: string
     destination: AudioNode
     fallbackGainNode?: GainNode | null
+    /** Optional procedural fallback sources to `.stop()` & disconnect once crossfade finishes */
+    fallbackSources?: ReadonlyArray<AudioScheduledSourceNode>
     playbackRate?: number
     offsetRatio?: number
     trimGain?: number

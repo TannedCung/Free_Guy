@@ -17,9 +17,12 @@
  *     storm-cell `thunder_close_01` + 2 delayed opposite-azimuth gorge echoes (`+0.55s`, `+1.25s`)
  *     using `thunder_distant_01` across the Sông Gâm mountains.
  */
-import { sampleTravelingWindGust } from '../GhibliMaterials'
+import { GHIBLI_BREEZE_AND_KOMOREBI_SPEC } from '../GhibliBreezeKomorebiSpec'
 import type { LandmarkId, NaHangWorldModel } from '../core/worldTypes'
 import type { PlacedStructureRecord } from '../WorldAssembly'
+import { setAudioParamTargetPruned } from './spatialPool'
+
+const SHARED_WIND_SPEC = GHIBLI_BREEZE_AND_KOMOREBI_SPEC.windField
 import type {
   AudioFrameContext,
   ContinuousSpatialVoiceHandle,
@@ -213,12 +216,54 @@ function paramExpRamp(param: AudioParam, value: number, t: number): void {
   }
 }
 
+function sampleTravelingWindGust(
+  x: number,
+  z: number,
+  timeSec: number,
+  windDirX = SHARED_WIND_SPEC.defaultDirXZ[0],
+  windDirZ = SHARED_WIND_SPEC.defaultDirXZ[1],
+  windStrength = SHARED_WIND_SPEC.clearWindStrength,
+): number {
+  const dirLen = Math.hypot(windDirX, windDirZ) || 1.0
+  const dx = windDirX / dirLen
+  const dz = windDirZ / dirLen
+  const along = x * dx + z * dz
+  const across = -x * dz + z * dx
+  const warp =
+    Math.sin(across * SHARED_WIND_SPEC.warpSpatialFreq + timeSec * SHARED_WIND_SPEC.warpTimeFreq) *
+    SHARED_WIND_SPEC.warpAmp
+  const primaryWave = Math.sin(
+    along * SHARED_WIND_SPEC.primarySpatialFreq - timeSec * SHARED_WIND_SPEC.primaryTimeFreq + warp,
+  )
+  const secondaryWave = Math.sin(
+    along * SHARED_WIND_SPEC.secondarySpatialFreq -
+      timeSec * SHARED_WIND_SPEC.secondaryTimeFreq +
+      across * SHARED_WIND_SPEC.secondaryCrossFreq,
+  )
+  const microFlutter = Math.sin(
+    along * SHARED_WIND_SPEC.microSpatialFreq -
+      timeSec * SHARED_WIND_SPEC.microTimeFreq +
+      across * SHARED_WIND_SPEC.microCrossFreq,
+  )
+  const rawEnvelope = clamp(
+    0.5 +
+      0.5 *
+        (primaryWave * SHARED_WIND_SPEC.primaryWeight +
+          secondaryWave * SHARED_WIND_SPEC.secondaryWeight),
+    0.0,
+    1.0,
+  )
+  const gustSwell = rawEnvelope * rawEnvelope * (3.0 - 2.0 * rawEnvelope)
+  const crestSurge = gustSwell * gustSwell * 0.26
+  const strengthScale = Math.max(SHARED_WIND_SPEC.minWindStrength, windStrength)
+  return (
+    (0.2 + 0.84 * gustSwell + crestSurge + 0.16 * microFlutter * (0.25 + 0.75 * gustSwell)) *
+    strengthScale
+  )
+}
+
 function paramSetTarget(param: AudioParam, target: number, t: number, timeConstant: number): void {
-  if (typeof param.setTargetAtTime === 'function') {
-    param.setTargetAtTime(target, t, timeConstant)
-  } else {
-    param.value = target
-  }
+  setAudioParamTargetPruned(param, target, t, timeConstant, 0.005)
 }
 
 // ============================================================================
@@ -568,6 +613,7 @@ export function createWeatherAndAmbienceAudio(
     assetId: string
     destination: AudioNode
     fallbackGainNode: GainNode
+    fallbackSources?: ReadonlyArray<AudioScheduledSourceNode>
     playbackRate?: number
     offsetRatio?: number
     trimGain?: number
@@ -716,6 +762,7 @@ export function createWeatherAndAmbienceAudio(
       assetId: 'wind_canopy_loop',
       destination: assetGustFilter,
       fallbackGainNode: fallbackGain,
+      fallbackSources: [noiseSrc],
       playbackRate: 1.0,
       offsetRatio: spec.assetOffsetRatio,
       trimGain: 0.96,
@@ -802,6 +849,7 @@ export function createWeatherAndAmbienceAudio(
     assetId: 'wind_ridge_loop',
     destination: ridgeAssetFilter,
     fallbackGainNode: ridgeFallbackGain,
+    fallbackSources: [ridgeBrownSrc, ridgePinkSrc],
     playbackRate: 0.98,
     offsetRatio: 0.19,
     trimGain: 0.95,
@@ -889,6 +937,7 @@ export function createWeatherAndAmbienceAudio(
       assetId: 'rain_canopy_loop',
       destination: assetBodyShelf,
       fallbackGainNode: triadFallbackGain,
+      fallbackSources: [waterSrc, pinkSrc],
       playbackRate: spec.assetBaseRate,
       offsetRatio: spec.assetOffsetRatio,
       trimGain: 0.94,
@@ -974,6 +1023,7 @@ export function createWeatherAndAmbienceAudio(
     assetId: 'rain_canopy_loop',
     destination: waterAssetHp,
     fallbackGainNode: waterFallbackGain,
+    fallbackSources: [waterShimmerSrc],
     playbackRate: 1.06,
     offsetRatio: 0.53,
     trimGain: 0.92,
@@ -1059,6 +1109,7 @@ export function createWeatherAndAmbienceAudio(
     assetId: 'rain_eaves_loop',
     destination: roofAssetResonator,
     fallbackGainNode: roofFallbackGain,
+    fallbackSources: [roofWaterSrc, roofPinkSrc],
     playbackRate: 1.0,
     offsetRatio: 0.17,
     trimGain: 0.96,
@@ -1854,19 +1905,21 @@ export function createWeatherAndAmbienceAudio(
       const assetGustHz = (2100.0 + 7600.0 * swellCurve) * (1.0 - 0.65 * mistHushBlend)
       paramSetTarget(cv.assetGustFilter.frequency, clamp(assetGustHz, 1200.0, 11000.0), audioTime, 0.05)
 
-      // Sweep procedural fallback broadleaf bandpass `520 -> 1850 Hz` in lockstep with rolling wind wave
-      const targetLeafHz = clamp(520.0 + (maxRustleSweepHz - 520.0) * swellCurve, 520.0, 1850.0)
-      const targetLeafQ = 1.15 + 0.45 * swellCurve
-      const targetBoughHz = 270.0 + 185.0 * swellCurve
-      const targetTipHz = 2150.0 + 1150.0 * swellCurve
-      const targetTipGain =
-        clamp((gustNorm - 0.28) * 0.24, 0.015, 0.22) * (1.0 - 0.76 * mistHushBlend)
+      // Sweep procedural fallback filters only while `.ogg` buffer has not yet taken over
+      if (!cv.assetLoop?.isAssetActive()) {
+        const targetLeafHz = clamp(520.0 + (maxRustleSweepHz - 520.0) * swellCurve, 520.0, 1850.0)
+        const targetLeafQ = 1.15 + 0.45 * swellCurve
+        const targetBoughHz = 270.0 + 185.0 * swellCurve
+        const targetTipHz = 2150.0 + 1150.0 * swellCurve
+        const targetTipGain =
+          clamp((gustNorm - 0.28) * 0.24, 0.015, 0.22) * (1.0 - 0.76 * mistHushBlend)
 
-      paramSetTarget(cv.leafBandFilter.frequency, targetLeafHz, audioTime, 0.042)
-      paramSetTarget(cv.leafBandFilter.Q, targetLeafQ, audioTime, 0.055)
-      paramSetTarget(cv.boughWarmFilter.frequency, targetBoughHz, audioTime, 0.05)
-      paramSetTarget(cv.tipFlutterFilter.frequency, targetTipHz, audioTime, 0.045)
-      paramSetTarget(cv.tipFlutterGain.gain, targetTipGain, audioTime, 0.045)
+        paramSetTarget(cv.leafBandFilter.frequency, targetLeafHz, audioTime, 0.042)
+        paramSetTarget(cv.leafBandFilter.Q, targetLeafQ, audioTime, 0.055)
+        paramSetTarget(cv.boughWarmFilter.frequency, targetBoughHz, audioTime, 0.05)
+        paramSetTarget(cv.tipFlutterFilter.frequency, targetTipHz, audioTime, 0.045)
+        paramSetTarget(cv.tipFlutterGain.gain, targetTipGain, audioTime, 0.045)
+      }
 
       // Gate cleanly where `biome.forest + biome.meadow > 0.25`, gently attenuating over bare dam/reservoir
       const canopyPresence =
@@ -1926,14 +1979,16 @@ export function createWeatherAndAmbienceAudio(
         0.055,
       )
 
-      // Procedural fallback wash + whistle strictly within `260–680 Hz`
-      const washHz = clamp(260.0 + 185.0 * rNorm, 260.0, 460.0)
-      const whistleHz = clamp(420.0 + 260.0 * rNorm * (1.0 - 0.35 * mistHushBlend), 400.0, 680.0)
-      const whistleGain = (0.12 + 0.24 * rNorm) * (1.0 - 0.55 * mistHushBlend)
+      // Procedural fallback wash + whistle strictly within `260–680 Hz` (skipped once `.ogg` is active)
+      if (!ridgeState.assetLoop?.isAssetActive()) {
+        const washHz = clamp(260.0 + 185.0 * rNorm, 260.0, 460.0)
+        const whistleHz = clamp(420.0 + 260.0 * rNorm * (1.0 - 0.35 * mistHushBlend), 400.0, 680.0)
+        const whistleGain = (0.12 + 0.24 * rNorm) * (1.0 - 0.55 * mistHushBlend)
 
-      paramSetTarget(ridgeState.washFilter.frequency, washHz, audioTime, 0.055)
-      paramSetTarget(ridgeState.whistleFilter.frequency, whistleHz, audioTime, 0.06)
-      paramSetTarget(ridgeState.whistleGain.gain, whistleGain, audioTime, 0.055)
+        paramSetTarget(ridgeState.washFilter.frequency, washHz, audioTime, 0.055)
+        paramSetTarget(ridgeState.whistleFilter.frequency, whistleHz, audioTime, 0.06)
+        paramSetTarget(ridgeState.whistleGain.gain, whistleGain, audioTime, 0.055)
+      }
 
       const ridgeGain =
         ridgeElevFactor *
@@ -2049,11 +2104,13 @@ export function createWeatherAndAmbienceAudio(
         )
         paramSetTarget(rv.assetBodyShelf.gain, assetShelfDb, audioTime, 0.065)
 
-        // Procedural fallback leaf-patter & storm body shaping
-        const leafHz = rv.leafCenterHz * (1.06 - 0.14 * heavyStormMix)
-        paramSetTarget(rv.leafFilter.frequency, leafHz, audioTime, 0.06)
-        paramSetTarget(rv.leafGain.gain, leafSubGain, audioTime, 0.06)
-        paramSetTarget(rv.bodyGain.gain, bodySubGain, audioTime, 0.06)
+        // Procedural fallback leaf-patter & storm body shaping (skipped once `.ogg` is active)
+        if (!rv.assetLoop?.isAssetActive()) {
+          const leafHz = rv.leafCenterHz * (1.06 - 0.14 * heavyStormMix)
+          paramSetTarget(rv.leafFilter.frequency, leafHz, audioTime, 0.06)
+          paramSetTarget(rv.leafGain.gain, leafSubGain, audioTime, 0.06)
+          paramSetTarget(rv.bodyGain.gain, bodySubGain, audioTime, 0.06)
+        }
 
         const triadGain = 0.29 * Math.pow(smoothedRain, 0.85)
         rv.voice.updatePoseAndGain(rv.x, rv.y, rv.z, triadGain, audioTime)
@@ -2128,18 +2185,20 @@ export function createWeatherAndAmbienceAudio(
       const waterShimmerGain = 0.32 * smoothedRain * waterRainState.smoothedProx
       if (waterShimmerGain > 0.002) {
         waterRainState.assetLoop?.setPlaybackRate(1.04 + 0.08 * smoothedRain, audioTime, 0.065)
-        paramSetTarget(
-          waterRainState.shimmerFilterA.frequency,
-          3180.0 + 540.0 * smoothedRain,
-          audioTime,
-          0.065,
-        )
-        paramSetTarget(
-          waterRainState.shimmerFilterB.frequency,
-          4820.0 + 680.0 * smoothedRain,
-          audioTime,
-          0.065,
-        )
+        if (!waterRainState.assetLoop?.isAssetActive()) {
+          paramSetTarget(
+            waterRainState.shimmerFilterA.frequency,
+            3180.0 + 540.0 * smoothedRain,
+            audioTime,
+            0.065,
+          )
+          paramSetTarget(
+            waterRainState.shimmerFilterB.frequency,
+            4820.0 + 680.0 * smoothedRain,
+            audioTime,
+            0.065,
+          )
+        }
       }
       waterRainState.voice.updatePoseAndGain(
         waterRainState.x,
@@ -2201,18 +2260,20 @@ export function createWeatherAndAmbienceAudio(
           audioTime,
           0.07,
         )
-        paramSetTarget(
-          roofRainState.thatchFilter.frequency,
-          nearestRoof.isTerracotta ? 920 : 760,
-          audioTime,
-          0.07,
-        )
-        paramSetTarget(
-          roofRainState.tileFilter.frequency,
-          nearestRoof.isTerracotta ? 1760 : 1380,
-          audioTime,
-          0.07,
-        )
+        if (!roofRainState.assetLoop?.isAssetActive()) {
+          paramSetTarget(
+            roofRainState.thatchFilter.frequency,
+            nearestRoof.isTerracotta ? 920 : 760,
+            audioTime,
+            0.07,
+          )
+          paramSetTarget(
+            roofRainState.tileFilter.frequency,
+            nearestRoof.isTerracotta ? 1760 : 1380,
+            audioTime,
+            0.07,
+          )
+        }
 
         // Occasional cozy eaves water-drop plink (`mist_drip_01`) into courtyard cobbles / earthenware jar
         if (smoothedRain > 0.08 && elapsedSec >= nextRoofDripElapsedSec) {

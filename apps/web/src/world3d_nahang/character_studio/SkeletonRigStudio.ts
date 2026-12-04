@@ -497,18 +497,20 @@ function createTaperedSmoothTubeGeo(
   radialSegs: number,
   tipPower = 0.58,
 ): THREE.BufferGeometry {
-  const geo = new THREE.TubeGeometry(curve, tubularSegs, maxRadius, radialSegs, false)
+  const tSegs = Math.max(6, Math.min(12, tubularSegs))
+  const rSegs = Math.max(6, Math.min(9, radialSegs))
+  const geo = new THREE.TubeGeometry(curve, tSegs, maxRadius, rSegs, false)
   const pos = geo.attributes.position as THREE.BufferAttribute
-  const ringStride = radialSegs + 1
+  const ringStride = rSegs + 1
   const cPt = new THREE.Vector3()
 
-  for (let ti = 0; ti <= tubularSegs; ti++) {
-    const u = ti / tubularSegs
+  for (let ti = 0; ti <= tSegs; ti++) {
+    const u = ti / tSegs
     curve.getPointAt(u, cPt)
     const taper =
-      ti === 0 || ti === tubularSegs ? 0.0 : Math.pow(Math.max(0, Math.sin(u * Math.PI)), tipPower)
+      ti === 0 || ti === tSegs ? 0.0 : Math.pow(Math.max(0, Math.sin(u * Math.PI)), tipPower)
     const base = ti * ringStride
-    for (let ri = 0; ri <= radialSegs; ri++) {
+    for (let ri = 0; ri <= rSegs; ri++) {
       const idx = base + ri
       const vx = cPt.x + (pos.getX(idx) - cPt.x) * taper
       const vy = cPt.y + (pos.getY(idx) - cPt.y) * taper
@@ -549,8 +551,8 @@ function createOrganicLimbLatheGeo(
     [highMidR, -segLen * highMidT],
     [proxDomeR, 0.0],
   ]
-  const pts = sampleC2AxialLatheProfile(anchors, 14, distDomeR * 0.72, proxDomeR * 0.78)
-  const geo = new THREE.LatheGeometry(pts, Math.max(10, Math.min(14, radialSegs)))
+  const pts = sampleC2AxialLatheProfile(anchors, 10, distDomeR * 0.72, proxDomeR * 0.78)
+  const geo = new THREE.LatheGeometry(pts, Math.max(8, Math.min(11, radialSegs)))
   geo.scale(1.0, 1.0, scaleZ)
   computeSeamlessSmoothNormals(geo, 2e-5, true)
   return trackStudioGeo(tracker, geo)
@@ -577,8 +579,8 @@ function createCurvedDigitGeo(
     [bellyR, -segLen * 0.44],
     [proxDomeR, 0.0],
   ]
-  const pts = sampleC2AxialLatheProfile(anchors, 12, distalR * 0.78, proxDomeR * 0.72)
-  const geo = new THREE.LatheGeometry(pts, Math.min(12, radialSegs))
+  const pts = sampleC2AxialLatheProfile(anchors, 7, distalR * 0.78, proxDomeR * 0.72)
+  const geo = new THREE.LatheGeometry(pts, Math.min(8, radialSegs))
   geo.scale(1.0, 1.0, scaleZ)
 
   const pos = geo.attributes.position as THREE.BufferAttribute
@@ -1377,7 +1379,7 @@ function buildExpressiveGhibliHeadAndFace(
   const oralCavity = new THREE.Mesh(
     trackStudioGeo(
       tracker,
-      computeSeamlessSmoothNormals(new THREE.SphereGeometry(mouthHalfW * 0.62, 18, 12)),
+      computeSeamlessSmoothNormals(new THREE.SphereGeometry(mouthHalfW * 0.62, 10, 8)),
     ),
     oralShadowMat,
   )
@@ -1564,7 +1566,7 @@ export function assembleCharacterInStudio(
   const pelvisCradle = new THREE.Mesh(
     trackStudioGeo(
       tracker,
-      computeSeamlessSmoothNormals(new THREE.SphereGeometry(halfTorsoW * 0.78, 32, 22)),
+      computeSeamlessSmoothNormals(new THREE.SphereGeometry(halfTorsoW * 0.78, 14, 10)),
     ),
     baseTrouserMat,
   )
@@ -1604,7 +1606,7 @@ export function assembleCharacterInStudio(
   const sternalNotch = new THREE.Mesh(
     trackStudioGeo(
       tracker,
-      computeSeamlessSmoothNormals(new THREE.SphereGeometry(headR * 0.44, 24, 18)),
+      computeSeamlessSmoothNormals(new THREE.SphereGeometry(headR * 0.44, 12, 9)),
     ),
     skinMat,
   )
@@ -1704,7 +1706,7 @@ export function assembleCharacterInStudio(
     ankleHeight * 0.08,
     ankleHeight * 0.08,
   )
-  const ankleBridgeGeo = new THREE.LatheGeometry(ankleBridgePts, 30)
+  const ankleBridgeGeo = new THREE.LatheGeometry(ankleBridgePts, 12)
   ankleBridgeGeo.scale(1.0, 1.0, 0.92)
   computeSeamlessSmoothNormals(ankleBridgeGeo, 2e-5, true)
   trackStudioGeo(tracker, ankleBridgeGeo)
@@ -1842,7 +1844,7 @@ export function assembleCharacterInStudio(
   // Tucked `0.98x` wrist joint dome (`0.021 * H * limbScale`) bridging distal forearm into sculpted palm
   const wristDomeGeo = trackStudioGeo(
     tracker,
-    computeSeamlessSmoothNormals(new THREE.SphereGeometry(0.021 * H * limbScale, 28, 20)),
+    computeSeamlessSmoothNormals(new THREE.SphereGeometry(0.021 * H * limbScale, 10, 8)),
   )
   const palmGeo = createSculptedPalmGeo(tracker, H, limbScale)
   const thumbSegGeo = createCurvedDigitGeo(
@@ -1879,7 +1881,7 @@ export function assembleCharacterInStudio(
   // tucked inside the shoulder/sleeve taper so shoulders slope organically with zero robot ball bump!
   const shoulderCapGeo = trackStudioGeo(
     tracker,
-    computeSeamlessSmoothNormals(new THREE.SphereGeometry(0.041 * H * limbScale, 32, 22)),
+    computeSeamlessSmoothNormals(new THREE.SphereGeometry(0.041 * H * limbScale, 12, 9)),
   )
 
   const buildArmAndHandChain = (sideSign: -1 | 1) => {

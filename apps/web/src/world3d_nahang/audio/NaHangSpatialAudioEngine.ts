@@ -8,7 +8,6 @@
  *   4. `WeatherAndAmbienceAudio` — Traveling wind-gust grove rustle, bamboo chimes, multi-surface rain & 3D gorge thunder
  *   5. `GhibliTayMusicScore` — Strictly NON-SPATIAL stereo Studio Ghibli × Tày (*Đàn Tính*, *Sáo Trúc*, Felt Piano, Strings) score
  */
-import * as THREE from 'three'
 import type { DiurnalPresetId, NaHangWeatherId } from '../contracts'
 import type { NaHangWorldModel } from '../core/worldTypes'
 import type { PlacedStructureRecord } from '../WorldAssembly'
@@ -66,10 +65,21 @@ export interface NaHangSpatialAudioEngineOptions {
   onStateChange?: (state: NaHangAudioMixerState) => void
 }
 
+export interface AudioListenerCameraLike {
+  readonly position: { readonly x: number; readonly y: number; readonly z: number }
+  readonly up: { readonly x: number; readonly y: number; readonly z: number }
+  getWorldDirection(target: {
+    x: number
+    y: number
+    z: number
+    set: (x: number, y: number, z: number) => unknown
+  }): unknown
+}
+
 export interface NaHangSpatialAudioFrameInput {
   dt: number
   elapsedSec: number
-  camera: THREE.Camera
+  camera: AudioListenerCameraLike
   diurnal: DiurnalPresetId
   nocturnalFactor: number
   weather: NaHangWeatherId
@@ -99,10 +109,45 @@ export interface NaHangSpatialAudioEngine {
   dispose(): void
 }
 
-// Pre-allocated zero-GC math scratch vectors for listener orientation extraction
-const _camForward = new THREE.Vector3(0, 0, -1)
-const _camUp = new THREE.Vector3(0, 1, 0)
-const _camRight = new THREE.Vector3(1, 0, 0)
+// Pre-allocated zero-GC math scratch vector for listener orientation extraction (zero `three` runtime import)
+const _camForward = {
+  x: 0,
+  y: 0,
+  z: -1,
+  set(x: number, y: number, z: number) {
+    this.x = x
+    this.y = y
+    this.z = z
+    return this
+  },
+  divideScalar(scalar: number) {
+    if (scalar !== 0) {
+      this.x /= scalar
+      this.y /= scalar
+      this.z /= scalar
+    } else {
+      this.x = 0
+      this.y = 0
+      this.z = 0
+    }
+    return this
+  },
+  normalize() {
+    const len = Math.hypot(this.x, this.y, this.z)
+    if (len > 1e-12) {
+      this.x /= len
+      this.y /= len
+      this.z /= len
+    }
+    return this
+  },
+  negate() {
+    this.x = -this.x
+    this.y = -this.y
+    this.z = -this.z
+    return this
+  },
+}
 
 function clamp01(v: number): number {
   return v < 0 ? 0 : v > 1 ? 1 : v
@@ -414,29 +459,58 @@ export function createNaHangSpatialAudioEngine(
     acousticAccumSec = 0
     firstAcousticTickDone = true
 
-    // Extract orthonormal 3D listener basis from active Three.js camera (zero heap allocations)
+    // Extract orthonormal 3D listener basis from active camera (zero heap allocations, zero `three` runtime)
     input.camera.getWorldDirection(_camForward)
-    _camUp.copy(input.camera.up).normalize()
-    _camRight.crossVectors(_camForward, _camUp)
-    if (_camRight.lengthSq() < 1e-6) {
-      _camRight.set(1, 0, 0)
+    const fLen = Math.hypot(_camForward.x, _camForward.y, _camForward.z)
+    const fx = fLen > 1e-6 ? _camForward.x / fLen : 0
+    const fy = fLen > 1e-6 ? _camForward.y / fLen : 0
+    const fz = fLen > 1e-6 ? _camForward.z / fLen : -1
+
+    const rawUx = input.camera.up.x
+    const rawUy = input.camera.up.y
+    const rawUz = input.camera.up.z
+    const uLen = Math.hypot(rawUx, rawUy, rawUz)
+    let ux = uLen > 1e-6 ? rawUx / uLen : 0
+    let uy = uLen > 1e-6 ? rawUy / uLen : 1
+    let uz = uLen > 1e-6 ? rawUz / uLen : 0
+
+    let rx = fy * uz - fz * uy
+    let ry = fz * ux - fx * uz
+    let rz = fx * uy - fy * ux
+    const rLenSq = rx * rx + ry * ry + rz * rz
+    if (rLenSq < 1e-6) {
+      rx = 1
+      ry = 0
+      rz = 0
     } else {
-      _camRight.normalize()
+      const invR = 1 / Math.sqrt(rLenSq)
+      rx *= invR
+      ry *= invR
+      rz *= invR
     }
-    _camUp.crossVectors(_camRight, _camForward).normalize()
+
+    ux = ry * fz - rz * fy
+    uy = rz * fx - rx * fz
+    uz = rx * fy - ry * fx
+    const orthoULen = Math.hypot(ux, uy, uz)
+    if (orthoULen > 1e-6) {
+      ux /= orthoULen
+      uy /= orthoULen
+      uz /= orthoULen
+    }
 
     listenerPose.x = input.camera.position.x
     listenerPose.y = input.camera.position.y
     listenerPose.z = input.camera.position.z
-    listenerPose.forwardX = _camForward.x
-    listenerPose.forwardY = _camForward.y
-    listenerPose.forwardZ = _camForward.z
-    listenerPose.rightX = _camRight.x
-    listenerPose.rightY = _camRight.y
-    listenerPose.rightZ = _camRight.z
-    listenerPose.upX = _camUp.x
-    listenerPose.upY = _camUp.y
-    listenerPose.upZ = _camUp.z
+    listenerPose.forwardX = fx
+    listenerPose.forwardY = fy
+    listenerPose.forwardZ = fz
+    listenerPose.rightX = rx
+    listenerPose.rightY = ry
+    listenerPose.rightZ = rz
+    listenerPose.upX = ux
+    listenerPose.upY = uy
+    listenerPose.upZ = uz
 
     playerState.active = input.player.active
     playerState.x = input.player.x

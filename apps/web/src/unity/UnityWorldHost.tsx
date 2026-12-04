@@ -338,6 +338,32 @@ function parseVillagerBubbles(rawList: unknown): UnityVillagerBubble[] {
   return out
 }
 
+function simRosterShallowEqual(
+  prev: ReadonlyArray<UnitySimRosterEntry>,
+  next: ReadonlyArray<UnitySimRosterEntry>,
+): boolean {
+  if (prev === next) return true
+  if (prev.length !== next.length) return false
+  for (let i = 0; i < prev.length; i += 1) {
+    const a = prev[i]
+    const b = next[i]
+    if (
+      a.id !== b.id ||
+      a.name !== b.name ||
+      a.role !== b.role ||
+      a.emoji !== b.emoji ||
+      a.activity !== b.activity ||
+      a.utterance !== b.utterance ||
+      a.chattingWith !== b.chattingWith ||
+      a.stationId !== b.stationId ||
+      a.isArtisan !== b.isArtisan
+    ) {
+      return false
+    }
+  }
+  return true
+}
+
 function parseSimRosterEntries(rawList: unknown): UnitySimRosterEntry[] {
   if (!Array.isArray(rawList)) return []
   const out: UnitySimRosterEntry[] = []
@@ -589,9 +615,13 @@ export default function UnityWorldHost({
   const [controlledPersonaId, setControlledPersonaId] = useState<string | null>(null)
   const [followedPersonaId, setFollowedPersonaId] = useState<string | null>(null)
   const [simSpeed, setSimSpeed] = useState<SimulationPaceMultiplier>(initialBoot.simSpeed ?? 1)
+  const simSpeedRef = useRef<SimulationPaceMultiplier>(simSpeed)
   const [simDrawerOpen, setSimDrawerOpen] = useState<boolean>(initialBoot.simHud && !initialBoot.cinema)
+  const simDrawerOpenRef = useRef<boolean>(simDrawerOpen)
   const [simRoster, setSimRoster] = useState<UnitySimRosterEntry[]>(() => [...DEFAULT_NA_HANG_ROSTER])
+  const latestSimRosterRef = useRef<UnitySimRosterEntry[]>(simRoster)
   const [activeChatCount, setActiveChatCount] = useState<number>(0)
+  const activeChatCountRef = useRef<number>(0)
   const [whisperTargetId, setWhisperTargetId] = useState<string>('ba_luyen')
   const [whisperDraft, setWhisperDraft] = useState<string>('')
   const [liveStore] = useState(() =>
@@ -627,6 +657,14 @@ export default function UnityWorldHost({
   useEffect(() => {
     cinematicActiveRef.current = cinematicActive
   }, [cinematicActive])
+
+  useEffect(() => {
+    simDrawerOpenRef.current = simDrawerOpen
+    if (simDrawerOpen) {
+      const latest = latestSimRosterRef.current
+      setSimRoster((prev) => (simRosterShallowEqual(prev, latest) ? prev : latest))
+    }
+  }, [simDrawerOpen])
 
   useEffect(() => {
     cinematicShotIndexRef.current = cinematicShotIndex
@@ -667,6 +705,7 @@ export default function UnityWorldHost({
       sendToBridge('SetSluiceOpening', bp.sluice.toFixed(2))
     }
     if (bp.simSpeed !== null) {
+      simSpeedRef.current = bp.simSpeed
       setSimSpeed(bp.simSpeed)
       sendToBridge('SetSimulationSpeed', String(bp.simSpeed))
     }
@@ -854,31 +893,53 @@ export default function UnityWorldHost({
         liveStore.setBubbles(parseVillagerBubbles(payload.bubbles))
         if (typeof payload.activeChats === 'number' && Number.isFinite(payload.activeChats)) {
           const nextChats = Math.max(0, Math.round(payload.activeChats))
-          setActiveChatCount((prev) => (prev === nextChats ? prev : nextChats))
+          if (activeChatCountRef.current !== nextChats) {
+            activeChatCountRef.current = nextChats
+            setActiveChatCount(nextChats)
+          }
         }
         const parsedSpeed = normalizeSimSpeedParam(payload.speed as number | string | undefined)
-        if (parsedSpeed !== null) {
-          setSimSpeed((prev) => (prev === parsedSpeed ? prev : parsedSpeed))
+        if (parsedSpeed !== null && simSpeedRef.current !== parsedSpeed) {
+          simSpeedRef.current = parsedSpeed
+          setSimSpeed(parsedSpeed)
         }
       } else if (detail.type === 'sim_roster') {
         const parsedRoster = parseSimRosterEntries(payload.villagers)
         if (parsedRoster.length > 0) {
-          setSimRoster(parsedRoster)
+          const prevLatest = latestSimRosterRef.current
+          const rosterChanged = !simRosterShallowEqual(prevLatest, parsedRoster)
+          if (rosterChanged) {
+            const countChanged = prevLatest.length !== parsedRoster.length
+            latestSimRosterRef.current = parsedRoster
+            if (simDrawerOpenRef.current || countChanged) {
+              setSimRoster((prev) => (simRosterShallowEqual(prev, parsedRoster) ? prev : parsedRoster))
+            }
+          }
         }
         if (typeof payload.activeChats === 'number' && Number.isFinite(payload.activeChats)) {
-          setActiveChatCount(Math.max(0, Math.round(payload.activeChats)))
+          const nextChats = Math.max(0, Math.round(payload.activeChats))
+          if (activeChatCountRef.current !== nextChats) {
+            activeChatCountRef.current = nextChats
+            setActiveChatCount(nextChats)
+          }
         }
         const parsedSpeed = normalizeSimSpeedParam(payload.speed as number | string | undefined)
-        if (parsedSpeed !== null) {
+        if (parsedSpeed !== null && simSpeedRef.current !== parsedSpeed) {
+          simSpeedRef.current = parsedSpeed
           setSimSpeed(parsedSpeed)
         }
       } else if (detail.type === 'sim_state') {
         const parsedSpeed = normalizeSimSpeedParam(payload.speed as number | string | undefined)
-        if (parsedSpeed !== null) {
+        if (parsedSpeed !== null && simSpeedRef.current !== parsedSpeed) {
+          simSpeedRef.current = parsedSpeed
           setSimSpeed(parsedSpeed)
         }
         if (typeof payload.activeChats === 'number' && Number.isFinite(payload.activeChats)) {
-          setActiveChatCount(Math.max(0, Math.round(payload.activeChats)))
+          const nextChats = Math.max(0, Math.round(payload.activeChats))
+          if (activeChatCountRef.current !== nextChats) {
+            activeChatCountRef.current = nextChats
+            setActiveChatCount(nextChats)
+          }
         }
       } else if (detail.type === 'mechanics_state') {
         if (typeof payload.cutawayOpen === 'boolean') {
@@ -1370,6 +1431,7 @@ export default function UnityWorldHost({
 
   const handleSetSimulationPace = (nextPace: SimulationPaceMultiplier) => {
     unlockBrowserWebAudio()
+    simSpeedRef.current = nextPace
     setSimSpeed(nextPace)
     sendToBridge('SetSimulationSpeed', String(nextPace))
   }
@@ -1439,8 +1501,8 @@ export default function UnityWorldHost({
       JSON.stringify({ persona_id: targetId, thought: cleanThought }),
     )
     liveStore.applyWhisperToBubble(targetId, cleanThought)
-    setSimRoster((prev) =>
-      prev.map((r) =>
+    setSimRoster((prev) => {
+      const next = prev.map((r) =>
         r.id === targetId
           ? {
               ...r,
@@ -1449,8 +1511,10 @@ export default function UnityWorldHost({
               activity: `Pondering whisper: ${cleanThought}`,
             }
           : r,
-      ),
-    )
+      )
+      latestSimRosterRef.current = next
+      return next
+    })
     setSelectedVillager((prev) =>
       prev && prev.id === targetId
         ? {
@@ -1648,7 +1712,8 @@ export default function UnityWorldHost({
           simDrawerOpen ? (
             <div
               data-testid="unity-sim-drawer"
-              className="pointer-events-auto absolute top-[168px] left-3 z-10 flex w-76 flex-col gap-1.5 rounded-xl border-[1.5px] border-[#8c6d46]/85 bg-[#f7f0dc]/96 p-2.5 text-[10px] text-[#23333d] shadow-[0_8px_24px_rgba(18,28,34,0.42)]"
+              style={{ contain: 'layout style paint' }}
+              className="pointer-events-auto absolute top-[168px] left-3 z-10 flex w-76 flex-col gap-1.5 rounded-xl border-[1.5px] border-[#8c6d46]/85 bg-[#f7f0dc]/97 p-2.5 text-[10px] text-[#23333d] shadow-md"
             >
               <div className="flex items-center justify-between border-b border-[#8c6d46]/30 pb-1">
                 <div>
@@ -1766,7 +1831,8 @@ export default function UnityWorldHost({
           selectedVillager ? (
             <div
               data-testid="unity-villager-card"
-              className="pointer-events-auto absolute top-2.5 right-3 z-10 flex w-68 flex-col gap-1 rounded-xl border border-[#e6dfd0]/25 bg-[#1d2b32]/94 px-3 py-2 text-[10.5px] shadow-xl"
+              style={{ contain: 'layout style paint' }}
+              className="pointer-events-auto absolute top-2.5 right-3 z-10 flex w-68 flex-col gap-1 rounded-xl border border-[#e6dfd0]/25 bg-[#1d2b32]/96 px-3 py-2 text-[10.5px] shadow-md"
             >
               <div className="flex items-center justify-between gap-1.5">
                 <span className="truncate font-bold text-[#ffe29e]">
