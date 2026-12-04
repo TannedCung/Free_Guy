@@ -79,6 +79,15 @@ CSRF_TRUSTED_ORIGINS = _csrf_trusted_origins
 SESSION_COOKIE_SECURE = False
 CSRF_COOKIE_SECURE = False
 
+# In local non-Docker dev without REDIS_URL, fall back to InMemoryChannelLayer so
+# Channels WebSockets work out of the box without a running Redis container.
+if os.environ.get("ENABLE_CHANNELS", "true").lower() != "false" and not os.environ.get("REDIS_URL"):
+    CHANNEL_LAYERS = {
+        "default": {
+            "BACKEND": "channels.layers.InMemoryChannelLayer",
+        }
+    }
+
 # Email backend in local dev
 EMAIL_BACKEND = "django.core.mail.backends.console.EmailBackend"
 

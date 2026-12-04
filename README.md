@@ -90,7 +90,7 @@ Services are exposed cleanly on loopback (`http://127.0.0.1` via nginx):
   ```
 - **FastAPI 3D Engine (`sim-v2`)**:
   ```bash
-  cd apps/sim-v2 && .venv/bin/python -m uvicorn api.main:app --reload --port 8001
+  cd apps/sim-v2 && .venv/bin/python -m uvicorn backend.api.main:app --reload --port 8001
   ```
 - **Web SPA**:
   ```bash

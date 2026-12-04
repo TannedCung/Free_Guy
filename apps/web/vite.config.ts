@@ -243,6 +243,11 @@ export default defineConfig({
     // These proxies are only used when running Vite directly (no Docker/nginx).
     // In Docker, nginx routes /api/* and /accounts/* to the backend directly.
     proxy: {
+      '/ws': {
+        target: 'http://localhost:8000',
+        changeOrigin: true,
+        ws: true,
+      },
       '/api/v2': {
         target: 'http://localhost:8001',
         changeOrigin: true,

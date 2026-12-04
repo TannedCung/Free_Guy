@@ -33,7 +33,7 @@ Notes:
 2. Terminal 2 — Dedicated 2D Reverie simulation worker (recommended) OR set `SIM_RUNNER_IN_PROCESS=1`:
    - `cd apps/api && DJANGO_ENV=development .venv/bin/python manage.py run_sim_worker`
 3. Terminal 3 — FastAPI 3D simulation engine (`apps/sim-v2`):
-   - `cd apps/sim-v2 && .venv/bin/python -m uvicorn api.main:app --reload --port 8001`
+   - `cd apps/sim-v2 && .venv/bin/python -m uvicorn backend.api.main:app --reload --port 8001`
 4. Terminal 4 — Vite SPA (`apps/web`):
    - `cd apps/web && npm run dev -- --host 0.0.0.0 --port 3000`
 
