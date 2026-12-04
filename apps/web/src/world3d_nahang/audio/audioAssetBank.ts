@@ -11,6 +11,7 @@ import type {
   AudioManifestAssetEntry,
   ManagedAssetLoopHandle,
 } from './audioContracts'
+import { resolveAssetUrl } from '../../config/env'
 
 export interface CreateAudioAssetBankOptions {
   manifestUrl?: string
@@ -28,7 +29,7 @@ interface ManifestJsonShape {
   assets: AudioManifestAssetEntry[]
 }
 
-const DEFAULT_MANIFEST_URL = '/assets/na_hang_audio/manifest.json'
+const DEFAULT_MANIFEST_URL = resolveAssetUrl('/assets/na_hang_audio/manifest.json')
 const DECODE_CONCURRENCY = 3
 let _cachedSupportsOggStream: boolean | null = null
 
@@ -202,7 +203,7 @@ export function createAudioAssetBank(
 
     const job = (async () => {
       try {
-        const rawArr = await fetchRawBytesCached(entry.url)
+        const rawArr = await fetchRawBytesCached(resolveAssetUrl(entry.url))
         if (disposed || !rawArr || rawArr.byteLength < 64) {
           failedCount++
           return

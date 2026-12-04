@@ -226,6 +226,12 @@ export default defineConfig({
     globals: true,
     setupFiles: ['./src/test/setup.ts'],
     css: false,
+    exclude: [
+      '**/node_modules/**',
+      '**/.node_modules_root_backup/**',
+      '**/dist/**',
+      '**/.{idea,git,cache,output,temp}/**',
+    ],
   },
   server: {
     fs: {

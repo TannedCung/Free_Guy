@@ -133,3 +133,12 @@ packages/regions/*/bundle/
 docs/na_hang_v2_captures/
 docs/na_hang_ghibli_captures/
 docs/na_hang_ghibli_refs/
+
+# Heavy media externalized to Cloudflare R2 (keep the_ville/matrix & CSVs tracked)
+apps/api/static_dirs/assets/na_hang_audio/
+apps/api/static_dirs/assets/na_hang/
+apps/api/static_dirs/assets/na_hang_v2/
+apps/api/static_dirs/assets/the_ville/visuals/
+apps/api/static_dirs/assets/characters/
+apps/api/static_dirs/assets/speech_bubble/
+apps/api/static_dirs/assets/atlas/

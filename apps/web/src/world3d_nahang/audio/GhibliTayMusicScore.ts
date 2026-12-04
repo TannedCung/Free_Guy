@@ -10,6 +10,7 @@
  * (`isResting = true`), smooth suite/mode crossfades, and dynamic spillway-cascade / monsoon-storm ducking.
  */
 import type { DiurnalPresetId } from '../contracts'
+import { resolveAssetUrl } from '../../config/env'
 import type {
   AudioAssetBankApi,
   AudioFrameContext,
@@ -3050,7 +3051,7 @@ export function createGhibliTayMusicScore(
     disconnectSynthStage()
     const nextSlot: 0 | 1 = activeStreamSlot === 0 ? 1 : 0
     const deck = getOrCreateStreamDeck(nextSlot)
-    const targetUrl = `/assets/na_hang_audio/bgm/${movement.assetId}.ogg`
+    const targetUrl = resolveAssetUrl(`/assets/na_hang_audio/bgm/${movement.assetId}.ogg`)
     if (!deck.el.src.endsWith(targetUrl)) {
       deck.el.src = targetUrl
     }

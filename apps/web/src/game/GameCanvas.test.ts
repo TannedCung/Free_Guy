@@ -50,12 +50,31 @@ describe('GameCanvas Phaser 3 runtime optimizations', () => {
     expect(computeCanvasViewportSize(0, 0)).toEqual({ width: 1280, height: 720 })
   })
 
-  it('resolveUsedTilesetsForLayer prunes unused tilesets on the real the_ville_jan7.json tilemap', () => {
-    const mapPath = path.resolve(
-      __dirname,
-      '../../public/assets/the_ville/visuals/the_ville_jan7.json',
-    )
-    const raw = JSON.parse(fs.readFileSync(mapPath, 'utf8')) as {
+  it('resolveUsedTilesetsForLayer prunes unused tilesets on synthetic multi-tileset layers', () => {
+    const candidates = [
+      { name: 'ground', firstgid: 1, total: 100 },
+      { name: 'props', firstgid: 101, total: 50 },
+      { name: 'unused', firstgid: 151, total: 50 },
+    ]
+    const layerData = {
+      data: [
+        [{ index: 0 }, { index: 12 }, { index: 110 }],
+        [{ index: 4 }, { index: 0 }, { index: 0 }],
+      ],
+    }
+    const resolved = resolveUsedTilesetsForLayer(layerData, candidates)
+    expect(resolved.map((ts) => ts.name)).toEqual(['ground', 'props'])
+  })
+
+  const realMapPath = path.resolve(
+    __dirname,
+    '../../../api/static_dirs/assets/the_ville/visuals/the_ville_jan7.json',
+  )
+
+  it.runIf(fs.existsSync(realMapPath))(
+    'resolveUsedTilesetsForLayer prunes unused tilesets on the real the_ville_jan7.json tilemap',
+    () => {
+      const raw = JSON.parse(fs.readFileSync(realMapPath, 'utf8')) as {
       width: number
       height: number
       tilesets: Array<{ name: string; firstgid: number; tilecount: number }>
@@ -109,7 +128,8 @@ describe('GameCanvas Phaser 3 runtime optimizations', () => {
       }
     }
 
-    // Previously 9 * 15 + 2 = 137 tileset bindings; pruned down to 42 exact bindings
-    expect(totalResolved).toBe(42)
-  })
+      // Previously 9 * 15 + 2 = 137 tileset bindings; pruned down to 42 exact bindings
+      expect(totalResolved).toBe(42)
+    },
+  )
 })

@@ -1,9 +1,10 @@
 import { useEffect, useRef } from 'react'
 import Phaser from 'phaser'
 import type { Agent } from '../api/simulations'
+import { resolveAssetUrl } from '../config/env'
 
-// Asset base path (served from frontend/public/assets/)
-const ASSETS = '/assets/the_ville/visuals'
+// Asset base path (served from local /assets in dev or Cloudflare R2 via VITE_ASSET_BASE_URL)
+const ASSETS = resolveAssetUrl('/assets/the_ville/visuals')
 const TILE_WIDTH = 32
 const MIN_CAMERA_ZOOM = 0.25
 const MAX_CAMERA_ZOOM = 2.0
@@ -262,8 +263,8 @@ export default function GameCanvas({
       this.load.tilemapTiledJSON('map', `${ASSETS}/the_ville_jan7.json`)
       this.load.atlas(
         'atlas',
-        '/assets/atlas/atlas.png',
-        '/assets/atlas/atlas.json',
+        resolveAssetUrl('/assets/atlas/atlas.png'),
+        resolveAssetUrl('/assets/atlas/atlas.json'),
       )
     }
 

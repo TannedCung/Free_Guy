@@ -117,32 +117,38 @@ describe('CreateSimulationPage', () => {
       expect(forestCard?.className).toMatch(/border-blue-500/)
     })
 
-    it('still renders the form if fetchMaps rejects', async () => {
+    it('still renders step 1 without crashing if fetchMaps rejects', async () => {
       ;(mapsApi.fetchMaps as Mock).mockRejectedValue(new Error('Network error'))
       renderPage()
-      await waitFor(() => expect(screen.getByRole('button', { name: /create simulation/i })).toBeInTheDocument())
+      await waitFor(() => expect(screen.getByText(/choose a map/i)).toBeInTheDocument())
+      expect(screen.getByRole('button', { name: /cancel/i })).toBeInTheDocument()
     })
   })
 
   describe('map selection', () => {
-    it('marks a card as selected when clicked', async () => {
+    it('advances to step 2 showing selected map when a card is clicked', async () => {
       const user = userEvent.setup()
       renderPage()
       await waitFor(() => expect(screen.getByText('The Forest')).toBeInTheDocument())
 
       await user.click(screen.getByText('The Forest').closest('button')!)
-      const forestCard = screen.getByText('The Forest').closest('button')
-      expect(forestCard?.className).toMatch(/border-blue-500/)
+      expect(screen.getByRole('heading', { name: /create simulation/i })).toBeInTheDocument()
+      expect(screen.getByText('The Forest')).toBeInTheDocument()
+      expect(screen.getByText(/max agents:\s*10/i)).toBeInTheDocument()
     })
 
-    it('deselects the previously selected card on new selection', async () => {
+    it('updates the highlighted card when returning to map selection after choosing another map', async () => {
       const user = userEvent.setup()
       renderPage()
       await waitFor(() => expect(screen.getByText('The Forest')).toBeInTheDocument())
 
       await user.click(screen.getByText('The Forest').closest('button')!)
+      await user.click(screen.getByRole('button', { name: /change/i }))
+
+      await waitFor(() => expect(screen.getByText('The Ville')).toBeInTheDocument())
+      const forestCard = screen.getByText('The Forest').closest('button')
       const villeCard = screen.getByText('The Ville').closest('button')
-      // The Ville should no longer have the selected border
+      expect(forestCard?.className).toMatch(/border-blue-500/)
       expect(villeCard?.className).not.toMatch(/border-blue-500/)
     })
   })
@@ -153,8 +159,8 @@ describe('CreateSimulationPage', () => {
       renderPage()
       await waitFor(() => expect(screen.getByText('The Forest')).toBeInTheDocument())
 
-      await user.type(screen.getByPlaceholderText(/e\.g\. my_ville/i), 'my-sim')
       await user.click(screen.getByText('The Forest').closest('button')!)
+      await user.type(screen.getByPlaceholderText(/e\.g\. my_ville/i), 'my-sim')
       await user.click(screen.getByRole('button', { name: /create simulation/i }))
 
       await waitFor(() =>
@@ -167,6 +173,7 @@ describe('CreateSimulationPage', () => {
       renderPage()
       await waitFor(() => expect(screen.getByText('The Ville')).toBeInTheDocument())
 
+      await user.click(screen.getByText('The Ville').closest('button')!)
       await user.type(screen.getByPlaceholderText(/e\.g\. my_ville/i), 'my-sim')
       await user.click(screen.getByRole('button', { name: /create simulation/i }))
 
@@ -179,6 +186,7 @@ describe('CreateSimulationPage', () => {
       renderPage()
       await waitFor(() => expect(screen.getByText('The Ville')).toBeInTheDocument())
 
+      await user.click(screen.getByText('The Ville').closest('button')!)
       await user.type(screen.getByPlaceholderText(/e\.g\. my_ville/i), 'taken-name')
       await user.click(screen.getByRole('button', { name: /create simulation/i }))
 
@@ -192,6 +200,7 @@ describe('CreateSimulationPage', () => {
       renderPage()
       await waitFor(() => expect(screen.getByText('The Ville')).toBeInTheDocument())
 
+      await user.click(screen.getByText('The Ville').closest('button')!)
       await user.type(screen.getByPlaceholderText(/e\.g\. my_ville/i), 'my-sim')
       await user.click(screen.getByRole('button', { name: /create simulation/i }))
 
@@ -204,6 +213,7 @@ describe('CreateSimulationPage', () => {
       renderPage()
       await waitFor(() => expect(screen.getByText('The Ville')).toBeInTheDocument())
 
+      await user.click(screen.getByText('The Ville').closest('button')!)
       await user.selectOptions(screen.getByRole('combobox'), 'public')
       await user.type(screen.getByPlaceholderText(/e\.g\. my_ville/i), 'my-sim')
       await user.click(screen.getByRole('button', { name: /create simulation/i }))

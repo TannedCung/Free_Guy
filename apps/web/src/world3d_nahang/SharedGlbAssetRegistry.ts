@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
+import { GHIBLI_KIT_BASE_URL as ENV_GHIBLI_KIT_BASE_URL } from '../config/env'
 import {
   bindLoadedGlbToGhibliPipeline,
   enforceGhibliGouacheMaterial,
@@ -7,7 +8,7 @@ import {
   type GhibliShaderUniforms,
 } from './GhibliMaterials'
 
-export const GHIBLI_KIT_BASE_URL = '/ghibli-kit'
+export const GHIBLI_KIT_BASE_URL = ENV_GHIBLI_KIT_BASE_URL
 export const KAZUO_OGA_PALETTE_ATLAS_URL = `${GHIBLI_KIT_BASE_URL}/KazuoOgaPaletteAtlas.png`
 
 export interface SharedGlbRegistryOptions {
