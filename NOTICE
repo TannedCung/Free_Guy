@@ -1,0 +1,25 @@
+Free Guy
+Copyright 2026 TannedCung
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+================================================================================
+Upstream & Third-Party Notices
+================================================================================
+
+1. Generative Agents (UIST 2023)
+   Portions of this project are derived from "Generative Agents: Interactive
+   Simulacra of Human Behavior" (https://arxiv.org/abs/2304.03442).
+   Copyright 2023 Joon Sung Park
+   Licensed under the Apache License, Version 2.0.
+
+2. 2D Pixel Town Art Assets (Reverie Tilemap)
+   - Background art: PixyMoon (@_PixyMoon_)
+   - Furniture / interior tiles: LimeZu (@lime_px)
+   - Character sprites: ぴぽ (@pipohi)
+
+3. Open Geospatial & Earth Observation Datasets (Na Hang Valley)
+   - Copernicus Digital Elevation Model (GLO-30) — European Space Agency / Copernicus
+   - ESA WorldCover 2021 v200 — European Space Agency
+   - Copernicus Sentinel-2 L2A — European Space Agency
+   - Map vectors & hydrological/road network — OpenStreetMap contributors (ODbL)
