@@ -164,10 +164,11 @@ const HAMMER_PIVOT_Y = 1.28
 const HAMMER_PIVOT_Z = -1.15
 const ANVIL_Z = 0.45
 
-const SPARK_COUNT = 28
+const SPARK_COUNT = 36
 const SAWDUST_COUNT = 14
-const EMBER_MOTE_COUNT = 14
-const SPLASH_DROP_COUNT = 10
+const EMBER_MOTE_COUNT = 22
+const HEARTH_SHIMMER_COUNT = 12
+const SPLASH_DROP_COUNT = 36
 
 // ============================================================================
 // Zero-GC Module Scratch Objects & Gouache Blackbody Color Ramp
@@ -186,9 +187,10 @@ const _colCoalBaseCold = new THREE.Color('#5a2618')
 const _colCoalBaseHot = new THREE.Color('#ffae4a')
 const _colWetWoodDry = new THREE.Color('#6e4c31')
 const _colWetWoodSoaked = new THREE.Color('#442e1d')
-const _colSparkHot = new THREE.Color('#ffd875')
-const _colSparkMid = new THREE.Color('#ffae38')
-const _colSparkCool = new THREE.Color('#ff5912')
+const _colSparkWhiteHot = new THREE.Color('#fff6c8')
+const _colSparkGold = new THREE.Color('#ffae38')
+const _colSparkVermilion = new THREE.Color('#e85618')
+const _colSparkUmber = new THREE.Color('#4a160c')
 
 function clamp01(v: number): number {
   return v < 0 ? 0 : v > 1 ? 1 : v
@@ -264,15 +266,15 @@ function createTier3VfxMaterials(sharedUniforms?: GhibliShaderUniforms): Tier3Vf
     name: 'tayForgeHotBillet',
   })
 
-  const forgeSpark = gouache('#ffd875', 0.76, {
-    emissive: '#ff9429',
-    emissiveIntensity: 2.15,
+  const forgeSpark = gouache('#fff6c8', 0.76, {
+    emissive: '#ffae38',
+    emissiveIntensity: 2.6,
     name: 'tayForgeBallisticSpark',
   })
 
   const emberMote = gouache('#ffb347', 0.8, {
     emissive: '#ff6e1a',
-    emissiveIntensity: 1.75,
+    emissiveIntensity: 2.1,
     name: 'tayForgeEmberMote',
   })
 
@@ -453,11 +455,14 @@ export function createTayWatermillAndForgeGroup(
   descendingCascadeVeil.position.x = WHEEL_CENTER_X * (1 - 4.2)
   overshotHardwoodBambooWheel.add(descendingCascadeVeil)
 
+  const splashDropGeo = new THREE.IcosahedronGeometry(0.036, 0)
+  splashDropGeo.scale(0.82, 1.55, 0.82)
   const splashDropInst = new THREE.InstancedMesh(
-    new THREE.IcosahedronGeometry(0.042, 0),
+    splashDropGeo,
     mats.waterFoamCream,
     SPLASH_DROP_COUNT,
   )
+  splashDropInst.name = 'tayMillWheelSplashDroplets'
   splashDropInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
   splashDropInst.frustumCulled = false
   elevatedWoodenFlumeAndJet.add(splashDropInst)
@@ -477,22 +482,81 @@ export function createTayWatermillAndForgeGroup(
   stoneCoalHearthAndChimney.add(hearthPointLight)
 
   const emberMoteInst = new THREE.InstancedMesh(
-    new THREE.OctahedronGeometry(0.022, 0),
+    new THREE.OctahedronGeometry(0.024, 0),
     mats.emberMote,
     EMBER_MOTE_COUNT,
   )
+  emberMoteInst.name = 'tayForgeHearthEmbers'
   emberMoteInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
   emberMoteInst.frustumCulled = false
+  for (let i = 0; i < EMBER_MOTE_COUNT; i++) {
+    emberMoteInst.setColorAt(i, _colSparkGold)
+  }
+  if (emberMoteInst.instanceColor) {
+    emberMoteInst.instanceColor.setUsage(THREE.DynamicDrawUsage)
+  }
   stoneCoalHearthAndChimney.add(emberMoteInst)
 
-  // Tier-3 ballistic anvil sparks
-  const sparkGeo = new THREE.OctahedronGeometry(0.016, 0)
-  sparkGeo.scale(0.85, 4.2, 0.85)
+  // Rising warm convective heat-shimmer wisps coupled to hearth glow & bellows airflow
+  const hearthShimmerMat = new THREE.ShaderMaterial({
+    name: 'tayForgeConvectiveShimmerMat',
+    uniforms: {
+      uTime: options.sharedUniforms ? options.sharedUniforms.uTime : { value: 0 },
+      uSurge01: { value: 0.4 },
+    },
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    vertexShader: /* glsl */ `
+      uniform float uTime;
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        vec3 p = position;
+        p.x += sin(uTime * 5.2 + uv.y * 6.28318) * 0.045 * uv.y;
+        #ifdef USE_INSTANCING
+          vec4 worldPos = modelMatrix * instanceMatrix * vec4(p, 1.0);
+        #else
+          vec4 worldPos = modelMatrix * vec4(p, 1.0);
+        #endif
+        gl_Position = projectionMatrix * viewMatrix * worldPos;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uSurge01;
+      varying vec2 vUv;
+      void main() {
+        float xFade = 1.0 - smoothstep(0.0, 0.92, abs(vUv.x * 2.0 - 1.0));
+        float yFade = smoothstep(0.0, 0.25, vUv.y) * (1.0 - smoothstep(0.55, 1.0, vUv.y));
+        float alpha = xFade * yFade * (0.12 + 0.26 * clamp(uSurge01, 0.0, 1.0));
+        if (alpha <= 0.005) discard;
+        vec3 col = mix(vec3(1.0, 0.56, 0.18), vec3(1.0, 0.90, 0.62), vUv.y);
+        gl_FragColor = vec4(col * (1.15 + 0.45 * uSurge01), alpha);
+      }
+    `,
+  })
+  const hearthShimmerGeo = new THREE.PlaneGeometry(0.18, 0.68, 1, 4)
+  const hearthShimmerInst = new THREE.InstancedMesh(
+    hearthShimmerGeo,
+    hearthShimmerMat,
+    HEARTH_SHIMMER_COUNT,
+  )
+  hearthShimmerInst.name = 'tayForgeHearthShimmerWisps'
+  hearthShimmerInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
+  hearthShimmerInst.frustumCulled = false
+  hearthShimmerInst.renderOrder = 17
+  stoneCoalHearthAndChimney.add(hearthShimmerInst)
+
+  // Tier-3 ballistic HDR anvil sparks (unit 1.0m height so scale.y == physical streak length 0.14..0.52m)
+  const sparkGeo = new THREE.OctahedronGeometry(0.5, 0)
+  sparkGeo.scale(0.032, 1.0, 0.032)
   const sparkInst = new THREE.InstancedMesh(sparkGeo, mats.forgeSpark, SPARK_COUNT)
+  sparkInst.name = 'tayForgeAnvilSparks'
   sparkInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
   sparkInst.frustumCulled = false
   for (let i = 0; i < SPARK_COUNT; i++) {
-    sparkInst.setColorAt(i, _colSparkHot)
+    sparkInst.setColorAt(i, _colSparkWhiteHot)
   }
   if (sparkInst.instanceColor) {
     sparkInst.instanceColor.setUsage(THREE.DynamicDrawUsage)
@@ -826,24 +890,74 @@ export function createTayWatermillAndForgeGroup(
         WHEEL_CENTER_X * (1 - descendingCascadeVeil.scale.x) + (liveWheelX - WHEEL_CENTER_X)
     }
 
-    for (let i = 0; i < SPLASH_DROP_COUNT; i++) {
-      if (flow <= 0.03) {
+    const wheelOmega = Math.max(0, snap.wheelOmegaRadS)
+    const wheelSplashActive = wheelOmega >= 0.02
+    if (!wheelSplashActive) {
+      splashDropInst.visible = false
+      splashDropInst.count = 0
+      for (let i = 0; i < SPLASH_DROP_COUNT; i++) {
         _scratchDummy.position.set(liveWheelX, 0.1, liveMainShaftZ)
+        _scratchDummy.quaternion.identity()
         _scratchDummy.scale.setScalar(0)
-      } else {
-        const u = (elapsed * (1.8 + (i % 3) * 0.35) + i / SPLASH_DROP_COUNT) % 1
-        const side = i % 2 === 0 ? -1 : 1
-        _scratchDummy.position.set(
-          liveWheelX + side * (0.14 + (i % 4) * 0.08 + u * 0.18),
-          3.48 + u * 0.26 - u * u * 0.52,
-          -0.08 + u * 0.46,
-        )
-        const s = Math.sin(u * Math.PI) * (0.5 + 0.65 * flow)
-        _scratchDummy.scale.setScalar(s)
+        _scratchDummy.updateMatrix()
+        splashDropInst.setMatrixAt(i, _scratchDummy.matrix)
       }
-      _scratchDummy.rotation.set(0, 0, 0)
-      _scratchDummy.updateMatrix()
-      splashDropInst.setMatrixAt(i, _scratchDummy.matrix)
+    } else {
+      splashDropInst.visible = true
+      splashDropInst.count = SPLASH_DROP_COUNT
+      const omegaNorm = clamp01(wheelOmega / 2.6)
+      const wheelRadius = 1.62
+      const rimSpeed = wheelOmega * wheelRadius
+      for (let i = 0; i < SPLASH_DROP_COUNT; i++) {
+        // Curved bucket sheet-runoff droplets launching along descending overshot wheel arc
+        const rate = (0.75 + 0.65 * omegaNorm) * (1.0 + (i % 5) * 0.14)
+        const u = (elapsed * rate + i / SPLASH_DROP_COUNT) % 1
+        const tFlight = u * 0.48
+        const bucketTheta = 0.16 + ((i * 7) % SPLASH_DROP_COUNT) / SPLASH_DROP_COUNT * 2.15
+        const sinT = Math.sin(bucketTheta)
+        const cosT = Math.cos(bucketTheta)
+        const side = i % 2 === 0 ? -1 : 1
+        const lateralBand = ((i % 7) - 3) * 0.12
+
+        // Launch origin on outer wheel bucket rim (crown -> +Z descending face)
+        const ox = liveWheelX + lateralBand
+        const oy = MAIN_SHAFT_Y + cosT * wheelRadius
+        const oz = liveMainShaftZ + sinT * wheelRadius
+
+        // Tangential sheet-runoff velocity strictly proportional to wheelOmegaRadS
+        const vx0 = side * (0.16 + 0.34 * omegaNorm) * (0.6 + (i % 3) * 0.28)
+        const vy0 = -sinT * rimSpeed * 0.58 + 0.28 * omegaNorm * cosT
+        const vz0 = cosT * rimSpeed * 0.52 + 0.42 * omegaNorm * sinT
+
+        const px = ox + vx0 * tFlight
+        const py = Math.max(0.22, oy + vy0 * tFlight - 4.9 * tFlight * tFlight)
+        const pz = oz + vz0 * tFlight
+
+        const vx = vx0
+        const vy = vy0 - 9.8 * tFlight
+        const vz = vz0
+        _scratchDir.set(vx, vy, vz)
+        const dropSpeed = _scratchDir.length()
+        if (dropSpeed > 1e-3) {
+          _scratchDir.multiplyScalar(1 / dropSpeed)
+          if (_scratchDir.y < -0.9995) {
+            _scratchQuat.set(1, 0, 0, 0)
+          } else {
+            _scratchQuat.setFromUnitVectors(_scratchUp, _scratchDir)
+          }
+        } else {
+          _scratchQuat.identity()
+        }
+
+        const env = Math.sin(u * Math.PI)
+        const dropWidth = env * (0.45 + 0.58 * omegaNorm)
+        const dropStretch = dropWidth * (1.0 + Math.min(1.4, dropSpeed * 0.22))
+        _scratchDummy.position.set(px, py, pz)
+        _scratchDummy.quaternion.copy(_scratchQuat)
+        _scratchDummy.scale.set(dropWidth, dropStretch, dropWidth)
+        _scratchDummy.updateMatrix()
+        splashDropInst.setMatrixAt(i, _scratchDummy.matrix)
+      }
     }
     splashDropInst.instanceMatrix.needsUpdate = true
 
@@ -933,33 +1047,64 @@ export function createTayWatermillAndForgeGroup(
     )
 
     const hGlow = clamp01(snap.hearthGlow01)
-    sampleGouacheBlackbody(hGlow, mats.coalBedEmbers.emissive)
-    mats.coalBedEmbers.color.copy(_colCoalBaseCold).lerp(_colCoalBaseHot, hGlow)
-    mats.coalBedEmbers.emissiveIntensity = 0.55 + 1.85 * hGlow
+    const bellowsAir = clamp01(snap.bellowsAirflow01)
+    const hearthSurge = clamp01(hGlow + bellowsAir * 0.38)
+    sampleGouacheBlackbody(hearthSurge, mats.coalBedEmbers.emissive)
+    mats.coalBedEmbers.color.copy(_colCoalBaseCold).lerp(_colCoalBaseHot, hearthSurge)
+    mats.coalBedEmbers.emissiveIntensity = 0.55 + 1.85 * hGlow + 0.95 * bellowsAir
     if (liveEmberMat) {
       liveEmberMat.emissive.copy(mats.coalBedEmbers.emissive)
       liveEmberMat.emissiveIntensity = mats.coalBedEmbers.emissiveIntensity
     }
 
-    const draftShimmer = 0.96 + 0.04 * Math.sin(elapsed * 10.7) * Math.cos(elapsed * 6.9)
-    hearthPointLight.intensity = (0.45 + 3.2 * hGlow) * draftShimmer
+    const draftShimmer = 0.95 + 0.05 * Math.sin(elapsed * 10.7) * Math.cos(elapsed * 6.9)
+    hearthPointLight.intensity = (0.45 + 3.2 * hGlow + 1.35 * bellowsAir) * draftShimmer
 
     for (let i = 0; i < EMBER_MOTE_COUNT; i++) {
-      const u = (elapsed * (0.34 + 0.45 * hGlow + (i % 3) * 0.06) + i / EMBER_MOTE_COUNT) % 1
-      const swirl = elapsed * 1.9 + i * 1.7
-      const rad = 0.12 + 0.14 * (1 - u * 0.5)
+      const rate = 0.34 + 0.45 * hGlow + 0.55 * bellowsAir + (i % 4) * 0.06
+      const u = (elapsed * rate + i / EMBER_MOTE_COUNT) % 1
+      const swirl = elapsed * (1.9 + 1.3 * bellowsAir) + i * 1.7
+      const rad = (0.12 + 0.16 * (1 - u * 0.45)) * (1.0 + 0.35 * bellowsAir)
+      const riseSpan = 1.55 + 0.72 * bellowsAir
       _scratchDummy.position.set(
         HEARTH_X + Math.cos(swirl) * rad,
-        1.04 + u * 1.55,
+        1.04 + u * riseSpan,
         HEARTH_Z + Math.sin(swirl) * rad * 0.85,
       )
-      const s = Math.sin(u * Math.PI) * (0.3 + 0.85 * hGlow)
+      const s = Math.sin(u * Math.PI) * (0.3 + 0.85 * hGlow + 0.55 * bellowsAir)
       _scratchDummy.scale.setScalar(s)
       _scratchDummy.rotation.set(swirl, u * 3.1, 0)
       _scratchDummy.updateMatrix()
       emberMoteInst.setMatrixAt(i, _scratchDummy.matrix)
+
+      _scratchColor.copy(_colSparkVermilion).lerp(_colSparkWhiteHot, clamp01((1 - u) * (0.45 + 0.55 * hearthSurge)))
+      emberMoteInst.setColorAt(i, _scratchColor)
     }
     emberMoteInst.instanceMatrix.needsUpdate = true
+    if (emberMoteInst.instanceColor) {
+      emberMoteInst.instanceColor.needsUpdate = true
+    }
+
+    hearthShimmerMat.uniforms.uSurge01.value = hearthSurge
+    if (!options.sharedUniforms) {
+      hearthShimmerMat.uniforms.uTime.value = elapsed
+    }
+    for (let i = 0; i < HEARTH_SHIMMER_COUNT; i++) {
+      const u = (elapsed * (0.48 + 0.55 * hearthSurge + (i % 3) * 0.09) + i / HEARTH_SHIMMER_COUNT) % 1
+      const ang = (i / HEARTH_SHIMMER_COUNT) * Math.PI * 2 + elapsed * 0.45
+      const r = 0.08 + 0.18 * (i % 3) * 0.5 + u * 0.09
+      _scratchDummy.position.set(
+        HEARTH_X + Math.cos(ang) * r,
+        1.14 + u * (1.28 + 0.45 * bellowsAir),
+        HEARTH_Z + Math.sin(ang) * r * 0.8,
+      )
+      _scratchDummy.rotation.set(0, ang + Math.PI * 0.5, 0)
+      const wispEnv = Math.sin(u * Math.PI) * (0.45 + 0.75 * hearthSurge)
+      _scratchDummy.scale.set(wispEnv, wispEnv * (0.85 + 0.5 * bellowsAir), 1)
+      _scratchDummy.updateMatrix()
+      hearthShimmerInst.setMatrixAt(i, _scratchDummy.matrix)
+    }
+    hearthShimmerInst.instanceMatrix.needsUpdate = true
 
     tripHammerHelvePivot.rotation.x = -Math.max(0, snap.hammerAngleRad)
 
@@ -996,22 +1141,22 @@ export function createTayWatermillAndForgeGroup(
     if (snap.anvilImpactVelocity > 0) {
       const burstCount = Math.min(
         SPARK_COUNT,
-        Math.max(14, Math.round(12 + snap.anvilImpactVelocity * 3.6)),
+        Math.max(18, Math.round(16 + snap.anvilImpactVelocity * 4.2)),
       )
-      const speedScale = 0.85 + Math.min(1.6, snap.anvilImpactVelocity * 0.24)
+      const speedScale = 0.92 + Math.min(1.65, snap.anvilImpactVelocity * 0.26)
       for (let b = 0; b < burstCount; b++) {
         const idx = sparkCursor
         sparkCursor = (sparkCursor + 1) % SPARK_COUNT
         const az = (b / burstCount) * Math.PI * 2 + (nextSparkRand() - 0.5) * 0.45
-        const hSpeed = (1.35 + nextSparkRand() * 2.45) * speedScale
+        const hSpeed = (1.45 + nextSparkRand() * 2.65) * speedScale
         sparkActive[idx] = 1
         sparkAge[idx] = 0
-        sparkLife[idx] = 0.28 + nextSparkRand() * 0.34
+        sparkLife[idx] = 0.30 + nextSparkRand() * 0.36
         sparkPx[idx] = HAMMER_X + (nextSparkRand() - 0.5) * 0.1
         sparkPy[idx] = 0.945
         sparkPz[idx] = ANVIL_Z + (nextSparkRand() - 0.5) * 0.08
         sparkVx[idx] = Math.cos(az) * hSpeed
-        sparkVy[idx] = (0.75 + nextSparkRand() * 1.85) * speedScale
+        sparkVy[idx] = (0.85 + nextSparkRand() * 1.95) * speedScale
         sparkVz[idx] = Math.sin(az) * hSpeed
       }
     }
@@ -1020,6 +1165,7 @@ export function createTayWatermillAndForgeGroup(
     for (let i = 0; i < SPARK_COUNT; i++) {
       if (sparkActive[i] === 0) {
         _scratchDummy.position.set(HAMMER_X, 0.5, ANVIL_Z)
+        _scratchDummy.quaternion.identity()
         _scratchDummy.scale.setScalar(0)
         _scratchDummy.updateMatrix()
         sparkInst.setMatrixAt(i, _scratchDummy.matrix)
@@ -1029,6 +1175,7 @@ export function createTayWatermillAndForgeGroup(
       if (sparkAge[i] >= sparkLife[i]) {
         sparkActive[i] = 0
         _scratchDummy.position.set(HAMMER_X, 0.5, ANVIL_Z)
+        _scratchDummy.quaternion.identity()
         _scratchDummy.scale.setScalar(0)
         _scratchDummy.updateMatrix()
         sparkInst.setMatrixAt(i, _scratchDummy.matrix)
@@ -1040,11 +1187,12 @@ export function createTayWatermillAndForgeGroup(
       sparkPy[i] += sparkVy[i] * dt
       sparkPz[i] += sparkVz[i] * dt
 
-      if (sparkPy[i] < 0.265 && sparkVy[i] < 0) {
-        sparkPy[i] = 0.265
-        sparkVy[i] = -sparkVy[i] * 0.3
-        sparkVx[i] *= 0.78
-        sparkVz[i] *= 0.78
+      // Damped stone-floor bounce at y = 0.27m
+      if (sparkPy[i] < 0.27 && sparkVy[i] < 0) {
+        sparkPy[i] = 0.27
+        sparkVy[i] = -sparkVy[i] * 0.34
+        sparkVx[i] *= 0.76
+        sparkVz[i] *= 0.76
       }
 
       const life01 = sparkAge[i] / sparkLife[i]
@@ -1053,22 +1201,31 @@ export function createTayWatermillAndForgeGroup(
       const speed = _scratchDir.length()
       if (speed > 1e-3) {
         _scratchDir.multiplyScalar(1 / speed)
-        _scratchQuat.setFromUnitVectors(_scratchUp, _scratchDir)
+        if (_scratchDir.y < -0.9995) {
+          _scratchQuat.set(1, 0, 0, 0)
+        } else {
+          _scratchQuat.setFromUnitVectors(_scratchUp, _scratchDir)
+        }
       } else {
         _scratchQuat.identity()
       }
 
       _scratchDummy.position.set(sparkPx[i], sparkPy[i], sparkPz[i])
       _scratchDummy.quaternion.copy(_scratchQuat)
-      const streakStretch = Math.min(2.1, 0.55 + speed * 0.28) * fade
-      _scratchDummy.scale.set(0.85 * fade, streakStretch, 0.85 * fade)
+      // Stretch scale.y strictly proportional to speed across 0.14..0.52m
+      const streakLenM = Math.min(0.52, Math.max(0.14, 0.14 + speed * 0.068))
+      const widthScale = 0.48 + 0.62 * fade
+      _scratchDummy.scale.set(widthScale, streakLenM, widthScale)
       _scratchDummy.updateMatrix()
       sparkInst.setMatrixAt(i, _scratchDummy.matrix)
 
-      if (life01 < 0.45) {
-        _scratchColor.copy(_colSparkHot).lerp(_colSparkMid, life01 / 0.45)
+      // 4-stop HDR blackbody temperature ramp: #fff6c8 -> #ffae38 -> #e85618 -> #4a160c
+      if (life01 < 0.33) {
+        _scratchColor.copy(_colSparkWhiteHot).lerp(_colSparkGold, life01 / 0.33)
+      } else if (life01 < 0.68) {
+        _scratchColor.copy(_colSparkGold).lerp(_colSparkVermilion, (life01 - 0.33) / 0.35)
       } else {
-        _scratchColor.copy(_colSparkMid).lerp(_colSparkCool, (life01 - 0.45) / 0.55)
+        _scratchColor.copy(_colSparkVermilion).lerp(_colSparkUmber, (life01 - 0.68) / 0.32)
       }
       sparkInst.setColorAt(i, _scratchColor)
       colorDirty = true

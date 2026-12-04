@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import * as THREE from 'three'
+import { createNaHangCoupledMechanics } from './CoupledMechanics'
 import {
   createGhibliShaderUniforms,
   type NaHangTerrainAccess,
@@ -9,6 +10,7 @@ import {
   createGhibliWorldVfxDirector,
   type GhibliWorldVfxFrame,
 } from './GhibliWorldVfxDirector'
+import { createTayWatermillAndForgeGroup } from './objects/TayWatermillAndForge'
 
 function createMockTerrain(options?: {
   groundY?: number
@@ -284,5 +286,77 @@ describe('GhibliWorldVfxDirector', () => {
     // Safe no-op after dispose + idempotent double-dispose
     expect(() => director.update(1 / 60, 1.0, makeFrame({ nocturnalGlow: 0.8 }))).not.toThrow()
     expect(() => director.dispose()).not.toThrow()
+  })
+})
+
+describe('TayWatermillAndForge HDR VFX Upgrades', () => {
+  it('emits 36 HDR velocity-stretched anvil sparks with floor bounce, bellows hearth surge, and wheel-omega-gated splash droplets', () => {
+    const sharedUniforms = createGhibliShaderUniforms(42.0)
+    const workshop = createTayWatermillAndForgeGroup({ sharedUniforms })
+    const mech = createNaHangCoupledMechanics({ initialMillSluice01: 0 })
+
+    const splashInst = workshop.group.getObjectByName('tayMillWheelSplashDroplets') as THREE.InstancedMesh
+    const sparkInst = workshop.group.getObjectByName('tayForgeAnvilSparks') as THREE.InstancedMesh
+    const shimmerInst = workshop.group.getObjectByName('tayForgeHearthShimmerWisps') as THREE.InstancedMesh
+
+    expect(splashInst).toBeDefined()
+    expect(sparkInst).toBeDefined()
+    expect(shimmerInst).toBeDefined()
+    expect((sparkInst.material as THREE.MeshStandardMaterial).emissiveIntensity).toBeCloseTo(2.6, 2)
+
+    // Stopped wheel (wheelOmegaRadS < 0.02): strictly 0 active wheel splash droplets
+    workshop.updateMechanics(1 / 60, 0.5, { ...mech.snapshot, wheelOmegaRadS: 0.01 })
+    expect(splashInst.visible).toBe(false)
+    expect(splashInst.count).toBe(0)
+
+    // Spinning wheel (wheelOmegaRadS = 2.4): 36 active curved sheet-runoff droplets
+    workshop.updateMechanics(1 / 60, 1.0, {
+      ...mech.snapshot,
+      wheelOmegaRadS: 2.4,
+      flumeFlowAtWheel01: 0.9,
+      hearthGlow01: 0.5,
+      bellowsAirflow01: 0.0,
+    })
+    expect(splashInst.visible).toBe(true)
+    expect(splashInst.count).toBe(36)
+    const baseLightIntensity = workshop.hearthPointLight.intensity
+
+    // Bellows surge + anvil strike -> hearth flares brighter & HDR velocity-stretched sparks fire
+    workshop.updateMechanics(1 / 60, 1.02, {
+      ...mech.snapshot,
+      wheelOmegaRadS: 2.4,
+      hearthGlow01: 0.5,
+      bellowsAirflow01: 0.95,
+      anvilImpactVelocity: 3.5,
+    })
+    expect(workshop.hearthPointLight.intensity).toBeGreaterThan(baseLightIntensity + 0.8)
+
+    // Advance sparks and verify velocity-stretched scale.y in 0.14..0.52m and floor bounce >= 0.27m
+    const m = new THREE.Matrix4()
+    let activeSparkCount = 0
+    for (let step = 0; step < 20; step++) {
+      workshop.updateMechanics(1 / 60, 1.04 + step / 60, {
+        ...mech.snapshot,
+        wheelOmegaRadS: 2.4,
+        hearthGlow01: 0.75,
+        bellowsAirflow01: 0.6,
+        anvilImpactVelocity: 0,
+      })
+      for (let i = 0; i < sparkInst.count; i++) {
+        sparkInst.getMatrixAt(i, m)
+        const e = m.elements
+        const scaleY = Math.hypot(e[4], e[5], e[6])
+        const posY = e[13]
+        if (scaleY > 0.001) {
+          activeSparkCount++
+          expect(scaleY).toBeGreaterThanOrEqual(0.14 - 1e-4)
+          expect(scaleY).toBeLessThanOrEqual(0.52 + 1e-4)
+          expect(posY).toBeGreaterThanOrEqual(0.27 - 1e-4)
+        }
+      }
+    }
+    expect(activeSparkCount).toBeGreaterThan(10)
+
+    workshop.dispose()
   })
 })
