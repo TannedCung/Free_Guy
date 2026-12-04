@@ -287,6 +287,28 @@ describe('GhibliWorldVfxDirector', () => {
     expect(() => director.update(1 / 60, 1.0, makeFrame({ nocturnalGlow: 0.8 }))).not.toThrow()
     expect(() => director.dispose()).not.toThrow()
   })
+
+  it('routes campfires into zero-recompile GPU lantern table without adding THREE.PointLight when registerCampfireLantern is provided', () => {
+    const sharedUniforms = createGhibliShaderUniforms(42.0)
+    const terrain = createMockTerrain()
+    const registered: Array<{ x: number; y: number; z: number; color: string }> = []
+    const director = createGhibliWorldVfxDirector({
+      terrain,
+      sharedUniforms,
+      initialTier: 'balanced',
+      registerCampfireLantern: (pos, colorHex) => {
+        registered.push({ x: pos.x, y: pos.y, z: pos.z, color: colorHex })
+      },
+    })
+
+    const pointLights = director.group.children.filter((c) => c instanceof THREE.PointLight)
+    expect(pointLights.length).toBe(0)
+    expect(registered.length).toBe(DEFAULT_NA_HANG_VFX_SPEC.campfireEmitters.length)
+
+    director.update(1 / 60, 2.0, makeFrame({ nocturnalGlow: 0.85 }))
+    expect(director.getDiagnostics().campfireLightIntensity).toBeGreaterThan(1.5)
+    director.dispose()
+  })
 })
 
 describe('TayWatermillAndForge HDR VFX Upgrades', () => {

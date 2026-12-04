@@ -386,6 +386,17 @@ export interface GhibliWorldVfxOptions {
   initialTier?: GhibliVfxQualityTier
   isCaptureMode?: boolean
   vfxSpec?: GhibliVfxSpec
+  /**
+   * Optional zero-recompile GPU lantern uniform callback (`skySys.registerNocturnalLantern`).
+   * When provided, campfires register into the shared shader lantern table instead of adding
+   * dynamic `THREE.PointLight` nodes, preserving `NUM_POINT_LIGHTS === 0` across all PBR shaders.
+   */
+  registerCampfireLantern?: (
+    pos: THREE.Vector3,
+    colorHex: string,
+    baseIntensity?: number,
+    radius?: number,
+  ) => void
 }
 
 export interface GhibliWorldVfxFrame {
@@ -1373,6 +1384,7 @@ export function createGhibliWorldVfxDirector(
   const campfireBaseY = new Float32Array(campfireCount)
   const campfireBaseZ = new Float32Array(campfireCount)
   const campfireLights: THREE.PointLight[] = []
+  const registerCampfireLantern = options.registerCampfireLantern
 
   for (let c = 0; c < campfireCount; c++) {
     const cf = campfireEmitters[c]
@@ -1383,13 +1395,18 @@ export function createGhibliWorldVfxDirector(
     campfireBaseY[c] = seatedY
     campfireBaseZ[c] = cz
 
-    const light = new THREE.PointLight('#ff9838', 0, 19, 1.5)
-    light.name = `ghibli_vfx_campfire_light_${cf.id}`
-    light.castShadow = false
-    light.visible = false
-    light.position.set(cx, seatedY + 0.85, cz)
-    group.add(light)
-    campfireLights.push(light)
+    if (registerCampfireLantern) {
+      _pos.set(cx, seatedY + 0.85, cz)
+      registerCampfireLantern(_pos, '#ff9838', 2.4, 22.0)
+    } else {
+      const light = new THREE.PointLight('#ff9838', 0, 19, 1.5)
+      light.name = `ghibli_vfx_campfire_light_${cf.id}`
+      light.castShadow = false
+      light.visible = false
+      light.position.set(cx, seatedY + 0.85, cz)
+      group.add(light)
+      campfireLights.push(light)
+    }
   }
 
   const maxCampfireEmbers = Math.max(12, campfireCount * 18)
@@ -1845,16 +1862,18 @@ export function createGhibliWorldVfxDirector(
         flameCursor++
       }
 
-      // Warm nocturnal PointLight — strictly hidden during bright midday (`nocturnalGlow <= 0.08`)
+      // Warm nocturnal fire illumination — strictly gated when `nocturnalGlow <= 0.08`
       const light = campfireLights[c]
       if (nocturnalGlow > 0.08) {
         const nightRamp = smoothstep(0.08, 0.38, nocturnalGlow)
         const flicker = 0.90 + 0.10 * Math.sin(timeSec * 11.3 + c * 3.7) * Math.cos(timeSec * 7.1 + c)
         const intensity = (1.8 + 2.8 * nightRamp) * flicker * fireRainFactor
-        light.visible = true
-        light.intensity = intensity
+        if (light) {
+          light.visible = true
+          light.intensity = intensity
+        }
         if (intensity > maxCampLightIntensity) maxCampLightIntensity = intensity
-      } else {
+      } else if (light) {
         light.visible = false
         light.intensity = 0
       }

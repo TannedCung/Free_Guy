@@ -18,6 +18,8 @@ export interface GhibliPostProcessingOptions {
   initialTier?: GhibliPostQualityTier
   isConstrainedGpu?: boolean
   isCaptureMode?: boolean
+  /** Respects renderer HiDPI/iGPU MSAA policy: avoid combining 4x MSAA + DPR > 1.0 on iGPUs. */
+  useMsaa?: boolean
 }
 
 export interface GhibliPostAtmosphereFrame {
@@ -282,6 +284,7 @@ export function createGhibliPostProcessing(
 ): GhibliPostProcessingSystem {
   const { renderer, scene, camera } = options
   const captureMode = Boolean(options.isCaptureMode)
+  const allowMsaa = options.useMsaa !== false
 
   let activeTier: GhibliPostQualityTier = options.initialTier ?? 'balanced'
   let constrainedGpu = Boolean(options.isConstrainedGpu)
@@ -355,7 +358,7 @@ export function createGhibliPostProcessing(
   const ensureComposer = (): void => {
     if (composer || disposed) return
 
-    const msaaSamples = resolveMsaaSamples(renderer)
+    const msaaSamples = allowMsaa ? resolveMsaaSamples(renderer) : 0
     const hdrTarget = new THREE.WebGLRenderTarget(currentWidth, currentHeight, {
       type: THREE.HalfFloatType,
       samples: msaaSamples,

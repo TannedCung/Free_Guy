@@ -519,6 +519,10 @@ export interface NaHangDebugTelemetry {
   readonly nocturnalGlow: number
   readonly mistDensity: number
   readonly lightningFlash: number
+  readonly rendererCalls: number
+  readonly rendererTriangles: number
+  readonly pixelRatio: number
+  readonly useHardwareMsaa: boolean
 }
 
 export interface NaHangHeadlessTestApi {
@@ -1281,6 +1285,7 @@ export function World3DCanvas({
       initialTier: initTier,
       isCaptureMode,
       vfxSpec: ghibliVfxSpecJson as unknown as GhibliVfxSpec,
+      registerCampfireLantern: skySys.registerNocturnalLantern,
     })
     scene.add(worldVfxSys.group)
 
@@ -1295,6 +1300,7 @@ export function World3DCanvas({
       initialTier: initTier,
       isConstrainedGpu,
       isCaptureMode,
+      useMsaa: useHardwareMsaa,
     })
     const renderFrame = (): void => {
       postProcessSys.render()
@@ -2828,6 +2834,18 @@ export function World3DCanvas({
       },
       get lightningFlash() {
         return skySys.getLightningFlash()
+      },
+      get rendererCalls() {
+        return renderer.info.render.calls
+      },
+      get rendererTriangles() {
+        return renderer.info.render.triangles
+      },
+      get pixelRatio() {
+        return renderer.getPixelRatio()
+      },
+      get useHardwareMsaa() {
+        return useHardwareMsaa
       },
     }
     let effectDisposed = false
