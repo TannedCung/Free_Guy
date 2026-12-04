@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, useCallback, useMemo } from 'react'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import cameraPresetsJson from '@regions/na_hang/camera_presets.json' with { type: 'json' }
+import ghibliVfxSpecJson from '@regions/na_hang/ghibli_vfx_spec.json' with { type: 'json' }
 import type { DiurnalPresetId, NaHangWeatherId } from './contracts'
 import {
   CAMERA_PRESET_BUTTONS,
@@ -32,6 +33,18 @@ import {
   createGhibliVividPondsAndKoi,
   type GhibliVividPondsSystem,
 } from './GhibliVividPondsAndKoi'
+import {
+  createGhibliPostProcessing,
+  type GhibliPostAtmosphereFrame,
+  type GhibliPostProcessingSystem,
+} from './GhibliPostProcessing'
+import {
+  createGhibliWorldVfxDirector,
+  type GhibliVfxSpec,
+  type GhibliWorldVfxDiagnostics,
+  type GhibliWorldVfxFrame,
+  type GhibliWorldVfxSystem,
+} from './GhibliWorldVfxDirector'
 import {
   createNaHangSkyAndLighting,
   type SkyAndLightingSystem,
@@ -496,6 +509,14 @@ export interface NaHangDebugTelemetry {
   readonly detailGlbHydrated: boolean
   readonly vividPondCount: number
   readonly koiCount: number
+  readonly vfx: GhibliWorldVfxDiagnostics
+  readonly postComposerActive: boolean
+  readonly postBloomStrength: number
+  readonly postVignette: number
+  readonly rainIntensity: number
+  readonly nocturnalGlow: number
+  readonly mistDensity: number
+  readonly lightningFlash: number
 }
 
 export interface NaHangHeadlessTestApi {
@@ -515,6 +536,11 @@ export interface NaHangHeadlessTestApi {
 declare global {
   interface Window {
     __naHangSetPreset?: (presetId: string) => void
+    __naHangSetAtmosphere?: (
+      diurnal?: DiurnalPresetId,
+      weather?: NaHangWeatherId,
+      immediate?: boolean,
+    ) => void
     __naHangFlyImmediate?: (presetId: string) => void
     __naHangFocusArtisan?: (idOrIndex: string | number, immediate?: boolean) => boolean
     __naHangFocusMillView?: (view: MillWorkshopFocusView, immediate?: boolean) => void
@@ -837,6 +863,8 @@ interface RuntimeController {
   sunbeamsSys: GhibliSunbeamsSystem
   detailKitSys: SharedGhibliDetailKitSystem
   vividPondsSys: GhibliVividPondsSystem
+  worldVfxSys: GhibliWorldVfxSystem
+  postProcessSys: GhibliPostProcessingSystem
   assemblySys: WorldAssemblySystem
   collisionSys: WorldCollisionAndSurfaceSystem
   interactiveSys: InteractiveWorldEffectsSystem
@@ -1237,6 +1265,32 @@ export function World3DCanvas({
       initialQualityTier: initTier,
     })
     scene.add(vividPondsSys.group)
+
+    // 5D. 7-Layer GPU-Instanced Kazuo Oga World VFX Director (Petals, Smoke, Campfires, Lanterns, Mist, Rain, Spillway Spray)
+    const worldVfxSys = createGhibliWorldVfxDirector({
+      terrain: terrainAccess,
+      sharedUniforms,
+      initialTier: initTier,
+      isCaptureMode,
+      vfxSpec: ghibliVfxSpecJson as unknown as GhibliVfxSpec,
+    })
+    scene.add(worldVfxSys.group)
+
+    // 5E. Selective HDR Bloom & Kazuo Oga Filmic Grading Post-Processing (tiered + zero-GC)
+    const postProcessSys = createGhibliPostProcessing({
+      renderer,
+      scene,
+      camera,
+      width: initW,
+      height: initH,
+      pixelRatio: initDpr,
+      initialTier: initTier,
+      isConstrainedGpu,
+      isCaptureMode,
+    })
+    const renderFrame = (): void => {
+      postProcessSys.render()
+    }
 
     // 5B. Zero-GC 2.5D Surface-Height & 16m Spatial-Hash Capsule Collision Engine
     //     Fuses exact rendered `terrainSys.sampleRenderedHeight`, road/dam deckSpans, 27 `walkableDecks`, 296 `placedColliders` + forest trunks!
@@ -1795,7 +1849,7 @@ export function World3DCanvas({
         camera.lookAt(controls.target)
         controls.update()
         syncShadowUpdateCadence(false)
-      renderer.render(scene, camera)
+        renderFrame()
       } else {
         tweenStartPos.copy(camera.position)
         tweenEndPos.copy(_desiredFollowCam)
@@ -1838,7 +1892,7 @@ export function World3DCanvas({
         camera.lookAt(controls.target)
         controls.update()
         syncShadowUpdateCadence(false)
-      renderer.render(scene, camera)
+        renderFrame()
       } else {
         tweenStartPos.copy(camera.position)
         tweenEndPos.copy(_desiredFollowCam)
@@ -2146,6 +2200,7 @@ export function World3DCanvas({
         const w = host.clientWidth || 1360
         const h = host.clientHeight || 768
         renderer.setSize(w, h, false)
+        postProcessSys.setSize(w, h, targetDpr)
       }
 
       sharedUniforms.uQualityLevel.value = tier === 'fast' ? 0 : tier === 'balanced' ? 1 : 2
@@ -2194,6 +2249,8 @@ export function World3DCanvas({
       sunbeamsSys.applyQualityTier(tier)
       detailKitSys.applyQualityTier(tier)
       vividPondsSys.applyQualityTier(tier)
+      worldVfxSys.applyQualityTier(tier)
+      postProcessSys.setQualityTier(tier, isConstrainedGpu)
       kineticSys.setQualityTier?.(tier)
       avatarSys.setQualityTier?.(tier)
 
@@ -2205,6 +2262,23 @@ export function World3DCanvas({
     applyQualityTierRef.current = applySceneQualityTier
     applySceneQualityTier(qualityTierRef.current)
 
+    const worldVfxFrameScratch: GhibliWorldVfxFrame = {
+      cameraPos: camera.position,
+      rainIntensity: 0,
+      nocturnalGlow: 0,
+      spillwayDischarge01: 0.88,
+      hearthGlow01: 0.5,
+      bellowsAirflow01: 0,
+    }
+    const postAtmosphereScratch: GhibliPostAtmosphereFrame = {
+      diurnal: 'day',
+      dayFactor: 1,
+      nocturnalGlow: 0,
+      mistDensity: 0.04,
+      lightningFlash: 0,
+      timeSec: 0,
+    }
+
     const stepWorldSystems = (dt: number, absTimeSec: number): void => {
       skySys.update(dt, absTimeSec, controls.target)
       waterSys.update(dt, absTimeSec, camera.position)
@@ -2213,6 +2287,21 @@ export function World3DCanvas({
       sunbeamsSys.update(dt, absTimeSec, camera.position)
       detailKitSys.update(dt, absTimeSec, camera.position)
       vividPondsSys.update(dt, absTimeSec, camera.position)
+      const mechSnap = assemblySys.mechanics.snapshot
+      worldVfxFrameScratch.cameraPos = camera.position
+      worldVfxFrameScratch.rainIntensity = skySys.getRainIntensity()
+      worldVfxFrameScratch.nocturnalGlow = skySys.getNocturnalFactor()
+      worldVfxFrameScratch.spillwayDischarge01 = mechSnap.spillwayDischarge01
+      worldVfxFrameScratch.hearthGlow01 = mechSnap.hearthGlow01
+      worldVfxFrameScratch.bellowsAirflow01 = mechSnap.bellowsAirflow01
+      worldVfxSys.update(dt, absTimeSec, worldVfxFrameScratch)
+      postAtmosphereScratch.diurnal = skySys.getDiurnalPreset()
+      postAtmosphereScratch.dayFactor = sharedUniforms.uDayFactor.value
+      postAtmosphereScratch.nocturnalGlow = skySys.getNocturnalFactor()
+      postAtmosphereScratch.mistDensity = sharedUniforms.uMistDensity.value
+      postAtmosphereScratch.lightningFlash = skySys.getLightningFlash()
+      postAtmosphereScratch.timeSec = absTimeSec
+      postProcessSys.updateAtmosphere(postAtmosphereScratch)
       kineticSys.update(dt, absTimeSec, camera.position)
       avatarSys.update(
         dt,
@@ -2245,7 +2334,7 @@ export function World3DCanvas({
       setCinematicModeRuntime(true, bootCinemaRef.current.shotIndex, true)
     }
     syncShadowUpdateCadence(true)
-    renderer.render(scene, camera)
+    renderFrame()
 
     // Register deterministic headless capture hooks for `scripts/na_hang_ghibli/capture_gates.py`
     window.__naHangSetPreset = (rawId: string) => {
@@ -2269,13 +2358,35 @@ export function World3DCanvas({
     }
     window.__naHangSetTimePreset = (tod: DiurnalPresetId) => {
       skySys.setDiurnalPreset(tod, true)
-      sunbeamsSys.update(0, simElapsedSec, camera.position)
+      setDiurnal(tod)
+      stepWorldSystems(0, simElapsedSec)
       renderer.shadowMap.needsUpdate = true
     }
     window.__naHangSetWeather = (wth: NaHangWeatherId) => {
       skySys.setWeather(wth, true)
-      sunbeamsSys.update(0, simElapsedSec, camera.position)
+      setWeather(wth)
+      stepWorldSystems(0, simElapsedSec)
       renderer.shadowMap.needsUpdate = true
+    }
+    window.__naHangSetAtmosphere = (
+      nextDiurnal?: DiurnalPresetId,
+      nextWeather?: NaHangWeatherId,
+      immediate = true,
+    ) => {
+      if (nextDiurnal) {
+        skySys.setDiurnalPreset(nextDiurnal, immediate)
+        setDiurnal(nextDiurnal)
+      }
+      if (nextWeather) {
+        skySys.setWeather(nextWeather, immediate)
+        setWeather(nextWeather)
+      }
+      stepWorldSystems(immediate ? 1 / 60 : 0, simElapsedSec)
+      renderer.shadowMap.needsUpdate = true
+      if (immediate) {
+        syncShadowUpdateCadence(true)
+        renderFrame()
+      }
     }
     window.__naHangSetStageMode = (mode) => {
       const showDetail = mode !== 'terrain_blockout'
@@ -2283,6 +2394,7 @@ export function World3DCanvas({
       sunbeamsSys.group.visible = showDetail
       detailKitSys.group.visible = showDetail
       vividPondsSys.group.visible = showDetail
+      worldVfxSys.group.visible = showDetail
       assemblySys.group.visible = showDetail
       kineticSys.group.visible = showDetail
       avatarSys.group.visible = showDetail
@@ -2306,7 +2418,7 @@ export function World3DCanvas({
       lastCaptureSimT = simTimeSec
       simElapsedSec = simTimeSec
       syncShadowUpdateCadence(false)
-      renderer.render(scene, camera)
+      renderFrame()
     }
     window.__naHangFlyImmediate = (rawId: string) => {
       const id = (rawId in presets ? rawId : 'overview') as NaHangPresetId
@@ -2402,7 +2514,7 @@ export function World3DCanvas({
         }
         setPlayerTelemetry(playerSys.sampleTelemetry())
         syncShadowUpdateCadence(false)
-      renderer.render(scene, camera)
+        renderFrame()
         playerSys.getPosition(_playerPos)
         return {
           x: _playerPos.x,
@@ -2423,7 +2535,7 @@ export function World3DCanvas({
         simElapsedSec += 1 / 30
         stepSimulation(1 / 30, simElapsedSec)
         syncShadowUpdateCadence(false)
-      renderer.render(scene, camera)
+        renderFrame()
       },
       walkPlayerToward: (targetX, targetZ, opts) => {
         const steps = opts?.steps ?? 45
@@ -2506,7 +2618,7 @@ export function World3DCanvas({
         lastCaptureSimT = simElapsedSec
         setPlayerTelemetry(playerSys.sampleTelemetry())
         syncShadowUpdateCadence(false)
-      renderer.render(scene, camera)
+        renderFrame()
         return {
           startX,
           startY,
@@ -2555,7 +2667,7 @@ export function World3DCanvas({
         }
         lastCaptureSimT = simElapsedSec
         syncShadowUpdateCadence(false)
-      renderer.render(scene, camera)
+        renderFrame()
         return {
           triggered,
           activePrompt: interactiveSys.getActivePrompt(),
@@ -2576,7 +2688,7 @@ export function World3DCanvas({
         stepSimulation(1 / 30, simElapsedSec)
         lastCaptureSimT = simElapsedSec
         syncShadowUpdateCadence(false)
-      renderer.render(scene, camera)
+        renderFrame()
       },
       stepFrames: (frames = 10, dtStep = 1 / 30) => {
         for (let f = 0; f < Math.max(1, frames); f++) {
@@ -2585,7 +2697,7 @@ export function World3DCanvas({
         }
         lastCaptureSimT = simElapsedSec
         syncShadowUpdateCadence(false)
-      renderer.render(scene, camera)
+        renderFrame()
       },
       getState: () => {
         const hasPlayer = playerSys.getPosition(_playerPos)
@@ -2675,6 +2787,30 @@ export function World3DCanvas({
       get koiCount() {
         return vividPondsSys.activeKoiCount
       },
+      get vfx() {
+        return worldVfxSys.getDiagnostics()
+      },
+      get postComposerActive() {
+        return postProcessSys.isComposerActive()
+      },
+      get postBloomStrength() {
+        return postProcessSys.getCurrentBloomStrength()
+      },
+      get postVignette() {
+        return postProcessSys.getCurrentVignette()
+      },
+      get rainIntensity() {
+        return skySys.getRainIntensity()
+      },
+      get nocturnalGlow() {
+        return skySys.getNocturnalFactor()
+      },
+      get mistDensity() {
+        return sharedUniforms.uMistDensity.value
+      },
+      get lightningFlash() {
+        return skySys.getLightningFlash()
+      },
     }
     let effectDisposed = false
     if (isCaptureMode) {
@@ -2686,7 +2822,7 @@ export function World3DCanvas({
         if (effectDisposed) return
         stepSimulation(0, simElapsedSec)
         syncShadowUpdateCadence(false)
-      renderer.render(scene, camera)
+        renderFrame()
         window.__naHangMapReady = true
       })
     } else {
@@ -2731,6 +2867,8 @@ export function World3DCanvas({
       sunbeamsSys,
       detailKitSys,
       vividPondsSys,
+      worldVfxSys,
+      postProcessSys,
       assemblySys,
       collisionSys,
       interactiveSys,
@@ -3059,6 +3197,7 @@ export function World3DCanvas({
       camera.aspect = w / h
       camera.updateProjectionMatrix()
       renderer.setSize(w, h)
+      postProcessSys.setSize(w, h, renderer.getPixelRatio())
     }
 
     const onGlobalUserGesture = (ev: Event): void => {
@@ -3426,7 +3565,7 @@ export function World3DCanvas({
       pumpSpatialAudio(dt)
 
       syncShadowUpdateCadence(false)
-      renderer.render(scene, camera)
+      renderFrame()
       renderFrameCount++
 
       // Live rotating Compass Rose SVG update via DOM ref (`0` React re-renders, dirty-checked for 0 DOM writes when stationary)
@@ -3510,6 +3649,7 @@ export function World3DCanvas({
                     const w = host.clientWidth || 1360
                     const h = host.clientHeight || 768
                     renderer.setSize(w, h, false)
+                    postProcessSys.setSize(w, h, 0.85)
                   }
                 }
               } else {
@@ -3583,7 +3723,7 @@ export function World3DCanvas({
         stepWorldSystems(1 / 60, simElapsedSec)
         syncInteractiveWorldZeroGC(1 / 60, simElapsedSec)
         syncShadowUpdateCadence(true)
-        renderer.render(scene, camera)
+        renderFrame()
         renderFrameCount++
         if (rafId === 0) {
           rafId = requestAnimationFrame(animate)
@@ -3645,6 +3785,7 @@ export function World3DCanvas({
 
       delete window.__naHangMapReady
       delete window.__naHangSetPreset
+      delete window.__naHangSetAtmosphere
       delete window.__naHangSetCamera
       delete window.__naHangSetTimePreset
       delete window.__naHangSetWeather
@@ -3666,11 +3807,13 @@ export function World3DCanvas({
       ctrlRef.current = null
       applyQualityTierRef.current = () => {}
 
+      postProcessSys.dispose()
       audioSys.dispose()
       interactiveSys.dispose()
       playerSys.dispose()
       avatarSys.dispose()
       kineticSys.dispose()
+      worldVfxSys.dispose()
       assemblySys.dispose()
       vividPondsSys.dispose()
       detailKitSys.dispose()
