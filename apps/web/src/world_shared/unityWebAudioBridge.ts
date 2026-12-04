@@ -432,7 +432,9 @@ export function installUnityWebAudioBridge(
   let elapsedSec = 0
   let lastWallMs = typeof performance !== 'undefined' ? performance.now() : Date.now()
   let lastPumpFlushMs = 0
-  const MIN_PUMP_INTERVAL_MS = 40 // Single throttled ~25 Hz audio loop (avoids 3x sync flushes + 60-144 Hz rAF churn)
+  // Cap 120-240 Hz displays at <= 60 Hz here while NaHangSpatialAudioEngine's 31ms accumulator
+  // throttles heavy acoustic raycasting/DSP modulation to ~30 Hz (and 3x sync flushes stay eliminated).
+  const MIN_PUMP_INTERVAL_MS = 15
   let rafId: number | null = null
   let headlessIntervalId: number | null = null
 

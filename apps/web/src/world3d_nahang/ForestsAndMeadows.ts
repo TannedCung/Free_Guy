@@ -850,6 +850,7 @@ function buildBambooGeometries(): {
  */
 function buildBananaPalmGeometries(): {
   stemGeometry: THREE.BufferGeometry
+  stemLod1Geometry: THREE.BufferGeometry
   frondCrownGeometry: THREE.BufferGeometry
   frondCrownLod1Geometry: THREE.BufferGeometry
 } {

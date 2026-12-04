@@ -1382,6 +1382,8 @@ export function createNaHangKineticCorridors(
     focal: CorridorFocalId
     loop: { curve: THREE.CatmullRomCurve3; lengthM: number }
     waterY: number
+    centerX: number
+    centerZ: number
     stepParams: BurstAndCoastFishStepParams
   }> = [
     (() => {
@@ -1401,6 +1403,8 @@ export function createNaHangKineticCorridors(
         focal: 'bridge_pier_waterfront' as CorridorFocalId,
         waterY: world.RESERVOIR_WATER_Y,
         loop,
+        centerX: bcLm.x - 4,
+        centerZ: bcLm.z + 19,
         // Pre-allocated zero-GC step params object reused every frame
         stepParams: {
           dt: 0.016,
@@ -1430,6 +1434,8 @@ export function createNaHangKineticCorridors(
         focal: 'bridge_pier_waterfront' as CorridorFocalId,
         waterY: world.RESERVOIR_WATER_Y,
         loop,
+        centerX: pierLm.x + 18,
+        centerZ: pierLm.z - 3.5,
         stepParams: {
           dt: 0.016,
           elapsed: 0,
@@ -1458,6 +1464,8 @@ export function createNaHangKineticCorridors(
         focal: 'town_cafe_promenade' as CorridorFocalId,
         waterY: world.TAILRACE_WATER_Y,
         loop,
+        centerX: cafeLm.x - 19,
+        centerZ: cafeLm.z - 5,
         stepParams: {
           dt: 0.016,
           elapsed: 0,
@@ -3001,11 +3009,12 @@ export function createNaHangKineticCorridors(
     if (!headlessOnly) {
       let anyCarpNear = !hasCamPos
       if (hasCamPos) {
-        const carpCullSq = isCaptureMode ? 400 * 400 : 145 * 145
+        const carpCullDist = isCaptureMode ? 800 : 420
+        const carpCullSq = carpCullDist * carpCullDist
         for (let c = 0; c < carpLoops.length; c++) {
-          const sp = carpLoops[c].stepParams
-          const dxC = camX - sp.centerX
-          const dzC = camZ - sp.centerZ
+          const cl = carpLoops[c]
+          const dxC = camX - cl.centerX
+          const dzC = camZ - cl.centerZ
           if (dxC * dxC + dzC * dzC <= carpCullSq) {
             anyCarpNear = true
             break
