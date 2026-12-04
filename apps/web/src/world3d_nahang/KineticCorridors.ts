@@ -18,8 +18,10 @@ import * as THREE from 'three'
 import rawKineticCorridors from '@regions/na_hang/kinetic_corridors.json' with { type: 'json' }
 import type { NaHangWorldModel, Vec2XZ } from './core/worldTypes'
 import {
+  bindSharedGhibliUniforms,
   createGhibliGouacheMaterial,
   enforceGhibliGouacheMaterial,
+  getSharedGhibliNoiseLutTexture,
   sampleTravelingWindGust,
   type GhibliShaderUniforms,
 } from './GhibliMaterials'
@@ -865,6 +867,149 @@ function createBoatWakeChevronMesh(
 }
 
 /**
+ * Custom zero-GC Kazuo Oga scrolling lacy-foam shader for trailing V-wake ribbons fading aft of stern.
+ */
+function createBoatTrailingWakeShaderMaterial(
+  sharedUniforms?: GhibliShaderUniforms,
+): THREE.ShaderMaterial {
+  const uniforms: Record<string, THREE.IUniform> = {
+    uTime: sharedUniforms ? sharedUniforms.uTime : { value: 0.0 },
+    uDayFactor: sharedUniforms ? sharedUniforms.uDayFactor : { value: 1.0 },
+    uSunColor: sharedUniforms ? sharedUniforms.uSunColor : { value: new THREE.Color('#fff3d1') },
+    uNoiseLut: sharedUniforms
+      ? sharedUniforms.uNoiseLut
+      : { value: getSharedGhibliNoiseLutTexture() },
+  }
+  if (sharedUniforms) {
+    bindSharedGhibliUniforms(uniforms, sharedUniforms)
+  }
+
+  const mat = new THREE.ShaderMaterial({
+    name: 'ghibliBoatTrailingVWakeFoamMat',
+    uniforms,
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    polygonOffset: true,
+    polygonOffsetFactor: -5,
+    polygonOffsetUnits: -5,
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTime;
+      uniform float uDayFactor;
+      uniform vec3 uSunColor;
+      uniform sampler2D uNoiseLut;
+
+      varying vec2 vUv;
+
+      void main() {
+        // Scroll lacy gouache foam backward along vUv.y (0 = stern/bow, 1 = distant aft tail)
+        vec2 scrollA = vec2(vUv.x * 1.8, vUv.y * 2.6 - uTime * 0.44);
+        vec2 scrollB = vec2(vUv.x * 3.1 + 0.37, vUv.y * 4.2 - uTime * 0.68);
+        float fbm = texture2D(uNoiseLut, scrollA).g;
+        float vor = texture2D(uNoiseLut, scrollB).a;
+
+        float lacyPattern = smoothstep(0.26, 0.78, fbm * 0.62 + (1.0 - vor) * 0.38);
+        float acrossFade = pow(sin(clamp(vUv.x, 0.0, 1.0) * 3.14159265), 0.85);
+        float aftFade = smoothstep(0.0, 0.12, vUv.y) * pow(1.0 - clamp(vUv.y, 0.0, 1.0), 1.45);
+        float foamEdge = smoothstep(0.22 + vUv.y * 0.32, 0.82, fbm + acrossFade * 0.36);
+
+        float alpha = acrossFade * aftFade * (0.45 + 0.55 * lacyPattern) * foamEdge * 0.78;
+        if (alpha <= 0.01) discard;
+
+        vec3 creamFoam = vec3(0.97, 0.99, 0.98);
+        vec3 aquaRim = vec3(0.60, 0.92, 0.88);
+        vec3 col = mix(aquaRim, creamFoam, clamp(lacyPattern * 0.8 + (1.0 - vUv.y) * 0.25, 0.0, 1.0));
+        vec3 lit = col * mix(vec3(0.46, 0.56, 0.70), mix(vec3(0.95, 0.98, 0.99), uSunColor, 0.26), clamp(uDayFactor, 0.0, 1.0));
+        gl_FragColor = vec4(lit, alpha);
+      }
+    `,
+  })
+  return mat
+}
+
+/**
+ * Builds paired port/starboard Kelvin V-wake foam ribbons + central stern wash extending aft (`-Z`).
+ */
+function createBoatTrailingVWakeMesh(
+  lengthM: number,
+  spreadWidthM: number,
+  trailingWakeMat: THREE.ShaderMaterial,
+  variant: 'hao_nam_cruiser' | 'wooden_sampan' = 'wooden_sampan',
+): THREE.Mesh {
+  const isCruiser = variant === 'hao_nam_cruiser'
+  const zStern = isCruiser ? -8.6 : -3.9
+  const halfBeamM = isCruiser ? 1.82 : 0.82
+  const trailLen = lengthM * (isCruiser ? 0.95 : 0.88)
+
+  const posArr: number[] = []
+  const uvArr: number[] = []
+  const idxArr: number[] = []
+
+  const pushUvRibbon = (
+    steps: number,
+    evalCenter: (t: number) => [number, number],
+    evalHalfWidth: (t: number) => number,
+  ): void => {
+    const baseV = posArr.length / 3
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps
+      const [cx, cz] = evalCenter(t)
+      const hw = Math.max(0.05, evalHalfWidth(t))
+      posArr.push(cx - hw, 0.0, cz)
+      uvArr.push(0.0, t)
+      posArr.push(cx + hw, 0.0, cz)
+      uvArr.push(1.0, t)
+      if (i < steps) {
+        const b = baseV + i * 2
+        idxArr.push(b, b + 1, b + 3, b, b + 3, b + 2)
+      }
+    }
+  }
+
+  const segs = 14
+  // Port & Starboard flaring Kelvin V-wake arms
+  for (const side of [-1, 1]) {
+    pushUvRibbon(
+      segs,
+      (t) => [
+        side * (halfBeamM * 0.78 + Math.pow(t, 1.08) * spreadWidthM * 1.45),
+        zStern + (isCruiser ? 2.2 : 1.0) - t * trailLen,
+      ],
+      (t) => (isCruiser ? 0.52 : 0.28) * (0.42 + 1.35 * t),
+    )
+  }
+
+  // Central churning stern-wash ribbon fading smoothly behind transom
+  pushUvRibbon(
+    10,
+    (t) => [0.0, zStern - t * trailLen * 0.78],
+    (t) => halfBeamM * (0.46 + 0.52 * t),
+  )
+
+  const geo = new THREE.BufferGeometry()
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(posArr, 3))
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvArr, 2))
+  geo.setIndex(idxArr)
+  geo.computeVertexNormals()
+  geo.computeBoundingSphere()
+
+  const mesh = new THREE.Mesh(geo, trailingWakeMat)
+  mesh.name = 'boatTrailingVWake'
+  mesh.position.y = 0.048
+  mesh.renderOrder = 14
+  mesh.receiveShadow = false
+  mesh.castShadow = false
+  return mesh
+}
+
+/**
  * Builds a stylized Studio Ghibli mountain scooter + rider with conical/helmet hat and nocturnal headlamp.
  */
 function buildGhibliScooterWithRider(
@@ -914,6 +1059,9 @@ interface CruisingBoatState {
   hullNode: THREE.Object3D
   flagNode: THREE.Object3D | null
   wakeMesh: THREE.Mesh
+  trailingWakeMesh: THREE.Mesh
+  bowSprayInst: THREE.InstancedMesh
+  zBowLocal: number
   curve: THREE.CatmullRomCurve3
   lengthM: number
   waterY: number
@@ -1058,6 +1206,18 @@ export function createNaHangKineticCorridors(
   wakeMat.polygonOffsetFactor = -4
   wakeMat.polygonOffsetUnits = -4
 
+  const trailingWakeMat = createBoatTrailingWakeShaderMaterial(sharedUniforms)
+  const bowSprayGeo = new THREE.IcosahedronGeometry(0.16, 1)
+  const bowSprayMat = createGhibliGouacheMaterial({
+    color: '#f6fbfa',
+    roughness: 0.86,
+    metalness: 0.01,
+    transparent: true,
+    opacity: 0.78,
+    sharedUniforms,
+  })
+  bowSprayMat.depthWrite = false
+
   const pierLm = world.landmarks.hao_nam_pier
   const lcLm = world.landmarks.lang_chai_floating_village
   const bcLm = world.landmarks.be_ca_fish_cages
@@ -1148,6 +1308,22 @@ export function createNaHangKineticCorridors(
     )
     built.group.add(wakeMesh)
 
+    const trailingWakeMesh = createBoatTrailingVWakeMesh(
+      isCruiser ? 18.6 : 8.4,
+      isCruiser ? 4.2 : 2.05,
+      trailingWakeMat,
+      variant,
+    )
+    built.group.add(trailingWakeMesh)
+
+    const bowSprayCount = isCruiser ? 8 : 6
+    const bowSprayInst = new THREE.InstancedMesh(bowSprayGeo, bowSprayMat, bowSprayCount)
+    bowSprayInst.name = 'boatBowSprayPuffs'
+    bowSprayInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
+    bowSprayInst.frustumCulled = false
+    bowSprayInst.renderOrder = 15
+    built.group.add(bowSprayInst)
+
     loop.curve.getPointAt(u0, _ptB)
     const initCurv = sampleClosedCurveTangentAndCurvatureZeroGC(loop.curve, u0, _ptB, _tanA)
     const initYaw = Math.atan2(_tanA.x, _tanA.z)
@@ -1171,7 +1347,14 @@ export function createNaHangKineticCorridors(
           const dGeos = new Set<THREE.BufferGeometry>()
           const dMats = new Set<THREE.Material>()
           target.traverse((node) => {
-            if (node === wakeMesh || node === flagNode) return
+            if (
+              node === wakeMesh ||
+              node === trailingWakeMesh ||
+              node === bowSprayInst ||
+              node === flagNode
+            ) {
+              return
+            }
             if (node instanceof THREE.Mesh) {
               if (node.geometry) dGeos.add(node.geometry)
               const mList = Array.isArray(node.material) ? node.material : [node.material]
@@ -1189,7 +1372,13 @@ export function createNaHangKineticCorridors(
         }
         for (let i = built.group.children.length - 1; i >= 0; i--) {
           const ch = built.group.children[i]
-          if (ch !== wakeMesh && ch !== flagNode && ch !== hullNode) {
+          if (
+            ch !== wakeMesh &&
+            ch !== trailingWakeMesh &&
+            ch !== bowSprayInst &&
+            ch !== flagNode &&
+            ch !== hullNode
+          ) {
             disposeDetached(ch)
             built.group.remove(ch)
           }
@@ -1225,6 +1414,9 @@ export function createNaHangKineticCorridors(
       hullNode,
       flagNode,
       wakeMesh,
+      trailingWakeMesh,
+      bowSprayInst,
+      zBowLocal: isCruiser ? 9.15 : 4.18,
       curve: loop.curve,
       lengthM: loop.lengthM,
       waterY,
@@ -2179,6 +2371,8 @@ export function createNaHangKineticCorridors(
     const b = boatStates[i]
     if (b.flagNode) kineticExcludedMeshes.add(b.flagNode)
     kineticExcludedMeshes.add(b.wakeMesh)
+    kineticExcludedMeshes.add(b.trailingWakeMesh)
+    kineticExcludedMeshes.add(b.bowSprayInst)
   }
   for (let i = 0; i < scooterStates.length; i++) {
     const sc = scooterStates[i]
@@ -2419,6 +2613,8 @@ export function createNaHangKineticCorridors(
   for (let i = 0; i < boatStates.length; i++) {
     const b = boatStates[i]
     kineticExcludedMeshes.add(b.wakeMesh)
+    kineticExcludedMeshes.add(b.trailingWakeMesh)
+    kineticExcludedMeshes.add(b.bowSprayInst)
     if (b.flagNode) kineticExcludedMeshes.add(b.flagNode)
     coalesceBelowJoints(b.root, b.hullNode !== b.root ? [b.hullNode] : [], {
       excludeObjects: kineticExcludedMeshes,
@@ -2781,7 +2977,11 @@ export function createNaHangKineticCorridors(
     const windDirZ = sharedUniforms?.uWindDir.value.y ?? 0.57
     const hasPlayer = Boolean(getPlayerPosition && getPlayerPosition(_playerPos))
 
-    // 1. Boats: arc-length cruise + damped yaw + wave heave/pitch/roll + flag flutter + wake pulse
+    if (!sharedUniforms) {
+      trailingWakeMat.uniforms.uTime.value = elapsedSec
+    }
+
+    // 1. Boats: arc-length cruise + damped yaw + wave heave/pitch/roll + flag flutter + wake/spray VFX
     for (let i = 0; i < boatStates.length; i++) {
       const b = boatStates[i]
       b.u = (b.u + (b.speedMps * dt) / b.lengthM) % 1.0
@@ -2818,6 +3018,45 @@ export function createNaHangKineticCorridors(
       b.wakeMesh.position.y = Math.max(0.035, 0.055 - waveHeave)
       b.wakeMesh.scale.x = 0.96 + Math.sin(elapsedSec * 2.4 + b.phaseOffset) * 0.04
       b.wakeMesh.scale.z = 0.98 + Math.cos(elapsedSec * 2.1 + b.phaseOffset) * 0.03
+
+      // Speed-coupled trailing V-wake foam ribbon & bow spray puffs (zero per-frame GC)
+      const boatSpeed01 = THREE.MathUtils.clamp(b.speedMps / 3.8, 0.0, 1.0)
+      const boatWakeActive = boatSpeed01 > 0.04
+      b.trailingWakeMesh.visible = boatWakeActive
+      b.bowSprayInst.visible = boatWakeActive
+      if (boatWakeActive) {
+        b.trailingWakeMesh.position.y = Math.max(0.032, 0.048 - waveHeave)
+        b.trailingWakeMesh.scale.x =
+          (0.72 + 0.34 * boatSpeed01) * (0.97 + Math.sin(elapsedSec * 2.6 + b.phaseOffset) * 0.035)
+        b.trailingWakeMesh.scale.z =
+          (0.55 + 0.58 * boatSpeed01) * (0.98 + Math.cos(elapsedSec * 2.2 + b.phaseOffset) * 0.03)
+        b.trailingWakeMesh.rotation.y = THREE.MathUtils.clamp(curv * b.speedMps * 4.5, -0.18, 0.18)
+
+        const isCruiser = b.variant === 'hao_nam_cruiser'
+        const sprayCount = b.bowSprayInst.count
+        for (let k = 0; k < sprayCount; k++) {
+          const side = k % 2 === 0 ? -1 : 1
+          const rate = 1.35 + 0.85 * boatSpeed01 + (k % 3) * 0.18
+          const u = (elapsedSec * rate + b.phaseOffset + k / sprayCount) % 1.0
+          const arcEnv = Math.sin(u * Math.PI)
+          const px = side * (0.14 + u * (isCruiser ? 1.48 : 0.78) * (0.55 + 0.55 * boatSpeed01))
+          const py = Math.max(
+            0.03,
+            0.08 -
+              waveHeave +
+              arcEnv * (isCruiser ? 0.62 : 0.32) * (0.45 + 0.65 * boatSpeed01) * (0.85 + 0.22 * gust),
+          )
+          const pz = b.zBowLocal - 0.15 - u * (isCruiser ? 3.2 : 1.55) * (0.6 + 0.5 * boatSpeed01)
+          const puffS = arcEnv * (isCruiser ? 1.15 : 0.68) * (0.35 + 0.75 * boatSpeed01)
+          _instPos.set(px, py, pz)
+          _instQuat.identity()
+          _instScale.set(puffS * 1.15, puffS * 0.65, puffS * 1.35)
+          _instMat4.compose(_instPos, _instQuat, _instScale)
+          b.bowSprayInst.setMatrixAt(k, _instMat4)
+        }
+        b.bowSprayInst.instanceMatrix.needsUpdate = true
+      }
+
       if (hasCamPos) {
         const dxB = camX - _ptB.x
         const dzB = camZ - _ptB.z
