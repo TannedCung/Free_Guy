@@ -159,7 +159,7 @@ namespace FreeGuy.Tests.EditMode
                 VolumeComponent comp = profile.components[i];
                 Assert.IsNotNull(comp, $"VolumeProfile component at index {i} was null (missing AddObjectToAsset serialization).");
                 Assert.IsTrue(
-                    AssetDatabase.IsSubAsset(comp),
+                    AssetDatabase.Contains(comp) && !AssetDatabase.IsMainAsset(comp),
                     $"VolumeComponent '{comp.GetType().Name}' must be persisted as a sub-asset of FreeGuy_GhibliVolumeProfile.asset.");
                 Assert.AreEqual(
                     GlobalVolumeProfileAssetPath,
