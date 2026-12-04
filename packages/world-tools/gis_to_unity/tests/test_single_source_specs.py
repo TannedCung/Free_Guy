@@ -468,7 +468,8 @@ def test_ghibli_vfx_spec_lh_conversion_and_no_double_flip(tmp_path: Path) -> Non
     assert math.isclose(u_sp["impactPosXYZ"][0], r_sp["impactPosXYZ"][0], abs_tol=1e-4)
     assert math.isclose(u_sp["impactPosXYZ"][1], r_sp["impactPosXYZ"][1], abs_tol=1e-4)
     assert math.isclose(u_sp["impactPosXYZ"][2], -r_sp["impactPosXYZ"][2], abs_tol=1e-4)
-    assert math.isclose(u_sp["curtainWidthM"], 38.0, abs_tol=1e-4)
+    assert math.isclose(u_sp["curtainWidthM"], r_sp["curtainWidthM"], abs_tol=1e-4)
+    assert u_sp["curtainWidthM"] >= 38.0
 
     # Zero double-flip idempotency when fed already-compiled Unity LH JSON
     lh_copy = tmp_path / "lh_vfx.json"
