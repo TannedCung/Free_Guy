@@ -64,7 +64,7 @@ const BATHYMETRY_LUT_RES = 512
 /** Exact 0.0m shoreline lands on integer byte 34/255 = 2.0 / 15.0 (zero shoreline quantization error) */
 const BATHY_DEPTH_MIN_M = -2.0
 const BATHY_DEPTH_SPAN_M = 15.0
-const MIST_PUFF_COUNT = 14
+const MIST_PUFF_COUNT = 58
 
 const WATER_VORONOI_LUT_RES = 256
 const WATER_VORONOI_LUT_PERIOD = 16
@@ -1064,10 +1064,10 @@ vec3 sampleGhibliSubmergedPebbleBed(
     gradSmall
   );
 
-  vec3 colOchre = ghibliSrgb(0.784, 0.616, 0.400);      // #c89d66 warm ochre
-  vec3 colTerracotta = ghibliSrgb(0.710, 0.420, 0.322); // #b56b52 muted terracotta
-  vec3 colMossJade = ghibliSrgb(0.290, 0.490, 0.369);   // #4a7d5e mossy jade
-  vec3 colSlate = ghibliSrgb(0.400, 0.459, 0.510);      // #667582 river slate
+  vec3 colOchre = vec3(0.5855, 0.3444, 0.1332);      // #c89d66 warm ochre
+  vec3 colTerracotta = vec3(0.4707, 0.1483, 0.0827); // #b56b52 muted terracotta
+  vec3 colMossJade = vec3(0.0657, 0.2082, 0.1115);   // #4a7d5e mossy jade
+  vec3 colSlate = vec3(0.1332, 0.1803, 0.2273);      // #667582 river slate
 
   vec3 pebbleCol = colOchre;
   if (cellHash < 0.27) {
@@ -1090,13 +1090,13 @@ vec3 sampleGhibliSubmergedPebbleBed(
 
   float sunPillow = clamp(0.56 - dot(pillowGrad, sunXZ) * 1.25, 0.0, 1.0);
   float mortarMask = smoothstep(0.024, 0.115, edgeDist);
-  vec3 creviceCol = ghibliSrgb(0.145, 0.310, 0.355);
+  vec3 creviceCol = vec3(0.0143, 0.0760, 0.1024);
   vec3 shadedPebbles = mix(creviceCol, pebbleCol * (0.74 + 0.46 * sunPillow), mortarMask);
 
   // Luminous pale-aqua sandbar openings (Ref 8 sunlit stream bed)
   float sandPatch = smoothstep(0.56, 0.78, ghibliFbm2D(refractXZ * 0.14 + vec2(7.3, -4.1)));
   outSandBarMask = sandPatch;
-  vec3 sunlitSandBar = ghibliSrgb(0.745, 0.914, 0.933); // #bee9ee
+  vec3 sunlitSandBar = vec3(0.5233, 0.8205, 0.8585); // #bee9ee
   vec3 bedCol = mix(shadedPebbles, sunlitSandBar, sandPatch * 0.56);
   return bedCol * mix(0.32, 1.0, dayF);
 }
@@ -1195,7 +1195,7 @@ vec3 sampleGhibliMirrorSkyCloudCanopy(
   outCanopyMask = 0.0;
   vec3 skyMidCerulean = mix(
     mix(uSkyHorizonColor, uSkyZenithColor, 0.48),
-    ghibliSrgb(0.176, 0.643, 0.812),
+    vec3(0.0219, 0.3785, 0.6324),
     0.42 * dayF
   );
   float elev01 = clamp(0.22 + max(reflDir.y, 0.0) * 0.78, 0.0, 1.0);
@@ -1215,10 +1215,10 @@ vec3 sampleGhibliMirrorSkyCloudCanopy(
   float cloudMask = smoothstep(0.50, 0.58, cloudField);
   if (cloudMask > 0.005) {
     float litGrad = cloudBase + brushTooth * 0.85;
-    vec3 cBase = mix(uSkyHorizonColor * 0.82, ghibliSrgb(0.435, 0.584, 0.698), dayF);       // #6f95b2
-    vec3 cPeriwinkle = mix(uSkyHorizonColor * 0.92, ghibliSrgb(0.588, 0.722, 0.812), dayF); // #96b8cf
-    vec3 cPearlAqua = ghibliSrgb(0.875, 0.937, 0.953);                                      // #dfeff3
-    vec3 cIvoryCrown = mix(ghibliSrgb(1.000, 0.996, 0.961), uSunColor, 0.22);               // #fffef5
+    vec3 cBase = mix(uSkyHorizonColor * 0.82, vec3(0.1602, 0.3063, 0.4534), dayF);       // #6f95b2
+    vec3 cPeriwinkle = mix(uSkyHorizonColor * 0.92, vec3(0.3109, 0.4884, 0.6324), dayF); // #96b8cf
+    vec3 cPearlAqua = vec3(0.7454, 0.8666, 0.8995);                                      // #dfeff3
+    vec3 cIvoryCrown = mix(vec3(1.0000, 0.9912, 0.9162), uSunColor, 0.22);               // #fffef5
 
     vec3 celCloud = cBase;
     celCloud = mix(celCloud, cPeriwinkle, smoothstep(0.49, 0.54, litGrad));
@@ -1242,9 +1242,9 @@ vec3 sampleGhibliMirrorSkyCloudCanopy(
 
     outCanopyMask = clamp(canopySil, 0.0, 1.0);
     if (outCanopyMask > 0.005) {
-      vec3 deepCanopyViridian = ghibliSrgb(0.137, 0.318, 0.208); // #235135 dark forest reflection
-      vec3 midCanopyMoss = ghibliSrgb(0.216, 0.431, 0.259);      // #376e42 rich green foliage
-      vec3 sunlitCanopyCrown = ghibliSrgb(0.345, 0.557, 0.282);  // #588e48 sunlit crown edge
+      vec3 deepCanopyViridian = vec3(0.0126, 0.0804, 0.0316); // #235135 dark forest reflection
+      vec3 midCanopyMoss = vec3(0.0343, 0.1570, 0.0512);      // #376e42 rich green foliage
+      vec3 sunlitCanopyCrown = vec3(0.0962, 0.2760, 0.0617);  // #588e48 sunlit crown edge
 
       float crownBand = smoothstep(0.45, 0.78, canopyNoiseA + brushTooth);
       vec3 canopyCol = mix(deepCanopyViridian, midCanopyMoss, smoothstep(0.25, 0.62, canopyNoiseA));
@@ -1467,9 +1467,9 @@ function createBeerLambertWaterMaterial(
         vec2 safeLutFlow = lutFlowLen > 0.05 ? (lutFlow / lutFlowLen) : analyticDir;
 
         float signedDepth = mix(vWaterMeta.x, lutSignedDepth, coreBlend);
-        if (signedDepth <= 0.002) discard;
-
+        float wetMask = smoothstep(0.002, 0.035, signedDepth);
         float depth = max(0.0, signedDepth);
+        float camDist = length(cameraPosition - vWorldPos);
         vec2 flowDir = normalize(mix(analyticDir, safeLutFlow, coreBlend));
         vec2 flowPerp = vec2(-flowDir.y, flowDir.x);
         vec2 smoothBasisF = analyticDir;
@@ -1579,10 +1579,11 @@ function createBeerLambertWaterMaterial(
         }
 
         // Gentle wind-rippled gouache brush normal (high mirror smoothness in sheltered coves & ponds!)
-        float camDist = length(cameraPosition - vWorldPos);
         vec3 normalW;
-        if (uQualityLevel < 1.5 && (uQualityLevel < 0.5 || camDist >= 38.0)) {
-          normalW = normalize(vec3((rA - 0.5) * 0.09, 1.0, (rB - 0.5) * 0.09));
+        if (uQualityLevel < 1.5) {
+          float calmDamp = mix(1.0, 0.46, mirrorCalm01);
+          float nScale = 0.09 * calmDamp * (0.72 + 0.48 * lowerRiverMask + 0.30 * rapidHotspot);
+          normalW = normalize(vec3((rA - 0.5) * nScale, 1.0, (rB - 0.5) * nScale));
         } else {
           float eps = 0.45;
           float rAx = mix(
@@ -1608,7 +1609,7 @@ function createBeerLambertWaterMaterial(
 
         // 4. Vivid Kazuo Oga Beer-Lambert Absorption & Lush Emerald-Jade Watercolor Tint (#44c298 -> #1c7a78):
         //    Crystal-clear shallow optical zone (depth < 2.6m) grades cleanly into deep jade & abyssal cobalt.
-        vec3 crystalAquaShoal = ghibliSrgb(0.545, 0.847, 0.910); // #8bd8e8
+        vec3 crystalAquaShoal = vec3(0.2631, 0.6940, 0.8126); // #8bd8e8
         vec3 shallowEmeraldStop = mix(uColShallowEmerald, mix(uColShallowJade, crystalAquaShoal, 0.45), uIsTailrace * 0.28);
         vec3 shallowStop = shallowEmeraldStop;
         float shallowZone01 = clamp(depth / max(0.25, uCrystalShallowDepthM), 0.0, 1.0);
@@ -1646,8 +1647,8 @@ function createBeerLambertWaterMaterial(
           float bankCanopyFbm = ghibliFbm2D(vWorldPos.xz * 0.052 + normalW.xz * 1.4 - vec2(2.7, 5.1));
           float bankBrush = ghibliBrushGrain(vWorldPos.xz * 0.28 + flowDir * (uTime * 0.08));
           float celShadowStep = smoothstep(0.49, 0.57, bankCanopyFbm + (bankBrush - 0.5) * 0.14);
-          vec3 viridianBankCollar = ghibliSrgb(0.086, 0.298, 0.255); // #164c41 lush grassy-bank reflection
-          vec3 celIndigoShadow = ghibliSrgb(0.118, 0.286, 0.408);    // #1e4968 crisp Ref 8 cel indigo shadow
+          vec3 viridianBankCollar = vec3(0.0045, 0.0697, 0.0495); // #164c41 lush grassy-bank reflection
+          vec3 celIndigoShadow = vec3(0.0091, 0.0637, 0.1391);    // #1e4968 crisp Ref 8 cel indigo shadow
           vec3 collarPigment = mix(viridianBankCollar, celIndigoShadow, 0.46 + 0.42 * celShadowStep);
           float collarStrength =
             bankCollarBand * (0.34 + 0.48 * celShadowStep) * (0.45 + 0.55 * mirrorCalm01) * uDayFactor;
@@ -1705,14 +1706,14 @@ function createBeerLambertWaterMaterial(
         waterBodyCol += vec3(0.18, 0.78, 0.74) * nightGlow *
                         (shallowFacet * 0.28 + currentRibbon * 0.52 + eddyMask * 0.42 + vorFacet * 0.08);
 
-        vec3 aeratedTurquoise = ghibliSrgb(0.608, 0.878, 0.863); // #9be0dc
+        vec3 aeratedTurquoise = vec3(0.3346, 0.7511, 0.7231); // #9be0dc
         float yCausticGate =
           smoothstep(0.10, 0.38, depth) *
           (1.0 - smoothstep(2.1, 3.4, depth)) *
           (1.0 - smoothstep(38.0, 96.0, camDist));
         if ((uQualityLevel >= 1.5 || camDist < 38.0) && uQualityLevel >= 0.5 && yCausticGate > 0.008) {
           float yLine = sampleGhibliWhiteYCaustic(vWorldPos.xz, normalW.xz, uTime);
-          vec3 yCausticWhite = mix(aeratedTurquoise, ghibliSrgb(0.975, 0.996, 0.992), 0.78);
+          vec3 yCausticWhite = mix(aeratedTurquoise, vec3(0.9458, 0.9912, 0.9825), 0.78);
           waterBodyCol = mix(
             waterBodyCol,
             yCausticWhite * diurnalRadiance,
@@ -1721,8 +1722,8 @@ function createBeerLambertWaterMaterial(
         }
 
         // Calm jade-emerald Powerhouse tailrace tint (SE of Dividing Mole) vs aerated jade-turquoise (#7fd4cf) NW plunge basin (ref_05.jpg)
-        vec3 calmPowerhouseEmerald = ghibliSrgb(0.169, 0.557, 0.525) * diurnalRadiance; // #2b8e86
-        vec3 plungeJadeTurquoise = ghibliSrgb(0.498, 0.831, 0.812) * diurnalRadiance;   // #7fd4cf
+        vec3 calmPowerhouseEmerald = vec3(0.0200, 0.2760, 0.2423) * diurnalRadiance; // #2b8e86
+        vec3 plungeJadeTurquoise = vec3(0.2157, 0.6655, 0.6324) * diurnalRadiance;   // #7fd4cf
         waterBodyCol = mix(waterBodyCol, calmPowerhouseEmerald, powerhouseCalmChannel * uDayFactor * 0.38);
         waterBodyCol = mix(
           waterBodyCol,
@@ -1772,7 +1773,7 @@ function createBeerLambertWaterMaterial(
         vec3 halfVec = normalize(sunDir + viewToCam);
         float ndh = max(dot(normalW, halfVec), 0.0);
         float tightSolarPinpoint = pow(max(ndh, 0.0001), 240.0) * 0.95 * clearSunMask;
-        vec3 warmIvoryGlint = ghibliSrgb(1.000, 0.992, 0.949); // #fffdf2
+        vec3 warmIvoryGlint = vec3(1.0000, 0.9825, 0.8912); // #fffdf2
         litWater += warmIvoryGlint * tightSolarPinpoint * (0.12 + 0.88 * uDayFactor);
 
         // Moonlit cyan-silver shimmer path at night
@@ -1810,7 +1811,7 @@ function createBeerLambertWaterMaterial(
             float aquaMask = celRib.x * calmRippleGate * 0.78;
             float coreMask = celRib.y * calmRippleGate * 0.92;
             vec3 celRimTint = mix(uColAquaHighlightRim * 0.72, uColAquaHighlightRim, uDayFactor);
-            vec3 celCoreWhite = ghibliSrgb(1.0, 1.0, 1.0) * (0.48 + 0.56 * uDayFactor);
+            vec3 celCoreWhite = vec3(1.0, 1.0, 1.0) * (0.48 + 0.56 * uDayFactor);
             litWater = mix(litWater, celRimTint, clamp(aquaMask, 0.0, 0.82));
             litWater = mix(litWater, celCoreWhite, clamp(coreMask, 0.0, 0.95));
             celRibbonAlpha = max(aquaMask * 0.72, coreMask * 0.94);
@@ -1823,15 +1824,18 @@ function createBeerLambertWaterMaterial(
         }
 
         // 7. Thin Beaded Bright-White Shoreline Lace (Ref 8) + Curved Stream Ribbons & Boulder V-Wakes (#62)
-        float brushGrain = ghibliBrushGrain(vWorldPos.xz * 0.30 + flowDir * (uTime * 0.22));
-        float beadScallop = ghibliNoise2D(vWorldPos.xz * 0.95 + flowDir * (uTime * 0.35));
-        float shoreLip =
-          (1.0 - smoothstep(0.01, 0.19, depth)) *
-          smoothstep(0.28, 0.62, beadScallop * 0.65 + brushGrain * 0.35);
-
         float shoreZone = (1.0 - smoothstep(0.05, 1.18, depth)) * smoothstep(0.02, 0.06, depth);
-        float ringWave = sin(depth * 15.5 + uTime * 2.15 + (rA - 0.5) * 1.75 + (brushGrain - 0.5) * 1.1);
-        float lapRings = smoothstep(0.56, 0.90, ringWave) * shoreZone * smoothstep(0.32, 0.74, brushGrain);
+        float shoreLip = 0.0;
+        float lapRings = 0.0;
+        if (depth < 1.25) {
+          float brushGrain = ghibliBrushGrain(vWorldPos.xz * 0.30 + flowDir * (uTime * 0.22));
+          float beadScallop = ghibliNoise2D(vWorldPos.xz * 0.95 + flowDir * (uTime * 0.35));
+          shoreLip =
+            (1.0 - smoothstep(0.01, 0.19, depth)) *
+            smoothstep(0.28, 0.62, beadScallop * 0.65 + brushGrain * 0.35);
+          float ringWave = sin(depth * 15.5 + uTime * 2.15 + (rA - 0.5) * 1.75 + (brushGrain - 0.5) * 1.1);
+          lapRings = smoothstep(0.56, 0.90, ringWave) * shoreZone * smoothstep(0.32, 0.74, brushGrain);
+        }
 
         float streamWakeBand =
           lowerRiverMask *
@@ -1894,7 +1898,7 @@ function createBeerLambertWaterMaterial(
             0.94
           );
         float alpha = clamp(
-          max(baseWaterAlpha, max(foamMask * 0.92, celRibbonAlpha * 0.90)),
+          max(baseWaterAlpha, max(foamMask * 0.92, celRibbonAlpha * 0.90)) * wetMask,
           0.0,
           0.98
         );
@@ -3431,14 +3435,14 @@ function createMirrorRicePaddyWaterMaterial(
         float rowCoord = dot(vWorldPos.xz, perpXZ) * 8.4 + sin(dot(vWorldPos.xz, tangXZ) * 0.65) * 0.26;
         float seedlingRowHint = smoothstep(0.54, 0.92, 0.5 + 0.5 * sin(rowCoord + normalW.x * 2.6)) *
                                 smoothstep(0.30, 0.90, edgeDist);
-        vec3 submergedSeedlingGreen = ghibliSrgb(0.204, 0.445, 0.235); // #34713c
+        vec3 submergedSeedlingGreen = vec3(0.0303, 0.1684, 0.0413); // #34713c
         vec3 paddyBase = mix(uColPaddySoil, uColShallowTurq, mix(0.36, 0.24, lushStage));
         paddyBase = mix(paddyBase, submergedSeedlingGreen, seedlingRowHint * mix(0.26, 0.42, lushStage));
 
         // Deep viridian-ultramarine bund & treeline reflection collar right along low grassy bờ ruộng dikes (Ref 4!)
         float bundCollar = 1.0 - smoothstep(0.06, 1.25, edgeDist);
         float collarGrain = ghibliBrushGrain(vWorldPos.xz * 0.36 + normalW.xz * 1.8);
-        vec3 indigoCollar = ghibliSrgb(0.118, 0.286, 0.408); // #1e4968
+        vec3 indigoCollar = vec3(0.0091, 0.0637, 0.1391); // #1e4968
         vec3 collarPigment = mix(uColBundCollar, indigoCollar, 0.38 + 0.28 * collarGrain);
         paddyBase = mix(paddyBase, collarPigment, bundCollar * (0.56 + 0.22 * collarGrain));
 
@@ -3478,7 +3482,7 @@ function createMirrorRicePaddyWaterMaterial(
           float yFade = (1.0 - smoothstep(14.0, 28.0, camDist)) * smoothstep(0.10, 0.45, edgeDist);
           litPaddy = mix(
             litPaddy,
-            ghibliSrgb(0.92, 0.99, 0.98) * diurnalRadiance,
+            vec3(0.8324, 0.9781, 0.9565) * diurnalRadiance,
             clamp(yLine * yFade * uDayFactor * clearSunMask * 0.24, 0.0, 0.25)
           );
         }
@@ -3486,7 +3490,7 @@ function createMirrorRicePaddyWaterMaterial(
         // 3. Delicate Kazuo Oga Dancing Water Sun-Sparkles (#fffdf2, Ref 6 — zero wide Phong smudge!)
         vec3 halfVec = normalize(sunDir + viewToCam);
         float ndh = max(dot(normalW, halfVec), 0.0);
-        vec3 warmIvoryGlint = ghibliSrgb(1.000, 0.992, 0.949); // #fffdf2
+        vec3 warmIvoryGlint = vec3(1.0000, 0.9825, 0.8912); // #fffdf2
         litPaddy += warmIvoryGlint * pow(max(ndh, 0.0001), 260.0) * 0.85 * clearSunMask * uDayFactor;
 
         float sparkleFade = (1.0 - smoothstep(45.0, uQualityLevel < 1.5 ? 75.0 : 210.0, camDist)) * smoothstep(0.18, 0.75, edgeDist);
@@ -3502,7 +3506,7 @@ function createMirrorRicePaddyWaterMaterial(
 
         // Thin damp meniscus gleam right where water kisses the grassy bờ ruộng bund
         float meniscus = (1.0 - smoothstep(0.01, 0.14, edgeDist)) * smoothstep(0.35, 0.78, collarGrain);
-        litPaddy = mix(litPaddy, ghibliSrgb(0.86, 0.94, 0.90) * diurnalRadiance, meniscus * 0.36 * uDayFactor);
+        litPaddy = mix(litPaddy, vec3(0.7176, 0.8727, 0.7931) * diurnalRadiance, meniscus * 0.36 * uDayFactor);
 
         litPaddy = applyGhibliAerialPerspective(litPaddy, vWorldPos, 1.0);
         float alpha = clamp(0.88 + 0.10 * mirrorWeight, 0.0, 0.97);
@@ -3955,7 +3959,7 @@ function createBabblingMountainStreamMaterial(
         } else {
           float bedN = ghibliFbm2D(refractXZ * 0.28);
           sandBarMask = smoothstep(0.55, 0.78, bedN);
-          pebbleBed = mix(ghibliSrgb(0.42, 0.48, 0.44), ghibliSrgb(0.76, 0.62, 0.42), bedN) * mix(0.32, 1.0, uDayFactor);
+          pebbleBed = mix(vec3(0.1483, 0.1989, 0.1643), vec3(0.5468, 0.3494, 0.1483), bedN) * mix(0.32, 1.0, uDayFactor);
         }
 
         vec3 streamAqua = mix(uColShallowTurq, uColCrystalAqua, 0.48 + 0.34 * sandBarMask);
@@ -3966,7 +3970,7 @@ function createBabblingMountainStreamMaterial(
         float canopyShadowNoise = ghibliFbm2D(vWorldPos.xz * 0.095 + normalW.xz * 1.1);
         float bankShadeBias = (1.0 - bankDist01) * 0.26;
         float celIndigoBand = smoothstep(0.52, 0.59, canopyShadowNoise + bankShadeBias);
-        vec3 celIndigoCol = ghibliSrgb(0.118, 0.286, 0.408); // #1e4968
+        vec3 celIndigoCol = vec3(0.0091, 0.0637, 0.1391); // #1e4968
         streamCol = mix(streamCol, mix(streamCol * 0.48, celIndigoCol, 0.68), celIndigoBand * 0.66 * uDayFactor);
 
         float diurnalRadiance = mix(0.38, 1.0, smoothstep(0.02, 0.82, uDayFactor));
@@ -3979,7 +3983,7 @@ function createBabblingMountainStreamMaterial(
           float yLine = sampleGhibliWhiteYCaustic(vWorldPos.xz * 1.25, normalW.xz, uTime * 1.15);
           litStream = mix(
             litStream,
-            ghibliSrgb(0.96, 1.0, 0.99) * diurnalRadiance,
+            vec3(0.9141, 1.0000, 0.9781) * diurnalRadiance,
             clamp(yLine * (1.0 - celIndigoBand * 0.65) * uDayFactor * clearSunMask * 0.42, 0.0, 0.42)
           );
         }
@@ -4021,7 +4025,7 @@ function createBabblingMountainStreamMaterial(
           ? sampleStreamBoulderVWakes(vWorldPos.xz * 1.35, flowDir, perpDir, uTime * 1.15)
           : vec2(0.0);
 
-        vec3 aeratedTurq = ghibliSrgb(0.608, 0.878, 0.863); // #9be0dc
+        vec3 aeratedTurq = vec3(0.3346, 0.7511, 0.7231); // #9be0dc
         float turqHalo = clamp(
           boulderWake.x * 0.72 + curvedRibbon * 0.46 + steppedRiffle * 0.52,
           0.0,
@@ -4045,7 +4049,7 @@ function createBabblingMountainStreamMaterial(
         float ndh = max(dot(normalW, halfVec), 0.0);
         if (uQualityLevel >= 0.5 && camDist < 140.0) {
           float sp = ghibliOgaDancingSparkles(vWorldPos.xz + normalW.xz, perpDir, 2.8, uTime * 1.2, 5.1);
-          litStream += ghibliSrgb(1.0, 0.992, 0.949) * sp * (pow(max(ndh, 0.0001), 18.0) + 0.24) * clearSunMask * uDayFactor * 0.65;
+          litStream += vec3(1.0000, 0.9825, 0.8912) * sp * (pow(max(ndh, 0.0001), 18.0) + 0.24) * clearSunMask * uDayFactor * 0.65;
         }
 
         litStream = applyGhibliAerialPerspective(litStream, vWorldPos, 1.0);

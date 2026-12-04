@@ -565,8 +565,8 @@ Shader "FreeGuy/GhibliWaterBeerLambert"
                     }
                 }
 
-                // STRICT DRY-LAND CLIP: 92m reservoir & 42m tailrace NEVER bleed over shores, dam, or downstream valleys!
-                clip(signedDepthM + 0.05);
+                // Smooth shoreline alpha feathering (dry-land triangles already trimmed in FreeGuyRegionImporter);
+                // omitting clip() preserves hardware Early-Z / Hi-Z across the reservoir and river!
                 float depthM = max(0.0, signedDepthM);
 
                 // Smooth flow vector (Unity LH: reservoir drifts gently SW toward weir/intake; Sông Gâm surges SW)
@@ -600,12 +600,12 @@ Shader "FreeGuy/GhibliWaterBeerLambert"
                 // 1. Lush Slackwater Emerald-Jade Beer-Lambert Optical Absorption:
                 //    Crystal shallow emerald (#44c298) -> deep jade (#1c7a78) for signedDepthM < 2.6,
                 //    transitioning cleanly into mid river teal (#1e8898) -> deep cobalt-emerald (#155373).
-                half3 emeraldShallow   = GhibliSRGB(0.267, 0.761, 0.596); // #44c298
-                half3 deepJade         = GhibliSRGB(0.110, 0.478, 0.471); // #1c7a78
-                half3 vividTurqPigment = GhibliSRGB(0.349, 0.796, 0.769); // #59cbc4
-                half3 crystalAquaShoal = GhibliSRGB(0.545, 0.847, 0.910); // #8bd8e8
-                half3 midPigment       = GhibliSRGB(0.118, 0.533, 0.596); // #1e8898
-                half3 deepPigment      = GhibliSRGB(0.082, 0.325, 0.451); // #155373
+                half3 emeraldShallow   = half3(0.0547h, 0.5483h, 0.3203h); // #44c298
+                half3 deepJade         = half3(0.0078h, 0.1971h, 0.1908h); // #1c7a78
+                half3 vividTurqPigment = half3(0.0987h, 0.6054h, 0.5611h); // #59cbc4
+                half3 crystalAquaShoal = half3(0.2631h, 0.6940h, 0.8126h); // #8bd8e8
+                half3 midPigment       = half3(0.0091h, 0.2505h, 0.3203h); // #1e8898
+                half3 deepPigment      = half3(0.0041h, 0.0844h, 0.1735h); // #155373
 
                 float jadeT = saturate(effectiveDepthM / 2.6);
                 half3 slackwaterJade = lerp(emeraldShallow, deepJade, (half)smoothstep(0.0, 1.0, jadeT));
@@ -730,8 +730,8 @@ Shader "FreeGuy/GhibliWaterBeerLambert"
                     float bankBrush = GhibliBrushGrain(IN.positionWS.xz * 0.28 + flowDir * (_FreeGuyTime * 0.08));
                     // Crisp cel-stepped overhanging foliage shadow pockets (Ref 8) + soft shoreline viridian collar (Ref 4 & 6)
                     float celShadowStep = smoothstep(0.49, 0.57, bankCanopyFbm + (bankBrush - 0.5) * 0.14);
-                    half3 viridianBankCollar = GhibliSRGB(0.086, 0.298, 0.255); // #164c41 lush grassy-bank reflection
-                    half3 celIndigoShadow    = GhibliSRGB(0.118, 0.286, 0.408); // #1e4968 crisp Ref 8 cel indigo shadow
+                    half3 viridianBankCollar = half3(0.0045h, 0.0697h, 0.0495h); // #164c41 lush grassy-bank reflection
+                    half3 celIndigoShadow    = half3(0.0091h, 0.0637h, 0.1391h); // #1e4968 crisp Ref 8 cel indigo shadow
 
                     half3 collarPigment = lerp(viridianBankCollar, celIndigoShadow, (half)(0.46 + 0.42 * celShadowStep));
                     float collarStrength = bankCollarBand * (0.30 + 0.42 * celShadowStep) * (0.45 + 0.55 * mirrorCalm01) * dayF;
@@ -739,9 +739,9 @@ Shader "FreeGuy/GhibliWaterBeerLambert"
                 }
 
                 // 3. Diurnal & Magical Studio Ghibli Spirit-River Night Illumination
-                half3 nightShallow = GhibliSRGB(0.18, 0.62, 0.58);
-                half3 nightMid     = GhibliSRGB(0.09, 0.38, 0.44);
-                half3 nightDeep    = GhibliSRGB(0.04, 0.18, 0.28);
+                half3 nightShallow = half3(0.0230h, 0.3494h, 0.3017h);
+                half3 nightMid     = half3(0.0050h, 0.1190h, 0.1643h);
+                half3 nightDeep    = half3(0.0008h, 0.0230h, 0.0608h);
                 half3 nightWaterBody = lerp(nightMid, nightShallow, (half)exp(-effectiveDepthM * 0.65));
                 nightWaterBody = lerp(nightWaterBody, nightDeep, (half)(tDeep * 0.85));
 
@@ -751,10 +751,10 @@ Shader "FreeGuy/GhibliWaterBeerLambert"
                 float vorFacet = smoothstep(0.58, 0.86, vor);
                 float shallowCaustic = vorFacet * exp(-effectiveDepthM * 0.55);
                 waterCol += colShallow * (half)(shallowCaustic * 0.20 * dayF * (1.0 - overcast * 0.6));
-                waterCol += GhibliSRGB(0.32, 0.84, 0.80) * (half)(nightGlow * (shallowCaustic * 0.18 + currentRibbon * 0.36));
+                waterCol += half3(0.0815h, 0.6814h, 0.6121h) * (half)(nightGlow * (shallowCaustic * 0.18 + currentRibbon * 0.36));
 
                 // Luminous aerated turquoise (#9be0dc) river & stream current ribbons in daylight
-                half3 aeratedTurquoise = GhibliSRGB(0.608, 0.878, 0.863); // #9be0dc
+                half3 aeratedTurquoise = half3(0.3346h, 0.7511h, 0.7231h); // #9be0dc
                 half3 streamTint = lerp(colShallow, aeratedTurquoise, 0.52h) * (half)dayRadiance;
                 waterCol = lerp(waterCol, streamTint, (half)clamp(currentRibbon * 0.50 * dayF, 0.0, 0.48));
 
@@ -781,7 +781,7 @@ Shader "FreeGuy/GhibliWaterBeerLambert"
                     if (yCausticFade > 0.01 && (quality >= 1.5 || camDist < 38.0))
                     {
                         float yLine = SampleGhibliWhiteYCaustic(IN.positionWS.xz, nWS.xz, _FreeGuyTime);
-                        half3 yCausticWhite = lerp(aeratedTurquoise, GhibliSRGB(0.975, 0.996, 0.992), 0.78h);
+                        half3 yCausticWhite = lerp(aeratedTurquoise, half3(0.9458h, 0.9912h, 0.9825h), 0.78h);
                         waterCol = lerp(
                             waterCol,
                             yCausticWhite,
@@ -800,8 +800,8 @@ Shader "FreeGuy/GhibliWaterBeerLambert"
                         float fishLayerB = SampleShallowFishSchoolLayer(rotFishXZ, 3.85, 2.7) * 0.85;
                         float fishMask = saturate(max(fishLayerA, fishLayerB)) * fishEnv;
 
-                        half3 deepFishTeal = GhibliSRGB(0.039, 0.196, 0.247);
-                        half3 dorsalGlint  = GhibliSRGB(0.098, 0.314, 0.325);
+                        half3 deepFishTeal = half3(0.0008h, 0.0277h, 0.0461h);
+                        half3 dorsalGlint  = half3(0.0060h, 0.0782h, 0.0844h);
                         half3 fishCol = lerp(deepFishTeal, dorsalGlint, (half)(saturate(causticDapple) * 0.35 * dayF));
                         float depthVeil = lerp(0.44, 0.24, saturate((effectiveDepthM - 0.5) / 3.8));
                         waterCol = lerp(waterCol, fishCol, (half)(fishMask * depthVeil * lerp(0.55, 1.0, dayF)));
@@ -820,8 +820,8 @@ Shader "FreeGuy/GhibliWaterBeerLambert"
                     float lanternField = saturate(max(lanternPool * 0.92, shallowLantern * (0.34 + 0.66 * shoalMask))) * lanternGate * lanternNoise;
                     if (lanternField > 0.005)
                     {
-                        half3 honeyAmber = GhibliSRGB(1.000, 0.722, 0.302); // #ffb84d
-                        half3 amberCore  = GhibliSRGB(1.000, 0.860, 0.520);
+                        half3 honeyAmber = half3(1.0000h, 0.4884h, 0.0718h); // #ffb84d
+                        half3 amberCore  = half3(1.0000h, 0.7176h, 0.2373h);
                         half3 lanternCol = lerp(honeyAmber, amberCore, (half)smoothstep(0.45, 0.95, lanternField));
                         waterCol = lerp(waterCol, lanternCol, (half)clamp(lanternField * 0.64, 0.0, 0.64));
                         waterCol += honeyAmber * (half)(lanternField * 0.28);
@@ -861,11 +861,11 @@ Shader "FreeGuy/GhibliWaterBeerLambert"
 
                 // Tight crisp solar reflection pinpoint ONLY (no wide pow(ndh, 26) specular smudge!)
                 float tightSolarPinpoint = pow(max(ndh, 0.0001), 240.0) * 0.92 * clearSunMask;
-                waterCol += GhibliSRGB(1.0, 0.992, 0.949) * (half)(tightSolarPinpoint * (0.12 + 0.88 * dayF));
+                waterCol += half3(1.0000h, 0.9825h, 0.8912h) * (half)(tightSolarPinpoint * (0.12 + 0.88 * dayF));
 
                 // Moonlit silver-aqua shimmer path at night
                 float moonShimmer = pow(max(ndh, 0.0001), 110.0) * 0.52 * nightGlow * clearSunMask;
-                waterCol += GhibliSRGB(0.52, 0.88, 0.95) * (half)moonShimmer;
+                waterCol += half3(0.2373h, 0.7549h, 0.8933h) * (half)moonShimmer;
 
                 float sparkleRangeFade = (quality < 1.5)
                     ? (1.0 - smoothstep(95.0, 220.0, camDist))
@@ -881,8 +881,8 @@ Shader "FreeGuy/GhibliWaterBeerLambert"
                     float sparkles = GhibliOgaDancingSparkle(IN.positionWS.xz + nWS.xz * 1.7, rippleCrestAxis, 3.85, _FreeGuyTime, 1.0)
                         + GhibliOgaDancingSparkle(IN.positionWS.xz - nWS.xz * 1.3, rippleCrestAxis, 6.40, _FreeGuyTime * 0.88, 2.7) * 0.85;
 
-                    half3 warmIvoryGlint = GhibliSRGB(1.000, 0.992, 0.949); // #fffdf2 exact Ref 6 warm ivory glint
-                    half3 sparkleTint = lerp(GhibliSRGB(0.62, 0.94, 0.98), lerp(warmIvoryGlint, sunCol, 0.22h), (half)dayF);
+                    half3 warmIvoryGlint = half3(1.0000h, 0.9825h, 0.8912h); // #fffdf2 exact Ref 6 warm ivory glint
+                    half3 sparkleTint = lerp(half3(0.3494h, 0.8727h, 0.9565h), lerp(warmIvoryGlint, sunCol, 0.22h), (half)dayF);
                     waterCol += sparkleTint * (half)(sparkles * sunCorridor * sparkleDistFade * clearSunMask * (0.32 + 0.88 * dayF));
                 }
 
@@ -904,10 +904,10 @@ Shader "FreeGuy/GhibliWaterBeerLambert"
                     celRimMask  = smoothstep(0.685, 0.715, rSignal) * sunRibbonGate;
                     celCoreMask = smoothstep(0.755, 0.785, rSignal) * sunRibbonGate;
 
-                    half3 celAquaRim = GhibliSRGB(0.620, 0.941, 0.902); // #9ef0e6
+                    half3 celAquaRim = half3(0.3494h, 0.8748h, 0.7970h); // #9ef0e6
                     half3 celCoreWhite = half3(1.0h, 1.0h, 1.0h);       // #ffffff
-                    half3 rimLit = lerp(GhibliSRGB(0.45, 0.78, 0.78), celAquaRim, (half)smoothstep(0.08, 0.65, dayF));
-                    half3 coreLit = lerp(GhibliSRGB(0.78, 0.94, 0.96), celCoreWhite, (half)smoothstep(0.08, 0.65, dayF));
+                    half3 rimLit = lerp(half3(0.1726h, 0.5789h, 0.5789h), celAquaRim, (half)smoothstep(0.08, 0.65, dayF));
+                    half3 coreLit = lerp(half3(0.5789h, 0.8727h, 0.9141h), celCoreWhite, (half)smoothstep(0.08, 0.65, dayF));
                     waterCol = lerp(waterCol, rimLit, (half)(celRimMask * 0.85));
                     waterCol = lerp(waterCol, coreLit, (half)(celCoreMask * 0.95));
                 }
@@ -937,7 +937,7 @@ Shader "FreeGuy/GhibliWaterBeerLambert"
                 }
 
                 // Aerated turquoise (#9be0dc / #9ef0e6) under-foam halo beneath boulder V-wakes & shoreline cel-foam collars
-                half3 celFoamCollarAqua = GhibliSRGB(0.620, 0.941, 0.902); // #9ef0e6
+                half3 celFoamCollarAqua = half3(0.3494h, 0.8748h, 0.7970h); // #9ef0e6
                 float turqUnderlay = clamp(boulderWake.x * 0.68 + currentRibbon * 0.35 + celCollarOuter * 0.85, 0.0, 0.86);
                 waterCol = lerp(waterCol, lerp(aeratedTurquoise, celFoamCollarAqua, (half)celCollarOuter) * (half)dayRadiance, (half)(turqUnderlay * (0.28 + 0.58 * dayF)));
 
@@ -950,7 +950,7 @@ Shader "FreeGuy/GhibliWaterBeerLambert"
 
                 half3 crispGouacheWhite = lerp((half3)_FoamColor.rgb, half3(1.0h, 1.0h, 1.0h), 0.75h); // #ffffff
                 half3 dayFoam = crispGouacheWhite * (half)lerp(0.78, 1.0, overcast * 0.35);
-                half3 nightFoam = GhibliSRGB(0.46, 0.80, 0.84);
+                half3 nightFoam = half3(0.1812h, 0.6121h, 0.6814h);
                 half3 foamRadiance = lerp(nightFoam, dayFoam, (half)smoothstep(0.06, 0.68, dayF));
                 waterCol = lerp(waterCol, foamRadiance, (half)foamFactor);
 

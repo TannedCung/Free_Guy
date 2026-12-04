@@ -9168,10 +9168,9 @@ export function assembleNaHangWorld(options: WorldAssemblyOptions): WorldAssembl
       animatedUpdaters[i](dt, elapsed)
     }
 
-    const artisanCullSq = isCaptureMode
-      ? 420 * 420
-      : currentQualityTier === 'high'
-        ? 130 * 130
+    const artisanCullSq =
+      isCaptureMode || currentQualityTier === 'high'
+        ? 420 * 420
         : currentQualityTier === 'balanced'
           ? 80 * 80
           : 68 * 68

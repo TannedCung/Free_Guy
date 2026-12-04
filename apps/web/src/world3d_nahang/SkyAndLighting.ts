@@ -443,17 +443,129 @@ function lerpAtmosphereState(
   out.lightningChance = a.lightningChance + (b.lightningChance - a.lightningChance) * s
 }
 
+interface BakedCumulusCard {
+  readonly texture: THREE.DataTexture
+  readonly geometry: THREE.BufferGeometry
+}
+
+function buildTightCloudCardGeometry(data: Uint8Array, size: number): THREE.BufferGeometry {
+  // Collect leftmost & rightmost opaque pixels per scanline in exact DataTexture UV space (flipY=false)
+  const pts: Array<[number, number]> = []
+  for (let py = 0; py < size; py++) {
+    const row = py * size
+    let minPx = size
+    let maxPx = -1
+    for (let px = 0; px < size; px++) {
+      if (data[(row + px) * 4 + 3] > 3) {
+        if (px < minPx) minPx = px
+        if (px > maxPx) maxPx = px
+      }
+    }
+    if (maxPx >= minPx) {
+      const v = (py + 0.5) / size
+      pts.push([(minPx + 0.5) / size, v])
+      if (maxPx !== minPx) {
+        pts.push([(maxPx + 0.5) / size, v])
+      }
+    }
+  }
+
+  let hull: Array<[number, number]>
+  if (pts.length < 3) {
+    hull = [
+      [0, 0],
+      [1, 0],
+      [1, 1],
+      [0, 1],
+    ]
+  } else {
+    // Andrew's monotone chain -> counter-clockwise 2D convex hull in [0..1]^2 UV space
+    pts.sort((a, b) => (a[0] !== b[0] ? a[0] - b[0] : a[1] - b[1]))
+    const cross = (o: [number, number], a: [number, number], b: [number, number]): number =>
+      (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+    const lower: Array<[number, number]> = []
+    for (let i = 0; i < pts.length; i++) {
+      const p = pts[i]
+      while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], p) <= 0) {
+        lower.pop()
+      }
+      lower.push(p)
+    }
+    const upper: Array<[number, number]> = []
+    for (let i = pts.length - 1; i >= 0; i--) {
+      const p = pts[i]
+      while (upper.length >= 2 && cross(upper[upper.length - 2], upper[upper.length - 1], p) <= 0) {
+        upper.pop()
+      }
+      upper.push(p)
+    }
+    lower.pop()
+    upper.pop()
+    hull = lower.concat(upper)
+
+    // Pad hull outward by 3 texels from centroid so bilinear sampling never clips soft edges
+    let cx = 0
+    let cy = 0
+    for (let i = 0; i < hull.length; i++) {
+      cx += hull[i][0]
+      cy += hull[i][1]
+    }
+    cx /= hull.length
+    cy /= hull.length
+    const pad = 3.0 / size
+    for (let i = 0; i < hull.length; i++) {
+      const dx = hull[i][0] - cx
+      const dy = hull[i][1] - cy
+      const len = Math.hypot(dx, dy) || 1
+      hull[i] = [
+        Math.max(0, Math.min(1, hull[i][0] + (dx / len) * pad)),
+        Math.max(0, Math.min(1, hull[i][1] + (dy / len) * pad)),
+      ]
+    }
+  }
+
+  const n = hull.length
+  const positions = new Float32Array(n * 3)
+  const normals = new Float32Array(n * 3)
+  const uvs = new Float32Array(n * 2)
+  for (let i = 0; i < n; i++) {
+    const u = hull[i][0]
+    const v = hull[i][1]
+    positions[i * 3] = u - 0.5
+    positions[i * 3 + 1] = v - 0.5
+    positions[i * 3 + 2] = 0
+    normals[i * 3] = 0
+    normals[i * 3 + 1] = 0
+    normals[i * 3 + 2] = 1
+    uvs[i * 2] = u
+    uvs[i * 2 + 1] = v
+  }
+  const indices: number[] = []
+  for (let i = 1; i < n - 1; i++) {
+    indices.push(0, i, i + 1)
+  }
+
+  const geom = new THREE.BufferGeometry()
+  geom.setAttribute('position', new THREE.BufferAttribute(positions, 3))
+  geom.setAttribute('normal', new THREE.BufferAttribute(normals, 3))
+  geom.setAttribute('uv', new THREE.BufferAttribute(uvs, 2))
+  geom.setIndex(indices)
+  geom.computeBoundingSphere()
+  return geom
+}
+
 /**
- * Sculpts a `256×256` 3D Z-buffered Kazuo Oga cumulonimbus cloud cathedral texture (Ref 3 & Ref 7).
- * Uses overlapping 3D spherical cauliflower puffs + flat condensation base cut so every lobe casts
- * crisp curved cauliflower creases onto interior folds:
- *  - Red: 3D sunlit cauliflower illumination field [0..1] for 4-band gouache cel-shading
- *  - Green: interior lobe crease & brush-stroke breakup [0..1]
- *  - Blue: vertical cathedral tower elevation [0..1]
- *  - Alpha: crisp gouache poster-color cauliflower silhouette
+ * Pre-bakes a crisp `512×512` 3D Z-buffered Kazuo Oga cumulonimbus cloud cathedral sprite
+ * and its tight convex-hull card geometry ONCE at boot (Ref 3 & Ref 7):
+ *  - Red:   pre-stepped Band 4 -> Band 3 cel weight (`stepBaseToFold`)
+ *  - Green: pre-stepped Band 3 -> Band 2 cel weight (`stepFoldToPearl`)
+ *  - Blue:  pre-stepped Band 2 -> Band 1 sunlit crown weight (`stepPearlToSun`)
+ *  - Alpha: pre-stepped crisp gouache cauliflower silhouette alpha
+ * Moving the 4-band FBM/cel math into the boot bake + tight convex-hull card geometry
+ * eliminates ~50% empty-sky pixel overdraw and reduces the runtime cloud shader to a 1-tap lookup.
  */
-function createPainterlyCumulusTexture(variantSeed: number): THREE.Texture {
-  const size = 256
+function createPainterlyCumulusCard(variantSeed: number): BakedCumulusCard {
+  const size = 512
   const total = size * size
   const zBuf = new Float32Array(total).fill(-999.0)
   const nxBuf = new Float32Array(total)
@@ -619,21 +731,32 @@ function createPainterlyCumulusTexture(variantSeed: number): THREE.Texture {
       shade = Math.max(0.0, Math.min(1.0, shade))
 
       const foldDetail = Math.max(0.0, Math.min(1.0, nzBuf[idx] * 0.65 + brush * 0.35))
+      const grain = (foldDetail - 0.5) * 0.9
 
-      data[i4] = Math.round(shade * 255)
-      data[i4 + 1] = Math.round(foldDetail * 255)
-      data[i4 + 2] = Math.round(towerHeight * 255)
-      data[i4 + 3] = Math.round(alpha * 255)
+      // Pre-bake exact Kazuo Oga silhouette alpha + 4-band gouache cel weights once at startup
+      const silhouette = alpha + grain * 0.065
+      const bakedAlpha = lutSmoothstep(0.38, 0.56, silhouette)
+      const celVal = shade + grain * 0.095
+      const stepBaseToFold = lutSmoothstep(0.22, 0.265, celVal)
+      const stepFoldToPearl = lutSmoothstep(0.46, 0.505, celVal)
+      const stepPearlToSun = lutSmoothstep(0.68, 0.725, celVal)
+
+      data[i4] = Math.round(stepBaseToFold * 255)
+      data[i4 + 1] = Math.round(stepFoldToPearl * 255)
+      data[i4 + 2] = Math.round(stepPearlToSun * 255)
+      data[i4 + 3] = Math.round(bakedAlpha * 255)
     }
   }
 
-  const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat)
-  tex.wrapS = THREE.ClampToEdgeWrapping
-  tex.wrapT = THREE.ClampToEdgeWrapping
-  tex.minFilter = THREE.LinearFilter
-  tex.magFilter = THREE.LinearFilter
-  tex.needsUpdate = true
-  return tex
+  const texture = new THREE.DataTexture(data, size, size, THREE.RGBAFormat)
+  texture.wrapS = THREE.ClampToEdgeWrapping
+  texture.wrapT = THREE.ClampToEdgeWrapping
+  texture.minFilter = THREE.LinearFilter
+  texture.magFilter = THREE.LinearFilter
+  texture.generateMipmaps = false
+  texture.needsUpdate = true
+  const geometry = buildTightCloudCardGeometry(data, size)
+  return { texture, geometry }
 }
 
 let cachedSkyCathedralLut: THREE.DataTexture | null = null
@@ -1000,8 +1123,9 @@ function createCumulusCloudMaterial(
     uCloudPearlTint: { value: cloudPearlTint },
     uCloudPeriwinkleTint: { value: cloudPeriwinkleTint },
     uCloudUndersideTint: { value: cloudUndersideTint },
-    uCloudOpacityScale: { value: 0.92 },
-    uLightningFlash: { value: 0.0 },
+    uCloudAlphaScale: { value: 0.975 },
+    uSunRimTint: { value: new THREE.Color('#fff3d1') },
+    uLightningBoost: { value: new THREE.Color(0, 0, 0) },
   }
   bindSharedGhibliUniforms(uniforms, sharedUniforms)
 
@@ -1015,66 +1139,54 @@ function createCumulusCloudMaterial(
     side: THREE.FrontSide,
     vertexShader: /* glsl */ `
       varying vec2 vUv;
-      varying vec3 vWorldPos;
+      varying float vSunRim;
+      varying float vHorizonBlend;
+      uniform vec3 uSunDirection;
       void main() {
         vUv = uv;
         vec4 wp = modelMatrix * vec4(position, 1.0);
-        vWorldPos = wp.xyz;
+        // Evaluate smoothly-varying solar rim & distant horizon tie-in per vertex (12 verts vs 500k pixels)
+        vec3 viewDir = normalize(wp.xyz - cameraPosition);
+        float sunDot = max(dot(viewDir, normalize(uSunDirection)), 0.0);
+        float sunDot2 = sunDot * sunDot;
+        vSunRim = sunDot2 * sunDot2;
+        float dist = length(wp.xz - cameraPosition.xz);
+        vHorizonBlend = smoothstep(2100.0, 3400.0, dist) * 0.16;
         gl_Position = projectionMatrix * viewMatrix * wp;
       }
     `,
     fragmentShader: /* glsl */ `
       varying vec2 vUv;
-      varying vec3 vWorldPos;
+      varying float vSunRim;
+      varying float vHorizonBlend;
       uniform sampler2D uCloudMap;
       uniform vec3 uCloudTopTint;
       uniform vec3 uCloudPearlTint;
       uniform vec3 uCloudPeriwinkleTint;
       uniform vec3 uCloudUndersideTint;
-      uniform float uCloudOpacityScale;
-      uniform float uLightningFlash;
-      uniform vec3 uSunDirection;
-      uniform vec3 uSunColor;
+      uniform float uCloudAlphaScale;
+      uniform vec3 uSunRimTint;
+      uniform vec3 uLightningBoost;
       uniform vec3 uSkyHorizonColor;
-      uniform float uDayFactor;
-
-      vec3 softCloudRollOff(vec3 col) {
-        vec3 x = max(col, vec3(0.0));
-        vec3 over = max(x - vec3(0.97), vec3(0.0));
-        return min(x, vec3(0.97) + over / (vec3(1.0) + over * 2.5));
-      }
 
       void main() {
+        // 1-tap pre-baked Kazuo Oga 4-band gouache cumulus billboard (zero per-pixel FBM/smoothstep/pow!)
         vec4 tex = texture2D(uCloudMap, vUv);
-        float grain = (tex.g - 0.5) * 0.9;
-
-        // Crisp-edged Kazuo Oga cauliflower poster-color silhouette from pre-baked DataTexture (zero ALU noise!)
-        float silhouette = tex.a + grain * 0.065;
-        float alpha = clamp(smoothstep(0.38, 0.56, silhouette) * min(1.0, uCloudOpacityScale * 1.06), 0.0, 0.99);
+        float alpha = min(tex.a * uCloudAlphaScale, 0.99);
         if (alpha < 0.02) discard;
 
-        // Stepped 4-band Kazuo Oga gouache cel-shading
-        float celVal = tex.r + grain * 0.095;
-        float stepBaseToFold = smoothstep(0.22, 0.265, celVal);
-        float stepFoldToPearl = smoothstep(0.46, 0.505, celVal);
-        float stepPearlToSun = smoothstep(0.68, 0.725, celVal);
+        vec3 cloudCol = mix(uCloudUndersideTint, uCloudPeriwinkleTint, tex.r);
+        cloudCol = mix(cloudCol, uCloudPearlTint, tex.g);
+        cloudCol = mix(cloudCol, uCloudTopTint, tex.b);
 
-        vec3 cloudCol = mix(uCloudUndersideTint, uCloudPeriwinkleTint, stepBaseToFold);
-        cloudCol = mix(cloudCol, uCloudPearlTint, stepFoldToPearl);
-        cloudCol = mix(cloudCol, uCloudTopTint, stepPearlToSun);
+        cloudCol += uSunRimTint * (0.04 + 0.10 * tex.b) * vSunRim;
+        cloudCol += uLightningBoost * tex.g;
+        cloudCol = mix(cloudCol, uSkyHorizonColor, vHorizonBlend * (1.0 - tex.b * 0.78));
 
-        // Delicate warm sunlight lining on sunlit crowns
-        vec3 viewDir = normalize(vWorldPos - cameraPosition);
-        float sunRim = pow(max(dot(viewDir, normalize(uSunDirection)), 0.0), 4.0);
-        cloudCol += uSunColor * sunRim * (0.04 + 0.10 * stepPearlToSun) * (0.3 + 0.7 * uDayFactor);
-        cloudCol += vec3(0.75, 0.84, 1.0) * uLightningFlash * stepFoldToPearl * 0.50;
+        vec3 over = max(cloudCol - vec3(0.97), vec3(0.0));
+        cloudCol = min(cloudCol, vec3(0.97) + over / (vec3(1.0) + over * 2.5));
 
-        // Subtle atmospheric horizon tie-in on lowest base while keeping cauliflower crowns razor-crisp
-        float dist = length(vWorldPos.xz - cameraPosition.xz);
-        float horizonBlend = smoothstep(2100.0, 3400.0, dist) * 0.16 * (1.0 - stepPearlToSun * 0.78);
-        cloudCol = mix(cloudCol, uSkyHorizonColor, horizonBlend);
-
-        gl_FragColor = vec4(softCloudRollOff(cloudCol), alpha);
+        gl_FragColor = vec4(cloudCol, alpha);
         #include <colorspace_fragment>
       }
     `,
@@ -1202,6 +1314,8 @@ function buildTropicalRainLines(sharedUniforms: GhibliShaderUniforms): {
   lines.frustumCulled = false
   lines.visible = false
   lines.renderOrder = 8
+  lines.matrixAutoUpdate = false
+  lines.updateMatrix()
 
   // Camera-facing cylindrical-billboard volumetric rain ribbons child for soft translucent depth
   const ribbonCount = 240
@@ -1321,6 +1435,8 @@ function buildTropicalRainLines(sharedUniforms: GhibliShaderUniforms): {
   ribbons.name = 'NaHangTropicalRainRibbons'
   ribbons.frustumCulled = false
   ribbons.renderOrder = 8
+  ribbons.matrixAutoUpdate = false
+  ribbons.updateMatrix()
   const identityMat = new THREE.Matrix4()
   for (let i = 0; i < ribbonCount; i++) {
     ribbons.setMatrixAt(i, identityMat)
@@ -1472,7 +1588,7 @@ interface NocturnalLanternEntry {
   baseIntensity: number
 }
 
-const SHADOW_FRUSTUM_HALF_M = 200
+const SHADOW_BALANCED_FRUSTUM_HALF_M = 280
 const SHADOW_SUN_DIST_M = 680.0
 const SHADOW_FOCUS_MOVE_THRESH_SQ = 22.0 * 22.0
 const SHADOW_SUN_COS_THRESH = Math.cos((0.5 * Math.PI) / 180.0)
@@ -1511,13 +1627,18 @@ export function createNaHangSkyAndLighting(options: SkyAndLightingOptions): SkyA
   sunLight.name = 'NaHangPrimarySunMoonLight'
   sunLight.castShadow = options.enableShadows ?? true
   const initialMapRes = options.shadowMapSize ?? 2048
+  let activeShadowTier: 'fast' | 'balanced' | 'high' =
+    options.enableShadows === false ? 'fast' : initialMapRes <= 1024 ? 'balanced' : 'high'
+  const highHalfShadow = Math.max(460, (terrain?.worldWidthM ?? 1000) * 0.48)
+  const initialHalfShadow =
+    activeShadowTier === 'balanced' ? SHADOW_BALANCED_FRUSTUM_HALF_M : highHalfShadow
   sunLight.shadow.mapSize.set(initialMapRes, initialMapRes)
   sunLight.shadow.camera.near = 40
-  sunLight.shadow.camera.far = 1400
-  sunLight.shadow.camera.left = -SHADOW_FRUSTUM_HALF_M
-  sunLight.shadow.camera.right = SHADOW_FRUSTUM_HALF_M
-  sunLight.shadow.camera.top = SHADOW_FRUSTUM_HALF_M
-  sunLight.shadow.camera.bottom = -SHADOW_FRUSTUM_HALF_M
+  sunLight.shadow.camera.far = 1650
+  sunLight.shadow.camera.left = -initialHalfShadow
+  sunLight.shadow.camera.right = initialHalfShadow
+  sunLight.shadow.camera.top = initialHalfShadow
+  sunLight.shadow.camera.bottom = -initialHalfShadow
   sunLight.shadow.camera.updateProjectionMatrix()
   sunLight.shadow.bias = -0.00035
   sunLight.shadow.normalBias = 0.045
@@ -1554,11 +1675,14 @@ export function createNaHangSkyAndLighting(options: SkyAndLightingOptions): SkyA
   skyDomeMesh.updateMatrix()
 
   // 3. Towering 4-Band Kazuo Oga Cumulonimbus Cloud Cathedrals & Mid-Sky Cumulus Puffs
-  const cloudTextures = [
-    createPainterlyCumulusTexture(1),
-    createPainterlyCumulusTexture(2),
-    createPainterlyCumulusTexture(3),
+  //    Pre-baked once at startup into crisp 512x512 cel-stepped RGBA sprites + tight convex-hull cards
+  const cloudCards = [
+    createPainterlyCumulusCard(1),
+    createPainterlyCumulusCard(2),
+    createPainterlyCumulusCard(3),
   ]
+  const cloudTextures = cloudCards.map((c) => c.texture)
+  const cloudGeoms = cloudCards.map((c) => c.geometry)
   const cloudMaterials = cloudTextures.map((tex) =>
     createCumulusCloudMaterial(
       sharedUniforms,
@@ -1569,7 +1693,6 @@ export function createNaHangSkyAndLighting(options: SkyAndLightingOptions): SkyA
       currentState.cloudUndersideTint
     )
   )
-  const cloudCardGeom = new THREE.PlaneGeometry(1.0, 1.0)
   const cloudsGroup = new THREE.Group()
   cloudsGroup.name = 'NaHangPainterlyCumulusClouds'
 
@@ -1599,7 +1722,7 @@ export function createNaHangSkyAndLighting(options: SkyAndLightingOptions): SkyA
     const heightM =
       tier === 2 ? widthM * (0.64 + (i % 2) * 0.06) : widthM * (0.88 + (i % 3) * 0.05)
 
-    const mesh = new THREE.Mesh(cloudCardGeom, cloudMaterials[tier])
+    const mesh = new THREE.Mesh(cloudGeoms[tier], cloudMaterials[tier])
     mesh.scale.set(widthM, heightM, 1.0)
     mesh.renderOrder = 2
     cloudsGroup.add(mesh)
@@ -1654,11 +1777,33 @@ export function createNaHangSkyAndLighting(options: SkyAndLightingOptions): SkyA
   }
 
   const syncShadowCameraToFocus = (focus: THREE.Vector3, force = false): boolean => {
+    const sunRotated =
+      !shadowFocusInitialized || currentState.sunDir.dot(lastShadowSunDir) < SHADOW_SUN_COS_THRESH
+
+    // On HIGH, keep the full ±480m valley shadow frustum anchored at valley origin (0,0,0)
+    // so the entire Na Hang valley receives live soft shadows from Overview & gameplay angles.
+    if (activeShadowTier === 'high') {
+      if (!force && shadowFocusInitialized && !sunRotated) {
+        return false
+      }
+      _shadowSunOffset.set(
+        currentState.sunDir.x * SHADOW_SUN_DIST_M,
+        Math.max(95.0, currentState.sunDir.y * SHADOW_SUN_DIST_M),
+        currentState.sunDir.z * SHADOW_SUN_DIST_M
+      )
+      sunLight.target.position.set(0, 0, 0)
+      sunLight.position.copy(_shadowSunOffset)
+      sunLight.target.updateMatrixWorld()
+      sunLight.updateMatrixWorld()
+      lastShadowFocus.set(0, 0, 0)
+      lastShadowSunDir.copy(currentState.sunDir)
+      shadowFocusInitialized = true
+      return true
+    }
+
     const movedTooFar =
       !shadowFocusInitialized ||
       focus.distanceToSquared(lastShadowFocus) > SHADOW_FOCUS_MOVE_THRESH_SQ
-    const sunRotated =
-      !shadowFocusInitialized || currentState.sunDir.dot(lastShadowSunDir) < SHADOW_SUN_COS_THRESH
     if (!force && !movedTooFar && !sunRotated) {
       return false
     }
@@ -1674,7 +1819,7 @@ export function createNaHangSkyAndLighting(options: SkyAndLightingOptions): SkyA
     _shadowLightUp.crossVectors(_shadowLightBack, _shadowLightRight)
 
     const mapRes = Math.max(1, sunLight.shadow.mapSize.x || 1024)
-    const texelWorldSize = (SHADOW_FRUSTUM_HALF_M * 2.0) / mapRes
+    const texelWorldSize = (SHADOW_BALANCED_FRUSTUM_HALF_M * 2.0) / mapRes
     const uProj = Math.round(focus.dot(_shadowLightRight) / texelWorldSize) * texelWorldSize
     const vProj = Math.round(focus.dot(_shadowLightUp) / texelWorldSize) * texelWorldSize
     const dProj = focus.dot(_shadowLightBack)
@@ -1755,27 +1900,39 @@ export function createNaHangSkyAndLighting(options: SkyAndLightingOptions): SkyA
     skyDomeMat.uniforms.uRainbowIntensity.value = currentState.rainbowIntensity
     skyDomeMat.uniforms.uLightningFlash.value = lightningFlash
 
-    // Cumulus Cloud uniforms & gentle horizon drift
-    for (let m = 0; m < cloudMaterials.length; m++) {
-      const cm = cloudMaterials[m]
-      cm.uniforms.uCloudTopTint.value.copy(currentState.cloudTopTint)
-      cm.uniforms.uCloudPearlTint.value.copy(currentState.cloudPearlTint)
-      cm.uniforms.uCloudPeriwinkleTint.value.copy(currentState.cloudPeriwinkleTint)
-      cm.uniforms.uCloudUndersideTint.value.copy(currentState.cloudUndersideTint)
-      cm.uniforms.uCloudOpacityScale.value = currentState.cloudOpacityScale
-      cm.uniforms.uLightningFlash.value = lightningFlash
-    }
+    // Cumulus Cloud uniforms & gentle horizon drift (skip CPU transform work when hidden on balanced/fast)
+    if (cloudsGroup.visible) {
+      const cloudAlphaScale = Math.min(1.0, currentState.cloudOpacityScale * 1.06)
+      const sunRimWeight = 0.3 + 0.7 * currentState.dayFactor
+      const lightScale = lightningFlash * 0.5
+      for (let m = 0; m < cloudMaterials.length; m++) {
+        const cm = cloudMaterials[m]
+        cm.uniforms.uCloudTopTint.value.copy(currentState.cloudTopTint)
+        cm.uniforms.uCloudPearlTint.value.copy(currentState.cloudPearlTint)
+        cm.uniforms.uCloudPeriwinkleTint.value.copy(currentState.cloudPeriwinkleTint)
+        cm.uniforms.uCloudUndersideTint.value.copy(currentState.cloudUndersideTint)
+        cm.uniforms.uCloudAlphaScale.value = cloudAlphaScale
+        ;(cm.uniforms.uSunRimTint.value as THREE.Color)
+          .copy(currentState.sunColor)
+          .multiplyScalar(sunRimWeight)
+        ;(cm.uniforms.uLightningBoost.value as THREE.Color).setRGB(
+          0.75 * lightScale,
+          0.84 * lightScale,
+          1.0 * lightScale
+        )
+      }
 
-    const driftScale = 0.45 + currentState.windStrength * 1.35
-    for (let i = 0; i < cloudItems.length; i++) {
-      const item = cloudItems[i]
-      const ang = item.angleRad + timeSec * item.angularSpeed * driftScale
-      const cx = Math.cos(ang) * item.radiusM
-      const cz = Math.sin(ang) * item.radiusM
-      const cy = item.altitudeM + Math.sin(timeSec * 0.18 + item.bobPhase) * 4.5
-      item.mesh.position.set(cx, cy, cz)
-      // Face smoothly inward toward the valley center without per-frame Vector3 allocations
-      item.mesh.rotation.set(0.04, Math.atan2(-cx, -cz), 0.0)
+      const driftScale = 0.45 + currentState.windStrength * 1.35
+      for (let i = 0; i < cloudItems.length; i++) {
+        const item = cloudItems[i]
+        const ang = item.angleRad + timeSec * item.angularSpeed * driftScale
+        const cx = Math.cos(ang) * item.radiusM
+        const cz = Math.sin(ang) * item.radiusM
+        const cy = item.altitudeM + Math.sin(timeSec * 0.18 + item.bobPhase) * 4.5
+        item.mesh.position.set(cx, cy, cz)
+        // Face smoothly inward toward the valley center without per-frame Vector3 allocations
+        item.mesh.rotation.set(0.04, Math.atan2(-cx, -cz), 0.0)
+      }
     }
 
     // Rain visibility & focus anchor
@@ -1916,7 +2073,12 @@ export function createNaHangSkyAndLighting(options: SkyAndLightingOptions): SkyA
   }
 
   const applyQualityTier = (tier: 'fast' | 'balanced' | 'high'): void => {
+    activeShadowTier = tier
+    const wasCloudsVisible = cloudsGroup.visible
     cloudsGroup.visible = tier === 'high'
+    if (cloudsGroup.visible && !wasCloudsVisible) {
+      applyAtmosphereToScene(sharedUniforms.uTime.value)
+    }
     rainRibbons.count = tier === 'fast' ? 80 : tier === 'balanced' ? 160 : 240
     if (tier === 'fast') {
       sunLight.castShadow = false
@@ -1931,23 +2093,31 @@ export function createNaHangSkyAndLighting(options: SkyAndLightingOptions): SkyA
       sunLight.shadow.mapSize.set(targetRes, targetRes)
     }
 
-    sunLight.shadow.camera.left = -SHADOW_FRUSTUM_HALF_M
-    sunLight.shadow.camera.right = SHADOW_FRUSTUM_HALF_M
-    sunLight.shadow.camera.top = SHADOW_FRUSTUM_HALF_M
-    sunLight.shadow.camera.bottom = -SHADOW_FRUSTUM_HALF_M
+    const halfShadow = tier === 'balanced' ? SHADOW_BALANCED_FRUSTUM_HALF_M : highHalfShadow
+    sunLight.shadow.camera.near = 40
+    sunLight.shadow.camera.far = 1650
+    sunLight.shadow.camera.left = -halfShadow
+    sunLight.shadow.camera.right = halfShadow
+    sunLight.shadow.camera.top = halfShadow
+    sunLight.shadow.camera.bottom = -halfShadow
     sunLight.shadow.camera.updateProjectionMatrix()
+    if (tier === 'high') {
+      sunLight.target.position.set(0, 0, 0)
+      sunLight.target.updateMatrixWorld()
+    }
     shadowFocusInitialized = false
   }
 
   const dispose = (): void => {
     skyDomeGeom.dispose()
     skyDomeMat.dispose()
-    cloudCardGeom.dispose()
+    for (const geom of cloudGeoms) geom.dispose()
     for (const tex of cloudTextures) tex.dispose()
     for (const mat of cloudMaterials) mat.dispose()
     rainLines.geometry.dispose()
     rainMaterial.dispose()
     rainRibbons.geometry.dispose()
+    rainRibbons.dispose()
     rainRibbonMaterial.dispose()
     firefliesPoints.geometry.dispose()
     firefliesMaterial.dispose()

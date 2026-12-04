@@ -442,6 +442,7 @@ export interface GhibliWorldVfxSystem {
 // ============================================================================
 
 const _mat4 = new THREE.Matrix4()
+const _zeroScaleMat4 = new THREE.Matrix4().makeScale(0, 0, 0)
 const _pos = new THREE.Vector3()
 const _quat = new THREE.Quaternion()
 const _rainQuat = new THREE.Quaternion()
@@ -473,6 +474,25 @@ function hash01(seed: number): number {
 function safeVec3(arr: readonly number[] | undefined, fallbackX: number, fallbackY: number, fallbackZ: number): [number, number, number] {
   if (!arr || arr.length < 3) return [fallbackX, fallbackY, fallbackZ]
   return [arr[0], arr[1], arr[2]]
+}
+
+function buildBoundingSphereFromAabb(
+  minX: number,
+  minY: number,
+  minZ: number,
+  maxX: number,
+  maxY: number,
+  maxZ: number,
+  padM: number,
+): THREE.Sphere {
+  const cx = (minX + maxX) * 0.5
+  const cy = (minY + maxY) * 0.5
+  const cz = (minZ + maxZ) * 0.5
+  const hx = (maxX - minX) * 0.5
+  const hy = (maxY - minY) * 0.5
+  const hz = (maxZ - minZ) * 0.5
+  const radius = Math.hypot(hx, hy, hz) + padM
+  return new THREE.Sphere(new THREE.Vector3(cx, cy, cz), Math.max(1.0, radius))
 }
 
 function safeVec2(arr: readonly number[] | undefined, fallbackX: number, fallbackZ: number): [number, number] {
@@ -639,7 +659,8 @@ function createWoodsmokeMaterial(sharedUniforms: GhibliShaderUniforms): THREE.Sh
     uniforms,
     transparent: true,
     depthWrite: false,
-    side: THREE.DoubleSide,
+    // View-aligned billboard always faces camera (+camRight x +camUp = +camZ)
+    side: THREE.FrontSide,
     vertexShader: /* glsl */ `
       attribute vec4 aSmokeMeta; // x=life01, y=seed, z=isSteam, w=strength
 
@@ -820,7 +841,8 @@ function createCampfireEmberMaterial(sharedUniforms: GhibliShaderUniforms): THRE
     transparent: true,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
-    side: THREE.DoubleSide,
+    // View-aligned billboard always faces camera
+    side: THREE.FrontSide,
     vertexShader: /* glsl */ `
       varying vec2 vUv;
       void main() {
@@ -864,7 +886,8 @@ function createLanternHaloMaterial(sharedUniforms: GhibliShaderUniforms): THREE.
     transparent: true,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
-    side: THREE.DoubleSide,
+    // View-aligned billboard always faces camera
+    side: THREE.FrontSide,
     vertexShader: /* glsl */ `
       attribute float aLanternSeed;
 
@@ -1220,6 +1243,8 @@ export function createGhibliWorldVfxDirector(
 
   const group = new THREE.Group()
   group.name = 'ghibli_world_vfx_director'
+  group.matrixAutoUpdate = false
+  group.updateMatrix()
 
   const maxPetals = Math.max(
     1,
@@ -1283,19 +1308,47 @@ export function createGhibliWorldVfxDirector(
   const petalDriftMul = new Float32Array(maxPetals)
 
   const petalZones = spec.petalAndLeafZones.length > 0 ? spec.petalAndLeafZones : DEFAULT_NA_HANG_VFX_SPEC.petalAndLeafZones
-  for (let i = 0; i < maxPetals; i++) {
-    const zIdx = i % petalZones.length
-    const zone = petalZones[zIdx]
+  const petalZoneCount = petalZones.length
+  const petalZoneCx = new Float32Array(petalZoneCount)
+  const petalZoneCz = new Float32Array(petalZoneCount)
+  const petalZoneRad = new Float32Array(petalZoneCount)
+  const petalZoneRadSq = new Float32Array(petalZoneCount)
+  const petalZoneMinY = new Float32Array(petalZoneCount)
+  const petalZoneMaxY = new Float32Array(petalZoneCount)
+  const petalZoneActive = new Uint8Array(petalZoneCount)
+  let petalMinX = Infinity, petalMinY = Infinity, petalMinZ = Infinity
+  let petalMaxX = -Infinity, petalMaxY = -Infinity, petalMaxZ = -Infinity
+  for (let z = 0; z < petalZoneCount; z++) {
+    const zone = petalZones[z]
     const [cx, cz] = safeVec2(zone.centerXZ, -560, 360)
+    petalZoneCx[z] = cx
+    petalZoneCz[z] = cz
+    petalZoneRad[z] = zone.radiusM
+    petalZoneRadSq[z] = zone.radiusM * zone.radiusM
+    petalZoneMinY[z] = zone.minY
+    petalZoneMaxY[z] = zone.maxY
+    petalMinX = Math.min(petalMinX, cx - zone.radiusM)
+    petalMaxX = Math.max(petalMaxX, cx + zone.radiusM)
+    petalMinY = Math.min(petalMinY, zone.minY)
+    petalMaxY = Math.max(petalMaxY, zone.maxY)
+    petalMinZ = Math.min(petalMinZ, cz - zone.radiusM)
+    petalMaxZ = Math.max(petalMaxZ, cz + zone.radiusM)
+  }
+
+  for (let i = 0; i < maxPetals; i++) {
+    const zIdx = i % petalZoneCount
+    const zone = petalZones[zIdx]
+    const cx = petalZoneCx[zIdx]
+    const cz = petalZoneCz[zIdx]
     const ang = hash01(i * 31 + 17) * Math.PI * 2
-    const rad = Math.sqrt(hash01(i * 47 + 29)) * zone.radiusM
-    const spanY = Math.max(4.0, zone.maxY - zone.minY)
+    const rad = Math.sqrt(hash01(i * 47 + 29)) * petalZoneRad[zIdx]
+    const spanY = Math.max(4.0, petalZoneMaxY[zIdx] - petalZoneMinY[zIdx])
     petalZoneIdx[i] = zIdx
     petalKindArr[i] = zone.kind === 'bamboo_leaf' ? 1.0 : 0.0
     petalSeedArr[i] = hash01(i * 73 + 11)
     petalX[i] = cx + Math.cos(ang) * rad
     petalZ[i] = cz + Math.sin(ang) * rad
-    petalY[i] = zone.minY + hash01(i * 59 + 41) * spanY
+    petalY[i] = petalZoneMinY[zIdx] + hash01(i * 59 + 41) * spanY
     petalFallSpeed[i] = zone.kind === 'bamboo_leaf' ? 0.55 + hash01(i * 83) * 0.45 : 0.36 + hash01(i * 83) * 0.34
     petalDriftMul[i] = 0.72 + hash01(i * 97 + 3) * 0.65
   }
@@ -1306,7 +1359,14 @@ export function createGhibliWorldVfxDirector(
   const petalMesh = new THREE.InstancedMesh(petalGeo, petalMat, maxPetals)
   petalMesh.name = 'ghibli_vfx_petals_and_leaves'
   petalMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
-  petalMesh.frustumCulled = false
+  petalMesh.boundingSphere = buildBoundingSphereFromAabb(
+    petalMinX, petalMinY, petalMinZ,
+    petalMaxX, petalMaxY, petalMaxZ,
+    18.0,
+  )
+  petalMesh.frustumCulled = true
+  petalMesh.matrixAutoUpdate = false
+  petalMesh.updateMatrix()
   petalMesh.renderOrder = 16
   group.add(petalMesh)
   geometriesToDispose.push(petalGeo)
@@ -1328,6 +1388,9 @@ export function createGhibliWorldVfxDirector(
   const smokeEmitX = new Float32Array(smokeEmitters.length)
   const smokeEmitY = new Float32Array(smokeEmitters.length)
   const smokeEmitZ = new Float32Array(smokeEmitters.length)
+  const smokeEmitActive = new Uint8Array(smokeEmitters.length)
+  let smokeMinX = Infinity, smokeMinY = Infinity, smokeMinZ = Infinity
+  let smokeMaxX = -Infinity, smokeMaxY = -Infinity, smokeMaxZ = -Infinity
 
   for (let e = 0; e < smokeEmitters.length; e++) {
     const em = smokeEmitters[e]
@@ -1335,6 +1398,13 @@ export function createGhibliWorldVfxDirector(
     smokeEmitX[e] = ex
     smokeEmitY[e] = ey
     smokeEmitZ[e] = ez
+    const horizPad = 18.0 + em.radiusM * 5.0
+    smokeMinX = Math.min(smokeMinX, ex - horizPad)
+    smokeMaxX = Math.max(smokeMaxX, ex + horizPad)
+    smokeMinY = Math.min(smokeMinY, ey - 2.0)
+    smokeMaxY = Math.max(smokeMaxY, ey + em.riseHeightM * 1.25 + 6.0)
+    smokeMinZ = Math.min(smokeMinZ, ez - horizPad)
+    smokeMaxZ = Math.max(smokeMaxZ, ez + horizPad)
   }
 
   // Allocate slightly more puffs to the hero forge chimney for dramatic plume fidelity
@@ -1349,7 +1419,14 @@ export function createGhibliWorldVfxDirector(
   const smokeMesh = new THREE.InstancedMesh(smokeGeo, smokeMat, maxSmoke)
   smokeMesh.name = 'ghibli_vfx_woodsmoke_plumes'
   smokeMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
-  smokeMesh.frustumCulled = false
+  smokeMesh.boundingSphere = buildBoundingSphereFromAabb(
+    smokeMinX, smokeMinY, smokeMinZ,
+    smokeMaxX, smokeMaxY, smokeMaxZ,
+    8.0,
+  )
+  smokeMesh.frustumCulled = true
+  smokeMesh.matrixAutoUpdate = false
+  smokeMesh.updateMatrix()
   smokeMesh.renderOrder = 15
   group.add(smokeMesh)
   geometriesToDispose.push(smokeGeo)
@@ -1374,7 +1451,9 @@ export function createGhibliWorldVfxDirector(
   const flameMesh = new THREE.InstancedMesh(flameGeo, flameMat, totalFlames)
   flameMesh.name = 'ghibli_vfx_cel_campfires'
   flameMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
-  flameMesh.frustumCulled = false
+  flameMesh.frustumCulled = true
+  flameMesh.matrixAutoUpdate = false
+  flameMesh.updateMatrix()
   flameMesh.renderOrder = 17
   group.add(flameMesh)
   geometriesToDispose.push(flameGeo)
@@ -1383,8 +1462,11 @@ export function createGhibliWorldVfxDirector(
   const campfireBaseX = new Float32Array(campfireCount)
   const campfireBaseY = new Float32Array(campfireCount)
   const campfireBaseZ = new Float32Array(campfireCount)
+  const campfireActive = new Uint8Array(campfireCount)
   const campfireLights: THREE.PointLight[] = []
   const registerCampfireLantern = options.registerCampfireLantern
+  let cfMinX = Infinity, cfMinY = Infinity, cfMinZ = Infinity
+  let cfMaxX = -Infinity, cfMaxY = -Infinity, cfMaxZ = -Infinity
 
   for (let c = 0; c < campfireCount; c++) {
     const cf = campfireEmitters[c]
@@ -1394,6 +1476,12 @@ export function createGhibliWorldVfxDirector(
     campfireBaseX[c] = cx
     campfireBaseY[c] = seatedY
     campfireBaseZ[c] = cz
+    cfMinX = Math.min(cfMinX, cx - cf.radiusM - 4.0)
+    cfMaxX = Math.max(cfMaxX, cx + cf.radiusM + 4.0)
+    cfMinY = Math.min(cfMinY, seatedY - 1.0)
+    cfMaxY = Math.max(cfMaxY, seatedY + cf.flameHeightM * 3.0 + 3.0)
+    cfMinZ = Math.min(cfMinZ, cz - cf.radiusM - 4.0)
+    cfMaxZ = Math.max(cfMaxZ, cz + cf.radiusM + 4.0)
 
     if (registerCampfireLantern) {
       _pos.set(cx, seatedY + 0.85, cz)
@@ -1404,18 +1492,34 @@ export function createGhibliWorldVfxDirector(
       light.castShadow = false
       light.visible = false
       light.position.set(cx, seatedY + 0.85, cz)
+      light.matrixAutoUpdate = false
+      light.updateMatrix()
       group.add(light)
       campfireLights.push(light)
     }
   }
 
+  const campfireBoundsSphere = buildBoundingSphereFromAabb(
+    cfMinX, cfMinY, cfMinZ,
+    cfMaxX, cfMaxY, cfMaxZ,
+    4.0,
+  )
+  flameMesh.boundingSphere = campfireBoundsSphere.clone()
+
   const maxCampfireEmbers = Math.max(12, campfireCount * 18)
+  const emberPhaseOffset = new Float32Array(maxCampfireEmbers)
+  for (let i = 0; i < maxCampfireEmbers; i++) {
+    emberPhaseOffset[i] = hash01(i * 31 + 7)
+  }
   const emberGeo = new THREE.PlaneGeometry(1.0, 1.0, 1, 1)
   const emberMat = createCampfireEmberMaterial(sharedUniforms)
   const emberMesh = new THREE.InstancedMesh(emberGeo, emberMat, maxCampfireEmbers)
   emberMesh.name = 'ghibli_vfx_campfire_embers'
   emberMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
-  emberMesh.frustumCulled = false
+  emberMesh.boundingSphere = campfireBoundsSphere.clone()
+  emberMesh.frustumCulled = true
+  emberMesh.matrixAutoUpdate = false
+  emberMesh.updateMatrix()
   emberMesh.renderOrder = 18
   group.add(emberMesh)
   geometriesToDispose.push(emberGeo)
@@ -1436,7 +1540,9 @@ export function createGhibliWorldVfxDirector(
   const haloMat = createLanternHaloMaterial(sharedUniforms)
   const haloMesh = new THREE.InstancedMesh(haloGeo, haloMat, totalLanternCapacity)
   haloMesh.name = 'ghibli_vfx_lantern_halos'
-  haloMesh.frustumCulled = false
+  haloMesh.frustumCulled = true
+  haloMesh.matrixAutoUpdate = false
+  haloMesh.updateMatrix()
   haloMesh.visible = false
   haloMesh.renderOrder = 18
 
@@ -1444,6 +1550,8 @@ export function createGhibliWorldVfxDirector(
   const lanternAnchorY = new Float32Array(totalLanternCapacity)
   const lanternAnchorZ = new Float32Array(totalLanternCapacity)
   const lanternHasMoth = new Uint8Array(totalLanternCapacity)
+  let lanMinX = Infinity, lanMinY = Infinity, lanMinZ = Infinity
+  let lanMaxX = -Infinity, lanMaxY = -Infinity, lanMaxZ = -Infinity
 
   for (let i = 0; i < totalLanternCapacity; i++) {
     const a = lanternAnchors[i % lanternAnchors.length]
@@ -1455,6 +1563,12 @@ export function createGhibliWorldVfxDirector(
     lanternAnchorY[i] = ly
     lanternAnchorZ[i] = pz
     lanternHasMoth[i] = a.hasMoths ? 1 : 0
+    lanMinX = Math.min(lanMinX, px)
+    lanMaxX = Math.max(lanMaxX, px)
+    lanMinY = Math.min(lanMinY, ly)
+    lanMaxY = Math.max(lanMaxY, ly)
+    lanMinZ = Math.min(lanMinZ, pz)
+    lanMaxZ = Math.max(lanMaxZ, pz)
 
     _pos.set(px, ly, pz)
     _quat.identity()
@@ -1464,6 +1578,12 @@ export function createGhibliWorldVfxDirector(
     _color.set(a.colorHex || '#ffba52')
     haloMesh.setColorAt(i, _color)
   }
+  const lanternBoundsSphere = buildBoundingSphereFromAabb(
+    lanMinX, lanMinY, lanMinZ,
+    lanMaxX, lanMaxY, lanMaxZ,
+    6.0,
+  )
+  haloMesh.boundingSphere = lanternBoundsSphere.clone()
   haloMesh.instanceMatrix.needsUpdate = true
   if (haloMesh.instanceColor) haloMesh.instanceColor.needsUpdate = true
   group.add(haloMesh)
@@ -1488,7 +1608,10 @@ export function createGhibliWorldVfxDirector(
   const mothMesh = new THREE.InstancedMesh(mothGeo, mothMat, maxMoths)
   mothMesh.name = 'ghibli_vfx_lantern_moths'
   mothMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
-  mothMesh.frustumCulled = false
+  mothMesh.boundingSphere = lanternBoundsSphere.clone()
+  mothMesh.frustumCulled = true
+  mothMesh.matrixAutoUpdate = false
+  mothMesh.updateMatrix()
   mothMesh.visible = false
   mothMesh.renderOrder = 19
   group.add(mothMesh)
@@ -1509,6 +1632,8 @@ export function createGhibliWorldVfxDirector(
   const mistYaw = new Float32Array(maxMist)
 
   const mistSpecs = spec.valleyMistRibbons.length > 0 ? spec.valleyMistRibbons : DEFAULT_NA_HANG_VFX_SPEC.valleyMistRibbons
+  let mistMinX = Infinity, mistMinY = Infinity, mistMinZ = Infinity
+  let mistMaxX = -Infinity, mistMaxY = -Infinity, mistMaxZ = -Infinity
   for (let i = 0; i < maxMist; i++) {
     const src = mistSpecs[i % mistSpecs.length]
     const layer = Math.floor(i / mistSpecs.length)
@@ -1522,13 +1647,27 @@ export function createGhibliWorldVfxDirector(
     mistWidth[i] = src.widthM * (0.78 + 0.36 * s)
     mistLength[i] = src.lengthM * (0.76 + 0.38 * hash01(i * 41))
     mistYaw[i] = src.yawRad + (s - 0.5) * 0.22
+    const span = Math.max(mistWidth[i], mistLength[i]) * 0.65 + 12.0
+    mistMinX = Math.min(mistMinX, mistBaseX[i] - span)
+    mistMaxX = Math.max(mistMaxX, mistBaseX[i] + span)
+    mistMinY = Math.min(mistMinY, mistBaseY[i] - 2.0)
+    mistMaxY = Math.max(mistMaxY, mistBaseY[i] + 2.0)
+    mistMinZ = Math.min(mistMinZ, mistBaseZ[i] - span)
+    mistMaxZ = Math.max(mistMaxZ, mistBaseZ[i] + span)
   }
   mistGeo.setAttribute('aMistSeed', new THREE.InstancedBufferAttribute(mistSeedArr, 1))
   const mistMat = createValleyMistMaterial(sharedUniforms)
   const mistMesh = new THREE.InstancedMesh(mistGeo, mistMat, maxMist)
   mistMesh.name = 'ghibli_vfx_valley_mist_ribbons'
   mistMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
-  mistMesh.frustumCulled = false
+  mistMesh.boundingSphere = buildBoundingSphereFromAabb(
+    mistMinX, mistMinY, mistMinZ,
+    mistMaxX, mistMaxY, mistMaxZ,
+    12.0,
+  )
+  mistMesh.frustumCulled = true
+  mistMesh.matrixAutoUpdate = false
+  mistMesh.updateMatrix()
   mistMesh.renderOrder = 14
   group.add(mistMesh)
   geometriesToDispose.push(mistGeo)
@@ -1542,7 +1681,10 @@ export function createGhibliWorldVfxDirector(
   const rainRibbonMesh = new THREE.InstancedMesh(rainRibbonGeo, rainRibbonMat, maxRainSplashes)
   rainRibbonMesh.name = 'ghibli_vfx_rain_ribbons'
   rainRibbonMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
-  rainRibbonMesh.frustumCulled = false
+  rainRibbonMesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 36.0)
+  rainRibbonMesh.frustumCulled = true
+  rainRibbonMesh.matrixAutoUpdate = false
+  rainRibbonMesh.updateMatrix()
   rainRibbonMesh.visible = false
   rainRibbonMesh.renderOrder = 20
   group.add(rainRibbonMesh)
@@ -1573,7 +1715,10 @@ export function createGhibliWorldVfxDirector(
   const splashRingMesh = new THREE.InstancedMesh(splashRingGeo, splashRingMat, maxRainSplashes)
   splashRingMesh.name = 'ghibli_vfx_rain_splash_rings'
   splashRingMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
-  splashRingMesh.frustumCulled = false
+  splashRingMesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 42.0)
+  splashRingMesh.frustumCulled = true
+  splashRingMesh.matrixAutoUpdate = false
+  splashRingMesh.updateMatrix()
   splashRingMesh.visible = false
   splashRingMesh.renderOrder = 15
   group.add(splashRingMesh)
@@ -1612,11 +1757,26 @@ export function createGhibliWorldVfxDirector(
   sprayMetaAttr.setUsage(THREE.DynamicDrawUsage)
   sprayGeo.setAttribute('aSprayMeta', sprayMetaAttr)
 
+  const sprayMidX = (lipX + impX) * 0.5
+  const sprayMidY = (lipY + impY) * 0.5
+  const sprayMidZ = (lipZ + impZ) * 0.5
+
   const sprayMat = createSpillwaySprayMaterial(sharedUniforms)
   const sprayMesh = new THREE.InstancedMesh(sprayGeo, sprayMat, maxSpillway)
   sprayMesh.name = 'ghibli_vfx_spillway_spray'
   sprayMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
-  sprayMesh.frustumCulled = false
+  sprayMesh.boundingSphere = buildBoundingSphereFromAabb(
+    Math.min(lipX, impX) - curtainWidthM * 0.85,
+    Math.min(lipY, impY) - 6.0,
+    Math.min(lipZ, impZ) - curtainWidthM * 0.85,
+    Math.max(lipX, impX) + curtainWidthM * 0.85,
+    Math.max(lipY, impY) + 28.0,
+    Math.max(lipZ, impZ) + curtainWidthM * 0.85,
+    18.0,
+  )
+  sprayMesh.frustumCulled = true
+  sprayMesh.matrixAutoUpdate = false
+  sprayMesh.updateMatrix()
   sprayMesh.renderOrder = 16
   group.add(sprayMesh)
   geometriesToDispose.push(sprayGeo)
@@ -1626,11 +1786,13 @@ export function createGhibliWorldVfxDirector(
   const sprayPhase = new Float32Array(maxSpillway)
   const spraySpeed = new Float32Array(maxSpillway)
   const sprayArcLift = new Float32Array(maxSpillway)
+  const spraySeed = new Float32Array(maxSpillway)
   for (let i = 0; i < maxSpillway; i++) {
     sprayLateral[i] = (hash01(i * 41 + 5) - 0.5) * curtainWidthM
     sprayPhase[i] = hash01(i * 53 + 11)
     spraySpeed[i] = 0.42 + hash01(i * 67 + 23) * 0.24
     sprayArcLift[i] = 9.5 + hash01(i * 79 + 37) * 6.5
+    spraySeed[i] = hash01(i * 29 + 1)
   }
 
   // ==========================================================================
@@ -1689,9 +1851,13 @@ export function createGhibliWorldVfxDirector(
 
   syncCountsFromTier()
 
+  let mistForceRebuild = true
+  let vfxFrameTick = 0
+
   const applyQualityTier = (tier: GhibliVfxQualityTier): void => {
     currentTier = tier
     syncCountsFromTier()
+    mistForceRebuild = true
   }
 
   let disposed = false
@@ -1718,7 +1884,11 @@ export function createGhibliWorldVfxDirector(
   const update = (rawDt: number, timeSec: number, frame: GhibliWorldVfxFrame): void => {
     if (disposed) return
     const dt = Math.max(0, Math.min(0.1, rawDt))
+    vfxFrameTick = (vfxFrameTick + 1) | 0
     const camPos = frame.cameraPos
+    const camX = camPos.x
+    const camY = camPos.y
+    const camZ = camPos.z
     const rainIntensity = clamp01(frame.rainIntensity)
     const nocturnalGlow = clamp01(frame.nocturnalGlow)
     const spillwayDischarge = clamp01(frame.spillwayDischarge01)
@@ -1735,18 +1905,36 @@ export function createGhibliWorldVfxDirector(
     // ------------------------------------------------------------------------
     // 1. Windborne Hoa Ban Petals & Bamboo Leaves (suppressed when rain > 0.45)
     // ------------------------------------------------------------------------
+    const fullValleyVfx = isCaptureMode || currentTier === 'high'
     const petalSuppression = smoothstep(0.45, 0.85, rainIntensity)
     const petalOpacity = 1.0 - petalSuppression
     petalMat.uniforms.uPetalOpacity.value = petalOpacity
-    const petalsVisible = petalOpacity > 0.015
+    let anyPetalZoneNear = fullValleyVfx
+    for (let z = 0; z < petalZoneCount; z++) {
+      const zdx = petalZoneCx[z] - camX
+      const zdz = petalZoneCz[z] - camZ
+      const maxRange = petalZoneRad[z] + 260.0
+      const active = fullValleyVfx || zdx * zdx + zdz * zdz <= maxRange * maxRange
+      petalZoneActive[z] = active ? 1 : 0
+      if (active) anyPetalZoneNear = true
+    }
+    const petalsVisible = petalOpacity > 0.015 && budgetPetals > 0 && anyPetalZoneNear
     petalMesh.visible = petalsVisible
     diagnostics.petalSuppression01 = petalSuppression
 
     if (petalsVisible) {
       petalMesh.count = budgetPetals
+      const timeSecFloor7 = Math.floor(timeSec * 7)
+      const timeSecFloor11 = Math.floor(timeSec * 11)
       for (let i = 0; i < budgetPetals; i++) {
-        const zone = petalZones[petalZoneIdx[i]]
-        const [cx, cz] = safeVec2(zone.centerXZ, -560, 360)
+        const zIdx = petalZoneIdx[i]
+        if (petalZoneActive[zIdx] === 0) {
+          petalMesh.setMatrixAt(i, _zeroScaleMat4)
+          continue
+        }
+        const cx = petalZoneCx[zIdx]
+        const cz = petalZoneCz[zIdx]
+        const zoneRad = petalZoneRad[zIdx]
         const driftSpeed = (0.85 + windStrength * 2.4) * petalDriftMul[i]
         petalX[i] += (windDirX * driftSpeed + Math.sin(timeSec * 0.9 + petalSeedArr[i] * 14.0) * 0.35) * dt
         petalZ[i] += (windDirZ * driftSpeed + Math.cos(timeSec * 0.8 + petalSeedArr[i] * 17.0) * 0.35) * dt
@@ -1754,13 +1942,13 @@ export function createGhibliWorldVfxDirector(
 
         const dx = petalX[i] - cx
         const dz = petalZ[i] - cz
-        const outOfRad = dx * dx + dz * dz > zone.radiusM * zone.radiusM
-        if (petalY[i] < zone.minY || outOfRad) {
-          const ang = hash01(i * 41 + Math.floor(timeSec * 7)) * Math.PI * 2
-          const r = Math.sqrt(hash01(i * 59 + Math.floor(timeSec * 11))) * zone.radiusM * 0.92
-          petalX[i] = cx + Math.cos(ang) * r - windDirX * zone.radiusM * 0.25
-          petalZ[i] = cz + Math.sin(ang) * r - windDirZ * zone.radiusM * 0.25
-          petalY[i] = zone.maxY - hash01(i * 73) * 2.5
+        const outOfRad = dx * dx + dz * dz > petalZoneRadSq[zIdx]
+        if (petalY[i] < petalZoneMinY[zIdx] || outOfRad) {
+          const ang = hash01(i * 41 + timeSecFloor7) * Math.PI * 2
+          const r = Math.sqrt(hash01(i * 59 + timeSecFloor11)) * zoneRad * 0.92
+          petalX[i] = cx + Math.cos(ang) * r - windDirX * zoneRad * 0.25
+          petalZ[i] = cz + Math.sin(ang) * r - windDirZ * zoneRad * 0.25
+          petalY[i] = petalZoneMaxY[zIdx] - hash01(i * 73) * 2.5
         }
 
         const spin = timeSec * (1.6 + petalSeedArr[i] * 1.9) + petalSeedArr[i] * 6.28
@@ -1791,43 +1979,62 @@ export function createGhibliWorldVfxDirector(
     const rainSmokeDamp = 1.0 - 0.35 * rainIntensity
     diagnostics.forgeSmokeStrength01 = forgeSmokeStrength
 
-    smokeMesh.count = budgetSmoke
-    smokeMesh.visible = budgetSmoke > 0
-    for (let i = 0; i < budgetSmoke; i++) {
-      const eIdx = smokeEmitterIdx[i]
-      const em = smokeEmitters[eIdx]
-      const isForge = Boolean(em.coupledToHearth)
-      const isSteam = Boolean(em.isSteam)
-      const strength = (isForge ? forgeSmokeStrength : isSteam ? 0.78 : stiltChimneyBoost) * rainSmokeDamp
-      const riseSpeed = isForge ? 0.14 + hearthGlow * 0.14 + bellowsAirflow * 0.06 : isSteam ? 0.24 : 0.11
-
-      smokePhase[i] = (smokePhase[i] + dt * riseSpeed) % 1.0
-      const life = smokePhase[i]
-      const riseH = em.riseHeightM * (isForge ? 0.55 + 0.65 * hearthGlow : 1.0)
-      const bend = life * life * (2.6 + windStrength * 7.8)
-      const swirlAng = timeSec * 1.1 + smokeSeed[i] * 12.0 + life * 4.5
-      const swirlR = em.radiusM * (0.4 + life * 2.1)
-
-      _pos.set(
-        smokeEmitX[eIdx] + windDirX * bend + Math.cos(swirlAng) * swirlR,
-        smokeEmitY[eIdx] + life * riseH,
-        smokeEmitZ[eIdx] + windDirZ * bend + Math.sin(swirlAng) * swirlR,
-      )
-      _quat.identity()
-      const puffSize = em.radiusM * (1.35 + life * (isSteam ? 3.2 : 5.4)) * (0.65 + 0.45 * strength)
-      _scale.set(puffSize, puffSize, puffSize)
-      _mat4.compose(_pos, _quat, _scale)
-      smokeMesh.setMatrixAt(i, _mat4)
-
-      const mOff = i * 4
-      smokeMetaArr[mOff] = life
-      smokeMetaArr[mOff + 1] = smokeSeed[i]
-      smokeMetaArr[mOff + 2] = isSteam ? 1.0 : 0.0
-      smokeMetaArr[mOff + 3] = strength
+    const SMOKE_CULL_DIST_SQ = 720.0 * 720.0
+    let anySmokeNear = fullValleyVfx
+    for (let e = 0; e < smokeEmitters.length; e++) {
+      const edx = smokeEmitX[e] - camX
+      const edz = smokeEmitZ[e] - camZ
+      const active = fullValleyVfx || edx * edx + edz * edz <= SMOKE_CULL_DIST_SQ
+      smokeEmitActive[e] = active ? 1 : 0
+      if (active) anySmokeNear = true
     }
-    smokeMesh.instanceMatrix.needsUpdate = true
-    smokeMetaAttr.needsUpdate = true
-    diagnostics.activeSmokePuffs = budgetSmoke
+
+    if (budgetSmoke > 0 && anySmokeNear) {
+      smokeMesh.count = budgetSmoke
+      smokeMesh.visible = true
+      for (let i = 0; i < budgetSmoke; i++) {
+        const eIdx = smokeEmitterIdx[i]
+        if (smokeEmitActive[eIdx] === 0) {
+          smokeMesh.setMatrixAt(i, _zeroScaleMat4)
+          continue
+        }
+        const em = smokeEmitters[eIdx]
+        const isForge = Boolean(em.coupledToHearth)
+        const isSteam = Boolean(em.isSteam)
+        const strength = (isForge ? forgeSmokeStrength : isSteam ? 0.78 : stiltChimneyBoost) * rainSmokeDamp
+        const riseSpeed = isForge ? 0.14 + hearthGlow * 0.14 + bellowsAirflow * 0.06 : isSteam ? 0.24 : 0.11
+
+        smokePhase[i] = (smokePhase[i] + dt * riseSpeed) % 1.0
+        const life = smokePhase[i]
+        const riseH = em.riseHeightM * (isForge ? 0.55 + 0.65 * hearthGlow : 1.0)
+        const bend = life * life * (2.6 + windStrength * 7.8)
+        const swirlAng = timeSec * 1.1 + smokeSeed[i] * 12.0 + life * 4.5
+        const swirlR = em.radiusM * (0.4 + life * 2.1)
+
+        _pos.set(
+          smokeEmitX[eIdx] + windDirX * bend + Math.cos(swirlAng) * swirlR,
+          smokeEmitY[eIdx] + life * riseH,
+          smokeEmitZ[eIdx] + windDirZ * bend + Math.sin(swirlAng) * swirlR,
+        )
+        const puffSize = em.radiusM * (1.35 + life * (isSteam ? 3.2 : 5.4)) * (0.65 + 0.45 * strength)
+        _scale.set(puffSize, puffSize, puffSize)
+        _mat4.compose(_pos, _identityQuat, _scale)
+        smokeMesh.setMatrixAt(i, _mat4)
+
+        const mOff = i * 4
+        smokeMetaArr[mOff] = life
+        smokeMetaArr[mOff + 1] = smokeSeed[i]
+        smokeMetaArr[mOff + 2] = isSteam ? 1.0 : 0.0
+        smokeMetaArr[mOff + 3] = strength
+      }
+      smokeMesh.instanceMatrix.needsUpdate = true
+      smokeMetaAttr.needsUpdate = true
+      diagnostics.activeSmokePuffs = budgetSmoke
+    } else {
+      smokeMesh.count = 0
+      smokeMesh.visible = false
+      diagnostics.activeSmokePuffs = 0
+    }
 
     // ------------------------------------------------------------------------
     // 3. Layered Cel Gouache Campfires + Crackling Embers + Nocturnal Lights
@@ -1837,6 +2044,16 @@ export function createGhibliWorldVfxDirector(
     flameMat.uniforms.uFlameIntensity.value = flameIntensity
     emberMat.uniforms.uEmberGain.value = flameIntensity
 
+    const CAMPFIRE_CULL_DIST_SQ = 340.0 * 340.0
+    let anyCampfireNear = fullValleyVfx
+    for (let c = 0; c < campfireCount; c++) {
+      const cdx = campfireBaseX[c] - camX
+      const cdz = campfireBaseZ[c] - camZ
+      const active = fullValleyVfx || cdx * cdx + cdz * cdz <= CAMPFIRE_CULL_DIST_SQ
+      campfireActive[c] = active ? 1 : 0
+      if (active) anyCampfireNear = true
+    }
+
     let flameCursor = 0
     let maxCampLightIntensity = 0
     for (let c = 0; c < campfireCount; c++) {
@@ -1844,27 +2061,34 @@ export function createGhibliWorldVfxDirector(
       const cx = campfireBaseX[c]
       const cy = campfireBaseY[c]
       const cz = campfireBaseZ[c]
-      const breath = 0.92 + 0.12 * Math.sin(timeSec * 6.4 + c * 2.3)
 
-      for (let t = 0; t < flamesPerFire; t++) {
-        const yaw = (t / flamesPerFire) * Math.PI + c * 0.45
-        const tongueScale = t === 0 ? 1.0 : t === 1 ? 0.84 : 0.72
-        _pos.set(cx, cy, cz)
-        _euler.set(0, yaw, 0)
-        _quat.setFromEuler(_euler)
-        _scale.set(
-          cf.radiusM * 1.85 * tongueScale,
-          cf.flameHeightM * tongueScale * breath * (0.72 + 0.35 * flameIntensity),
-          1.0,
-        )
-        _mat4.compose(_pos, _quat, _scale)
-        flameMesh.setMatrixAt(flameCursor, _mat4)
-        flameCursor++
+      if (campfireActive[c] === 1) {
+        const breath = 0.92 + 0.12 * Math.sin(timeSec * 6.4 + c * 2.3)
+        for (let t = 0; t < flamesPerFire; t++) {
+          const yaw = (t / flamesPerFire) * Math.PI + c * 0.45
+          const tongueScale = t === 0 ? 1.0 : t === 1 ? 0.84 : 0.72
+          _pos.set(cx, cy, cz)
+          _euler.set(0, yaw, 0)
+          _quat.setFromEuler(_euler)
+          _scale.set(
+            cf.radiusM * 1.85 * tongueScale,
+            cf.flameHeightM * tongueScale * breath * (0.72 + 0.35 * flameIntensity),
+            1.0,
+          )
+          _mat4.compose(_pos, _quat, _scale)
+          flameMesh.setMatrixAt(flameCursor, _mat4)
+          flameCursor++
+        }
+      } else {
+        for (let t = 0; t < flamesPerFire; t++) {
+          flameMesh.setMatrixAt(flameCursor, _zeroScaleMat4)
+          flameCursor++
+        }
       }
 
       // Warm nocturnal fire illumination — strictly gated when `nocturnalGlow <= 0.08`
       const light = campfireLights[c]
-      if (nocturnalGlow > 0.08) {
+      if (nocturnalGlow > 0.08 && campfireActive[c] === 1) {
         const nightRamp = smoothstep(0.08, 0.38, nocturnalGlow)
         const flicker = 0.90 + 0.10 * Math.sin(timeSec * 11.3 + c * 3.7) * Math.cos(timeSec * 7.1 + c)
         const intensity = (1.8 + 2.8 * nightRamp) * flicker * fireRainFactor
@@ -1878,32 +2102,45 @@ export function createGhibliWorldVfxDirector(
         light.intensity = 0
       }
     }
-    flameMesh.count = totalFlames
-    flameMesh.instanceMatrix.needsUpdate = true
-    diagnostics.activeCampfires = campfireCount
+    flameMesh.visible = anyCampfireNear && totalFlames > 0
+    flameMesh.count = flameMesh.visible ? totalFlames : 0
+    if (flameMesh.visible) {
+      flameMesh.instanceMatrix.needsUpdate = true
+    }
+    diagnostics.activeCampfires = flameMesh.visible ? campfireCount : 0
     diagnostics.campfireLightIntensity = maxCampLightIntensity
 
-    emberMesh.count = budgetCampfireEmbers
-    for (let i = 0; i < budgetCampfireEmbers; i++) {
-      const c = i % campfireCount
-      const cf = campfireEmitters[c]
-      const rate = (0.36 + 0.14 * (i % 4)) * cf.emberRate
-      const u = (timeSec * rate + hash01(i * 31 + 7)) % 1.0
-      const swirl = timeSec * 2.6 + i * 2.1
-      const rad = cf.radiusM * (0.25 + 0.65 * u)
-      _pos.set(
-        campfireBaseX[c] + Math.cos(swirl) * rad + windDirX * u * windStrength * 0.75,
-        campfireBaseY[c] + 0.25 + u * (cf.flameHeightM * 2.35),
-        campfireBaseZ[c] + Math.sin(swirl) * rad + windDirZ * u * windStrength * 0.75,
-      )
-      _quat.identity()
-      const s = Math.sin(u * Math.PI) * 0.11 * (0.6 + 0.5 * flameIntensity)
-      _scale.set(s, s, s)
-      _mat4.compose(_pos, _quat, _scale)
-      emberMesh.setMatrixAt(i, _mat4)
+    if (anyCampfireNear && budgetCampfireEmbers > 0) {
+      emberMesh.visible = true
+      emberMesh.count = budgetCampfireEmbers
+      for (let i = 0; i < budgetCampfireEmbers; i++) {
+        const c = i % campfireCount
+        if (campfireActive[c] === 0) {
+          emberMesh.setMatrixAt(i, _zeroScaleMat4)
+          continue
+        }
+        const cf = campfireEmitters[c]
+        const rate = (0.36 + 0.14 * (i % 4)) * cf.emberRate
+        const u = (timeSec * rate + emberPhaseOffset[i]) % 1.0
+        const swirl = timeSec * 2.6 + i * 2.1
+        const rad = cf.radiusM * (0.25 + 0.65 * u)
+        _pos.set(
+          campfireBaseX[c] + Math.cos(swirl) * rad + windDirX * u * windStrength * 0.75,
+          campfireBaseY[c] + 0.25 + u * (cf.flameHeightM * 2.35),
+          campfireBaseZ[c] + Math.sin(swirl) * rad + windDirZ * u * windStrength * 0.75,
+        )
+        const s = Math.sin(u * Math.PI) * 0.11 * (0.6 + 0.5 * flameIntensity)
+        _scale.set(s, s, s)
+        _mat4.compose(_pos, _identityQuat, _scale)
+        emberMesh.setMatrixAt(i, _mat4)
+      }
+      emberMesh.instanceMatrix.needsUpdate = true
+      diagnostics.activeCampfireEmbers = budgetCampfireEmbers
+    } else {
+      emberMesh.visible = false
+      emberMesh.count = 0
+      diagnostics.activeCampfireEmbers = 0
     }
-    emberMesh.instanceMatrix.needsUpdate = true
-    diagnostics.activeCampfireEmbers = budgetCampfireEmbers
 
     // ------------------------------------------------------------------------
     // 4. Nocturnal Amber Lantern Halos & Orbiting Moths (nocturnalGlow > 0.08)
@@ -1912,18 +2149,25 @@ export function createGhibliWorldVfxDirector(
     if (lanternsActive) {
       const lanternRamp = smoothstep(0.08, 0.35, nocturnalGlow)
       haloMat.uniforms.uLanternAlpha.value = lanternRamp
-      haloMesh.visible = true
+      haloMesh.visible = budgetLanternHalos > 0
       haloMesh.count = budgetLanternHalos
 
       const activeMoths = Math.min(maxMoths, Math.max(4, Math.floor(budgetLanternHalos * 0.85)))
       // Moths shelter in heavy rain
       const mothAlpha = lanternRamp * (1.0 - smoothstep(0.35, 0.75, rainIntensity))
       mothMat.uniforms.uMothAlpha.value = mothAlpha
-      mothMesh.visible = mothAlpha > 0.02
-      if (mothMesh.visible) {
-        mothMesh.count = activeMoths
+      const MOTH_CULL_DIST_SQ = 180.0 * 180.0
+      if (mothAlpha > 0.02 && activeMoths > 0) {
+        let visibleMothCount = 0
         for (let i = 0; i < activeMoths; i++) {
           const aIdx = mothAnchorIdx[i]
+          const adx = lanternAnchorX[aIdx] - camX
+          const adz = lanternAnchorZ[aIdx] - camZ
+          if (!fullValleyVfx && adx * adx + adz * adz > MOTH_CULL_DIST_SQ) {
+            mothMesh.setMatrixAt(i, _zeroScaleMat4)
+            continue
+          }
+          visibleMothCount++
           const seed = mothSeedArr[i]
           const orbitSpeed = 2.1 + seed * 1.9
           const t = timeSec * orbitSpeed + seed * 18.0
@@ -1939,9 +2183,14 @@ export function createGhibliWorldVfxDirector(
           _mat4.compose(_pos, _quat, _scale)
           mothMesh.setMatrixAt(i, _mat4)
         }
-        mothMesh.instanceMatrix.needsUpdate = true
-        diagnostics.activeLanternMoths = activeMoths
+        mothMesh.visible = visibleMothCount > 0
+        mothMesh.count = mothMesh.visible ? activeMoths : 0
+        if (mothMesh.visible) {
+          mothMesh.instanceMatrix.needsUpdate = true
+        }
+        diagnostics.activeLanternMoths = visibleMothCount
       } else {
+        mothMesh.visible = false
         mothMesh.count = 0
         diagnostics.activeLanternMoths = 0
       }
@@ -1965,12 +2214,14 @@ export function createGhibliWorldVfxDirector(
     // ------------------------------------------------------------------------
     const mistVis = clamp01(0.08 + smoothstep(0.03, 0.34, mistDensity) * 0.92)
     mistMat.uniforms.uMistBoost.value = mistVis
-    mistMesh.visible = mistVis > 0.02
-    mistMesh.count = budgetMist
+    mistMesh.visible = mistVis > 0.02 && budgetMist > 0
+    mistMesh.count = mistMesh.visible ? budgetMist : 0
     diagnostics.mistVisibility01 = mistVis
     diagnostics.activeValleyMistRibbons = mistMesh.visible ? budgetMist : 0
 
-    if (mistMesh.visible) {
+    // Mist shader scrolls UVs smoothly at 60 FPS via uTime; full 60 Hz drift on HIGH/capture, 30 Hz on balanced/fast
+    if (mistMesh.visible && (mistForceRebuild || fullValleyVfx || (vfxFrameTick & 1) === 0)) {
+      mistForceRebuild = false
       for (let i = 0; i < budgetMist; i++) {
         const s = mistSeedArr[i]
         const driftOffset = Math.sin(timeSec * (0.08 + s * 0.05) + s * 11.0) * 8.5
@@ -1992,7 +2243,7 @@ export function createGhibliWorldVfxDirector(
     // ------------------------------------------------------------------------
     // 6. Camera-Anchored Volumetric Rain Ribbons + Expanding Splash Rings
     // ------------------------------------------------------------------------
-    const rainActive = rainIntensity > 0.05
+    const rainActive = rainIntensity > 0.05 && budgetRainSplashes > 0
     if (rainActive) {
       const rainRamp = smoothstep(0.05, 0.28, rainIntensity)
       rainRibbonMat.uniforms.uRainAlpha.value = rainRamp
@@ -2001,6 +2252,12 @@ export function createGhibliWorldVfxDirector(
       splashRingMesh.visible = true
       rainRibbonMesh.count = budgetRainSplashes
       splashRingMesh.count = budgetRainSplashes
+      if (rainRibbonMesh.boundingSphere) {
+        rainRibbonMesh.boundingSphere.center.set(camX, camY + 6.0, camZ)
+      }
+      if (splashRingMesh.boundingSphere) {
+        splashRingMesh.boundingSphere.center.set(camX, camY, camZ)
+      }
 
       // Slant ribbons cleanly along wind direction matching SkyAndLighting diagonal monsoon streaks
       _dir.set(windDirX * windStrength * 5.2, -16.5, windDirZ * windStrength * 5.2).normalize()
@@ -2012,9 +2269,9 @@ export function createGhibliWorldVfxDirector(
           rainOffsetY[i] += 22.0
         }
         _pos.set(
-          camPos.x + rainOffsetX[i],
-          camPos.y + rainOffsetY[i],
-          camPos.z + rainOffsetZ[i],
+          camX + rainOffsetX[i],
+          camY + rainOffsetY[i],
+          camZ + rainOffsetZ[i],
         )
         const lenScale = 0.72 + 0.55 * rainIntensity
         _scale.set(1.0, lenScale, 1.0)
@@ -2022,15 +2279,15 @@ export function createGhibliWorldVfxDirector(
         rainRibbonMesh.setMatrixAt(i, _mat4)
 
         // Expanding terrain/water-snapped splash rings
-        const sdx = splashWorldX[i] - camPos.x
-        const sdz = splashWorldZ[i] - camPos.z
+        const sdx = splashWorldX[i] - camX
+        const sdz = splashWorldZ[i] - camZ
         if (!splashesInitialized || sdx * sdx + sdz * sdz > 28.0 * 28.0) {
-          respawnSplashAt(i, camPos.x, camPos.z)
+          respawnSplashAt(i, camX, camZ)
         }
         splashLifeArr[i] += dt / splashDur[i]
         if (splashLifeArr[i] >= 1.0) {
           splashLifeArr[i] %= 1.0
-          respawnSplashAt(i, camPos.x, camPos.z)
+          respawnSplashAt(i, camX, camZ)
         }
         _pos.set(splashWorldX[i], splashWorldY[i], splashWorldZ[i])
         const ringScale = 0.72 + 0.62 * rainIntensity
@@ -2062,7 +2319,12 @@ export function createGhibliWorldVfxDirector(
     // ------------------------------------------------------------------------
     // 7. High-Velocity Spillway Aerated Ballistic Spray Droplets
     // ------------------------------------------------------------------------
-    const spillwayActive = spillwayDischarge > 0.02
+    const sDx = sprayMidX - camX
+    const sDy = sprayMidY - camY
+    const sDz = sprayMidZ - camZ
+    const SPILLWAY_CULL_DIST_SQ = 820.0 * 820.0
+    const spillwayInRange = fullValleyVfx || sDx * sDx + sDy * sDy + sDz * sDz <= SPILLWAY_CULL_DIST_SQ
+    const spillwayActive = spillwayDischarge > 0.02 && budgetSpillway > 0 && spillwayInRange
     if (spillwayActive) {
       const activeSpray = Math.max(8, Math.round(budgetSpillway * (0.28 + 0.72 * spillwayDischarge)))
       sprayMat.uniforms.uDischargeAlpha.value = smoothstep(0.02, 0.25, spillwayDischarge)
@@ -2093,7 +2355,7 @@ export function createGhibliWorldVfxDirector(
         sprayMesh.setMatrixAt(i, _mat4)
 
         sprayMetaArr[i * 2] = u
-        sprayMetaArr[i * 2 + 1] = hash01(i * 29 + 1)
+        sprayMetaArr[i * 2 + 1] = spraySeed[i]
       }
       sprayMesh.instanceMatrix.needsUpdate = true
       sprayMetaAttr.needsUpdate = true

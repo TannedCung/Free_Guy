@@ -290,6 +290,8 @@ namespace FreeGuy.World
         private WorldHeightSampler _heightSampler;
         private Camera _cachedMainCam;
         private int _camLookupCounter;
+        private readonly Plane[] _frustumPlanes = new Plane[6];
+        private bool _hasActiveFrustum;
         private int _qualityLevel = 2;
         private bool _isHeadlessMode;
         private bool _initialized;
@@ -482,11 +484,14 @@ namespace FreeGuy.World
                 Transform ct = cam.transform;
                 camPos = ct.position;
                 camBillboardRot = ct.rotation;
+                GeometryUtility.CalculateFrustumPlanes(cam, _frustumPlanes);
+                _hasActiveFrustum = true;
             }
             else
             {
                 camPos = new Vector3(-560.0f, 75.0f, -380.0f);
                 camBillboardRot = Quaternion.identity;
+                _hasActiveFrustum = false;
             }
 
             Vector2 windDir = atmosphere != null ? atmosphere.WindDirection : new Vector2(0.82f, 0.57f);
@@ -507,13 +512,40 @@ namespace FreeGuy.World
             float hearthGlow = workshop != null ? Mathf.Clamp01(workshop.HearthGlow01) : 0.72f;
             float gateOpen01 = scenery != null ? Mathf.Clamp01(scenery.TainterGateOpening01) : 0.42f;
 
-            StepPetalsAndLeaves(clampedDt, elapsedSec, windDir, windStrength, camBillboardRot);
-            StepWoodsmokeAndSteam(clampedDt, elapsedSec, windDir, windStrength, hearthGlow, camBillboardRot);
-            StepCampfiresAndEmbers(clampedDt, elapsedSec, windDir, windStrength, dayFactor, camBillboardRot);
-            StepLanternHalosAndMoths(clampedDt, elapsedSec, nocturnalGlow, camBillboardRot);
-            StepValleyMistRibbons(elapsedSec, mistDensity, windDir);
-            StepSpillwayBallisticSpray(clampedDt, elapsedSec, gateOpen01, camBillboardRot);
+            StepPetalsAndLeaves(clampedDt, elapsedSec, windDir, windStrength, camPos, camBillboardRot);
+            StepWoodsmokeAndSteam(clampedDt, elapsedSec, windDir, windStrength, hearthGlow, camPos, camBillboardRot);
+            StepCampfiresAndEmbers(clampedDt, elapsedSec, windDir, windStrength, dayFactor, camPos, camBillboardRot);
+            StepLanternHalosAndMoths(clampedDt, elapsedSec, nocturnalGlow, camPos, camBillboardRot);
+            StepValleyMistRibbons(elapsedSec, mistDensity, windDir, camPos);
+            StepSpillwayBallisticSpray(clampedDt, elapsedSec, gateOpen01, camPos, camBillboardRot);
             StepRainSplashRings(clampedDt, rainIntensity, camPos);
+        }
+
+        private bool IsSphereInFrustumAndRange(Vector3 center, float radius, Vector3 camPos, float maxDistSq)
+        {
+            // On HIGH (_qualityLevel >= 2), preserve 100% full-valley VFX visibility (frustum cull only, no distance cutoff!)
+            if (_qualityLevel < 2)
+            {
+                float dx = center.x - camPos.x;
+                float dy = center.y - camPos.y;
+                float dz = center.z - camPos.z;
+                if (dx * dx + dy * dy + dz * dz > maxDistSq)
+                {
+                    return false;
+                }
+            }
+            if (!_hasActiveFrustum)
+            {
+                return true;
+            }
+            for (int p = 0; p < 6; p++)
+            {
+                if (_frustumPlanes[p].GetDistanceToPoint(center) < -radius)
+                {
+                    return false;
+                }
+            }
+            return true;
         }
 
         #region Initialization & Spec Loading
@@ -926,6 +958,7 @@ namespace FreeGuy.World
             float elapsedSec,
             Vector2 windDir,
             float windStrength,
+            Vector3 camPos,
             Quaternion camBillboardRot)
         {
             int count = _activePetals;
@@ -934,8 +967,10 @@ namespace FreeGuy.World
                 return;
             }
 
+            const float maxPetalDistSq = 150.0f * 150.0f;
             float windSpeed = 1.6f + 3.4f * windStrength;
             Vector2 crossWind = new Vector2(-windDir.y, windDir.x);
+            int drawn = 0;
 
             for (int i = 0; i < count; i++)
             {
@@ -963,22 +998,28 @@ namespace FreeGuy.World
 
                 _petals[i] = p;
 
+                if (!IsSphereInFrustumAndRange(p.Position, p.Scale + 1.0f, camPos, maxPetalDistSq))
+                {
+                    continue;
+                }
+
                 float lifeT = p.Age / Mathf.Max(0.01f, p.Lifetime);
                 float lifeAlpha = Mathf.Sin(Mathf.Clamp01(lifeT) * Mathf.PI);
                 Vector3 scale = p.IsBambooLeaf
                     ? new Vector3(p.Scale * 0.65f, p.Scale * 1.45f, 1.0f)
                     : new Vector3(p.Scale, p.Scale, 1.0f);
 
-                _petalMatrices[i] = Matrix4x4.TRS(p.Position, camBillboardRot, scale);
-                _petalColors[i] = p.Tint;
-                _petalParams[i] = new Vector4(p.Phase, lifeAlpha, p.IsBambooLeaf ? 1.0f : 0.0f, 0f);
+                _petalMatrices[drawn] = Matrix4x4.TRS(p.Position, camBillboardRot, scale);
+                _petalColors[drawn] = p.Tint;
+                _petalParams[drawn] = new Vector4(p.Phase, lifeAlpha, p.IsBambooLeaf ? 1.0f : 0.0f, 0f);
+                drawn++;
             }
 
-            if (_petalMat != null)
+            if (drawn > 0 && _petalMat != null)
             {
                 _petalMpb.SetVectorArray(IdBaseColor, _petalColors);
                 _petalMpb.SetVectorArray(IdVfxParams, _petalParams);
-                DrawInstancedSafe(_quadMesh, _petalMat, _petalMatrices, count, _petalMpb);
+                DrawInstancedSafe(_quadMesh, _petalMat, _petalMatrices, drawn, _petalMpb);
             }
         }
 
@@ -988,6 +1029,7 @@ namespace FreeGuy.World
             Vector2 windDir,
             float windStrength,
             float hearthGlow,
+            Vector3 camPos,
             Quaternion camBillboardRot)
         {
             int count = _activeSmoke;
@@ -995,6 +1037,9 @@ namespace FreeGuy.World
             {
                 return;
             }
+
+            const float maxSmokeDistSq = 280.0f * 280.0f;
+            int drawn = 0;
 
             for (int i = 0; i < count; i++)
             {
@@ -1008,6 +1053,11 @@ namespace FreeGuy.World
                 _smoke[i] = s;
 
                 SmokeEmitterData em = _smokeEmitters[s.EmitterIndex];
+                if (!IsSphereInFrustumAndRange(em.Origin + new Vector3(0f, em.RiseHeightM * 0.5f, 0f), em.RiseHeightM * 0.75f + 6.0f, camPos, maxSmokeDistSq))
+                {
+                    continue;
+                }
+
                 float t = Mathf.Clamp01(s.Age / Mathf.Max(0.01f, s.Lifetime));
                 float hearthScale = em.CoupledToHearth ? Mathf.Lerp(0.28f, 1.25f, hearthGlow) : 1.0f;
                 float rise = t * em.RiseHeightM * hearthScale;
@@ -1043,16 +1093,17 @@ namespace FreeGuy.World
                     tint = new Vector4(0.91f, 0.92f, 0.95f, 1.0f);
                 }
 
-                _smokeMatrices[i] = Matrix4x4.TRS(pos, camBillboardRot, new Vector3(puffScale, puffScale, 1.0f));
-                _smokeColors[i] = tint;
-                _smokeParams[i] = new Vector4(s.Phase, alpha, em.IsSteam ? 1.0f : 0.0f, 0f);
+                _smokeMatrices[drawn] = Matrix4x4.TRS(pos, camBillboardRot, new Vector3(puffScale, puffScale, 1.0f));
+                _smokeColors[drawn] = tint;
+                _smokeParams[drawn] = new Vector4(s.Phase, alpha, em.IsSteam ? 1.0f : 0.0f, 0f);
+                drawn++;
             }
 
-            if (_smokeMat != null)
+            if (drawn > 0 && _smokeMat != null)
             {
                 _smokeMpb.SetVectorArray(IdBaseColor, _smokeColors);
                 _smokeMpb.SetVectorArray(IdVfxParams, _smokeParams);
-                DrawInstancedSafe(_quadMesh, _smokeMat, _smokeMatrices, count, _smokeMpb);
+                DrawInstancedSafe(_quadMesh, _smokeMat, _smokeMatrices, drawn, _smokeMpb);
             }
         }
 
@@ -1062,6 +1113,7 @@ namespace FreeGuy.World
             Vector2 windDir,
             float windStrength,
             float dayFactor,
+            Vector3 camPos,
             Quaternion camBillboardRot)
         {
             int fireCount = _activeCampfires;
@@ -1070,11 +1122,16 @@ namespace FreeGuy.World
                 return;
             }
 
+            const float maxFireDistSq = 200.0f * 200.0f;
             float flameVis = Mathf.Lerp(1.08f, 0.86f, dayFactor);
             int flameIdx = 0;
             for (int f = 0; f < fireCount; f++)
             {
                 CampfireData cf = _campfires[f];
+                if (!IsSphereInFrustumAndRange(cf.Origin + new Vector3(0f, cf.FlameHeightM * 0.5f, 0f), cf.FlameHeightM + 2.5f, camPos, maxFireDistSq))
+                {
+                    continue;
+                }
                 for (int p = 0; p < FlamePlanesPerCampfire && flameIdx < _flameMatrices.Length; p++)
                 {
                     float yawDeg = p * (180.0f / FlamePlanesPerCampfire) + f * 37.0f;
@@ -1100,10 +1157,11 @@ namespace FreeGuy.World
                 DrawInstancedSafe(_quadMesh, _flameMat, _flameMatrices, flameIdx, _flameMpb);
             }
 
-            // Crackling rising embers
+            // Crackling rising embers (skip if no campfire is in view/range)
             int emberCount = Mathf.Min(_embers.Length, fireCount * MaxEmbersPerCampfire);
-            if (emberCount > 0)
+            if (emberCount > 0 && flameIdx > 0)
             {
+                int drawnEmbers = 0;
                 for (int i = 0; i < emberCount; i++)
                 {
                     EmberParticle e = _embers[i];
@@ -1117,6 +1175,10 @@ namespace FreeGuy.World
 
                     int cfIdx = e.CampfireIndex % fireCount;
                     CampfireData cf = _campfires[cfIdx];
+                    if (!IsSphereInFrustumAndRange(cf.Origin + new Vector3(0f, 2.0f, 0f), 4.5f, camPos, maxFireDistSq))
+                    {
+                        continue;
+                    }
                     float t = Mathf.Clamp01(e.Age / Mathf.Max(0.01f, e.Lifetime));
                     float angle = elapsedSec * 3.6f + e.Phase * 6.2831853f + t * 5.0f;
                     float rad = e.SpiralRadius * (0.4f + t * 1.35f);
@@ -1129,16 +1191,17 @@ namespace FreeGuy.World
 
                     float alpha = (1.0f - t) * Mathf.Clamp01(t * 6.0f) * flameVis;
                     float sc = e.Scale * (1.0f - t * 0.45f);
-                    _emberMatrices[i] = Matrix4x4.TRS(pos, camBillboardRot, new Vector3(sc, sc * 1.45f, 1.0f));
-                    _emberColors[i] = new Vector4(1.0f, 0.88f, 0.62f, 1.0f);
-                    _emberParams[i] = new Vector4(e.Phase, alpha, 1.0f, 0f);
+                    _emberMatrices[drawnEmbers] = Matrix4x4.TRS(pos, camBillboardRot, new Vector3(sc, sc * 1.45f, 1.0f));
+                    _emberColors[drawnEmbers] = new Vector4(1.0f, 0.88f, 0.62f, 1.0f);
+                    _emberParams[drawnEmbers] = new Vector4(e.Phase, alpha, 1.0f, 0f);
+                    drawnEmbers++;
                 }
 
-                if (_flameMat != null)
+                if (_flameMat != null && drawnEmbers > 0)
                 {
                     _emberMpb.SetVectorArray(IdBaseColor, _emberColors);
                     _emberMpb.SetVectorArray(IdVfxParams, _emberParams);
-                    DrawInstancedSafe(_quadMesh, _flameMat, _emberMatrices, emberCount, _emberMpb);
+                    DrawInstancedSafe(_quadMesh, _flameMat, _emberMatrices, drawnEmbers, _emberMpb);
                 }
             }
         }
@@ -1147,6 +1210,7 @@ namespace FreeGuy.World
             float dt,
             float elapsedSec,
             float nocturnalGlow,
+            Vector3 camPos,
             Quaternion camBillboardRot)
         {
             if (nocturnalGlow <= 0.01f)
@@ -1154,25 +1218,33 @@ namespace FreeGuy.World
                 return;
             }
 
+            const float maxLanternDistSq = 300.0f * 300.0f;
+            const float maxMothDistSq = 85.0f * 85.0f;
             int lanternCount = _activeLanterns;
             if (lanternCount > 0)
             {
+                int drawnLanterns = 0;
                 for (int i = 0; i < lanternCount; i++)
                 {
                     LanternAnchorData l = _lanternAnchors[i];
+                    if (!IsSphereInFrustumAndRange(l.Position, l.RadiusM + 1.5f, camPos, maxLanternDistSq))
+                    {
+                        continue;
+                    }
                     float pulse = 0.94f + 0.08f * Mathf.Sin(elapsedSec * 2.8f + l.Phase * 6.2831853f);
                     float diameter = l.RadiusM * 1.05f * pulse * (0.75f + 0.25f * nocturnalGlow);
 
-                    _lanternMatrices[i] = Matrix4x4.TRS(l.Position, camBillboardRot, new Vector3(diameter, diameter, 1.0f));
-                    _lanternColors[i] = l.Tint;
-                    _lanternParams[i] = new Vector4(l.Phase, nocturnalGlow, 0.0f, 0f);
+                    _lanternMatrices[drawnLanterns] = Matrix4x4.TRS(l.Position, camBillboardRot, new Vector3(diameter, diameter, 1.0f));
+                    _lanternColors[drawnLanterns] = l.Tint;
+                    _lanternParams[drawnLanterns] = new Vector4(l.Phase, nocturnalGlow, 0.0f, 0f);
+                    drawnLanterns++;
                 }
 
-                if (_lanternMat != null)
+                if (_lanternMat != null && drawnLanterns > 0)
                 {
                     _lanternMpb.SetVectorArray(IdBaseColor, _lanternColors);
                     _lanternMpb.SetVectorArray(IdVfxParams, _lanternParams);
-                    DrawInstancedSafe(_quadMesh, _lanternMat, _lanternMatrices, lanternCount, _lanternMpb);
+                    DrawInstancedSafe(_quadMesh, _lanternMat, _lanternMatrices, drawnLanterns, _lanternMpb);
                 }
             }
 
@@ -1188,6 +1260,10 @@ namespace FreeGuy.World
                         continue;
                     }
                     LanternAnchorData host = _lanternAnchors[m.LanternIndex];
+                    if (!IsSphereInFrustumAndRange(host.Position, m.OrbitRadius + 1.0f, camPos, maxMothDistSq))
+                    {
+                        continue;
+                    }
                     float a = elapsedSec * m.OrbitSpeed + m.Phase * 6.2831853f;
                     Vector3 pos = new Vector3(
                         host.Position.x + Mathf.Cos(a) * m.OrbitRadius,
@@ -1209,7 +1285,7 @@ namespace FreeGuy.World
             }
         }
 
-        private void StepValleyMistRibbons(float elapsedSec, float mistDensity, Vector2 windDir)
+        private void StepValleyMistRibbons(float elapsedSec, float mistDensity, Vector2 windDir, Vector3 camPos)
         {
             int count = _activeMistRibbons;
             if (count <= 0)
@@ -1224,9 +1300,17 @@ namespace FreeGuy.World
                 return;
             }
 
+            const float maxMistDistSq = 680.0f * 680.0f;
+            int drawn = 0;
+
             for (int i = 0; i < count; i++)
             {
                 MistRibbonParticle r = _mistRibbons[i];
+                float boundR = Mathf.Max(r.WidthM, r.LengthM) * 0.6f;
+                if (!IsSphereInFrustumAndRange(r.BasePos, boundR, camPos, maxMistDistSq))
+                {
+                    continue;
+                }
                 float drift = Mathf.Sin(elapsedSec * 0.14f + r.Phase * 6.2831853f) * r.DriftAmpM;
                 Vector3 pos = new Vector3(
                     r.BasePos.x + windDir.x * drift,
@@ -1235,16 +1319,17 @@ namespace FreeGuy.World
 
                 // Gently tilted horizontal valley veil (lies flat across river gorge & coves)
                 Quaternion rot = Quaternion.Euler(84.0f, r.YawDeg, 0f);
-                _mistMatrices[i] = Matrix4x4.TRS(pos, rot, new Vector3(r.WidthM, r.LengthM, 1.0f));
-                _mistColors[i] = new Vector4(0.95f, 0.98f, 0.98f, 1.0f);
-                _mistParams[i] = new Vector4(r.Phase, mistAlpha, 0.0f, 0f);
+                _mistMatrices[drawn] = Matrix4x4.TRS(pos, rot, new Vector3(r.WidthM, r.LengthM, 1.0f));
+                _mistColors[drawn] = new Vector4(0.95f, 0.98f, 0.98f, 1.0f);
+                _mistParams[drawn] = new Vector4(r.Phase, mistAlpha, 0.0f, 0f);
+                drawn++;
             }
 
-            if (_mistMat != null)
+            if (drawn > 0 && _mistMat != null)
             {
                 _mistMpb.SetVectorArray(IdBaseColor, _mistColors);
                 _mistMpb.SetVectorArray(IdVfxParams, _mistParams);
-                DrawInstancedSafe(_quadMesh, _mistMat, _mistMatrices, count, _mistMpb);
+                DrawInstancedSafe(_quadMesh, _mistMat, _mistMatrices, drawn, _mistMpb);
             }
         }
 
@@ -1252,10 +1337,17 @@ namespace FreeGuy.World
             float dt,
             float elapsedSec,
             float gateOpen01,
+            Vector3 camPos,
             Quaternion camBillboardRot)
         {
             int maxCount = _activeSpillwayDroplets;
             if (maxCount <= 0 || gateOpen01 <= 0.02f)
+            {
+                return;
+            }
+
+            Vector3 spillwayMid = (_spillwayLipPos + _spillwayImpactPos) * 0.5f;
+            if (!IsSphereInFrustumAndRange(spillwayMid, 95.0f, camPos, 360.0f * 360.0f))
             {
                 return;
             }

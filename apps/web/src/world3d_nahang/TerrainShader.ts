@@ -66,7 +66,7 @@ const CORE_SEGMENTS_X = 256
 const CORE_SEGMENTS_Z = 224
 const SKIRT_SEGMENTS_PERIMETER = 128
 const SKIRT_SEGMENTS_RADIAL = 128
-const ROAD_CANVAS_RES = 2048
+const ROAD_CANVAS_RES = 4096
 
 const _tmpNormal = new THREE.Vector3()
 const _tmpNormal2 = new THREE.Vector3()
@@ -744,7 +744,7 @@ function createRoadOverlayTexture(
       tex.colorSpace = THREE.SRGBColorSpace
       tex.wrapS = THREE.ClampToEdgeWrapping
       tex.wrapT = THREE.ClampToEdgeWrapping
-      tex.anisotropy = 4
+      tex.anisotropy = 8
       tex.needsUpdate = true
       return { texture: tex, canvas }
     }
@@ -1039,7 +1039,7 @@ function createKazuoOgaTerrainMaterial(
     name: isSkirt ? 'NaHangHorizonSkirtGouache' : 'NaHangCoreTerrainGouache',
   })
 
-  mat.customProgramCacheKey = () => `nahang_terrain_kazuo_oga_v6_${isSkirt ? 'skirt' : 'core'}`
+  mat.customProgramCacheKey = () => `nahang_terrain_kazuo_oga_v7_${isSkirt ? 'skirt' : 'core'}`
 
   mat.onBeforeCompile = (shader: THREE.WebGLProgramParametersWithUniforms) => {
     bindSharedGhibliUniforms(shader.uniforms, sharedUniforms)
@@ -1174,6 +1174,7 @@ function createKazuoOgaTerrainMaterial(
         {
           vec3 nW = normalize(vGhibliWorldNormal);
           float slope = 1.0 - clamp(nW.y, 0.0, 1.0);
+          float camDist = length(vGhibliWorldPos - cameraPosition);
 
           float bForest = clamp(vBiomeA.x, 0.0, 1.0);
           float bMeadow = clamp(vBiomeA.y, 0.0, 1.0);
@@ -1325,13 +1326,12 @@ function createKazuoOgaTerrainMaterial(
               if (roadSample.a > 0.01) {
                 float roadGrain = (ghibliBrushGrain(vGhibliWorldPos.xz * 0.95) - 0.5) * 0.09;
                 vec3 trueRoadCol = clamp(roadSample.rgb * (1.0 + roadGrain), 0.0, 1.0);
-                float camDistR = length(vGhibliWorldPos - cameraPosition);
 
                 float cloverCrownMask =
                   smoothstep(1.12, 1.42, roadSample.g / max(roadSample.r, 0.01)) *
                   smoothstep(1.45, 1.95, roadSample.g / max(roadSample.b, 0.01));
 
-                if (uQualityLevel >= 1.5 || camDistR < 95.0) {
+                if (uQualityLevel >= 1.5 || camDist < 95.0) {
                   // World-space gouache brushwork on Ref 7 sandy-ochre tracks & clover crown (0.0 on QL279 asphalt/dashes!)
                   float warmSandRatio = roadSample.r / max(roadSample.b, 0.01);
                   float sandyTrackMask = smoothstep(1.68, 2.12, warmSandRatio) * smoothstep(0.18, 0.42, roadSample.r);
@@ -1350,14 +1350,15 @@ function createKazuoOgaTerrainMaterial(
                   }
                 }
 
-                // Crisp full-alpha roadbeds (>= 0.88) stay 100% solid; partial-alpha shoulders & country-lane margins
-                // dissolve into irregular world-space gouache grass-blade tufts (zero geometric circles!)
-                float edgeTuftNoise =
-                  ghibliFbm2D(vGhibliWorldPos.xz * 0.38 + vec2(4.7, -9.1)) * 0.60 +
-                  ghibliNoise2D(vGhibliWorldPos.xz * 1.75) * 0.40;
-                float organicAlpha = roadSample.a > 0.88
-                  ? roadSample.a
-                  : smoothstep(0.15, 0.85, roadSample.a + (edgeTuftNoise - 0.50) * 0.50) * 0.84;
+                // Crisp full-alpha roadbeds (>= 0.88) skip shoulder edge noise completely; partial-alpha shoulders
+                // dissolve into irregular world-space gouache grass-blade tufts!
+                float organicAlpha = roadSample.a;
+                if (roadSample.a <= 0.88) {
+                  float edgeTuftNoise =
+                    ghibliFbm2D(vGhibliWorldPos.xz * 0.38 + vec2(4.7, -9.1)) * 0.60 +
+                    ghibliNoise2D(vGhibliWorldPos.xz * 1.75) * 0.40;
+                  organicAlpha = smoothstep(0.15, 0.85, roadSample.a + (edgeTuftNoise - 0.50) * 0.50) * 0.84;
+                }
                 terrainCol = mix(terrainCol, trueRoadCol, organicAlpha);
                 ghibliRoadAlpha = organicAlpha * (1.0 - cloverCrownMask * 0.45);
               }
@@ -1429,8 +1430,7 @@ function createKazuoOgaTerrainMaterial(
             aboveRiverBed *
             (1.0 - uSkirtFactor * 0.85);
           if (komorebiDayGate > 0.005 && groveFloorMask > 0.01) {
-            float camDistK = length(vGhibliWorldPos - cameraPosition);
-            float dappleDistFade = 1.0 - smoothstep(155.0, 340.0, camDistK);
+            float dappleDistFade = 1.0 - smoothstep(155.0, 340.0, camDist);
             float activeGroveMask = groveFloorMask * komorebiDayGate * dappleDistFade;
             if (activeGroveMask > 0.005) {
               vec3 sunDirK = normalize(uSunDirection);

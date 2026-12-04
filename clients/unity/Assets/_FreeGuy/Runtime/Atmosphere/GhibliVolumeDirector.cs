@@ -224,25 +224,41 @@ namespace FreeGuy.Atmosphere
             _curColorFilter.b = Mathf.Lerp(_curColorFilter.b, targetFilter.b, blend);
             _curColorFilter.a = 1.0f;
 
-            // Quality-tier scaling: 0 = Fast (no Bloom/Vignette), 1 = Balanced (light Bloom + ColorAdj), 2 = High (full)
+            // Quality-tier scaling: 0 = Fast (no Bloom/Vignette), 1 = Balanced (light Bloom + ColorAdj), 2 = High (full HDR Bloom + Vignette)
             if (_bloom != null && _qualityLevel >= 1)
             {
                 float qualityBloomScale = _qualityLevel == 1 ? 0.65f : 1.0f;
-                float finalBloom = (_curBloomIntensity + lightning * 0.14f) * qualityBloomScale;
-                _bloom.intensity.value = Mathf.Clamp(finalBloom, 0.0f, 0.72f);
+                float finalBloom = Mathf.Clamp((_curBloomIntensity + lightning * 0.14f) * qualityBloomScale, 0.0f, 0.72f);
+                if (Mathf.Abs(_bloom.intensity.value - finalBloom) > 1e-4f)
+                {
+                    _bloom.intensity.value = finalBloom;
+                }
             }
 
             if (_colorAdjustments != null)
             {
-                _colorAdjustments.contrast.value = _curContrast;
-                _colorAdjustments.saturation.value = _curSaturation;
-                _colorAdjustments.postExposure.value = _curPostExposure + lightning * 0.16f;
-                _colorAdjustments.colorFilter.value = _curColorFilter;
+                if (Mathf.Abs(_colorAdjustments.contrast.value - _curContrast) > 1e-3f)
+                    _colorAdjustments.contrast.value = _curContrast;
+                if (Mathf.Abs(_colorAdjustments.saturation.value - _curSaturation) > 1e-3f)
+                    _colorAdjustments.saturation.value = _curSaturation;
+                float targetExp = _curPostExposure + lightning * 0.16f;
+                if (Mathf.Abs(_colorAdjustments.postExposure.value - targetExp) > 1e-4f)
+                    _colorAdjustments.postExposure.value = targetExp;
+                Color curFilt = _colorAdjustments.colorFilter.value;
+                if (Mathf.Abs(curFilt.r - _curColorFilter.r) > 1e-4f
+                    || Mathf.Abs(curFilt.g - _curColorFilter.g) > 1e-4f
+                    || Mathf.Abs(curFilt.b - _curColorFilter.b) > 1e-4f)
+                {
+                    _colorAdjustments.colorFilter.value = _curColorFilter;
+                }
             }
 
             if (_vignette != null && _qualityLevel >= 2)
             {
-                _vignette.intensity.value = _curVignetteIntensity;
+                if (Mathf.Abs(_vignette.intensity.value - _curVignetteIntensity) > 1e-4f)
+                {
+                    _vignette.intensity.value = _curVignetteIntensity;
+                }
             }
         }
 

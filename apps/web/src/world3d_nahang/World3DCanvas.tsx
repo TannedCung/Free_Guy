@@ -1100,8 +1100,8 @@ export function World3DCanvas({
     const initTier: 'fast' | 'balanced' | 'high' = isCaptureMode ? 'high' : qualityTierRef.current
     const isConstrainedGpu = !isCaptureMode && detectSoftwareOrConstrainedGpu()
     const rawDeviceDpr = window.devicePixelRatio || 1
-    // Never combine 4x hardware MSAA + DPR > 1.0 on integrated GPUs:
-    // HiDPI displays (>= 1.5x) rely on native pixel density with antialias:false;
+    // Never combine 4x hardware MSAA + DPR > 1.0:
+    // HiDPI displays (>= 1.5x) rely on native pixel density (up to 1.5x on HIGH) with antialias:false;
     // standard 1x displays keep 4x MSAA strictly at DPR <= 1.0.
     const useHardwareMsaa =
       isCaptureMode || (initTier !== 'fast' && !isConstrainedGpu && rawDeviceDpr < 1.5)
@@ -1121,8 +1121,8 @@ export function World3DCanvas({
     renderer.setSize(initW, initH)
     renderer.setPixelRatio(initDpr)
     renderer.shadowMap.enabled = initTier !== 'fast'
-    renderer.shadowMap.type = THREE.PCFShadowMap
-    renderer.shadowMap.autoUpdate = false
+    renderer.shadowMap.type = initTier === 'high' ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap
+    renderer.shadowMap.autoUpdate = initTier === 'high'
     renderer.toneMapping = THREE.ACESFilmicToneMapping
     renderer.toneMappingExposure = 1.06
     renderer.outputColorSpace = THREE.SRGBColorSpace
@@ -2211,33 +2211,41 @@ export function World3DCanvas({
     recordAndSetGroupShadows(avatarSys.group, initTier === 'high')
     recordAndSetGroupShadows(kineticSys.group, initTier === 'high')
 
+    const applyRendererDpr = (nextDpr: number): void => {
+      const clamped = Math.round(Math.max(0.5, Math.min(2.0, nextDpr)) * 100) / 100
+      if (Math.abs(renderer.getPixelRatio() - clamped) < 0.005) return
+      renderer.setPixelRatio(clamped)
+      const w = host.clientWidth || 1360
+      const h = host.clientHeight || 768
+      renderer.setSize(w, h, false)
+      postProcessSys.setSize(w, h, clamped)
+    }
+
     const applySceneQualityTier = (rawTier: 'fast' | 'balanced' | 'high'): void => {
       const tier: 'fast' | 'balanced' | 'high' = isCaptureMode ? 'high' : rawTier
-      if (tier === appliedQualityTier && !balancedSubscaled) {
+      const targetDpr = resolveTierDpr(tier)
+      if (
+        tier === appliedQualityTier &&
+        !balancedSubscaled &&
+        Math.abs(renderer.getPixelRatio() - targetDpr) < 0.005
+      ) {
         return
       }
       appliedQualityTier = tier
       balancedSubscaled = false
       lowFpsConsecutiveWindows = 0
       subscaleConsecutiveWindows = 0
-      const targetDpr = resolveTierDpr(tier)
-      if (renderer.getPixelRatio() !== targetDpr) {
-        renderer.setPixelRatio(targetDpr)
-        const w = host.clientWidth || 1360
-        const h = host.clientHeight || 768
-        renderer.setSize(w, h, false)
-        postProcessSys.setSize(w, h, targetDpr)
-      }
+      applyRendererDpr(targetDpr)
 
       sharedUniforms.uQualityLevel.value = tier === 'fast' ? 0 : tier === 'balanced' ? 1 : 2
 
       const prevShadowEnabled = renderer.shadowMap.enabled
       const prevShadowType = renderer.shadowMap.type
       const nextShadowEnabled = tier !== 'fast'
-      const nextShadowType = THREE.PCFShadowMap
+      const nextShadowType = tier === 'high' ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap
       renderer.shadowMap.enabled = nextShadowEnabled
       renderer.shadowMap.type = nextShadowType
-      renderer.shadowMap.autoUpdate = false
+      renderer.shadowMap.autoUpdate = tier === 'high'
 
       // Only mark unique shadow-receiving MeshStandardMaterials for shader recompile when
       // a shadow-map shader define (`USE_SHADOWMAP` or `SHADOWMAP_TYPE_*`) actually changes.
@@ -3752,11 +3760,7 @@ export function World3DCanvas({
                   if (subscaleConsecutiveWindows >= 2) {
                     balancedSubscaled = true
                     subscaleConsecutiveWindows = 0
-                    renderer.setPixelRatio(0.85)
-                    const w = host.clientWidth || 1360
-                    const h = host.clientHeight || 768
-                    renderer.setSize(w, h, false)
-                    postProcessSys.setSize(w, h, 0.85)
+                    applyRendererDpr(0.85)
                   }
                 }
               } else {

@@ -419,9 +419,22 @@ namespace FreeGuy.World
                 maxFireflyCullDistanceM = 250.0f;
                 maxKomorebiCullDistanceM = 460.0f;
                 maxPollenCullDistanceM = 175.0f;
-                _shadowTreeDistM = 240.0f;
-                _lodSplitDistM = 220.0f;
-                _grassLod0DistM = 48.0f;
+                _shadowTreeDistM = 520.0f;
+                _lodSplitDistM = 260.0f;
+                _grassLod0DistM = 52.0f;
+            }
+        }
+
+        public static void SetFoliageRoleKeyword(Material m, string activeKeyword)
+        {
+            if (m == null) return;
+            m.DisableKeyword("_GHIBLI_FOLIAGE_TREE");
+            m.DisableKeyword("_GHIBLI_FOLIAGE_GRASS");
+            m.DisableKeyword("_GHIBLI_FOLIAGE_WILDFLOWER");
+            m.DisableKeyword("_GHIBLI_FOLIAGE_FIREFLY");
+            if (!string.IsNullOrEmpty(activeKeyword))
+            {
+                m.EnableKeyword(activeKeyword);
             }
         }
 
@@ -438,6 +451,7 @@ namespace FreeGuy.World
             m.SetFloat("_DstBlend", (float)BlendMode.Zero);
             m.SetFloat("_ZWrite", 1.0f);
             m.SetFloat("_CullMode", 0.0f);
+            SetFoliageRoleKeyword(m, "_GHIBLI_FOLIAGE_GRASS");
         }
 
         public static void ConfigureWildflowerMaterial(Material m)
@@ -453,6 +467,7 @@ namespace FreeGuy.World
             m.SetFloat("_DstBlend", (float)BlendMode.Zero);
             m.SetFloat("_ZWrite", 1.0f);
             m.SetFloat("_CullMode", 0.0f);
+            SetFoliageRoleKeyword(m, "_GHIBLI_FOLIAGE_WILDFLOWER");
         }
 
         public static void ConfigureBananaPalmMaterial(Material m)
@@ -468,6 +483,7 @@ namespace FreeGuy.World
             m.SetFloat("_DstBlend", (float)BlendMode.Zero);
             m.SetFloat("_ZWrite", 1.0f);
             m.SetFloat("_CullMode", 0.0f);
+            SetFoliageRoleKeyword(m, "_GHIBLI_FOLIAGE_TREE");
         }
 
         public static void ConfigureRiverbankFernMaterial(Material m)
@@ -484,6 +500,7 @@ namespace FreeGuy.World
             m.SetFloat("_DstBlend", (float)BlendMode.Zero);
             m.SetFloat("_ZWrite", 1.0f);
             m.SetFloat("_CullMode", 0.0f);
+            SetFoliageRoleKeyword(m, "_GHIBLI_FOLIAGE_GRASS");
         }
 
         public static void ConfigureFireflyMaterial(Material m)
@@ -499,6 +516,7 @@ namespace FreeGuy.World
             m.SetFloat("_ZWrite", 0.0f);
             m.SetFloat("_CullMode", 0.0f);
             m.renderQueue = (int)RenderQueue.Transparent + 20;
+            SetFoliageRoleKeyword(m, "_GHIBLI_FOLIAGE_FIREFLY");
         }
 
         public static void ConfigureKomorebiShaftMaterial(Material m)
@@ -640,7 +658,11 @@ namespace FreeGuy.World
                 broadleafMaterial = new Material(foliageShader) { name = "Runtime_BroadleafMat", enableInstancing = true };
                 broadleafMaterial.SetFloat("_SwayAmplitude", 0.34f);
             }
-            if (broadleafMaterial != null) broadleafMaterial.SetFloat("_CullMode", 2.0f);
+            if (broadleafMaterial != null)
+            {
+                broadleafMaterial.SetFloat("_CullMode", 2.0f);
+                SetFoliageRoleKeyword(broadleafMaterial, "_GHIBLI_FOLIAGE_TREE");
+            }
 
             if (hoaBanMaterial == null && foliageShader != null)
             {
@@ -648,21 +670,33 @@ namespace FreeGuy.World
                 hoaBanMaterial.SetColor("_BacklitColor", new Color(1.0f, 0.85f, 0.90f, 1f));
                 hoaBanMaterial.SetFloat("_SwayAmplitude", 0.30f);
             }
-            if (hoaBanMaterial != null) hoaBanMaterial.SetFloat("_CullMode", 2.0f);
+            if (hoaBanMaterial != null)
+            {
+                hoaBanMaterial.SetFloat("_CullMode", 2.0f);
+                SetFoliageRoleKeyword(hoaBanMaterial, "_GHIBLI_FOLIAGE_TREE");
+            }
 
             if (bambooMaterial == null && foliageShader != null)
             {
                 bambooMaterial = new Material(foliageShader) { name = "Runtime_BambooMat", enableInstancing = true };
                 bambooMaterial.SetFloat("_SwayAmplitude", 0.45f);
             }
-            if (bambooMaterial != null) bambooMaterial.SetFloat("_CullMode", 2.0f);
+            if (bambooMaterial != null)
+            {
+                bambooMaterial.SetFloat("_CullMode", 2.0f);
+                SetFoliageRoleKeyword(bambooMaterial, "_GHIBLI_FOLIAGE_TREE");
+            }
 
             if (karstMaterial == null && foliageShader != null)
             {
                 karstMaterial = new Material(foliageShader) { name = "Runtime_KarstMat", enableInstancing = true };
                 karstMaterial.SetFloat("_SwayAmplitude", 0.0f);
             }
-            if (karstMaterial != null) karstMaterial.SetFloat("_CullMode", 2.0f);
+            if (karstMaterial != null)
+            {
+                karstMaterial.SetFloat("_CullMode", 2.0f);
+                SetFoliageRoleKeyword(karstMaterial, "_GHIBLI_FOLIAGE_TREE");
+            }
 
             if (grassTuftMaterial == null && foliageShader != null)
             {
@@ -676,6 +710,7 @@ namespace FreeGuy.World
                 grassTuftMaterial.SetFloat("_IsGroundFoliage", 1.0f);
                 grassTuftMaterial.SetFloat("_SwayAmplitude", _grassSwayAmplitude);
                 grassTuftMaterial.SetFloat(IdSteadyWindLean, _steadyPrevailingLeanM);
+                SetFoliageRoleKeyword(grassTuftMaterial, "_GHIBLI_FOLIAGE_GRASS");
             }
 
             if (wildflowerMaterial == null && foliageShader != null)
@@ -689,6 +724,7 @@ namespace FreeGuy.World
                 wildflowerMaterial.SetFloat("_IsGroundFoliage", 1.0f);
                 wildflowerMaterial.SetFloat("_SwayAmplitude", Mathf.Max(0.38f, _grassSwayAmplitude * 0.86f));
                 wildflowerMaterial.SetFloat(IdSteadyWindLean, _steadyPrevailingLeanM * 0.78f);
+                SetFoliageRoleKeyword(wildflowerMaterial, "_GHIBLI_FOLIAGE_WILDFLOWER");
             }
 
             if (bananaPalmMaterial == null && foliageShader != null)
@@ -703,6 +739,7 @@ namespace FreeGuy.World
                 bananaPalmMaterial.SetFloat("_SwayAmplitude", 0.42f);
                 bananaPalmMaterial.SetFloat("_CullMode", 0.0f);
                 bananaPalmMaterial.SetFloat("_IsGroundFoliage", 0.0f);
+                SetFoliageRoleKeyword(bananaPalmMaterial, "_GHIBLI_FOLIAGE_TREE");
             }
 
             if (riverbankFernMaterial == null && foliageShader != null)
@@ -715,6 +752,7 @@ namespace FreeGuy.World
                 riverbankFernMaterial.SetFloat("_CullMode", 0.0f);
                 riverbankFernMaterial.SetFloat("_IsGroundFoliage", 1.0f);
                 riverbankFernMaterial.SetFloat(IdSteadyWindLean, 0.08f);
+                SetFoliageRoleKeyword(riverbankFernMaterial, "_GHIBLI_FOLIAGE_GRASS");
             }
 
             if (fireflyMaterial == null && foliageShader != null)
@@ -726,6 +764,7 @@ namespace FreeGuy.World
             {
                 fireflyMaterial.SetFloat("_CullMode", 0.0f);
                 fireflyMaterial.SetFloat("_IsGroundFoliage", 0.0f);
+                SetFoliageRoleKeyword(fireflyMaterial, "_GHIBLI_FOLIAGE_FIREFLY");
             }
 
             if (komorebiShaftMaterial == null && komorebiShader != null)
