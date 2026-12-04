@@ -356,13 +356,14 @@ function createEmptyChunk(): GeometryChunk {
  * Merges a sub-geometry into `chunk` with an offset/scale and organic 3D FBM silhouette perturbation
  * so foliage puffs never look like smooth geometric spheres.
  */
-let cachedPuffIcoGeometry: THREE.IcosahedronGeometry | null = null
-let cachedPuffIcoLod1Geometry: THREE.IcosahedronGeometry | null = null
+let cachedPuffIcoGeometry: THREE.BufferGeometry | null = null
+let cachedPuffIcoLod1Geometry: THREE.BufferGeometry | null = null
 
-function getSharedPuffIcoGeometry(lod: 0 | 1 = 0): THREE.IcosahedronGeometry {
+function getSharedPuffIcoGeometry(lod: 0 | 1 = 0): THREE.BufferGeometry {
   if (lod === 1) {
     if (!cachedPuffIcoLod1Geometry) {
-      cachedPuffIcoLod1Geometry = new THREE.IcosahedronGeometry(1.0, 0)
+      // Rounded 7x5 sphere puffs (~56 tris/puff) keep mid/far tree canopies lush & smooth (never blocky!)
+      cachedPuffIcoLod1Geometry = new THREE.SphereGeometry(1.0, 7, 5)
     }
     return cachedPuffIcoLod1Geometry
   }
@@ -1684,7 +1685,7 @@ function createPainterlyCanopyMaterial(
   const sssStrength = options.sssStrength ?? (isBlossom ? 0.30 : 0.44)
 
   mat.customProgramCacheKey = () =>
-    `nahang_painterly_canopy_v6_${isBlossom ? 'blossom' : 'leaf'}_${options.doubleSided ? '2s' : '1s'}_${sssHex}`
+    `nahang_painterly_canopy_v7_${isBlossom ? 'blossom' : 'leaf'}_${options.doubleSided ? '2s' : '1s'}`
 
   mat.onBeforeCompile = (shader: THREE.WebGLProgramParametersWithUniforms) => {
     bindSharedGhibliUniforms(shader.uniforms, sharedUniforms)
@@ -1893,6 +1894,70 @@ function createPainterlyCanopyMaterial(
         #include <opaque_fragment>
         `
       )
+      .replace(
+        '#include <lights_physical_pars_fragment>',
+        /* glsl */ `
+        #include <lights_physical_pars_fragment>
+        void RE_Direct_GhibliCanopyMatte(
+          const in IncidentLight directLight,
+          const in vec3 geometryPosition,
+          const in vec3 geometryNormal,
+          const in vec3 geometryViewDir,
+          const in vec3 geometryClearcoatNormal,
+          const in PhysicalMaterial material,
+          inout ReflectedLight reflectedLight
+        ) {
+          float dotNL = saturate( dot( geometryNormal, directLight.direction ) );
+          reflectedLight.directDiffuse += dotNL * directLight.color * BRDF_Lambert( material.diffuseContribution );
+        }
+        void RE_IndirectDiffuse_GhibliCanopyMatte(
+          const in vec3 irradiance,
+          const in vec3 geometryPosition,
+          const in vec3 geometryNormal,
+          const in vec3 geometryViewDir,
+          const in vec3 geometryClearcoatNormal,
+          const in PhysicalMaterial material,
+          inout ReflectedLight reflectedLight
+        ) {
+          reflectedLight.indirectDiffuse += irradiance * BRDF_Lambert( material.diffuseContribution );
+        }
+        void RE_IndirectSpecular_GhibliCanopyMatte(
+          const in vec3 radiance,
+          const in vec3 irradiance,
+          const in vec3 clearcoatRadiance,
+          const in vec3 geometryPosition,
+          const in vec3 geometryNormal,
+          const in vec3 geometryViewDir,
+          const in vec3 geometryClearcoatNormal,
+          const in PhysicalMaterial material,
+          inout ReflectedLight reflectedLight
+        ) {
+          reflectedLight.indirectDiffuse += material.diffuseContribution * ( irradiance * RECIPROCAL_PI * 0.94 + radiance * 0.03 );
+        }
+        #undef RE_Direct
+        #define RE_Direct RE_Direct_GhibliCanopyMatte
+        #undef RE_IndirectDiffuse
+        #define RE_IndirectDiffuse RE_IndirectDiffuse_GhibliCanopyMatte
+        #undef RE_IndirectSpecular
+        #define RE_IndirectSpecular RE_IndirectSpecular_GhibliCanopyMatte
+        `
+      )
+      .replace(
+        '#include <lights_physical_fragment>',
+        /* glsl */ `
+        PhysicalMaterial material;
+        material.diffuseColor = diffuseColor.rgb;
+        material.diffuseContribution = diffuseColor.rgb;
+        material.metalness = 0.0;
+        material.roughness = 0.88;
+        material.specularColor = vec3( 0.04 );
+        material.specularColorBlended = vec3( 0.04 );
+        material.specularF90 = 1.0;
+        material.dispersion = 0.0;
+        material.dfg = vec2( 0.04, 0.0 );
+        material.multiScatteringCompensation = vec3( 1.0 );
+        `
+      )
   }
 
   return mat
@@ -1918,7 +1983,7 @@ function createBambooCulmMaterial(
   })
 
   mat.customProgramCacheKey = () =>
-    `nahang_bamboo_culm_wind_v4_${useVertexColors ? 'vc' : 'plain'}`
+    `nahang_bamboo_culm_wind_v5_${useVertexColors ? 'vc' : 'plain'}`
 
   mat.onBeforeCompile = (shader: THREE.WebGLProgramParametersWithUniforms) => {
     bindSharedGhibliUniforms(shader.uniforms, sharedUniforms)
@@ -2014,6 +2079,70 @@ function createBambooCulmMaterial(
           outgoingLight = applyGhibliAerialPerspective(outgoingLight, vGhibliWorldPos, 1.0);
         }
         #include <opaque_fragment>
+        `
+      )
+      .replace(
+        '#include <lights_physical_pars_fragment>',
+        /* glsl */ `
+        #include <lights_physical_pars_fragment>
+        void RE_Direct_GhibliCulmMatte(
+          const in IncidentLight directLight,
+          const in vec3 geometryPosition,
+          const in vec3 geometryNormal,
+          const in vec3 geometryViewDir,
+          const in vec3 geometryClearcoatNormal,
+          const in PhysicalMaterial material,
+          inout ReflectedLight reflectedLight
+        ) {
+          float dotNL = saturate( dot( geometryNormal, directLight.direction ) );
+          reflectedLight.directDiffuse += dotNL * directLight.color * BRDF_Lambert( material.diffuseContribution );
+        }
+        void RE_IndirectDiffuse_GhibliCulmMatte(
+          const in vec3 irradiance,
+          const in vec3 geometryPosition,
+          const in vec3 geometryNormal,
+          const in vec3 geometryViewDir,
+          const in vec3 geometryClearcoatNormal,
+          const in PhysicalMaterial material,
+          inout ReflectedLight reflectedLight
+        ) {
+          reflectedLight.indirectDiffuse += irradiance * BRDF_Lambert( material.diffuseContribution );
+        }
+        void RE_IndirectSpecular_GhibliCulmMatte(
+          const in vec3 radiance,
+          const in vec3 irradiance,
+          const in vec3 clearcoatRadiance,
+          const in vec3 geometryPosition,
+          const in vec3 geometryNormal,
+          const in vec3 geometryViewDir,
+          const in vec3 geometryClearcoatNormal,
+          const in PhysicalMaterial material,
+          inout ReflectedLight reflectedLight
+        ) {
+          reflectedLight.indirectDiffuse += material.diffuseContribution * ( irradiance * RECIPROCAL_PI * 0.94 + radiance * 0.03 );
+        }
+        #undef RE_Direct
+        #define RE_Direct RE_Direct_GhibliCulmMatte
+        #undef RE_IndirectDiffuse
+        #define RE_IndirectDiffuse RE_IndirectDiffuse_GhibliCulmMatte
+        #undef RE_IndirectSpecular
+        #define RE_IndirectSpecular RE_IndirectSpecular_GhibliCulmMatte
+        `
+      )
+      .replace(
+        '#include <lights_physical_fragment>',
+        /* glsl */ `
+        PhysicalMaterial material;
+        material.diffuseColor = diffuseColor.rgb;
+        material.diffuseContribution = diffuseColor.rgb;
+        material.metalness = 0.0;
+        material.roughness = 0.84;
+        material.specularColor = vec3( 0.04 );
+        material.specularColorBlended = vec3( 0.04 );
+        material.specularF90 = 1.0;
+        material.dispersion = 0.0;
+        material.dfg = vec2( 0.04, 0.0 );
+        material.multiScatteringCompensation = vec3( 1.0 );
         `
       )
   }
@@ -3380,7 +3509,7 @@ function populateInstancedMesh(
 }
 
 const FOLIAGE_CHUNK_SIZE_M = 200
-const BANANA_CHUNK_SIZE_M = 180
+const BANANA_CHUNK_SIZE_M = 80
 type FoliageChunkKind = 'canopy' | 'trunk' | 'banana_canopy' | 'banana_trunk'
 
 interface FoliageChunkRecord {
@@ -4927,21 +5056,21 @@ export function createNaHangForestsAndMeadows(
       qualityTier === 'high' ? 1.0 : qualityTier === 'balanced' ? ms.balancedScale : ms.fastScale
     const isFast = qualityTier === 'fast'
     const isBalanced = qualityTier === 'balanced'
-    const treeCullSq = isFast ? 290 * 290 : isBalanced ? 320 * 320 : 950 * 950
-    const trunkCullSq = isFast ? 75 * 75 : isBalanced ? 85 * 85 : 185 * 185
-    const bananaCullSq = isFast ? 90 * 90 : isBalanced ? 110 * 110 : 420 * 420
-    const lodSplitSq = isFast ? 64 * 64 : isBalanced ? 72 * 72 : 105 * 105
-    const bananaLodSplitSq = isFast ? 32 * 32 : isBalanced ? 32 * 32 : 55 * 55
-    const bananaStemLodSplitSq = 45 * 45
-    const canopyShadowSq = isBalanced ? 90 * 90 : 210 * 210
-    const trunkShadowSq = isBalanced ? 65 * 65 : 155 * 155
-    const bananaShadowSq = isBalanced ? 70 * 70 : 165 * 165
+    const treeCullSq = isFast ? 290 * 290 : isBalanced ? 320 * 320 : 1750 * 1750
+    const trunkCullSq = isFast ? 75 * 75 : isBalanced ? 85 * 85 : 400 * 400
+    const bananaCullSq = isFast ? 90 * 90 : isBalanced ? 110 * 110 : 1400 * 1400
+    const lodSplitSq = isFast ? 64 * 64 : isBalanced ? 72 * 72 : 320 * 320
+    const bananaLodSplitSq = isFast ? 32 * 32 : isBalanced ? 32 * 32 : 320 * 320
+    const bananaStemLodSplitSq = isFast ? 35 * 35 : isBalanced ? 45 * 45 : 320 * 320
+    const canopyShadowSq = isBalanced ? 90 * 90 : 460 * 460
+    const trunkShadowSq = isBalanced ? 65 * 65 : 460 * 460
+    const bananaShadowSq = isBalanced ? 70 * 70 : 380 * 380
 
-    const grassLod0Sq = isFast ? -1 : isBalanced ? 23 * 23 : 42 * 42
-    const grassMaxSq = isFast ? 50 * 50 : isBalanced ? 54 * 54 : 140 * 140
-    const wildflowerLod0Sq = isFast ? -1 : isBalanced ? 23 * 23 : 50 * 50
-    const wildflowerMaxSq = isFast ? 44 * 44 : isBalanced ? 48 * 48 : 125 * 125
-    const fernMaxSq = isFast ? 56 * 56 : isBalanced ? 60 * 60 : 140 * 140
+    const grassLod0Sq = isFast ? -1 : isBalanced ? 23 * 23 : 68 * 68
+    const grassMaxSq = isFast ? 50 * 50 : isBalanced ? 54 * 54 : 215 * 215
+    const wildflowerLod0Sq = isFast ? -1 : isBalanced ? 23 * 23 : 105 * 105
+    const wildflowerMaxSq = isFast ? 44 * 44 : isBalanced ? 48 * 48 : 195 * 195
+    const fernMaxSq = isFast ? 56 * 56 : isBalanced ? 60 * 60 : 240 * 240
 
     if (!hasCameraPos) {
       if (chunkedMeadowsOnly) {
@@ -5056,10 +5185,6 @@ export function createNaHangForestsAndMeadows(
       else if (camZ > rec.maxZ) dz = camZ - rec.maxZ
 
       const distSq = dx * dx + dy * dy + dz * dz
-      const dcx = camX - rec.centerX
-      const dcy = camY - rec.centerY
-      const dcz = camZ - rec.centerZ
-      const centerDistSq = dcx * dcx + dcy * dcy + dcz * dcz
       const visible =
         rec.kind === 'trunk'
           ? distSq <= trunkCullSq
@@ -5074,7 +5199,8 @@ export function createNaHangForestsAndMeadows(
             : rec.kind === 'banana_trunk'
               ? bananaStemLodSplitSq
               : lodSplitSq
-        const targetGeom = rec.lod1Geom && centerDistSq > splitSq ? rec.lod1Geom : rec.lod0Geom
+        // Nearest-edge distSq guarantees near/midground trees inside 200m chunks ALWAYS stay full LOD0!
+        const targetGeom = rec.lod1Geom && distSq > splitSq ? rec.lod1Geom : rec.lod0Geom
         if (rec.mesh.geometry !== targetGeom) {
           rec.mesh.geometry = targetGeom
         }

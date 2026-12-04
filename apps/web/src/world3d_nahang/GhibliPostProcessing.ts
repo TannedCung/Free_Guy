@@ -276,8 +276,8 @@ function shouldUseComposer(
  *
  * Tier gating:
  * - Active ONLY when `!isConstrainedGpu && (tier === 'high' || isCaptureMode)`.
- * - On `fast`, `balanced`, or constrained GPUs, bypasses `EffectComposer` entirely and calls
- *   `renderer.render(scene, camera)` directly with zero extra render-target allocation or cost.
+ * - On `fast`, `balanced`, or constrained software GPUs, bypasses `EffectComposer` entirely and
+ *   disposes unused HalfFloat render targets cleanly to avoid VRAM leaks.
  */
 export function createGhibliPostProcessing(
   options: GhibliPostProcessingOptions
@@ -306,6 +306,7 @@ export function createGhibliPostProcessing(
   let currentSplitToneStrength = DIURNAL_POST_PRESETS.day.splitToneStrength
 
   let composer: EffectComposer | null = null
+  let hdrTarget: THREE.WebGLRenderTarget | null = null
   let renderPass: RenderPass | null = null
   let bloomPass: UnrealBloomPass | null = null
   let gradePass: ShaderPass | null = null
@@ -316,6 +317,25 @@ export function createGhibliPostProcessing(
   let appliedPixelRatio = 0
 
   let composerActive = false
+
+  const disposeComposerResources = (): void => {
+    bloomPass?.dispose()
+    gradePass?.dispose()
+    outputPass?.dispose()
+    renderPass?.dispose()
+    composer?.dispose()
+    hdrTarget?.dispose()
+
+    bloomPass = null
+    gradePass = null
+    outputPass = null
+    renderPass = null
+    composer = null
+    hdrTarget = null
+    appliedWidth = 0
+    appliedHeight = 0
+    appliedPixelRatio = 0
+  }
 
   const syncUniformsToPasses = (): void => {
     if (bloomPass) {
@@ -359,7 +379,7 @@ export function createGhibliPostProcessing(
     if (composer || disposed) return
 
     const msaaSamples = allowMsaa ? resolveMsaaSamples(renderer) : 0
-    const hdrTarget = new THREE.WebGLRenderTarget(currentWidth, currentHeight, {
+    hdrTarget = new THREE.WebGLRenderTarget(currentWidth, currentHeight, {
       type: THREE.HalfFloatType,
       samples: msaaSamples,
     })
@@ -398,6 +418,8 @@ export function createGhibliPostProcessing(
       ensureComposer()
       syncSizeToComposer()
       syncUniformsToPasses()
+    } else if (composer) {
+      disposeComposerResources()
     }
   }
 
@@ -459,18 +481,7 @@ export function createGhibliPostProcessing(
     if (disposed) return
     disposed = true
     composerActive = false
-
-    bloomPass?.dispose()
-    gradePass?.dispose()
-    outputPass?.dispose()
-    renderPass?.dispose()
-    composer?.dispose()
-
-    bloomPass = null
-    gradePass = null
-    outputPass = null
-    renderPass = null
-    composer = null
+    disposeComposerResources()
   }
 
   return {

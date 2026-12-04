@@ -41,6 +41,8 @@ import {
 import {
   AUTO_ADAPTIVE_BALANCED_SUBSCALE_FPS,
   AUTO_DOWNGRADE_BALANCED_TO_FAST_FPS,
+  AUTO_IGPU_SUBSCALE_FPS,
+  AUTO_TARGET_FPS,
   computeTargetPixelRatio,
 } from '../utils/renderQuality'
 import { UnityOverlayBubbles, UnityTelemetrySync } from './UnityOverlayBubbles'
@@ -561,6 +563,9 @@ export default function UnityWorldHost({
   const telemetryTickCountRef = useRef<number>(0)
   const consecutiveLowFpsTicksRef = useRef<number>(0)
   const consecutiveSubscaleTicksRef = useRef<number>(0)
+  const consecutiveIgpuSubscaleTicksRef = useRef<number>(0)
+  const consecutiveRecoveryTicksRef = useRef<number>(0)
+  const dynamicRenderScaleRef = useRef<number>(1.0)
   const autoDowngradeTriggeredRef = useRef<boolean>(false)
   const subscaledBalancedRef = useRef<boolean>(false)
   const onAutoDowngradeQualityRef = useRef<(() => void) | undefined>(onAutoDowngradeQuality)
@@ -642,6 +647,9 @@ export default function UnityWorldHost({
     qualityTierRef.current = qualityTier ?? 'balanced'
     consecutiveLowFpsTicksRef.current = 0
     consecutiveSubscaleTicksRef.current = 0
+    consecutiveIgpuSubscaleTicksRef.current = 0
+    consecutiveRecoveryTicksRef.current = 0
+    dynamicRenderScaleRef.current = 1.0
     autoDowngradeTriggeredRef.current = false
     subscaledBalancedRef.current = false
   }, [qualityTier])
@@ -998,22 +1006,28 @@ export default function UnityWorldHost({
         if (headlessRef.current) {
           consecutiveLowFpsTicksRef.current = 0
           consecutiveSubscaleTicksRef.current = 0
+          consecutiveIgpuSubscaleTicksRef.current = 0
+          consecutiveRecoveryTicksRef.current = 0
         } else if (postHeadlessGraceTicksRef.current > 0) {
           postHeadlessGraceTicksRef.current -= 1
           consecutiveLowFpsTicksRef.current = 0
           consecutiveSubscaleTicksRef.current = 0
+          consecutiveIgpuSubscaleTicksRef.current = 0
+          consecutiveRecoveryTicksRef.current = 0
         } else if (
           !isCaptureModeRef.current &&
-          onAutoDowngradeQualityRef.current &&
           telemetryTickCountRef.current > 3 &&
           Number.isFinite(fpsValue) &&
           fpsValue > 0
         ) {
           if (
+            onAutoDowngradeQualityRef.current &&
             fpsValue < AUTO_DOWNGRADE_BALANCED_TO_FAST_FPS &&
             qualityTierRef.current !== 'fast'
           ) {
             consecutiveSubscaleTicksRef.current = 0
+            consecutiveIgpuSubscaleTicksRef.current = 0
+            consecutiveRecoveryTicksRef.current = 0
             consecutiveLowFpsTicksRef.current += 1
             if (consecutiveLowFpsTicksRef.current >= 2 && !autoDowngradeTriggeredRef.current) {
               autoDowngradeTriggeredRef.current = true
@@ -1024,27 +1038,72 @@ export default function UnityWorldHost({
               onAutoDowngradeQualityRef.current()
             }
           } else if (
+            onAutoDowngradeQualityRef.current &&
             fpsValue < AUTO_ADAPTIVE_BALANCED_SUBSCALE_FPS &&
             qualityTierRef.current === 'balanced'
           ) {
             consecutiveLowFpsTicksRef.current = 0
+            consecutiveIgpuSubscaleTicksRef.current = 0
+            consecutiveRecoveryTicksRef.current = 0
             if (!subscaledBalancedRef.current) {
               consecutiveSubscaleTicksRef.current += 1
               if (consecutiveSubscaleTicksRef.current >= 2) {
                 subscaledBalancedRef.current = true
                 consecutiveSubscaleTicksRef.current = 0
+                dynamicRenderScaleRef.current = 0.85
                 if (instanceRef.current) {
                   sendToBridge('SetQualityTier', 'balanced_low')
                 }
               }
             }
+          } else if (
+            fpsValue < AUTO_IGPU_SUBSCALE_FPS &&
+            qualityTierRef.current === 'balanced'
+          ) {
+            // Smooth dynamic renderScale governor (0.85..1.0) on balanced only; HIGH always stays at full renderScale 1.0
+            consecutiveLowFpsTicksRef.current = 0
+            consecutiveSubscaleTicksRef.current = 0
+            consecutiveRecoveryTicksRef.current = 0
+            if (dynamicRenderScaleRef.current > 0.85 + 1e-3) {
+              consecutiveIgpuSubscaleTicksRef.current += 1
+              if (consecutiveIgpuSubscaleTicksRef.current >= 2) {
+                consecutiveIgpuSubscaleTicksRef.current = 0
+                const nextScale = Math.max(0.85, Math.round((dynamicRenderScaleRef.current - 0.05) * 100) / 100)
+                dynamicRenderScaleRef.current = nextScale
+                if (instanceRef.current) {
+                  sendToBridge('SetDynamicRenderScale', nextScale.toFixed(2))
+                }
+              }
+            }
+          } else if (
+            fpsValue >= AUTO_TARGET_FPS - 1 &&
+            qualityTierRef.current === 'balanced' &&
+            dynamicRenderScaleRef.current < 1.0 - 1e-3 &&
+            !subscaledBalancedRef.current
+          ) {
+            consecutiveLowFpsTicksRef.current = 0
+            consecutiveSubscaleTicksRef.current = 0
+            consecutiveIgpuSubscaleTicksRef.current = 0
+            consecutiveRecoveryTicksRef.current += 1
+            if (consecutiveRecoveryTicksRef.current >= 4) {
+              consecutiveRecoveryTicksRef.current = 0
+              const nextScale = Math.min(1.0, Math.round((dynamicRenderScaleRef.current + 0.05) * 100) / 100)
+              dynamicRenderScaleRef.current = nextScale
+              if (instanceRef.current) {
+                sendToBridge('SetDynamicRenderScale', nextScale.toFixed(2))
+              }
+            }
           } else {
             consecutiveLowFpsTicksRef.current = 0
             consecutiveSubscaleTicksRef.current = 0
+            consecutiveIgpuSubscaleTicksRef.current = 0
+            consecutiveRecoveryTicksRef.current = 0
           }
         } else {
           consecutiveLowFpsTicksRef.current = 0
           consecutiveSubscaleTicksRef.current = 0
+          consecutiveIgpuSubscaleTicksRef.current = 0
+          consecutiveRecoveryTicksRef.current = 0
         }
       }
     }

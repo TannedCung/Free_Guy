@@ -137,14 +137,14 @@ Shader "FreeGuy/GhibliGouacheLit"
             inout float3 normalWS,
             float3 positionWS,
             float nightGlowMask,
-            float4 instTint)
+            float4 instTint,
+            float camDist)
         {
             if (GhibliEffectiveQuality() < 0.5)
             {
                 return;
             }
 
-            float camDist = length(_WorldSpaceCameraPos.xyz - positionWS);
             float maxRangeFade = 1.0 - smoothstep(540.0, 720.0, camDist);
             float glowGuard = 1.0 - smoothstep(0.18, 0.45, nightGlowMask);
             float tintDelta = abs(instTint.r - 1.0) + abs(instTint.g - 1.0) + abs(instTint.b - 1.0);
@@ -450,12 +450,12 @@ Shader "FreeGuy/GhibliGouacheLit"
 
                 if (nightGlowMask > 0.45 && nightGlowMask < 0.92)
                 {
-                    half3 dayGlassSlate = lerp(GhibliSRGB(0.24, 0.34, 0.44), GhibliResolveSkyHorizon() * 0.55h, 0.35h);
+                    half3 dayGlassSlate = lerp(half3(0.0433h, 0.0932h, 0.1643h), GhibliResolveSkyHorizon() * 0.55h, 0.35h);
                     baseAlbedo = lerp(dayGlassSlate, baseAlbedo, (half)saturate(nocturnalGlow * 1.35 + 0.12));
                 }
 
                 // Hand-painted gouache wood-grain (< 25m), bamboo herringbone weave (< 29m), and interlocking
-                // quarry-granite riprap / masonry stone blocks (0..240m fine blocks + wide hero boulder relief).
+                // quarry-granite riprap / masonry stone blocks (0..110m fine blocks + 0..260m hero boulder relief).
                 // Humanoid characters & sockets encode IN.uv.x >= 2.0 so portraits, skin & eyes remain 100% velvety smooth!
                 if (IN.uv.x < 1.5)
                 {
@@ -467,7 +467,7 @@ Shader "FreeGuy/GhibliGouacheLit"
                     }
                     if (effQuality >= 0.5 && archCamDist < 720.0)
                     {
-                        ApplyGhibliRiprapAndBambooWeaveDetail(baseAlbedo, nWS, IN.positionWS, nightGlowMask, instTint);
+                        ApplyGhibliRiprapAndBambooWeaveDetail(baseAlbedo, nWS, IN.positionWS, nightGlowMask, instTint, archCamDist);
                     }
                 }
 
@@ -492,7 +492,7 @@ Shader "FreeGuy/GhibliGouacheLit"
                     {
                         float backLight = pow(max(saturate(dot(-viewDir, sunDir)), 0.0001), 3.0) * 0.72
                             + saturate(dot(-nWS, sunDir) * 0.5 + 0.5) * 0.28;
-                        half3 sssTint = lerp(GhibliSRGB(0.76, 0.92, 0.36), sunCol, 0.35h);
+                        half3 sssTint = lerp(half3(0.5468h, 0.8324h, 0.1056h), sunCol, 0.35h);
                         lit += baseAlbedo * sssTint * (half)(subsurfaceWeight * backLight * (0.28 + 0.52 * dayF));
                     }
                     if (abs((float)craftMatId - 0.25) < 0.08)

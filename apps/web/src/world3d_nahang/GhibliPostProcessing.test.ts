@@ -178,6 +178,33 @@ describe('GhibliPostProcessing — Selective HDR Bloom & Kazuo Oga Filmic Grade'
     capturePost.setQualityTier('balanced', true)
     expect(capturePost.isComposerActive()).toBe(false)
     capturePost.dispose()
+
+    // 5. Toggling high -> balanced -> high disposes HalfFloat composer targets cleanly and recreates without throwing
+    const toggleMock = createMockWebGLRenderer()
+    const togglePost = createGhibliPostProcessing({
+      renderer: toggleMock.renderer,
+      scene,
+      camera,
+      width: 1280,
+      height: 720,
+      pixelRatio: 1.5,
+      initialTier: 'high',
+      isConstrainedGpu: false,
+      isCaptureMode: false,
+    })
+    expect(togglePost.isComposerActive()).toBe(true)
+    togglePost.setQualityTier('balanced', false)
+    expect(togglePost.isComposerActive()).toBe(false)
+    toggleMock.renderSpy.mockClear()
+    toggleMock.setRenderTargetSpy.mockClear()
+    togglePost.render()
+    expect(toggleMock.renderSpy).toHaveBeenCalledTimes(1)
+    expect(toggleMock.setRenderTargetSpy).not.toHaveBeenCalled()
+    togglePost.setQualityTier('high', false)
+    expect(togglePost.isComposerActive()).toBe(true)
+    togglePost.render()
+    expect(toggleMock.setRenderTargetSpy).toHaveBeenCalled()
+    togglePost.dispose()
   })
 
   it('modulates selective HDR bloom, cool-indigo vignette, and lightning boost across diurnal presets', () => {
@@ -319,11 +346,36 @@ describe('SkyAndLighting — Atmosphere VFX Getters & Volumetric Rain Upgrade', 
 
     // Contract preservation: rainLines is still a THREE.LineSegments with volumetric ribbon child
     expect(sky.rainLines).toBeInstanceOf(THREE.LineSegments)
+    expect(sky.rainLines.matrixAutoUpdate).toBe(false)
     const ribbonChild = sky.rainLines.children.find(
       (child) => child.name === 'NaHangTropicalRainRibbons'
     )
     expect(ribbonChild).toBeInstanceOf(THREE.InstancedMesh)
     const ribbonMesh = ribbonChild as THREE.InstancedMesh
+    expect(ribbonMesh.matrixAutoUpdate).toBe(false)
+
+    // Pre-baked crisp 512x512 painterly cumulus cloud sprites use tight convex-hull cards and 1-tap shader
+    expect(sky.cloudsGroup.children.length).toBe(24)
+    const firstCloud = sky.cloudsGroup.children[0] as THREE.Mesh
+    const cloudMat = firstCloud.material as THREE.ShaderMaterial
+    const cloudTex = cloudMat.uniforms.uCloudMap.value as THREE.DataTexture
+    expect(cloudTex).toBeInstanceOf(THREE.DataTexture)
+    expect(cloudTex.image.width).toBe(512)
+    expect(cloudTex.image.height).toBe(512)
+    expect(cloudMat.fragmentShader).toContain('texture2D(uCloudMap, vUv)')
+    expect(cloudMat.fragmentShader).not.toContain('smoothstep(')
+    expect(firstCloud.geometry.getAttribute('position').count).toBeGreaterThanOrEqual(4)
+
+    // HIGH tier restores full-valley ±480m shadow frustum (near=40, far=1650, 2048x2048) centered at (0,0,0)
+    sky.applyQualityTier('high')
+    expect(sky.sunLight.shadow.mapSize.x).toBe(2048)
+    expect(sky.sunLight.shadow.camera.near).toBe(40)
+    expect(sky.sunLight.shadow.camera.far).toBe(1650)
+    expect(sky.sunLight.shadow.camera.right).toBe(480)
+    expect(sky.sunLight.shadow.camera.left).toBe(-480)
+    sky.syncShadowCameraToFocus(new THREE.Vector3(-420, 68, 280), true)
+    expect(sky.sunLight.target.position.x).toBe(0)
+    expect(sky.sunLight.target.position.z).toBe(0)
 
     // Quality tier scales volumetric ribbon count without breaking rainLines
     sky.applyQualityTier('fast')

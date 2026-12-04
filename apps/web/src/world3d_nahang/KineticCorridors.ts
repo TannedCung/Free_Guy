@@ -2960,46 +2960,36 @@ export function createNaHangKineticCorridors(
     const hasCamPos = Boolean(cameraPos)
     const isHighOrCapture = isCaptureMode || currentQualityTier === 'high'
     const isBalancedTier = !isCaptureMode && currentQualityTier === 'balanced'
-    const microFaunaCullSq = isCaptureMode
+    const microFaunaCullSq = isHighOrCapture
       ? 200 * 200
-      : currentQualityTier === 'high'
-        ? 85 * 85
-        : isBalancedTier
-          ? 62 * 62
-          : 45 * 45
-    const smallFaunaCullSq = isCaptureMode
+      : isBalancedTier
+        ? 62 * 62
+        : 45 * 45
+    const smallFaunaCullSq = isHighOrCapture
       ? 260 * 260
-      : currentQualityTier === 'high'
-        ? 120 * 120
-        : isBalancedTier
-          ? 92 * 92
-          : 72 * 72
-    const medFaunaCullSq = isCaptureMode
+      : isBalancedTier
+        ? 92 * 92
+        : 72 * 72
+    const medFaunaCullSq = isHighOrCapture
       ? 420 * 420
-      : currentQualityTier === 'high'
-        ? 175 * 175
-        : isBalancedTier
-          ? 135 * 135
-          : 100 * 100
+      : isBalancedTier
+        ? 135 * 135
+        : 100 * 100
     const throttleDistSq = isHighOrCapture
-      ? 140 * 140
+      ? 190 * 190
       : isBalancedTier
         ? 115 * 115
         : 75 * 75
-    const scooterCullSq = isCaptureMode
+    const scooterCullSq = isHighOrCapture
       ? 540 * 540
-      : currentQualityTier === 'high'
-        ? 260 * 260
-        : isBalancedTier
-          ? 185 * 185
-          : 140 * 140
-    const boatCullSq = isCaptureMode
+      : isBalancedTier
+        ? 185 * 185
+        : 140 * 140
+    const boatCullSq = isHighOrCapture
       ? 950 * 950
-      : currentQualityTier === 'high'
-        ? 560 * 560
-        : isBalancedTier
-          ? 520 * 520
-          : 350 * 350
+      : isBalancedTier
+        ? 520 * 520
+        : 350 * 350
     const windStrength = sharedUniforms?.uWindStrength.value ?? 0.42
     const windDirX = sharedUniforms?.uWindDir.value.x ?? 0.82
     const windDirZ = sharedUniforms?.uWindDir.value.y ?? 0.57
@@ -3244,11 +3234,11 @@ export function createNaHangKineticCorridors(
       dynamicObstacles[i].z = _ptB.z
     }
 
-    // 3. Burst-and-Coast Cove Carp Schools: camera-distance culled to avoid offscreen CPU+GPU uploads
+    // 3. Burst-and-Coast Cove Carp Schools: full-valley on HIGH/capture, distance-culled on balanced/fast
     if (!headlessOnly) {
-      let anyCarpNear = !hasCamPos
-      if (hasCamPos) {
-        const carpCullDist = isCaptureMode ? 800 : 420
+      let anyCarpNear = !hasCamPos || isHighOrCapture
+      if (!anyCarpNear) {
+        const carpCullDist = 420
         const carpCullSq = carpCullDist * carpCullDist
         for (let c = 0; c < carpLoops.length; c++) {
           const cl = carpLoops[c]

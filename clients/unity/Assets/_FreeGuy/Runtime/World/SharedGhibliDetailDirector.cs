@@ -1754,6 +1754,10 @@ namespace FreeGuy.World
 
             for (int s = 0; s < AssetSlotCount; s++)
             {
+                if (_slotMeshes[s] != null && _slotMeshes[s].subMeshCount > 1 && _slotMeshes[s].isReadable)
+                {
+                    _slotMeshes[s] = FlattenIdenticalMaterialSubMeshes(_slotMeshes[s]);
+                }
                 _slotSubMeshCounts[s] = _slotMeshes[s] != null ? Mathf.Max(1, _slotMeshes[s].subMeshCount) : 1;
                 Material m = serializedMats[s];
                 if (m == null && gouacheShader != null)
@@ -1983,6 +1987,37 @@ namespace FreeGuy.World
             Mesh m = b.ToMesh($"Fallback_SharedGhibliDetailSlot_{slot}");
             _runtimeOwnedObjects.Add(m);
             return m;
+        }
+
+        private Mesh FlattenIdenticalMaterialSubMeshes(Mesh src)
+        {
+            int subCount = src.subMeshCount;
+            int totalIndices = 0;
+            for (int sub = 0; sub < subCount; sub++)
+            {
+                totalIndices += (int)src.GetIndexCount(sub);
+            }
+            if (totalIndices <= 0)
+            {
+                return src;
+            }
+
+            int[] mergedTris = new int[totalIndices];
+            int cursor = 0;
+            for (int sub = 0; sub < subCount; sub++)
+            {
+                int[] subTris = src.GetTriangles(sub);
+                Array.Copy(subTris, 0, mergedTris, cursor, subTris.Length);
+                cursor += subTris.Length;
+            }
+
+            Mesh flat = Instantiate(src);
+            flat.name = src.name + "_MergedSubMesh";
+            flat.subMeshCount = 1;
+            flat.SetTriangles(mergedTris, 0, calculateBounds: true);
+            flat.UploadMeshData(markNoLongerReadable: false);
+            _runtimeOwnedObjects.Add(flat);
+            return flat;
         }
 
         private void CleanupRuntimeObjects()

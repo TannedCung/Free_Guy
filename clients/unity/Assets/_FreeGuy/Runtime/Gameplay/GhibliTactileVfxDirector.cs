@@ -82,6 +82,7 @@ namespace FreeGuy.Gameplay
         private readonly Vector4[] _dustColors = new Vector4[DustPoolCapacity];
         private readonly Vector4[] _dustParams = new Vector4[DustPoolCapacity];
         private int _dustCursor;
+        private int _liveDustCount;
         private int _maxActiveDust = DustPoolCapacity;
 
         private readonly WaterRippleSlot[] _rippleSlots = new WaterRippleSlot[RipplePoolCapacity];
@@ -89,6 +90,7 @@ namespace FreeGuy.Gameplay
         private readonly Vector4[] _rippleColors = new Vector4[RipplePoolCapacity];
         private readonly Vector4[] _rippleParams = new Vector4[RipplePoolCapacity];
         private int _rippleCursor;
+        private int _liveRippleCount;
         private int _maxActiveRipples = RipplePoolCapacity;
 
         private ClickRingState _clickRing;
@@ -176,6 +178,7 @@ namespace FreeGuy.Gameplay
                     float ang = NextRng01() * 6.2831853f;
                     float aquaShift = NextRng01();
 
+                    if (!_rippleSlots[idx].Active) _liveRippleCount++;
                     _rippleSlots[idx] = new WaterRippleSlot
                     {
                         Active = true,
@@ -216,6 +219,7 @@ namespace FreeGuy.Gameplay
                     float warmVar = NextRng01();
                     float dampDarken = Mathf.Lerp(1.0f, 0.78f, wetness);
 
+                    if (!_dustSlots[idx].Active) _liveDustCount++;
                     _dustSlots[idx] = new DustPuffSlot
                     {
                         Active = true,
@@ -300,21 +304,36 @@ namespace FreeGuy.Gameplay
                 return;
             }
 
+            if (_liveDustCount <= 0 && _liveRippleCount <= 0 && !_clickRing.Active)
+            {
+                return;
+            }
+
             float clampedDt = Mathf.Clamp(dt, 0f, 0.1f);
             Camera cam = ResolveActiveMainCamera();
-            Quaternion camBillboardRot = cam != null ? cam.transform.rotation : Quaternion.identity;
+            bool hasCam = cam != null;
+            Vector3 camPos = hasCam ? cam.transform.position : Vector3.zero;
+            Quaternion camBillboardRot = hasCam ? cam.transform.rotation : Quaternion.identity;
 
             Vector2 windDir = atmosphere != null ? atmosphere.WindDirection : new Vector2(0.82f, 0.57f);
             float windStr = atmosphere != null ? Mathf.Clamp(atmosphere.WindStrength, 0.08f, 1.4f) : 0.46f;
 
-            StepDustPuffs(clampedDt, windDir, windStr, camBillboardRot);
-            StepWaterRipples(clampedDt);
+            if (_liveDustCount > 0)
+            {
+                StepDustPuffs(clampedDt, windDir, windStr, hasCam, camPos, camBillboardRot);
+            }
+            if (_liveRippleCount > 0)
+            {
+                StepWaterRipples(clampedDt, hasCam, camPos);
+            }
             StepClickFocusRing(clampedDt, elapsedSec);
         }
 
-        private void StepDustPuffs(float dt, Vector2 windDir, float windStrength, Quaternion camBillboardRot)
+        private void StepDustPuffs(float dt, Vector2 windDir, float windStrength, bool hasCam, Vector3 camPos, Quaternion camBillboardRot)
         {
+            const float maxDustDistSq = 140.0f * 140.0f;
             int drawn = 0;
+            int live = 0;
             float drag = Mathf.Exp(-3.2f * dt);
             float windPush = 0.65f * windStrength;
 
@@ -333,6 +352,7 @@ namespace FreeGuy.Gameplay
                     _dustSlots[i] = p;
                     continue;
                 }
+                live++;
 
                 p.Velocity.x = p.Velocity.x * drag + windDir.x * windPush * dt;
                 p.Velocity.z = p.Velocity.z * drag + windDir.y * windPush * dt;
@@ -343,6 +363,13 @@ namespace FreeGuy.Gameplay
                 if (drawn >= _maxActiveDust)
                 {
                     continue;
+                }
+                if (hasCam && _qualityLevel < 2)
+                {
+                    float dx = p.Position.x - camPos.x;
+                    float dy = p.Position.y - camPos.y;
+                    float dz = p.Position.z - camPos.z;
+                    if (dx * dx + dy * dy + dz * dz > maxDustDistSq) continue;
                 }
 
                 float t = Mathf.Clamp01(p.Age / Mathf.Max(0.01f, p.Lifetime));
@@ -357,6 +384,7 @@ namespace FreeGuy.Gameplay
                 _dustParams[drawn] = new Vector4(p.Phase, alpha, 0.0f, 0.0f);
                 drawn++;
             }
+            _liveDustCount = live;
 
             if (drawn > 0 && _dustMat != null)
             {
@@ -366,9 +394,11 @@ namespace FreeGuy.Gameplay
             }
         }
 
-        private void StepWaterRipples(float dt)
+        private void StepWaterRipples(float dt, bool hasCam, Vector3 camPos)
         {
+            const float maxRippleDistSq = 180.0f * 180.0f;
             int drawn = 0;
+            int live = 0;
 
             for (int i = 0; i < RipplePoolCapacity; i++)
             {
@@ -385,11 +415,19 @@ namespace FreeGuy.Gameplay
                     _rippleSlots[i] = r;
                     continue;
                 }
+                live++;
                 _rippleSlots[i] = r;
 
                 if (r.Age < 0f || drawn >= _maxActiveRipples)
                 {
                     continue;
+                }
+                if (hasCam && _qualityLevel < 2)
+                {
+                    float dx = r.Position.x - camPos.x;
+                    float dy = r.Position.y - camPos.y;
+                    float dz = r.Position.z - camPos.z;
+                    if (dx * dx + dy * dy + dz * dz > maxRippleDistSq) continue;
                 }
 
                 float t = Mathf.Clamp01(r.Age / Mathf.Max(0.01f, r.Lifetime));
@@ -407,6 +445,7 @@ namespace FreeGuy.Gameplay
                 _rippleParams[drawn] = new Vector4(t, alpha, 1.0f, 0.0f);
                 drawn++;
             }
+            _liveRippleCount = live;
 
             if (drawn > 0 && _rippleMat != null)
             {

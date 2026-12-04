@@ -74,16 +74,18 @@ Shader "FreeGuy/GhibliTerrain"
             // Triplanar world-space FBM so steep X-facing and Z-facing karst gorge walls never stretch!
             float SampleTriplanarKarstStrata(float3 posWS, float3 absN, float macroWarp)
             {
+                // Lossless fast path: strictly flat terrain (absN.y > 0.96 -> lateral blendW < 0.008) skips lateral X/Z FBM taps
+                if (absN.y > 0.96)
+                {
+                    return GhibliFbm2D(posWS.xz * 0.065);
+                }
+
                 float3 blendW = pow(max(absN, float3(0.001, 0.001, 0.001)), 4.0);
                 blendW /= max(0.0001, blendW.x + blendW.y + blendW.z);
 
-                float2 uvX = float2(posWS.z * 0.082 + macroWarp * 0.9, posWS.y * 0.042);
-                float2 uvZ = float2(posWS.x * 0.082 - macroWarp * 0.9, posWS.y * 0.042);
-                float2 uvY = posWS.xz * 0.065;
-
-                float sX = GhibliFbm4(uvX);
-                float sZ = GhibliFbm4(uvZ + float2(11.3, 4.7));
-                float sY = GhibliFbm2D(uvY);
+                float sX = (blendW.x > 0.005) ? GhibliFbm4(float2(posWS.z * 0.082 + macroWarp * 0.9, posWS.y * 0.042)) : 0.0;
+                float sZ = (blendW.z > 0.005) ? GhibliFbm4(float2(posWS.x * 0.082 - macroWarp * 0.9, posWS.y * 0.042) + float2(11.3, 4.7)) : 0.0;
+                float sY = (blendW.y > 0.005) ? GhibliFbm2D(posWS.xz * 0.065) : 0.0;
 
                 return sX * blendW.x + sY * blendW.y + sZ * blendW.z;
             }
@@ -93,6 +95,7 @@ Shader "FreeGuy/GhibliTerrain"
                 float3 nWS = normalize(IN.normalWS);
                 float3 absN = abs(nWS);
                 float slope = 1.0 - saturate(nWS.y);
+                float camDist = length(_WorldSpaceCameraPos.xyz - IN.positionWS);
 
                 // Unconditional texture reads outside dynamic branches for clean WebGL2 / WebGPU derivatives
                 float2 uvClamped = saturate(IN.worldUV);
@@ -122,25 +125,25 @@ Shader "FreeGuy/GhibliTerrain"
                     IN.positionWS.z * 0.11 - IN.positionWS.x * 0.04));
                 float fineCanvas = GhibliBrushGrain(IN.positionWS.xz * 0.34 + float2(IN.positionWS.y * 0.16, -IN.positionWS.y * 0.11));
 
-                // Linear-accurate Kazuo Oga "The Wind Rises" Studio Ghibli palette pigments
+                // Linear-accurate Kazuo Oga "The Wind Rises" Studio Ghibli palette pigments (precomputed linear half3)
                 half3 colDeepViridian     = GhibliWindRisesRootViridian();  // #356f30 cool viridian root/grove depth
                 half3 colRichMoss         = GhibliWindRisesTroughEmerald(); // #448537 lush trough emerald
                 half3 colSpringMeadow     = GhibliWindRisesSpringBody();    // #68b041 (#5ea43d..#72b844) fresh spring meadow
                 half3 colSunlitChartreuse = GhibliWindRisesLushMeadow();    // #72b844 sunlit hillside meadow
-                half3 colStrawOchre        = GhibliSRGB(0.845, 0.765, 0.420); // warm golden-ochre path verge
-                half3 colAlluvialCropGreen = GhibliSRGB(0.478, 0.718, 0.247); // #7ab73f Totoro warm irrigated valley-crop turf
-                half3 colAlluvialWarmLoam  = GhibliSRGB(0.769, 0.631, 0.408); // #c4a168 sun-kissed Tày valley alluvial loam
-                half3 colAlluvialMoistSoil = GhibliSRGB(0.678, 0.537, 0.349); // #ad8959 fertile irrigated furrow earth
-                half3 colWildflowerWhite   = GhibliSRGB(0.973, 0.980, 0.941); // #f8faf0 lacy white crest blossoms
-                half3 colWildflowerRose    = GhibliSRGB(0.949, 0.608, 0.557); // #f29b8e salmon-rose wildflower drift
-                half3 colWildflowerGold    = GhibliSRGB(0.961, 0.800, 0.329); // #f5cc54 Howl/Totoro golden buttercup wash
-                half3 colWildflowerViolet  = GhibliSRGB(0.537, 0.455, 0.788); // #8974c9 Howl alpine violet-lupine
-                half3 colWildflowerPoppy   = GhibliSRGB(0.902, 0.271, 0.212); // #e64536 Kiki scarlet country-lane poppy
-                half3 colCutBankGold      = GhibliSRGB(0.855, 0.686, 0.467); // #daaf77
-                half3 colCutBankTerra     = GhibliSRGB(0.812, 0.588, 0.380); // #cf9661
-                half3 colBuffLimestone    = GhibliSRGB(0.922, 0.839, 0.686); // #ebd6af
-                half3 colShoreSand        = GhibliSRGB(0.855, 0.776, 0.604); // #dac69a
-                half3 colBaseAsphalt      = GhibliSRGB(0.314, 0.345, 0.384); // #505862
+                half3 colStrawOchre        = half3(0.6904h, 0.5547h, 0.1483h); // warm golden-ochre path verge
+                half3 colAlluvialCropGreen = half3(0.1971h, 0.4825h, 0.0461h); // #7ab73f Totoro warm irrigated valley-crop turf
+                half3 colAlluvialWarmLoam  = half3(0.5611h, 0.3631h, 0.1391h); // #c4a168 sun-kissed Tày valley alluvial loam
+                half3 colAlluvialMoistSoil = half3(0.4253h, 0.2546h, 0.0987h); // #ad8959 fertile irrigated furrow earth
+                half3 colWildflowerWhite   = half3(0.9416h, 0.9565h, 0.8748h); // #f8faf0 lacy white crest blossoms
+                half3 colWildflowerRose    = half3(0.8912h, 0.3346h, 0.2760h); // #f29b8e salmon-rose wildflower drift
+                half3 colWildflowerGold    = half3(0.9162h, 0.6121h, 0.0867h); // #f5cc54 Howl/Totoro golden buttercup wash
+                half3 colWildflowerViolet  = half3(0.2546h, 0.1769h, 0.5920h); // #8974c9 Howl alpine violet-lupine
+                half3 colWildflowerPoppy   = half3(0.7970h, 0.0566h, 0.0330h); // #e64536 Kiki scarlet country-lane poppy
+                half3 colCutBankGold      = half3(0.7085h, 0.4364h, 0.1873h); // #daaf77
+                half3 colCutBankTerra     = half3(0.6324h, 0.3109h, 0.1190h); // #cf9661
+                half3 colBuffLimestone    = half3(0.8364h, 0.6796h, 0.4364h); // #ebd6af
+                half3 colShoreSand        = half3(0.7085h, 0.5724h, 0.3298h); // #dac69a
+                half3 colBaseAsphalt      = half3(0.0782h, 0.0962h, 0.1218h); // #505862
 
                 // Smoothly transition from edge splat weights into procedural mountain biomes on outer skirt
                 float2 halfCore = _WorldBounds.xy * 0.5;
@@ -230,9 +233,8 @@ Shader "FreeGuy/GhibliTerrain"
                 float cliffMask = saturate(smoothstep(0.24, 0.36, slope + (midBrush - 0.5) * 0.05) + effKarst * 0.66);
                 if (cliffMask > 0.004)
                 {
-                    float cliffCamDist = length(_WorldSpaceCameraPos.xyz - IN.positionWS);
-                    float medCliffFade = 1.0 - smoothstep(180.0, 340.0, cliffCamDist);
-                    float fineCliffFade = 1.0 - smoothstep(55.0, 145.0, cliffCamDist);
+                    float medCliffFade = 1.0 - smoothstep(180.0, 340.0, camDist);
+                    float fineCliffFade = 1.0 - smoothstep(55.0, 145.0, camDist);
 
                     float strata = SampleTriplanarKarstStrata(IN.positionWS, absN, macroBrush);
 
@@ -295,11 +297,11 @@ Shader "FreeGuy/GhibliTerrain"
                     float verticalCrevice = saturate(coarseFissure + fineFissure * 0.62) * smoothstep(0.28, 0.52, slope);
 
                     // Per-stratum Kazuo Oga limestone & sandstone palette (pale chalk-ivory, buff limestone, cool karst grey, sandstone)
-                    half3 colChalkLimestone = GhibliSRGB(0.914, 0.878, 0.796); // #e9e0cb sunlit limestone lip
-                    half3 colKarstSilver    = GhibliSRGB(0.620, 0.651, 0.639); // #9ea6a3 weathered silver karst
-                    half3 colSandstoneWarm  = GhibliSRGB(0.824, 0.706, 0.533); // #d2b488 crisp sandstone stratum
-                    half3 colDeepCrevice    = GhibliSRGB(0.220, 0.329, 0.408); // #385468 deep cobalt-slate fissure shadow
-                    half3 colMossLipBright  = GhibliSRGB(0.475, 0.753, 0.275); // #79c046 sunlit mossy shelf top-lip
+                    half3 colChalkLimestone = half3(0.8205h, 0.7511h, 0.6054h); // #e9e0cb sunlit limestone lip
+                    half3 colKarstSilver    = half3(0.3494h, 0.3889h, 0.3733h); // #9ea6a3 weathered silver karst
+                    half3 colSandstoneWarm  = half3(0.6532h, 0.4649h, 0.2505h); // #d2b488 crisp sandstone stratum
+                    half3 colDeepCrevice    = half3(0.0358h, 0.0867h, 0.1391h); // #385468 deep cobalt-slate fissure shadow
+                    half3 colMossLipBright  = half3(0.1944h, 0.5357h, 0.0584h); // #79c046 sunlit mossy shelf top-lip
 
                     half3 rockStratum = lerp(colKarstSilver, colBuffLimestone, (half)smoothstep(0.20, 0.75, bedHash));
                     rockStratum = lerp(rockStratum, colSandstoneWarm, (half)(smoothstep(0.55, 0.92, strata) * 0.46));
@@ -366,7 +368,6 @@ Shader "FreeGuy/GhibliTerrain"
                     baseAlbedo = lerp(baseAlbedo, colBaseAsphalt, (half)(wAsphalt * 0.35));
 
                     // Seamless 0.0m 2048px Road, Shoulder, Lane Marking & Organic Gouache Courtyard Overlay
-                    float camDist = length(_WorldSpaceCameraPos.xyz - IN.positionWS);
                     float closeFade35 = 1.0 - smoothstep(13.0, 35.0, camDist);
                     float ultraCloseFade = 1.0 - smoothstep(7.5, 22.0, camDist);
 
@@ -398,9 +399,9 @@ Shader "FreeGuy/GhibliTerrain"
                             // Painterly Kazuo Oga sandy wheel-rut warmth (#dfcf9e / #c8b482) + lush green clover tufts nibbling track margins
                             float rutStroke = GhibliFbm2D(IN.positionWS.xz * 1.35 + float2(-3.2, 6.8));
                             float rutGravel = GhibliNoise2D(IN.positionWS.xz * 6.4 + float2(2.1, -4.9));
-                            half3 sandyCrown = GhibliSRGB(0.894, 0.831, 0.635); // #e4d4a2 sunlit sandy track
-                            half3 sandyRut   = GhibliSRGB(0.784, 0.706, 0.510); // #c8b482 wheel-rut ochre
-                            half3 cloverNib  = GhibliSRGB(0.353, 0.643, 0.220); // #5aa438 Kiki green clover crown strip
+                            half3 sandyCrown = half3(0.7815h, 0.6655h, 0.3682h); // #e4d4a2 sunlit sandy track
+                            half3 sandyRut   = half3(0.5855h, 0.4649h, 0.2273h); // #c8b482 wheel-rut ochre
+                            half3 cloverNib  = half3(0.1012h, 0.3785h, 0.0358h); // #5aa438 Kiki green clover crown strip
 
                             half3 laneCol = lerp(sandyRut, sandyCrown, (half)smoothstep(0.28, 0.72, rutStroke * 0.72 + rutGravel * 0.28));
                             float innerGrassNib = (1.0 - smoothstep(0.36, 0.74, rAlpha)) * smoothstep(0.46, 0.76, edgeTuft);
@@ -427,9 +428,9 @@ Shader "FreeGuy/GhibliTerrain"
                                 GhibliCobbleVoronoi(IN.positionWS.xz * 1.86 + stoneWarp, 0.72, edgeDist, cellHash, pillowGrad);
 
                                 // Per-flagstone Kazuo Oga sandstone / terracotta-ochre / river-slate variation
-                                half3 stoneSand  = GhibliSRGB(0.855, 0.776, 0.624); // warm buff flagstone
-                                half3 stoneTerra = GhibliSRGB(0.796, 0.655, 0.494); // toasted ochre stone
-                                half3 stoneSlate = GhibliSRGB(0.667, 0.663, 0.620); // cool river-slate cobble
+                                half3 stoneSand  = half3(0.7085h, 0.5724h, 0.3543h); // warm buff flagstone
+                                half3 stoneTerra = half3(0.6054h, 0.3942h, 0.2119h); // toasted ochre stone
+                                half3 stoneSlate = half3(0.4103h, 0.4049h, 0.3494h); // cool river-slate cobble
                                 half3 stoneTint  = (cellHash < 0.62)
                                     ? lerp(stoneSand, stoneTerra, (half)saturate(cellHash * 1.45))
                                     : lerp(stoneTerra, stoneSlate, (half)saturate((cellHash - 0.62) * 2.1));
@@ -502,9 +503,9 @@ Shader "FreeGuy/GhibliTerrain"
                             float sunlitTip    = smoothstep(0.58, 0.84, lerp(0.5, bladeStroke, ultraCloseFade) * 0.62 + shamrockDab * 0.38);
                             float whiteClover  = smoothstep(0.68, 0.84, cloverPatch) * smoothstep(0.83, 0.93, shamrockDab) * ultraCloseFade;
 
-                            half3 cloverViridian = GhibliSRGB(0.220, 0.545, 0.278); // lush shamrock leaf shade
-                            half3 bladeLime      = GhibliSRGB(0.710, 0.867, 0.349); // sunlit grass-tip dab
-                            half3 cloverCream    = GhibliSRGB(0.984, 0.961, 0.835); // tiny white clover speck
+                            half3 cloverViridian = half3(0.0358h, 0.2631h, 0.0598h); // lush shamrock leaf shade
+                            half3 bladeLime      = half3(0.4707h, 0.7305h, 0.0987h); // sunlit grass-tip dab
+                            half3 cloverCream    = half3(0.9651h, 0.9162h, 0.6725h); // tiny white clover speck
 
                             half3 microTurf = baseAlbedo;
                             microTurf = lerp(microTurf, cloverViridian, (half)(cloverShadow * 0.22));
@@ -535,10 +536,10 @@ Shader "FreeGuy/GhibliTerrain"
                             float pebbleBody = (1.0 - smoothstep(0.15, 0.43, pebDist)) * smoothstep(0.02, 0.09, pEdge);
                             float fineGravel = (GhibliNoise2D(IN.positionWS.xz * 9.8 + float2(4.1, -6.3)) - 0.5) * ultraCloseFade;
 
-                            half3 siltMatrix  = GhibliSRGB(0.686, 0.608, 0.467); // damp sandy riverbed silt
-                            half3 pebQuartz   = GhibliSRGB(0.894, 0.816, 0.663); // warm quartz cobble
-                            half3 pebJadeSlt  = GhibliSRGB(0.482, 0.569, 0.553); // smooth river jade-slate
-                            half3 pebRusset   = GhibliSRGB(0.776, 0.592, 0.439); // warm ochre-russet stone
+                            half3 siltMatrix  = half3(0.4364h, 0.3346h, 0.1873h); // damp sandy riverbed silt
+                            half3 pebQuartz   = half3(0.7815h, 0.6393h, 0.4049h); // warm quartz cobble
+                            half3 pebJadeSlt  = half3(0.2008h, 0.2892h, 0.2716h); // smooth river jade-slate
+                            half3 pebRusset   = half3(0.5724h, 0.3156h, 0.1635h); // warm ochre-russet stone
 
                             half3 stoneCol = (pHash < 0.48)
                                 ? pebQuartz
@@ -563,8 +564,8 @@ Shader "FreeGuy/GhibliTerrain"
 
                     float elevFactor = saturate((IN.positionWS.y - 42.0) / 260.0);
                     half3 azureRidge = lerp(
-                        GhibliSRGB(0.18, 0.45, 0.48),
-                        GhibliSRGB(0.28, 0.56, 0.64),
+                        half3(0.0230h, 0.1726h, 0.1989h),
+                        half3(0.0608h, 0.2793h, 0.3746h),
                         (half)elevFactor);
                     float skirtDist = smoothstep(560.0, 1380.0, max(abs(IN.positionWS.x), abs(IN.positionWS.z)));
                     baseAlbedo = lerp(baseAlbedo, azureRidge, (half)(skirtDist * 0.58));

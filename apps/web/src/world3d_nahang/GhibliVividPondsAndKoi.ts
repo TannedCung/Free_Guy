@@ -4478,12 +4478,11 @@ export function createGhibliVividPondsAndKoi(
     }
 
     // 2. Slackwater Shoal Carp Schools, Deep Rays, Back-Floating Otters & Moored Sampan Anglers
-    //    Camera-distance culled so offscreen coves skip CPU terrain sampling & 7 GPU buffer uploads/frame!
+    //    Full-valley visibility on HIGH; camera-distance culled on balanced/fast.
     let updateSlackwaterShoals = true
     let anySampanNear = true
-    if (cameraPos) {
-      const maxSwDist =
-        currentTier === 'fast' ? 105.0 : currentTier === 'balanced' ? 140.0 : 165.0
+    if (cameraPos && currentTier !== 'high') {
+      const maxSwDist = currentTier === 'fast' ? 105.0 : 140.0
       let minSwEdgeDist = Infinity
       for (let i = 0; i < slackwaterShoals.length; i++) {
         const sh = slackwaterShoals[i]

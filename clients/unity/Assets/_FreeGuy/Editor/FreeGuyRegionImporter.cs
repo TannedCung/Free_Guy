@@ -246,6 +246,7 @@ namespace FreeGuy.Editor
                     m.enableInstancing = true;
                     m.SetFloat("_SwayAmplitude", 0.34f);
                     m.SetFloat("_CullMode", 2.0f);
+                    InstancedBiomeRenderer.SetFoliageRoleKeyword(m, "_GHIBLI_FOLIAGE_TREE");
                 });
 
             Material foliageHoaBanMat = CreateAndSaveMaterial(
@@ -257,6 +258,7 @@ namespace FreeGuy.Editor
                     m.SetColor("_BacklitColor", new Color(1.0f, 0.85f, 0.90f, 1f));
                     m.SetFloat("_SwayAmplitude", 0.30f);
                     m.SetFloat("_CullMode", 2.0f);
+                    InstancedBiomeRenderer.SetFoliageRoleKeyword(m, "_GHIBLI_FOLIAGE_TREE");
                 });
 
             Material foliageBambooMat = CreateAndSaveMaterial(
@@ -267,6 +269,7 @@ namespace FreeGuy.Editor
                     m.enableInstancing = true;
                     m.SetFloat("_SwayAmplitude", 0.44f);
                     m.SetFloat("_CullMode", 2.0f);
+                    InstancedBiomeRenderer.SetFoliageRoleKeyword(m, "_GHIBLI_FOLIAGE_TREE");
                 });
 
             Material karstBoulderMat = CreateAndSaveMaterial(
@@ -277,6 +280,7 @@ namespace FreeGuy.Editor
                     m.enableInstancing = true;
                     m.SetFloat("_SwayAmplitude", 0.0f);
                     m.SetFloat("_CullMode", 2.0f);
+                    InstancedBiomeRenderer.SetFoliageRoleKeyword(m, "_GHIBLI_FOLIAGE_TREE");
                 });
 
             Material meadowGrassMat = CreateAndSaveMaterial(
@@ -455,7 +459,9 @@ namespace FreeGuy.Editor
                 Mesh skirtMesh = SaveGeneratedMesh(
                     BuildSeamlessSkirtMesh(manifest, skirtRawBytes, sampler),
                     "NaHangHorizonSkirt_Mesh");
-                SpawnStaticMeshObject("NaHangHorizonMountainSkirt", skirtMesh, skirtTerrainMat, terrainRoot.transform, addCollider: false, castShadows: false);
+                GameObject skirtGo = SpawnStaticMeshObject("NaHangHorizonMountainSkirt", skirtMesh, skirtTerrainMat, terrainRoot.transform, addCollider: false, castShadows: false);
+                // Distant 5km horizon mountain skirt must NOT expand the Umbra static occlusion grid!
+                GameObjectUtility.SetStaticEditorFlags(skirtGo, StaticEditorFlags.BatchingStatic | StaticEditorFlags.OccludeeStatic);
             }
 
             // 7. Physically Bounded Reservoir (92.0m) & Tailrace/Sông Gâm (42.0m) Water Meshes
@@ -1128,9 +1134,47 @@ namespace FreeGuy.Editor
             bridgeSo.ApplyModifiedPropertiesWithoutUndo();
 
             EditorSceneManager.SaveScene(scene, DefaultScenePath);
+            BakeSceneStaticOcclusionCulling();
+            EditorSceneManager.SaveScene(scene, DefaultScenePath);
             AssetDatabase.SaveAssets();
             Debug.Log($"[FreeGuyRegionImporter] Imported Studio Ghibli URP world '{regionSlug}' -> {DefaultScenePath}");
             return DefaultScenePath;
+        }
+
+        private static void BakeSceneStaticOcclusionCulling()
+        {
+            try
+            {
+                // Scope Umbra PVS grid strictly to the playable 1.44km x 1.12km valley so OcclusionCullingData stays < 2 MB for WebGL
+                GameObject occAreaGo = GameObject.Find("NaHang_PlayableOcclusionArea");
+                if (occAreaGo == null)
+                {
+                    occAreaGo = new GameObject("NaHang_PlayableOcclusionArea");
+                }
+                occAreaGo.transform.position = new Vector3(0.0f, 120.0f, 0.0f);
+                OcclusionArea occArea = occAreaGo.GetComponent<OcclusionArea>();
+                if (occArea == null)
+                {
+                    occArea = occAreaGo.AddComponent<OcclusionArea>();
+                }
+                occArea.size = new Vector3(1440.0f, 180.0f, 1120.0f);
+
+                StaticOcclusionCulling.smallestOccluder = 16.0f;
+                StaticOcclusionCulling.smallestHole = 1.5f;
+                StaticOcclusionCulling.backfaceThreshold = 100.0f;
+                if (StaticOcclusionCulling.Compute())
+                {
+                    Debug.Log("[FreeGuyRegionImporter] Baked static occlusion culling data for NaHangWorld.");
+                }
+                else
+                {
+                    Debug.LogWarning("[FreeGuyRegionImporter] StaticOcclusionCulling.Compute() returned false (non-fatal).");
+                }
+            }
+            catch (Exception ex)
+            {
+                Debug.LogWarning($"[FreeGuyRegionImporter] Static occlusion bake skipped: {ex.Message}");
+            }
         }
 
         private static void ConfigureProjectUrpPipeline()
@@ -1155,13 +1199,15 @@ namespace FreeGuy.Editor
             if (interTexProp != null) interTexProp.intValue = 0; // Auto (no forced RT copy/blit when HDR/MSAA/PostFX off)
             SerializedProperty nativeRpProp = rendererSo.FindProperty("m_UseNativeRenderPass");
             if (nativeRpProp != null) nativeRpProp.boolValue = true;
+            SerializedProperty shadowTransRecvProp = rendererSo.FindProperty("m_ShadowTransparentReceive");
+            if (shadowTransRecvProp != null) shadowTransRecvProp.boolValue = false;
             rendererSo.ApplyModifiedPropertiesWithoutUndo();
 
             UniversalRenderPipelineAsset urpAsset = UniversalRenderPipelineAsset.Create(rendererData);
             urpAsset.supportsHDR = true;
             urpAsset.msaaSampleCount = 2;
-            urpAsset.shadowDistance = 240f;
-            urpAsset.shadowCascadeCount = 2;
+            urpAsset.shadowDistance = 520f;
+            urpAsset.shadowCascadeCount = 3;
             AssetDatabase.CreateAsset(urpAsset, urpAssetPath);
 
             SerializedObject urpSo = new SerializedObject(urpAsset);
@@ -1169,6 +1215,8 @@ namespace FreeGuy.Editor
             if (shadowResProp != null) shadowResProp.intValue = 2048;
             SerializedProperty softShadowProp = urpSo.FindProperty("m_SoftShadowsSupported");
             if (softShadowProp != null) softShadowProp.boolValue = true;
+            SerializedProperty softShadowQualityProp = urpSo.FindProperty("m_SoftShadowQuality");
+            if (softShadowQualityProp != null) softShadowQualityProp.intValue = 2; // Full High PCF soft shadows
             SerializedProperty cascade4SplitProp = urpSo.FindProperty("m_Cascade4Split");
             if (cascade4SplitProp != null) cascade4SplitProp.vector3Value = new Vector3(0.055f, 0.16f, 0.38f);
             SerializedProperty addLightsModeProp = urpSo.FindProperty("m_AdditionalLightsRenderingMode");

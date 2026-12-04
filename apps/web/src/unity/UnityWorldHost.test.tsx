@@ -1147,4 +1147,65 @@ describe('UnityWorldHost', () => {
 
     unmount()
   })
+
+  it('keeps HIGH at full renderScale 1.0 and smoothly nudges balanced SetDynamicRenderScale below 52 FPS', async () => {
+    globalThis.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      headers: new Headers({ 'content-type': 'application/javascript' }),
+    } as unknown as Response)
+
+    const sendMessageMock = vi.fn()
+    const quitMock = vi.fn().mockResolvedValue(undefined)
+    window.createUnityInstance = vi.fn().mockResolvedValue({
+      SendMessage: sendMessageMock,
+      Quit: quitMock,
+    })
+
+    const onAutoDowngrade = vi.fn()
+    const { rerender, unmount } = render(
+      <UnityWorldHost qualityTier="high" onAutoDowngradeQuality={onAutoDowngrade} />,
+    )
+
+    await waitFor(() => {
+      expect(window.createUnityInstance).toHaveBeenCalledTimes(1)
+    })
+
+    const emitTelemetryFps = (fps: number) => {
+      act(() => {
+        window.dispatchEvent(
+          new CustomEvent('freeguy:unity-event', {
+            detail: { type: 'telemetry', payload: { fps, agents: 14, spatialVoices: 0 } },
+          }),
+        )
+      })
+    }
+
+    // 3 warm-up ticks + 2 ticks < 52 FPS on HIGH -> must NEVER subscale HIGH below 1.0
+    emitTelemetryFps(48)
+    emitTelemetryFps(48)
+    emitTelemetryFps(48)
+    emitTelemetryFps(49)
+    emitTelemetryFps(49)
+    expect(sendMessageMock).not.toHaveBeenCalledWith(
+      'SimulationBridge',
+      'SetDynamicRenderScale',
+      expect.anything(),
+    )
+
+    // Switch to balanced -> 2 consecutive ticks < 52 FPS smoothly nudge renderScale 1.00 -> 0.95 (no tier downgrade!)
+    rerender(<UnityWorldHost qualityTier="balanced" onAutoDowngradeQuality={onAutoDowngrade} />)
+    emitTelemetryFps(49)
+    emitTelemetryFps(49)
+    expect(sendMessageMock).toHaveBeenCalledWith('SimulationBridge', 'SetDynamicRenderScale', '0.95')
+    expect(onAutoDowngrade).not.toHaveBeenCalled()
+
+    // 4 consecutive ticks >= 59 FPS -> gently recover renderScale 0.95 -> 1.00
+    emitTelemetryFps(60)
+    emitTelemetryFps(60)
+    emitTelemetryFps(60)
+    emitTelemetryFps(60)
+    expect(sendMessageMock).toHaveBeenCalledWith('SimulationBridge', 'SetDynamicRenderScale', '1.00')
+
+    unmount()
+  })
 })

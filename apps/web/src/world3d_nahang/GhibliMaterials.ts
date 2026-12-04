@@ -493,9 +493,12 @@ vec3 computeGhibliTerminatorAndShadowLift(
 
   // 2. Refined peach-apricot halftone shadow terminator along the light-to-shadow edge
   float terminator = smoothstep(-0.14, 0.05, ndl) * (1.0 - smoothstep(0.05, 0.30, ndl)) * uDayFactor;
-  float paperGrain = ghibliBrushGrain(worldPos.xz * 0.42 + worldNormal.xz * 1.25);
-  float halftoneTerm = terminator * (0.76 + 0.44 * paperGrain);
-  vec3 warmBand = vec3(1.0, 0.68, 0.38) * halftoneTerm * (terminatorStrength * 0.65) * (0.35 + 0.65 * baseAlbedo);
+  vec3 warmBand = vec3(0.0);
+  if (terminator > 0.005) {
+    float paperGrain = ghibliBrushGrain(worldPos.xz * 0.42 + worldNormal.xz * 1.25);
+    float halftoneTerm = terminator * (0.76 + 0.44 * paperGrain);
+    warmBand = vec3(1.0, 0.68, 0.38) * halftoneTerm * (terminatorStrength * 0.65) * (0.35 + 0.65 * baseAlbedo);
+  }
 
   // 3. Generous cool sky-cerulean / periwinkle gouache fill lift on shaded vertical walls & hillsides
   //    Prevents shaded Powerhouse concrete & stilt timber walls from turning muddy dark brown!

@@ -406,8 +406,6 @@ namespace FreeGuy.World
         private readonly Mesh[] _koiMidMeshes = new Mesh[SpeciesCount];
         private readonly Mesh[] _koiTailMeshes = new Mesh[SpeciesCount];
         private Mesh _shadowAntMesh;
-        private Mesh _shadowMidMesh;
-        private Mesh _shadowTailMesh;
         private Mesh _eelgrassClusterMesh;
         private Mesh _yCausticRibbonMesh;
         private Mesh _staticBedsMesh;
@@ -856,21 +854,26 @@ namespace FreeGuy.World
                     out Mesh ant,
                     out Mesh mid,
                     out Mesh tail);
-                _koiAntMeshes[sp] = TrackOwnedMesh(ant);
-                _koiMidMeshes[sp] = TrackOwnedMesh(mid);
-                _koiTailMeshes[sp] = TrackOwnedMesh(tail);
+                Mesh unifiedKoi = CombineFishSegmentsToSingleMesh(ant, mid, tail, $"VividKoi_Unified_Sp{sp}");
+                DestroyImmediateMesh(ant);
+                DestroyImmediateMesh(mid);
+                DestroyImmediateMesh(tail);
+                _koiAntMeshes[sp] = TrackOwnedMesh(unifiedKoi);
+                _koiMidMeshes[sp] = null;
+                _koiTailMeshes[sp] = null;
             }
 
             BuildArticulatedFishMeshes(
                 0,
                 flatShadow: true,
                 pal,
-                out _shadowAntMesh,
-                out _shadowMidMesh,
-                out _shadowTailMesh);
-            TrackOwnedMesh(_shadowAntMesh);
-            TrackOwnedMesh(_shadowMidMesh);
-            TrackOwnedMesh(_shadowTailMesh);
+                out Mesh shAnt,
+                out Mesh shMid,
+                out Mesh shTail);
+            _shadowAntMesh = TrackOwnedMesh(CombineFishSegmentsToSingleMesh(shAnt, shMid, shTail, "VividKoiShadow_Unified"));
+            DestroyImmediateMesh(shAnt);
+            DestroyImmediateMesh(shMid);
+            DestroyImmediateMesh(shTail);
 
             if (pondCount == 0)
             {
@@ -1798,39 +1801,22 @@ namespace FreeGuy.World
                 float bankRollDeg = Mathf.Sin(2.0f * u + p1) * 4.6f * slot.DirectionSign;
 
                 float phase0 = _swimClockSec * slot.WaveFreq + slot.SwimPhase;
-                float headWaveDeg = Mathf.Sin(phase0) * 4.5f;
-                float midWaveDeg = Mathf.Sin(phase0 - 1.35f) * 12.5f;
-                float tailWaveDeg = Mathf.Sin(phase0 - 2.75f) * 25.0f;
+                float swimYawDeg = Mathf.Sin(phase0) * 6.5f + Mathf.Sin(phase0 - 1.35f) * 3.8f;
 
                 float len = slot.BodyLengthM;
                 Vector3 koiScale = new Vector3(len, len, len);
-
-                Quaternion qAnt = Quaternion.Euler(0f, headingYawDeg + headWaveDeg, bankRollDeg);
-                Quaternion qMid = Quaternion.Euler(0f, headingYawDeg + midWaveDeg, bankRollDeg * 0.7f);
-                Quaternion qTail = Quaternion.Euler(0f, headingYawDeg + tailWaveDeg, 0f);
-
-                Vector3 midPivotOffset = qAnt * new Vector3(0f, 0f, -0.05f * len);
-                Vector3 tailPivotOffset = midPivotOffset + (qMid * new Vector3(0f, 0f, -0.17f * len));
+                Quaternion qKoi = Quaternion.Euler(0f, headingYawDeg + swimYawDeg, bankRollDeg);
 
                 int sp = slot.SpeciesIndex;
                 int spWrite = _speciesActiveCounts[sp]++;
-                _koiAntMatrices[sp][spWrite] = Matrix4x4.TRS(fishPos, qAnt, koiScale);
-                _koiMidMatrices[sp][spWrite] = Matrix4x4.TRS(fishPos + midPivotOffset, qMid, koiScale);
-                _koiTailMatrices[sp][spWrite] = Matrix4x4.TRS(fishPos + tailPivotOffset, qTail, koiScale);
+                _koiAntMatrices[sp][spWrite] = Matrix4x4.TRS(fishPos, qKoi, koiScale);
 
                 Vector3 shadowPos = ComputeShadowProjection(in pr, fishPos, sunDir);
                 Vector3 shadowScale = new Vector3(len * 1.03f, len * 0.16f, len * 1.03f);
-                Quaternion qShAnt = Quaternion.Euler(0f, headingYawDeg + headWaveDeg, 0f);
-                Quaternion qShMid = Quaternion.Euler(0f, headingYawDeg + midWaveDeg, 0f);
-                Quaternion qShTail = Quaternion.Euler(0f, headingYawDeg + tailWaveDeg, 0f);
-
-                Vector3 shMidOffset = qShAnt * new Vector3(0f, 0f, -0.05f * len);
-                Vector3 shTailOffset = shMidOffset + (qShMid * new Vector3(0f, 0f, -0.17f * len));
+                Quaternion qSh = Quaternion.Euler(0f, headingYawDeg + swimYawDeg, 0f);
 
                 int shWrite = _visibleKoiShadowCount++;
-                _shadowAntMatrices[shWrite] = Matrix4x4.TRS(shadowPos, qShAnt, shadowScale);
-                _shadowMidMatrices[shWrite] = Matrix4x4.TRS(shadowPos + shMidOffset, qShMid, shadowScale);
-                _shadowTailMatrices[shWrite] = Matrix4x4.TRS(shadowPos + shTailOffset, qShTail, shadowScale);
+                _shadowAntMatrices[shWrite] = Matrix4x4.TRS(shadowPos, qSh, shadowScale);
 
                 slot.LastFishPosWS = fishPos;
                 slot.LastShadowPosWS = shadowPos;
@@ -1904,41 +1890,25 @@ namespace FreeGuy.World
                 float bankRollDeg = Mathf.Sin(2.0f * u + p1) * 4.5f * slot.DirectionSign;
 
                 float phase0 = _swimClockSec * slot.WaveFreq + slot.SwimPhase;
-                float headWaveDeg = Mathf.Sin(phase0) * 4.5f;
-                float midWaveDeg = Mathf.Sin(phase0 - 1.35f) * 12.5f;
-                float tailWaveDeg = Mathf.Sin(phase0 - 2.75f) * 25.0f;
+                float swimYawDeg = Mathf.Sin(phase0) * 6.5f + Mathf.Sin(phase0 - 1.35f) * 3.8f;
 
                 float len = slot.BodyLengthM;
                 Vector3 koiScale = new Vector3(len, len, len);
-
-                Quaternion qAnt = Quaternion.Euler(0f, headingYawDeg + headWaveDeg, bankRollDeg);
-                Quaternion qMid = Quaternion.Euler(0f, headingYawDeg + midWaveDeg, bankRollDeg * 0.7f);
-                Quaternion qTail = Quaternion.Euler(0f, headingYawDeg + tailWaveDeg, 0f);
-
-                Vector3 midPivotOffset = qAnt * new Vector3(0f, 0f, -0.05f * len);
-                Vector3 tailPivotOffset = midPivotOffset + (qMid * new Vector3(0f, 0f, -0.17f * len));
+                Quaternion qKoi = Quaternion.Euler(0f, headingYawDeg + swimYawDeg, bankRollDeg);
 
                 int sp = slot.SpeciesIndex;
                 int spWrite = _shoalCarpSpeciesCounts[sp]++;
-                _shoalCarpAntMatrices[sp][spWrite] = Matrix4x4.TRS(fishPos, qAnt, koiScale);
-                _shoalCarpMidMatrices[sp][spWrite] = Matrix4x4.TRS(fishPos + midPivotOffset, qMid, koiScale);
-                _shoalCarpTailMatrices[sp][spWrite] = Matrix4x4.TRS(fishPos + tailPivotOffset, qTail, koiScale);
+                _shoalCarpAntMatrices[sp][spWrite] = Matrix4x4.TRS(fishPos, qKoi, koiScale);
 
                 float floorY = Mathf.Max(terrY + 0.03f, sr.WaterSurfaceY - 1.65f);
                 float depthAboveBed = Mathf.Max(0.08f, fishPos.y - floorY);
                 float shadowScaleProj = depthAboveBed / Mathf.Max(sunDir.y, 0.35f);
                 Vector3 shPos = new Vector3(fishPos.x - sunDir.x * shadowScaleProj, Mathf.Min(fishPos.y - 0.08f, floorY), fishPos.z - sunDir.z * shadowScaleProj);
                 Vector3 shScale = new Vector3(len * 1.03f, len * 0.16f, len * 1.03f);
-                Quaternion qShAnt = Quaternion.Euler(0f, headingYawDeg + headWaveDeg, 0f);
-                Quaternion qShMid = Quaternion.Euler(0f, headingYawDeg + midWaveDeg, 0f);
-                Quaternion qShTail = Quaternion.Euler(0f, headingYawDeg + tailWaveDeg, 0f);
+                Quaternion qSh = Quaternion.Euler(0f, headingYawDeg + swimYawDeg, 0f);
 
-                Vector3 shMidOff = qShAnt * new Vector3(0f, 0f, -0.05f * len);
-                Vector3 shTailOff = shMidOff + (qShMid * new Vector3(0f, 0f, -0.17f * len));
                 int shWrite = _visibleShoalCarpShadowCount++;
-                _shoalCarpShAntMatrices[shWrite] = Matrix4x4.TRS(shPos, qShAnt, shScale);
-                _shoalCarpShMidMatrices[shWrite] = Matrix4x4.TRS(shPos + shMidOff, qShMid, shScale);
-                _shoalCarpShTailMatrices[shWrite] = Matrix4x4.TRS(shPos + shTailOff, qShTail, shScale);
+                _shoalCarpShAntMatrices[shWrite] = Matrix4x4.TRS(shPos, qSh, shScale);
 
                 slot.LastFishPosWS = fishPos;
                 slot.LastShadowPosWS = shPos;
@@ -2204,8 +2174,6 @@ namespace FreeGuy.World
                     _shadowPropBlock.SetColor(IdBaseColor, filterTint);
 
                     DrawInstancedSafe(_shadowAntMesh, koiShadowMaterial, _shadowAntMatrices, _visibleKoiShadowCount, _shadowPropBlock);
-                    DrawInstancedSafe(_shadowMidMesh, koiShadowMaterial, _shadowMidMatrices, _visibleKoiShadowCount, _shadowPropBlock);
-                    DrawInstancedSafe(_shadowTailMesh, koiShadowMaterial, _shadowTailMatrices, _visibleKoiShadowCount, _shadowPropBlock);
                 }
 
                 if (_activeEelgrassCount > 0 && eelgrassInstancedMaterial != null)
@@ -2220,8 +2188,6 @@ namespace FreeGuy.World
                         int count = _speciesActiveCounts[sp];
                         if (count <= 0) continue;
                         DrawInstancedSafe(_koiAntMeshes[sp], koiInstancedMaterial, _koiAntMatrices[sp], count, null);
-                        DrawInstancedSafe(_koiMidMeshes[sp], koiInstancedMaterial, _koiMidMatrices[sp], count, null);
-                        DrawInstancedSafe(_koiTailMeshes[sp], koiInstancedMaterial, _koiTailMatrices[sp], count, null);
                     }
                 }
 
@@ -2247,8 +2213,6 @@ namespace FreeGuy.World
                     float shStr = 0.48f * Mathf.Clamp01((dayFactor - 0.14f) / 0.55f);
                     _shadowPropBlock.SetColor(IdBaseColor, Color.Lerp(Color.white, new Color(0.42f, 0.64f, 0.70f, 1.0f), shStr));
                     DrawInstancedSafe(_shadowAntMesh, _shoalCarpShadowMat, _shoalCarpShAntMatrices, _visibleShoalCarpShadowCount, _shadowPropBlock);
-                    DrawInstancedSafe(_shadowMidMesh, _shoalCarpShadowMat, _shoalCarpShMidMatrices, _visibleShoalCarpShadowCount, _shadowPropBlock);
-                    DrawInstancedSafe(_shadowTailMesh, _shoalCarpShadowMat, _shoalCarpShTailMatrices, _visibleShoalCarpShadowCount, _shadowPropBlock);
                 }
 
                 if (_activeShoalKelpCount > 0 && _shoalKelpMat != null)
@@ -2263,8 +2227,6 @@ namespace FreeGuy.World
                         int count = _shoalCarpSpeciesCounts[sp];
                         if (count <= 0) continue;
                         DrawInstancedSafe(_koiAntMeshes[sp], _shoalCarpMat, _shoalCarpAntMatrices[sp], count, null);
-                        DrawInstancedSafe(_koiMidMeshes[sp], _shoalCarpMat, _shoalCarpMidMatrices[sp], count, null);
-                        DrawInstancedSafe(_koiTailMeshes[sp], _shoalCarpMat, _shoalCarpTailMatrices[sp], count, null);
                     }
                 }
 
@@ -2304,6 +2266,26 @@ namespace FreeGuy.World
                     DrawInstancedSafe(_rippleRingMesh, _surfaceRippleWakeMat, _rippleMatrices, _visibleRippleCount, _ripplePropBlock);
                 }
             }
+        }
+
+        private static Mesh CombineFishSegmentsToSingleMesh(Mesh ant, Mesh mid, Mesh tail, string meshName)
+        {
+            CombineInstance[] combine = new CombineInstance[3];
+            combine[0] = new CombineInstance { mesh = ant, transform = Matrix4x4.identity };
+            combine[1] = new CombineInstance { mesh = mid, transform = Matrix4x4.Translate(new Vector3(0f, 0f, -0.05f)) };
+            combine[2] = new CombineInstance { mesh = tail, transform = Matrix4x4.Translate(new Vector3(0f, 0f, -0.22f)) };
+            Mesh merged = new Mesh { name = meshName };
+            merged.CombineMeshes(combine, mergeSubMeshes: true, useMatrices: true);
+            merged.RecalculateBounds();
+            merged.UploadMeshData(markNoLongerReadable: false);
+            return merged;
+        }
+
+        private static void DestroyImmediateMesh(Mesh m)
+        {
+            if (m == null) return;
+            if (Application.isPlaying) Destroy(m);
+            else DestroyImmediate(m);
         }
 
         private static void DrawInstancedSafe(

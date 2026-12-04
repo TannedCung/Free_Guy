@@ -1510,15 +1510,20 @@ function createProceduralDetailPrototype(assetId: GhibliDetailAssetId): THREE.Bu
 }
 
 /**
- * Lightweight 12-18 tri crossed gouache-card LOD1 prototypes for dense botanical scatter
- * (`poppy_cosmos`, `daylily`, `rice_seedling_row`) swapped cleanly beyond ~38m so foreground
- * stays 100% full detail while eliminating distant sub-pixel triangle overshading.
+ * Lightweight 12-48 tri rounded/crossed gouache LOD1 prototypes for dense botanical scatter
+ * (`poppy_cosmos`, `daylily`, `sunflower_cluster`, `rice_seedling_row`) and high-poly tropical `.glb`s
+ * (`vn_banana_grove_fruiting` 1,740t, `vn_livistona_fan_palm` 1,238t, `vn_papaya_fruiting_tree` 1,079t)
+ * swapped cleanly by nearest-edge distance so foreground keeps 100% GLB detail while slashing distant tris.
  */
 function createBotanicalLod1Prototype(assetId: GhibliDetailAssetId): THREE.BufferGeometry | null {
   if (
     assetId !== 'ghibli_poppy_cosmos_tapestry' &&
     assetId !== 'ghibli_daylily_clump' &&
-    assetId !== 'ghibli_rice_seedling_row'
+    assetId !== 'ghibli_sunflower_cluster' &&
+    assetId !== 'ghibli_rice_seedling_row' &&
+    assetId !== 'vn_banana_grove_fruiting' &&
+    assetId !== 'vn_livistona_fan_palm' &&
+    assetId !== 'vn_papaya_fruiting_tree'
   ) {
     return null
   }
@@ -1557,6 +1562,77 @@ function createBotanicalLod1Prototype(assetId: GhibliDetailAssetId): THREE.Buffe
         0.82
       )
     }
+  } else if (assetId === 'ghibli_sunflower_cluster') {
+    // 2 crossed foliage stalks + 2 golden disc blossoms (~28 tris vs 776 GLB tris)
+    for (let i = 0; i < 2; i++) {
+      const offX = (i - 0.5) * 0.32
+      appendCurvedRibbon(
+        acc,
+        [offX - 0.22, 0.0, 0.0],
+        [offX + 0.22, 1.38 + i * 0.14, 0.0],
+        0.12,
+        0.28,
+        0.18,
+        1,
+        'spring_meadow',
+        i * 0.37,
+        0.72
+      )
+      appendCrownEllipsoid(
+        acc,
+        offX,
+        1.42 + i * 0.14,
+        0.04,
+        0.24,
+        0.22,
+        0.12,
+        2,
+        5,
+        'lantern_amber',
+        i * 0.41,
+        0.65
+      )
+    }
+  } else if (assetId === 'vn_banana_grove_fruiting') {
+    // Tapered pseudostem + 4 broad arching paddle fronds (~44 tris vs 1,740 GLB tris)
+    appendTaperedCylinder(acc, 0.0, 0.0, 2.5, 0.0, 0.24, 0.14, 5, 'deep_viridian', 0.12, 0.15)
+    for (let i = 0; i < 4; i++) {
+      const ang = (i / 4) * Math.PI * 2 + 0.35
+      appendCurvedRibbon(
+        acc,
+        [Math.cos(ang) * 0.12, 2.35, Math.sin(ang) * 0.12],
+        [Math.cos(ang) * 1.95, 2.15, Math.sin(ang) * 1.95],
+        0.72,
+        0.58,
+        0.34,
+        1,
+        i % 2 === 0 ? 'spring_meadow' : 'deep_viridian',
+        i * 0.23,
+        0.92
+      )
+    }
+  } else if (assetId === 'vn_livistona_fan_palm') {
+    // Slender palm trunk + 5 sunlit fan-frond cards (~48 tris vs 1,238 GLB tris)
+    appendTaperedCylinder(acc, 0.0, 0.0, 4.6, 0.0, 0.19, 0.11, 5, 'dark_teak_timber', 0.1, 0.1)
+    for (let i = 0; i < 5; i++) {
+      const ang = (i / 5) * Math.PI * 2 + 0.2
+      appendCurvedRibbon(
+        acc,
+        [Math.cos(ang) * 0.1, 4.45, Math.sin(ang) * 0.1],
+        [Math.cos(ang) * 1.65, 4.25, Math.sin(ang) * 1.65],
+        0.62,
+        0.78,
+        0.48,
+        1,
+        'spring_meadow',
+        i * 0.19,
+        0.88
+      )
+    }
+  } else if (assetId === 'vn_papaya_fruiting_tree') {
+    // Slender trunk + rounded leafy umbrella crown (~44 tris vs 1,079 GLB tris)
+    appendTaperedCylinder(acc, 0.0, 0.0, 2.8, 0.0, 0.15, 0.09, 5, 'warm_bamboo', 0.1, 0.1)
+    appendCrownEllipsoid(acc, 0.0, 3.05, 0.0, 1.15, 0.65, 1.15, 3, 6, 'spring_meadow', 0.2, 0.85)
   } else {
     // ghibli_rice_seedling_row: 3 lightweight emerald ribbon tufts across the row
     for (let i = 0; i < 3; i++) {
@@ -1996,7 +2072,7 @@ export function createSharedGhibliDetailKit(
     assetSpecMap.set(manifest.assets[i].id, manifest.assets[i])
   }
 
-  const DETAIL_CHUNK_SIZE_M = 160
+  const DETAIL_CHUNK_SIZE_M = 180
 
   for (let aIdx = 0; aIdx < GHIBLI_DETAIL_ASSET_IDS.length; aIdx++) {
     const assetId = GHIBLI_DETAIL_ASSET_IDS[aIdx]
@@ -2034,12 +2110,12 @@ export function createSharedGhibliDetailKit(
     im.receiveShadow = true
     im.matrixAutoUpdate = false
 
-    // Bucket instances into 160m × 160m XZ spatial chunks so runtime cameras honor `spec.cullDistanceM`
+    const chunkCellM = DETAIL_CHUNK_SIZE_M
     const chunkBuckets = new Map<string, ExpandedDetailInstance[]>()
     for (let i = 0; i < list.length; i++) {
       const item = list[i]
-      const cx = Math.floor(item.x / DETAIL_CHUNK_SIZE_M)
-      const cz = Math.floor(item.z / DETAIL_CHUNK_SIZE_M)
+      const cx = Math.floor(item.x / chunkCellM)
+      const cz = Math.floor(item.z / chunkCellM)
       const cellKey = `${cx}_${cz}`
       let cellList = chunkBuckets.get(cellKey)
       if (!cellList) {
@@ -2152,6 +2228,7 @@ export function createSharedGhibliDetailKit(
 
   const CAMERA_SYNC_EPS_SQ = 0.01
   const BOTANICAL_LOD1_DIST_SQ = 42 * 42
+  const TROPICAL_TREE_LOD1_DIST_SQ = 55 * 55
   let lastSyncHasCam = false
   let lastSyncX = NaN
   let lastSyncY = NaN
@@ -2261,7 +2338,11 @@ export function createSharedGhibliDetailKit(
       const visible = distSq <= cullDistM * cullDistM
       rec.mesh.visible = visible
       if (visible && rec.lod1Geom) {
-        const targetGeom = distSq > BOTANICAL_LOD1_DIST_SQ ? rec.lod1Geom : rec.lod0Geom
+        // HIGH always preserves 100% full 3D .glb LOD0 geometry; LOD1 cards apply only on balanced/fast.
+        const lodSplitSq =
+          rec.spec.category === 'botanical' ? BOTANICAL_LOD1_DIST_SQ : TROPICAL_TREE_LOD1_DIST_SQ
+        const targetGeom =
+          currentTier !== 'high' && distSq > lodSplitSq ? rec.lod1Geom : rec.lod0Geom
         if (rec.mesh.geometry !== targetGeom) {
           rec.mesh.geometry = targetGeom
         }
@@ -2269,7 +2350,7 @@ export function createSharedGhibliDetailKit(
       if (!visible || !rec.spec.castShadow || currentTier === 'fast') {
         rec.mesh.castShadow = false
       } else if (currentTier === 'high') {
-        rec.mesh.castShadow = distSq <= 210 * 210
+        rec.mesh.castShadow = true
       } else {
         rec.mesh.castShadow = rec.spec.category !== 'botanical' && distSq <= 165 * 165
       }

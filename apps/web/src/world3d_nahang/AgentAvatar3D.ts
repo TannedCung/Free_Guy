@@ -1680,20 +1680,18 @@ export function createNaHangAgentAvatars(
     if (kinematicsOnly) {
       return
     }
-    const showCullDistSq = isCaptureMode
-      ? 580 * 580
-      : currentQualityTier === 'high'
-        ? 220 * 220
+    const showCullDistSq =
+      isCaptureMode || currentQualityTier === 'high'
+        ? 580 * 580
         : currentQualityTier === 'balanced'
-          ? 185 * 185
-          : 140 * 140
-    const hideCullDistSq = isCaptureMode
-      ? 620 * 620
-      : currentQualityTier === 'high'
-        ? 245 * 245
+          ? 420 * 420
+          : 260 * 260
+    const hideCullDistSq =
+      isCaptureMode || currentQualityTier === 'high'
+        ? 620 * 620
         : currentQualityTier === 'balanced'
-          ? 205 * 205
-          : 160 * 160
+          ? 455 * 455
+          : 290 * 290
     const snappedCamera =
       Boolean(camera) &&
       (!hasPrevCullCamPos || _tmpCamPos.distanceToSquared(prevCullCamPos) > 25 * 25)

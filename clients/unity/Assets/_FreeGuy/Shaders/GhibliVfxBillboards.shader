@@ -39,18 +39,33 @@ Shader "FreeGuy/GhibliVfxBillboards"
 
             #include "Includes/GhibliLighting.hlsl"
 
+            #if defined(UNITY_INSTANCING_ENABLED) || defined(UNITY_PROCEDURAL_INSTANCING_ENABLED) || defined(UNITY_STEREO_INSTANCING_ENABLED)
             UNITY_INSTANCING_BUFFER_START(Props)
                 UNITY_DEFINE_INSTANCED_PROP(float4, _BaseColor)
                 UNITY_DEFINE_INSTANCED_PROP(float4, _VfxParams)
             UNITY_INSTANCING_BUFFER_END(Props)
+            #define GHIBLI_VFX_BASE_COLOR() UNITY_ACCESS_INSTANCED_PROP(Props, _BaseColor)
+            #define GHIBLI_VFX_PARAMS() UNITY_ACCESS_INSTANCED_PROP(Props, _VfxParams)
+            #endif
 
             CBUFFER_START(UnityPerMaterial)
+            #if !defined(UNITY_INSTANCING_ENABLED) && !defined(UNITY_PROCEDURAL_INSTANCING_ENABLED) && !defined(UNITY_STEREO_INSTANCING_ENABLED)
+                float4 _BaseColor;
+                float4 _VfxParams;
+            #endif
                 float _VfxMode;
+                float _SrcBlend;
+                float _DstBlend;
                 float _NearFadeStart;
                 float _NearFadeEnd;
                 float _FarFadeStart;
                 float _FarFadeEnd;
             CBUFFER_END
+
+            #ifndef GHIBLI_VFX_BASE_COLOR
+            #define GHIBLI_VFX_BASE_COLOR() _BaseColor
+            #define GHIBLI_VFX_PARAMS() _VfxParams
+            #endif
 
             struct Attributes
             {
@@ -83,8 +98,8 @@ Shader "FreeGuy/GhibliVfxBillboards"
                 UNITY_SETUP_INSTANCE_ID(IN);
                 UNITY_TRANSFER_INSTANCE_ID(IN, OUT);
 
-                float4 instColor = UNITY_ACCESS_INSTANCED_PROP(Props, _BaseColor);
-                float4 vfxParams = UNITY_ACCESS_INSTANCED_PROP(Props, _VfxParams);
+                float4 instColor = GHIBLI_VFX_BASE_COLOR();
+                float4 vfxParams = GHIBLI_VFX_PARAMS();
                 int mode = (int)floor(_VfxMode + 0.5);
 
                 // Mode 3 (Nocturnal Lantern Halos & Moths): zero fragment cost during bright midday
@@ -215,10 +230,10 @@ Shader "FreeGuy/GhibliVfxBillboards"
                         float r = length(q) + notch;
                         shapeMask = 1.0 - smoothstep(0.70, 0.96, r);
 
-                        half3 petalCore = GhibliSRGB(1.000, 0.965, 0.976);  // warm ivory-blush
-                        half3 petalEdge = GhibliSRGB(0.953, 0.722, 0.804);  // soft Hoa Ban orchid-rose
+                        half3 petalCore = half3(1.0000h, 0.9246h, 0.9480h);  // warm ivory-blush
+                        half3 petalEdge = half3(0.8995h, 0.4884h, 0.6188h);  // soft Hoa Ban orchid-rose
                         baseTint = lerp(petalEdge, petalCore, (half)saturate(1.0 - r * 0.85));
-                        tipTint = GhibliSRGB(1.000, 0.941, 0.875);
+                        tipTint = half3(1.0000h, 0.8748h, 0.7454h);
                     }
                     else
                     {
@@ -263,6 +278,9 @@ Shader "FreeGuy/GhibliVfxBillboards"
                     clip(distMask - 0.004);
 
                     float2 p = IN.uv * 2.0 - 1.0;
+                    float pLen = length(p);
+                    clip(0.99 - pLen);
+
                     float scrollT = _FreeGuyTime * 0.36;
                     float2 fbmUV = IN.uv * 2.35 + float2(phase * 5.7, -scrollT + phase * 2.3);
                     float fbm = GhibliFbm2D(fbmUV);
@@ -276,17 +294,17 @@ Shader "FreeGuy/GhibliVfxBillboards"
                     float lobeDist = min(min(d0, d1), min(d2, d3));
 
                     float warpedR = lobeDist + (fbm - 0.5) * 0.46 + (brush - 0.5) * 0.14;
-                    float edgeContain = 1.0 - smoothstep(0.74, 0.99, length(p));
+                    float edgeContain = 1.0 - smoothstep(0.74, 0.99, pLen);
                     float puffMask = (1.0 - smoothstep(0.28, 0.88, warpedR)) * edgeContain;
                     puffMask *= smoothstep(0.16, 0.72, fbm * 0.72 + 0.32 * (1.0 - lobeDist));
                     clip(puffMask - 0.008);
 
                     // Warm sunlit ivory-cream crown vs cool periwinkle-indigo shadow belly
                     float crownShade = saturate(IN.uv.y * 0.72 + (fbm - 0.5) * 0.36 + 0.14);
-                    half3 warmCrown = lerp(GhibliResolveCloudTop(), GhibliSRGB(0.992, 0.969, 0.922), 0.42h);
-                    half3 coolBase  = lerp(GhibliResolveCloudUnderside(), GhibliSRGB(0.553, 0.651, 0.824), 0.50h);
+                    half3 warmCrown = lerp(GhibliResolveCloudTop(), half3(0.9825h, 0.9331h, 0.8364h), 0.42h);
+                    half3 coolBase  = lerp(GhibliResolveCloudUnderside(), half3(0.2716h, 0.3889h, 0.6532h), 0.50h);
                     half3 daySmoke  = lerp(coolBase, warmCrown, (half)crownShade);
-                    half3 nightSmoke = lerp(GhibliSRGB(0.18, 0.27, 0.44), GhibliSRGB(0.42, 0.52, 0.68), (half)crownShade);
+                    half3 nightSmoke = lerp(half3(0.0230h, 0.0561h, 0.1643h), half3(0.1483h, 0.2373h, 0.4281h), (half)crownShade);
 
                     half3 smokeCol = lerp(nightSmoke, daySmoke, (half)smoothstep(0.06, 0.54, dayF));
                     smokeCol *= (half3)instColor.rgb;
@@ -328,9 +346,9 @@ Shader "FreeGuy/GhibliVfxBillboards"
                         float midMask  = smoothstep(0.30, 0.48, flameField - cy * 0.14);
                         float coreMask = smoothstep(0.56, 0.74, flameField - cy * 0.30);
 
-                        half3 colOuter = GhibliSRGB(0.851, 0.282, 0.118); // #d9481e cinnabar-vermilion
-                        half3 colMid   = GhibliSRGB(1.000, 0.612, 0.220); // #ff9c38 tangerine-amber
-                        half3 colCore  = GhibliSRGB(1.000, 0.957, 0.722); // #fff4b8 warm cream-gold
+                        half3 colOuter = half3(0.7012h, 0.0617h, 0.0091h); // #d9481e cinnabar-vermilion
+                        half3 colMid   = half3(1.0000h, 0.3395h, 0.0358h); // #ff9c38 tangerine-amber
+                        half3 colCore  = half3(1.0000h, 0.9078h, 0.4884h); // #fff4b8 warm cream-gold
 
                         half3 celFlame = lerp(colOuter, colMid, (half)midMask);
                         celFlame = lerp(celFlame, colCore, (half)coreMask);
@@ -354,8 +372,8 @@ Shader "FreeGuy/GhibliVfxBillboards"
                         float halo = pow(max(1.0 - r, 0.0001), 2.2);
                         float twinkle = 0.68 + 0.32 * sin(_FreeGuyTime * 18.0 + phase * 27.3);
 
-                        half3 emberRim  = GhibliSRGB(1.000, 0.478, 0.141); // #ff7a24
-                        half3 emberCore = GhibliSRGB(1.000, 0.929, 0.620); // #ffed9e
+                        half3 emberRim  = half3(1.0000h, 0.1971h, 0.0134h); // #ff7a24
+                        half3 emberCore = half3(1.0000h, 0.8504h, 0.3494h); // #ffed9e
                         half3 col = lerp(emberRim, emberCore, (half)saturate(core * 1.35)) * (half3)instColor.rgb;
                         col *= (half)((0.85 + 0.75 * core) * 1.35 * twinkle); // HDR > 1.2 at spark core
 
@@ -386,8 +404,8 @@ Shader "FreeGuy/GhibliVfxBillboards"
                         float hotCore  = exp(-r * r * 18.0) * 0.48;
                         float gentlePulse = 0.94 + 0.06 * sin(_FreeGuyTime * 3.1 + phase * 12.7);
 
-                        half3 warmOuter = GhibliSRGB(1.000, 0.659, 0.251); // #ffa840
-                        half3 warmCore  = GhibliSRGB(1.000, 0.937, 0.745); // #ffefbe
+                        half3 warmOuter = half3(1.0000h, 0.3995h, 0.0478h); // #ffa840
+                        half3 warmCore  = half3(1.0000h, 0.8666h, 0.5233h); // #ffefbe
                         half3 haloCol = lerp(warmOuter, warmCore, (half)hotCore) * (half3)instColor.rgb;
                         float hdrBoost = lerp(0.84, 1.12, hotCore) * gentlePulse;
                         haloCol *= (half)hdrBoost;
@@ -407,7 +425,7 @@ Shader "FreeGuy/GhibliVfxBillboards"
                         float mothMask = saturate(max(wingMask, bodyMask));
                         clip(mothMask - 0.05);
 
-                        half3 mothCol = GhibliSRGB(0.992, 0.910, 0.733) * (half3)instColor.rgb * 0.92h;
+                        half3 mothCol = half3(0.9825h, 0.8126h, 0.5049h) * (half3)instColor.rgb * 0.92h;
                         half alpha = (half)saturate(mothMask * noct * farFade * instColor.a * alphaParam);
                         return half4(mothCol, alpha);
                     }
@@ -427,20 +445,23 @@ Shader "FreeGuy/GhibliVfxBillboards"
                         clip(distMask - 0.003);
 
                         float2 p = IN.uv * 2.0 - 1.0;
+                        // Smooth elliptical feather early-out BEFORE noise taps — zero quad borders
+                        float radialX = 1.0 - smoothstep(0.18, 0.98, abs(p.x));
+                        float radialY = 1.0 - smoothstep(0.12, 0.98, abs(p.y));
+                        float radialMask = radialX * radialY;
+                        clip(radialMask - 0.004);
+
                         float2 windDir = GhibliResolveWindDir();
                         float drift = _FreeGuyTime * (0.045 + 0.05 * GhibliResolveWindStrength());
                         float2 mistUV1 = IN.uv * float2(2.6, 1.6) - windDir * (drift * 1.4) + float2(phase * 4.3, phase * 1.9);
                         float2 mistUV2 = IN.uv * float2(5.2, 3.1) - windDir * (drift * 0.85) - float2(phase * 2.1, 3.7);
                         float fbm = GhibliFbm2D(mistUV1) * 0.65 + GhibliFbm2D(mistUV2) * 0.35;
 
-                        // Smooth elliptical feather — zero quad borders
-                        float radialX = 1.0 - smoothstep(0.18, 0.98, abs(p.x));
-                        float radialY = 1.0 - smoothstep(0.12, 0.98, abs(p.y));
-                        float mistMask = radialX * radialY * smoothstep(0.24, 0.78, fbm * 0.85 + 0.22);
+                        float mistMask = radialMask * smoothstep(0.24, 0.78, fbm * 0.85 + 0.22);
                         clip(mistMask - 0.004);
 
-                        half3 dayMist = lerp(GhibliResolveSkyHorizon(), GhibliSRGB(0.955, 0.984, 0.976), (half)(0.42 + 0.36 * IN.uv.y));
-                        half3 nightMist = GhibliSRGB(0.32, 0.48, 0.64) * 0.68h;
+                        half3 dayMist = lerp(GhibliResolveSkyHorizon(), half3(0.9037h, 0.9651h, 0.9480h), (half)(0.42 + 0.36 * IN.uv.y));
+                        half3 nightMist = half3(0.0815h, 0.1989h, 0.3746h) * 0.68h;
                         half3 mistCol = lerp(nightMist, dayMist, (half)smoothstep(0.06, 0.52, dayF)) * (half3)instColor.rgb;
                         mistCol = SoftGouacheHighlightRollOff(mistCol);
                         mistCol = ApplyGhibliAerialPerspective(mistCol, IN.positionWS);
@@ -464,8 +485,8 @@ Shader "FreeGuy/GhibliVfxBillboards"
                         float bead = 1.0 - smoothstep(0.36, 0.92, r);
                         float glint = exp(-length(p - float2(-0.18, 0.22)) * 5.5) * dayF * (1.0 - overcast * 0.65);
 
-                        half3 aquaCore = GhibliSRGB(0.847, 0.969, 0.973); // #d8f7f8
-                        half3 foamCrown = GhibliSRGB(0.976, 0.992, 0.988);
+                        half3 aquaCore = half3(0.6940h, 0.9331h, 0.9416h); // #d8f7f8
+                        half3 foamCrown = half3(0.9480h, 0.9825h, 0.9738h);
                         half3 col = lerp(aquaCore, foamCrown, (half)saturate(bead * 0.65 + glint * 0.45)) * (half3)instColor.rgb;
                         col *= (half)lerp(0.48, 1.0, dayF);
                         col += sunCol * (half)(glint * 0.24);
@@ -494,7 +515,7 @@ Shader "FreeGuy/GhibliVfxBillboards"
                     float hasVcol = step(0.001, dot(IN.vcol.rgb, IN.vcol.rgb) + IN.vcol.a);
                     float4 vc = lerp(float4(1.0, 1.0, 1.0, 1.0), IN.vcol, hasVcol);
 
-                    half3 rainTint = lerp(GhibliResolveSkyHorizon(), GhibliSRGB(0.875, 0.949, 0.976), 0.58h);
+                    half3 rainTint = lerp(GhibliResolveSkyHorizon(), half3(0.7454h, 0.8912h, 0.9480h), 0.58h);
                     rainTint *= (half3)(instColor.rgb * vc.rgb) * (half)lerp(0.38, 0.96, dayF);
                     rainTint = SoftGouacheHighlightRollOff(rainTint);
 

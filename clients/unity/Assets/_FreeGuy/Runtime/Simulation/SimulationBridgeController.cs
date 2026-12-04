@@ -441,16 +441,16 @@ namespace FreeGuy.Simulation
                     urpAsset.renderScale = normalized == "balanced_low" ? 0.85f : 1.0f;
                     urpAsset.msaaSampleCount = 1;
                     urpAsset.supportsHDR = false;
-                    urpAsset.shadowDistance = normalized == "balanced_low" ? 115f : 140f;
+                    urpAsset.shadowDistance = normalized == "balanced_low" ? 135f : 160f;
                     urpAsset.shadowCascadeCount = 1;
                 }
                 else
                 {
                     urpAsset.renderScale = 1.0f;
-                    urpAsset.msaaSampleCount = 1;
-                    urpAsset.supportsHDR = false;
-                    urpAsset.shadowDistance = 240f;
-                    urpAsset.shadowCascadeCount = 2;
+                    urpAsset.msaaSampleCount = 2;
+                    urpAsset.supportsHDR = true;
+                    urpAsset.shadowDistance = 520f;
+                    urpAsset.shadowCascadeCount = 3;
                 }
             }
 
@@ -502,6 +502,31 @@ namespace FreeGuy.Simulation
                 tactileVfxDirector.SetQualityLevel(level);
             }
             UpdateSwitchyardMicroVisibility();
+        }
+
+        /// <summary>
+        /// Smoothly nudges URP <c>renderScale</c> (clamped [0.75..1.0]) from the browser's
+        /// dynamic iGPU frame-rate governor without changing geometry/shader quality tier.
+        /// </summary>
+        public void SetDynamicRenderScale(string scaleStr)
+        {
+            if (string.IsNullOrEmpty(scaleStr)) return;
+            if (!float.TryParse(
+                    scaleStr.Trim(),
+                    NumberStyles.Float,
+                    CultureInfo.InvariantCulture,
+                    out float requested))
+            {
+                return;
+            }
+            float clamped = Mathf.Clamp(requested, 0.75f, 1.0f);
+            UniversalRenderPipelineAsset urpAsset =
+                QualitySettings.renderPipeline as UniversalRenderPipelineAsset
+                ?? GraphicsSettings.currentRenderPipeline as UniversalRenderPipelineAsset;
+            if (urpAsset != null && Mathf.Abs(urpAsset.renderScale - clamped) > 0.005f)
+            {
+                urpAsset.renderScale = clamped;
+            }
         }
 
         private static string ResolveBootQualityTier()
