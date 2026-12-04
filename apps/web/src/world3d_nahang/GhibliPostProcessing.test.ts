@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { describe, expect, it, vi } from 'vitest'
+import { createGhibliShaderUniforms } from './GhibliMaterials'
 import {
   createGhibliPostProcessing,
   evaluateDiurnalPostPreset,
@@ -10,6 +11,7 @@ import {
   GHIBLI_VIGNETTE_TINT_HEX,
   GhibliFilmicGradeShader,
 } from './GhibliPostProcessing'
+import { createNaHangSkyAndLighting } from './SkyAndLighting'
 
 interface MockWebGLRendererHandle {
   renderer: THREE.WebGLRenderer
@@ -303,5 +305,58 @@ describe('GhibliPostProcessing — Selective HDR Bloom & Kazuo Oga Filmic Grade'
     expect(() => post.setSize(1280, 720, 1)).not.toThrow()
     expect(() => post.render()).not.toThrow()
     expect(minimalMock.renderSpy).not.toHaveBeenCalled()
+  })
+})
+
+describe('SkyAndLighting — Atmosphere VFX Getters & Volumetric Rain Upgrade', () => {
+  it('exposes live getRainIntensity() & getLightningFlash() and preserves rainLines with volumetric ribbons', () => {
+    const sharedUniforms = createGhibliShaderUniforms(42.0)
+    const sky = createNaHangSkyAndLighting({
+      sharedUniforms,
+      initialDiurnal: 'day',
+      initialWeather: 'clear',
+    })
+
+    // Contract preservation: rainLines is still a THREE.LineSegments with volumetric ribbon child
+    expect(sky.rainLines).toBeInstanceOf(THREE.LineSegments)
+    const ribbonChild = sky.rainLines.children.find(
+      (child) => child.name === 'NaHangTropicalRainRibbons'
+    )
+    expect(ribbonChild).toBeInstanceOf(THREE.InstancedMesh)
+    const ribbonMesh = ribbonChild as THREE.InstancedMesh
+
+    // Quality tier scales volumetric ribbon count without breaking rainLines
+    sky.applyQualityTier('fast')
+    expect(ribbonMesh.count).toBe(80)
+    sky.applyQualityTier('balanced')
+    expect(ribbonMesh.count).toBe(160)
+    sky.applyQualityTier('high')
+    expect(ribbonMesh.count).toBe(240)
+
+    // Clear weather: 0 rain, 0 lightning
+    expect(sky.getRainIntensity()).toBe(0)
+    expect(sky.getLightningFlash()).toBe(0)
+    expect(sky.rainLines.visible).toBe(false)
+
+    // Tropical rain: rainIntensity = 0.78, lightning = 0
+    sky.setWeather('tropical_rain', true)
+    expect(sky.getRainIntensity()).toBeCloseTo(0.78, 4)
+    expect(sky.getLightningFlash()).toBe(0)
+    expect(sky.rainLines.visible).toBe(true)
+
+    // Monsoon storm: rainIntensity = 1.0, deterministic lightning flash peaks > 0
+    sky.setWeather('monsoon_storm', true)
+    expect(sky.getRainIntensity()).toBeCloseTo(1.0, 4)
+    const camFocus = new THREE.Vector3(-120, 58, 140)
+    let peakLightning = 0
+    for (let i = 0; i < 600; i++) {
+      sky.update(0.016, i * 0.05, camFocus)
+      const flash = sky.getLightningFlash()
+      if (flash > peakLightning) peakLightning = flash
+    }
+    expect(peakLightning).toBeGreaterThan(0.1)
+    expect(peakLightning).toBeLessThanOrEqual(1.0)
+
+    expect(() => sky.dispose()).not.toThrow()
   })
 })
