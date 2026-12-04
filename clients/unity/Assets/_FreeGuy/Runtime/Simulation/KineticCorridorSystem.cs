@@ -36,6 +36,7 @@ namespace FreeGuy.Simulation
             public Transform FrontWheel;
             public Transform RearWheel;
             public Transform WakeTransform;
+            public Transform BowSprayTransform;
         }
 
         private Vector3[][] _corridorKnots = Array.Empty<Vector3[]>();
@@ -49,6 +50,8 @@ namespace FreeGuy.Simulation
         private Mesh _cachedSampanHullMesh;
         private Mesh _cachedCruiserWakeMesh;
         private Mesh _cachedSampanWakeMesh;
+        private Mesh _cachedCruiserBowSprayMesh;
+        private Mesh _cachedSampanBowSprayMesh;
         private Mesh _cachedScooterBodyMesh;
         private Mesh _cachedScooterWheelMesh;
         private Material _wakeGouacheMaterial;
@@ -75,6 +78,8 @@ namespace FreeGuy.Simulation
             DestroyMeshSafe(ref _cachedSampanHullMesh);
             DestroyMeshSafe(ref _cachedCruiserWakeMesh);
             DestroyMeshSafe(ref _cachedSampanWakeMesh);
+            DestroyMeshSafe(ref _cachedCruiserBowSprayMesh);
+            DestroyMeshSafe(ref _cachedSampanBowSprayMesh);
             DestroyMeshSafe(ref _cachedScooterBodyMesh);
             DestroyMeshSafe(ref _cachedScooterWheelMesh);
             if (_wakeGouacheMaterial != null)
@@ -266,6 +271,103 @@ namespace FreeGuy.Simulation
             return b.ToMesh(compactSampan ? "SampanCurvedCArcWake_Mesh" : "CruiserCurvedCArcWake_Mesh");
         }
 
+        private Mesh GetOrBuildBowSprayMesh(bool compactSampan)
+        {
+            if (compactSampan)
+            {
+                if (_cachedSampanBowSprayMesh == null)
+                {
+                    _cachedSampanBowSprayMesh = BuildBowSprayCrestMesh(compactSampan: true);
+                }
+                return _cachedSampanBowSprayMesh;
+            }
+
+            if (_cachedCruiserBowSprayMesh == null)
+            {
+                _cachedCruiserBowSprayMesh = BuildBowSprayCrestMesh(compactSampan: false);
+            }
+            return _cachedCruiserBowSprayMesh;
+        }
+
+        private static Mesh BuildBowSprayCrestMesh(bool compactSampan)
+        {
+            GhibliMeshBuilder b = new GhibliMeshBuilder();
+            Color32 colCrest = GhibliMeshBuilder.Hex("#ffffff");
+            Color32 colAqua = GhibliMeshBuilder.Hex("#a6f4ec");
+            Color32 colFade = new Color32(0, 0, 0, 255); // Screen blend: dissolves cleanly at outer tips
+
+            float bowZ = compactSampan ? 2.45f : 5.25f;
+            float sweepZ = compactSampan ? 1.55f : 2.85f;
+            float flareX = compactSampan ? 0.62f : 1.18f;
+            float crestH = compactSampan ? 0.24f : 0.44f;
+            float baseW = compactSampan ? 0.14f : 0.26f;
+            const int segs = 8;
+
+            // Twin upward-arching bow-curl spray crests flanking port & starboard of the prow
+            for (int side = -1; side <= 1; side += 2)
+            {
+                for (int s = 0; s < segs; s++)
+                {
+                    float t0 = s / (float)segs;
+                    float t1 = (s + 1) / (float)segs;
+                    float arch0 = Mathf.Sin(t0 * Mathf.PI);
+                    float arch1 = Mathf.Sin(t1 * Mathf.PI);
+
+                    Color32 c0Base = Color32.Lerp(colFade, colAqua, arch0 * 0.72f);
+                    Color32 c1Base = Color32.Lerp(colFade, colAqua, arch1 * 0.72f);
+                    Color32 c0Tip = Color32.Lerp(colFade, colCrest, arch0 * 0.96f);
+                    Color32 c1Tip = Color32.Lerp(colFade, colCrest, arch1 * 0.96f);
+
+                    float z0 = bowZ - t0 * sweepZ;
+                    float z1 = bowZ - t1 * sweepZ;
+                    float x0 = side * (baseW + Mathf.Pow(t0, 0.78f) * flareX);
+                    float x1 = side * (baseW + Mathf.Pow(t1, 0.78f) * flareX);
+                    float y0 = 0.04f + arch0 * crestH;
+                    float y1 = 0.04f + arch1 * crestH;
+                    float curlX0 = side * (0.10f + 0.14f * arch0);
+                    float curlX1 = side * (0.10f + 0.14f * arch1);
+
+                    Vector3 b0 = new Vector3(x0, 0.03f, z0);
+                    Vector3 b1 = new Vector3(x1, 0.03f, z1);
+                    Vector3 p0 = new Vector3(x0 + curlX0, y0, z0 - 0.05f);
+                    Vector3 p1 = new Vector3(x1 + curlX1, y1, z1 - 0.05f);
+                    Vector3 n = new Vector3(side * 0.65f, 0.76f, 0f).normalized;
+
+                    b.AddRibbonQuad(b0, p0, p1, b1, c0Base, c0Tip, c1Tip, c1Base, Vector2.zero, Vector2.up, Vector2.one, Vector2.right, n);
+                }
+            }
+
+            // Frothy bow-cut collar right at the stem
+            float collarR = compactSampan ? 0.34f : 0.64f;
+            const int collarSegs = 6;
+            for (int s = 0; s < collarSegs; s++)
+            {
+                float u0 = s / (float)collarSegs;
+                float u1 = (s + 1) / (float)collarSegs;
+                float a0 = Mathf.Lerp(-Mathf.PI * 0.45f, Mathf.PI * 0.45f, u0);
+                float a1 = Mathf.Lerp(-Mathf.PI * 0.45f, Mathf.PI * 0.45f, u1);
+                float f0 = Mathf.Sin(u0 * Mathf.PI);
+                float f1 = Mathf.Sin(u1 * Mathf.PI);
+                Color32 cc0 = Color32.Lerp(colFade, colCrest, f0 * 0.88f);
+                Color32 cc1 = Color32.Lerp(colFade, colCrest, f1 * 0.88f);
+
+                Vector3 d0 = new Vector3(Mathf.Sin(a0), 0f, Mathf.Cos(a0));
+                Vector3 d1 = new Vector3(Mathf.Sin(a1), 0f, Mathf.Cos(a1));
+                Vector3 ctr = new Vector3(0f, 0.045f, bowZ - 0.12f);
+                float hw = compactSampan ? 0.09f : 0.16f;
+                b.AddRibbonQuad(
+                    ctr + d0 * (collarR - hw),
+                    ctr + d0 * (collarR + hw),
+                    ctr + d1 * (collarR + hw),
+                    ctr + d1 * (collarR - hw),
+                    cc0, cc0, cc1, cc1,
+                    Vector2.zero, Vector2.zero, Vector2.zero, Vector2.zero,
+                    Vector3.up);
+            }
+
+            return b.ToMesh(compactSampan ? "SampanBowSprayCrest_Mesh" : "CruiserBowSprayCrest_Mesh");
+        }
+
         private Mesh GetOrBuildScooterBodyMesh()
         {
             if (_cachedScooterBodyMesh == null)
@@ -445,6 +547,7 @@ namespace FreeGuy.Simulation
                     Transform wheelF = null;
                     Transform wheelR = null;
                     Transform wakeTf = null;
+                    Transform bowSprayTf = null;
                     float initialU = (k * 0.25f + c * 0.09f) % 1.0f;
                     float speedFactor = useSampan && !isDedicatedSampanCorridor ? 0.78f : 1.0f;
                     float speedMps = baseSpeedMps * speedFactor * (0.90f + k * 0.07f);
@@ -524,6 +627,28 @@ namespace FreeGuy.Simulation
                             {
                                 wakeTf.gameObject.SetActive(true);
                             }
+
+                            // Attach dynamic bow-spray foam crest child on moving corridor watercraft
+                            bowSprayTf = SharedGlbRigBinder.FindDeepChild(instRoot, "MovingBowSpray");
+                            if (bowSprayTf == null)
+                            {
+                                GameObject sprayGo = new GameObject("MovingBowSpray");
+                                sprayGo.transform.SetParent(instRoot, worldPositionStays: false);
+                                sprayGo.transform.localPosition = Vector3.zero;
+                                sprayGo.transform.localRotation = Quaternion.identity;
+                                sprayGo.transform.localScale = Vector3.one;
+                                sprayGo.AddComponent<MeshFilter>().sharedMesh = GetOrBuildBowSprayMesh(compactSampan: useSampan);
+                                MeshRenderer sprayMr = sprayGo.AddComponent<MeshRenderer>();
+                                sprayMr.sharedMaterial = GetOrBuildWakeMaterial(sharedMat);
+                                sprayMr.SetPropertyBlock(null);
+                                sprayMr.shadowCastingMode = ShadowCastingMode.Off;
+                                sprayMr.receiveShadows = false;
+                                bowSprayTf = sprayGo.transform;
+                            }
+                            else
+                            {
+                                bowSprayTf.gameObject.SetActive(true);
+                            }
                         }
                         else
                         {
@@ -578,7 +703,8 @@ namespace FreeGuy.Simulation
                         RootTransform = instRoot,
                         FrontWheel = wheelF,
                         RearWheel = wheelR,
-                        WakeTransform = wakeTf
+                        WakeTransform = wakeTf,
+                        BowSprayTransform = bowSprayTf
                     };
                 }
             }
@@ -665,13 +791,14 @@ namespace FreeGuy.Simulation
                 float targetYawRad = Mathf.Atan2(tangent.x, tangent.z);
                 float targetPitchDeg;
                 float targetRollDeg;
+                float waveHeave = 0f;
 
                 if (v.IsWatercraft)
                 {
                     float baseWaterY = _heightSampler != null
                         ? _heightSampler.SampleWaterSurfaceY(pos.x, pos.z)
                         : pos.y;
-                    float waveHeave = Mathf.Sin(timeSec * 2.05f + v.PhaseOffset) * 0.065f
+                    waveHeave = Mathf.Sin(timeSec * 2.05f + v.PhaseOffset) * 0.065f
                         + Mathf.Sin(timeSec * 3.35f + v.PhaseOffset * 1.7f) * 0.025f;
                     pos.y = baseWaterY + waveHeave;
 
@@ -717,19 +844,48 @@ namespace FreeGuy.Simulation
 
                     if (v.IsWatercraft)
                     {
+                        float speedRef = v.IsSampan ? 4.2f : 5.6f;
+                        float speedNorm = Mathf.Clamp(v.SpeedMps / speedRef, 0.35f, 1.45f);
+                        float heavePhase = timeSec * 2.05f + v.PhaseOffset;
+                        float wakePulse = Mathf.Sin(timeSec * (3.6f + speedNorm * 1.4f) + v.PhaseOffset);
+                        float wakeBreath = Mathf.Cos(timeSec * (2.7f + speedNorm * 0.9f) + v.PhaseOffset * 1.45f);
+
                         if (v.WakeTransform != null)
                         {
-                            // Keep curved C-arc wake skimming level on the water plane while pulsing softly with speed
-                            float baseW = _heightSampler != null
-                                ? _heightSampler.SampleWaterSurfaceY(pos.x, pos.z)
-                                : pos.y;
-                            float heaveDelta = pos.y - baseW;
-                            float wakeLenScale = Mathf.Clamp(v.SpeedMps * (v.IsSampan ? 0.24f : 0.19f), 0.78f, 1.24f)
-                                * (1.0f + Mathf.Sin(timeSec * 4.1f + v.PhaseOffset) * 0.045f);
-                            float wakeWidScale = 1.0f + Mathf.Cos(timeSec * 3.3f + v.PhaseOffset) * 0.035f;
-                            v.WakeTransform.localPosition = new Vector3(0f, -heaveDelta, 0f);
-                            v.WakeTransform.localRotation = Quaternion.Inverse(Quaternion.Euler(v.SmoothedPitchDeg, 0f, v.SmoothedRollDeg));
+                            // Keep curved C-arc wake skimming level on the water plane with speed-coupled elongation, heave surge & turn swing
+                            float wakeLenScale = Mathf.Clamp(0.68f + speedNorm * 0.44f, 0.72f, 1.38f)
+                                * (1.0f + wakePulse * 0.085f + Mathf.Sin(heavePhase) * 0.035f);
+                            float wakeWidScale = Mathf.Clamp(0.86f + speedNorm * 0.16f, 0.85f, 1.18f)
+                                * (1.0f + wakeBreath * 0.065f);
+                            float wakeSurgeZ = -0.14f * speedNorm + wakePulse * 0.09f;
+                            float wakeTurnYawDeg = Mathf.Clamp(curvature * v.SpeedMps * 32.0f, -8.0f, 8.0f);
+
+                            v.WakeTransform.localPosition = new Vector3(0f, -waveHeave, wakeSurgeZ);
+                            v.WakeTransform.localRotation = Quaternion.Inverse(Quaternion.Euler(v.SmoothedPitchDeg, 0f, v.SmoothedRollDeg))
+                                * Quaternion.Euler(0f, wakeTurnYawDeg, 0f);
                             v.WakeTransform.localScale = new Vector3(wakeWidScale, 1.0f, wakeLenScale);
+                        }
+
+                        if (v.BowSprayTransform != null)
+                        {
+                            // Zero-GC bow-spray foam crest modulation peaking as the prow dips into wave crests
+                            float sprayDrive = Mathf.Clamp01((v.SpeedMps - 0.35f) / speedRef);
+                            if (sprayDrive > 0.02f)
+                            {
+                                float bowDip01 = Mathf.Clamp01(0.5f - 0.5f * Mathf.Sin(heavePhase + 0.65f));
+                                float sprayFlutter = 0.84f + 0.16f * Mathf.Sin(timeSec * 6.8f + v.PhaseOffset * 2.1f);
+                                float sprayX = (0.72f + 0.46f * sprayDrive) * (0.90f + 0.18f * bowDip01);
+                                float sprayY = (0.45f + 0.85f * sprayDrive) * (0.76f + 0.42f * bowDip01) * sprayFlutter;
+                                float sprayZ = (0.75f + 0.45f * sprayDrive) * (0.92f + 0.16f * sprayFlutter);
+
+                                v.BowSprayTransform.localPosition = new Vector3(0f, -waveHeave * 0.82f + 0.02f * bowDip01, 0.06f * bowDip01);
+                                v.BowSprayTransform.localRotation = Quaternion.Inverse(Quaternion.Euler(v.SmoothedPitchDeg * 0.75f, 0f, v.SmoothedRollDeg * 0.85f));
+                                v.BowSprayTransform.localScale = new Vector3(sprayX, sprayY, sprayZ);
+                            }
+                            else
+                            {
+                                v.BowSprayTransform.localScale = Vector3.zero;
+                            }
                         }
                     }
                     else
