@@ -11,9 +11,9 @@ This is a production monorepo for the Free Guy generative agents simulation plat
 | Component | Path | Tech | Local Dev Command |
 |---|---|---|---|
 | **Web SPA** | `apps/web/` | React 19, Vite 7, TypeScript, Phaser 3, Three.js | `npm run dev` (port 3000) |
-| **API & Channels + Sim Worker** | `apps/api/` | Python 3.12, Django 4.2, DRF, Channels/Daphne | `DJANGO_ENV=development python manage.py runserver 0.0.0.0:8000` & `python manage.py run_sim_worker` |
+| **API & Channels + Sim Worker** | `apps/api/` | Python 3.12, Django 5.2 LTS, DRF, Channels/Daphne | `DJANGO_ENV=development python manage.py runserver 0.0.0.0:8000` & `python manage.py run_sim_worker` |
 | **3D Simulation Engine (v2)** | `apps/sim-v2/` | Python 3.12, FastAPI, Asyncio, Uvicorn | `uvicorn api.main:app --reload --port 8001` |
-| **2D Reverie Simulation Engine** | `apps/sim-legacy/` | Python 3.12, Django 4.2 ORM, Qdrant, OpenAI/vLLM/Ollama | Run via `apps/api/manage.py run_sim_worker` |
+| **2D Reverie Simulation Engine** | `apps/sim-legacy/` | Python 3.12, Django 5.2 ORM, Qdrant, OpenAI/vLLM/Ollama | Run via `apps/api/manage.py run_sim_worker` |
 | **Unity 6 Client** | `clients/unity/` | Unity 6 LTS URP WebGPU/WebGL2 | `./scripts/build_unity_web_headless.sh` |
 | **Canonical Region Specs** | `packages/regions/` | GIS/3D JSON & YAML specs (`na_hang`) | Single source of truth for Three.js, Unity, and `sim-v2` |
 | **World Tools** | `packages/world-tools/` | `tools.gis_to_unity`, `tools.dcc_blender`, `na_hang_ghibli` | `pip install -e packages/world-tools` |
