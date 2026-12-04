@@ -951,6 +951,9 @@ class ReverieServer:
                 server.maze.remove_event_from_tile(blank, new_tile)
 
             next_tile, pronunciatio, description = persona.execute(server.maze, server.personas, act_address)
+            # Persist the post-movement tile so the next step's perceive uses the
+            # correct position instead of the stale pre-movement curr_tile.
+            persona.scratch.curr_tile = list(next_tile)
             movements["persona"][persona_name] = {
                 "movement": next_tile,
                 "pronunciatio": pronunciatio,
@@ -988,9 +991,6 @@ class ReverieServer:
                     status="running",
                     game_obj_cleanup=new_game_obj_cleanup,
                 )
-            set_runtime_state("curr_sim_code", {"sim_code": sim_code})
-            set_runtime_state("curr_step", {"step": next_step})
-
         return {
             "movements": movements,
             "step": server.step,

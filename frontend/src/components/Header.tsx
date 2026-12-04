@@ -38,6 +38,9 @@ export default function Header() {
               <Link to="/explore" className="retro-navlink">
                 Explore
               </Link>
+              <Link to="/map3d" className="retro-navlink">
+                3D Map
+              </Link>
               <Link to="/invites" className="relative retro-navlink">
                 Invites
                 {pendingInvites > 0 && (
@@ -61,6 +64,9 @@ export default function Header() {
             </>
           ) : (
             <>
+              <Link to="/map3d" className="retro-navlink">
+                3D Map
+              </Link>
               <Link to="/login" className="retro-navlink">
                 Login
               </Link>

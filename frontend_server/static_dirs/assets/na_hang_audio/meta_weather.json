@@ -1,0 +1,109 @@
+{
+  "domain": "weather",
+  "assets": [
+    {
+      "id": "wind_canopy_loop",
+      "domain": "weather",
+      "kind": "sfx_loop",
+      "url": "/assets/na_hang_audio/sfx/wind_canopy_loop.ogg",
+      "loop": true,
+      "spatial": true,
+      "codec": "vorbis",
+      "sampleRate": 48000,
+      "channels": 1,
+      "durationSec": 7.6,
+      "bytes": 77864
+    },
+    {
+      "id": "wind_ridge_loop",
+      "domain": "weather",
+      "kind": "sfx_loop",
+      "url": "/assets/na_hang_audio/sfx/wind_ridge_loop.ogg",
+      "loop": true,
+      "spatial": true,
+      "codec": "vorbis",
+      "sampleRate": 48000,
+      "channels": 1,
+      "durationSec": 7.6,
+      "bytes": 73271
+    },
+    {
+      "id": "bamboo_chime_01",
+      "domain": "weather",
+      "kind": "sfx_oneshot",
+      "url": "/assets/na_hang_audio/sfx/bamboo_chime_01.ogg",
+      "loop": false,
+      "spatial": true,
+      "codec": "vorbis",
+      "sampleRate": 48000,
+      "channels": 1,
+      "durationSec": 2.2,
+      "bytes": 26928
+    },
+    {
+      "id": "mist_drip_01",
+      "domain": "weather",
+      "kind": "sfx_oneshot",
+      "url": "/assets/na_hang_audio/sfx/mist_drip_01.ogg",
+      "loop": false,
+      "spatial": true,
+      "codec": "vorbis",
+      "sampleRate": 48000,
+      "channels": 1,
+      "durationSec": 1.0,
+      "bytes": 13746
+    },
+    {
+      "id": "rain_canopy_loop",
+      "domain": "weather",
+      "kind": "sfx_loop",
+      "url": "/assets/na_hang_audio/sfx/rain_canopy_loop.ogg",
+      "loop": true,
+      "spatial": true,
+      "codec": "vorbis",
+      "sampleRate": 48000,
+      "channels": 1,
+      "durationSec": 6.6,
+      "bytes": 74975
+    },
+    {
+      "id": "rain_eaves_loop",
+      "domain": "weather",
+      "kind": "sfx_loop",
+      "url": "/assets/na_hang_audio/sfx/rain_eaves_loop.ogg",
+      "loop": true,
+      "spatial": true,
+      "codec": "vorbis",
+      "sampleRate": 48000,
+      "channels": 1,
+      "durationSec": 6.6,
+      "bytes": 67388
+    },
+    {
+      "id": "thunder_close_01",
+      "domain": "weather",
+      "kind": "sfx_oneshot",
+      "url": "/assets/na_hang_audio/sfx/thunder_close_01.ogg",
+      "loop": false,
+      "spatial": true,
+      "codec": "vorbis",
+      "sampleRate": 48000,
+      "channels": 1,
+      "durationSec": 5.1,
+      "bytes": 48465
+    },
+    {
+      "id": "thunder_distant_01",
+      "domain": "weather",
+      "kind": "sfx_oneshot",
+      "url": "/assets/na_hang_audio/sfx/thunder_distant_01.ogg",
+      "loop": false,
+      "spatial": true,
+      "codec": "vorbis",
+      "sampleRate": 48000,
+      "channels": 1,
+      "durationSec": 5.4,
+      "bytes": 49806
+    }
+  ]
+}

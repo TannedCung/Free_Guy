@@ -87,7 +87,13 @@ export default function CharactersPage() {
                     </p>
                   </div>
                 </div>
-                <div className="flex gap-2 mt-3">
+                <div className="flex flex-wrap items-center gap-3 mt-3">
+                  <Link
+                    to={`/map3d?characterId=${char.id}&drop=1`}
+                    className="text-sm retro-link font-semibold"
+                  >
+                    Drop to Map
+                  </Link>
                   {char.status === 'in_simulation' ? (
                     <span
                       className="text-sm text-gray-400 cursor-not-allowed"

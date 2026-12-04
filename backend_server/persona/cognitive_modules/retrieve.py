@@ -187,10 +187,23 @@ def extract_relevance(persona: Persona, nodes: list[ConceptNode], focal_pt: str)
                    are the float that represents the relevance score.
     """
     focal_embedding = get_embedding(focal_pt)
+    focal_dim = len(focal_embedding)
 
     relevance_out = dict()
     for count, node in enumerate(nodes):
-        node_embedding = persona.a_mem.embeddings[node.embedding_key]
+        node_embedding = persona.a_mem.embeddings.get(node.embedding_key)
+        if node_embedding is None or len(node_embedding) != focal_dim:
+            # Missing or stale-dimension embedding — re-embed with the current model.
+            node_embedding = get_embedding(node.embedding_key)
+            persona.a_mem.embeddings[node.embedding_key] = node_embedding
+            _persona_id = getattr(persona.a_mem, "_persona_id", None)
+            _sim_id = getattr(persona.a_mem, "_simulation_id", None) or 0
+            if _persona_id is not None:
+                try:
+                    from utils import qdrant_utils
+                    qdrant_utils.store_embedding(_persona_id, _sim_id, node.embedding_key, node_embedding)
+                except Exception:
+                    pass
         relevance_out[node.node_id] = cos_sim(node_embedding, focal_embedding)
 
     return relevance_out

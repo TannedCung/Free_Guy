@@ -26,6 +26,7 @@ repos:
       - id: check-merge-conflict
       - id: check-added-large-files
         args: ["--maxkb=1000"]
+        exclude: ^frontend_server/static_dirs/assets/na_hang_audio/bgm/.*\.ogg$
       - id: detect-private-key
 
   - repo: https://github.com/gitleaks/gitleaks

@@ -1,0 +1,61 @@
+{
+  "domain": "hydraulics",
+  "assets": [
+    {
+      "id": "river_gentle_loop",
+      "kind": "sfx_loop",
+      "duration_sec": 8.0,
+      "prompt_influence": 0.62,
+      "prompt": "Calm clear mountain river current gliding smoothly over submerged stones, close-mic dry mono field recording, isolated water only, no birds, no wind, no music, no reverb, no background chatter"
+    },
+    {
+      "id": "river_riffle_loop",
+      "kind": "sfx_loop",
+      "duration_sec": 8.0,
+      "prompt_influence": 0.62,
+      "prompt": "Brisk mountain river current riffles and swirling eddies flowing past smooth boulders, close-mic dry mono field recording, isolated water only, no birds, no wind, no music, no reverb, no background chatter"
+    },
+    {
+      "id": "river_rapids_loop",
+      "kind": "sfx_loop",
+      "duration_sec": 8.0,
+      "prompt_influence": 0.62,
+      "prompt": "Churning whitewater river rapids and foaming tailrace current rush, close-mic dry mono field recording, isolated water only, no birds, no wind, no music, no reverb, no background chatter"
+    },
+    {
+      "id": "spillway_chute_loop",
+      "kind": "sfx_loop",
+      "duration_sec": 8.0,
+      "prompt_influence": 0.65,
+      "prompt": "High-velocity hydroelectric dam spillway torrent roaring down steep concrete chute, dense aerated whitewater rush, close-mic dry mono field recording, isolated water only, no wind, no music, no chatter"
+    },
+    {
+      "id": "spillway_plunge_loop",
+      "kind": "sfx_loop",
+      "duration_sec": 8.0,
+      "prompt_influence": 0.65,
+      "prompt": "Deep thunderous waterfall plunge pool hydraulic boil and heavy low-frequency water impact rumble, close-mic dry mono field recording, isolated water only, no wind, no music, no chatter"
+    },
+    {
+      "id": "cove_lapping_loop",
+      "kind": "sfx_loop",
+      "duration_sec": 8.0,
+      "prompt_influence": 0.62,
+      "prompt": "Gentle calm emerald reservoir water lapping softly against wooden houseboat pontoons and shoreline stones, close-mic dry mono field recording, isolated water only, no birds, no wind, no music, no reverb"
+    },
+    {
+      "id": "water_bubble_01",
+      "kind": "sfx_oneshot",
+      "duration_sec": 1.2,
+      "prompt_influence": 0.65,
+      "prompt": "Loud clear close-mic mountain stream water eddy gurgle and lively cluster of liquid water bubbles blooping at the surface, dry mono foley recording, isolated water only, no reverb, no music, no wind"
+    },
+    {
+      "id": "wooden_pontoon_bump_01",
+      "kind": "sfx_oneshot",
+      "duration_sec": 1.5,
+      "prompt_influence": 0.65,
+      "prompt": "Clear close-mic hollow wooden floating dock pontoon bump with warm timber resonance and gentle water slosh against wood planks, dry mono foley recording, isolated single source, no reverb, no music, no wind"
+    }
+  ]
+}

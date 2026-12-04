@@ -1,0 +1,110 @@
+{
+  "domain": "fauna",
+  "assets": [
+    {
+      "id": "bird_hoami_01",
+      "kind": "sfx_oneshot",
+      "duration_sec": 2.5,
+      "prompt_influence": 0.62,
+      "prompt": "Melodic Asian laughingthrush Hwamei songbird singing a clear liquid warbling rising and falling flute-like phrase, close-mic dry mono field recording, isolated single source, no reverb, no music, no background wind or river noise"
+    },
+    {
+      "id": "bird_hoami_02",
+      "kind": "sfx_oneshot",
+      "duration_sec": 2.4,
+      "prompt_influence": 0.62,
+      "prompt": "Single Asian laughingthrush Hwamei songbird clear liquid warbling whistle phrase with gentle natural vibrato, close-mic dry mono field recording, isolated single source, no reverb, no music, no background wind or river noise"
+    },
+    {
+      "id": "bird_chichchoe_01",
+      "kind": "sfx_oneshot",
+      "duration_sec": 2.2,
+      "prompt_influence": 0.62,
+      "prompt": "Crisp Oriental magpie-robin songbird singing a bright articulate whistling chirp and trill phrase, close-mic dry mono field recording, isolated single source, no reverb, no music, no background wind or river noise"
+    },
+    {
+      "id": "bird_chaomao_01",
+      "kind": "sfx_oneshot",
+      "duration_sec": 1.8,
+      "prompt_influence": 0.62,
+      "prompt": "Cheerful red-vented bulbul songbird singing a lively tumbling three-note whistle call, close-mic dry mono field recording, isolated single source, no reverb, no music, no background wind or river noise"
+    },
+    {
+      "id": "owl_night_01",
+      "kind": "sfx_oneshot",
+      "duration_sec": 2.4,
+      "prompt_influence": 0.62,
+      "prompt": "Soft resonant mountain scops owl calling a gentle hollow double hoot hoo-hoo, close-mic dry mono field recording, isolated single source, no reverb, no music, no background wind or river noise"
+    },
+    {
+      "id": "eagle_soar_01",
+      "kind": "sfx_oneshot",
+      "duration_sec": 2.2,
+      "prompt_influence": 0.6,
+      "prompt": "Clear mountain hawk high natural avian cry while soaring in open air, close-mic dry mono field recording, isolated single source, no reverb, no music, no background wind or river noise"
+    },
+    {
+      "id": "wing_flap_01",
+      "kind": "sfx_oneshot",
+      "duration_sec": 1.1,
+      "prompt_influence": 0.62,
+      "prompt": "Soft natural large bird feathered wingbeats flapping gently and passing close by, close-mic dry mono field recording, isolated single source, no reverb, no music, no background wind or river noise"
+    },
+    {
+      "id": "duck_quack_01",
+      "kind": "sfx_oneshot",
+      "duration_sec": 1.5,
+      "prompt_influence": 0.64,
+      "prompt": "Gentle domestic stream duck natural nasal double quack call, close-mic dry mono field recording, isolated single source, no reverb, no music, no background wind or river noise"
+    },
+    {
+      "id": "rooster_crow_01",
+      "kind": "sfx_oneshot",
+      "duration_sec": 2.8,
+      "prompt_influence": 0.65,
+      "prompt": "Natural rural highland rooster warm clear morning crow cock-a-doodle-doo, close-mic dry mono field recording, isolated single source, no reverb, no music, no background wind or river noise"
+    },
+    {
+      "id": "chicken_cluck_01",
+      "kind": "sfx_oneshot",
+      "duration_sec": 1.3,
+      "prompt_influence": 0.64,
+      "prompt": "Soft contented rural domestic hen gentle earthy clucking notes cluck-cluck-cluck, close-mic dry mono field recording, isolated single source, no reverb, no music, no background wind or river noise"
+    },
+    {
+      "id": "buffalo_bell_01",
+      "kind": "sfx_oneshot",
+      "duration_sec": 1.7,
+      "prompt_influence": 0.62,
+      "prompt": "Warm hollow seasoned bamboo clapper and weathered bronze grazing water-buffalo neck bell gentle double clonk, close-mic dry mono field recording, isolated single source, no reverb, no music, no background wind or river noise"
+    },
+    {
+      "id": "dog_bark_01",
+      "kind": "sfx_oneshot",
+      "duration_sec": 1.3,
+      "prompt_influence": 0.64,
+      "prompt": "Friendly medium-sized rural village dog short cheerful double bark woof-woof, close-mic dry mono field recording, isolated single source, no reverb, no music, no background wind or river noise"
+    },
+    {
+      "id": "beehive_hum_loop",
+      "kind": "sfx_loop",
+      "duration_sec": 6.0,
+      "prompt_influence": 0.6,
+      "prompt": "Gentle warm natural honeybee swarm humming and buzzing softly and steadily around a hollow wooden log beehive, seamless steady texture, close-mic dry mono field recording, isolated single source, no reverb, no music, no background wind or river noise"
+    },
+    {
+      "id": "cicada_dusk_loop",
+      "kind": "sfx_loop",
+      "duration_sec": 7.0,
+      "prompt_influence": 0.6,
+      "prompt": "Shimmering warm evening tropical mountain cicada chorus singing steadily in forest trees, seamless steady texture, close-mic dry mono field recording, isolated single source, no reverb, no music, no background wind or river noise"
+    },
+    {
+      "id": "cricket_frog_night_loop",
+      "kind": "sfx_loop",
+      "duration_sec": 8.0,
+      "prompt_influence": 0.6,
+      "prompt": "Peaceful warm highland night bamboo crickets trilling gently with soft calm pond frogs chorus, seamless steady texture, close-mic dry mono field recording, isolated single source, no reverb, no music, no background wind or river noise"
+    }
+  ]
+}

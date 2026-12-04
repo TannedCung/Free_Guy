@@ -1,0 +1,477 @@
+{
+  "domain": "music_extended_diurnal",
+  "assets": [
+    {
+      "id": "bgm_dawn_bamboo_dew",
+      "kind": "bgm_track",
+      "duration_sec": 210.0,
+      "min_duration_sec": 185.0,
+      "force_instrumental": true,
+      "composition_plan": {
+        "positive_global_styles": [
+          "purely instrumental acoustic pastoral chamber film score",
+          "Northern Vietnam highland folk and lyrical chamber fusion",
+          "F Lydian and C major add9 harmony with D pentatonic ornaments",
+          "74 BPM gentle flowing morning tempo with expressive rubato",
+          "warm upright felt piano with quartal and Lydian major seventh sharp-eleven voicings",
+          "crystalline celesta dewdrops",
+          "breathy highland bamboo transverse flute sao truc",
+          "plucked three-string hollow gourd lute dan tinh harmonics and grace slides",
+          "warm solo cello and solo violin chamber halo",
+          "natural wooden concert chamber acoustics"
+        ],
+        "negative_global_styles": [
+          "vocals",
+          "singing",
+          "lyrics",
+          "spoken word",
+          "synthesizers",
+          "electronic beats",
+          "rock drums",
+          "heavy percussion",
+          "electric guitar",
+          "distortion",
+          "abrupt ending"
+        ],
+        "sections": [
+          {
+            "section_name": "Cyclic Intro - Dewdrops on Bamboo Leaves",
+            "duration_ms": 32000,
+            "positive_local_styles": [
+              "F Lydian and C major add9 74 BPM",
+              "sparse crystalline celesta dewdrops in upper register",
+              "warm upright felt piano open quartal and major seventh sharp-eleven voicings",
+              "delicate plucked three-string hollow gourd lute dan tinh natural harmonics",
+              "airy misty dawn grove atmosphere"
+            ],
+            "negative_local_styles": [
+              "vocals",
+              "singing",
+              "lyrics",
+              "synthesizers",
+              "rock drums",
+              "electric guitar",
+              "distortion",
+              "loud brass"
+            ],
+            "lines": []
+          },
+          {
+            "section_name": "Awakening Grove - Bamboo Flute and Gourd Lute",
+            "duration_ms": 38000,
+            "positive_local_styles": [
+              "F Lydian and C major add9 74 BPM",
+              "breathy highland bamboo transverse flute sao truc lyrical morning melody",
+              "warm upright felt piano quartal and add9 flowing arpeggios",
+              "plucked three-string hollow gourd lute dan tinh pentatonic ornaments and gentle grace slides"
+            ],
+            "negative_local_styles": [
+              "vocals",
+              "singing",
+              "lyrics",
+              "synthesizers",
+              "rock drums",
+              "electric guitar",
+              "distortion"
+            ],
+            "lines": []
+          },
+          {
+            "section_name": "Sunbeam Through Mist - Solo Violin and Cello Halo",
+            "duration_ms": 38000,
+            "positive_local_styles": [
+              "F Lydian and A minor eleventh resolving to C major add9 74 BPM",
+              "singing warm solo cello countermelody with luminous solo violin harmonic halo",
+              "conversational interplay between breathy bamboo flute sao truc and plucked gourd lute dan tinh",
+              "velvety upright felt piano harmonic support"
+            ],
+            "negative_local_styles": [
+              "vocals",
+              "singing",
+              "lyrics",
+              "synthesizers",
+              "rock drums",
+              "electric guitar",
+              "distortion"
+            ],
+            "lines": []
+          },
+          {
+            "section_name": "Breathing Interlude - Rubato Dewdrop Stillness",
+            "duration_ms": 34000,
+            "positive_local_styles": [
+              "F Lydian slow airy rubato with generous tranquil pauses",
+              "intimate sparse chamber stillness letting morning air breathe",
+              "whisper-soft sparse upright felt piano droplets and crystalline celesta glints",
+              "delicate solo three-string hollow gourd lute dan tinh natural harmonics"
+            ],
+            "negative_local_styles": [
+              "vocals",
+              "singing",
+              "lyrics",
+              "synthesizers",
+              "rock drums",
+              "electric guitar",
+              "distortion",
+              "dense orchestration"
+            ],
+            "lines": []
+          },
+          {
+            "section_name": "Canopy Shimmer - Lydian Chamber Blossom",
+            "duration_ms": 36000,
+            "positive_local_styles": [
+              "F Lydian major seventh sharp-eleven and C major 6/9 74 BPM",
+              "soaring highland bamboo transverse flute sao truc with natural delayed vibrato",
+              "warm solo cello and solo violin chamber halo swelling gently",
+              "lush upright felt piano rolled Lydian voicings and nimble gourd lute dan tinh filigree"
+            ],
+            "negative_local_styles": [
+              "vocals",
+              "singing",
+              "lyrics",
+              "synthesizers",
+              "rock drums",
+              "electric guitar",
+              "distortion"
+            ],
+            "lines": []
+          },
+          {
+            "section_name": "Cyclic Return Outro - Dewdrops on Bamboo Leaves",
+            "duration_ms": 32000,
+            "positive_local_styles": [
+              "F Lydian and C major add9 74 BPM returning to exact opening sparse register and airy texture",
+              "sparse crystalline celesta dewdrops in upper register",
+              "warm upright felt piano open quartal and major seventh sharp-eleven voicings",
+              "delicate plucked three-string hollow gourd lute dan tinh harmonics fading smoothly"
+            ],
+            "negative_local_styles": [
+              "vocals",
+              "singing",
+              "lyrics",
+              "synthesizers",
+              "rock drums",
+              "electric guitar",
+              "distortion",
+              "abrupt ending"
+            ],
+            "lines": []
+          }
+        ]
+      }
+    },
+    {
+      "id": "bgm_sunset_golden_boats",
+      "kind": "bgm_track",
+      "duration_sec": 220.0,
+      "min_duration_sec": 185.0,
+      "force_instrumental": true,
+      "composition_plan": {
+        "positive_global_styles": [
+          "purely instrumental nostalgic golden-hour acoustic chamber ballad",
+          "Northern Vietnam highland folk instruments blended with warm chamber strings and piano",
+          "A-flat Lydian and E-flat major ninth harmony with C minor ninth amber warmth",
+          "68 BPM unhurried rowing sway with tender rubato phrasing",
+          "singing warm solo cello",
+          "expressive plucked three-string hollow gourd lute dan tinh with pentatonic grace slides",
+          "rolling upright felt piano ninth arpeggios",
+          "tender highland bamboo transverse flute sao truc",
+          "warm muted chamber string quartet"
+        ],
+        "negative_global_styles": [
+          "vocals",
+          "singing",
+          "lyrics",
+          "spoken word",
+          "synthesizers",
+          "electronic beats",
+          "rock drums",
+          "heavy percussion",
+          "electric guitar",
+          "distortion",
+          "abrupt ending"
+        ],
+        "sections": [
+          {
+            "section_name": "Cyclic Intro - Amber Ripples on Evening River",
+            "duration_ms": 34000,
+            "positive_local_styles": [
+              "A-flat Lydian and E-flat major seventh add9 68 BPM",
+              "gentle rolling upright felt piano major ninth arpeggios",
+              "tender sparse plucks and harmonics on three-string hollow gourd lute dan tinh",
+              "serene golden dusk waterside mood"
+            ],
+            "negative_local_styles": [
+              "vocals",
+              "singing",
+              "lyrics",
+              "synthesizers",
+              "rock drums",
+              "electric guitar",
+              "distortion"
+            ],
+            "lines": []
+          },
+          {
+            "section_name": "Returning Wooden Boats - Solo Cello and Dan Tinh Dialogue",
+            "duration_ms": 40000,
+            "positive_local_styles": [
+              "E-flat major ninth and A-flat Lydian 68 BPM",
+              "nostalgic golden-hour dialogue between singing warm solo cello and plucked three-string gourd lute dan tinh",
+              "expressive pentatonic grace-note slides on gourd lute dan tinh",
+              "rolling upright felt piano ninth arpeggios cradling the duet"
+            ],
+            "negative_local_styles": [
+              "vocals",
+              "singing",
+              "lyrics",
+              "synthesizers",
+              "rock drums",
+              "electric guitar",
+              "distortion"
+            ],
+            "lines": []
+          },
+          {
+            "section_name": "Canyon Dusk - Bamboo Flute Over Muted Strings",
+            "duration_ms": 38000,
+            "positive_local_styles": [
+              "A-flat Lydian major seventh sharp-eleven and C minor ninth 68 BPM",
+              "tender breathy highland bamboo transverse flute sao truc evening melody",
+              "warm muted chamber string quartet harmonic cushion",
+              "flowing upright felt piano voicings and gentle gourd lute dan tinh counter-phrases"
+            ],
+            "negative_local_styles": [
+              "vocals",
+              "singing",
+              "lyrics",
+              "synthesizers",
+              "rock drums",
+              "electric guitar",
+              "distortion"
+            ],
+            "lines": []
+          },
+          {
+            "section_name": "Breathing Interlude - Quiet Waterside Reflection",
+            "duration_ms": 34000,
+            "positive_local_styles": [
+              "A-flat Lydian and E-flat major 6/9 slow intimate rubato",
+              "quiet waterside reflection with open peaceful pauses between phrases",
+              "whisper-soft rolling upright felt piano high register ninths",
+              "delicate solo three-string hollow gourd lute dan tinh grace slides and harmonics"
+            ],
+            "negative_local_styles": [
+              "vocals",
+              "singing",
+              "lyrics",
+              "synthesizers",
+              "rock drums",
+              "electric guitar",
+              "distortion",
+              "heavy strings"
+            ],
+            "lines": []
+          },
+          {
+            "section_name": "Last Gold on Limestone Cliffs - Chamber Cantabile",
+            "duration_ms": 40000,
+            "positive_local_styles": [
+              "A-flat Lydian resolving warmly to E-flat major ninth 68 BPM",
+              "heartfelt chamber arch uniting singing solo cello and tender bamboo flute sao truc",
+              "rolling upright felt piano ninth chords and expressive gourd lute dan tinh answers",
+              "warm muted chamber string quartet glow"
+            ],
+            "negative_local_styles": [
+              "vocals",
+              "singing",
+              "lyrics",
+              "synthesizers",
+              "rock drums",
+              "electric guitar",
+              "distortion"
+            ],
+            "lines": []
+          },
+          {
+            "section_name": "Cyclic Return Outro - Amber Ripples on Evening River",
+            "duration_ms": 34000,
+            "positive_local_styles": [
+              "A-flat Lydian and E-flat major seventh add9 68 BPM returning to exact opening sparse register and texture",
+              "gentle rolling upright felt piano major ninth arpeggios",
+              "tender sparse plucks on three-string hollow gourd lute dan tinh fading peacefully into dusk"
+            ],
+            "negative_local_styles": [
+              "vocals",
+              "singing",
+              "lyrics",
+              "synthesizers",
+              "rock drums",
+              "electric guitar",
+              "distortion",
+              "abrupt ending"
+            ],
+            "lines": []
+          }
+        ]
+      }
+    },
+    {
+      "id": "bgm_night_firefly_cove",
+      "kind": "bgm_track",
+      "duration_sec": 210.0,
+      "min_duration_sec": 185.0,
+      "force_instrumental": true,
+      "composition_plan": {
+        "positive_global_styles": [
+          "purely instrumental tranquil nocturnal acoustic chamber lullaby",
+          "Northern Vietnam highland gourd lute and bamboo flute with intimate nocturne piano and celesta",
+          "D-flat major ninth and B-flat minor pentatonic harmony",
+          "56 BPM slow serene lullaby tempo with generous rubato space",
+          "crystalline celesta and high upright felt piano droplets",
+          "whisper-soft silk-string three-string hollow gourd lute dan tinh plucks",
+          "low breathy highland bamboo transverse flute sao truc nocturnal sighs",
+          "warm muted solo cello harmonic sustain and pianissimo muted chamber strings"
+        ],
+        "negative_global_styles": [
+          "vocals",
+          "singing",
+          "lyrics",
+          "spoken word",
+          "synthesizers",
+          "electronic beats",
+          "rock drums",
+          "heavy percussion",
+          "electric guitar",
+          "distortion",
+          "loud climax",
+          "abrupt ending"
+        ],
+        "sections": [
+          {
+            "section_name": "Cyclic Intro - Firefly Glints on Dark Cove",
+            "duration_ms": 34000,
+            "positive_local_styles": [
+              "D-flat major ninth and B-flat minor pentatonic 56 BPM",
+              "sparse crystalline celesta droplets and high upright felt piano bell harmonics with generous rubato space",
+              "whisper-soft silk-string three-string hollow gourd lute dan tinh plucks",
+              "tranquil starlit cove stillness"
+            ],
+            "negative_local_styles": [
+              "vocals",
+              "singing",
+              "lyrics",
+              "synthesizers",
+              "rock drums",
+              "electric guitar",
+              "distortion"
+            ],
+            "lines": []
+          },
+          {
+            "section_name": "Cove Lullaby - Felt Piano and Silk-String Gourd Lute",
+            "duration_ms": 36000,
+            "positive_local_styles": [
+              "D-flat major ninth and B-flat minor pentatonic 56 BPM",
+              "intimate velvety upright felt piano nocturnal lullaby melody with wide rubato breathing space",
+              "whisper-soft silk-string three-string gourd lute dan tinh pentatonic responses and gentle slides",
+              "delicate celesta starlight glints"
+            ],
+            "negative_local_styles": [
+              "vocals",
+              "singing",
+              "lyrics",
+              "synthesizers",
+              "rock drums",
+              "electric guitar",
+              "distortion"
+            ],
+            "lines": []
+          },
+          {
+            "section_name": "Moonbeam on Reed Banks - Low Bamboo Flute and Cello",
+            "duration_ms": 36000,
+            "positive_local_styles": [
+              "G-flat Lydian major seventh sharp-eleven and B-flat minor ninth 56 BPM",
+              "low breathy highland bamboo transverse flute sao truc gentle nocturnal sighs",
+              "warm muted solo cello harmonic sustain",
+              "soft upright felt piano ninth chords and quiet silk-string gourd lute dan tinh plucks"
+            ],
+            "negative_local_styles": [
+              "vocals",
+              "singing",
+              "lyrics",
+              "synthesizers",
+              "rock drums",
+              "electric guitar",
+              "distortion"
+            ],
+            "lines": []
+          },
+          {
+            "section_name": "Breathing Interlude - Spacious Starlight Hush",
+            "duration_ms": 36000,
+            "positive_local_styles": [
+              "D-flat major ninth ultra-sparse rubato",
+              "spacious starlight hush with wide peaceful nocturnal silence between delicate notes",
+              "single crystalline celesta droplets and high upright felt piano harmonics",
+              "whisper-quiet solo silk-string three-string hollow gourd lute dan tinh natural harmonics"
+            ],
+            "negative_local_styles": [
+              "vocals",
+              "singing",
+              "lyrics",
+              "synthesizers",
+              "rock drums",
+              "electric guitar",
+              "distortion",
+              "dense chords"
+            ],
+            "lines": []
+          },
+          {
+            "section_name": "Sleeping Stilt Village - Nocturnal Chamber Cradle",
+            "duration_ms": 34000,
+            "positive_local_styles": [
+              "B-flat minor pentatonic resolving to D-flat major ninth 56 BPM",
+              "tender pianissimo lullaby with warm muted solo cello harmonic sustain and muted string halo",
+              "low breathy bamboo transverse flute sao truc sigh",
+              "high upright felt piano droplets, celesta, and silk-string gourd lute dan tinh cradle motif"
+            ],
+            "negative_local_styles": [
+              "vocals",
+              "singing",
+              "lyrics",
+              "synthesizers",
+              "rock drums",
+              "electric guitar",
+              "distortion"
+            ],
+            "lines": []
+          },
+          {
+            "section_name": "Cyclic Return Outro - Firefly Glints on Dark Cove",
+            "duration_ms": 34000,
+            "positive_local_styles": [
+              "D-flat major ninth and B-flat minor pentatonic 56 BPM returning to exact opening sparse register and texture",
+              "sparse crystalline celesta droplets and high upright felt piano harmonics with generous rubato space",
+              "whisper-soft silk-string three-string hollow gourd lute dan tinh plucks fading into calm night"
+            ],
+            "negative_local_styles": [
+              "vocals",
+              "singing",
+              "lyrics",
+              "synthesizers",
+              "rock drums",
+              "electric guitar",
+              "distortion",
+              "abrupt ending"
+            ],
+            "lines": []
+          }
+        ]
+      }
+    }
+  ]
+}

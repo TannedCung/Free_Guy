@@ -1,0 +1,77 @@
+# Declarative Geospatial Region Specification for Unity 6 URP + FastAPI v2
+# Validated 1:1 against `docs/na_hang_ghibli_refs/_roi_target/user_roi_map.jpg`
+
+slug: na_hang
+title: "Hồ Thủy Điện Tuyên Quang (Na Hang) — Studio Ghibli Living Diorama"
+
+center_lat: 22.360805
+center_lon: 105.396820
+real_width_m: 2650.0
+real_depth_m: 1944.0
+skirt_scale: 2.4
+
+world_width_m: 1440.0
+world_depth_m: 1120.0
+projection_mode: tanh_diorama
+
+# Left-handed Unity (+X = East, +Z = North) C^infinity tanh diorama compression:
+# Exact North-flipped mirror of Three.js WARP_Z (`rc = +35.0, offset_m = +16.0`)
+warp_x:
+  rc: -30.0
+  s_inner: 0.90
+  s_outer: 0.50
+  knee_m: 380.0
+  offset_m: -24.0
+
+warp_z:
+  rc: 35.0
+  s_inner: 0.88
+  s_outer: 0.50
+  knee_m: 320.0
+  offset_m: 16.0
+
+hydraulics:
+  dam_crest_y: 96.5
+  reservoir_water_y: 92.0
+  spillway_weir_y: 89.5
+  tailrace_water_y: 42.0
+  road_surface_offset_m: 0.0
+
+# Offline/CI cached EO source (pass `--fetch-live` to pull fresh AWS COG / STAC / Overpass)
+cached_blueprint_json: "regions/na_hang/nahang_blueprint.json"
+
+# Single-source cross-engine specs shared identically between Three.js & Unity 6
+breeze_and_komorebi_spec_json: "regions/na_hang/ghibli_breeze_and_komorebi.json"
+detail_placements_spec_json: "regions/na_hang/ghibli_detail_placements.json"
+fields_spec_json: "regions/na_hang/nahang_fields_spec.json"
+vivid_ponds_spec_json: "regions/na_hang/ghibli_vivid_ponds.json"
+camera_presets_spec_json: "regions/na_hang/camera_presets.json"
+coupled_mechanics_spec_json: "regions/na_hang/coupled_mechanics.json"
+kinetic_corridors_spec_json: "regions/na_hang/kinetic_corridors.json"
+
+# Maps canonical Na Hang landmarks to legacy Phase 4 persona landmark IDs for 100% compatibility
+landmark_legacy_aliases:
+  powerhouse:
+    - bldg_powerhouse
+  la_ca_quan_cafe:
+    - bldg_lakeview_cafe
+  hao_nam_pier:
+    - bldg_ben_thuyen_pavilion
+  se_dam_viewpoint:
+    - bldg_pac_ta_temple
+  na_hang_camping:
+    - bldg_ql279_town_hall
+  tay_homestead_south_3:
+    - bldg_ql279_bakery_shop
+  tay_homestead_west_1:
+    - bldg_tay_stilt_homestay_1
+  tay_homestead_west_2:
+    - bldg_tay_stilt_homestay_2
+  tay_homestead_west_3:
+    - bldg_valley_cottage_1
+  tay_homestead_west_4:
+    - bldg_valley_cottage_2
+  tay_homestead_south_1:
+    - bldg_valley_farmhouse_1
+  tay_homestead_south_2:
+    - bldg_valley_farmhouse_2

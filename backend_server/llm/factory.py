@@ -50,6 +50,9 @@ def get_default_config() -> LLMConfig:
         _DEFAULT_EMBEDDING_MODEL_OPENAI if embedding_provider == "openai" else _DEFAULT_EMBEDDING_MODEL_OLLAMA
     )
     embedding_model = os.environ.get("EMBEDDING_MODEL", default_embed_model)
+    # When EMBEDDING_PROVIDER=ollama, default the base URL to the Ollama service.
+    _default_embed_base = "http://ollama:11434/v1" if embedding_provider == "ollama" else ""
+    embedding_base_url = os.environ.get("EMBEDDING_BASE_URL", _default_embed_base)
 
     return LLMConfig(
         provider=provider,
@@ -58,6 +61,7 @@ def get_default_config() -> LLMConfig:
         base_url=base_url,
         embedding_provider=embedding_provider,
         embedding_model=embedding_model,
+        embedding_base_url=embedding_base_url,
     )
 
 
@@ -103,15 +107,18 @@ def get_provider(config: LLMConfig) -> LLMProvider:
 
         if not config.base_url:
             raise ValueError("LLM_BASE_URL must be set when using LLM_PROVIDER=vllm (e.g. http://vllm:8000/v1)")
-        if not config.api_key:
-            config = LLMConfig(
-                provider=config.provider,
-                model=config.model,
-                api_key="vllm-no-key",
-                base_url=config.base_url,
-                embedding_provider=config.embedding_provider,
-                embedding_model=config.embedding_model,
-            )
+        config = LLMConfig(
+            provider=config.provider,
+            model=config.model,
+            api_key=config.api_key or "vllm-no-key",
+            base_url=config.base_url,
+            embedding_provider=config.embedding_provider,
+            embedding_model=config.embedding_model,
+            embedding_base_url=config.embedding_base_url,
+            # Disable Qwen3 / DeepSeek-R1 extended thinking to avoid filling
+            # max_tokens with <think> content before producing any real output.
+            extra_body={"chat_template_kwargs": {"enable_thinking": False}},
+        )
         return OpenAIProvider(config)
 
     raise ValueError(f"Unknown LLM provider: {config.provider!r}. Supported values: 'openai', 'ollama', 'vllm'.")

@@ -1,0 +1,31 @@
+{
+  "domain": "music_tay_pastoral",
+  "assets": [
+    {
+      "id": "bgm_day_shan_tuyet_clouds",
+      "domain": "music_tay_pastoral",
+      "kind": "bgm_track",
+      "url": "/assets/na_hang_audio/bgm/bgm_day_shan_tuyet_clouds.ogg",
+      "loop": false,
+      "spatial": false,
+      "codec": "vorbis",
+      "sampleRate": 48000,
+      "channels": 2,
+      "durationSec": 240.0,
+      "bytes": 4145679
+    },
+    {
+      "id": "bgm_hat_then_brocade_loom",
+      "domain": "music_tay_pastoral",
+      "kind": "bgm_track",
+      "url": "/assets/na_hang_audio/bgm/bgm_hat_then_brocade_loom.ogg",
+      "loop": false,
+      "spatial": false,
+      "codec": "vorbis",
+      "sampleRate": 48000,
+      "channels": 2,
+      "durationSec": 240.0,
+      "bytes": 4276314
+    }
+  ]
+}

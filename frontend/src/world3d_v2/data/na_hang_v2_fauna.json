@@ -1,0 +1,1482 @@
+{
+ "version": 2,
+ "total_creatures": 243,
+ "species": [
+  "water_buffalo",
+  "highland_horse",
+  "spotted_deer",
+  "mountain_goat",
+  "tonkin_snub_nosed_monkey",
+  "lake_duck",
+  "song_gam_ca_lang",
+  "white_egret",
+  "flying_egret",
+  "forest_bird",
+  "butterfly",
+  "dragonfly"
+ ],
+ "groups": [
+  {
+   "id": "buffalo_floodplain",
+   "species": "water_buffalo",
+   "vi_name": "Trâu bản Tày",
+   "model": "quaternius_water_buffalo",
+   "behavior": "herd",
+   "habitat": "meadow",
+   "count": 4,
+   "speed": 3.3,
+   "route": [
+    [
+     -192.34,
+     243.24
+    ],
+    [
+     -199.12,
+     247.06
+    ],
+    [
+     -207.07,
+     245.34
+    ],
+    [
+     -207.13,
+     236.99
+    ],
+    [
+     -200.92,
+     232.57
+    ],
+    [
+     -192.86,
+     234.61
+    ]
+   ],
+   "center": [
+    -200,
+    240
+   ],
+   "hop": 0
+  },
+  {
+   "id": "buffalo_terraces",
+   "species": "water_buffalo",
+   "vi_name": "Trâu bản Tày",
+   "model": "quaternius_water_buffalo",
+   "behavior": "herd",
+   "habitat": "meadow",
+   "count": 4,
+   "speed": 3.2,
+   "route": [
+    [
+     -105.09,
+     335.69
+    ],
+    [
+     -107.42,
+     328.45
+    ],
+    [
+     -102.79,
+     321.52
+    ],
+    [
+     -95.21,
+     324.64
+    ],
+    [
+     -92.01,
+     331.67
+    ],
+    [
+     -97.31,
+     338.17
+    ]
+   ],
+   "center": [
+    -100,
+    330
+   ],
+   "hop": 0
+  },
+  {
+   "id": "horse_riverbank",
+   "species": "highland_horse",
+   "vi_name": "Ngựa bạch Tuyên Quang",
+   "model": "na_hang_highland_horse",
+   "behavior": "herd",
+   "habitat": "meadow",
+   "count": 4,
+   "speed": 6.2,
+   "route": [
+    [
+     -457.61,
+     194.32
+    ],
+    [
+     -449.06,
+     192.05
+    ],
+    [
+     -442.5,
+     196.78
+    ],
+    [
+     -442.44,
+     205.65
+    ],
+    [
+     -450.89,
+     207.53
+    ],
+    [
+     -458.07,
+     203.47
+    ]
+   ],
+   "center": [
+    -450,
+    200
+   ],
+   "hop": 0
+  },
+  {
+   "id": "horse_east_meadow",
+   "species": "highland_horse",
+   "vi_name": "Ngựa vùng cao",
+   "model": "na_hang_highland_horse",
+   "behavior": "herd",
+   "habitat": "meadow",
+   "count": 4,
+   "speed": 6,
+   "route": [
+    [
+     62.74,
+     268.08
+    ],
+    [
+     67.55,
+     260.99
+    ],
+    [
+     75.9,
+     264.06
+    ],
+    [
+     77.57,
+     272
+    ],
+    [
+     72.5,
+     279.19
+    ],
+    [
+     64.5,
+     275.54
+    ]
+   ],
+   "center": [
+    70,
+    270
+   ],
+   "hop": 0
+  },
+  {
+   "id": "deer_nw_forest",
+   "species": "spotted_deer",
+   "vi_name": "Hươu sao",
+   "model": "quaternius_spotted_deer",
+   "behavior": "herd",
+   "habitat": "forest_glade",
+   "count": 4,
+   "speed": 5,
+   "route": [
+    [
+     -416.17,
+     -316.2
+    ],
+    [
+     -411.05,
+     -309.73
+    ],
+    [
+     -416.48,
+     -303.45
+    ],
+    [
+     -424.1,
+     -303.37
+    ],
+    [
+     -428.83,
+     -310.27
+    ],
+    [
+     -423.36,
+     -316.25
+    ]
+   ],
+   "center": [
+    -420,
+    -310
+   ],
+   "hop": 0.22
+  },
+  {
+   "id": "deer_south_glade",
+   "species": "spotted_deer",
+   "vi_name": "Hươu sao",
+   "model": "quaternius_spotted_deer",
+   "behavior": "herd",
+   "habitat": "forest_glade",
+   "count": 4,
+   "speed": 5.2,
+   "route": [
+    [
+     148.3,
+     292.1
+    ],
+    [
+     156.42,
+     294.19
+    ],
+    [
+     156.7,
+     302.16
+    ],
+    [
+     151.82,
+     308.43
+    ],
+    [
+     143.97,
+     305.46
+    ],
+    [
+     143.14,
+     297.79
+    ]
+   ],
+   "center": [
+    150,
+    300
+   ],
+   "hop": 0.22
+  },
+  {
+   "id": "goat_se_karst",
+   "species": "mountain_goat",
+   "vi_name": "Dê núi đá vôi",
+   "model": "na_hang_mountain_goat",
+   "behavior": "herd",
+   "habitat": "karst_crag",
+   "count": 5,
+   "speed": 4.2,
+   "route": [
+    [
+     452.85,
+     307.7
+    ],
+    [
+     445.77,
+     305.09
+    ],
+    [
+     442.14,
+     298.65
+    ],
+    [
+     447.31,
+     292.72
+    ],
+    [
+     454.27,
+     294.86
+    ],
+    [
+     458.21,
+     301.41
+    ]
+   ],
+   "center": [
+    450,
+    300
+   ],
+   "hop": 0.26
+  },
+  {
+   "id": "goat_nw_cliffs",
+   "species": "mountain_goat",
+   "vi_name": "Dê núi đá vôi",
+   "model": "na_hang_mountain_goat",
+   "behavior": "herd",
+   "habitat": "karst_crag",
+   "count": 5,
+   "speed": 4.2,
+   "route": [
+    [
+     -453.32,
+     -212.96
+    ],
+    [
+     -454.36,
+     -205.89
+    ],
+    [
+     -460.89,
+     -201.65
+    ],
+    [
+     -466.24,
+     -207.24
+    ],
+    [
+     -466.06,
+     -214.42
+    ],
+    [
+     -459.13,
+     -218.13
+    ]
+   ],
+   "center": [
+    -460,
+    -210
+   ],
+   "hop": 0.26
+  },
+  {
+   "id": "monkey_se_massif",
+   "species": "tonkin_snub_nosed_monkey",
+   "vi_name": "Voọc mũi hếch Na Hang",
+   "model": "tonkin_snub_nosed_monkey",
+   "behavior": "troop",
+   "habitat": "karst_crag",
+   "count": 6,
+   "speed": 4.6,
+   "route": [
+    [
+     424.96,
+     453.63
+    ],
+    [
+     422.94,
+     446.83
+    ],
+    [
+     429.31,
+     443.22
+    ],
+    [
+     435.28,
+     446.19
+    ],
+    [
+     437.15,
+     453.21
+    ],
+    [
+     430.64,
+     456.34
+    ]
+   ],
+   "center": [
+    430,
+    450
+   ],
+   "hop": 0.42
+  },
+  {
+   "id": "monkey_nw_karst",
+   "species": "tonkin_snub_nosed_monkey",
+   "vi_name": "Voọc mũi hếch Na Hang",
+   "model": "tonkin_snub_nosed_monkey",
+   "behavior": "troop",
+   "habitat": "karst_crag",
+   "count": 6,
+   "speed": 4.5,
+   "route": [
+    [
+     -521.08,
+     -287.36
+    ],
+    [
+     -514.32,
+     -284.5
+    ],
+    [
+     -514.2,
+     -277.7
+    ],
+    [
+     -518.87,
+     -272.31
+    ],
+    [
+     -525.28,
+     -275.82
+    ],
+    [
+     -526.12,
+     -282.43
+    ]
+   ],
+   "center": [
+    -520,
+    -280
+   ],
+   "hop": 0.42
+  },
+  {
+   "id": "duck_reservoir_east",
+   "species": "lake_duck",
+   "vi_name": "Vịt trời hồ Na Hang",
+   "model": "na_hang_lake_duck",
+   "behavior": "swimming_flock",
+   "habitat": "deep_water",
+   "count": 7,
+   "speed": 0.9,
+   "route": [
+    [
+     272.79,
+     -259.72
+    ],
+    [
+     271.09,
+     -257.59
+    ],
+    [
+     268.63,
+     -258.1
+    ],
+    [
+     267.11,
+     -260.29
+    ],
+    [
+     268.99,
+     -262.24
+    ],
+    [
+     271.45,
+     -262.02
+    ]
+   ],
+   "center": [
+    270,
+    -260
+   ]
+  },
+  {
+   "id": "duck_cafe_bay",
+   "species": "lake_duck",
+   "vi_name": "Vịt trời hồ Na Hang",
+   "model": "na_hang_lake_duck",
+   "behavior": "swimming_flock",
+   "habitat": "deep_water",
+   "count": 7,
+   "speed": 0.9,
+   "route": [
+    [
+     -277.69,
+     -391.02
+    ],
+    [
+     -278.05,
+     -388.57
+    ],
+    [
+     -280.31,
+     -387.11
+    ],
+    [
+     -282.16,
+     -389.04
+    ],
+    [
+     -282.1,
+     -391.53
+    ],
+    [
+     -279.7,
+     -392.82
+    ]
+   ],
+   "center": [
+    -280,
+    -390
+   ]
+  },
+  {
+   "id": "duck_intake_bay",
+   "species": "lake_duck",
+   "vi_name": "Vịt trời hồ Na Hang",
+   "model": "na_hang_lake_duck",
+   "behavior": "swimming_flock",
+   "habitat": "deep_water",
+   "count": 7,
+   "speed": 0.9,
+   "route": [
+    [
+     407.71,
+     -80.37
+    ],
+    [
+     409.04,
+     -82.51
+    ],
+    [
+     411.75,
+     -82.15
+    ],
+    [
+     412.26,
+     -79.64
+    ],
+    [
+     411.01,
+     -77.35
+    ],
+    [
+     408.37,
+     -77.99
+    ]
+   ],
+   "center": [
+    410,
+    -80
+   ]
+  },
+  {
+   "id": "duck_song_gam",
+   "species": "lake_duck",
+   "vi_name": "Vịt trời hồ Na Hang",
+   "model": "na_hang_lake_duck",
+   "behavior": "swimming_flock",
+   "habitat": "deep_water",
+   "count": 7,
+   "speed": 0.9,
+   "route": [
+    [
+     -411.81,
+     31.4
+    ],
+    [
+     -412.62,
+     28.93
+    ],
+    [
+     -410.35,
+     27.42
+    ],
+    [
+     -408.13,
+     28.55
+    ],
+    [
+     -407.31,
+     31.1
+    ],
+    [
+     -409.67,
+     32.4
+    ]
+   ],
+   "center": [
+    -410,
+    30
+   ]
+  },
+  {
+   "id": "fish_cafe_pier",
+   "species": "song_gam_ca_lang",
+   "vi_name": "Cá lăng, cá chiên sông Gâm",
+   "model": "song_gam_ca_lang_fish",
+   "behavior": "fish_school",
+   "habitat": "deep_water",
+   "count": 6,
+   "speed": 0.55,
+   "route": [
+    [
+     -329.76,
+     -441.57
+    ],
+    [
+     -328.76,
+     -440.48
+    ],
+    [
+     -328.72,
+     -438.97
+    ],
+    [
+     -330.23,
+     -438.54
+    ],
+    [
+     -331.29,
+     -439.5
+    ],
+    [
+     -331.31,
+     -441.05
+    ]
+   ],
+   "center": [
+    -330,
+    -440
+   ]
+  },
+  {
+   "id": "fish_reservoir_mid",
+   "species": "song_gam_ca_lang",
+   "vi_name": "Cá lăng, cá chiên sông Gâm",
+   "model": "song_gam_ca_lang_fish",
+   "behavior": "fish_school",
+   "habitat": "deep_water",
+   "count": 6,
+   "speed": 0.55,
+   "route": [
+    [
+     131.38,
+     -140.14
+    ],
+    [
+     130.98,
+     -138.64
+    ],
+    [
+     129.43,
+     -138.75
+    ],
+    [
+     128.52,
+     -139.85
+    ],
+    [
+     129.04,
+     -141.33
+    ],
+    [
+     130.54,
+     -141.21
+    ]
+   ],
+   "center": [
+    130,
+    -140
+   ]
+  },
+  {
+   "id": "fish_spillway_approach",
+   "species": "song_gam_ca_lang",
+   "vi_name": "Cá lăng, cá chiên sông Gâm",
+   "model": "song_gam_ca_lang_fish",
+   "behavior": "fish_school",
+   "habitat": "deep_water",
+   "count": 6,
+   "speed": 0.55,
+   "route": [
+    [
+     -199.11,
+     -328.67
+    ],
+    [
+     -200.68,
+     -328.62
+    ],
+    [
+     -201.34,
+     -329.91
+    ],
+    [
+     -200.93,
+     -331.39
+    ],
+    [
+     -199.36,
+     -331.29
+    ],
+    [
+     -198.58,
+     -330.09
+    ]
+   ],
+   "center": [
+    -200,
+    -330
+   ]
+  },
+  {
+   "id": "fish_river_west",
+   "species": "song_gam_ca_lang",
+   "vi_name": "Cá lăng, cá chiên sông Gâm",
+   "model": "song_gam_ca_lang_fish",
+   "behavior": "fish_school",
+   "habitat": "deep_water",
+   "count": 6,
+   "speed": 0.55,
+   "route": [
+    [
+     -461.04,
+     80.81
+    ],
+    [
+     -461.51,
+     79.38
+    ],
+    [
+     -460.2,
+     78.51
+    ],
+    [
+     -458.92,
+     79.16
+    ],
+    [
+     -458.45,
+     80.64
+    ],
+    [
+     -459.81,
+     81.38
+    ]
+   ],
+   "center": [
+    -460,
+    80
+   ]
+  },
+  {
+   "id": "fish_river_mid",
+   "species": "song_gam_ca_lang",
+   "vi_name": "Cá lăng, cá chiên sông Gâm",
+   "model": "song_gam_ca_lang_fish",
+   "behavior": "fish_school",
+   "habitat": "deep_water",
+   "count": 6,
+   "speed": 0.55,
+   "route": [
+    [
+     -220.05,
+     58.32
+    ],
+    [
+     -218.8,
+     59.26
+    ],
+    [
+     -218.73,
+     60.69
+    ],
+    [
+     -219.95,
+     61.66
+    ],
+    [
+     -221.14,
+     60.7
+    ],
+    [
+     -221.37,
+     59.26
+    ]
+   ],
+   "center": [
+    -220,
+    60
+   ]
+  },
+  {
+   "id": "fish_tailrace",
+   "species": "song_gam_ca_lang",
+   "vi_name": "Cá lăng, cá chiên sông Gâm",
+   "model": "song_gam_ca_lang_fish",
+   "behavior": "fish_school",
+   "habitat": "deep_water",
+   "count": 6,
+   "speed": 0.55,
+   "route": [
+    [
+     -170.85,
+     -51.17
+    ],
+    [
+     -169.43,
+     -51.29
+    ],
+    [
+     -168.33,
+     -50.18
+    ],
+    [
+     -169.2,
+     -48.9
+    ],
+    [
+     -170.61,
+     -48.62
+    ],
+    [
+     -171.61,
+     -49.83
+    ]
+   ],
+   "center": [
+    -170,
+    -50
+   ]
+  },
+  {
+   "id": "fish_confluence",
+   "species": "song_gam_ca_lang",
+   "vi_name": "Cá lăng, cá chiên sông Gâm",
+   "model": "song_gam_ca_lang_fish",
+   "behavior": "fish_school",
+   "habitat": "deep_water",
+   "count": 6,
+   "speed": 0.55,
+   "route": [
+    [
+     -348.63,
+     289.06
+    ],
+    [
+     -348.8,
+     290.58
+    ],
+    [
+     -349.88,
+     291.57
+    ],
+    [
+     -351.3,
+     290.89
+    ],
+    [
+     -351.2,
+     289.43
+    ],
+    [
+     -350.13,
+     288.35
+    ]
+   ],
+   "center": [
+    -350,
+    290
+   ]
+  },
+  {
+   "id": "fish_river_outlet",
+   "species": "song_gam_ca_lang",
+   "vi_name": "Cá lăng, cá chiên sông Gâm",
+   "model": "song_gam_ca_lang_fish",
+   "behavior": "fish_school",
+   "habitat": "deep_water",
+   "count": 6,
+   "speed": 0.55,
+   "route": [
+    [
+     -521.05,
+     288.83
+    ],
+    [
+     -519.58,
+     288.74
+    ],
+    [
+     -518.38,
+     289.66
+    ],
+    [
+     -519.03,
+     291.09
+    ],
+    [
+     -520.44,
+     291.33
+    ],
+    [
+     -521.64,
+     290.34
+    ]
+   ],
+   "center": [
+    -520,
+    290
+   ]
+  },
+  {
+   "id": "egret_west_bank",
+   "species": "white_egret",
+   "vi_name": "Cò trắng",
+   "model": "na_hang_white_egret",
+   "behavior": "wading",
+   "habitat": "shallows",
+   "count": 5,
+   "speed": 0.6,
+   "route": [
+    [
+     -458.93,
+     -34.2
+    ],
+    [
+     -460.21,
+     -32.69
+    ],
+    [
+     -462.76,
+     -32.84
+    ],
+    [
+     -465.23,
+     -32.35
+    ],
+    [
+     -467.14,
+     -31.11
+    ],
+    [
+     -467.55,
+     -31.42
+    ],
+    [
+     -465.42,
+     -32.92
+    ],
+    [
+     -462.76,
+     -33.33
+    ],
+    [
+     -460.33,
+     -33.3
+    ],
+    [
+     -459.54,
+     -34.44
+    ]
+   ]
+  },
+  {
+   "id": "egret_confluence",
+   "species": "white_egret",
+   "vi_name": "Cò trắng",
+   "model": "na_hang_white_egret",
+   "behavior": "wading",
+   "habitat": "shallows",
+   "count": 5,
+   "speed": 0.6,
+   "route": [
+    [
+     -308.58,
+     205.75
+    ],
+    [
+     -310.11,
+     207.29
+    ],
+    [
+     -312.62,
+     207.24
+    ],
+    [
+     -315.12,
+     207.63
+    ],
+    [
+     -317.18,
+     208.71
+    ],
+    [
+     -317.58,
+     208.35
+    ],
+    [
+     -315.28,
+     207.05
+    ],
+    [
+     -312.61,
+     206.73
+    ],
+    [
+     -310.22,
+     206.81
+    ],
+    [
+     -309.13,
+     205.45
+    ]
+   ]
+  },
+  {
+   "id": "egret_reservoir_cove",
+   "species": "white_egret",
+   "vi_name": "Cò trắng",
+   "model": "na_hang_white_egret",
+   "behavior": "wading",
+   "habitat": "shallows",
+   "count": 5,
+   "speed": 0.6,
+   "route": [
+    [
+     -300.61,
+     -384.94
+    ],
+    [
+     -298.5,
+     -383.97
+    ],
+    [
+     -296.52,
+     -382.31
+    ],
+    [
+     -294.81,
+     -380.44
+    ],
+    [
+     -293.07,
+     -378.62
+    ],
+    [
+     -293.31,
+     -378.29
+    ],
+    [
+     -295.12,
+     -380.21
+    ],
+    [
+     -296.78,
+     -382
+    ],
+    [
+     -298.68,
+     -383.71
+    ],
+    [
+     -300.64,
+     -384.58
+    ]
+   ]
+  },
+  {
+   "id": "egret_flock_reservoir",
+   "species": "flying_egret",
+   "vi_name": "Đàn cò bay trên hồ",
+   "model": "na_hang_flying_egret",
+   "behavior": "flying_flock",
+   "habitat": "air",
+   "count": 7,
+   "speed": 0.52,
+   "center": [
+    150,
+    -300
+   ],
+   "radius": [
+    58,
+    42
+   ],
+   "altitude": 90.4
+  },
+  {
+   "id": "egret_flock_valley",
+   "species": "flying_egret",
+   "vi_name": "Đàn cò bay thung lũng sông Gâm",
+   "model": "na_hang_flying_egret",
+   "behavior": "flying_flock",
+   "habitat": "air",
+   "count": 7,
+   "speed": 0.6,
+   "center": [
+    -350,
+    150
+   ],
+   "radius": [
+    48,
+    34
+   ],
+   "altitude": 52
+  },
+  {
+   "id": "songbird_flock_village",
+   "species": "forest_bird",
+   "vi_name": "Đàn chim rừng trên bản",
+   "model": "na_hang_forest_bird",
+   "behavior": "flying_flock",
+   "habitat": "air",
+   "count": 8,
+   "speed": 0.66,
+   "center": [
+    -100,
+    430
+   ],
+   "radius": [
+    40,
+    28
+   ],
+   "altitude": 52
+  },
+  {
+   "id": "songbird_flock_nw_forest",
+   "species": "forest_bird",
+   "vi_name": "Đàn chim rừng tây bắc",
+   "model": "na_hang_forest_bird",
+   "behavior": "flying_flock",
+   "habitat": "air",
+   "count": 8,
+   "speed": 0.62,
+   "center": [
+    -440,
+    -300
+   ],
+   "radius": [
+    36,
+    26
+   ],
+   "altitude": 120
+  },
+  {
+   "id": "perching_songbirds",
+   "species": "forest_bird",
+   "vi_name": "Chim bói cá & chào mào đậu",
+   "model": "na_hang_forest_bird",
+   "behavior": "perching",
+   "habitat": "structure",
+   "count": 28,
+   "speed": 0,
+   "perches": [
+    {
+     "x": -243.69,
+     "z": 426.09,
+     "y": 29.41,
+     "on": "tay_stilt_house_luong"
+    },
+    {
+     "x": -236.25,
+     "z": 428.42,
+     "y": 29.41,
+     "on": "tay_stilt_house_luong"
+    },
+    {
+     "x": -240.96,
+     "z": 420.03,
+     "y": 37.56,
+     "on": "tay_stilt_house_luong"
+    },
+    {
+     "x": -235.04,
+     "z": 421.89,
+     "y": 37.56,
+     "on": "tay_stilt_house_luong"
+    },
+    {
+     "x": -188.98,
+     "z": 484.94,
+     "y": 26.14,
+     "on": "tay_stilt_house_hoang"
+    },
+    {
+     "x": -196.42,
+     "z": 482.61,
+     "y": 26.14,
+     "on": "tay_stilt_house_hoang"
+    },
+    {
+     "x": -191.71,
+     "z": 491,
+     "y": 34.29,
+     "on": "tay_stilt_house_hoang"
+    },
+    {
+     "x": -197.63,
+     "z": 489.14,
+     "y": 34.29,
+     "on": "tay_stilt_house_hoang"
+    },
+    {
+     "x": -125.47,
+     "z": 462.07,
+     "y": 23.64,
+     "on": "ban_tay_homestay"
+    },
+    {
+     "x": -114.91,
+     "z": 464.33,
+     "y": 23.64,
+     "on": "ban_tay_homestay"
+    },
+    {
+     "x": -122.89,
+     "z": 454.85,
+     "y": 32.39,
+     "on": "ban_tay_homestay"
+    },
+    {
+     "x": -62.89,
+     "z": 453.3,
+     "y": 26.86,
+     "on": "nha_van_hoa"
+    },
+    {
+     "x": -56.96,
+     "z": 442.95,
+     "y": 35.41,
+     "on": "nha_van_hoa"
+    },
+    {
+     "x": -2.27,
+     "z": 417.46,
+     "y": 36.64,
+     "on": "cho_phien"
+    },
+    {
+     "x": 8.41,
+     "z": 411.56,
+     "y": 36.64,
+     "on": "cho_phien"
+    },
+    {
+     "x": 20.24,
+     "z": 499.88,
+     "y": 61.91,
+     "on": "tiem_banh_ngo"
+    },
+    {
+     "x": 23.62,
+     "z": 489.77,
+     "y": 63.91,
+     "on": "tiem_banh_ngo"
+    },
+    {
+     "x": -133.46,
+     "z": 557.47,
+     "y": 67.33,
+     "on": "mieu_than_song_gam"
+    },
+    {
+     "x": -138.05,
+     "z": 569.46,
+     "y": 61.33,
+     "on": "mieu_than_song_gam"
+    },
+    {
+     "x": -366.89,
+     "z": -363.22,
+     "y": 69.25,
+     "on": "ca_phe_ho_na_hang"
+    },
+    {
+     "x": -362.05,
+     "z": -364.45,
+     "y": 69.25,
+     "on": "ca_phe_ho_na_hang"
+    },
+    {
+     "x": -357.2,
+     "z": -365.68,
+     "y": 69.25,
+     "on": "ca_phe_ho_na_hang"
+    },
+    {
+     "x": -353.32,
+     "z": -366.67,
+     "y": 69.25,
+     "on": "ca_phe_ho_na_hang"
+    },
+    {
+     "x": 359.86,
+     "z": 354.2,
+     "y": 84.56,
+     "on": "nha_trung_bay_thuy_dien"
+    },
+    {
+     "x": 340.59,
+     "z": 358.27,
+     "y": 83.76,
+     "on": "nha_trung_bay_thuy_dien"
+    },
+    {
+     "x": -69,
+     "z": -187,
+     "y": 71.1,
+     "on": "dam_parapet"
+    },
+    {
+     "x": -12,
+     "z": -182.5,
+     "y": 71.1,
+     "on": "dam_parapet"
+    },
+    {
+     "x": 175.5,
+     "z": 78,
+     "y": 71.1,
+     "on": "dam_parapet"
+    }
+   ]
+  },
+  {
+   "id": "butterflies_village_meadow",
+   "species": "butterfly",
+   "vi_name": "Bướm rừng",
+   "model": "instanced_swarm",
+   "behavior": "swarm",
+   "habitat": "meadow",
+   "count": 12,
+   "speed": 1.1,
+   "center": [
+    -160,
+    370
+   ],
+   "route": [
+    [
+     -160.57,
+     370.97
+    ],
+    [
+     -160.91,
+     369.99
+    ],
+    [
+     -160.53,
+     369.06
+    ],
+    [
+     -159.46,
+     369.08
+    ],
+    [
+     -159.09,
+     370.01
+    ],
+    [
+     -159.44,
+     370.98
+    ]
+   ]
+  },
+  {
+   "id": "butterflies_terraces",
+   "species": "butterfly",
+   "vi_name": "Bướm rừng",
+   "model": "instanced_swarm",
+   "behavior": "swarm",
+   "habitat": "meadow",
+   "count": 12,
+   "speed": 1.1,
+   "center": [
+    -60,
+    380
+   ],
+   "route": [
+    [
+     -60.97,
+     379.94
+    ],
+    [
+     -60.44,
+     379.13
+    ],
+    [
+     -59.37,
+     379.05
+    ],
+    [
+     -59.08,
+     380.05
+    ],
+    [
+     -59.53,
+     380.93
+    ],
+    [
+     -60.6,
+     380.92
+    ]
+   ]
+  },
+  {
+   "id": "butterflies_east_meadow",
+   "species": "butterfly",
+   "vi_name": "Bướm rừng",
+   "model": "instanced_swarm",
+   "behavior": "swarm",
+   "habitat": "meadow",
+   "count": 12,
+   "speed": 1.1,
+   "center": [
+    40,
+    340
+   ],
+   "route": [
+    [
+     39.09,
+     339.3
+    ],
+    [
+     40.13,
+     339.06
+    ],
+    [
+     40.92,
+     339.62
+    ],
+    [
+     40.89,
+     340.69
+    ],
+    [
+     39.88,
+     340.9
+    ],
+    [
+     39.01,
+     340.41
+    ]
+   ]
+  },
+  {
+   "id": "dragonflies_riverbank",
+   "species": "dragonfly",
+   "vi_name": "Chuồn chuồn",
+   "model": "instanced_swarm",
+   "behavior": "swarm",
+   "habitat": "meadow",
+   "count": 12,
+   "speed": 1.1,
+   "center": [
+    -250,
+    280
+   ],
+   "route": [
+    [
+     -248.92,
+     280.33
+    ],
+    [
+     -249.8,
+     280.88
+    ],
+    [
+     -250.79,
+     280.73
+    ],
+    [
+     -251.03,
+     279.68
+    ],
+    [
+     -250.2,
+     279.12
+    ],
+    [
+     -249.17,
+     279.23
+    ]
+   ]
+  }
+ ]
+}

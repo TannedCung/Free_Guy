@@ -140,3 +140,30 @@ credentials/
 
 # Reference
 reference/
+
+# Unity 6 LTS (`unity_client/`) generated caches & local WebGL/WebGPU build outputs
+unity_client/[Ll]ibrary/
+unity_client/[Tt]emp/
+unity_client/[Oo]bj/
+unity_client/[Ll]ogs/
+unity_client/[Uu]serSettings/
+unity_client/[Mm]emoryCaptures/
+unity_client/[Rr]ecordings/
+unity_client/ServerData/
+unity_client/[Bb]uild/
+unity_client/*.csproj
+unity_client/*.sln
+!unity_client/Packages/manifest.json
+unity_client/Assets/_FreeGuy/Art/Models/
+unity_client/Assets/_FreeGuy/Art/Textures/
+unity_client/Assets/_FreeGuy/GeneratedBundle/
+unity_client/Assets/_FreeGuy/Scenes/
+regions/*/bundle/
+frontend/public/ghibli-kit/
+frontend/public/unity-build/
+frontend/public/unity-addressables/
+
+# Generated 3D map visual gate captures & reference image dumps
+docs/na_hang_v2_captures/
+docs/na_hang_ghibli_captures/
+docs/na_hang_ghibli_refs/

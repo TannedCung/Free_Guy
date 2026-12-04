@@ -49,7 +49,27 @@ class OpenAIProvider:
         self._client = OpenAI(
             api_key=config.api_key or None,  # None → reads OPENAI_API_KEY env var
             base_url=config.base_url or None,  # None → default OpenAI endpoint
+            timeout=600.0,  # long-running models (e.g. Qwen3 thinking) need more than the 60s default
         )
+        # When the embedding provider differs from the chat provider (e.g., vLLM
+        # for chat + Ollama for embeddings), create a second client pointed at
+        # the embedding service instead of the vLLM base_url.
+        if config.embedding_provider and config.embedding_provider != config.provider and config.base_url:
+            import os
+
+            embed_base_url = config.embedding_base_url or None
+            embed_api_key = (
+                os.environ.get("OPENAI_API_KEY") or config.api_key or None
+                if not embed_base_url
+                else (os.environ.get("OPENAI_API_KEY") or "embed-no-key")
+            )
+            self._embed_client: OpenAI = OpenAI(
+                api_key=embed_api_key,
+                base_url=embed_base_url,
+                timeout=60.0,
+            )
+        else:
+            self._embed_client = self._client
 
     # ------------------------------------------------------------------
     # LLMProvider protocol methods
@@ -92,11 +112,13 @@ class OpenAIProvider:
         for attempt in range(_MAX_RETRIES):
             try:
                 logger.debug("[OpenAI chat] model=%s attempt=%d", model, attempt)
+                extra_body = kwargs.get("extra_body", self._config.extra_body)
                 response = self._client.chat.completions.create(
                     model=model,
                     messages=messages,  # type: ignore[arg-type]
                     temperature=temperature,
                     max_tokens=max_tokens,
+                    extra_body=extra_body,
                 )
                 content = response.choices[0].message.content or ""
                 content = re.sub(r"<think>.*?</think>\s*", "", content, flags=re.DOTALL)
@@ -158,7 +180,7 @@ class OpenAIProvider:
         for attempt in range(_MAX_RETRIES):
             try:
                 logger.debug("[OpenAI embed] model=%s attempt=%d", model, attempt)
-                response = self._client.embeddings.create(
+                response = self._embed_client.embeddings.create(
                     input=[text],
                     model=model,
                 )

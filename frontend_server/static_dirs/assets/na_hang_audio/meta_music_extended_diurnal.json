@@ -1,0 +1,44 @@
+{
+  "domain": "music_extended_diurnal",
+  "assets": [
+    {
+      "id": "bgm_dawn_bamboo_dew",
+      "domain": "music_extended_diurnal",
+      "kind": "bgm_track",
+      "url": "/assets/na_hang_audio/bgm/bgm_dawn_bamboo_dew.ogg",
+      "loop": false,
+      "spatial": false,
+      "codec": "vorbis",
+      "sampleRate": 48000,
+      "channels": 2,
+      "durationSec": 210.0,
+      "bytes": 3740816
+    },
+    {
+      "id": "bgm_sunset_golden_boats",
+      "domain": "music_extended_diurnal",
+      "kind": "bgm_track",
+      "url": "/assets/na_hang_audio/bgm/bgm_sunset_golden_boats.ogg",
+      "loop": false,
+      "spatial": false,
+      "codec": "vorbis",
+      "sampleRate": 48000,
+      "channels": 2,
+      "durationSec": 220.0,
+      "bytes": 3955475
+    },
+    {
+      "id": "bgm_night_firefly_cove",
+      "domain": "music_extended_diurnal",
+      "kind": "bgm_track",
+      "url": "/assets/na_hang_audio/bgm/bgm_night_firefly_cove.ogg",
+      "loop": false,
+      "spatial": false,
+      "codec": "vorbis",
+      "sampleRate": 48000,
+      "channels": 2,
+      "durationSec": 210.0,
+      "bytes": 3297468
+    }
+  ]
+}

@@ -779,6 +779,8 @@ class Scratch:
             end_time = self.chatting_end_time
         else:
             x = self.act_start_time
+            if x is None:
+                return True
             if x.second != 0:  # type: ignore[union-attr]
                 x = x.replace(second=0)  # type: ignore[union-attr]
                 x = x + datetime.timedelta(minutes=1)

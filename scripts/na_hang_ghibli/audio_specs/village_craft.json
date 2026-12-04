@@ -1,0 +1,124 @@
+{
+  "domain": "village_craft",
+  "assets": [
+    {
+      "id": "boat_diesel_loop",
+      "kind": "sfx_loop",
+      "duration_sec": 6.0,
+      "prompt_influence": 0.6,
+      "prompt": "Small wooden river tour boat chugging low-RPM marine diesel engine at steady cruise with soft hull water wash, close-mic dry mono field recording, isolated source, no music, no hall reverb"
+    },
+    {
+      "id": "boat_oar_slosh_loop",
+      "kind": "sfx_loop",
+      "duration_sec": 6.0,
+      "prompt_influence": 0.6,
+      "prompt": "Wooden sampan boat gliding calmly with gentle wooden oar dipping and soft water slosh, close-mic dry mono field recording, isolated source, no music, no hall reverb"
+    },
+    {
+      "id": "scooter_engine_loop",
+      "kind": "sfx_loop",
+      "duration_sec": 5.5,
+      "prompt_influence": 0.6,
+      "prompt": "Quiet 110cc four-stroke rural scooter engine purring at steady cruising speed, close-mic dry mono field recording, isolated source, no music, no hall reverb"
+    },
+    {
+      "id": "scooter_horn_01",
+      "kind": "sfx_oneshot",
+      "duration_sec": 0.8,
+      "prompt_influence": 0.65,
+      "prompt": "Polite short light motorbike beep horn, close-mic dry mono field recording, isolated source, no music, no hall reverb"
+    },
+    {
+      "id": "waterwheel_loop",
+      "kind": "sfx_loop",
+      "duration_sec": 7.0,
+      "prompt_influence": 0.6,
+      "prompt": "Traditional giant bamboo waterwheel turning slowly, bamboo tubes spilling water and wet wooden axle creaking gently, close-mic dry mono field recording, isolated source, no music, no hall reverb"
+    },
+    {
+      "id": "powerhouse_hum_loop",
+      "kind": "sfx_loop",
+      "duration_sec": 7.0,
+      "prompt_influence": 0.6,
+      "prompt": "Deep steady 50Hz hydroelectric powerhouse turbine generator hall mechanical hum, close-mic dry mono field recording, isolated source, no music, no hall reverb"
+    },
+    {
+      "id": "switchyard_corona_loop",
+      "kind": "sfx_loop",
+      "duration_sec": 6.0,
+      "prompt_influence": 0.6,
+      "prompt": "Subtle high-voltage electrical substation transformer hum and faint corona buzz, close-mic dry mono field recording, isolated source, no music, no hall reverb"
+    },
+    {
+      "id": "cafe_murmur_loop",
+      "kind": "sfx_loop",
+      "duration_sec": 8.0,
+      "prompt_influence": 0.55,
+      "prompt": "Cozy quiet outdoor riverside cafe with gentle porcelain teacup clinks, spoon stir, and soft distant pleasant conversation murmur, close-mic dry mono field recording, isolated source, no music, no hall reverb"
+    },
+    {
+      "id": "wooden_loom_01",
+      "kind": "sfx_oneshot",
+      "duration_sec": 1.5,
+      "prompt_influence": 0.65,
+      "prompt": "Traditional wooden handloom shuttle throw and crisp wooden reed batten clack, close-mic dry mono field recording, isolated source, no music, no hall reverb"
+    },
+    {
+      "id": "hearth_fire_loop",
+      "kind": "sfx_loop",
+      "duration_sec": 7.0,
+      "prompt_influence": 0.6,
+      "prompt": "Warm crackling wood cooking hearth fire and gentle simmering pot bubbles, close-mic dry mono field recording, isolated source, no music, no hall reverb"
+    },
+    {
+      "id": "tea_roast_01",
+      "kind": "sfx_oneshot",
+      "duration_sec": 1.8,
+      "prompt_influence": 0.65,
+      "prompt": "Dry mountain tea leaves swishing and tossing by hand in a warm cast-iron roasting pan, close-mic dry mono field recording, isolated source, no music, no hall reverb"
+    },
+    {
+      "id": "temple_bell_01",
+      "kind": "sfx_oneshot",
+      "duration_sec": 3.0,
+      "prompt_influence": 0.65,
+      "prompt": "Small traditional Vietnamese bronze ritual bell strike with warm resonant decay, close-mic dry mono field recording, isolated source, no music, no hall reverb"
+    },
+    {
+      "id": "step_grass_01",
+      "kind": "sfx_oneshot",
+      "duration_sec": 0.6,
+      "prompt_influence": 0.7,
+      "prompt": "Crisp single step only, single soft shoe footstep swishing on lush meadow grass, close-mic dry mono field recording, isolated source, no music, no hall reverb"
+    },
+    {
+      "id": "step_earth_01",
+      "kind": "sfx_oneshot",
+      "duration_sec": 0.6,
+      "prompt_influence": 0.7,
+      "prompt": "Crisp single step only, single crisp shoe footstep crunching lightly on dry dirt trail, close-mic dry mono field recording, isolated source, no music, no hall reverb"
+    },
+    {
+      "id": "step_cobble_01",
+      "kind": "sfx_oneshot",
+      "duration_sec": 0.6,
+      "prompt_influence": 0.7,
+      "prompt": "Crisp single step only, single shoe footstep tap on weathered sandstone cobblestone courtyard, close-mic dry mono field recording, isolated source, no music, no hall reverb"
+    },
+    {
+      "id": "step_asphalt_01",
+      "kind": "sfx_oneshot",
+      "duration_sec": 0.6,
+      "prompt_influence": 0.7,
+      "prompt": "Crisp single step only, single clean shoe sole step on dry paved road, close-mic dry mono field recording, isolated source, no music, no hall reverb"
+    },
+    {
+      "id": "step_bridge_01",
+      "kind": "sfx_oneshot",
+      "duration_sec": 0.6,
+      "prompt_influence": 0.7,
+      "prompt": "Crisp single step only, single resonant footstep on concrete river bridge deck, close-mic dry mono field recording, isolated source, no music, no hall reverb"
+    }
+  ]
+}

@@ -1,0 +1,503 @@
+{
+  "version": "1.0.0",
+  "coordinateSystem": "three_right_handed_y_up",
+  "unityCoordinateFlipNote": "Flip z_unity = -z_three and convert yaw via GeoProjector.ThreeRhYawToUnityLhYaw(yawRad) for left-handed Unity (+X East, +Z North).",
+  "referenceTargets": [
+    "docs/na_hang_ghibli_refs/ghibli_detail_targets/ref8_clear_stream_weir_log_fish.jpg",
+    "docs/na_hang_ghibli_refs/ghibli_detail_targets/ref9_vivid_koi_turquoise_pond.jpg"
+  ],
+  "palette": {
+    "vividTurquoiseBedHex": "#59cbc4",
+    "vividTurquoiseHighlightHex": "#7be0d8",
+    "vividTurquoiseDeepMidHex": "#42b2ac",
+    "clearAquaSandBedHex": "#bee9ee",
+    "clearAquaHighlightHex": "#d8f5f7",
+    "clearAquaPebbleHex": "#89c2d1",
+    "warmSandyBankHex": "#dfc8a8",
+    "celCanopyShadowIndigoHex": "#1e4968",
+    "celRimShadowTealHex": "#26545a",
+    "weirCurtainIndigoHex": "#153758",
+    "weirStreakAquaHex": "#7ab4d4",
+    "weirFoamLaceHex": "#ffffff",
+    "shorelineFoamHex": "#ffffff",
+    "yCausticShimmerHex": "#f2fffd",
+    "driftwoodLogHex": "#9b8c82",
+    "driftwoodSunlitHex": "#b8aca2",
+    "driftwoodSubmergedShadeHex": "#666266",
+    "eelgrassRibbonHex": "#56a872",
+    "eelgrassTipHex": "#82cc8e",
+    "bankFernChartreuseHex": "#9cd654",
+    "bankFernTipHex": "#bae668",
+    "bankFernShadeHex": "#31633c",
+    "mossyBoulderStoneHex": "#8d7258",
+    "mossyBoulderWarmHex": "#a7896c",
+    "mossyBoulderCapHex": "#5f9648",
+    "koiOrangeVermilionHex": "#ea5b14",
+    "koiIvoryWhiteHex": "#fcfbf7",
+    "koiGoldAccentHex": "#f0a828",
+    "streamFishCopperHex": "#d47a42",
+    "streamFishSlateHex": "#2c3f4f",
+    "fishFloorShadowHex": "#1e4c54",
+    "fishFloorShadowBaseOpacity": 0.52,
+    "slackwaterEmeraldShallowHex": "#44c298",
+    "slackwaterDeepJadeHex": "#1c7a78",
+    "slackwaterHighlightRibbonHex": "#9ef0e6",
+    "slackwaterTwilightLanternAmberHex": "#ffb84d",
+    "slackwaterLotusPinkHex": "#f48fa4",
+    "slackwaterLotusCreamHex": "#fff4e0",
+    "slackwaterOtterPeltHex": "#5a4130",
+    "slackwaterRayShadowHex": "#1a3c42"
+  },
+  "slackwaterConfig": {
+    "crystalShallowDepthM": 2.6,
+    "kelpBladesPerShoal": 26,
+    "reedsPerShoal": 14,
+    "lilyPadsPerShoal": 12,
+    "lotusBloomsPerShoal": 4,
+    "carpPerShoal": 9,
+    "submergedBouldersPerShoal": 14,
+    "deepShadowRayCountTotal": 12,
+    "riverOtterCountTotal": 6,
+    "celRibbonCountPerShoal": 10
+  },
+  "slackwaterShoals": [
+    {
+      "id": "shoal_hao_nam_cove",
+      "name": "Hào Nam Crystal Cove Shallows",
+      "landmarkId": "hao_nam_pier",
+      "centerXZ": [-244.0, -290.0],
+      "radiusM": 14.0,
+      "waterSurfaceY": 92.0,
+      "yawRad": 0.65,
+      "otterCount": 1,
+      "hasReedPatch": true,
+      "hasLilyPads": true
+    },
+    {
+      "id": "shoal_diem_cau_ca",
+      "name": "Điểm Câu Cá Emerald Lotus Shoal",
+      "landmarkId": "diem_cau_ca_fishing_spot",
+      "centerXZ": [522.0, 414.0],
+      "radiusM": 15.0,
+      "waterSurfaceY": 92.0,
+      "yawRad": -0.45,
+      "otterCount": 1,
+      "hasReedPatch": true,
+      "hasLilyPads": true
+    },
+    {
+      "id": "shoal_eastern_island",
+      "name": "Eastern Island West Reed Bar",
+      "landmarkId": "forested_eastern_island",
+      "centerXZ": [538.0, 12.0],
+      "radiusM": 13.0,
+      "waterSurfaceY": 92.0,
+      "yawRad": 0.25,
+      "otterCount": 1,
+      "hasReedPatch": true,
+      "hasLilyPads": true
+    },
+    {
+      "id": "shoal_lang_chai_lagoon",
+      "name": "Làng Chài Floating Lagoon Shoal",
+      "landmarkId": "lang_chai_floating_village",
+      "centerXZ": [16.0, -472.0],
+      "radiusM": 15.0,
+      "waterSurfaceY": 92.0,
+      "yawRad": -0.78,
+      "otterCount": 1,
+      "hasReedPatch": true,
+      "hasLilyPads": true
+    },
+    {
+      "id": "shoal_dividing_mole_tailrace",
+      "name": "Dividing Mole Pebble Tailrace Pool",
+      "landmarkId": "dividing_mole",
+      "centerXZ": [-238.0, 162.0],
+      "radiusM": 14.0,
+      "waterSurfaceY": 42.0,
+      "yawRad": 0.42,
+      "otterCount": 1,
+      "hasReedPatch": true,
+      "hasLilyPads": true
+    },
+    {
+      "id": "shoal_con_nuoc_pool",
+      "name": "Cọn Nước Mill Stream Clear Pool",
+      "landmarkId": "la_ca_quan_cafe",
+      "centerXZ": [-555.0, 354.0],
+      "radiusM": 13.0,
+      "waterSurfaceY": 42.0,
+      "yawRad": -0.35,
+      "otterCount": 0,
+      "hasReedPatch": true,
+      "hasLilyPads": true
+    },
+    {
+      "id": "shoal_gam_bridge_bar",
+      "name": "Cầu Sông Gâm Gravel Sandbar",
+      "landmarkId": "gam_river_bridge",
+      "centerXZ": [-636.0, 435.0],
+      "radiusM": 14.0,
+      "waterSurfaceY": 42.0,
+      "yawRad": 0.55,
+      "otterCount": 1,
+      "hasReedPatch": true,
+      "hasLilyPads": true
+    },
+    {
+      "id": "shoal_dam_intake_cove",
+      "name": "SE Dam Intake Shore Shallows",
+      "landmarkId": "cfrd_dam",
+      "centerXZ": [232.0, 62.0],
+      "radiusM": 14.0,
+      "waterSurfaceY": 92.0,
+      "yawRad": -0.62,
+      "otterCount": 0,
+      "hasReedPatch": true,
+      "hasLilyPads": false
+    }
+  ],
+  "mooredSampanAnglers": [
+    {
+      "id": "sampan_hao_nam_angler",
+      "anglerName": "Ông Tư Thuyền Chài",
+      "role": "Moored Sampan Bamboo Angler (Hào Nam)",
+      "landmarkId": "hao_nam_pier",
+      "posXZ": [-236.0, -296.0],
+      "waterSurfaceY": 92.0,
+      "yawRad": 0.92,
+      "bobberOffsetXZ": [2.8, 1.4],
+      "shirtHex": "#2f4e6d",
+      "hatType": "conical_non_la"
+    },
+    {
+      "id": "sampan_diem_cau_ca_angler",
+      "anglerName": "Anh Bảy Câu Cá",
+      "role": "Moored Sampan Bamboo Angler (Điểm Câu Cá)",
+      "landmarkId": "diem_cau_ca_fishing_spot",
+      "posXZ": [530.0, 412.0],
+      "waterSurfaceY": 92.0,
+      "yawRad": -1.35,
+      "bobberOffsetXZ": [-2.6, 1.2],
+      "shirtHex": "#bd563e",
+      "hatType": "conical_non_la"
+    },
+    {
+      "id": "sampan_gam_tailrace_angler",
+      "anglerName": "Bác Năm Đò Ngang",
+      "role": "Moored Sampan Bamboo Angler (Cầu Sông Gâm)",
+      "landmarkId": "gam_river_bridge",
+      "posXZ": [-642.0, 412.0],
+      "waterSurfaceY": 42.0,
+      "yawRad": 2.25,
+      "bobberOffsetXZ": [2.5, -1.5],
+      "shirtHex": "#446e54",
+      "hatType": "conical_non_la"
+    }
+  ],
+  "qualityScaling": {
+    "highScale": 1.0,
+    "balancedScale": 0.72,
+    "fastScale": 0.45,
+    "minFishPerPond": 2
+  },
+  "ponds": [
+    {
+      "id": "la_ca_quan_koi_pond",
+      "name": "La Cà Quán Riverside Koi Garden Pond",
+      "vietnameseName": "Hồ Cá Koi Sân Vườn La Cà Quán",
+      "landmarkId": "la_ca_quan_cafe",
+      "paletteType": "vivid_turquoise_koi_pond",
+      "centerXZ": [
+        -529.5,
+        399.5
+      ],
+      "radiusXZ": [
+        4.5,
+        3.4
+      ],
+      "yawRad": -0.48,
+      "shapeLobeAmp": 0.14,
+      "groundDatumY": 47.2,
+      "waterSurfaceY": 47.82,
+      "clearBedDepthM": 0.58,
+      "isCoveShoal": false,
+      "currentDirXZ": [
+        -0.55,
+        -0.83
+      ],
+      "celShadowAngleRad": 2.35,
+      "fishSpecies": "kohaku_koi",
+      "fishCount": 7,
+      "fishBodyLengthM": 0.56,
+      "swimSpeedMps": 0.46,
+      "eelgrassTuftCount": 10,
+      "bankFernTuftCount": 18,
+      "mossyBoulderCount": 16,
+      "yCausticCount": 15,
+      "shorelineFoamArc": 0.35,
+      "driftwoodLogs": [
+        {
+          "localOffsetXZ": [
+            -1.35,
+            -0.95
+          ],
+          "lengthM": 2.35,
+          "radiusM": 0.16,
+          "yawRad": 0.62,
+          "tiltRad": 0.06
+        }
+      ],
+      "weir": {
+        "enabled": false,
+        "upstreamAngleRad": 0.0,
+        "arcSpanRad": 0.0,
+        "crestRiseM": 0.0,
+        "stepCount": 0,
+        "foamBeadCount": 0
+      }
+    },
+    {
+      "id": "tay_watermill_stream_weir_pool",
+      "name": "Tày Watermill & Forge Clear Stream Pool & Stepped Weir",
+      "vietnameseName": "Vực Suối Đập Tràn Trong Vắt Cọn Nước & Lò Rèn Bản Tày",
+      "landmarkId": "tay_watermill_forge",
+      "paletteType": "clear_aqua_weir_stream",
+      "centerXZ": [
+        -620.5,
+        214.0
+      ],
+      "radiusXZ": [
+        5.4,
+        4.1
+      ],
+      "yawRad": 0.66,
+      "shapeLobeAmp": 0.16,
+      "groundDatumY": 66.2,
+      "waterSurfaceY": 66.85,
+      "clearBedDepthM": 0.59,
+      "isCoveShoal": false,
+      "currentDirXZ": [
+        0.62,
+        0.78
+      ],
+      "celShadowAngleRad": -0.78,
+      "fishSpecies": "dappled_stream_fish",
+      "fishCount": 6,
+      "fishBodyLengthM": 0.49,
+      "swimSpeedMps": 0.54,
+      "eelgrassTuftCount": 18,
+      "bankFernTuftCount": 14,
+      "mossyBoulderCount": 14,
+      "yCausticCount": 12,
+      "shorelineFoamArc": 0.85,
+      "driftwoodLogs": [
+        {
+          "localOffsetXZ": [
+            0.75,
+            -0.55
+          ],
+          "lengthM": 3.45,
+          "radiusM": 0.22,
+          "yawRad": -0.34,
+          "tiltRad": -0.04
+        },
+        {
+          "localOffsetXZ": [
+            0.95,
+            -1.55
+          ],
+          "lengthM": 2.25,
+          "radiusM": 0.14,
+          "yawRad": -0.26,
+          "tiltRad": 0.05
+        }
+      ],
+      "weir": {
+        "enabled": true,
+        "upstreamAngleRad": -0.82,
+        "arcSpanRad": 1.36,
+        "crestRiseM": 0.68,
+        "stepCount": 2,
+        "foamBeadCount": 24
+      }
+    },
+    {
+      "id": "na_tong_stilt_spring_pond",
+      "name": "Nà Tông Stilt Village Spring Pond",
+      "vietnameseName": "Hồ Nước Mạch Nguồn Bản Sàn Nà Tông",
+      "landmarkId": "tay_homestead_west_1",
+      "paletteType": "vivid_turquoise_koi_pond",
+      "centerXZ": [
+        -614.4,
+        288.9
+      ],
+      "radiusXZ": [
+        4.3,
+        3.4
+      ],
+      "yawRad": 0.52,
+      "shapeLobeAmp": 0.15,
+      "groundDatumY": 66.2,
+      "waterSurfaceY": 66.8,
+      "clearBedDepthM": 0.54,
+      "isCoveShoal": false,
+      "currentDirXZ": [
+        0.48,
+        0.88
+      ],
+      "celShadowAngleRad": -2.1,
+      "fishSpecies": "kohaku_gold_koi",
+      "fishCount": 6,
+      "fishBodyLengthM": 0.54,
+      "swimSpeedMps": 0.44,
+      "eelgrassTuftCount": 11,
+      "bankFernTuftCount": 16,
+      "mossyBoulderCount": 16,
+      "yCausticCount": 13,
+      "shorelineFoamArc": 0.3,
+      "driftwoodLogs": [
+        {
+          "localOffsetXZ": [
+            1.15,
+            0.85
+          ],
+          "lengthM": 2.15,
+          "radiusM": 0.15,
+          "yawRad": -0.52,
+          "tiltRad": 0.05
+        }
+      ],
+      "weir": {
+        "enabled": false,
+        "upstreamAngleRad": 0.0,
+        "arcSpanRad": 0.0,
+        "crestRiseM": 0.0,
+        "stepCount": 0,
+        "foamBeadCount": 0
+      }
+    },
+    {
+      "id": "cay_neu_meadow_creek_pool",
+      "name": "Cây Nêu Meadow Creek Crossing Pool",
+      "vietnameseName": "Bến Suối Đá Cuội Bãi Cây Nêu Sông Gâm",
+      "landmarkId": "na_hang_camping",
+      "paletteType": "clear_aqua_weir_stream",
+      "centerXZ": [
+        -592.0,
+        488.5
+      ],
+      "radiusXZ": [
+        4.8,
+        3.7
+      ],
+      "yawRad": -0.58,
+      "shapeLobeAmp": 0.16,
+      "groundDatumY": 48.42,
+      "waterSurfaceY": 49.02,
+      "clearBedDepthM": 0.52,
+      "isCoveShoal": false,
+      "currentDirXZ": [
+        0.55,
+        -0.83
+      ],
+      "celShadowAngleRad": 0.92,
+      "fishSpecies": "dappled_stream_fish",
+      "fishCount": 5,
+      "fishBodyLengthM": 0.47,
+      "swimSpeedMps": 0.52,
+      "eelgrassTuftCount": 16,
+      "bankFernTuftCount": 14,
+      "mossyBoulderCount": 13,
+      "yCausticCount": 11,
+      "shorelineFoamArc": 0.82,
+      "driftwoodLogs": [
+        {
+          "localOffsetXZ": [
+            -0.65,
+            0.48
+          ],
+          "lengthM": 2.95,
+          "radiusM": 0.19,
+          "yawRad": 0.44,
+          "tiltRad": -0.03
+        },
+        {
+          "localOffsetXZ": [
+            1.1,
+            -0.92
+          ],
+          "lengthM": 1.95,
+          "radiusM": 0.13,
+          "yawRad": -0.68,
+          "tiltRad": 0.06
+        }
+      ],
+      "weir": {
+        "enabled": true,
+        "upstreamAngleRad": 0.86,
+        "arcSpanRad": 1.2,
+        "crestRiseM": 0.54,
+        "stepCount": 2,
+        "foamBeadCount": 20
+      }
+    },
+    {
+      "id": "hao_nam_crystal_cove_shoal",
+      "name": "Hào Nam Sheltered Crystal Cove Shoal",
+      "vietnameseName": "Bãi Ngọc Lục Bảo Cá Koi Bến Thuyền Hào Nam",
+      "landmarkId": "hao_nam_pier",
+      "paletteType": "vivid_turquoise_koi_pond",
+      "centerXZ": [
+        -246.5,
+        -291.0
+      ],
+      "radiusXZ": [
+        5.8,
+        4.5
+      ],
+      "yawRad": 0.72,
+      "shapeLobeAmp": 0.15,
+      "groundDatumY": 90.85,
+      "waterSurfaceY": 92.03,
+      "clearBedDepthM": 0.68,
+      "isCoveShoal": true,
+      "currentDirXZ": [
+        0.42,
+        -0.91
+      ],
+      "celShadowAngleRad": 2.55,
+      "fishSpecies": "kohaku_koi",
+      "fishCount": 8,
+      "fishBodyLengthM": 0.58,
+      "swimSpeedMps": 0.48,
+      "eelgrassTuftCount": 14,
+      "bankFernTuftCount": 12,
+      "mossyBoulderCount": 12,
+      "yCausticCount": 16,
+      "shorelineFoamArc": 0.45,
+      "driftwoodLogs": [
+        {
+          "localOffsetXZ": [
+            -1.55,
+            1.1
+          ],
+          "lengthM": 2.85,
+          "radiusM": 0.18,
+          "yawRad": 0.38,
+          "tiltRad": 0.04
+        }
+      ],
+      "weir": {
+        "enabled": false,
+        "upstreamAngleRad": 0.0,
+        "arcSpanRad": 0.0,
+        "crestRiseM": 0.0,
+        "stepCount": 0,
+        "foamBeadCount": 0
+      },
+      "unitySkipInMeshPass": true
+    }
+  ]
+}

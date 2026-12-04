@@ -1,0 +1,61 @@
+{
+  "domain": "weather",
+  "assets": [
+    {
+      "id": "wind_canopy_loop",
+      "kind": "sfx_loop",
+      "duration_sec": 8.0,
+      "prompt_influence": 0.65,
+      "prompt": "Soft highland breeze rustling gently through lush broadleaf forest tree canopy leaves, close-mic dry mono field recording, isolated weather sound, no birds, no voices, no music"
+    },
+    {
+      "id": "wind_ridge_loop",
+      "kind": "sfx_loop",
+      "duration_sec": 8.0,
+      "prompt_influence": 0.65,
+      "prompt": "Gentle airy mountain pass wind blowing softly across an open grassy ridge, warm natural airflow, dry mono field recording, isolated weather sound, no birds, no voices, no music"
+    },
+    {
+      "id": "bamboo_chime_01",
+      "kind": "sfx_oneshot",
+      "duration_sec": 2.2,
+      "prompt_influence": 0.68,
+      "prompt": "Hollow natural dry bamboo culms and wooden wind chimes knocking softly together in a gentle breeze, close-mic dry mono field recording, isolated weather sound, no birds, no voices, no music"
+    },
+    {
+      "id": "mist_drip_01",
+      "kind": "sfx_oneshot",
+      "duration_sec": 1.0,
+      "prompt_influence": 0.68,
+      "prompt": "Single clear morning mist dewdrop dripping softly onto a broad damp forest leaf, close-mic dry mono field recording, isolated weather sound, no birds, no voices, no music"
+    },
+    {
+      "id": "rain_canopy_loop",
+      "kind": "sfx_loop",
+      "duration_sec": 7.0,
+      "prompt_influence": 0.65,
+      "prompt": "Steady gentle summer rain pattering organically on lush tropical forest leaves, dry mono field recording, isolated weather sound, no birds, no voices, no music"
+    },
+    {
+      "id": "rain_eaves_loop",
+      "kind": "sfx_loop",
+      "duration_sec": 7.0,
+      "prompt_influence": 0.65,
+      "prompt": "Warm rain pattering steadily on wooden stilt-house roof eaves and clay tiles with soft water runoff, close-mic dry mono field recording, isolated weather sound, no birds, no voices, no music"
+    },
+    {
+      "id": "thunder_close_01",
+      "kind": "sfx_oneshot",
+      "duration_sec": 5.0,
+      "prompt_influence": 0.65,
+      "prompt": "Natural mountain thunderstorm crack followed by deep rolling limestone gorge thunder rumble, dry mono field recording, isolated weather sound, no birds, no voices, no music"
+    },
+    {
+      "id": "thunder_distant_01",
+      "kind": "sfx_oneshot",
+      "duration_sec": 5.5,
+      "prompt_influence": 0.65,
+      "prompt": "Low distant warm rolling thunder echoing softly across a mountain valley, dry mono field recording, isolated weather sound, no birds, no voices, no music"
+    }
+  ]
+}
