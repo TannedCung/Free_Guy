@@ -380,20 +380,19 @@ Shader "FreeGuy/GhibliVfxBillboards"
 
                     if (subMode < 0.5)
                     {
-                        // Soft radial amber lantern halo — strictly zero quad edges
+                        // Soft radial amber lantern halo — strictly zero quad edges, restrained for clustered porch lanterns
                         float edgeMask = saturate(1.0 - r);
-                        float softHalo = pow(max(edgeMask, 0.0001), 2.35);
-                        float hotCore  = exp(-r * r * 10.5);
-                        float gentlePulse = 0.93 + 0.07 * sin(_FreeGuyTime * 3.1 + phase * 12.7);
+                        float softHalo = pow(max(edgeMask, 0.0001), 3.0);
+                        float hotCore  = exp(-r * r * 18.0) * 0.48;
+                        float gentlePulse = 0.94 + 0.06 * sin(_FreeGuyTime * 3.1 + phase * 12.7);
 
                         half3 warmOuter = GhibliSRGB(1.000, 0.659, 0.251); // #ffa840
                         half3 warmCore  = GhibliSRGB(1.000, 0.937, 0.745); // #ffefbe
                         half3 haloCol = lerp(warmOuter, warmCore, (half)hotCore) * (half3)instColor.rgb;
-                        // HDR > 1.2 only in inner candle core so Bloom gives a delicate amber aureole
-                        float hdrBoost = lerp(0.88, 1.38, hotCore) * gentlePulse;
+                        float hdrBoost = lerp(0.84, 1.12, hotCore) * gentlePulse;
                         haloCol *= (half)hdrBoost;
 
-                        half alpha = (half)clamp((softHalo * 0.58 + hotCore * 0.52) * noct * farFade * instColor.a * alphaParam, 0.0, 0.85);
+                        half alpha = (half)clamp((softHalo * 0.28 + hotCore) * noct * farFade * instColor.a * alphaParam, 0.0, 0.72);
                         clip(alpha - 0.004h);
                         return half4(haloCol, alpha);
                     }

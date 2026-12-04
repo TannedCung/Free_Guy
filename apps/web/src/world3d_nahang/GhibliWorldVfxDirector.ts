@@ -264,17 +264,17 @@ export const DEFAULT_NA_HANG_VFX_SPEC: GhibliVfxSpec = {
     {
       id: 'la_ca_quan_campfire',
       landmarkId: 'la_ca_quan_cafe',
-      posXYZ: [-546.2, 47.4, 408.8],
-      radiusM: 0.65,
-      flameHeightM: 1.45,
+      posXYZ: [-550.11, 48.68, 409.96],
+      radiusM: 0.62,
+      flameHeightM: 1.25,
       emberRate: 1.0,
     },
     {
       id: 'na_hang_camping_campfire',
       landmarkId: 'na_hang_camping',
-      posXYZ: [-615.4, 50.2, 485.6],
-      radiusM: 0.72,
-      flameHeightM: 1.6,
+      posXYZ: [-617.79, 50.25, 491.14],
+      radiusM: 1.05,
+      flameHeightM: 1.65,
       emberRate: 1.15,
     },
   ],
@@ -374,9 +374,9 @@ export const DEFAULT_NA_HANG_VFX_SPEC: GhibliVfxSpec = {
     { id: 'mist_reservoir_north_cove', posXYZ: [22.0, 93.2, -412.0], widthM: 84.0, lengthM: 162.0, yawRad: 0.18 },
   ],
   spillwaySprayAnchor: {
-    lipPosXYZ: [-134.0, 53.5, -102.0],
-    impactPosXYZ: [-195.0, 43.4, -7.4],
-    curtainWidthM: 38.0,
+    lipPosXYZ: [-164.0, 49.5, -57.0],
+    impactPosXYZ: [-202.0, 43.2, 12.0],
+    curtainWidthM: 58.0,
   },
 }
 
@@ -433,6 +433,8 @@ export interface GhibliWorldVfxSystem {
 const _mat4 = new THREE.Matrix4()
 const _pos = new THREE.Vector3()
 const _quat = new THREE.Quaternion()
+const _rainQuat = new THREE.Quaternion()
+const _identityQuat = new THREE.Quaternion()
 const _euler = new THREE.Euler()
 const _scale = new THREE.Vector3()
 const _dir = new THREE.Vector3()
@@ -895,13 +897,13 @@ function createLanternHaloMaterial(sharedUniforms: GhibliShaderUniforms): THREE.
         float r = length(vUv * 2.0 - 1.0);
         // Zero hard quad borders: reaches exact 0.0 inside r <= 0.92
         if (r >= 0.94) discard;
-        float softHalo = pow(1.0 - smoothstep(0.0, 0.92, r), 2.5);
-        float innerCore = exp(-r * r * 10.5) * 0.72;
-        float flicker = 0.93 + 0.07 * sin(uTime * 5.2 + vSeed * 21.3) * cos(uTime * 3.1 + vSeed * 9.7);
+        float softHalo = pow(1.0 - smoothstep(0.0, 0.92, r), 3.0);
+        float innerCore = exp(-r * r * 18.0) * 0.48;
+        float flicker = 0.94 + 0.06 * sin(uTime * 5.2 + vSeed * 21.3) * cos(uTime * 3.1 + vSeed * 9.7);
 
-        float intensity = (softHalo * 0.62 + innerCore) * uLanternAlpha * flicker;
-        vec3 col = mix(vColor, vec3(1.0, 0.96, 0.80), clamp(innerCore, 0.0, 1.0));
-        gl_FragColor = vec4(col * 1.48, intensity);
+        float intensity = clamp((softHalo * 0.28 + innerCore) * uLanternAlpha * flicker, 0.0, 0.72);
+        vec3 col = mix(vColor, vec3(1.0, 0.94, 0.76), clamp(innerCore, 0.0, 1.0));
+        gl_FragColor = vec4(col * 1.12, intensity);
       }
     `,
   })
@@ -1071,8 +1073,8 @@ function createRainRibbonMaterial(sharedUniforms: GhibliShaderUniforms): THREE.S
         if (uRainAlpha <= 0.01) discard;
         float across = 1.0 - smoothstep(0.0, 0.92, abs(vUv.x * 2.0 - 1.0));
         float along = smoothstep(0.0, 0.22, vUv.y) * (1.0 - smoothstep(0.68, 1.0, vUv.y));
-        float nearFade = smoothstep(2.2, 5.5, vCamDist);
-        float alpha = across * along * nearFade * uRainAlpha * 0.42;
+        float nearFade = smoothstep(5.5, 11.5, vCamDist);
+        float alpha = across * along * nearFade * uRainAlpha * 0.24;
         if (alpha <= 0.005) discard;
         vec3 col = mix(vec3(0.54, 0.64, 0.78), vec3(0.86, 0.92, 0.96), clamp(uDayFactor, 0.0, 1.0));
         gl_FragColor = vec4(col, alpha);
@@ -1180,13 +1182,13 @@ function createSpillwaySprayMaterial(sharedUniforms: GhibliShaderUniforms): THRE
         if (r >= 0.96) discard;
 
         float fbm = texture2D(uNoiseLut, vUv * 0.7 + vec2(vMeta.y, vMeta.x * 0.5)).g;
-        float droplet = (1.0 - smoothstep(0.28, 0.92, r + (fbm - 0.5) * 0.28));
-        float lifeFade = smoothstep(0.0, 0.09, vMeta.x) * (1.0 - smoothstep(0.76, 1.0, vMeta.x));
-        float alpha = droplet * lifeFade * uDischargeAlpha * 0.74;
+        float droplet = (1.0 - smoothstep(0.24, 0.92, r + (fbm - 0.5) * 0.26));
+        float lifeFade = smoothstep(0.0, 0.08, vMeta.x) * (1.0 - smoothstep(0.78, 1.0, vMeta.x));
+        float alpha = droplet * lifeFade * uDischargeAlpha * 0.84;
         if (alpha <= 0.008) discard;
 
-        vec3 aeratedFoam = mix(vec3(0.75, 0.92, 0.91), vec3(0.96, 0.99, 0.99), smoothstep(0.65, 0.0, r));
-        vec3 lit = aeratedFoam * mix(vec3(0.45, 0.54, 0.68), mix(vec3(0.94, 0.97, 0.99), uSunColor, 0.34), clamp(uDayFactor, 0.0, 1.0));
+        vec3 aeratedFoam = mix(vec3(0.72, 0.91, 0.92), vec3(0.98, 0.995, 1.0), smoothstep(0.68, 0.0, r));
+        vec3 lit = aeratedFoam * mix(vec3(0.45, 0.54, 0.68), mix(vec3(0.95, 0.98, 1.0), uSunColor, 0.36), clamp(uDayFactor, 0.0, 1.0));
         gl_FragColor = vec4(lit, alpha);
       }
     `,
@@ -1374,9 +1376,9 @@ export function createGhibliWorldVfxDirector(
 
   for (let c = 0; c < campfireCount; c++) {
     const cf = campfireEmitters[c]
-    const [cx, cy, cz] = safeVec3(cf.posXYZ, -546.2, 47.4, 408.8)
+    const [cx, cy, cz] = safeVec3(cf.posXYZ, -550.11, 48.68, 409.96)
     const groundY = terrain.getTerrainHeight(cx, cz)
-    const seatedY = Number.isFinite(groundY) ? Math.max(groundY + 0.04, cy - 1.5) : cy
+    const seatedY = Number.isFinite(groundY) ? Math.max(groundY + 0.04, cy) : cy
     campfireBaseX[c] = cx
     campfireBaseY[c] = seatedY
     campfireBaseZ[c] = cz
@@ -1408,7 +1410,7 @@ export function createGhibliWorldVfxDirector(
   const lanternAnchors = spec.lanternHaloAnchors.length > 0 ? spec.lanternHaloAnchors : DEFAULT_NA_HANG_VFX_SPEC.lanternHaloAnchors
   const totalLanternCapacity = Math.max(maxHalos, lanternAnchors.length)
 
-  const haloGeo = new THREE.PlaneGeometry(2.0, 2.0, 1, 1)
+  const haloGeo = new THREE.PlaneGeometry(1.0, 1.0, 1, 1)
   const haloSeedArr = new Float32Array(totalLanternCapacity)
   for (let i = 0; i < totalLanternCapacity; i++) {
     haloSeedArr[i] = hash01(i * 53 + 13)
@@ -1518,7 +1520,7 @@ export function createGhibliWorldVfxDirector(
   // ==========================================================================
   // Layer 6: Camera-Anchored Volumetric Rain Ribbons + Splash Rings
   // ==========================================================================
-  const rainRibbonGeo = createCrossedRibbonGeometry(0.065, 2.35)
+  const rainRibbonGeo = createCrossedRibbonGeometry(0.022, 1.35)
   const rainRibbonMat = createRainRibbonMaterial(sharedUniforms)
   const rainRibbonMesh = new THREE.InstancedMesh(rainRibbonGeo, rainRibbonMat, maxRainSplashes)
   rainRibbonMesh.name = 'ghibli_vfx_rain_ribbons'
@@ -1536,7 +1538,7 @@ export function createGhibliWorldVfxDirector(
   const rainFallSpeed = new Float32Array(maxRainSplashes)
   for (let i = 0; i < maxRainSplashes; i++) {
     const ang = hash01(i * 71 + 1) * Math.PI * 2
-    const rad = 3.2 + Math.sqrt(hash01(i * 79 + 7)) * 22.5
+    const rad = 6.0 + Math.sqrt(hash01(i * 79 + 7)) * 22.0
     rainOffsetX[i] = Math.cos(ang) * rad
     rainOffsetZ[i] = Math.sin(ang) * rad
     rainOffsetY[i] = hash01(i * 83 + 13) * 22.0 - 4.0
@@ -1575,9 +1577,9 @@ export function createGhibliWorldVfxDirector(
   // Layer 7: High-Velocity Spillway Aerated Ballistic Spray Droplets
   // ==========================================================================
   const sprayAnchor = spec.spillwaySprayAnchor ?? DEFAULT_NA_HANG_VFX_SPEC.spillwaySprayAnchor
-  const [lipX, lipY, lipZ] = safeVec3(sprayAnchor.lipPosXYZ, -134.0, 53.5, -102.0)
-  const [impX, impY, impZ] = safeVec3(sprayAnchor.impactPosXYZ, -195.0, 43.4, -7.4)
-  const curtainWidthM = Math.max(4.0, sprayAnchor.curtainWidthM || 38.0)
+  const [lipX, lipY, lipZ] = safeVec3(sprayAnchor.lipPosXYZ, -164.0, 49.5, -57.0)
+  const [impX, impY, impZ] = safeVec3(sprayAnchor.impactPosXYZ, -202.0, 43.2, 12.0)
+  const curtainWidthM = Math.max(4.0, sprayAnchor.curtainWidthM || 58.0)
 
   const travelDx = impX - lipX
   const travelDy = impY - lipY
@@ -1611,7 +1613,7 @@ export function createGhibliWorldVfxDirector(
     sprayLateral[i] = (hash01(i * 41 + 5) - 0.5) * curtainWidthM
     sprayPhase[i] = hash01(i * 53 + 11)
     spraySpeed[i] = 0.42 + hash01(i * 67 + 23) * 0.24
-    sprayArcLift[i] = 8.5 + hash01(i * 79 + 37) * 5.2
+    sprayArcLift[i] = 9.5 + hash01(i * 79 + 37) * 6.5
   }
 
   // ==========================================================================
@@ -1981,9 +1983,9 @@ export function createGhibliWorldVfxDirector(
       rainRibbonMesh.count = budgetRainSplashes
       splashRingMesh.count = budgetRainSplashes
 
-      // Slant ribbons cleanly along wind direction
-      _dir.set(windDirX * windStrength * 2.4, -18.5, windDirZ * windStrength * 2.4).normalize()
-      setQuatFromUpToDir(_dir, _quat)
+      // Slant ribbons cleanly along wind direction matching SkyAndLighting diagonal monsoon streaks
+      _dir.set(windDirX * windStrength * 5.2, -16.5, windDirZ * windStrength * 5.2).normalize()
+      setQuatFromUpToDir(_dir, _rainQuat)
 
       for (let i = 0; i < budgetRainSplashes; i++) {
         rainOffsetY[i] -= rainFallSpeed[i] * dt
@@ -1997,7 +1999,7 @@ export function createGhibliWorldVfxDirector(
         )
         const lenScale = 0.72 + 0.55 * rainIntensity
         _scale.set(1.0, lenScale, 1.0)
-        _mat4.compose(_pos, _quat, _scale)
+        _mat4.compose(_pos, _rainQuat, _scale)
         rainRibbonMesh.setMatrixAt(i, _mat4)
 
         // Expanding terrain/water-snapped splash rings
@@ -2012,10 +2014,9 @@ export function createGhibliWorldVfxDirector(
           respawnSplashAt(i, camPos.x, camPos.z)
         }
         _pos.set(splashWorldX[i], splashWorldY[i], splashWorldZ[i])
-        _quat.identity()
         const ringScale = 0.72 + 0.62 * rainIntensity
         _scale.set(ringScale, 1.0, ringScale)
-        _mat4.compose(_pos, _quat, _scale)
+        _mat4.compose(_pos, _identityQuat, _scale)
         splashRingMesh.setMatrixAt(i, _mat4)
       }
       splashesInitialized = true
@@ -2066,8 +2067,8 @@ export function createGhibliWorldVfxDirector(
         setQuatFromUpToDir(_dir, _quat)
 
         _pos.set(px, py, pz)
-        const baseW = (1.1 + u * 2.6) * (0.55 + 0.6 * spillwayDischarge)
-        const stretchL = baseW * (1.45 + 0.75 * (1.0 - u * 0.4))
+        const baseW = (1.35 + u * 3.1) * (0.55 + 0.6 * spillwayDischarge)
+        const stretchL = baseW * (1.5 + 0.75 * (1.0 - u * 0.4))
         _scale.set(baseW, stretchL, baseW)
         _mat4.compose(_pos, _quat, _scale)
         sprayMesh.setMatrixAt(i, _mat4)

@@ -1161,7 +1161,7 @@ namespace FreeGuy.World
                 {
                     LanternAnchorData l = _lanternAnchors[i];
                     float pulse = 0.94f + 0.08f * Mathf.Sin(elapsedSec * 2.8f + l.Phase * 6.2831853f);
-                    float diameter = l.RadiusM * 2.0f * pulse * (0.75f + 0.25f * nocturnalGlow);
+                    float diameter = l.RadiusM * 1.05f * pulse * (0.75f + 0.25f * nocturnalGlow);
 
                     _lanternMatrices[i] = Matrix4x4.TRS(l.Position, camBillboardRot, new Vector3(diameter, diameter, 1.0f));
                     _lanternColors[i] = l.Tint;
