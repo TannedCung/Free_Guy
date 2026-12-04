@@ -177,7 +177,8 @@ Shader "FreeGuy/GhibliVfxBillboards"
                 float4 instColor = IN.instColor;
                 float4 vfxParams = IN.vfxParams;
                 float phase = vfxParams.x;
-                float alphaParam = vfxParams.y > 0.0001 ? vfxParams.y : 1.0;
+                float alphaParam = saturate(vfxParams.y);
+                clip(alphaParam - 0.001);
                 float subMode = vfxParams.z;
                 float extra = vfxParams.w;
 
