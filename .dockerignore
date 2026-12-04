@@ -1,48 +1,69 @@
-# Version control
+# Version control & CI
 .git
 .github
 .gitignore
+.pre-commit-config.yaml
 
-# Python
+# Python & virtualenvs
 __pycache__
-*.pyc
-*.pyo
+*.py[cod]
 *.egg-info
-venv/
-.venv/
+**/.venv
+**/venv
+.venv
+.mypy_cache
+.pytest_cache
+.ruff_cache
 
-# Node
-frontend/node_modules
+# Node & Frontend build outputs
+**/node_modules
+apps/web/dist
+apps/web/.vite
 
-# IDE
+# Rust build artifacts (compiled inside multi-stage Docker builder)
+crates/target
+crates/lib
+.fast
+
+# IDE & Local tooling
 .vscode
 .cursor
 .idea
+.agents
+.claude
+.mcp.json
 *.swp
 *.swo
 
-# Environment / secrets
+# Secrets & TLS keys (NEVER bake into images)
 .env
-.env.local
+.env.*
+!.env.example
+**/.certs
+*.pem
+*.key
+*.p12
+secrets
+credentials
 
-# Large simulation data (mounted as volumes at runtime)
-frontend_server/storage
-frontend_server/temp_storage
-
-# SQLite dev database
+# Local databases, logs & runtime storage
 *.sqlite3
-
-# Logs
+*.db
 *.log
-django.log
+*.log.*
+apps/api/storage
+apps/api/compressed_storage
+apps/api/temp_storage
+apps/sim-legacy/storage
+apps/sim-legacy/compressed_storage
 
-# Build artifacts
-frontend/dist
-
-# Misc
-scripts/
-tasks/
-test/
+# Heavy non-container folders
+clients/unity
+docs
+reference
+skills
+build
+scripts
 *.md
 LICENSE
 Makefile

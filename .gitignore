@@ -1,28 +1,13 @@
-reverie/backend_server/utils.py
-frontend_server/settings/local.py
-storage/*
-static_dirs/*
-frontend_server/storage/*
-
-!storage/base_the_ville_isabella_maria_klaus/*
-!storage/base_the_ville_n25/*
-
-bin/
-include/
-pip-selfcheck.json
-.DS_Store
-
-# Byte-compiled / optimized / DLL files
+# Python
 __pycache__/
 *.py[cod]
 *$py.class
-
-# C extensions
 *.so
-
-# Distribution / packaging
 .Python
 env/
+venv/
+.venv/
+ENV/
 build/
 develop-eggs/
 dist/
@@ -37,21 +22,19 @@ var/
 *.egg-info/
 .installed.cfg
 *.egg
-
-# PyInstaller
-*.manifest
-*.spec
-
-# Installer logs
 pip-log.txt
 pip-delete-this-directory.txt
+.python-version
 
-# Unit test / coverage reports
+# Caches & Coverage
 htmlcov/
 .tox/
 .coverage
 .coverage.*
-.cache
+.cache/
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
 nosetests.xml
 coverage.xml
 *,cover
@@ -61,68 +44,61 @@ coverage.xml
 *.mo
 *.pot
 
-# Django stuff:
+# Django / Databases / Logs
 *.log
 *.log.*
 local_settings.py
-db.sqlite3
+*.sqlite3
+*.db
+apps/api/frontend_server/settings/local.py
 
-# Flask stuff:
-instance/
-.webassets-cache
-
-# Scrapy stuff:
-.scrapy
-
-# Sphinx documentation
-docs/_build/
-
-# PyBuilder
-target/
-
-# IPython Notebook
-.ipynb_checkpoints
-
-# pyenv
-.python-version
-
-# celery beat schedule file
-celerybeat-schedule
-
-# dotenv
+# Dotenv & Secrets
 .env
 .env.*
 !.env.example
-
-# virtualenv
-venv/
-.venv/
-ENV/
-
-# Spyder project settings
-.spyderproject
-
-# Rope project settings
-.ropeproject
+.certs/
+*.pem
+*.key
+*.p12
+secrets/
+credentials/
 
 # Node / Frontend
 node_modules/
-frontend/.vite/
-frontend/dist/
+.node_modules_root_backup/
+apps/web/.vite/
+apps/web/dist/
+apps/web/public/ghibli-kit/
+apps/web/public/unity-build/
+apps/web/public/unity-addressables/
 
-# Compressed / generated storage (runtime data)
-frontend_server/compressed_storage/
-frontend_server/storage/
-frontend_server/temp_storage/
-backend_server/compressed_storage/
-backend_server/storage/
+# Simulation Runtime Storage (never commit)
+apps/api/compressed_storage/
+apps/api/storage/
+apps/api/temp_storage/
+apps/sim-legacy/compressed_storage/
+apps/sim-legacy/storage/
 compressed_storage/
 storage/
 temp_storage/
 
-# IDE / Editor
+# Rust / Native Acceleration
+crates/target/
+crates/lib/
+crates/*/recordings.jsonl
+crates/*/recordings.meta.json
+crates/*/verify.json
+.fast/
+.elevenlabs_rate.lock
+
+# IDE / Local Agent Tooling
 .vscode/
 .idea/
+.cursor/
+.mcp.json
+.agents/
+.claude/settings.local.json
+.claude/skills/
 *.swp
 *.swo
 *~
@@ -131,39 +107,38 @@ temp_storage/
 .DS_Store
 Thumbs.db
 
-# Secrets / credentials
-*.pem
-*.key
-*.p12
-secrets/
-credentials/
+# Reference & Scratch
+/reference/
 
-# Reference
-reference/
-
-# Unity 6 LTS (`unity_client/`) generated caches & local WebGL/WebGPU build outputs
-unity_client/[Ll]ibrary/
-unity_client/[Tt]emp/
-unity_client/[Oo]bj/
-unity_client/[Ll]ogs/
-unity_client/[Uu]serSettings/
-unity_client/[Mm]emoryCaptures/
-unity_client/[Rr]ecordings/
-unity_client/ServerData/
-unity_client/[Bb]uild/
-unity_client/*.csproj
-unity_client/*.sln
-!unity_client/Packages/manifest.json
-unity_client/Assets/_FreeGuy/Art/Models/
-unity_client/Assets/_FreeGuy/Art/Textures/
-unity_client/Assets/_FreeGuy/GeneratedBundle/
-unity_client/Assets/_FreeGuy/Scenes/
-regions/*/bundle/
-frontend/public/ghibli-kit/
-frontend/public/unity-build/
-frontend/public/unity-addressables/
+# Unity 6 LTS (clients/unity/) generated caches & local WebGL/WebGPU build outputs
+clients/unity/[Ll]ibrary/
+clients/unity/[Tt]emp/
+clients/unity/[Oo]bj/
+clients/unity/[Ll]ogs/
+clients/unity/[Uu]serSettings/
+clients/unity/[Mm]emoryCaptures/
+clients/unity/[Rr]ecordings/
+clients/unity/ServerData/
+clients/unity/[Bb]uild/
+clients/unity/*.csproj
+clients/unity/*.sln
+!clients/unity/Packages/manifest.json
+clients/unity/Assets/_FreeGuy/Art/Models/
+clients/unity/Assets/_FreeGuy/Art/Textures/
+clients/unity/Assets/_FreeGuy/GeneratedBundle/
+clients/unity/Assets/_FreeGuy/Scenes/
+packages/regions/*/bundle/
 
 # Generated 3D map visual gate captures & reference image dumps
 docs/na_hang_v2_captures/
 docs/na_hang_ghibli_captures/
 docs/na_hang_ghibli_refs/
+
+# Heavy media externalized to Cloudflare R2 (keep the_ville/matrix & CSVs tracked)
+apps/api/static_dirs/assets/na_hang_audio/
+apps/api/static_dirs/assets/na_hang/
+apps/api/static_dirs/assets/na_hang_v2/
+apps/api/static_dirs/assets/the_ville/visuals/
+apps/api/static_dirs/assets/characters/
+apps/api/static_dirs/assets/speech_bubble/
+apps/api/static_dirs/assets/atlas/

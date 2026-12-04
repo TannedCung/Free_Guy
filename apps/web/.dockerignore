@@ -1,0 +1,12 @@
+.git
+node_modules
+.node_modules_root_backup
+dist
+.vite
+.certs
+*.pem
+*.key
+.env
+.env.*
+!.env.example
+*.log

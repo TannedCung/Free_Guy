@@ -1,0 +1,67 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "free-guy-api"
+version = "0.2.0"
+description = "Free Guy Django 5.2 LTS API, Channels & Reverie simulation worker"
+requires-python = ">=3.12"
+dependencies = [
+    "aiohttp>=3.14.5",
+    "boto3>=1.40.0",
+    "channels>=4.2.0",
+    "channels-redis>=4.2.0",
+    "daphne>=4.1.0",
+    "dj-database-url>=3.1.2",
+    "Django>=5.2,<5.3",
+    "django-allauth>=65.23.0",
+    "django-cors-headers>=4.9.0",
+    "django-storages[s3]>=1.14.6",
+    "djangorestframework>=3.18.0",
+    "djangorestframework-simplejwt>=5.5.0",
+    "gunicorn>=25.1.0",
+    "httpx>=0.29.0",
+    "numpy>=2.2.6,<2.6",
+    "openai>=2.26.0",
+    "Pillow>=12.1.1",
+    "psycopg2-binary>=2.9.13",
+    "python-dateutil>=2.9.0.post0",
+    "python-dotenv>=1.0.1",
+    "python-json-logger>=3.2.0",
+    "PyYAML>=6.0.2",
+    "qdrant-client>=1.13.0",
+    "redis>=5.2.0",
+    "requests>=2.34.2",
+    "urllib3>=2.8.0",
+    "uvicorn[standard]>=0.40.0",
+    "whitenoise>=6.12.0",
+]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["frontend_server*", "translator*"]
+
+[tool.ruff]
+line-length = 120
+exclude = [
+    ".git",
+    "__pycache__",
+    "*.egg-info",
+    "migrations",
+]
+
+[tool.ruff.lint]
+select = [
+    "E",    # pycodestyle errors
+    "F",    # pyflakes (includes F401 unused imports)
+    "I",    # isort (import sorting)
+    "E722", # bare except
+]
+ignore = [
+    "E501", # line too long (handled by formatter)
+]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"

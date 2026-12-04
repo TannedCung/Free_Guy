@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "freeguy-world-tools"
+version = "0.1.0"
+description = "GIS-to-Unity compiler, procedural GLB kit, and Na Hang tooling for Free Guy"
+requires-python = ">=3.11"
+dependencies = [
+    "numpy>=1.26.0",
+    "Pillow>=10.0.0",
+    "pydantic>=2.7.0",
+    "PyYAML>=6.0.1",
+]
+
+[tool.setuptools]
+packages = ["tools", "tools.gis_to_unity", "tools.dcc_blender"]
+
+[tool.setuptools.package-dir]
+"tools" = "."

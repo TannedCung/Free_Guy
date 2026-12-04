@@ -1,23 +1,29 @@
-name: GIS, Backend v2 & Frontend Dual-Renderer CI
+name: GIS, Sim V2 & Dual-Renderer Verify CI
 
 on:
   push:
-    branches: [main, "ralph/**"]
+    branches: [main, "feat/**"]
     paths:
-      - "tools/gis_to_unity/**"
-      - "tools/dcc_blender/**"
-      - "regions/**"
-      - "backend/**"
-      - "unity_client/**"
-      - "frontend/**"
+      - "packages/world-tools/**"
+      - "packages/regions/**"
+      - "apps/sim-v2/**"
+      - "clients/unity/**"
+      - "apps/web/**"
       - "scripts/**"
       - ".github/workflows/unity-web-ci.yml"
   pull_request:
     branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: unity-web-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  gis-and-backend-v2:
+  gis-and-sim-v2:
     name: GIS Compiler, Clean-Slate GLB Generator & FastAPI v2
     runs-on: ubuntu-latest
 
@@ -29,23 +35,26 @@ jobs:
         with:
           python-version: "3.12"
           cache: "pip"
+          cache-dependency-path: |
+            packages/world-tools/pyproject.toml
+            apps/sim-v2/pyproject.toml
 
-      - name: Install GIS, DCC & Backend v2 dependencies
+      - name: Install GIS, DCC & sim-v2 dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install pydantic fastapi "uvicorn[standard]" websockets pytest httpx numpy pillow pyyaml requests pyjwt
+          pip install -e packages/world-tools -e "apps/sim-v2[dev]" pytest
 
       - name: Compile Na Hang GIS region bundle from YAML spec
-        run: python -m tools.gis_to_unity.compile_region --spec regions/na_hang/region_spec.yaml
+        run: python -m tools.gis_to_unity.compile_region --spec packages/regions/na_hang/region_spec.yaml
 
       - name: Generate clean-slate Kazuo Oga glTF 2.0 kit
         run: python -m tools.dcc_blender.generate_clean_glb_kit
 
-      - name: Run GIS, GLB kit & Backend v2 pytest suites
-        run: python -m pytest tools/gis_to_unity/tests/ backend/tests/ -v
+      - name: Run GIS, GLB kit & sim-v2 pytest suites
+        run: python -m pytest packages/world-tools/gis_to_unity/tests/ apps/sim-v2/tests/ -v
 
-  frontend-react-verify:
-    name: Frontend Dual-Renderer Verify (ESLint, TSC, Vitest, Vite Build)
+  web-dual-renderer-verify:
+    name: Web Dual-Renderer Verify (ESLint, TSC, Vitest, Vite Build)
     runs-on: ubuntu-latest
 
     steps:
@@ -56,24 +65,24 @@ jobs:
         with:
           node-version: "22"
           cache: "npm"
-          cache-dependency-path: frontend/package-lock.json
+          cache-dependency-path: apps/web/package-lock.json
 
-      - name: Install frontend dependencies
-        working-directory: frontend
+      - name: Install web dependencies
+        working-directory: apps/web
         run: npm ci
 
       - name: ESLint
-        working-directory: frontend
+        working-directory: apps/web
         run: npm run lint
 
       - name: TypeScript typecheck
-        working-directory: frontend
+        working-directory: apps/web
         run: npx tsc --noEmit
 
-      - name: Run 3D & Unity host Vitest suites
-        working-directory: frontend
+      - name: Run Unity & Na Hang 3D Vitest suites
+        working-directory: apps/web
         run: npx vitest run src/unity/ src/world3d_nahang/
 
       - name: Vite production build
-        working-directory: frontend
+        working-directory: apps/web
         run: npm run build

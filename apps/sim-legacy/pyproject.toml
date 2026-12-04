@@ -1,0 +1,93 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "free-guy-sim-legacy"
+version = "0.2.0"
+description = "Generative Agents 2D Reverie simulation engine"
+requires-python = ">=3.12"
+dependencies = [
+    "aiohttp>=3.14.5",
+    "boto3>=1.40.0",
+    "dj-database-url>=3.1.2",
+    "Django>=5.2,<5.3",
+    "httpx>=0.29.0",
+    "numpy>=2.2.6,<2.6",
+    "openai>=2.26.0",
+    "Pillow>=12.1.1",
+    "psycopg2-binary>=2.9.13",
+    "python-dateutil>=2.9.0.post0",
+    "python-dotenv>=1.0.1",
+    "qdrant-client>=1.13.0",
+    "redis>=5.2.0",
+    "requests>=2.34.2",
+    "urllib3>=2.8.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=9.0",
+    "ruff>=0.15.0",
+    "mypy>=1.18.0",
+]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["*"]
+
+[tool.mypy]
+python_version = "3.12"
+ignore_missing_imports = true
+warn_return_any = false
+warn_unused_ignores = false
+explicit_package_bases = true
+exclude = ["Dockerfile\\.py", "test\\.py"]
+
+[[tool.mypy.overrides]]
+module = "global_methods"
+ignore_errors = true
+
+[tool.ruff]
+line-length = 120
+exclude = [
+    ".git",
+    "__pycache__",
+    "*.egg-info",
+]
+
+[tool.ruff.lint]
+select = [
+    "E",
+    "F",
+    "I",
+    "E722",
+]
+ignore = [
+    "E501",
+]
+
+[tool.ruff.lint.per-file-ignores]
+"persona/prompt_template/gpt_structure.py" = ["I001"]
+"persona/cognitive_modules/action_planning.py" = ["E701"]
+"persona/cognitive_modules/converse.py" = ["E701"]
+"persona/cognitive_modules/daily_planning.py" = ["E701"]
+"persona/cognitive_modules/reaction_planning.py" = ["E701"]
+"persona/cognitive_modules/reflect.py" = ["E701"]
+"persona/prompt_template/prompts/action.py" = ["E701", "E712"]
+"persona/prompt_template/prompts/conversation.py" = ["E712"]
+"persona/prompt_template/prompts/perception.py" = ["E712"]
+"persona/prompt_template/prompts/planning.py" = ["E701", "E712"]
+"persona/prompt_template/prompts/reflection.py" = ["E712"]
+"maze.py" = ["E701"]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = ["test_*.py"]
+python_classes = ["Test*"]
+python_functions = ["test_*"]
+pythonpath = ["."]

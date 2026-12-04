@@ -1,0 +1,15 @@
+aiohttp>=3.14.5
+boto3>=1.40.0
+dj-database-url>=3.1.2
+Django>=5.2,<5.3
+httpx>=0.29.0
+numpy>=2.2.6,<2.6
+openai>=2.26.0
+Pillow>=12.1.1
+psycopg2-binary>=2.9.13
+python-dateutil>=2.9.0.post0
+python-dotenv>=1.0.1
+qdrant-client>=1.13.0
+redis>=5.2.0
+requests>=2.34.2
+urllib3>=2.8.0

@@ -24,16 +24,22 @@ from typing import List, Tuple
 import numpy as np
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-if str(REPO_ROOT) not in sys.path:
-    sys.path.insert(0, str(REPO_ROOT))
+for extra in (
+    REPO_ROOT / "apps" / "sim-v2",
+    REPO_ROOT / "apps" / "sim-legacy",
+    REPO_ROOT / "packages" / "world-tools",
+):
+    if str(extra) not in sys.path:
+        sys.path.insert(0, str(extra))
 
-from backend.persona.spatial_world import SpatialWorld3D  # noqa: E402
-from backend_server.path_finder import path_finder_v2  # noqa: E402
+from persona.spatial_world import SpatialWorld3D  # noqa: E402
+from path_finder import path_finder_v2  # noqa: E402
 from tools.gis_to_unity.compile_region import compute_signed_distance_grid  # noqa: E402
 
 COLLISION_CSV = (
     REPO_ROOT
-    / "frontend_server"
+    / "apps"
+    / "api"
     / "static_dirs"
     / "assets"
     / "the_ville"
