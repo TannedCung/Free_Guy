@@ -260,11 +260,11 @@ Shader "FreeGuy/GhibliSpillwayFoam"
                     half3 mistCol = lerp(nightMistCol, dayMistCol, (half)smoothstep(0.06, 0.56, dayF));
                     mistCol = ApplyGhibliAerialPerspective(mistCol, IN.positionWS);
 
-                    // Gentle per-wall alpha so 64 overlapping veil puffs compound smoothly into a lush waterfall vapor cloud!
+                    // Balanced per-billboard alpha so 10-12 larger soft veil billboards compound smoothly into a lush waterfall vapor cloud
                     float baseOpacity = _MistOpacity > 0.01 ? _MistOpacity : 0.36;
-                    float mistAlpha = wispyVeil * waterDepthSoft * nearCamSoft * (baseOpacity * 0.45);
+                    float mistAlpha = wispyVeil * waterDepthSoft * nearCamSoft * (baseOpacity * 0.85);
                     clip((half)mistAlpha - 0.003h);
-                    return half4(mistCol, (half)clamp(mistAlpha, 0.0, 0.132));
+                    return half4(mistCol, (half)clamp(mistAlpha, 0.0, 0.26));
                 }
 
                 // =========================================================================

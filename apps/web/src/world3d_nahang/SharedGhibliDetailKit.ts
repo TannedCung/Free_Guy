@@ -1509,6 +1509,75 @@ function createProceduralDetailPrototype(assetId: GhibliDetailAssetId): THREE.Bu
   return finalizeProtoGeometry(acc, `Procedural_${assetId}`)
 }
 
+/**
+ * Lightweight 12-18 tri crossed gouache-card LOD1 prototypes for dense botanical scatter
+ * (`poppy_cosmos`, `daylily`, `rice_seedling_row`) swapped cleanly beyond ~38m so foreground
+ * stays 100% full detail while eliminating distant sub-pixel triangle overshading.
+ */
+function createBotanicalLod1Prototype(assetId: GhibliDetailAssetId): THREE.BufferGeometry | null {
+  if (
+    assetId !== 'ghibli_poppy_cosmos_tapestry' &&
+    assetId !== 'ghibli_daylily_clump' &&
+    assetId !== 'ghibli_rice_seedling_row'
+  ) {
+    return null
+  }
+  const acc = createProtoAccum()
+  if (assetId === 'ghibli_poppy_cosmos_tapestry') {
+    for (let i = 0; i < 3; i++) {
+      const ang = (i / 3) * Math.PI
+      const r = 0.56
+      appendCurvedRibbon(
+        acc,
+        [-Math.cos(ang) * r, 0.0, -Math.sin(ang) * r],
+        [Math.cos(ang) * r, 0.62, Math.sin(ang) * r],
+        0.18,
+        0.48,
+        0.42,
+        1,
+        i === 0 ? 'spring_meadow' : i === 1 ? 'dao_crimson_trim' : 'lantern_amber',
+        i * 0.31,
+        0.85
+      )
+    }
+  } else if (assetId === 'ghibli_daylily_clump') {
+    for (let i = 0; i < 3; i++) {
+      const ang = (i / 3) * Math.PI + 0.25
+      const r = 0.36
+      appendCurvedRibbon(
+        acc,
+        [-Math.cos(ang) * r, 0.0, -Math.sin(ang) * r],
+        [Math.cos(ang) * r, 0.54, Math.sin(ang) * r],
+        0.14,
+        0.34,
+        0.26,
+        1,
+        i === 0 ? 'spring_meadow' : 'lantern_amber',
+        i * 0.29,
+        0.82
+      )
+    }
+  } else {
+    // ghibli_rice_seedling_row: 3 lightweight emerald ribbon tufts across the row
+    for (let i = 0; i < 3; i++) {
+      const cx = (i - 1) * 0.34
+      appendCurvedRibbon(
+        acc,
+        [cx, -0.04, -0.06],
+        [cx + 0.04, 0.36, 0.06],
+        0.05,
+        0.26,
+        0.14,
+        1,
+        'spring_meadow',
+        i * 0.27,
+        0.92
+      )
+    }
+  }
+  return finalizeProtoGeometry(acc, `ProceduralLod1_${assetId}`)
+}
+
 // ============================================================================
 // Kazuo Oga Gouache + GHIBLI_WIND_GLSL + uInteractorPos Material Builder
 // ============================================================================
@@ -1544,8 +1613,9 @@ function createSharedDetailGouacheMaterial(opts: {
   const enableParting = opts.enableInteractorParting ? 1.0 : 0.0
   const sssStrength = opts.isBotanicalOrTree ? 0.28 : 0.0
 
-  material.customProgramCacheKey = () =>
-    `${baseCacheKey()}_ghibli_detail_kit_v1_${swayAmp.toFixed(3)}_${enableParting}_${sssStrength.toFixed(2)}`
+  // All per-asset parameters (`uDetailSwayAmp`, `uDetailEnableParting`, `uDetailSssStrength`) are
+  // uniforms, NOT shader #defines — omit them from cache key so 12 assets share 2 WebGL programs!
+  material.customProgramCacheKey = () => `${baseCacheKey()}_ghibli_detail_kit_v1`
 
   material.onBeforeCompile = (shader, renderer) => {
     baseOnBeforeCompile(shader, renderer)
@@ -1903,15 +1973,21 @@ export function createSharedGhibliDetailKit(
     readonly spec: GhibliDetailAssetSpec
     readonly mesh: THREE.InstancedMesh
     readonly fullCount: number
+    lod0Geom: THREE.BufferGeometry
+    readonly lod1Geom: THREE.BufferGeometry | null
     readonly minX: number
     readonly maxX: number
     readonly minY: number
     readonly maxY: number
     readonly minZ: number
     readonly maxZ: number
+    readonly centerX: number
+    readonly centerY: number
+    readonly centerZ: number
   }
 
   const materials: THREE.MeshStandardMaterial[] = []
+  const lod1Geometries: THREE.BufferGeometry[] = []
   const instancedMeshes = {} as Record<GhibliDetailAssetId, THREE.InstancedMesh>
   const detailChunksByAsset = new Map<GhibliDetailAssetId, DetailChunkRecord[]>()
   const detailChunkRecords: DetailChunkRecord[] = []
@@ -1927,6 +2003,8 @@ export function createSharedGhibliDetailKit(
     const spec = assetSpecMap.get(assetId)!
     const list = placements.byAsset[assetId]
     const fallbackGeom = createProceduralDetailPrototype(assetId)
+    const lod1Geom = createBotanicalLod1Prototype(assetId)
+    if (lod1Geom) lod1Geometries.push(lod1Geom)
     const isBotanicalOrTree = spec.category === 'botanical' || spec.category === 'tree'
     const doubleSided =
       spec.category === 'botanical' ||
@@ -1947,25 +2025,19 @@ export function createSharedGhibliDetailKit(
     })
     materials.push(mat)
 
-    const capacity = Math.max(1, list.length)
-    const im = new THREE.InstancedMesh(fallbackGeom, mat, capacity)
+    // Lightweight 1-slot metadata stub (never added to scene graph — spatial chunks own all GPU buffers!)
+    const im = new THREE.InstancedMesh(fallbackGeom, mat, 1)
     im.name = `Instanced_${assetId}`
-    im.castShadow = spec.castShadow
+    im.count = list.length
+    im.visible = false
+    im.castShadow = false
     im.receiveShadow = true
-    im.frustumCulled = true
+    im.matrixAutoUpdate = false
 
-    // Bucket instances into 180m × 180m XZ spatial chunks so runtime cameras honor `spec.cullDistanceM`
+    // Bucket instances into 160m × 160m XZ spatial chunks so runtime cameras honor `spec.cullDistanceM`
     const chunkBuckets = new Map<string, ExpandedDetailInstance[]>()
     for (let i = 0; i < list.length; i++) {
       const item = list[i]
-      _tmpPos.set(item.x, item.y, item.z)
-      _tmpQuat.setFromAxisAngle(_upAxis, item.yawRad)
-      _tmpScale.set(item.scaleXZ ?? item.scale, item.scaleY ?? item.scale, item.scaleXZ ?? item.scale)
-      _tmpMat4.compose(_tmpPos, _tmpQuat, _tmpScale)
-      im.setMatrixAt(i, _tmpMat4)
-      _tmpColor.set(item.tintHex)
-      im.setColorAt(i, _tmpColor)
-
       const cx = Math.floor(item.x / DETAIL_CHUNK_SIZE_M)
       const cz = Math.floor(item.z / DETAIL_CHUNK_SIZE_M)
       const cellKey = `${cx}_${cz}`
@@ -1977,15 +2049,7 @@ export function createSharedGhibliDetailKit(
       cellList.push(item)
     }
 
-    im.count = list.length
-    im.instanceMatrix.needsUpdate = true
-    if (im.instanceColor) {
-      im.instanceColor.needsUpdate = true
-    }
-    im.computeBoundingSphere()
-
     instancedMeshes[assetId] = im
-    group.add(im)
 
     const assetChunks: DetailChunkRecord[] = []
     chunkBuckets.forEach((cellItems, cellKey) => {
@@ -1994,7 +2058,8 @@ export function createSharedGhibliDetailKit(
       chunkMesh.castShadow = spec.castShadow
       chunkMesh.receiveShadow = true
       chunkMesh.frustumCulled = true
-      chunkMesh.visible = false
+      chunkMesh.visible = true
+      chunkMesh.matrixAutoUpdate = false
 
       let minX = Infinity
       let maxX = -Infinity
@@ -2025,6 +2090,7 @@ export function createSharedGhibliDetailKit(
       if (chunkMesh.instanceColor) {
         chunkMesh.instanceColor.needsUpdate = true
       }
+      chunkMesh.updateMatrix()
       chunkMesh.computeBoundingSphere()
       group.add(chunkMesh)
 
@@ -2033,12 +2099,17 @@ export function createSharedGhibliDetailKit(
         spec,
         mesh: chunkMesh,
         fullCount: cellItems.length,
+        lod0Geom: fallbackGeom,
+        lod1Geom,
         minX,
         maxX,
         minY: minY - 2,
         maxY: maxY + 14,
         minZ,
         maxZ,
+        centerX: 0.5 * (minX + maxX),
+        centerY: 0.5 * (minY + maxY),
+        centerZ: 0.5 * (minZ + maxZ),
       }
       assetChunks.push(rec)
       detailChunkRecords.push(rec)
@@ -2063,7 +2134,11 @@ export function createSharedGhibliDetailKit(
   catenaryWireMesh.name = 'SharedGhibliUtilityCatenaryWiresMesh'
   catenaryWireMesh.castShadow = false
   catenaryWireMesh.receiveShadow = false
+  catenaryWireMesh.updateMatrix()
+  catenaryWireMesh.matrixAutoUpdate = false
   group.add(catenaryWireMesh)
+  group.updateMatrix()
+  group.matrixAutoUpdate = false
 
   const BALANCED_MICRO_CHUNK_CULL_240M = new Set<GhibliDetailAssetId>([
     'ghibli_rice_seedling_row',
@@ -2075,7 +2150,36 @@ export function createSharedGhibliDetailKit(
     'vn_papaya_fruiting_tree',
   ])
 
-  const syncChunksToCamera = (): void => {
+  const CAMERA_SYNC_EPS_SQ = 0.01
+  const BOTANICAL_LOD1_DIST_SQ = 42 * 42
+  let lastSyncHasCam = false
+  let lastSyncX = NaN
+  let lastSyncY = NaN
+  let lastSyncZ = NaN
+  let lastSyncTier: 'fast' | 'balanced' | 'high' | null = null
+  let detailChunksDirty = true
+
+  const syncChunksToCamera = (force = false): void => {
+    if (
+      !force &&
+      !detailChunksDirty &&
+      lastSyncHasCam === hasCameraPos &&
+      lastSyncTier === currentTier &&
+      (!hasCameraPos ||
+        (camX - lastSyncX) * (camX - lastSyncX) +
+          (camY - lastSyncY) * (camY - lastSyncY) +
+          (camZ - lastSyncZ) * (camZ - lastSyncZ) <
+          CAMERA_SYNC_EPS_SQ)
+    ) {
+      return
+    }
+    detailChunksDirty = false
+    lastSyncHasCam = hasCameraPos
+    lastSyncX = camX
+    lastSyncY = camY
+    lastSyncZ = camZ
+    lastSyncTier = currentTier
+
     const botScale =
       currentTier === 'high'
         ? manifest.qualityScaling.highScale
@@ -2084,18 +2188,18 @@ export function createSharedGhibliDetailKit(
           : manifest.qualityScaling.fastScale
 
     if (!hasCameraPos) {
-      for (let aIdx = 0; aIdx < GHIBLI_DETAIL_ASSET_IDS.length; aIdx++) {
-        const im = instancedMeshes[GHIBLI_DETAIL_ASSET_IDS[aIdx]]
-        im.visible = im.count > 0
-      }
       for (let i = 0; i < detailChunkRecords.length; i++) {
-        detailChunkRecords[i].mesh.visible = false
+        const rec = detailChunkRecords[i]
+        rec.mesh.count =
+          rec.spec.category === 'botanical'
+            ? rec.fullCount === 0
+              ? 0
+              : Math.max(1, Math.round(rec.fullCount * botScale))
+            : rec.fullCount
+        rec.mesh.visible = rec.mesh.count > 0
+        if (rec.mesh.geometry !== rec.lod0Geom) rec.mesh.geometry = rec.lod0Geom
       }
       return
-    }
-
-    for (let aIdx = 0; aIdx < GHIBLI_DETAIL_ASSET_IDS.length; aIdx++) {
-      instancedMeshes[GHIBLI_DETAIL_ASSET_IDS[aIdx]].visible = false
     }
 
     const tierDistScale = currentTier === 'high' ? 1.0 : currentTier === 'balanced' ? 0.72 : 0.48
@@ -2104,8 +2208,6 @@ export function createSharedGhibliDetailKit(
       const rec = detailChunkRecords[i]
       let scaledCount: number
       if (rec.assetId === 'ghibli_rice_seedling_row' && isBalancedActive) {
-        // Already thinned across uniform parcel rows/cols at expansion when booted in balanced;
-        // if toggled from high -> balanced at runtime, apply ~0.42 count thinning.
         scaledCount =
           rec.fullCount === 0
             ? 0
@@ -2158,10 +2260,16 @@ export function createSharedGhibliDetailKit(
       }
       const visible = distSq <= cullDistM * cullDistM
       rec.mesh.visible = visible
+      if (visible && rec.lod1Geom) {
+        const targetGeom = distSq > BOTANICAL_LOD1_DIST_SQ ? rec.lod1Geom : rec.lod0Geom
+        if (rec.mesh.geometry !== targetGeom) {
+          rec.mesh.geometry = targetGeom
+        }
+      }
       if (!visible || !rec.spec.castShadow || currentTier === 'fast') {
         rec.mesh.castShadow = false
       } else if (currentTier === 'high') {
-        rec.mesh.castShadow = true
+        rec.mesh.castShadow = distSq <= 210 * 210
       } else {
         rec.mesh.castShadow = rec.spec.category !== 'botanical' && distSq <= 165 * 165
       }
@@ -2171,6 +2279,7 @@ export function createSharedGhibliDetailKit(
   const applyQualityTier = (tier: 'fast' | 'balanced' | 'high'): void => {
     if (disposed) return
     currentTier = tier
+    detailChunksDirty = true
     const botScale =
       tier === 'high'
         ? manifest.qualityScaling.highScale
@@ -2192,7 +2301,7 @@ export function createSharedGhibliDetailKit(
         im.castShadow = tier === 'fast' ? false : spec.castShadow
       }
     }
-    syncChunksToCamera()
+    syncChunksToCamera(true)
   }
 
   applyQualityTier(currentTier)
@@ -2259,8 +2368,13 @@ export function createSharedGhibliDetailKit(
               const chunks = detailChunksByAsset.get(assetId)
               if (chunks) {
                 for (let c = 0; c < chunks.length; c++) {
-                  chunks[c].mesh.geometry = extracted.geometry
-                  chunks[c].mesh.computeBoundingSphere()
+                  const rec = chunks[c]
+                  const wasLod0 = rec.mesh.geometry === rec.lod0Geom
+                  rec.lod0Geom = extracted.geometry
+                  if (wasLod0) {
+                    rec.mesh.geometry = extracted.geometry
+                    rec.mesh.computeBoundingSphere()
+                  }
                 }
               }
               prevGeom.dispose()
@@ -2374,6 +2488,10 @@ export function createSharedGhibliDetailKit(
     for (let i = 0; i < detailChunkRecords.length; i++) {
       detailChunkRecords[i].mesh.dispose()
     }
+    for (let i = 0; i < lod1Geometries.length; i++) {
+      lod1Geometries[i].dispose()
+    }
+    lod1Geometries.length = 0
     detailChunkRecords.length = 0
     detailChunksByAsset.clear()
     catenaryWireMesh.geometry.dispose()

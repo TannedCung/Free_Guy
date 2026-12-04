@@ -31,9 +31,12 @@ namespace FreeGuy.Atmosphere
         private static readonly int IdAtmosphereExtra = Shader.PropertyToID("_FreeGuyAtmosphereExtra");
         private static readonly int IdNoiseLut = Shader.PropertyToID("_FreeGuyNoiseLUT");
         private static readonly int IdNoiseLutReady = Shader.PropertyToID("_FreeGuyNoiseLutReady");
+        private static readonly int IdVoronoiLut = Shader.PropertyToID("_FreeGuyVoronoiLUT");
+        private static readonly int IdVoronoiLutReady = Shader.PropertyToID("_FreeGuyVoronoiLutReady");
         private static readonly int IdSkyCathedralLut = Shader.PropertyToID("_FreeGuySkyCathedralLUT");
         private static readonly int IdSkyLutReady = Shader.PropertyToID("_FreeGuySkyLutReady");
         private static Texture2D _sharedSkyCathedralLut;
+        private static Texture2D _sharedVoronoiLut;
 
         // Overcast monsoon slate-jade desaturation targets (sRGB)
         private static readonly Color OvercastSlateZenith = SrgbHex(0x4A, 0x5F, 0x78);
@@ -84,6 +87,8 @@ namespace FreeGuy.Atmosphere
         private Material _runtimeRainMaterial;
         private bool _noiseLutBound;
         private Texture2D _runtimeFallbackNoiseLut;
+        private bool _staticGlobalsDirty = true;
+        private float _lastPushedLightningFlash = -1.0f;
 
         public string CurrentDiurnalPreset => _diurnalPreset;
         public string CurrentWeatherPreset => _weatherPreset;
@@ -112,6 +117,16 @@ namespace FreeGuy.Atmosphere
             {
                 Shader.SetGlobalTexture(IdSkyCathedralLut, _sharedSkyCathedralLut);
                 Shader.SetGlobalFloat(IdSkyLutReady, 1.0f);
+            }
+
+            if (_sharedVoronoiLut == null)
+            {
+                _sharedVoronoiLut = BuildSeamlessVoronoiLutTexture();
+            }
+            if (_sharedVoronoiLut != null)
+            {
+                Shader.SetGlobalTexture(IdVoronoiLut, _sharedVoronoiLut);
+                Shader.SetGlobalFloat(IdVoronoiLutReady, 1.0f);
             }
 
             if (_noiseLutBound && noiseLutTexture != null)
@@ -400,6 +415,7 @@ namespace FreeGuy.Atmosphere
             RenderSettings.ambientGroundColor = _hemiGround;
 
             UpdateRainParticlePlayback();
+            _staticGlobalsDirty = true;
             PushShaderGlobals(Application.isPlaying ? Time.time : 0.0f);
         }
 
@@ -430,11 +446,27 @@ namespace FreeGuy.Atmosphere
                 }
             }
 
-            PushShaderGlobals(t);
+            if (_staticGlobalsDirty)
+            {
+                PushShaderGlobals(t);
+            }
+            else
+            {
+                Shader.SetGlobalFloat(IdTime, t);
+                if (Mathf.Abs(_lightningFlash - _lastPushedLightningFlash) > 0.0005f)
+                {
+                    _lastPushedLightningFlash = _lightningFlash;
+                    Shader.SetGlobalVector(
+                        IdAtmosphereExtra,
+                        new Vector4(_nocturnalGlow, _lightningFlash, _overcastDesat, 1.0f));
+                }
+            }
         }
 
         public void PushShaderGlobals(float timeSec)
         {
+            _staticGlobalsDirty = false;
+            _lastPushedLightningFlash = _lightningFlash;
             Shader.SetGlobalFloat(IdTime, timeSec);
             Shader.SetGlobalVector(IdSunDir, new Vector4(_sunDir.x, _sunDir.y, _sunDir.z, 0f));
 
@@ -673,6 +705,86 @@ namespace FreeGuy.Atmosphere
 
             tex.SetPixels32(pixels);
             tex.Apply(updateMipmaps: false, makeNoLongerReadable: false);
+            return tex;
+        }
+
+        /// <summary>
+        /// Bakes a seamless 256x256 periodic 16x16-cell Voronoi LUT (R=edgeDist/0.8, G=cellHash,
+        /// B=pillowGrad.x*0.5+0.5, A=pillowGrad.y*0.5+0.5) replacing 3x3 nested ALU sqrt loops in
+        /// GhibliTerrain, GhibliGouacheLit, and GhibliWaterBeerLambert with a single bilinear tap.
+        /// </summary>
+        public static Texture2D BuildSeamlessVoronoiLutTexture()
+        {
+            const int size = 256;
+            const int periodInt = 16;
+            const float jitter = 0.80f;
+
+            Texture2D tex = new Texture2D(size, size, TextureFormat.RGBA32, mipChain: false, linear: true)
+            {
+                name = "FreeGuy_SeamlessVoronoiLUT_256",
+                wrapMode = TextureWrapMode.Repeat,
+                filterMode = FilterMode.Bilinear
+            };
+
+            Color32[] pixels = new Color32[size * size];
+            for (int py = 0; py < size; py++)
+            {
+                float y = ((py + 0.5f) / size) * periodInt;
+                int iy = Mathf.FloorToInt(y);
+                float fy = y - iy;
+
+                for (int px = 0; px < size; px++)
+                {
+                    float x = ((px + 0.5f) / size) * periodInt;
+                    int ix = Mathf.FloorToInt(x);
+                    float fx = x - ix;
+
+                    float d1 = 8.0f;
+                    float d2 = 8.0f;
+                    float bestHash = 0.5f;
+                    float bestDx = 0.0f;
+                    float bestDy = 0.0f;
+
+                    for (int dj = -1; dj <= 1; dj++)
+                    {
+                        int cy = WrapMod(iy + dj, periodInt);
+                        for (int di = -1; di <= 1; di++)
+                        {
+                            int cx = WrapMod(ix + di, periodInt);
+                            float rx = PeriodicHash21(cx, cy, 521u);
+                            float ry = PeriodicHash21(cx, cy, 733u);
+                            float sx = di + 0.5f + (rx - 0.5f) * jitter;
+                            float sy = dj + 0.5f + (ry - 0.5f) * jitter;
+                            float dx = fx - sx;
+                            float dy = fy - sy;
+                            float dist = Mathf.Sqrt(dx * dx + dy * dy);
+                            if (dist < d1)
+                            {
+                                d2 = d1;
+                                d1 = dist;
+                                bestDx = dx;
+                                bestDy = dy;
+                                float hMix = rx * 0.63f + ry * 0.37f;
+                                bestHash = hMix - Mathf.Floor(hMix);
+                            }
+                            else if (dist < d2)
+                            {
+                                d2 = dist;
+                            }
+                        }
+                    }
+
+                    float edgeDist = Mathf.Max(0.0f, d2 - d1);
+                    pixels[py * size + px] = new Color32(
+                        ToByte01(edgeDist * 1.25f),         // [0..0.8] -> [0..1]
+                        ToByte01(bestHash),                 // [0..1]
+                        ToByte01(bestDx * 0.5f + 0.5f),     // [-1..1] -> [0..1]
+                        ToByte01(bestDy * 0.5f + 0.5f));    // [-1..1] -> [0..1]
+                }
+            }
+
+            tex.SetPixels32(pixels);
+            tex.Apply(updateMipmaps: false, makeNoLongerReadable: true);
             return tex;
         }
 

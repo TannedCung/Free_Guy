@@ -1536,7 +1536,7 @@ function createCurvedApronBibShellGeo(
   topHalfTheta: number,
   thickness: number,
 ): THREE.BufferGeometry {
-  const geo = new THREE.SphereGeometry(1.0, 28, 20)
+  const geo = new THREE.SphereGeometry(1.0, 14, 10)
   const pos = geo.attributes.position as THREE.BufferAttribute
   const halfT = thickness * 0.5
   const bevNorm = Math.tanh(2.5)
@@ -1601,7 +1601,7 @@ function createConformalSkirtPocketGeo(
   vEnd: number,
   thickness: number,
 ): THREE.BufferGeometry {
-  const geo = new THREE.SphereGeometry(1.0, 24, 16)
+  const geo = new THREE.SphereGeometry(1.0, 14, 10)
   const pos = geo.attributes.position as THREE.BufferAttribute
   const halfT = thickness * 0.5
   const bevNorm = Math.tanh(2.4)
@@ -1776,7 +1776,7 @@ function createSplitShoeHeelGeo(
   shoeHeelZ: number,
   bootCollarMul: number,
 ): THREE.BufferGeometry {
-  const geo = new THREE.SphereGeometry(1.0, 28, 20)
+  const geo = new THREE.SphereGeometry(1.0, 14, 10)
   const pos = geo.attributes.position as THREE.BufferAttribute
   const zMin = shoeHeelZ - heelOffsetZ
   const zMax = ballOffsetZ - heelOffsetZ + 0.011 * H
@@ -1825,7 +1825,7 @@ function createSplitShoeForefootGeo(
   shoeToeZ: number,
   upturnedSlipper: boolean,
 ): THREE.BufferGeometry {
-  const geo = new THREE.SphereGeometry(1.0, 28, 20)
+  const geo = new THREE.SphereGeometry(1.0, 14, 10)
   const pos = geo.attributes.position as THREE.BufferAttribute
   const zMin = -0.011 * H
   const zMax = Math.max(0.024 * H, shoeToeZ - ballOffsetZ)
@@ -2063,7 +2063,7 @@ function sculptCharacterHairstyle(
 
     // Plush braided wrap ring at bun base + turned wooden/silver `trâm cài tóc` hairpin + coral bead
     const wrapRing = new THREE.Mesh(
-      trackSmoothAtelierGeo(tracker, new THREE.TorusGeometry(headR * 0.28, headR * 0.056, 14, 30)),
+      trackSmoothAtelierGeo(tracker, new THREE.TorusGeometry(headR * 0.28, headR * 0.056, 8, 16)),
       tieMat,
     )
     wrapRing.position.set(0, 0, -headR * 0.03)
@@ -2087,7 +2087,7 @@ function sculptCharacterHairstyle(
     bunPivot.add(pin)
 
     const pinBead = new THREE.Mesh(
-      trackSmoothAtelierGeo(tracker, new THREE.SphereGeometry(headR * 0.056, 18, 14)),
+      trackSmoothAtelierGeo(tracker, new THREE.SphereGeometry(headR * 0.056, 10, 8)),
       makeStudioGouacheMat(tracker, isElder ? '#7fa88e' : '#c83b32', 0.78),
     )
     pinBead.position.set(headR * 0.52, headR * 0.17, -headR * 0.22)
@@ -2146,7 +2146,7 @@ function sculptCharacterHairstyle(
         const cordWrap = new THREE.Mesh(
           trackSmoothAtelierGeo(
             tracker,
-            new THREE.TorusGeometry(segR * 0.8, headR * 0.034, 12, 24),
+            new THREE.TorusGeometry(segR * 0.8, headR * 0.034, 7, 14),
           ),
           tieMat,
         )
@@ -2257,7 +2257,7 @@ function sculptCharacterHairstyle(
         const topTie = new THREE.Mesh(
           trackSmoothAtelierGeo(
             tracker,
-            new THREE.TorusGeometry(headR * 0.145, headR * 0.042, 12, 26),
+            new THREE.TorusGeometry(headR * 0.145, headR * 0.042, 7, 14),
           ),
           tieMat,
         )
@@ -2266,7 +2266,7 @@ function sculptCharacterHairstyle(
         const tipTie = new THREE.Mesh(
           trackSmoothAtelierGeo(
             tracker,
-            new THREE.TorusGeometry(headR * 0.115, headR * 0.036, 12, 24),
+            new THREE.TorusGeometry(headR * 0.115, headR * 0.036, 7, 14),
           ),
           tieMat,
         )
@@ -2384,7 +2384,7 @@ function sculptCharacterHeadgear(
     })
     const goldYarnMat = makeStudioGouacheMat(tracker, '#e3b243', 0.82)
 
-    const domeGeo = new THREE.SphereGeometry(1.0, 44, 28)
+    const domeGeo = new THREE.SphereGeometry(1.0, 20, 13)
     const dPos = domeGeo.attributes.position as THREE.BufferAttribute
     for (let i = 0; i < dPos.count; i++) {
       const ux = dPos.getX(i)
@@ -2596,7 +2596,7 @@ function sculptCharacterHeadgear(
     }
     const rimCurve = new THREE.CatmullRomCurve3(rimPts, true)
     const crestRim = new THREE.Mesh(
-      trackSmoothAtelierGeo(tracker, new THREE.TubeGeometry(rimCurve, 72, headR * 0.032, 12, true)),
+      trackSmoothAtelierGeo(tracker, new THREE.TubeGeometry(rimCurve, 28, headR * 0.032, 7, true)),
       darkPipingMat,
     )
     gearGroup.add(crestRim)
@@ -2801,7 +2801,7 @@ function sculptCharacterHeadgear(
       const hoop = new THREE.Mesh(
         trackSmoothAtelierGeo(
           tracker,
-          new THREE.TorusGeometry(ribSpecs[r][0], headR * (r === 0 ? 0.042 : 0.026), 14, 40),
+          new THREE.TorusGeometry(ribSpecs[r][0], headR * (r === 0 ? 0.042 : 0.026), 8, 20),
         ),
         bambooRibMat,
       )
@@ -2848,7 +2848,7 @@ function sculptCharacterHeadgear(
     const shell = new THREE.Mesh(
       trackSmoothAtelierGeo(
         tracker,
-        new THREE.SphereGeometry(headR * 1.14, 38, 24, 0, TWO_PI, 0, Math.PI * 0.52),
+        new THREE.SphereGeometry(headR * 1.14, 18, 12, 0, TWO_PI, 0, Math.PI * 0.52),
       ),
       helmMat,
     )
@@ -3004,7 +3004,7 @@ function sculptCharacterHeadgear(
     const goldCord = new THREE.Mesh(
       trackSmoothAtelierGeo(
         tracker,
-        new THREE.TorusGeometry(headR * 1.065, headR * 0.032, 12, 34, Math.PI * 0.9),
+        new THREE.TorusGeometry(headR * 1.065, headR * 0.032, 7, 18, Math.PI * 0.9),
       ),
       goldBraidMat,
     )
@@ -3135,7 +3135,7 @@ function sculptFacialAccessoriesAndBeard(
     )
     const dropRingGeo = trackSmoothAtelierGeo(
       tracker,
-      new THREE.TorusGeometry(headR * 0.085, headR * 0.016, 12, 24),
+      new THREE.TorusGeometry(headR * 0.085, headR * 0.016, 7, 14),
     )
     const tasselDropGeo = createSmoothC2LatheGeo(
       tracker,
@@ -3150,7 +3150,7 @@ function sculptFacialAccessoriesAndBeard(
     )
     const hoopGeo = trackSmoothAtelierGeo(
       tracker,
-      new THREE.TorusGeometry(headR * 0.115, headR * 0.02, 12, 26),
+      new THREE.TorusGeometry(headR * 0.115, headR * 0.02, 7, 14),
     )
     for (const s of [-1, 1] as const) {
       if (earringStyle === 'silver_hoop') {
@@ -3244,7 +3244,7 @@ function sculptFacialAccessoriesAndBeard(
     const bridge = new THREE.Mesh(
       trackSmoothAtelierGeo(
         tracker,
-        new THREE.TorusGeometry(bridgeHalfSpan, headR * 0.017, 10, 20, Math.PI * 0.85),
+        new THREE.TorusGeometry(bridgeHalfSpan, headR * 0.017, 6, 12, Math.PI * 0.85),
       ),
       frameMat,
     )
@@ -3359,7 +3359,7 @@ function addCompactHarvesterBackGui(
   guiGroup.add(basket)
 
   const rim = new THREE.Mesh(
-    trackSmoothAtelierGeo(tracker, new THREE.TorusGeometry(0.126 * H, 0.011 * H, 12, 34)),
+    trackSmoothAtelierGeo(tracker, new THREE.TorusGeometry(0.126 * H, 0.011 * H, 7, 18)),
     rattanMat,
   )
   rim.rotation.x = Math.PI * 0.5 - 0.08
@@ -3563,7 +3563,7 @@ export function dressCharacterInAtelier(
   // Sculpted sloped raglan / trapezius shoulder-yoke mantle smoothly embracing collarbone-to-deltoid
   // so shoulder transitions read as soft Studio Ghibli cloth rather than vertical cylinder caps
   const yokeSpanX = rig.shoulderSpanHalfX + 0.032 * H * limbScale
-  const yokeGeo = new THREE.SphereGeometry(1.0, 34, 22)
+  const yokeGeo = new THREE.SphereGeometry(1.0, 16, 11)
   const yPos = yokeGeo.attributes.position as THREE.BufferAttribute
   for (let i = 0; i < yPos.count; i++) {
     const ux = yPos.getX(i)
@@ -3842,7 +3842,7 @@ export function dressCharacterInAtelier(
     const torqueRing = new THREE.Mesh(
       trackSmoothAtelierGeo(
         tracker,
-        new THREE.TorusGeometry(0.066 * H, 0.0075 * H, 14, 34, Math.PI * 1.72),
+        new THREE.TorusGeometry(0.066 * H, 0.0075 * H, 7, 18, Math.PI * 1.72),
       ),
       silverMat,
     )
@@ -4023,7 +4023,7 @@ export function dressCharacterInAtelier(
 
     const bossGeo = trackSmoothAtelierGeo(
       tracker,
-      new THREE.SphereGeometry(0.0076 * H, 18, 12),
+      new THREE.SphereGeometry(0.0076 * H, 8, 6),
     )
 
     for (let c = 0; c < 7; c++) {
@@ -4084,7 +4084,7 @@ export function dressCharacterInAtelier(
       true,
     )
     const crossStrap = new THREE.Mesh(
-      trackSmoothAtelierGeo(tracker, new THREE.TubeGeometry(strapCurve, 36, 0.0092 * H, 14, true)),
+      trackSmoothAtelierGeo(tracker, new THREE.TubeGeometry(strapCurve, 18, 0.0092 * H, 7, true)),
       makeStudioGouacheMat(tracker, '#5c6b63', 0.86),
     )
     const hipSatchel = new THREE.Mesh(
@@ -4132,7 +4132,7 @@ export function dressCharacterInAtelier(
         3,
       )
       // phiStart = -PI/2 starts at -X so u=0.25 (+Z front) & u=0.75 (-Z back) hit mandala center u=0.5!
-      const geo = new THREE.LatheGeometry(pts, 38, -Math.PI * 0.5, TWO_PI)
+      const geo = new THREE.LatheGeometry(pts, 18, -Math.PI * 0.5, TWO_PI)
       geo.scale(1.0, 1.0, depthScale * 1.04)
       const uv = geo.attributes.uv as THREE.BufferAttribute
       for (let i = 0; i < uv.count; i++) {
@@ -4617,7 +4617,7 @@ export function dressCharacterInAtelier(
     const zChest = halfTorsoW * chestMul * depthScale
     // Loose draped neckerchief + front knot + curved smock hem + conformal kangaroo pocket
     const neckerchief = new THREE.Mesh(
-      trackSmoothAtelierGeo(tracker, new THREE.TorusGeometry(0.068 * H, 0.018 * H, 14, 32)),
+      trackSmoothAtelierGeo(tracker, new THREE.TorusGeometry(0.068 * H, 0.018 * H, 7, 16)),
       secMat,
     )
     neckerchief.rotation.x = Math.PI * 0.52
@@ -4684,7 +4684,7 @@ export function dressCharacterInAtelier(
     const zChest = halfTorsoW * chestMul * depthScale
 
     const scarfRing = new THREE.Mesh(
-      trackSmoothAtelierGeo(tracker, new THREE.TorusGeometry(0.066 * H, 0.016 * H, 14, 32)),
+      trackSmoothAtelierGeo(tracker, new THREE.TorusGeometry(0.066 * H, 0.016 * H, 7, 16)),
       scarfMat,
     )
     scarfRing.rotation.x = Math.PI * 0.54
@@ -4906,7 +4906,7 @@ export function dressCharacterInAtelier(
   // --------------------------------------------------------------------------
   const pelvisBreech = new THREE.Group()
   pelvisBreech.name = 'atelier_pelvisTrouserCap'
-  const breechGeo = new THREE.SphereGeometry(1.0, 34, 22)
+  const breechGeo = new THREE.SphereGeometry(1.0, 16, 11)
   const bPos = breechGeo.attributes.position as THREE.BufferAttribute
   const breechHalfX = Math.max(halfTorsoW * 0.88 * waistMul, rig.hipHalfX + 0.052 * H * limbScale)
   for (let i = 0; i < bPos.count; i++) {
@@ -5002,7 +5002,7 @@ export function dressCharacterInAtelier(
   const xaCapCordGeo = hasXaCapLegWraps
     ? trackSmoothAtelierGeo(
         tracker,
-        new THREE.TorusGeometry(0.051 * H * limbScale, 0.006 * H, 12, 32),
+        new THREE.TorusGeometry(0.051 * H * limbScale, 0.006 * H, 7, 16),
       )
     : null
 
@@ -5105,7 +5105,7 @@ export function dressCharacterInAtelier(
   )
   const weltGeo = trackSmoothAtelierGeo(
     tracker,
-    new THREE.TorusGeometry(rig.footHalfW * 0.86, 0.0045 * H, 12, 28, Math.PI * 1.15),
+    new THREE.TorusGeometry(rig.footHalfW * 0.86, 0.0045 * H, 6, 14, Math.PI * 1.15),
   )
 
   for (const s of [-1, 1] as const) {

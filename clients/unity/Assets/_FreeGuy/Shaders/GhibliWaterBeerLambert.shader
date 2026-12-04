@@ -458,9 +458,8 @@ Shader "FreeGuy/GhibliWaterBeerLambert"
             }
 
             // Habitat envelope covering Floating Aquaculture Coves (x in [-20..120], z in [400..560]) & Riverside Piers
-            float SampleCoveAndPierFishHabitat(float2 posXZ, float isRes)
+            float SampleCoveAndPierFishHabitat(float2 posXZ, float isRes, float shoalEnv)
             {
-                float shoalEnv = SampleSlackwaterShoalEnvelope(posXZ, isRes);
                 if (isRes > 0.5)
                 {
                     float coveBox = smoothstep(-42.0, -16.0, posXZ.x) * (1.0 - smoothstep(116.0, 142.0, posXZ.x))
@@ -481,9 +480,8 @@ Shader "FreeGuy/GhibliWaterBeerLambert"
             }
 
             // Sheltered mirror cove / calm pond calmness factor [0..1] (high in coves, bays & quiet banks; lower in rapids)
-            float SampleShelteredMirrorCalmness(float2 posXZ, float isRes, float rapidHotspot)
+            float SampleShelteredMirrorCalmness(float2 posXZ, float isRes, float rapidHotspot, float shoalEnv)
             {
-                float shoalEnv = SampleSlackwaterShoalEnvelope(posXZ, isRes);
                 if (isRes > 0.5)
                 {
                     float dHaoNam = length(posXZ - float2(-284.85, 263.97));
@@ -594,8 +592,8 @@ Shader "FreeGuy/GhibliWaterBeerLambert"
                     (1.0 - smoothstep(16.0, 90.0, dConfluence)) * 0.78 +
                     (1.0 - smoothstep(14.0, 88.0, dBridge)) * 0.68);
 
-                float mirrorCalm01 = SampleShelteredMirrorCalmness(IN.positionWS.xz, isRes, rapidHotspot);
                 float shoalMask = SampleSlackwaterShoalEnvelope(IN.positionWS.xz, isRes);
+                float mirrorCalm01 = SampleShelteredMirrorCalmness(IN.positionWS.xz, isRes, rapidHotspot, shoalMask);
                 float effectiveDepthM = lerp(depthM, min(depthM, 2.15), shoalMask * 0.85);
                 float crystalShallow01 = 1.0 - smoothstep(1.35, 2.65, effectiveDepthM);
 
@@ -765,7 +763,7 @@ Shader "FreeGuy/GhibliWaterBeerLambert"
                 float underDistFade = 1.0 - smoothstep(78.0, 145.0, camDist);
                 if (quality >= 0.5 && clearShallowBand > 0.004 && underDistFade > 0.004)
                 {
-                    float habitatMask = SampleCoveAndPierFishHabitat(IN.positionWS.xz, isRes);
+                    float habitatMask = SampleCoveAndPierFishHabitat(IN.positionWS.xz, isRes, shoalMask);
                     float2 seabedXZ = IN.positionWS.xz - sunDir.xz * (effectiveDepthM * 0.34) + nWS.xz * (effectiveDepthM * 0.52);
 
                     // Delicate sunlit refracted seabed caustic web

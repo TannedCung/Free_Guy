@@ -1,4 +1,3 @@
-import * as THREE from 'three'
 import blueprintRaw from '@regions/na_hang/nahang_blueprint.json' with { type: 'json' }
 import coupledMechanicsSpec from '@regions/na_hang/coupled_mechanics.json' with { type: 'json' }
 import type {
@@ -12,6 +11,7 @@ import type {
 } from './contracts'
 import {
   createNaHangSpatialAudioEngine,
+  type AudioListenerCameraLike,
   type NaHangSpatialAudioEngine,
   type NaHangSpatialAudioEngineOptions,
 } from '../world3d_nahang/audio/NaHangSpatialAudioEngine'
@@ -235,23 +235,19 @@ function buildPlacedStructuresFromWorld(world: NaHangWorldModel): PlacedStructur
     y: number,
     z: number,
     category: PlacedStructureRecord['category'] = 'social_hub',
-  ): PlacedStructureRecord => {
-    const grp = new THREE.Group()
-    grp.position.set(x, y, z)
-    return {
-      id,
-      realWorldName: id,
-      category,
-      seatingMode: 'terrain',
-      group: grp,
-      worldX: x,
-      worldY: y,
-      worldZ: z,
-      yawRad: 0,
-      footprintM: [12, 12],
-      skirtDepthM: 2,
-    }
-  }
+  ): PlacedStructureRecord => ({
+    id,
+    realWorldName: id,
+    category,
+    seatingMode: 'terrain',
+    group: { position: { x, y, z } } as unknown as PlacedStructureRecord['group'],
+    worldX: x,
+    worldY: y,
+    worldZ: z,
+    yawRad: 0,
+    footprintM: [12, 12],
+    skirtDepthM: 2,
+  })
 
   const lm = world.landmarks
   const [unityMillX, unityMillY, unityMillZ] = getUnityWatermillPoseRH()
@@ -316,29 +312,54 @@ export function installUnityWebAudioBridge(
     Boolean(opts?.createAudioContext) ||
     hasBrowserAudioContextCtor()
 
-  const { world, placedStructures, spillwayProfileSpec, kineticEntities } =
-    createAudioSceneAdapters(opts?.world, opts?.blueprint)
+  // Defer building the 257x257 JS world heightfield + spatial audio graph until audio is actually unlocked
+  // (or immediately when unit tests supply createEngine/createAudioContext/world/blueprint).
+  let engine: NaHangSpatialAudioEngine | null = null
+  const ensureEngineCreated = (): NaHangSpatialAudioEngine | null => {
+    if (engine) return engine
+    if (disposed || !hasAudioCtor) return null
+    const { world, placedStructures, spillwayProfileSpec, kineticEntities } =
+      createAudioSceneAdapters(opts?.world, opts?.blueprint)
+    engine = (opts?.createEngine ?? createNaHangSpatialAudioEngine)({
+      world,
+      placedStructures,
+      spillwayProfileSpec,
+      kineticEntities,
+      getAvatars: () => [],
+      isCaptureMode,
+      createAudioContext: opts?.createAudioContext,
+      assetBankOptions: opts?.assetBankOptions,
+      onStateChange: opts?.onStateChange,
+    })
+    return engine
+  }
 
-  const engine: NaHangSpatialAudioEngine | null = hasAudioCtor
-    ? (opts?.createEngine ?? createNaHangSpatialAudioEngine)({
-        world,
-        placedStructures,
-        spillwayProfileSpec,
-        kineticEntities,
-        getAvatars: () => [],
-        isCaptureMode,
-        createAudioContext: opts?.createAudioContext,
-        assetBankOptions: opts?.assetBankOptions,
-        onStateChange: opts?.onStateChange,
-      })
-    : null
-
-  // Pre-allocated camera & frame buffers (zero per-frame heap allocations)
-  const listenerCamera = new THREE.PerspectiveCamera(46, 16 / 9, 0.3, 5400)
-  listenerCamera.position.set(-295, 202, 342)
-  listenerCamera.up.set(0, 1, 0)
-  listenerCamera.lookAt(44, 68, -32)
-  listenerCamera.updateMatrixWorld(true)
+  // Plain zero-GC listener pose struct (no `THREE.PerspectiveCamera` -> keeps `three` out of Unity bundle)
+  const listenerPos = { x: -295, y: 202, z: 342 }
+  const listenerUp = { x: 0, y: 1, z: 0 }
+  let rhX = -295
+  let rhY = 202
+  let rhZ = 342
+  let rhFx = 0
+  let rhFy = 0
+  let rhFz = -1
+  {
+    const dx = 44 - rhX
+    const dy = 68 - rhY
+    const dz = -32 - rhZ
+    const dLen = Math.hypot(dx, dy, dz) || 1
+    rhFx = dx / dLen
+    rhFy = dy / dLen
+    rhFz = dz / dLen
+  }
+  const listenerCamera: AudioListenerCameraLike = {
+    position: listenerPos,
+    up: listenerUp,
+    getWorldDirection(target) {
+      target.set(rhFx, rhFy, rhFz)
+      return target
+    },
+  }
 
   const playerScratch: PlayerAudioFrameState = {
     active: false,
@@ -408,34 +429,43 @@ export function installUnityWebAudioBridge(
   let lastSawStrokeIdx = 0
   let lastBellowsIdx = 0
 
-  let rhX = listenerCamera.position.x
-  let rhY = listenerCamera.position.y
-  let rhZ = listenerCamera.position.z
-  let rhFx = 0
-  let rhFy = 0
-  let rhFz = -1
-
   let elapsedSec = 0
   let lastWallMs = typeof performance !== 'undefined' ? performance.now() : Date.now()
+  let lastPumpFlushMs = 0
+  // Cap 120-240 Hz displays at <= 60 Hz here while NaHangSpatialAudioEngine's 31ms accumulator
+  // throttles heavy acoustic raycasting/DSP modulation to ~30 Hz (and 3x sync flushes stay eliminated).
+  const MIN_PUMP_INTERVAL_MS = 15
   let rafId: number | null = null
   let headlessIntervalId: number | null = null
+
+  // Instantiate immediately only when tests inject an explicit engine/AudioContext/world
+  if (
+    hasAudioCtor &&
+    (Boolean(opts?.createEngine) ||
+      Boolean(opts?.createAudioContext) ||
+      Boolean(opts?.world) ||
+      Boolean(opts?.blueprint))
+  ) {
+    ensureEngineCreated()
+  }
 
   const applyModeToEngine = (nextMode: string): void => {
     const normalized = (nextMode || 'auto').trim().toLowerCase()
     rawMode = isCaptureMode ? 'muted' : normalized || 'auto'
-    if (!engine) return
     if (isCaptureMode || rawMode === 'muted' || rawMode === 'off') {
-      engine.setMuted(true)
+      engine?.setMuted(true)
       return
     }
+    const eng = ensureEngineCreated()
+    if (!eng) return
     const targetScoreMode: NaHangMusicMode =
       rawMode === 'hat_then_dan_tinh'
         ? 'hat_then_dan_tinh'
         : rawMode === 'signature_theme'
           ? 'signature_theme'
           : 'auto_diurnal'
-    engine.setMusicMode(targetScoreMode)
-    engine.setMuted(false)
+    eng.setMusicMode(targetScoreMode)
+    eng.setMuted(false)
   }
 
   const flushFrame = (forcedDtSec?: number): void => {
@@ -520,7 +550,7 @@ export function installUnityWebAudioBridge(
     }
   }
 
-  const pumpLoop = (): void => {
+  const pumpLoop = (nowMs?: number): void => {
     if (disposed || shouldUseBackgroundTimer()) {
       rafId = null
       if (!disposed) {
@@ -529,7 +559,16 @@ export function installUnityWebAudioBridge(
       return
     }
     if (isAudioActive()) {
-      flushFrame()
+      const ts =
+        typeof nowMs === 'number'
+          ? nowMs
+          : typeof performance !== 'undefined'
+            ? performance.now()
+            : Date.now()
+      if (ts - lastPumpFlushMs >= MIN_PUMP_INTERVAL_MS || coupledSnap.anvilImpactVelocity > 0) {
+        lastPumpFlushMs = ts
+        flushFrame()
+      }
     }
     if (typeof requestAnimationFrame === 'function') {
       rafId = requestAnimationFrame(pumpLoop)
@@ -576,18 +615,24 @@ export function installUnityWebAudioBridge(
 
   const handle: UnityWebAudioBridgeHandle = {
     unlock: () => {
-      if (disposed || isCaptureMode || !engine) {
+      if (disposed || isCaptureMode) {
         unlockedFlag = false
         return false
       }
+      const eng = ensureEngineCreated()
+      if (!eng) {
+        unlockedFlag = false
+        return false
+      }
+      applyModeToEngine(rawMode)
       unlockRequested = true
-      void engine.unlock().then((ok) => {
+      void eng.unlock().then((ok) => {
         if (!disposed && ok) {
           unlockedFlag = true
           ensureLoopRunning()
         }
       })
-      const mixer = engine.getMixerState()
+      const mixer = eng.getMixerState()
       unlockedFlag = mixer.unlocked
       if (!mixer.muted) {
         ensureLoopRunning()
@@ -601,7 +646,9 @@ export function installUnityWebAudioBridge(
       applyModeToEngine(nextMode)
       if (!isCaptureMode && rawMode !== 'muted' && rawMode !== 'off' && (unlockedFlag || unlockRequested)) {
         ensureLoopRunning()
-        flushFrame(0.035)
+        if (opts?.disableAutoLoop) {
+          flushFrame(0.035)
+        }
       } else {
         ensureLoopRunning()
       }
@@ -648,7 +695,9 @@ export function installUnityWebAudioBridge(
       coupledSnap.riverWheelSpeedFactor = 0.72 + 0.52 * spillwayFlowRate
       coupledSnap.turbineOmegaRadS = 12.5 * (0.45 + 0.55 * spillwayFlowRate)
       coupledSnap.turbineRpm = (coupledSnap.turbineOmegaRadS * 60) / (Math.PI * 2)
-      flushFrame(0.035)
+      if (opts?.disableAutoLoop) {
+        flushFrame(0.035)
+      }
     },
 
     updateWorkshop: (
@@ -688,7 +737,9 @@ export function installUnityWebAudioBridge(
         lastHammerStrikeCount = hammerStrikeCount
       }
 
-      flushFrame(0.035)
+      if (opts?.disableAutoLoop) {
+        flushFrame(0.035)
+      }
     },
 
     updateListenerPose: (
@@ -710,19 +761,25 @@ export function installUnityWebAudioBridge(
       rhFy = rh.forwardY
       rhFz = rh.forwardZ
 
-      listenerCamera.position.set(rhX, rhY, rhZ)
+      listenerPos.x = rhX
+      listenerPos.y = rhY
+      listenerPos.z = rhZ
       if (Math.abs(rhFy) > 0.995) {
-        listenerCamera.up.set(0, 0, -1)
+        listenerUp.x = 0
+        listenerUp.y = 0
+        listenerUp.z = -1
       } else {
-        listenerCamera.up.set(0, 1, 0)
+        listenerUp.x = 0
+        listenerUp.y = 1
+        listenerUp.z = 0
       }
-      listenerCamera.lookAt(rhX + rhFx, rhY + rhFy, rhZ + rhFz)
-      listenerCamera.updateMatrixWorld(true)
 
       weather = weatherCodeToId(weatherCode)
       rainIntensity = clamp01(Number.isFinite(rain01) ? rain01 : 0)
 
-      flushFrame(0.035)
+      if (opts?.disableAutoLoop) {
+        flushFrame(0.035)
+      }
     },
 
     dispose: () => {

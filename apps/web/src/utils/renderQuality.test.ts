@@ -5,10 +5,12 @@ import {
   AUTO_DOWNGRADE_HIGH_TO_BALANCED_FPS,
   RENDER_QUALITY_STORAGE_KEY,
   computeTargetPixelRatio,
+  detectIntegratedGpu,
   detectSoftwareOrConstrainedGpu,
   evaluateAutoQualityStepDown,
   persistQualitySetting,
   qualityTierToShaderLevel,
+  resetGpuProbeCache,
   resolveEffectiveQualityTier,
   resolveInitialQualitySetting,
 } from './renderQuality'
@@ -212,6 +214,37 @@ describe('renderQuality', () => {
       expect(computeTargetPixelRatio('high', false, 1.25)).toBe(1.25)
       expect(computeTargetPixelRatio('high', false, 2)).toBe(1.5)
       expect(computeTargetPixelRatio('high', false, 3)).toBe(1.5)
+
+      // Integrated/constrained GPU override caps high tier DPR to 1.0 to avoid 2.25x-4x fillrate tax
+      expect(computeTargetPixelRatio('high', false, 2, true)).toBe(1.0)
+      expect(computeTargetPixelRatio('high', false, 2, false)).toBe(1.5)
+    })
+
+    it('caches WebGL GPU capability probes across repeated calls and caps HiDPI DPR on iGPU', () => {
+      resetGpuProbeCache()
+      const { getContextSpy } = mockOffscreenWebGL({
+        webgl2Renderer: 'WebKit WebGL',
+        unmaskedRenderer: 'ANGLE (Intel, Intel(R) Iris(R) Xe Graphics, OpenGL 4.6)',
+      })
+
+      expect(detectIntegratedGpu()).toBe(true)
+      expect(detectSoftwareOrConstrainedGpu()).toBe(false)
+      expect(detectIntegratedGpu()).toBe(true)
+      expect(detectSoftwareOrConstrainedGpu()).toBe(false)
+      // Only a single offscreen WebGL2 context probe should have been created across all 4 calls
+      expect(getContextSpy).toHaveBeenCalledTimes(1)
+
+      const originalDpr = window.devicePixelRatio
+      Object.defineProperty(window, 'devicePixelRatio', { value: 2, configurable: true })
+      try {
+        expect(computeTargetPixelRatio('high', false)).toBe(1.0)
+        expect(computeTargetPixelRatio('balanced', false)).toBe(1.0)
+      } finally {
+        Object.defineProperty(window, 'devicePixelRatio', {
+          value: originalDpr,
+          configurable: true,
+        })
+      }
     })
   })
 

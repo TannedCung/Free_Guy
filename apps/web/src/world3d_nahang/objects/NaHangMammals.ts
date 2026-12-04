@@ -813,7 +813,7 @@ export function createWaterBuffaloAndDogShowcaseGroup(
   ]
   const upperBenchGeo = trackFaunaGeo(
     plinthTracker,
-    weldSmoothNormals(new THREE.LatheGeometry(upperBenchPts, 48), 1e-4),
+    weldSmoothNormals(new THREE.LatheGeometry(upperBenchPts, 20), 1e-4),
   )
   const upperBench = new THREE.Mesh(upperBenchGeo, upperTerraceMat)
   upperBench.scale.set(1.06, 1.0, 1.26)
@@ -822,7 +822,7 @@ export function createWaterBuffaloAndDogShowcaseGroup(
   plinthGroup.add(upperBench)
 
   // Smooth river-worn terrace bund cobbles (`đá kè bờ ruộng`, zero flat Dodecahedron facets!)
-  const rawBundRock = new THREE.SphereGeometry(0.18, 26, 18)
+  const rawBundRock = new THREE.SphereGeometry(0.18, 12, 8)
   const rPos = rawBundRock.attributes.position as THREE.BufferAttribute
   for (let i = 0; i < rPos.count; i++) {
     const x = rPos.getX(i)
@@ -855,7 +855,7 @@ export function createWaterBuffaloAndDogShowcaseGroup(
     new THREE.Vector2(0.0, 0.015),
   ]
   const mudRim = new THREE.Mesh(
-    trackFaunaGeo(plinthTracker, weldSmoothNormals(new THREE.LatheGeometry(mudRimPts, 48), 1e-4)),
+    trackFaunaGeo(plinthTracker, weldSmoothNormals(new THREE.LatheGeometry(mudRimPts, 20), 1e-4)),
     mudBankMat,
   )
   mudRim.scale.set(1.04, 1.0, 0.94)
@@ -870,7 +870,7 @@ export function createWaterBuffaloAndDogShowcaseGroup(
     new THREE.Vector2(0.0, 0.011),
   ]
   const wallowDisc = new THREE.Mesh(
-    trackFaunaGeo(plinthTracker, weldSmoothNormals(new THREE.LatheGeometry(wallowPts, 48), 1e-4)),
+    trackFaunaGeo(plinthTracker, weldSmoothNormals(new THREE.LatheGeometry(wallowPts, 20), 1e-4)),
     wallowWaterMat,
   )
   wallowDisc.scale.set(1.02, 1.0, 0.92)
@@ -900,7 +900,7 @@ export function createWaterBuffaloAndDogShowcaseGroup(
   ]
   const spikeGeo = trackFaunaGeo(
     plinthTracker,
-    weldSmoothNormals(new THREE.LatheGeometry(spikePts, 20), 1e-4),
+    weldSmoothNormals(new THREE.LatheGeometry(spikePts, 10), 1e-4),
   )
   for (let r = 0; r < 14; r++) {
     const reedPivot = new THREE.Group()

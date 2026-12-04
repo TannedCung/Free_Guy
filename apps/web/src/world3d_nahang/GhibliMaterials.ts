@@ -156,6 +156,8 @@ export function getSharedGhibliNoiseLutTexture(): THREE.DataTexture {
  * across terrain, gouache architecture, normal-transferred foliage, ribbon meadows,
  * Beer-Lambert water, and sky/cloud shaders (`O(1)` per-frame update).
  */
+export const MAX_NOCTURNAL_LANTERNS = 7
+
 export interface GhibliShaderUniforms {
   uTime: THREE.IUniform<number>
   uSunDirection: THREE.IUniform<THREE.Vector3>
@@ -173,9 +175,21 @@ export interface GhibliShaderUniforms {
   uInteractorPos: THREE.IUniform<THREE.Vector4>
   uNoiseLut: THREE.IUniform<THREE.DataTexture>
   uQualityLevel: THREE.IUniform<number>
+  /** Uniform-array nocturnal lanterns (`xyz` = world pos, `w` = radius) replacing dynamic PointLights */
+  uLanternPosRad: THREE.IUniform<THREE.Vector4[]>
+  /** Uniform-array nocturnal lantern linear RGB + effective intensity in `.w` */
+  uLanternColorInt: THREE.IUniform<THREE.Vector4[]>
+  /** Active nocturnal lantern count (`0..7`) */
+  uLanternCount: THREE.IUniform<number>
 }
 
 export function createGhibliShaderUniforms(initialRiverBaseY = 42.0): GhibliShaderUniforms {
+  const lanternPosRad: THREE.Vector4[] = []
+  const lanternColorInt: THREE.Vector4[] = []
+  for (let i = 0; i < MAX_NOCTURNAL_LANTERNS; i++) {
+    lanternPosRad.push(new THREE.Vector4(0.0, 0.0, 0.0, 0.0))
+    lanternColorInt.push(new THREE.Vector4(0.0, 0.0, 0.0, 0.0))
+  }
   return {
     uTime: { value: 0.0 },
     uSunDirection: { value: new THREE.Vector3(0.54, 0.72, 0.43).normalize() },
@@ -197,6 +211,9 @@ export function createGhibliShaderUniforms(initialRiverBaseY = 42.0): GhibliShad
     uInteractorPos: { value: new THREE.Vector4(0.0, 0.0, 0.0, 0.0) },
     uNoiseLut: { value: getSharedGhibliNoiseLutTexture() },
     uQualityLevel: { value: 2.0 },
+    uLanternPosRad: { value: lanternPosRad },
+    uLanternColorInt: { value: lanternColorInt },
+    uLanternCount: { value: 0 },
   }
 }
 
@@ -233,6 +250,9 @@ export function bindSharedGhibliUniforms(
   targetUniforms.uInteractorPos = shared.uInteractorPos
   targetUniforms.uNoiseLut = shared.uNoiseLut
   targetUniforms.uQualityLevel = shared.uQualityLevel
+  targetUniforms.uLanternPosRad = shared.uLanternPosRad
+  targetUniforms.uLanternColorInt = shared.uLanternColorInt
+  targetUniforms.uLanternCount = shared.uLanternCount
 }
 
 /**
@@ -399,6 +419,7 @@ uniform vec3 uSunColor;
 uniform vec3 uSkyZenithColor;
 uniform vec3 uSkyHorizonColor;
 uniform float uDayFactor;
+uniform float uNightFactor;
 uniform float uWetness;
 uniform float uWindStrength;
 uniform vec2 uWindDir;
@@ -407,6 +428,33 @@ uniform float uRiverBaseY;
 uniform vec4 uInteractorPos;
 uniform sampler2D uNoiseLut;
 uniform float uQualityLevel;
+uniform vec4 uLanternPosRad[7];
+uniform vec4 uLanternColorInt[7];
+uniform float uLanternCount;
+
+vec3 computeGhibliNocturnalLanternLight(vec3 worldNormal, vec3 worldPos, vec3 baseAlbedo) {
+  if (uNightFactor <= 0.01 || uLanternCount <= 0.5) return vec3(0.0);
+  vec3 acc = vec3(0.0);
+  for (int i = 0; i < 7; i++) {
+    if (float(i) >= uLanternCount) break;
+    vec4 posRad = uLanternPosRad[i];
+    float radius = posRad.w;
+    if (radius <= 0.01) continue;
+    vec3 toLight = posRad.xyz - worldPos;
+    float distSq = dot(toLight, toLight);
+    float radSq = radius * radius;
+    if (distSq >= radSq) continue;
+    vec4 colInt = uLanternColorInt[i];
+    if (colInt.w <= 0.005) continue;
+    float invDist = inversesqrt(max(distSq, 0.04));
+    float dist = distSq * invDist;
+    float normD = clamp(dist / radius, 0.0, 1.0);
+    float atten = pow(1.0 - normD, 1.6) * (1.0 / (1.0 + distSq * 0.008));
+    float ndl = max(dot(worldNormal, toLight * invDist), 0.16);
+    acc += colInt.rgb * (colInt.w * atten * ndl);
+  }
+  return acc * baseAlbedo * 0.31830989;
+}
 
 float ghibliHash21(vec2 p) {
   vec2 q = fract(p * vec2(127.1, 311.7));
@@ -749,7 +797,6 @@ function attachGhibliGouacheShader(
           varying float vNightGlow;
           varying float vCraftMatId;
         #endif
-        uniform float uNightFactor;
         uniform float uBrushScale;
         uniform float uBrushStrength;
         uniform float uTerminatorWarmth;
@@ -857,6 +904,11 @@ function attachGhibliGouacheShader(
             diffuseColor.rgb,
             uTerminatorWarmth,
             uShadowCoolTint
+          );
+          outgoingLight += computeGhibliNocturnalLanternLight(
+            normalW,
+            vGhibliWorldPos,
+            diffuseColor.rgb
           );
           outgoingLight = applyGhibliAerialPerspective(outgoingLight, vGhibliWorldPos, uAerialScale);
         }
@@ -1129,6 +1181,22 @@ const _packedWindDepthMatCache = new WeakMap<
   GhibliShaderUniforms,
   Map<string, THREE.MeshDepthMaterial>
 >()
+
+/**
+ * Disposes and clears cached wind-synced `MeshDepthMaterial`s bound to `sharedUniforms`
+ * so unmount/renderer switches never leak WebGL shader programs.
+ */
+export function disposeGhibliPackedWindDepthMaterials(
+  sharedUniforms?: GhibliShaderUniforms
+): void {
+  const active = sharedUniforms ?? _fallbackSharedUniforms
+  if (!active) return
+  const bucket = _packedWindDepthMatCache.get(active)
+  if (!bucket) return
+  bucket.forEach((mat) => mat.dispose())
+  bucket.clear()
+  _packedWindDepthMatCache.delete(active)
+}
 
 /**
  * Returns a cached `THREE.MeshDepthMaterial` whose vertex shader applies the exact

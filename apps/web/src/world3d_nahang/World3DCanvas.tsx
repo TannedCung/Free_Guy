@@ -16,9 +16,11 @@ import type { LandmarkAnchor, NaHangWorldModel } from './core/worldTypes'
 import { getNaHangWorldModel } from './core/worldModel'
 import {
   createGhibliShaderUniforms,
+  disposeGhibliPackedWindDepthMaterials,
   enforceGhibliGouacheMaterial,
   type NaHangTerrainAccess,
 } from './GhibliMaterials'
+import { getSharedGlbAssetRegistry } from './SharedGlbAssetRegistry'
 import { createNaHangTerrainSystem } from './TerrainShader'
 import { createNaHangWaterAndHydraulics } from './WaterAndHydraulics'
 import { createNaHangForestsAndMeadows } from './ForestsAndMeadows'
@@ -1093,24 +1095,30 @@ export function World3DCanvas({
     const initH = host.clientHeight || 768
     const initTier: 'fast' | 'balanced' | 'high' = isCaptureMode ? 'high' : qualityTierRef.current
     const isConstrainedGpu = !isCaptureMode && detectSoftwareOrConstrainedGpu()
-    const initDpr = isCaptureMode
-      ? 1
-      : initTier === 'fast'
-        ? 0.75
-        : initTier === 'balanced'
-          ? 1.0
-          : Math.min(window.devicePixelRatio || 1, 1.25)
+    const rawDeviceDpr = window.devicePixelRatio || 1
+    // Never combine 4x hardware MSAA + DPR > 1.0 on integrated GPUs:
+    // HiDPI displays (>= 1.5x) rely on native pixel density with antialias:false;
+    // standard 1x displays keep 4x MSAA strictly at DPR <= 1.0.
+    const useHardwareMsaa =
+      isCaptureMode || (initTier !== 'fast' && !isConstrainedGpu && rawDeviceDpr < 1.5)
+    const resolveTierDpr = (tier: 'fast' | 'balanced' | 'high'): number => {
+      if (isCaptureMode) return 1
+      if (tier === 'fast') return 0.75
+      if (tier === 'balanced') return 1.0
+      return useHardwareMsaa ? 1.0 : Math.min(window.devicePixelRatio || 1, 1.5)
+    }
+    const initDpr = resolveTierDpr(initTier)
 
     const renderer = new THREE.WebGLRenderer({
-      antialias: initTier !== 'fast' && !isConstrainedGpu,
+      antialias: useHardwareMsaa,
       powerPreference: 'high-performance',
       preserveDrawingBuffer: isCaptureMode,
     })
     renderer.setSize(initW, initH)
     renderer.setPixelRatio(initDpr)
     renderer.shadowMap.enabled = initTier !== 'fast'
-    renderer.shadowMap.type = initTier === 'high' ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap
-    renderer.shadowMap.autoUpdate = initTier === 'high'
+    renderer.shadowMap.type = THREE.PCFShadowMap
+    renderer.shadowMap.autoUpdate = false
     renderer.toneMapping = THREE.ACESFilmicToneMapping
     renderer.toneMappingExposure = 1.06
     renderer.outputColorSpace = THREE.SRGBColorSpace
@@ -2155,46 +2163,58 @@ export function World3DCanvas({
     let lowFpsConsecutiveWindows = 0
     let subscaleConsecutiveWindows = 0
     let shadowWarmupFrames = 2
-    let shadowFrameCounter = 0
-    const _lastShadowCamPos = new THREE.Vector3(Infinity, Infinity, Infinity)
     let lastShadowDiurnal = ''
     let lastShadowWeather = ''
+    let lastShadowCutaway01 = -1
+    let lastShadowGateLift01 = -1
 
     const syncShadowUpdateCadence = (forceUpdate = false): void => {
-      if (!renderer.shadowMap.enabled || renderer.shadowMap.autoUpdate) return
-      shadowFrameCounter = (shadowFrameCounter + 1) | 0
+      if (!renderer.shadowMap.enabled) return
       const curDiurnal = skySys.getDiurnalPreset()
       const curWeather = skySys.getWeather()
+      const mech = assemblySys.mechanics.snapshot
+      const frustumUpdated = skySys.syncShadowCameraToFocus(controls.target, forceUpdate)
+      const mechanicsChanged =
+        Math.abs(mech.cutawayAmount01 - lastShadowCutaway01) > 0.015 ||
+        Math.abs(mech.damGateLift01 - lastShadowGateLift01) > 0.015
       if (
         forceUpdate ||
+        frustumUpdated ||
         shadowWarmupFrames > 0 ||
-        shadowFrameCounter % 12 === 0 ||
-        camera.position.distanceToSquared(_lastShadowCamPos) > 64.0 ||
         curDiurnal !== lastShadowDiurnal ||
-        curWeather !== lastShadowWeather
+        curWeather !== lastShadowWeather ||
+        mechanicsChanged
       ) {
         renderer.shadowMap.needsUpdate = true
         if (shadowWarmupFrames > 0) shadowWarmupFrames--
-        _lastShadowCamPos.copy(camera.position)
         lastShadowDiurnal = curDiurnal
         lastShadowWeather = curWeather
+        lastShadowCutaway01 = mech.cutawayAmount01
+        lastShadowGateLift01 = mech.damGateLift01
       }
     }
 
     const shadowRecompileMats = new Set<THREE.Material>()
+    let appliedQualityTier: 'fast' | 'balanced' | 'high' = initTier
+
+    // Mount-time initialization for subsystems that do not accept `qualityTier` in their constructor
+    // (avoids redundantly re-applying tier onto skySys/assemblySys/detailKitSys/vividPondsSys/kineticSys/avatarSys).
+    sharedUniforms.uQualityLevel.value = initTier === 'fast' ? 0 : initTier === 'balanced' ? 1 : 2
+    foliageSys.applyQualityTier?.(initTier)
+    sunbeamsSys.applyQualityTier(initTier)
+    recordAndSetGroupShadows(avatarSys.group, initTier === 'high')
+    recordAndSetGroupShadows(kineticSys.group, initTier === 'high')
 
     const applySceneQualityTier = (rawTier: 'fast' | 'balanced' | 'high'): void => {
+      const tier: 'fast' | 'balanced' | 'high' = isCaptureMode ? 'high' : rawTier
+      if (tier === appliedQualityTier && !balancedSubscaled) {
+        return
+      }
+      appliedQualityTier = tier
       balancedSubscaled = false
       lowFpsConsecutiveWindows = 0
       subscaleConsecutiveWindows = 0
-      const tier: 'fast' | 'balanced' | 'high' = isCaptureMode ? 'high' : rawTier
-      const targetDpr = isCaptureMode
-        ? 1
-        : tier === 'fast'
-          ? 0.75
-          : tier === 'balanced'
-            ? 1.0
-            : Math.min(window.devicePixelRatio || 1, 1.25)
+      const targetDpr = resolveTierDpr(tier)
       if (renderer.getPixelRatio() !== targetDpr) {
         renderer.setPixelRatio(targetDpr)
         const w = host.clientWidth || 1360
@@ -2208,10 +2228,10 @@ export function World3DCanvas({
       const prevShadowEnabled = renderer.shadowMap.enabled
       const prevShadowType = renderer.shadowMap.type
       const nextShadowEnabled = tier !== 'fast'
-      const nextShadowType = tier === 'high' ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap
+      const nextShadowType = THREE.PCFShadowMap
       renderer.shadowMap.enabled = nextShadowEnabled
       renderer.shadowMap.type = nextShadowType
-      renderer.shadowMap.autoUpdate = tier === 'high'
+      renderer.shadowMap.autoUpdate = false
 
       // Only mark unique shadow-receiving MeshStandardMaterials for shader recompile when
       // a shadow-map shader define (`USE_SHADOWMAP` or `SHADOWMAP_TYPE_*`) actually changes.
@@ -2260,7 +2280,6 @@ export function World3DCanvas({
     }
 
     applyQualityTierRef.current = applySceneQualityTier
-    applySceneQualityTier(qualityTierRef.current)
 
     const worldVfxFrameScratch: GhibliWorldVfxFrame = {
       cameraPos: camera.position,
@@ -2354,19 +2373,19 @@ export function World3DCanvas({
       controls.target.set(tx, ty, tz)
       camera.lookAt(controls.target)
       controls.update()
-      renderer.shadowMap.needsUpdate = true
+      syncShadowUpdateCadence(true)
     }
     window.__naHangSetTimePreset = (tod: DiurnalPresetId) => {
       skySys.setDiurnalPreset(tod, true)
       setDiurnal(tod)
       stepWorldSystems(0, simElapsedSec)
-      renderer.shadowMap.needsUpdate = true
+      syncShadowUpdateCadence(true)
     }
     window.__naHangSetWeather = (wth: NaHangWeatherId) => {
       skySys.setWeather(wth, true)
       setWeather(wth)
       stepWorldSystems(0, simElapsedSec)
-      renderer.shadowMap.needsUpdate = true
+      syncShadowUpdateCadence(true)
     }
     window.__naHangSetAtmosphere = (
       nextDiurnal?: DiurnalPresetId,
@@ -2382,9 +2401,8 @@ export function World3DCanvas({
         setWeather(nextWeather)
       }
       stepWorldSystems(immediate ? 1 / 60 : 0, simElapsedSec)
-      renderer.shadowMap.needsUpdate = true
+      syncShadowUpdateCadence(true)
       if (immediate) {
-        syncShadowUpdateCadence(true)
         renderFrame()
       }
     }
@@ -2884,6 +2902,22 @@ export function World3DCanvas({
     let pointerDownY = 0
     let lastHoverMs = 0
     let lastGroundClickMs = 0
+    let cachedCanvasRect: DOMRect | null = null
+    let lastCursorStyle = ''
+
+    const setCanvasCursor = (nextCursor: string): void => {
+      if (nextCursor !== lastCursorStyle) {
+        lastCursorStyle = nextCursor
+        renderer.domElement.style.cursor = nextCursor
+      }
+    }
+
+    const getCanvasRect = (): DOMRect => {
+      if (!cachedCanvasRect) {
+        cachedCanvasRect = renderer.domElement.getBoundingClientRect()
+      }
+      return cachedCanvasRect
+    }
 
     const onPointerDown = (ev: PointerEvent): void => {
       pointerDownX = ev.clientX
@@ -2903,14 +2937,15 @@ export function World3DCanvas({
     }
 
     const onPointerMove = (ev: PointerEvent): void => {
+      if (ev.buttons !== 0) return
       const now = performance.now()
       if (now - lastHoverMs < 50) return // Throttle hover picking to 20 Hz
       lastHoverMs = now
       if (dropModeRef.current) {
-        renderer.domElement.style.cursor = 'crosshair'
+        setCanvasCursor('crosshair')
         return
       }
-      const rect = renderer.domElement.getBoundingClientRect()
+      const rect = getCanvasRect()
       const ndcX = ((ev.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1
       const ndcY = -(((ev.clientY - rect.top) / Math.max(1, rect.height)) * 2 - 1)
 
@@ -2928,7 +2963,7 @@ export function World3DCanvas({
         ) {
           playerSys.setDropPreviewPoint({ x: _dropHit.x, z: _dropHit.z })
         }
-        renderer.domElement.style.cursor = 'crosshair'
+        setCanvasCursor('crosshair')
         return
       }
 
@@ -2946,18 +2981,19 @@ export function World3DCanvas({
           ? null
           : assemblySys.pickLandmarkAtNDC(ndcX, ndcY, camera, 0.055)
       if (hitArtisan || hitAv || hitFauna || hitHotspot || hitLm) {
-        renderer.domElement.style.cursor = 'pointer'
+        setCanvasCursor('pointer')
       } else if (isControllingPlayerRef.current && wizardStepRef.current === 'closed') {
-        renderer.domElement.style.cursor = 'default'
+        setCanvasCursor('default')
       } else {
-        renderer.domElement.style.cursor = 'grab'
+        setCanvasCursor('grab')
       }
     }
 
     const onPointerUp = (ev: PointerEvent): void => {
       if (ev.button !== 0) return
       if (Math.hypot(ev.clientX - pointerDownX, ev.clientY - pointerDownY) > 6) return
-      const rect = renderer.domElement.getBoundingClientRect()
+      cachedCanvasRect = renderer.domElement.getBoundingClientRect()
+      const rect = cachedCanvasRect
       const ndcX = ((ev.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1
       const ndcY = -(((ev.clientY - rect.top) / Math.max(1, rect.height)) * 2 - 1)
 
@@ -3191,14 +3227,34 @@ export function World3DCanvas({
       pressedKeys.delete(ev.key.toLowerCase())
     }
 
-    const onResize = (): void => {
+    let lastResizeW = initW
+    let lastResizeH = initH
+    let resizeRafId = 0
+
+    const applyResizeNow = (): void => {
+      resizeRafId = 0
+      if (effectDisposed) return
       const w = host.clientWidth || 1360
       const h = host.clientHeight || 768
+      cachedCanvasRect = renderer.domElement.getBoundingClientRect()
+      if (w === lastResizeW && h === lastResizeH) return
+      lastResizeW = w
+      lastResizeH = h
       camera.aspect = w / h
       camera.updateProjectionMatrix()
       renderer.setSize(w, h)
       postProcessSys.setSize(w, h, renderer.getPixelRatio())
+      cachedCanvasRect = renderer.domElement.getBoundingClientRect()
     }
+
+    const onResize = (): void => {
+      if (resizeRafId !== 0) return
+      resizeRafId = requestAnimationFrame(applyResizeNow)
+    }
+
+    const resizeObserver =
+      typeof ResizeObserver !== 'undefined' ? new ResizeObserver(onResize) : null
+    resizeObserver?.observe(host)
 
     const onGlobalUserGesture = (ev: Event): void => {
       if (isCaptureMode) return
@@ -3529,6 +3585,12 @@ export function World3DCanvas({
     }
 
     let lastCompassHeadingTenth = NaN
+    let lastMechWheelRpm = NaN
+    let lastMechHearthTempC = NaN
+    let lastMechTurbineRpm = NaN
+    let lastMechAnvilStrikes = -1
+    let lastPlayerTelKey = ''
+    let lastDevTelKey = ''
 
     const animate = (nowMs: number): void => {
       if (isRuntimeHeadless) {
@@ -3583,21 +3645,48 @@ export function World3DCanvas({
         }
       }
 
-      // Throttled Player & Coupled Mechanics Telemetry HUD (`~4.5 Hz` UI, `<= 0.7 Hz` API)
+      // Throttled Player & Coupled Mechanics Telemetry HUD (`~4.5 Hz` UI, dirty-checked for 0 idle re-renders)
       playerTelAccumMs += rawDt * 1000
       if (playerTelAccumMs >= 220) {
         playerTelAccumMs = 0
         if (mechanicsOpenRef.current) {
-          setMechHudReadout({
-            wheelRpm: Math.round(mechSnap.wheelRpm * 10) / 10,
-            hearthTempC: mechSnap.hearthTempCelsius,
-            turbineRpm: Math.round(mechSnap.turbineRpm * 10) / 10,
-            anvilStrikes: mechSnap.anvilImpactCount,
-          })
+          const nextWheelRpm = Math.round(mechSnap.wheelRpm * 10) / 10
+          const nextHearthTempC = mechSnap.hearthTempCelsius
+          const nextTurbineRpm = Math.round(mechSnap.turbineRpm * 10) / 10
+          const nextAnvilStrikes = mechSnap.anvilImpactCount
+          if (
+            nextWheelRpm !== lastMechWheelRpm ||
+            nextHearthTempC !== lastMechHearthTempC ||
+            nextTurbineRpm !== lastMechTurbineRpm ||
+            nextAnvilStrikes !== lastMechAnvilStrikes
+          ) {
+            lastMechWheelRpm = nextWheelRpm
+            lastMechHearthTempC = nextHearthTempC
+            lastMechTurbineRpm = nextTurbineRpm
+            lastMechAnvilStrikes = nextAnvilStrikes
+            setMechHudReadout({
+              wheelRpm: nextWheelRpm,
+              hearthTempC: nextHearthTempC,
+              turbineRpm: nextTurbineRpm,
+              anvilStrikes: nextAnvilStrikes,
+            })
+          }
         }
         if (playerSys.hasActivePlayer()) {
           const snap = playerSys.sampleTelemetry()
-          setPlayerTelemetry(snap)
+          if (snap) {
+            const qx = Math.round(snap.x * 10)
+            const qy = Math.round(snap.y * 10)
+            const qz = Math.round(snap.z * 10)
+            const nextPlayerTelKey = `${qx}|${qy}|${qz}|${snap.tileX}|${snap.tileY}|${snap.locationLabel}|${snap.isMoving ? 1 : 0}|${snap.isRunning ? 1 : 0}|${snap.hasDestination ? 1 : 0}|${snap.activeEmote ?? ''}`
+            if (nextPlayerTelKey !== lastPlayerTelKey) {
+              lastPlayerTelKey = nextPlayerTelKey
+              setPlayerTelemetry(snap)
+            }
+          } else if (lastPlayerTelKey !== '') {
+            lastPlayerTelKey = ''
+            setPlayerTelemetry(null)
+          }
           if (snap && onPlayerTileChangeRef.current) {
             const spec = playerSys.getPlayerSpec()
             if (
@@ -3669,26 +3758,33 @@ export function World3DCanvas({
           fpsFrames = 0
           fpsAccumMs = 0
           const audioDiag = audioSys.getDiagnostics()
-          setTelemetry({
-            fps: currentFps,
-            drawCalls: renderer.info.render.calls,
-            triangles: renderer.info.render.triangles,
-            camPos: [
-              Math.round(camera.position.x),
-              Math.round(camera.position.y),
-              Math.round(camera.position.z),
-            ],
-            kineticConcentrationPct: Math.round(kineticAudit.concentrationRatio * 1000) / 10,
-            activeSpatialVoices: audioDiag.activeSpatialVoices,
-            audioAssetsSummary:
-              (audioDiag.assetBankTotalCount ?? 0) > 0
-                ? `${audioDiag.assetBankLoadedCount ?? 0}/${audioDiag.assetBankTotalCount} .ogg`
-                : 'synth',
-            dominantHydraulicZone: audioDiag.dominantHydraulicZone,
-            musicSummary: audioDiag.musicIsResting
-              ? `${audioDiag.musicSuite} (breathing rest)`
-              : `${audioDiag.musicCueName}${audioDiag.musicUsingAsset ? ` [${audioDiag.musicAssetId}.ogg]` : ''}`,
-          })
+          const nextCalls = renderer.info.render.calls
+          const nextTris = renderer.info.render.triangles
+          const camX = Math.round(camera.position.x)
+          const camY = Math.round(camera.position.y)
+          const camZ = Math.round(camera.position.z)
+          const nextAudioAssets =
+            (audioDiag.assetBankTotalCount ?? 0) > 0
+              ? `${audioDiag.assetBankLoadedCount ?? 0}/${audioDiag.assetBankTotalCount} .ogg`
+              : 'synth'
+          const nextMusic = audioDiag.musicIsResting
+            ? `${audioDiag.musicSuite} (breathing rest)`
+            : `${audioDiag.musicCueName}${audioDiag.musicUsingAsset ? ` [${audioDiag.musicAssetId}.ogg]` : ''}`
+          const nextDevTelKey = `${currentFps}|${nextCalls}|${nextTris}|${camX}|${camY}|${camZ}|${audioDiag.activeSpatialVoices}|${nextAudioAssets}|${audioDiag.dominantHydraulicZone}|${nextMusic}`
+          if (nextDevTelKey !== lastDevTelKey) {
+            lastDevTelKey = nextDevTelKey
+            setTelemetry({
+              fps: currentFps,
+              drawCalls: nextCalls,
+              triangles: nextTris,
+              camPos: [camX, camY, camZ],
+              kineticConcentrationPct: Math.round(kineticAudit.concentrationRatio * 1000) / 10,
+              activeSpatialVoices: audioDiag.activeSpatialVoices,
+              audioAssetsSummary: nextAudioAssets,
+              dominantHydraulicZone: audioDiag.dominantHydraulicZone,
+              musicSummary: nextMusic,
+            })
+          }
         }
       }
     }
@@ -3766,6 +3862,11 @@ export function World3DCanvas({
         cancelAnimationFrame(rafId)
         rafId = 0
       }
+      if (resizeRafId !== 0) {
+        cancelAnimationFrame(resizeRafId)
+        resizeRafId = 0
+      }
+      resizeObserver?.disconnect()
       if (headlessTimerId !== null) {
         window.clearInterval(headlessTimerId)
         headlessTimerId = null
@@ -3822,8 +3923,11 @@ export function World3DCanvas({
       waterSys.dispose()
       terrainSys.dispose()
       skySys.dispose()
+      disposeGhibliPackedWindDepthMaterials(sharedUniforms)
+      getSharedGlbAssetRegistry(sharedUniforms).dispose()
       controls.dispose()
       renderer.dispose()
+      renderer.forceContextLoss()
       if (renderer.domElement.parentElement === host) {
         host.removeChild(renderer.domElement)
       }

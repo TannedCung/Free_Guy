@@ -197,12 +197,43 @@ function pointInPolygonXZ(x: number, z: number, poly: readonly Vec2XZ[]): boolea
   return inside
 }
 
-function closestPointOnPolyline(
+interface PolylineHitScratch {
+  dist: number
+  station: number
+  cx: number
+  cz: number
+  tx: number
+  tz: number
+  signedLeft: number
+}
+
+const _barrierHitScratch: PolylineHitScratch = {
+  dist: 0,
+  station: 0,
+  cx: 0,
+  cz: 0,
+  tx: 1,
+  tz: 0,
+  signedLeft: 0,
+}
+
+const _flowHitScratch: PolylineHitScratch = {
+  dist: 0,
+  station: 0,
+  cx: 0,
+  cz: 0,
+  tx: 1,
+  tz: 0,
+  signedLeft: 0,
+}
+
+function closestPointOnPolylineInto(
   x: number,
   z: number,
   pts: readonly Vec2XZ[],
   cumLen: readonly number[],
-): { dist: number; station: number; cx: number; cz: number; tx: number; tz: number; signedLeft: number } {
+  out: PolylineHitScratch,
+): PolylineHitScratch {
   let bestD2 = Infinity
   let bestStation = 0
   let bestCx = pts[0][0]
@@ -238,15 +269,31 @@ function closestPointOnPolyline(
       bestLeft = ex * bestTz - ez * bestTx
     }
   }
-  return {
-    dist: Math.sqrt(bestD2),
-    station: bestStation,
-    cx: bestCx,
-    cz: bestCz,
-    tx: bestTx,
-    tz: bestTz,
-    signedLeft: bestLeft,
-  }
+  out.dist = Math.sqrt(bestD2)
+  out.station = bestStation
+  out.cx = bestCx
+  out.cz = bestCz
+  out.tx = bestTx
+  out.tz = bestTz
+  out.signedLeft = bestLeft
+  return out
+}
+
+function closestPointOnPolyline(
+  x: number,
+  z: number,
+  pts: readonly Vec2XZ[],
+  cumLen: readonly number[],
+): PolylineHitScratch {
+  return closestPointOnPolylineInto(x, z, pts, cumLen, {
+    dist: 0,
+    station: 0,
+    cx: 0,
+    cz: 0,
+    tx: 1,
+    tz: 0,
+    signedLeft: 0,
+  })
 }
 
 function polylineCumLengths(pts: readonly Vec2XZ[]): number[] {
@@ -1534,8 +1581,28 @@ export function createNaHangWorldModel(
   // --- 7. Pre-Bake 257x257 Float32Array Heightfield LUT (With 0.0m Cross-Slope Road Grading) ---
   const heightLut = new Float32Array(HEIGHT_LUT_N * HEIGHT_LUT_N)
 
-  const nearestRoadSample = (x: number, z: number, rd: RoadCorridor) => {
-    if (x < rd.bbox[0] || z < rd.bbox[1] || x > rd.bbox[2] || z > rd.bbox[3]) return null
+  const _roadSampleScratch = {
+    dist: 0,
+    cx: 0,
+    cz: 0,
+    sample: {
+      x: 0,
+      z: 0,
+      y: 0,
+      stationM: 0,
+      dirX: 1,
+      dirZ: 0,
+      onDeck: false,
+    },
+  }
+
+  const nearestRoadSampleInto = (
+    x: number,
+    z: number,
+    rd: RoadCorridor,
+    out: typeof _roadSampleScratch,
+  ): boolean => {
+    if (x < rd.bbox[0] || z < rd.bbox[1] || x > rd.bbox[2] || z > rd.bbox[3]) return false
     let bestD2 = Infinity
     let bestIdx = 0
     const sArr = rd.samples
@@ -1571,28 +1638,42 @@ export function createNaHangWorldModel(
     const vz = bz - az
     const l2 = vx * vx + vz * vz
     if (l2 < 1e-8) {
-      return { dist: Math.sqrt(bestD2), sample: sArr[bestIdx], cx: ax, cz: az }
+      const s = sArr[bestIdx]
+      out.dist = Math.sqrt(bestD2)
+      out.cx = ax
+      out.cz = az
+      out.sample.x = s.x
+      out.sample.z = s.z
+      out.sample.y = s.y
+      out.sample.stationM = s.stationM
+      out.sample.dirX = s.dirX
+      out.sample.dirZ = s.dirZ
+      out.sample.onDeck = s.onDeck
+      return true
     }
     const t = clamp(((x - ax) * vx + (z - az) * vz) / l2, 0, 1)
     const cx = ax + vx * t
     const cz = az + vz * t
-    const dist = Math.hypot(x - cx, z - cz)
-    const y = lerp(sArr[i0].y, sArr[i1].y, t)
-    const stationM = lerp(sArr[i0].stationM, sArr[i1].stationM, t)
-    const onDeck = sArr[i0].onDeck || sArr[i1].onDeck
+    out.dist = Math.hypot(x - cx, z - cz)
+    out.cx = cx
+    out.cz = cz
+    out.sample.x = cx
+    out.sample.z = cz
+    out.sample.y = lerp(sArr[i0].y, sArr[i1].y, t)
+    out.sample.stationM = lerp(sArr[i0].stationM, sArr[i1].stationM, t)
+    out.sample.dirX = sArr[bestIdx].dirX
+    out.sample.dirZ = sArr[bestIdx].dirZ
+    out.sample.onDeck = sArr[i0].onDeck || sArr[i1].onDeck
+    return true
+  }
+
+  const nearestRoadSample = (x: number, z: number, rd: RoadCorridor) => {
+    if (!nearestRoadSampleInto(x, z, rd, _roadSampleScratch)) return null
     return {
-      dist,
-      cx,
-      cz,
-      sample: {
-        x: cx,
-        z: cz,
-        y,
-        stationM,
-        dirX: sArr[bestIdx].dirX,
-        dirZ: sArr[bestIdx].dirZ,
-        onDeck,
-      },
+      dist: _roadSampleScratch.dist,
+      cx: _roadSampleScratch.cx,
+      cz: _roadSampleScratch.cz,
+      sample: { ..._roadSampleScratch.sample },
     }
   }
 
@@ -1813,22 +1894,45 @@ export function createNaHangWorldModel(
   }
 
   const isReservoirWater = (x: number, z: number): boolean => {
-    const barrierHit = closestPointOnPolyline(x, z, damWaterproofBarrier, damWaterproofBarrierCum)
+    const barrierHit = closestPointOnPolylineInto(
+      x,
+      z,
+      damWaterproofBarrier,
+      damWaterproofBarrierCum,
+      _barrierHitScratch,
+    )
     // Strict clip along true NW-SE waterproof face: NEVER overhang downstream!
     if (barrierHit.signedLeft < 0.0) return false
     return getTerrainHeight(x, z) < RESERVOIR_WATER_Y - 0.12
   }
 
   const isTailraceWater = (x: number, z: number): boolean => {
-    const barrierHit = closestPointOnPolyline(x, z, damWaterproofBarrier, damWaterproofBarrierCum)
+    const barrierHit = closestPointOnPolylineInto(
+      x,
+      z,
+      damWaterproofBarrier,
+      damWaterproofBarrierCum,
+      _barrierHitScratch,
+    )
     if (barrierHit.signedLeft >= -2.0) return false
     const tailD = sampleGrid2D(tailSdf, maskN, maskN, x, z)
     return tailD > -3.5 && getTerrainHeight(x, z) < TAILRACE_WATER_Y - 0.12
   }
 
   const getWaterKind = (x: number, z: number): WaterBodyKind => {
-    if (isReservoirWater(x, z)) return 'reservoir'
-    if (!isTailraceWater(x, z)) return null
+    const barrierHit = closestPointOnPolylineInto(
+      x,
+      z,
+      damWaterproofBarrier,
+      damWaterproofBarrierCum,
+      _barrierHitScratch,
+    )
+    if (barrierHit.signedLeft >= 0.0) {
+      return getTerrainHeight(x, z) < RESERVOIR_WATER_Y - 0.12 ? 'reservoir' : null
+    }
+    if (barrierHit.signedLeft >= -2.0) return null
+    const tailD = sampleGrid2D(tailSdf, maskN, maskN, x, z)
+    if (!(tailD > -3.5 && getTerrainHeight(x, z) < TAILRACE_WATER_Y - 0.12)) return null
     const [rx, rz] = unprojectDioramaToRealMeters(x, z)
     if (rz < 285.0 && rx < -150.0) return 'plunge_pool'
     if (rz < 295.0 && rx >= -150.0) return 'tailrace'
@@ -1836,9 +1940,21 @@ export function createNaHangWorldModel(
   }
 
   const getWaterSurfaceY = (x: number, z: number): number | null => {
-    if (isReservoirWater(x, z)) return RESERVOIR_WATER_Y
-    if (isTailraceWater(x, z)) return TAILRACE_WATER_Y
-    return null
+    const barrierHit = closestPointOnPolylineInto(
+      x,
+      z,
+      damWaterproofBarrier,
+      damWaterproofBarrierCum,
+      _barrierHitScratch,
+    )
+    if (barrierHit.signedLeft >= 0.0) {
+      return getTerrainHeight(x, z) < RESERVOIR_WATER_Y - 0.12 ? RESERVOIR_WATER_Y : null
+    }
+    if (barrierHit.signedLeft >= -2.0) return null
+    const tailD = sampleGrid2D(tailSdf, maskN, maskN, x, z)
+    return tailD > -3.5 && getTerrainHeight(x, z) < TAILRACE_WATER_Y - 0.12
+      ? TAILRACE_WATER_Y
+      : null
   }
 
   const getWaterDepth = (x: number, z: number): number => {
@@ -1863,49 +1979,56 @@ export function createNaHangWorldModel(
     const kind = getWaterKind(x, z)
     if (kind === 'reservoir') return [-0.12, 0.16]
     if (kind === 'plunge_pool') return flowDir
-    const hit = closestPointOnPolyline(x, z, riverCenterWorld, riverCenterCum)
+    const hit = closestPointOnPolylineInto(x, z, riverCenterWorld, riverCenterCum, _flowHitScratch)
     return [hit.tx, hit.tz]
   }
 
   const queryRoadNearest = (x: number, z: number): RoadQueryHit => {
     let bestDist = Infinity
-    let bestHit: RoadQueryHit = {
-      corridorId: null,
-      distanceM: Infinity,
-      stationM: 0,
-      roadY: getTerrainHeight(x, z),
-      closestXZ: [x, z],
-      tangentXZ: [1, 0],
-      onDeck: false,
-    }
-    for (const rd of roadList) {
-      const hit = nearestRoadSample(x, z, rd)
-      if (hit && hit.dist < bestDist) {
-        bestDist = hit.dist
-        bestHit = {
-          corridorId: rd.id,
-          distanceM: hit.dist,
-          stationM: hit.sample.stationM,
-          roadY: hit.sample.y + ROAD_SURFACE_OFFSET,
-          closestXZ: [hit.cx, hit.cz],
-          tangentXZ: [hit.sample.dirX, hit.sample.dirZ],
-          onDeck: hit.sample.onDeck,
-        }
+    let bestCorridorId: RoadCorridor['id'] | null = null
+    let bestStationM = 0
+    let bestRoadY = getTerrainHeight(x, z)
+    let bestCx = x
+    let bestCz = z
+    let bestDirX = 1
+    let bestDirZ = 0
+    let bestOnDeck = false
+    for (let i = 0; i < roadList.length; i++) {
+      const rd = roadList[i]
+      if (nearestRoadSampleInto(x, z, rd, _roadSampleScratch) && _roadSampleScratch.dist < bestDist) {
+        bestDist = _roadSampleScratch.dist
+        bestCorridorId = rd.id
+        bestStationM = _roadSampleScratch.sample.stationM
+        bestRoadY = _roadSampleScratch.sample.y + ROAD_SURFACE_OFFSET
+        bestCx = _roadSampleScratch.cx
+        bestCz = _roadSampleScratch.cz
+        bestDirX = _roadSampleScratch.sample.dirX
+        bestDirZ = _roadSampleScratch.sample.dirZ
+        bestOnDeck = _roadSampleScratch.sample.onDeck
       }
     }
-    return bestHit
+    return {
+      corridorId: bestCorridorId,
+      distanceM: bestDist,
+      stationM: bestStationM,
+      roadY: bestRoadY,
+      closestXZ: [bestCx, bestCz],
+      tangentXZ: [bestDirX, bestDirZ],
+      onDeck: bestOnDeck,
+    }
   }
 
   const getWalkableHeight = (x: number, z: number): number => {
     const terrH = getTerrainHeight(x, z)
-    for (const rd of roadList) {
-      const hit = nearestRoadSample(x, z, rd)
-      if (!hit || hit.dist > rd.flatHalfW + 0.5) continue
-      if (hit.sample.onDeck) {
-        return hit.sample.y
+    for (let i = 0; i < roadList.length; i++) {
+      const rd = roadList[i]
+      if (!nearestRoadSampleInto(x, z, rd, _roadSampleScratch)) continue
+      if (_roadSampleScratch.dist > rd.flatHalfW + 0.5) continue
+      if (_roadSampleScratch.sample.onDeck) {
+        return _roadSampleScratch.sample.y
       }
       if (rd.id === 'dam_crest_road') {
-        const wDam = computeDam3dCrestCapWeight(hit.cx, hit.cz)
+        const wDam = computeDam3dCrestCapWeight(_roadSampleScratch.cx, _roadSampleScratch.cz)
         if (wDam > 0.05) {
           return lerp(terrH, DAM_CREST_Y, quinticSmooth01((wDam - 0.05) / 0.45))
         }

@@ -361,6 +361,7 @@ namespace FreeGuy.Simulation
         private bool _isHeadlessMode;
         private int _savedVSyncCount = 1;
         private bool _savedVSyncCaptured;
+        private string _lastEmittedRosterJson;
 
         public bool IsCutawayOpen => coupledWorkshop != null ? coupledWorkshop.IsCutawayOpen : _cutawayOpen;
         public float CurrentSluiceOpening => coupledWorkshop != null ? coupledWorkshop.SluiceOpening : _sluiceOpening01;
@@ -440,16 +441,16 @@ namespace FreeGuy.Simulation
                     urpAsset.renderScale = normalized == "balanced_low" ? 0.85f : 1.0f;
                     urpAsset.msaaSampleCount = 1;
                     urpAsset.supportsHDR = false;
-                    urpAsset.shadowDistance = normalized == "balanced_low" ? 135f : 160f;
+                    urpAsset.shadowDistance = normalized == "balanced_low" ? 115f : 140f;
                     urpAsset.shadowCascadeCount = 1;
                 }
                 else
                 {
                     urpAsset.renderScale = 1.0f;
-                    urpAsset.msaaSampleCount = 2;
-                    urpAsset.supportsHDR = true;
-                    urpAsset.shadowDistance = 520f;
-                    urpAsset.shadowCascadeCount = 3;
+                    urpAsset.msaaSampleCount = 1;
+                    urpAsset.supportsHDR = false;
+                    urpAsset.shadowDistance = 240f;
+                    urpAsset.shadowCascadeCount = 2;
                 }
             }
 
@@ -543,6 +544,7 @@ namespace FreeGuy.Simulation
             _heightSampler = new WorldHeightSampler(rawBytes, _manifest);
 
             ResolveWorkshopAndSceneryRefs();
+            DisableSmallInteriorWorkshopShadows();
             if (atmosphereController != null &&
                 _manifest.breeze_and_komorebi != null &&
                 _manifest.breeze_and_komorebi.windField != null)
@@ -702,6 +704,7 @@ namespace FreeGuy.Simulation
         private void ResolveBridgeSubsystemRefs()
         {
             ResolveWorkshopAndSceneryRefs();
+            DisableSmallInteriorWorkshopShadows();
             if (cameraDirector == null)
             {
                 cameraDirector = GetComponent<FreeGuyCameraDirector>() ?? FindFirstObjectByType<FreeGuyCameraDirector>();
@@ -1756,6 +1759,7 @@ namespace FreeGuy.Simulation
         public void SetCutawayMode(string flag)
         {
             ResolveWorkshopAndSceneryRefs();
+            DisableSmallInteriorWorkshopShadows();
 
             string cleaned = string.IsNullOrEmpty(flag) ? "" : flag.Trim().ToLowerInvariant();
             if (cleaned == "toggle")
@@ -1782,6 +1786,7 @@ namespace FreeGuy.Simulation
         public void ToggleCutawayMode()
         {
             ResolveWorkshopAndSceneryRefs();
+            DisableSmallInteriorWorkshopShadows();
             _lastCutawayCommandTime = Time.unscaledTime;
 
             if (coupledWorkshop != null)
@@ -1808,6 +1813,7 @@ namespace FreeGuy.Simulation
             }
 
             ResolveWorkshopAndSceneryRefs();
+            DisableSmallInteriorWorkshopShadows();
 
             if (!float.TryParse(ratioStr.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out float parsed))
             {
@@ -1844,6 +1850,7 @@ namespace FreeGuy.Simulation
             }
 
             ResolveWorkshopAndSceneryRefs();
+            DisableSmallInteriorWorkshopShadows();
 
             bool immediate = false;
             string canonical = FreeGuyCameraDirector.NormalizeStationId(stationId, ref immediate);
@@ -3349,8 +3356,61 @@ namespace FreeGuy.Simulation
             }
 
             _rosterJsonSb.Append("]}");
-            FreeGuyJS_EmitEvent("sim_roster", _rosterJsonSb.ToString());
+            string rosterPayload = _rosterJsonSb.ToString();
+            if (string.Equals(rosterPayload, _lastEmittedRosterJson, StringComparison.Ordinal))
+            {
+                return;
+            }
+            _lastEmittedRosterJson = rosterPayload;
+            FreeGuyJS_EmitEvent("sim_roster", rosterPayload);
 #endif
+        }
+
+        private static readonly string[] SmallInteriorShadowPartSubstrings =
+        {
+            "SawFeedPawl",
+            "SawPitmanRod",
+            "SawRatchetWheel",
+            "SawZCrankWheel",
+            "SawLogCarriage",
+            "SawPinionCountershaft",
+            "TripHammerHelve",
+            "ForgeCamShaft",
+            "HearthEmberCore",
+            "HotIronBillet",
+            "BellowsLeftPitmanRod",
+            "BellowsRightPitmanRod",
+            "BellowsRightLeaf",
+            "BellowsRightAccordion",
+            "BellowsLeftLeaf",
+            "BellowsLeftAccordion",
+            "SluiceHandwheel",
+            "LanternPivot",
+            "HookBlock",
+            "FrancisRotor",
+            "PowerhouseTurbineHallInterior"
+        };
+
+        private void DisableSmallInteriorWorkshopShadows()
+        {
+            MeshRenderer[] allRenderers = FindObjectsByType<MeshRenderer>(FindObjectsInactive.Include, FindObjectsSortMode.None);
+            for (int i = 0; i < allRenderers.Length; i++)
+            {
+                MeshRenderer mr = allRenderers[i];
+                if (mr == null || mr.shadowCastingMode == ShadowCastingMode.Off)
+                {
+                    continue;
+                }
+                string goName = mr.gameObject.name;
+                for (int k = 0; k < SmallInteriorShadowPartSubstrings.Length; k++)
+                {
+                    if (goName.IndexOf(SmallInteriorShadowPartSubstrings[k], StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        mr.shadowCastingMode = ShadowCastingMode.Off;
+                        break;
+                    }
+                }
+            }
         }
 
         private static void AppendFixed2(StringBuilder sb, float value)

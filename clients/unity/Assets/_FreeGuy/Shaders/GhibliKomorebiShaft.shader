@@ -39,11 +39,17 @@ Shader "FreeGuy/GhibliKomorebiShaft"
 
             #include "Includes/GhibliLighting.hlsl"
 
+            #if defined(UNITY_INSTANCING_ENABLED) || defined(UNITY_PROCEDURAL_INSTANCING_ENABLED) || defined(UNITY_STEREO_INSTANCING_ENABLED)
             UNITY_INSTANCING_BUFFER_START(Props)
                 UNITY_DEFINE_INSTANCED_PROP(float4, _BaseColor)
             UNITY_INSTANCING_BUFFER_END(Props)
+            #define GHIBLI_KOMOREBI_BASE_COLOR() UNITY_ACCESS_INSTANCED_PROP(Props, _BaseColor)
+            #endif
 
             CBUFFER_START(UnityPerMaterial)
+            #if !defined(UNITY_INSTANCING_ENABLED) && !defined(UNITY_PROCEDURAL_INSTANCING_ENABLED) && !defined(UNITY_STEREO_INSTANCING_ENABLED)
+                float4 _BaseColor;
+            #endif
                 float _ShaftOpacity;
                 float _FresnelPower;
                 float _LeafShutterSpeed;
@@ -53,6 +59,10 @@ Shader "FreeGuy/GhibliKomorebiShaft"
                 float _NearFadeEnd;
                 float _IsPollenMote;
             CBUFFER_END
+
+            #ifndef GHIBLI_KOMOREBI_BASE_COLOR
+            #define GHIBLI_KOMOREBI_BASE_COLOR() _BaseColor
+            #endif
 
             struct Attributes
             {
@@ -190,7 +200,7 @@ Shader "FreeGuy/GhibliKomorebiShaft"
             half4 frag(Varyings IN) : SV_Target
             {
                 UNITY_SETUP_INSTANCE_ID(IN);
-                float4 instTint = UNITY_ACCESS_INSTANCED_PROP(Props, _BaseColor);
+                float4 instTint = GHIBLI_KOMOREBI_BASE_COLOR();
 
                 float3 sunDir = GhibliResolveSunDir();
                 half3 sunCol = GhibliResolveSunColor();

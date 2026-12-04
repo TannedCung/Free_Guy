@@ -2662,8 +2662,9 @@ function buildGhibliTerrainGroundingSystem(inp: GroundingSystemInputs): THREE.Gr
   })
 
   // Shared organic Studio Ghibli geometries (disposed automatically via `root.traverse` on unmount)
-  const lobeGeo = new THREE.DodecahedronGeometry(1.0, 1)
-  const boulderGeo = new THREE.DodecahedronGeometry(1.0, 1)
+  // Icosahedron(1, 1) has 80 equilateral facets (vs Dodecahedron(1, 1)'s 120) — smoother painterly boulders/shrubs at -33% tris
+  const lobeGeo = new THREE.IcosahedronGeometry(1.0, 1)
+  const boulderGeo = new THREE.IcosahedronGeometry(1.0, 1)
   const flagstoneGeos = [
     createOrganicFlagstoneGeo(101),
     createOrganicFlagstoneGeo(211),
@@ -8120,7 +8121,7 @@ export function assembleNaHangWorld(options: WorldAssemblyOptions): WorldAssembl
   }
 
   // ==========================================================================
-  // 8. Warm Nocturnal Accent PointLights (Zero Daytime Cost — Controlled by SkySys)
+  // 8. Warm Nocturnal Accent Lanterns (GPU Uniform-Array via SkySys — Zero PointLights!)
   // ==========================================================================
   const addNocturnalLanternLight = (
     x: number,
@@ -8130,6 +8131,10 @@ export function assembleNaHangWorld(options: WorldAssemblyOptions): WorldAssembl
     maxIntensity: number,
     distanceM: number,
   ): void => {
+    if (skySys && typeof skySys.registerNocturnalLantern === 'function') {
+      skySys.registerNocturnalLantern(new THREE.Vector3(x, y, z), colorHex, maxIntensity, distanceM)
+      return
+    }
     const light = new THREE.PointLight(colorHex, 0.0, distanceM, 1.6)
     light.castShadow = false
     light.position.set(x, y, z)
@@ -8448,8 +8453,8 @@ export function assembleNaHangWorld(options: WorldAssemblyOptions): WorldAssembl
     fluteChildArtisan,
     blacksmithArtisan,
   ]
-  const useMacroArtisanJoints =
-    !options.isCaptureMode && (options.qualityTier ?? 'high') !== 'high'
+  const useMacroArtisanJoints = !options.isCaptureMode
+  const replacedAssemblyGeos = new Set<THREE.BufferGeometry>()
   for (let i = 0; i < craftArtisanRigs.length; i++) {
     const ar = craftArtisanRigs[i]
     const artisanExcludes = new Set<THREE.Object3D>()
@@ -8478,6 +8483,8 @@ export function assembleNaHangWorld(options: WorldAssemblyOptions): WorldAssembl
       extraMaterials: assemblyCoalescedMats,
       bakeProceduralMapsAndLowEmissive: useMacroArtisanJoints,
       mergeFrontWithDoubleSide: useMacroArtisanJoints,
+      pruneEmptyGroups: true,
+      replacedGeometries: replacedAssemblyGeos,
     })
   }
 
@@ -8627,8 +8634,60 @@ export function assembleNaHangWorld(options: WorldAssemblyOptions): WorldAssembl
       extraGeometries: assemblyCoalescedGeos,
       extraMaterials: assemblyCoalescedMats,
       bakeLowEmissive: useMacroArtisanJoints,
+      mergeFrontWithDoubleSide: useMacroArtisanJoints,
+      pruneEmptyGroups: true,
+      freezeStaticMatrices: true,
+      replacedGeometries: replacedAssemblyGeos,
     })
   })
+
+  // Freeze matrices across purely static structure subtrees (skipping excluded/animated subtrees)
+  // so scene.updateMatrixWorld() avoids recomputing static buildings/dam/bridge/pylons every frame.
+  const freezeStaticSubtreeMatrices = (node: THREE.Object3D): void => {
+    if (assemblyCoalesceExcludes.has(node)) return
+    node.updateMatrix()
+    node.matrixAutoUpdate = false
+    for (let i = 0; i < node.children.length; i++) {
+      freezeStaticSubtreeMatrices(node.children[i])
+    }
+  }
+  root.updateWorldMatrix(true, true)
+  for (let i = 0; i < staticStructureGroups.length; i++) {
+    freezeStaticSubtreeMatrices(staticStructureGroups[i])
+  }
+  freezeStaticSubtreeMatrices(hvConductors)
+  freezeStaticSubtreeMatrices(groundingCollarsGroup)
+  // Ground-hugging stepping flagstones, pebbles & perimeter collars receive shadows from buildings/trees
+  // without paying 18 extra directional shadow-map draw calls every shadow update.
+  groundingCollarsGroup.traverse((obj) => {
+    if (obj instanceof THREE.Mesh) {
+      obj.castShadow = false
+    }
+  })
+  freezeStaticSubtreeMatrices(courtyardPropsGroup)
+  freezeStaticSubtreeMatrices(flumeLandingNw)
+  freezeStaticSubtreeMatrices(flumeLandingSe)
+  for (const staticAnchoredRoot of [
+    fishVig.group,
+    damHeadworksBuild.group,
+    damBuild.group,
+    powerhouseBuild.group,
+    watermillForgeBuild.group,
+    waterwheelNw.group,
+    waterwheelSe.group,
+    distilleryBuild.group,
+    jarCafeBuild?.group,
+    jarSouth.group,
+    cayNeuWest.group,
+    cayNeuCamp.group,
+    thoCamBuild.group,
+    daoFestBuild.group,
+    shanTeaBuild.group,
+    beeTeaBuild.group,
+    beeMeadowBuild.group,
+  ]) {
+    if (staticAnchoredRoot) freezeStaticSubtreeMatrices(staticAnchoredRoot)
+  }
 
   // Flatten static leaf/culm/banner sub-parts inside excluded cultural animation pivots cleanly
   const collectChildGroups = (node: THREE.Object3D | undefined | null): THREE.Object3D[] => {
@@ -8647,6 +8706,8 @@ export function assembleNaHangWorld(options: WorldAssemblyOptions): WorldAssembl
     extraGeometries: assemblyCoalescedGeos,
     extraMaterials: assemblyCoalescedMats,
     mergeFrontWithDoubleSide: useMacroArtisanJoints,
+    pruneEmptyGroups: true,
+    replacedGeometries: replacedAssemblyGeos,
   }
   const teaCrownsGroup = shanTeaBuild.namedNodes.ogaGouacheTeaCrowns
   if (teaCrownsGroup) {
@@ -8748,6 +8809,22 @@ export function assembleNaHangWorld(options: WorldAssemblyOptions): WorldAssembl
       flattenStaticSubtree: true,
       bakeProceduralMapsAndLowEmissive: useMacroArtisanJoints && isWaterwheelRotor,
     })
+  }
+
+  // Safely dispose pre-coalesced geometries that are no longer referenced by any live mesh in `root`
+  if (replacedAssemblyGeos.size > 0) {
+    const liveAssemblyGeos = new Set<THREE.BufferGeometry>()
+    root.traverse((obj) => {
+      if (obj instanceof THREE.Mesh && obj.geometry) {
+        liveAssemblyGeos.add(obj.geometry)
+      }
+    })
+    replacedAssemblyGeos.forEach((g) => {
+      if (!liveAssemblyGeos.has(g)) {
+        g.dispose()
+      }
+    })
+    replacedAssemblyGeos.clear()
   }
 
   if (skySys) {
@@ -8974,7 +9051,7 @@ export function assembleNaHangWorld(options: WorldAssemblyOptions): WorldAssembl
         geometries.add(obj.geometry)
         const mList = Array.isArray(obj.material) ? obj.material : [obj.material]
         for (const m of mList) {
-          if (m) materials.add(m)
+          if (m && !m.userData?.__ghibliSharedPaletteMat) materials.add(m)
         }
       }
     })
@@ -9091,9 +9168,10 @@ export function assembleNaHangWorld(options: WorldAssemblyOptions): WorldAssembl
       animatedUpdaters[i](dt, elapsed)
     }
 
-    const artisanCullSq =
-      isCaptureMode || currentQualityTier === 'high'
-        ? 420 * 420
+    const artisanCullSq = isCaptureMode
+      ? 420 * 420
+      : currentQualityTier === 'high'
+        ? 130 * 130
         : currentQualityTier === 'balanced'
           ? 80 * 80
           : 68 * 68

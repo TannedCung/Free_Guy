@@ -267,6 +267,8 @@ export interface StudioMotionParams extends GhibliWalkAnimParams {
   activityPose?: CharacterActivityPose
   activityPhase?: number
   talkIntensity?: number
+  /** Skip sub-pixel secondary facial/cloth/tassel micro-bone solvers beyond close-up range (~22m). */
+  skipMicroBones?: boolean
 }
 
 // ============================================================================
@@ -488,9 +490,29 @@ export function trackStudioGeo<T extends THREE.BufferGeometry>(
   return geo
 }
 
+const _studioColorScratch = new THREE.Color()
+const _studioEmissiveScratch = new THREE.Color()
+const _studioSharedMatCacheByUniforms = new WeakMap<
+  GhibliShaderUniforms,
+  Map<string, THREE.MeshStandardMaterial>
+>()
+const _studioFallbackMatCache = new Map<string, THREE.MeshStandardMaterial>()
+
+function getStudioMatCache(
+  sharedUniforms?: GhibliShaderUniforms,
+): Map<string, THREE.MeshStandardMaterial> {
+  if (!sharedUniforms) return _studioFallbackMatCache
+  let cache = _studioSharedMatCacheByUniforms.get(sharedUniforms)
+  if (!cache) {
+    cache = new Map()
+    _studioSharedMatCacheByUniforms.set(sharedUniforms, cache)
+  }
+  return cache
+}
+
 /**
- * Creates a Studio Ghibli / Kazuo Oga matte gouache `MeshStandardMaterial` tracked for
- * deterministic disposal and strictly clamped to `roughness >= 0.74`, `metalness <= 0.08`, `fog = false`.
+ * Creates (or reuses from the palette cache) a Studio Ghibli / Kazuo Oga matte gouache
+ * `MeshStandardMaterial` strictly clamped to `roughness >= 0.74`, `metalness <= 0.08`, `fog = false`.
  */
 export function makeStudioGouacheMat(
   tracker: StudioResourceTracker,
@@ -500,6 +522,34 @@ export function makeStudioGouacheMat(
 ): THREE.MeshStandardMaterial {
   const clampedRoughness = Math.max(0.74, Math.min(1.0, opts?.roughness ?? roughness))
   const clampedMetalness = Math.max(0.0, Math.min(0.08, opts?.metalness ?? 0.03))
+  const side = opts?.side ?? THREE.FrontSide
+  const flatShading = opts?.flatShading ?? false
+  const transparent = opts?.transparent ?? false
+  const opacity = opts?.opacity ?? 1.0
+  const alphaTest = opts?.alphaTest ?? 0.0
+  const vertexColors = opts?.vertexColors ?? false
+  const emissiveIntensity = opts?.emissiveIntensity ?? 0
+  const brushScale = opts?.brushScale ?? 1.25
+  const brushStrength = opts?.brushStrength ?? (opts?.map ? 0.045 : 0.075)
+  const terminatorWarmth = opts?.terminatorWarmth ?? 0.2
+  const shadowCoolTint = opts?.shadowCoolTint ?? 0.26
+
+  // Share palette materials across runtime scene instances (when sharedUniforms is bound);
+  // keep standalone unit-test rigs (sharedUniforms === undefined) individually tracked for deterministic dispose().
+  const canCache = Boolean(tracker.sharedUniforms) && !opts?.nocturnal
+  let cacheKey = ''
+  if (canCache) {
+    _studioColorScratch.set(color)
+    const emHex =
+      opts?.emissive !== undefined && emissiveIntensity > 0
+        ? _studioEmissiveScratch.set(opts.emissive).getHexString()
+        : '0'
+    cacheKey = `${_studioColorScratch.getHexString()}|${Math.round(clampedRoughness * 100)}|${Math.round(clampedMetalness * 100)}|${opts?.map?.uuid ?? ''}|${opts?.alphaMap?.uuid ?? ''}|${emHex}|${Math.round(emissiveIntensity * 100)}|${vertexColors ? 1 : 0}|${transparent ? 1 : 0}|${Math.round(opacity * 100)}|${Math.round(alphaTest * 100)}|${side}|${flatShading ? 1 : 0}|${Math.round(brushScale * 100)}|${Math.round(brushStrength * 1000)}|${Math.round(terminatorWarmth * 100)}|${Math.round(shadowCoolTint * 100)}`
+    const cached = getStudioMatCache(tracker.sharedUniforms).get(cacheKey)
+    if (cached) {
+      return cached
+    }
+  }
 
   const mat = createGhibliGouacheMaterial({
     color,
@@ -509,17 +559,17 @@ export function makeStudioGouacheMat(
     map: opts?.map ?? null,
     alphaMap: opts?.alphaMap ?? null,
     emissive: opts?.emissive,
-    emissiveIntensity: opts?.emissiveIntensity ?? 0,
-    vertexColors: opts?.vertexColors ?? false,
-    transparent: opts?.transparent ?? false,
-    opacity: opts?.opacity ?? 1.0,
-    alphaTest: opts?.alphaTest ?? 0.0,
-    side: opts?.side ?? THREE.FrontSide,
-    flatShading: opts?.flatShading ?? false,
-    brushScale: opts?.brushScale ?? 1.25,
-    brushStrength: opts?.brushStrength ?? (opts?.map ? 0.045 : 0.075),
-    terminatorWarmth: opts?.terminatorWarmth ?? 0.2,
-    shadowCoolTint: opts?.shadowCoolTint ?? 0.26,
+    emissiveIntensity,
+    vertexColors,
+    transparent,
+    opacity,
+    alphaTest,
+    side,
+    flatShading,
+    brushScale,
+    brushStrength,
+    terminatorWarmth,
+    shadowCoolTint,
     allowSmoothSpecular: false,
     name: opts?.name,
   })
@@ -527,8 +577,11 @@ export function makeStudioGouacheMat(
   mat.roughness = Math.max(0.74, mat.roughness)
   mat.metalness = Math.min(0.08, Math.max(0.0, mat.metalness))
 
-  tracker.materials.push(mat)
-  if (opts?.nocturnal) {
+  if (canCache) {
+    mat.userData.__ghibliSharedPaletteMat = true
+    getStudioMatCache(tracker.sharedUniforms).set(cacheKey, mat)
+  } else {
+    tracker.materials.push(mat)
     tracker.nocturnalMaterials.push(mat)
   }
   return mat

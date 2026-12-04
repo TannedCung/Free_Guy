@@ -965,8 +965,8 @@ function makeWeldedSphereGeometry(
 ): THREE.BufferGeometry {
   const geo = new THREE.SphereGeometry(
     radius,
-    Math.max(16, widthSegments),
-    Math.max(12, heightSegments),
+    Math.max(10, Math.min(16, Math.round(widthSegments * 0.65))),
+    Math.max(8, Math.min(12, Math.round(heightSegments * 0.65))),
     phiStart,
     phiLength,
     thetaStart,
@@ -1113,9 +1113,9 @@ export interface SeamlessLimbSegmentOptions {
  *  - Position-welded smooth normals (`1e-4`).
  */
 function buildSeamlessLimbSegmentGeometry(opts: SeamlessLimbSegmentOptions): THREE.BufferGeometry {
-  const radialSegments = Math.max(10, Math.min(14, opts.radialSegments ?? 12))
-  const shaftSamples = Math.max(8, Math.min(12, opts.shaftSamples ?? 10))
-  const capSamples = 4
+  const radialSegments = Math.max(8, Math.min(11, opts.radialSegments ?? 10))
+  const shaftSamples = Math.max(6, Math.min(9, opts.shaftSamples ?? 8))
+  const capSamples = 3
   const includeDist = opts.includeDistalSocket !== false
   const vTop = opts.vTop ?? 1.0
   const vBot = opts.vBot ?? 0.0
@@ -1345,8 +1345,8 @@ function deformSpinePoint(
  *    adjacent flexing segments shade like one unbroken, velvety Studio Ghibli gouache torso!
  */
 export function buildSegmentedAxialSpineGeometry(p: SpineSegmentSculptParams): THREE.BufferGeometry {
-  const samples = Math.max(38, p.axialSamples ?? 40)
-  const radialSegs = Math.max(40, p.radialSegments ?? 44)
+  const samples = Math.max(12, Math.min(18, Math.round((p.axialSamples ?? 32) * 0.45)))
+  const radialSegs = Math.max(14, Math.min(18, Math.round((p.radialSegments ?? 36) * 0.45)))
   const spanT = Math.max(0.05, p.tEnd - p.tStart)
   const shellScale = p.shellScale ?? 1.0
   const maxRefY = Math.max(0.08, p.masterLengthZ * 0.28)
@@ -1574,8 +1574,8 @@ export function buildTaperedCurveTubeGeometry(
  * geometry (`48 radial x 32 axial`) — completely replacing multi-sphere "bunch-of-grapes" clusters!
  */
 function buildSculptedSpitzManeAndBibGeometry(baseRad: number): THREE.BufferGeometry {
-  const axialSegs = 32
-  const radialSegs = 48
+  const axialSegs = 12
+  const radialSegs = 18
   const ringCols = radialSegs + 1
   const totalRings = axialSegs + 1
   const positions = new Float32Array(totalRings * ringCols * 3)
@@ -1660,11 +1660,11 @@ function buildPlumedSpitzTailSegmentGeometry(
   globalU1: number,
   maxPlumeRadius: number,
 ): THREE.BufferGeometry {
-  const tubSegs = 20
-  const radSegs = 32
+  const tubSegs = 8
+  const radSegs = 12
   const frames = curve.computeFrenetFrames(tubSegs, false)
   const ringCols = radSegs + 1
-  const capSteps = 5
+  const capSteps = 2
   const totalRings = tubSegs + 1 + 2 * capSteps
   const positions = new Float32Array(totalRings * ringCols * 3)
   const uvs = new Float32Array(totalRings * ringCols * 2)
@@ -1761,7 +1761,7 @@ function buildPlumedSpitzTailSegmentGeometry(
  * replacing faceted low-poly `IcosahedronGeometry` canopy blocks.
  */
 function buildGhibliFoliageCloudGeometry(radius: number): THREE.BufferGeometry {
-  const geo = new THREE.SphereGeometry(radius, 36, 24)
+  const geo = new THREE.SphereGeometry(radius, 14, 10)
   const pos = geo.attributes.position as THREE.BufferAttribute
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i)

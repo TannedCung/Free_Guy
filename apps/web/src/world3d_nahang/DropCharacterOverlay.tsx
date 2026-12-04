@@ -322,7 +322,7 @@ export function DropCharacterOverlay({
     <>
       {/* ── Top-Center Active Player Control Pill OR "Drop Your Character" CTA ── */}
       {wizardStep === 'closed' && (
-        <div className="pointer-events-auto absolute top-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1.5 rounded-full border border-[#f6b94d]/45 bg-[#18252c]/90 px-3 py-1.5 text-xs text-[#faf4e4] shadow-xl backdrop-blur-md">
+        <div className="pointer-events-auto absolute top-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1.5 rounded-full border border-[#f6b94d]/50 bg-[#18252c]/96 px-3 py-1.5 text-xs text-[#faf4e4] shadow-md ring-1 ring-inset ring-white/10">
           {activePlayer && activeStudioProfile ? (
             <>
               <StudioSwatchTrio
@@ -411,7 +411,7 @@ export function DropCharacterOverlay({
 
       {/* ── Step 1 Modal: Na Hang 7D Character Studio & Archetype Selector ── */}
       {wizardStep === 'character' && (
-        <div className="pointer-events-auto absolute inset-0 z-30 flex items-center justify-center bg-black/50 p-4 backdrop-blur-[2px]">
+        <div className="pointer-events-auto absolute inset-0 z-30 flex items-center justify-center bg-[#0d161b]/72 p-4">
           <div className="w-full max-w-[492px] rounded-2xl border border-[#e6dfd0]/30 bg-[#1b2930]/95 p-4.5 text-[#f6f1e3] shadow-2xl">
             <div className="flex items-center justify-between mb-1 px-0.5">
               <div className="flex items-center gap-2">
@@ -790,7 +790,7 @@ export function DropCharacterOverlay({
 
       {/* ── Step 2 Floating Place Picker Drawer (Non-Occluding so Map Can Be Clicked!) ── */}
       {wizardStep === 'place' && (
-        <div className="pointer-events-auto absolute left-3 top-20 z-30 w-[312px] max-w-[calc(100vw-24px)] rounded-2xl border border-[#f6b94d]/45 bg-[#18252c]/92 p-3.5 text-[#f6f1e3] shadow-2xl backdrop-blur-md">
+        <div className="pointer-events-auto absolute left-3 top-20 z-30 w-[312px] max-w-[calc(100vw-24px)] rounded-2xl border border-[#f6b94d]/50 bg-[#18252c]/97 p-3.5 text-[#f6f1e3] shadow-lg ring-1 ring-inset ring-white/10">
           <div className="flex items-center justify-between gap-2 mb-1.5">
             <div className="flex items-center gap-2 min-w-0">
               <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#e5a946] text-[11px] font-bold text-[#172126]">
@@ -918,7 +918,7 @@ export function DropCharacterOverlay({
       {wizardStep === 'closed' && activePlayer && isControlling && (
         <div
           data-testid="player-controls-hint"
-          className="pointer-events-none absolute bottom-14 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1.5 rounded-full border border-[#e6dfd0]/25 bg-[#152228]/88 px-3.5 py-1 text-[10.5px] font-medium text-[#e9e2d2] shadow-lg backdrop-blur-md whitespace-nowrap"
+          className="pointer-events-none absolute bottom-14 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1.5 rounded-full border border-[#e6dfd0]/30 bg-[#152228]/96 px-3.5 py-1 text-[10.5px] font-medium text-[#e9e2d2] shadow-md ring-1 ring-inset ring-white/10 whitespace-nowrap"
         >
           <span>
             <span className="text-[#ffe29e] font-bold">[WASD / Click-to-Walk]</span> Move

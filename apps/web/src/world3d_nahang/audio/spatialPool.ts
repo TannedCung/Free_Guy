@@ -24,6 +24,48 @@ import type {
 
 export const SPEED_OF_SOUND_MPS = 343.0
 export const MAX_POOLED_ONE_SHOT_SLOTS = 16
+const MAX_ACTIVE_HRTF_CONTINUOUS = 8
+const HRTF_DISTANCE_THRESHOLD_M = 60.0
+
+interface TrackedAudioParamState {
+  lastVal: number
+  eventCount: number
+}
+
+const _prunedParamStates = new WeakMap<AudioParam, TrackedAudioParamState>()
+
+/**
+ * Schedules a smooth `setTargetAtTime` update with dirty-threshold skipping and periodic
+ * `cancelScheduledValues` pruning so Chromium's `AudioParamTimeline` stays strictly O(1).
+ */
+export function setAudioParamTargetPruned(
+  param: AudioParam | null | undefined,
+  target: number,
+  audioTime: number,
+  tauSec: number,
+  epsilon = 0.0025,
+): void {
+  if (!param) return
+  if (typeof param.setTargetAtTime !== 'function') {
+    param.value = target
+    return
+  }
+  let st = _prunedParamStates.get(param)
+  if (st) {
+    if (Math.abs(target - st.lastVal) <= epsilon) {
+      return
+    }
+    if (++st.eventCount >= 48) {
+      st.eventCount = 0
+      param.cancelScheduledValues?.(audioTime)
+    }
+    st.lastVal = target
+  } else {
+    st = { lastVal: target, eventCount: 1 }
+    _prunedParamStates.set(param, st)
+  }
+  param.setTargetAtTime(target, audioTime, Math.max(0.004, tauSec))
+}
 
 export interface FlowSplineStation3D {
   x: number
@@ -523,6 +565,7 @@ interface ManagedContinuousVoice {
   occGain: GainNode
   panner: PannerNode
   pannerConnected: boolean
+  isHrtf: boolean
   x: number
   y: number
   z: number
@@ -543,6 +586,8 @@ interface PooledOneShotNode {
   input: GainNode
   airFilter: BiquadFilterNode
   panner: PannerNode
+  connected: boolean
+  disconnectTimer: ReturnType<typeof setTimeout> | null
   busyUntil: number
   category: SpatialSoundCategory
   x: number
@@ -567,6 +612,7 @@ export function createSpatialVoicePool(
   const buffers = sharedBuffers ?? createSharedAudioBuffers(ctx)
   const continuousVoices = new Map<string, ManagedContinuousVoice>()
   const oneShotPool: PooledOneShotNode[] = []
+  let activeHrtfContinuousCount = 0
 
   let cachedListener: ListenerPose3D = {
     x: 0,
@@ -591,7 +637,7 @@ export function createSpatialVoicePool(
     airFilter.frequency.value = 14000
     airFilter.Q.value = 0.5
     const panner = ctx.createPanner()
-    panner.panningModel = 'HRTF'
+    panner.panningModel = 'equalpower'
     panner.distanceModel = 'inverse'
     panner.refDistance = 12
     panner.maxDistance = 420
@@ -599,12 +645,15 @@ export function createSpatialVoicePool(
 
     input.connect(airFilter)
     airFilter.connect(panner)
-    panner.connect(spatialDestination)
+    // Start DISCONNECTED from spatialDestination until acquireOneShotSlot() connects it,
+    // preventing 16 idle HRTF convolvers from running on the audio render thread!
 
     oneShotPool.push({
       input,
       airFilter,
       panner,
+      connected: false,
+      disconnectTimer: null,
       busyUntil: 0,
       category: 'fauna',
       x: 0,
@@ -652,7 +701,9 @@ export function createSpatialVoicePool(
     occGain.gain.value = 0.0
 
     const panner = ctx.createPanner()
-    panner.panningModel = spec.panningModel ?? 'HRTF'
+    const initialModel: PanningModelType =
+      spec.category === 'weather' ? 'equalpower' : (spec.panningModel ?? 'equalpower')
+    panner.panningModel = initialModel
     panner.distanceModel = 'inverse'
     panner.refDistance = spec.refDistance ?? 16
     panner.maxDistance = spec.maxDistance ?? 650
@@ -673,6 +724,7 @@ export function createSpatialVoicePool(
       occGain,
       panner,
       pannerConnected: false,
+      isHrtf: false,
       x: 0,
       y: 0,
       z: 0,
@@ -723,6 +775,10 @@ export function createSpatialVoicePool(
       v.occluded = false
       if (v.pannerConnected) {
         v.pannerConnected = false
+        if (v.isHrtf) {
+          v.isHrtf = false
+          activeHrtfContinuousCount = Math.max(0, activeHrtfContinuousCount - 1)
+        }
         v.lastAppliedGain = 0
         try {
           v.occGain.gain.cancelScheduledValues?.(audioTime)
@@ -768,6 +824,10 @@ export function createSpatialVoicePool(
     if (finalGain <= 0.001) {
       if (v.pannerConnected) {
         v.pannerConnected = false
+        if (v.isHrtf) {
+          v.isHrtf = false
+          activeHrtfContinuousCount = Math.max(0, activeHrtfContinuousCount - 1)
+        }
         v.lastAppliedGain = 0
         try {
           v.occGain.gain.cancelScheduledValues?.(audioTime)
@@ -778,6 +838,21 @@ export function createSpatialVoicePool(
         }
       }
       return
+    }
+
+    // Reserve HRTF FFT convolution strictly for <= 8 close foreground voices (<= 60m, non-weather);
+    // distant (> 60m) and ambient weather beds use lightweight equalpower panning with zero audible loss.
+    const wantsHrtf = v.category !== 'weather' && dist <= HRTF_DISTANCE_THRESHOLD_M
+    const shouldUseHrtf =
+      wantsHrtf && (v.isHrtf || activeHrtfContinuousCount < MAX_ACTIVE_HRTF_CONTINUOUS)
+    if (shouldUseHrtf !== v.isHrtf) {
+      v.isHrtf = shouldUseHrtf
+      activeHrtfContinuousCount = shouldUseHrtf
+        ? activeHrtfContinuousCount + 1
+        : Math.max(0, activeHrtfContinuousCount - 1)
+      v.panner.panningModel = shouldUseHrtf ? 'HRTF' : 'equalpower'
+    } else if (v.panner.panningModel !== (shouldUseHrtf ? 'HRTF' : 'equalpower')) {
+      v.panner.panningModel = shouldUseHrtf ? 'HRTF' : 'equalpower'
     }
 
     const justConnected = !v.pannerConnected
@@ -822,6 +897,10 @@ export function createSpatialVoicePool(
   const releaseVoice = (v: ManagedContinuousVoice, audioTime: number): void => {
     if (v.released) return
     v.released = true
+    if (v.isHrtf) {
+      v.isHrtf = false
+      activeHrtfContinuousCount = Math.max(0, activeHrtfContinuousCount - 1)
+    }
     v.occGain.gain.setTargetAtTime(0.0, audioTime, 0.03)
     continuousVoices.delete(v.id)
     setTimeout(() => {
@@ -873,9 +952,18 @@ export function createSpatialVoicePool(
       chosen = earliest
     }
 
+    chosen.panner.panningModel = dist <= HRTF_DISTANCE_THRESHOLD_M ? 'HRTF' : 'equalpower'
     chosen.panner.refDistance = options?.refDistance ?? 11
     chosen.panner.maxDistance = maxDist
     chosen.panner.rolloffFactor = options?.rolloffFactor ?? 1.15
+    if (chosen.disconnectTimer !== null) {
+      clearTimeout(chosen.disconnectTimer)
+      chosen.disconnectTimer = null
+    }
+    if (!chosen.connected) {
+      chosen.panner.connect(spatialDestination)
+      chosen.connected = true
+    }
     if (chosen.panner.positionX) {
       chosen.panner.positionX.setValueAtTime(x, now)
       chosen.panner.positionY.setValueAtTime(y, now)
@@ -906,7 +994,8 @@ export function createSpatialVoicePool(
     const gainVal = clamp((options?.gainScale ?? 1.0) * occScale, 0, 2.5)
     chosen.airFilter.frequency.setValueAtTime(finalCutoff, now)
     chosen.input.gain.setValueAtTime(gainVal, now)
-    chosen.busyUntil = now + Math.max(0.05, durationSec) + 0.08
+    const safeDuration = Math.max(0.05, durationSec)
+    chosen.busyUntil = now + safeDuration + 0.08
     chosen.category = category
     chosen.x = x
     chosen.y = y
@@ -914,6 +1003,19 @@ export function createSpatialVoicePool(
     chosen.effectiveGain = gainVal
     chosen.cutoffHz = finalCutoff
     chosen.occluded = occluded
+
+    const slotRef = chosen
+    slotRef.disconnectTimer = setTimeout(() => {
+      slotRef.disconnectTimer = null
+      if (slotRef.connected && ctx.currentTime >= slotRef.busyUntil - 0.01) {
+        slotRef.connected = false
+        try {
+          slotRef.panner.disconnect()
+        } catch {
+          // Ignore already disconnected
+        }
+      }
+    }, Math.ceil((safeDuration + 0.16) * 1000))
 
     return {
       input: chosen.input,
@@ -937,6 +1039,24 @@ export function createSpatialVoicePool(
   ): void => {
     cachedListener = listener
     cachedMistFactor = mistOrRainFactor
+
+    // Disconnect any expired pooled one-shot panners synchronously so idle convolvers stay asleep
+    for (let i = 0; i < oneShotPool.length; i++) {
+      const os = oneShotPool[i]
+      if (os.connected && os.busyUntil <= audioTime) {
+        os.connected = false
+        if (os.disconnectTimer !== null) {
+          clearTimeout(os.disconnectTimer)
+          os.disconnectTimer = null
+        }
+        try {
+          os.panner.disconnect()
+        } catch {
+          // Ignore already disconnected
+        }
+      }
+    }
+
     const moved =
       Math.abs(listener.x - lastLx) +
       Math.abs(listener.y - lastLy) +
@@ -1067,7 +1187,13 @@ export function createSpatialVoicePool(
       }
     }
     continuousVoices.clear()
+    activeHrtfContinuousCount = 0
     for (const os of oneShotPool) {
+      if (os.disconnectTimer !== null) {
+        clearTimeout(os.disconnectTimer)
+        os.disconnectTimer = null
+      }
+      os.connected = false
       os.busyUntil = 0
       os.effectiveGain = 0
       try {

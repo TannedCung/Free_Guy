@@ -1091,17 +1091,18 @@ namespace FreeGuy.CameraSystem
 
             _cachedDof.active = true;
             _cachedDof.mode.overrideState = true;
-            _cachedDof.mode.value = DepthOfFieldMode.Bokeh;
+            // Use Gaussian DOF instead of heavy full-res Bokeh scatter for smooth 60 FPS on integrated GPUs
+            _cachedDof.mode.value = DepthOfFieldMode.Gaussian;
+            _cachedDof.gaussianStart.overrideState = true;
+            _cachedDof.gaussianStart.value = Mathf.Max(2.5f, clampedFocus * 1.15f);
+            _cachedDof.gaussianEnd.overrideState = true;
+            _cachedDof.gaussianEnd.value = Mathf.Max(14.0f, clampedFocus * (2.6f + clampedAperture * 0.28f));
+            _cachedDof.gaussianMaxRadius.overrideState = true;
+            _cachedDof.gaussianMaxRadius.value = Mathf.Clamp(1.35f - (clampedAperture - 1.4f) * 0.08f, 0.55f, 1.25f);
             _cachedDof.focusDistance.overrideState = true;
             _cachedDof.focusDistance.value = clampedFocus;
             _cachedDof.aperture.overrideState = true;
             _cachedDof.aperture.value = clampedAperture;
-            _cachedDof.focalLength.overrideState = true;
-            _cachedDof.focalLength.value = 52.0f;
-            _cachedDof.bladeCount.overrideState = true;
-            _cachedDof.bladeCount.value = 6;
-            _cachedDof.bladeCurvature.overrideState = true;
-            _cachedDof.bladeCurvature.value = 0.85f;
         }
 
         private void EmitCinematicStateToReact()

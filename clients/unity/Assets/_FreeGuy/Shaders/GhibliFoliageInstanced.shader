@@ -482,12 +482,13 @@ Shader "FreeGuy/GhibliFoliageInstanced"
                     grassAlbedo *= (half)(0.94 + 0.12 * brushDab) * (half)lerp(0.80, 1.04, contactAO);
 
                     // Evaluate exact same gouache hillside lighting as GhibliTerrain.shader for zero color seam!
-                    half3 litGrass = EvaluateGhibliGouacheLighting(grassAlbedo, terrainUpN, IN.positionWS, shadowAtten, 0.22h, 0.05h);
+                    // Reuse cloudAttenG returned by EvaluateGhibliGouacheLightingEx to avoid duplicate SampleTravelingCloudShadow call!
+                    float cloudAttenG;
+                    half3 litGrass = EvaluateGhibliGouacheLightingEx(grassAlbedo, terrainUpN, IN.positionWS, shadowAtten, 0.22h, 0.05h, cloudAttenG);
 
                     float3 sunDirG = GhibliResolveSunDir();
                     float dayFG = GhibliSafeDayFactor();
                     float overcastG = saturate(_FreeGuyAtmosphereExtra.z);
-                    float cloudAttenG = SampleTravelingCloudShadow(IN.positionWS.xz, _FreeGuyTime);
                     float effShadowG = saturate((float)shadowAtten) * cloudAttenG;
                     float goldenMaskG = saturate(1.0 - abs(dayFG - 0.63) * 3.0) * (1.0 - overcastG * 0.72);
 
@@ -651,7 +652,18 @@ Shader "FreeGuy/GhibliFoliageInstanced"
                     return OUT;
                 }
 
-                float3 posWS = ApplyGhibliCoherentFoliageWind(IN.positionOS.xyz, IN.normalOS, IN.uv, IN.pivotHeight);
+                // Lightweight 1-sine wind approximation in ShadowCaster (skips 4-interactor parting & multi-wave gust math)
+                float3 posWS = TransformObjectToWorld(IN.positionOS.xyz);
+                float flutterWeight = saturate(IN.uv.x);
+                if (_SwayAmplitude > 0.0005 && flutterWeight > 0.001)
+                {
+                    float localY = (_UseBakedChunkPivot > 0.5) ? IN.pivotHeight.z : IN.positionOS.y;
+                    float swayMask = flutterWeight * smoothstep(0.08, 5.8, max(0.0, localY));
+                    float2 windDir = GhibliResolveWindDir();
+                    float windStr = GhibliResolveWindStrength();
+                    float simpleWave = (0.55 + 0.45 * sin(dot(posWS.xz, windDir) * 0.038 - _FreeGuyTime * 1.65)) * windStr;
+                    posWS.xz += windDir * (simpleWave * _SwayAmplitude * swayMask);
+                }
                 float3 normWS = TransformObjectToWorldNormal(IN.normalOS);
             #if _CASTING_PUNCTUAL_LIGHT_SHADOW
                 float3 lightDirWS = normalize(_LightPosition - posWS);

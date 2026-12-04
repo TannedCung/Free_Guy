@@ -549,6 +549,7 @@ namespace FreeGuy.Editor
                         gouacheArchMat,
                         SaveGeneratedMesh);
                     RebindTransientVertexColorMaterials(phCutawayRig.RootObject, gouacheArchMat);
+                    DisableInteriorSmallPartShadows(phCutawayRig.RootObject);
                 }
 
                 Mesh phExtTailraceMesh = SaveGeneratedMesh(
@@ -613,6 +614,7 @@ namespace FreeGuy.Editor
             if (millRig != null)
             {
                 RebindTransientVertexColorMaterials(millRig.RootObject, gouacheArchMat);
+                DisableInteriorSmallPartShadows(millRig.RootObject);
             }
 
             LandmarkAnchorManifest bridgeLm = FindLandmark(manifest, "gam_river_bridge");
@@ -1148,6 +1150,12 @@ namespace FreeGuy.Editor
                 rendererData.postProcessData = postProcessData;
             }
             AssetDatabase.CreateAsset(rendererData, rendererPath);
+            SerializedObject rendererSo = new SerializedObject(rendererData);
+            SerializedProperty interTexProp = rendererSo.FindProperty("m_IntermediateTextureMode");
+            if (interTexProp != null) interTexProp.intValue = 0; // Auto (no forced RT copy/blit when HDR/MSAA/PostFX off)
+            SerializedProperty nativeRpProp = rendererSo.FindProperty("m_UseNativeRenderPass");
+            if (nativeRpProp != null) nativeRpProp.boolValue = true;
+            rendererSo.ApplyModifiedPropertiesWithoutUndo();
 
             UniversalRenderPipelineAsset urpAsset = UniversalRenderPipelineAsset.Create(rendererData);
             urpAsset.supportsHDR = true;
@@ -1163,6 +1171,12 @@ namespace FreeGuy.Editor
             if (softShadowProp != null) softShadowProp.boolValue = true;
             SerializedProperty cascade4SplitProp = urpSo.FindProperty("m_Cascade4Split");
             if (cascade4SplitProp != null) cascade4SplitProp.vector3Value = new Vector3(0.055f, 0.16f, 0.38f);
+            SerializedProperty addLightsModeProp = urpSo.FindProperty("m_AdditionalLightsRenderingMode");
+            if (addLightsModeProp != null) addLightsModeProp.intValue = 0; // Disabled (Ghibli shaders do not use URP additional lights)
+            SerializedProperty addLightsLimitProp = urpSo.FindProperty("m_AdditionalLightsPerObjectLimit");
+            if (addLightsLimitProp != null) addLightsLimitProp.intValue = 0;
+            SerializedProperty lightCookiesProp = urpSo.FindProperty("m_SupportsLightCookies");
+            if (lightCookiesProp != null) lightCookiesProp.boolValue = false;
             urpSo.ApplyModifiedPropertiesWithoutUndo();
 
             GraphicsSettings.defaultRenderPipeline = urpAsset;
@@ -1772,7 +1786,8 @@ namespace FreeGuy.Editor
                         Color sample = bathyTex.GetPixelBilinear(u, v);
                         float rawCh = isReservoir ? sample.r : sample.g;
                         float signedDepth = rawCh * 30.0f - 4.0f;
-                        includeCell = signedDepth > -1.4f;
+                        // Trim dry-land overhang triangles (signedDepth < -0.5m) to minimize transparent overdraw & clip() discard
+                        includeCell = signedDepth > -0.5f;
                     }
                     else
                     {
@@ -2333,6 +2348,11 @@ namespace FreeGuy.Editor
         {
             GameObject go = new GameObject(name);
             go.transform.SetParent(parent, worldPositionStays: false);
+            bool isTransparent = mat != null && mat.renderQueue >= (int)RenderQueue.Transparent - 100;
+            StaticEditorFlags staticFlags = isTransparent
+                ? StaticEditorFlags.OccludeeStatic
+                : (StaticEditorFlags.BatchingStatic | StaticEditorFlags.OccluderStatic | StaticEditorFlags.OccludeeStatic);
+            GameObjectUtility.SetStaticEditorFlags(go, staticFlags);
             go.AddComponent<MeshFilter>().sharedMesh = mesh;
             MeshRenderer mr = go.AddComponent<MeshRenderer>();
             mr.sharedMaterial = mat;
@@ -2343,6 +2363,51 @@ namespace FreeGuy.Editor
                 go.AddComponent<MeshCollider>().sharedMesh = mesh;
             }
             return go;
+        }
+
+        private static readonly string[] SmallInteriorShadowExcludedSubstrings =
+        {
+            "SawFeedPawl",
+            "SawPitmanRod",
+            "SawRatchetWheel",
+            "SawZCrankWheel",
+            "SawLogCarriage",
+            "SawPinionCountershaft",
+            "TripHammerHelve",
+            "ForgeCamShaft",
+            "HearthEmberCore",
+            "HotIronBillet",
+            "BellowsLeftPitmanRod",
+            "BellowsRightPitmanRod",
+            "BellowsRightLeaf",
+            "BellowsRightAccordion",
+            "BellowsLeftLeaf",
+            "BellowsLeftAccordion",
+            "SluiceHandwheel",
+            "LanternPivot",
+            "HookBlock",
+            "FrancisRotor",
+            "PowerhouseTurbineHallInterior"
+        };
+
+        private static void DisableInteriorSmallPartShadows(GameObject root)
+        {
+            if (root == null) return;
+            MeshRenderer[] renderers = root.GetComponentsInChildren<MeshRenderer>(includeInactive: true);
+            for (int i = 0; i < renderers.Length; i++)
+            {
+                MeshRenderer mr = renderers[i];
+                if (mr == null || mr.shadowCastingMode == ShadowCastingMode.Off) continue;
+                string objName = mr.gameObject.name;
+                for (int k = 0; k < SmallInteriorShadowExcludedSubstrings.Length; k++)
+                {
+                    if (objName.IndexOf(SmallInteriorShadowExcludedSubstrings[k], StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        mr.shadowCastingMode = ShadowCastingMode.Off;
+                        break;
+                    }
+                }
+            }
         }
 
         private static LandmarkAnchorManifest FindLandmark(WorldVectorsManifest manifest, string id)

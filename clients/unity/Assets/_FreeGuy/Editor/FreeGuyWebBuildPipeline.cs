@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using UnityEditor;
+using UnityEditor.Build;
 using UnityEditor.Build.Reporting;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -34,23 +35,28 @@ namespace FreeGuy.Editor
             PlayerSettings.SetUseDefaultGraphicsAPIs(BuildTarget.WebGL, false);
             PlayerSettings.SetGraphicsAPIs(BuildTarget.WebGL, webApis.ToArray());
 
-            // 3. Configure Brotli compression, decompression fallback, splash suppression, and URP runtime physics primitives
+            // 3. Configure Brotli compression, WASM 2023 (SIMD128 + BigInt), Master IL2CPP, and engine stripping
             PlayerSettings.bundleVersion = "2.11.0";
             PlayerSettings.colorSpace = ColorSpace.Linear;
-            PlayerSettings.stripEngineCode = false;
+            PlayerSettings.stripEngineCode = true;
             PlayerSettings.runInBackground = true;
             PlayerSettings.SplashScreen.show = false;
             PlayerSettings.WebGL.compressionFormat = WebGLCompressionFormat.Brotli;
             PlayerSettings.WebGL.decompressionFallback = true;
             PlayerSettings.WebGL.nameFilesAsHashes = false;
             PlayerSettings.WebGL.exceptionSupport = WebGLExceptionSupport.None;
+            PlayerSettings.WebGL.wasm2023 = true;
+            PlayerSettings.WebGL.webAssemblyBigInt = true;
+            PlayerSettings.WebGL.initialMemorySize = 192;
+            PlayerSettings.SetIl2CppCompilerConfiguration(NamedBuildTarget.WebGL, Il2CppCompilerConfiguration.Master);
+            PlayerSettings.SetIl2CppCodeGeneration(NamedBuildTarget.WebGL, Il2CppCodeGeneration.OptimizeSpeed);
 
             // 4. Optional Addressables build via reflection (zero hard assembly coupling)
             TryBuildAddressablesViaReflection();
 
-            // 5. Execute WebGL player build into build/WebGL/FreeGuyWeb and copy Build/* -> frontend/public/unity-build/
+            // 5. Execute WebGL player build into build/WebGL/FreeGuyWeb and copy Build/* -> apps/web/public/unity-build/
             string projectRoot = Directory.GetParent(Application.dataPath)!.FullName;
-            string repoRoot = Directory.GetParent(projectRoot)!.FullName;
+            string repoRoot = ResolveRepoRoot(projectRoot);
             string outputDir = Path.Combine(repoRoot, "build", "WebGL", "FreeGuyWeb");
             string builtSubDir = Path.Combine(outputDir, "Build");
             if (Directory.Exists(builtSubDir))
@@ -74,8 +80,8 @@ namespace FreeGuy.Editor
                     $"[FreeGuyWebBuildPipeline] Unity Web build failed: {report.summary.result} ({report.summary.totalErrors} errors)");
             }
 
-            // 6. Enforce <= 30 MB Brotli core budget & stage into frontend/public/unity-build/
-            string publicUnityDir = Path.Combine(repoRoot, "frontend", "public", "unity-build");
+            // 6. Enforce <= 30 MB Brotli core budget & stage into apps/web/public/unity-build/
+            string publicUnityDir = Path.Combine(repoRoot, "apps", "web", "public", "unity-build");
             Directory.CreateDirectory(publicUnityDir);
 
             long totalCoreBytes = 0;
@@ -101,6 +107,20 @@ namespace FreeGuy.Editor
                 throw new InvalidOperationException(
                     $"[FreeGuyWebBuildPipeline] Brotli core payload ({totalCoreBytes} bytes) exceeds 30 MB budget ({MaxBrotliCoreBytes} bytes)!");
             }
+        }
+
+        private static string ResolveRepoRoot(string projectRoot)
+        {
+            DirectoryInfo cur = Directory.GetParent(projectRoot);
+            while (cur != null)
+            {
+                if (Directory.Exists(Path.Combine(cur.FullName, "apps", "web")))
+                {
+                    return cur.FullName;
+                }
+                cur = cur.Parent;
+            }
+            return Directory.GetParent(projectRoot)!.FullName;
         }
 
         private static string NormalizePublicWebFilename(string fileName)

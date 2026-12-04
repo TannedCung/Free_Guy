@@ -1,7 +1,11 @@
 import * as THREE from 'three'
 import { KAZUO_OGA_PALETTE } from './contracts'
 import type { DiurnalPresetId, NaHangWeatherId } from './contracts'
-import { bindSharedGhibliUniforms, sampleCpuGouacheFbm } from './GhibliMaterials'
+import {
+  bindSharedGhibliUniforms,
+  MAX_NOCTURNAL_LANTERNS,
+  sampleCpuGouacheFbm,
+} from './GhibliMaterials'
 import type { GhibliShaderUniforms, NaHangTerrainAccess } from './GhibliMaterials'
 import { GHIBLI_BREEZE_AND_KOMOREBI_SPEC } from './GhibliBreezeKomorebiSpec'
 
@@ -35,6 +39,13 @@ export interface SkyAndLightingSystem {
     maxEmissiveIntensity?: number
   ): void
   registerNocturnalPointLight(light: THREE.PointLight, maxIntensity?: number): void
+  registerNocturnalLantern(
+    pos: THREE.Vector3,
+    colorHex: number | THREE.ColorRepresentation,
+    baseIntensity?: number,
+    radius?: number
+  ): void
+  syncShadowCameraToFocus(focus: THREE.Vector3, force?: boolean): boolean
   applyQualityTier(tier: 'fast' | 'balanced' | 'high'): void
   update(dt: number, timeSec: number, cameraFocus?: THREE.Vector3): void
   dispose(): void
@@ -818,14 +829,16 @@ function createSkyDomeMaterial(
     name: 'NaHangKazuoOgaSkyDome',
     uniforms,
     side: THREE.BackSide,
+    depthTest: true,
+    depthFunc: THREE.LessEqualDepth,
     depthWrite: false,
     toneMapped: false,
     vertexShader: /* glsl */ `
       varying vec3 vSkyDir;
       void main() {
         vSkyDir = normalize(position);
-        vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
-        gl_Position = projectionMatrix * mvPos;
+        vec4 clipPos = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        gl_Position = clipPos.xyww;
       }
     `,
     fragmentShader: /* glsl */ `
@@ -996,9 +1009,10 @@ function createCumulusCloudMaterial(
     name: 'NaHangPainterlyCumulusCloud',
     uniforms,
     transparent: true,
+    depthTest: true,
     depthWrite: false,
     toneMapped: false,
-    side: THREE.DoubleSide,
+    side: THREE.FrontSide,
     vertexShader: /* glsl */ `
       varying vec2 vUv;
       varying vec3 vWorldPos;
@@ -1447,10 +1461,29 @@ interface NocturnalMatEntry {
   maxIntensity: number
 }
 
-interface NocturnalLightEntry {
-  light: THREE.PointLight
-  maxIntensity: number
+interface NocturnalLanternEntry {
+  x: number
+  y: number
+  z: number
+  radius: number
+  r: number
+  g: number
+  b: number
+  baseIntensity: number
 }
+
+const SHADOW_FRUSTUM_HALF_M = 200
+const SHADOW_SUN_DIST_M = 680.0
+const SHADOW_FOCUS_MOVE_THRESH_SQ = 22.0 * 22.0
+const SHADOW_SUN_COS_THRESH = Math.cos((0.5 * Math.PI) / 180.0)
+const _shadowWorldUp = new THREE.Vector3(0, 1, 0)
+const _shadowAltUp = new THREE.Vector3(0, 0, 1)
+const _shadowSunOffset = new THREE.Vector3()
+const _shadowLightBack = new THREE.Vector3()
+const _shadowLightRight = new THREE.Vector3()
+const _shadowLightUp = new THREE.Vector3()
+const _shadowSnappedCenter = new THREE.Vector3()
+const _lanternScratchColor = new THREE.Color()
 
 /**
  * Builds the complete Studio Ghibli / Kazuo Oga Sky Dome, Multi-Layered Cumulus Clouds,
@@ -1479,13 +1512,12 @@ export function createNaHangSkyAndLighting(options: SkyAndLightingOptions): SkyA
   sunLight.castShadow = options.enableShadows ?? true
   const initialMapRes = options.shadowMapSize ?? 2048
   sunLight.shadow.mapSize.set(initialMapRes, initialMapRes)
-  const initialHalfShadow = Math.max(460, (terrain?.worldWidthM ?? 1000) * 0.48)
   sunLight.shadow.camera.near = 40
-  sunLight.shadow.camera.far = 1650
-  sunLight.shadow.camera.left = -initialHalfShadow
-  sunLight.shadow.camera.right = initialHalfShadow
-  sunLight.shadow.camera.top = initialHalfShadow
-  sunLight.shadow.camera.bottom = -initialHalfShadow
+  sunLight.shadow.camera.far = 1400
+  sunLight.shadow.camera.left = -SHADOW_FRUSTUM_HALF_M
+  sunLight.shadow.camera.right = SHADOW_FRUSTUM_HALF_M
+  sunLight.shadow.camera.top = SHADOW_FRUSTUM_HALF_M
+  sunLight.shadow.camera.bottom = -SHADOW_FRUSTUM_HALF_M
   sunLight.shadow.camera.updateProjectionMatrix()
   sunLight.shadow.bias = -0.00035
   sunLight.shadow.normalBias = 0.045
@@ -1517,7 +1549,7 @@ export function createNaHangSkyAndLighting(options: SkyAndLightingOptions): SkyA
   const skyDomeMesh = new THREE.Mesh(skyDomeGeom, skyDomeMat)
   skyDomeMesh.name = 'NaHangSkyDomeMesh'
   skyDomeMesh.frustumCulled = false
-  skyDomeMesh.renderOrder = -10
+  skyDomeMesh.renderOrder = 1
   skyDomeMesh.matrixAutoUpdate = false
   skyDomeMesh.updateMatrix()
 
@@ -1569,7 +1601,7 @@ export function createNaHangSkyAndLighting(options: SkyAndLightingOptions): SkyA
 
     const mesh = new THREE.Mesh(cloudCardGeom, cloudMaterials[tier])
     mesh.scale.set(widthM, heightM, 1.0)
-    mesh.renderOrder = -5
+    mesh.renderOrder = 2
     cloudsGroup.add(mesh)
 
     cloudItems.push({
@@ -1594,11 +1626,75 @@ export function createNaHangSkyAndLighting(options: SkyAndLightingOptions): SkyA
     terrain
   )
 
-  // Nocturnal emissive window & lantern registries
+  // Nocturnal emissive window & uniform-array lantern registries (zero PointLight shader recompiles!)
   const nocturnalMats: NocturnalMatEntry[] = []
-  const nocturnalLights: NocturnalLightEntry[] = []
+  const nocturnalLanterns: NocturnalLanternEntry[] = []
   const lanternAmberCol = new THREE.Color(KAZUO_OGA_PALETTE.lanternAmber)
   let currentLightningFlash = 0.0
+
+  let shadowFocusInitialized = false
+  const lastShadowFocus = new THREE.Vector3(Infinity, Infinity, Infinity)
+  const lastShadowSunDir = new THREE.Vector3(0, 1, 0)
+
+  const syncNocturnalLanternUniforms = (): void => {
+    const noc = currentState.nocturnalGlow
+    const posRadArr = sharedUniforms.uLanternPosRad.value
+    const colIntArr = sharedUniforms.uLanternColorInt.value
+    const count = Math.min(nocturnalLanterns.length, MAX_NOCTURNAL_LANTERNS)
+    sharedUniforms.uLanternCount.value = count
+    for (let i = 0; i < count; i++) {
+      const l = nocturnalLanterns[i]
+      posRadArr[i].set(l.x, l.y, l.z, l.radius)
+      colIntArr[i].set(l.r, l.g, l.b, noc * l.baseIntensity)
+    }
+    for (let i = count; i < MAX_NOCTURNAL_LANTERNS; i++) {
+      posRadArr[i].set(0.0, 0.0, 0.0, 0.0)
+      colIntArr[i].set(0.0, 0.0, 0.0, 0.0)
+    }
+  }
+
+  const syncShadowCameraToFocus = (focus: THREE.Vector3, force = false): boolean => {
+    const movedTooFar =
+      !shadowFocusInitialized ||
+      focus.distanceToSquared(lastShadowFocus) > SHADOW_FOCUS_MOVE_THRESH_SQ
+    const sunRotated =
+      !shadowFocusInitialized || currentState.sunDir.dot(lastShadowSunDir) < SHADOW_SUN_COS_THRESH
+    if (!force && !movedTooFar && !sunRotated) {
+      return false
+    }
+
+    _shadowSunOffset.set(
+      currentState.sunDir.x * SHADOW_SUN_DIST_M,
+      Math.max(95.0, currentState.sunDir.y * SHADOW_SUN_DIST_M),
+      currentState.sunDir.z * SHADOW_SUN_DIST_M
+    )
+    _shadowLightBack.copy(_shadowSunOffset).normalize()
+    const upRef = Math.abs(_shadowLightBack.y) > 0.96 ? _shadowAltUp : _shadowWorldUp
+    _shadowLightRight.crossVectors(upRef, _shadowLightBack).normalize()
+    _shadowLightUp.crossVectors(_shadowLightBack, _shadowLightRight)
+
+    const mapRes = Math.max(1, sunLight.shadow.mapSize.x || 1024)
+    const texelWorldSize = (SHADOW_FRUSTUM_HALF_M * 2.0) / mapRes
+    const uProj = Math.round(focus.dot(_shadowLightRight) / texelWorldSize) * texelWorldSize
+    const vProj = Math.round(focus.dot(_shadowLightUp) / texelWorldSize) * texelWorldSize
+    const dProj = focus.dot(_shadowLightBack)
+
+    _shadowSnappedCenter
+      .set(0, 0, 0)
+      .addScaledVector(_shadowLightRight, uProj)
+      .addScaledVector(_shadowLightUp, vProj)
+      .addScaledVector(_shadowLightBack, dProj)
+
+    sunLight.target.position.copy(_shadowSnappedCenter)
+    sunLight.position.copy(_shadowSnappedCenter).add(_shadowSunOffset)
+    sunLight.target.updateMatrixWorld()
+    sunLight.updateMatrixWorld()
+
+    lastShadowFocus.copy(focus)
+    lastShadowSunDir.copy(currentState.sunDir)
+    shadowFocusInitialized = true
+    return true
+  }
 
   const applyAtmosphereToScene = (timeSec: number, cameraFocus?: THREE.Vector3): void => {
     // Shared global uniforms (referenced by all terrain, gouache, foliage, grass & water shaders!)
@@ -1608,6 +1704,7 @@ export function createNaHangSkyAndLighting(options: SkyAndLightingOptions): SkyA
     sharedUniforms.uSkyZenithColor.value.copy(currentState.skyZenith)
     sharedUniforms.uSkyHorizonColor.value.copy(currentState.skyHorizon)
     sharedUniforms.uDayFactor.value = currentState.dayFactor
+    sharedUniforms.uNightFactor.value = currentState.nocturnalGlow
     sharedUniforms.uWetness.value = currentState.wetness
     sharedUniforms.uWindStrength.value = currentState.windStrength
     sharedUniforms.uWindDir.value.copy(currentState.windDir)
@@ -1623,12 +1720,14 @@ export function createNaHangSkyAndLighting(options: SkyAndLightingOptions): SkyA
     }
     currentLightningFlash = lightningFlash
 
-    // Scene lights
-    const sunDist = 680.0
+    // Scene lights (preserve texel-snapped sunLight.target offset!)
+    const tx = sunLight.target.position.x
+    const ty = sunLight.target.position.y
+    const tz = sunLight.target.position.z
     sunLight.position.set(
-      currentState.sunDir.x * sunDist,
-      Math.max(95.0, currentState.sunDir.y * sunDist),
-      currentState.sunDir.z * sunDist
+      tx + currentState.sunDir.x * SHADOW_SUN_DIST_M,
+      ty + Math.max(95.0, currentState.sunDir.y * SHADOW_SUN_DIST_M),
+      tz + currentState.sunDir.z * SHADOW_SUN_DIST_M
     )
     sunLight.color.copy(currentState.sunColor)
     sunLight.intensity = currentState.sunIntensity + lightningFlash * 1.1
@@ -1705,7 +1804,7 @@ export function createNaHangSkyAndLighting(options: SkyAndLightingOptions): SkyA
       firefliesPoints.visible = false
     }
 
-    // Nocturnal windows & warm amber lanterns (hide zero-intensity PointLights during daytime for 60 FPS!)
+    // Nocturnal windows & uniform-array warm amber lanterns (zero PointLight shader recompiles!)
     const noc = currentState.nocturnalGlow
     for (let i = 0; i < nocturnalMats.length; i++) {
       const entry = nocturnalMats[i]
@@ -1718,12 +1817,7 @@ export function createNaHangSkyAndLighting(options: SkyAndLightingOptions): SkyA
       }
       entry.material.emissiveIntensity = noc * entry.maxIntensity
     }
-    for (let i = 0; i < nocturnalLights.length; i++) {
-      const entry = nocturnalLights[i]
-      const intensity = noc * entry.maxIntensity
-      entry.light.intensity = intensity
-      entry.light.visible = intensity > 0.015
-    }
+    syncNocturnalLanternUniforms()
   }
 
   // Apply initial state immediately on frame 0
@@ -1778,11 +1872,38 @@ export function createNaHangSkyAndLighting(options: SkyAndLightingOptions): SkyA
     applyAtmosphereToScene(sharedUniforms.uTime.value)
   }
 
+  const registerNocturnalLantern = (
+    pos: THREE.Vector3,
+    colorHex: number | THREE.ColorRepresentation,
+    baseIntensity = 2.2,
+    radius = 45.0
+  ): void => {
+    if (nocturnalLanterns.length >= MAX_NOCTURNAL_LANTERNS) return
+    _lanternScratchColor.set(colorHex)
+    nocturnalLanterns.push({
+      x: pos.x,
+      y: pos.y,
+      z: pos.z,
+      radius: Math.max(1.0, radius),
+      r: _lanternScratchColor.r,
+      g: _lanternScratchColor.g,
+      b: _lanternScratchColor.b,
+      baseIntensity,
+    })
+    syncNocturnalLanternUniforms()
+  }
+
   const registerNocturnalPointLight = (light: THREE.PointLight, maxIntensity = 2.2): void => {
-    nocturnalLights.push({ light, maxIntensity })
-    const intensity = currentState.nocturnalGlow * maxIntensity
-    light.intensity = intensity
-    light.visible = intensity > 0.015
+    // Permanently disable dynamic THREE.PointLight so diurnal transitions never recompile shaders;
+    // route its parameters into the GPU uniform-array lantern table instead.
+    light.intensity = 0.0
+    light.visible = false
+    registerNocturnalLantern(
+      light.position,
+      light.color,
+      maxIntensity,
+      light.distance > 0 ? light.distance : 45.0
+    )
   }
 
   const update = (dt: number, timeSec: number, cameraFocus?: THREE.Vector3): void => {
@@ -1810,12 +1931,12 @@ export function createNaHangSkyAndLighting(options: SkyAndLightingOptions): SkyA
       sunLight.shadow.mapSize.set(targetRes, targetRes)
     }
 
-    const halfShadow = tier === 'balanced' ? 280 : 480
-    sunLight.shadow.camera.left = -halfShadow
-    sunLight.shadow.camera.right = halfShadow
-    sunLight.shadow.camera.top = halfShadow
-    sunLight.shadow.camera.bottom = -halfShadow
+    sunLight.shadow.camera.left = -SHADOW_FRUSTUM_HALF_M
+    sunLight.shadow.camera.right = SHADOW_FRUSTUM_HALF_M
+    sunLight.shadow.camera.top = SHADOW_FRUSTUM_HALF_M
+    sunLight.shadow.camera.bottom = -SHADOW_FRUSTUM_HALF_M
     sunLight.shadow.camera.updateProjectionMatrix()
+    shadowFocusInitialized = false
   }
 
   const dispose = (): void => {
@@ -1851,6 +1972,8 @@ export function createNaHangSkyAndLighting(options: SkyAndLightingOptions): SkyA
     setWeather,
     registerNocturnalMaterials,
     registerNocturnalPointLight,
+    registerNocturnalLantern,
+    syncShadowCameraToFocus,
     applyQualityTier,
     update,
     dispose,
