@@ -585,6 +585,113 @@ class KineticCorridorsSpecManifest(BaseModel):
     threeCarpLoops: List[Dict[str, object]] = Field(default_factory=list)
 
 
+class VfxDiurnalPostSpec(BaseModel):
+    bloomIntensity: float
+    vignette: float
+    contrast: float
+    saturation: float
+    warmTintHex: str
+
+
+class VfxDiurnalTableSpec(BaseModel):
+    day: VfxDiurnalPostSpec
+    dawn: VfxDiurnalPostSpec
+    golden_sunset: VfxDiurnalPostSpec
+    night: VfxDiurnalPostSpec
+
+
+class VfxPostProcessingSpec(BaseModel):
+    threeBloomThreshold: float = 1.04
+    unityBloomThreshold: float = 1.02
+    bloomRadius: float = 0.58
+    bloomScatter: float = 0.65
+    diurnal: VfxDiurnalTableSpec
+
+
+class VfxQualityTierBudgetSpec(BaseModel):
+    petals: int
+    smokePuffs: int
+    campfires: int
+    lanternHalos: int
+    valleyMistRibbons: int
+    rainSplashes: int
+    spillwayDroplets: int
+
+
+class VfxQualityBudgetsSpec(BaseModel):
+    fast: VfxQualityTierBudgetSpec
+    balanced: VfxQualityTierBudgetSpec
+    high: VfxQualityTierBudgetSpec
+
+
+class VfxWoodsmokeEmitterSpec(BaseModel):
+    id: str
+    landmarkId: str
+    posXYZ: Tuple[float, float, float]
+    unityPosXYZ: Optional[Tuple[float, float, float]] = None
+    radiusM: float
+    riseHeightM: float
+    coupledToHearth: bool = False
+    isSteam: bool = False
+
+
+class VfxCampfireEmitterSpec(BaseModel):
+    id: str
+    landmarkId: str
+    posXYZ: Tuple[float, float, float]
+    radiusM: float
+    flameHeightM: float
+    emberRate: float
+
+
+class VfxLanternHaloAnchorSpec(BaseModel):
+    id: str
+    posXYZ: Tuple[float, float, float]
+    radiusM: float
+    colorHex: str
+    hasMoths: bool = True
+
+
+class VfxPetalAndLeafZoneSpec(BaseModel):
+    id: str
+    centerXZ: Tuple[float, float]
+    radiusM: float
+    minY: float
+    maxY: float
+    kind: Literal["hoa_ban_petal", "bamboo_leaf"]
+
+
+class VfxValleyMistRibbonSpec(BaseModel):
+    id: str
+    posXYZ: Tuple[float, float, float]
+    widthM: float
+    lengthM: float
+    yawRad: float
+
+
+class VfxSpillwaySprayAnchorSpec(BaseModel):
+    lipPosXYZ: Tuple[float, float, float]
+    impactPosXYZ: Tuple[float, float, float]
+    curtainWidthM: float
+
+
+class GhibliVfxSpecManifest(BaseModel):
+    schemaVersion: str = "1.0.0"
+    regionSlug: str = "na_hang"
+    coordinateSystem: Literal[
+        "three_right_handed_y_up", "unity_left_handed_y_up"
+    ] = "three_right_handed_y_up"
+    unityHandednessRule: str = ""
+    postProcessing: VfxPostProcessingSpec
+    qualityBudgets: VfxQualityBudgetsSpec
+    woodsmokeEmitters: List[VfxWoodsmokeEmitterSpec] = Field(default_factory=list)
+    campfireEmitters: List[VfxCampfireEmitterSpec] = Field(default_factory=list)
+    lanternHaloAnchors: List[VfxLanternHaloAnchorSpec] = Field(default_factory=list)
+    petalAndLeafZones: List[VfxPetalAndLeafZoneSpec] = Field(default_factory=list)
+    valleyMistRibbons: List[VfxValleyMistRibbonSpec] = Field(default_factory=list)
+    spillwaySprayAnchor: VfxSpillwaySprayAnchorSpec
+
+
 class WorldVectorsManifest(BaseModel):
     """Root schema of `regions/<slug>/bundle/world_vectors.json`."""
 
@@ -636,4 +743,5 @@ class RegionSpecYaml(BaseModel):
     camera_presets_spec_json: Optional[str] = None
     coupled_mechanics_spec_json: Optional[str] = None
     kinetic_corridors_spec_json: Optional[str] = None
+    vfx_spec_json: Optional[str] = None
     landmark_legacy_aliases: Dict[str, List[str]] = Field(default_factory=dict)
