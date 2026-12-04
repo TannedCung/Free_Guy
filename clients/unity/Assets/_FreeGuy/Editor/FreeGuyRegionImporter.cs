@@ -436,7 +436,7 @@ namespace FreeGuy.Editor
             sunGo.transform.rotation = Quaternion.LookRotation(-new Vector3(0.54f, 0.72f, 0.43f).normalized, Vector3.up);
             sunGo.AddComponent<UniversalAdditionalLightData>();
 
-            _ = CreateGlobalGhibliPostProcessVolume();
+            Volume globalPostVolume = CreateGlobalGhibliPostProcessVolume();
 
             // 6. Welded 4x4 Core Terrain Meshes (257x257 stride-2 valley grid) + Seamless Downsampled Horizon Mountain Skirt
             GameObject terrainRoot = new GameObject("TerrainAndHorizonSkirt");
@@ -955,6 +955,9 @@ namespace FreeGuy.Editor
             PlayerAvatarController player = bridgeGo.AddComponent<PlayerAvatarController>();
             WebSpatialAudioDirector audio = bridgeGo.AddComponent<WebSpatialAudioDirector>();
             DynamicSceneryAnimator dynAnim = bridgeGo.AddComponent<DynamicSceneryAnimator>();
+            GhibliVolumeDirector volumeDir = bridgeGo.AddComponent<GhibliVolumeDirector>();
+            GhibliWorldVfxDirector worldVfxDir = bridgeGo.AddComponent<GhibliWorldVfxDirector>();
+            GhibliTactileVfxDirector tactileVfxDir = bridgeGo.AddComponent<GhibliTactileVfxDirector>();
             SimulationBridgeController bridge = bridgeGo.AddComponent<SimulationBridgeController>();
 
             GameObject workshopGo = new GameObject("CoupledWorkshopMechanics");
@@ -1086,6 +1089,10 @@ namespace FreeGuy.Editor
             audioSo.FindProperty("listenerLowPassFilter").objectReferenceValue = lpf;
             audioSo.ApplyModifiedPropertiesWithoutUndo();
 
+            SerializedObject playerSo = new SerializedObject(player);
+            playerSo.FindProperty("tactileVfxDirector").objectReferenceValue = tactileVfxDir;
+            playerSo.ApplyModifiedPropertiesWithoutUndo();
+
             SerializedObject bridgeSo = new SerializedObject(bridge);
             bridgeSo.FindProperty("worldVectorsJsonAsset").objectReferenceValue = AssetDatabase.LoadAssetAtPath<TextAsset>(vectorsAssetPath);
             bridgeSo.FindProperty("terrainCoreRawAsset").objectReferenceValue = AssetDatabase.LoadAssetAtPath<TextAsset>(coreRawAssetPath);
@@ -1103,6 +1110,10 @@ namespace FreeGuy.Editor
             bridgeSo.FindProperty("coupledWorkshop").objectReferenceValue = workshop;
             bridgeSo.FindProperty("sharedDetailDirector").objectReferenceValue = sharedDetail;
             bridgeSo.FindProperty("vividPondKoiDirector").objectReferenceValue = vividPonds;
+            bridgeSo.FindProperty("globalPostProcessVolume").objectReferenceValue = globalPostVolume;
+            bridgeSo.FindProperty("volumeDirector").objectReferenceValue = volumeDir;
+            bridgeSo.FindProperty("worldVfxDirector").objectReferenceValue = worldVfxDir;
+            bridgeSo.FindProperty("tactileVfxDirector").objectReferenceValue = tactileVfxDir;
             bridgeSo.ApplyModifiedPropertiesWithoutUndo();
 
             EditorSceneManager.SaveScene(scene, DefaultScenePath);
