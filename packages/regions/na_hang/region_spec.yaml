@@ -48,6 +48,7 @@ vivid_ponds_spec_json: "packages/regions/na_hang/ghibli_vivid_ponds.json"
 camera_presets_spec_json: "packages/regions/na_hang/camera_presets.json"
 coupled_mechanics_spec_json: "packages/regions/na_hang/coupled_mechanics.json"
 kinetic_corridors_spec_json: "packages/regions/na_hang/kinetic_corridors.json"
+vfx_spec_json: "packages/regions/na_hang/ghibli_vfx_spec.json"
 
 # Maps canonical Na Hang landmarks to legacy Phase 4 persona landmark IDs for 100% compatibility
 landmark_legacy_aliases:
