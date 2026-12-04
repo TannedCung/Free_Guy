@@ -1,0 +1,12 @@
+[workspace]
+resolver = "2"
+members = [
+    "astar_nav_graph_csr",
+    "path_finder_v2",
+    "compute_signed_distance_grid",
+]
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1

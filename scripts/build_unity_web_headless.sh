@@ -37,7 +37,7 @@ PYTHON_BIN="${REPO_ROOT}/.venv/bin/python"
 [[ -x "${PYTHON_BIN}" ]] || PYTHON_BIN="python3"
 
 echo "[1/4] Compiling Na Hang GIS bundle & clean-slate GLB kit..."
-"${PYTHON_BIN}" -m tools.gis_to_unity.compile_region --spec regions/na_hang/region_spec.yaml
+"${PYTHON_BIN}" -m tools.gis_to_unity.compile_region --spec packages/regions/na_hang/region_spec.yaml
 "${PYTHON_BIN}" -m tools.dcc_blender.generate_clean_glb_kit
 
 # 2. Optionally install Unity 6000.0 LTS + WebGL module via Unity CLI
@@ -88,14 +88,14 @@ if [[ "$(uname -s)" == "Linux" && -z "${DISPLAY:-}" && -z "${WAYLAND_DISPLAY:-}"
   fi
 fi
 
-mkdir -p "${REPO_ROOT}/build" "${REPO_ROOT}/frontend/public/unity-build"
+mkdir -p "${REPO_ROOT}/build" "${REPO_ROOT}/apps/web/public/unity-build"
 
 # 3. Headless EditMode unit tests
 if [[ "${RUN_TESTS}" == "true" ]]; then
   echo "[3/4] Running headless EditMode tests..."
   "${PREFIX_CMD[@]}" "${UNITY_BIN}" \
     -batchmode -nographics -accept-apiupdate \
-    -projectPath "${REPO_ROOT}/unity_client" \
+    -projectPath "${REPO_ROOT}/clients/unity" \
     -runTests -testPlatform EditMode \
     -testResults "${REPO_ROOT}/build/editmode-results.xml" \
     -logFile "${REPO_ROOT}/build/unity-editmode.log"
@@ -108,10 +108,10 @@ fi
 echo "[4/4] Building Unity 6 Web (WebGPU + WebGL2 Brotli <= 30 MB)..."
 "${PREFIX_CMD[@]}" "${UNITY_BIN}" \
   -batchmode -nographics -quit -accept-apiupdate \
-  -projectPath "${REPO_ROOT}/unity_client" \
+  -projectPath "${REPO_ROOT}/clients/unity" \
   -executeMethod FreeGuy.Editor.FreeGuyWebBuildPipeline.BuildProductionWeb \
   -logFile "${REPO_ROOT}/build/unity-web-build.log"
 
-chmod 644 "${REPO_ROOT}/frontend/public/unity-build/"* 2>/dev/null || true
-echo "Success! Staged Brotli files in ${REPO_ROOT}/frontend/public/unity-build/:"
-ls -lh "${REPO_ROOT}/frontend/public/unity-build/"
+chmod 644 "${REPO_ROOT}/apps/web/public/unity-build/"* 2>/dev/null || true
+echo "Success! Staged Brotli files in ${REPO_ROOT}/apps/web/public/unity-build/:"
+ls -lh "${REPO_ROOT}/apps/web/public/unity-build/"

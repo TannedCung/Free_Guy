@@ -1,11 +1,13 @@
 default_install_hook_types: [pre-commit]
 
-# Exclude auto-generated simulation storage data from all hooks
+# Exclude auto-generated simulation storage & asset data from all hooks
 exclude: |
   (?x)^(
-    frontend_server/storage/.*|
-    frontend_server/compressed_storage/.*|
-    frontend/\.vite/.*
+    apps/api/storage/.*|
+    apps/api/compressed_storage/.*|
+    apps/api/static_dirs/assets/na_hang/.*|
+    apps/api/static_dirs/assets/na_hang_v2/.*|
+    apps/web/\.vite/.*
   )$
 
 repos:
@@ -20,13 +22,13 @@ repos:
         exclude: |
           (?x)^(
             .*\.vscode/launch\.json|
-            frontend/tsconfig.*\.json
+            apps/web/tsconfig.*\.json
           )$
       - id: check-toml
       - id: check-merge-conflict
       - id: check-added-large-files
         args: ["--maxkb=1000"]
-        exclude: ^frontend_server/static_dirs/assets/na_hang_audio/bgm/.*\.ogg$
+        exclude: ^apps/api/static_dirs/assets/na_hang_audio/bgm/.*\.ogg$
       - id: detect-private-key
 
   - repo: https://github.com/gitleaks/gitleaks
@@ -35,43 +37,39 @@ repos:
       - id: gitleaks
 
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.9.0
+    rev: v0.15.5
     hooks:
       - id: ruff
         args: [--fix]
-        files: ^backend_server/
+        files: ^apps/sim-legacy/
       - id: ruff-format
-        files: ^backend_server/
+        files: ^apps/sim-legacy/
       - id: ruff
-        name: ruff (frontend_server)
-        args: [--fix, --config, frontend_server/pyproject.toml]
-        files: ^frontend_server/
-        exclude: ^frontend_server/Dockerfile\.py$
+        name: ruff (apps/api)
+        args: [--fix, --config, apps/api/pyproject.toml]
+        files: ^apps/api/
+        exclude: ^apps/api/Dockerfile\.py$
       - id: ruff-format
-        name: ruff-format (frontend_server)
-        args: [--config, frontend_server/pyproject.toml]
-        files: ^frontend_server/
-        exclude: ^frontend_server/Dockerfile\.py$
+        name: ruff-format (apps/api)
+        args: [--config, apps/api/pyproject.toml]
+        files: ^apps/api/
+        exclude: ^apps/api/Dockerfile\.py$
 
-  - repo: https://github.com/pre-commit/mirrors-mypy
-    rev: v1.13.0
+  - repo: local
     hooks:
-      - id: mypy
-        files: ^backend_server/
-        exclude: ^backend_server/Dockerfile\.py$
-        args:
-          - --config-file=backend_server/pyproject.toml
-          - --explicit-package-bases
-          - --ignore-missing-imports
-        additional_dependencies:
-          - types-python-dateutil
-          - types-requests
+      - id: mypy-sim-legacy
+        name: mypy (apps/sim-legacy)
+        language: system
+        entry: bash -c 'cd apps/sim-legacy && ../../apps/api/.venv/bin/python -m mypy .'
+        files: ^apps/sim-legacy/.*\.py$
+        exclude: ^apps/sim-legacy/Dockerfile\.py$
+        pass_filenames: false
 
   - repo: local
     hooks:
       - id: eslint-frontend
-        name: ESLint (frontend)
+        name: ESLint (apps/web)
         language: system
-        entry: bash -c 'cd frontend && npm run lint'
-        files: ^frontend/src/.*\.(ts|tsx|js|jsx)$
+        entry: bash -c 'cd apps/web && npm run lint'
+        files: ^apps/web/src/.*\.(ts|tsx|js|jsx)$
         pass_filenames: false

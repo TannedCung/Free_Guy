@@ -43,19 +43,23 @@ fi
 echo "Downloading artifact '${ARTIFACT_NAME}' from workflow run ${RUN_ID}..."
 gh run download "${RUN_ID}" --name "${ARTIFACT_NAME}" --dir "${TMP_DIR}"
 
-mkdir -p "${REPO_ROOT}/frontend/public/unity-build"
-mkdir -p "${REPO_ROOT}/frontend/public/unity-addressables"
+mkdir -p "${REPO_ROOT}/apps/web/public/unity-build"
+mkdir -p "${REPO_ROOT}/apps/web/public/unity-addressables"
 
-if [[ -d "${TMP_DIR}/frontend/public/unity-build" ]]; then
-  cp -rf "${TMP_DIR}/frontend/public/unity-build/"* "${REPO_ROOT}/frontend/public/unity-build/"
+if [[ -d "${TMP_DIR}/apps/web/public/unity-build" ]]; then
+  cp -rf "${TMP_DIR}/apps/web/public/unity-build/"* "${REPO_ROOT}/apps/web/public/unity-build/"
+elif [[ -d "${TMP_DIR}/frontend/public/unity-build" ]]; then
+  cp -rf "${TMP_DIR}/frontend/public/unity-build/"* "${REPO_ROOT}/apps/web/public/unity-build/"
 elif [[ -d "${TMP_DIR}/build/WebGL/FreeGuyWeb/Build" ]]; then
-  cp -rf "${TMP_DIR}/build/WebGL/FreeGuyWeb/Build/"* "${REPO_ROOT}/frontend/public/unity-build/"
+  cp -rf "${TMP_DIR}/build/WebGL/FreeGuyWeb/Build/"* "${REPO_ROOT}/apps/web/public/unity-build/"
 fi
 
-if [[ -d "${TMP_DIR}/frontend/public/unity-addressables" ]]; then
-  cp -rf "${TMP_DIR}/frontend/public/unity-addressables/"* "${REPO_ROOT}/frontend/public/unity-addressables/" 2>/dev/null || true
+if [[ -d "${TMP_DIR}/apps/web/public/unity-addressables" ]]; then
+  cp -rf "${TMP_DIR}/apps/web/public/unity-addressables/"* "${REPO_ROOT}/apps/web/public/unity-addressables/" 2>/dev/null || true
+elif [[ -d "${TMP_DIR}/frontend/public/unity-addressables" ]]; then
+  cp -rf "${TMP_DIR}/frontend/public/unity-addressables/"* "${REPO_ROOT}/apps/web/public/unity-addressables/" 2>/dev/null || true
 fi
 
 echo "Unity Web bundle installed into:"
-echo "  - ${REPO_ROOT}/frontend/public/unity-build/"
-ls -lh "${REPO_ROOT}/frontend/public/unity-build/"
+echo "  - ${REPO_ROOT}/apps/web/public/unity-build/"
+ls -lh "${REPO_ROOT}/apps/web/public/unity-build/"

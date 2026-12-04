@@ -1,81 +1,62 @@
 # AGENTS.md
 
-## Cursor Cloud specific instructions
+## Mandatory Documentation & Status Rule
 
-### Architecture overview
+> **IMPORTANT:** **All docs with status** (progress trackers, build logs, migration checklists, architecture status reports, PRDs with status) **MUST be saved and published in the MyArtifact docs/wiki folder** under project `free-guy` (via the `myartifact` MCP tools or CLI `node "/home/tannedcung/side_proj/MyArtifact/dist/cli/cli.js" push ... --project free-guy --category <roadmaps/progress|architecture/platform|docs>`), indexed in `~/.myartifact/index.md`, and linked from `[[free-guy-docs-station]]`. Do **not** create or accumulate status/progress Markdown files inside this repository.
 
-This is a full-stack generative agents simulation platform with three main components:
+## Architecture overview
 
-| Component | Path | Tech | Dev command |
+This is a production monorepo for the Free Guy generative agents simulation platform:
+
+| Component | Path | Tech | Local Dev Command |
 |---|---|---|---|
-| **Frontend (React SPA)** | `frontend/` | React 19, Vite 7, TypeScript, Phaser 3 | `npm run dev` (port 3000) |
-| **Frontend Server (Django API)** | `frontend_server/` | Django 4.2, DRF, Channels, SQLite (dev) | `.venv/bin/python manage.py runserver 0.0.0.0:8000` |
-| **Backend Server (Simulation engine)** | `backend_server/` | Python, Django 2.2, OpenAI/Ollama | `python reverie.py` (CLI-based) |
+| **Web SPA** | `apps/web/` | React 19, Vite 7, TypeScript, Phaser 3, Three.js | `npm run dev` (port 3000) |
+| **API & Channels + Sim Worker** | `apps/api/` | Python 3.12, Django 4.2, DRF, Channels/Daphne | `DJANGO_ENV=development python manage.py runserver 0.0.0.0:8000` & `python manage.py run_sim_worker` |
+| **3D Simulation Engine (v2)** | `apps/sim-v2/` | Python 3.12, FastAPI, Asyncio, Uvicorn | `uvicorn api.main:app --reload --port 8001` |
+| **2D Reverie Simulation Engine** | `apps/sim-legacy/` | Python 3.12, Django 4.2 ORM, Qdrant, OpenAI/vLLM/Ollama | Run via `apps/api/manage.py run_sim_worker` |
+| **Unity 6 Client** | `clients/unity/` | Unity 6 LTS URP WebGPU/WebGL2 | `./scripts/build_unity_web_headless.sh` |
+| **Canonical Region Specs** | `packages/regions/` | GIS/3D JSON & YAML specs (`na_hang`) | Single source of truth for Three.js, Unity, and `sim-v2` |
+| **World Tools** | `packages/world-tools/` | `tools.gis_to_unity`, `tools.dcc_blender`, `na_hang_ghibli` | `pip install -e packages/world-tools` |
+| **Rust Acceleration Crates** | `crates/` | Cargo workspace (`PyO3` `abi3-py310` `.abi3.so`) | `cd crates && RUSTFLAGS="" cargo build --release` |
 
-### Virtual environments
+## Cloud Deployment Topology
 
-The `frontend_server` and `backend_server` use **incompatible Django versions** (4.2 vs 2.2) and must use separate virtual environments:
-- `frontend_server/.venv/` — Django 4.2, DRF, Channels, allauth
-- `backend_server/.venv/` — Django 2.2, simulation engine
+- **Frontend (`apps/web/`)**: Deployed to **Vercel** (static Vite SPA + `/api/v1/*` and `/accounts/*` rewrites). Heavy binary media (`na_hang_audio/`, `the_ville/visuals/`, `ghibli-kit/`, `unity-build/`) is externalized to **Cloudflare R2** via `VITE_ASSET_BASE_URL`.
+- **Django API + Reverie Worker (`apps/api/` + `apps/sim-legacy/`)**: Deployed to **Fly.io** (`infra/fly/fly.api.toml`) with separate `web` (Daphne ASGI) and `worker` (`manage.py run_sim_worker`) process groups.
+- **FastAPI 3D Engine (`apps/sim-v2/`)**: Deployed to **Fly.io** (`infra/fly/fly.sim-v2.toml`) with `FASTAPI_REQUIRE_JWT=1`.
+- **Managed Services**: PostgreSQL 16 (`DATABASE_URL`), Upstash Redis (`REDIS_URL=rediss://...`), Qdrant Cloud (`QDRANT_URL` + `QDRANT_API_KEY`), Cloudflare R2 (`scripts/sync_assets_r2.py`).
 
-### Prerequisites for running services
+## Prerequisites for running services locally
 
-- **Redis** must be running on localhost:6379 (Django Channels requires it). The Django settings reference hostname `redis`, so `/etc/hosts` must contain `127.0.0.1 redis`.
-- **SQLite** is the default dev database (no DATABASE_URL needed). PostgreSQL is only required for docker-compose / production.
-- A `.env` file must exist in the repo root with at least `DJANGO_SECRET_KEY` set. Copy from `.env.example`.
+- **Python**: Standardized on **Python 3.12** across all services (`apps/api`, `apps/sim-v2`, `apps/sim-legacy`, `packages/world-tools`).
+- **Node**: Standardized on **Node 22** (`apps/web`). Use `npm ci` to install.
+- **Redis**: Required for Django Channels & worker pub/sub (`REDIS_URL=redis://localhost:6379`).
+- **SQLite**: Default dev database when `DATABASE_URL` is omitted (never commit `*.sqlite3`).
+- **Environment**: Copy `.env.example` to `.env` at repo root and set `DJANGO_SECRET_KEY`.
 
-### Running Django (frontend_server)
+## Lint / Typecheck / Test commands
 
-```bash
-cd frontend_server
-DJANGO_ENV=development .venv/bin/python manage.py runserver 0.0.0.0:8000
-```
+See `.github/workflows/ci.yml` for canonical CI checks:
 
-Migrations: `.venv/bin/python manage.py migrate`
-
-### Running Vite (frontend)
-
-```bash
-cd frontend
-npx vite --host 0.0.0.0
-```
-
-The Vite dev server proxies `/api` requests to `http://localhost:8000`.
-
-### Lint / Test commands
-
-See `.github/workflows/ci.yml` for the canonical CI checks. Key commands:
-
-- **Backend server lint**: `cd backend_server && .venv/bin/ruff check .`
-- **Backend server typecheck**: `cd backend_server && .venv/bin/mypy .`
-- **Backend server tests**: `cd backend_server && .venv/bin/python -m pytest` (must use `python -m pytest`, not bare `pytest`, for correct module resolution)
-- **Frontend server Django check**: `cd frontend_server && DJANGO_SECRET_KEY=... DJANGO_ENV=development .venv/bin/python manage.py check`
-- **Frontend server tests**: `cd frontend_server && DJANGO_SECRET_KEY=... DJANGO_ENV=development .venv/bin/python manage.py test translator.tests`
-- **Frontend lint**: `cd frontend && npx eslint .`
-- **Frontend typecheck**: `cd frontend && npx tsc --noEmit`
-
-### Known issues (pre-existing in repo)
-
-- `backend_server/requirements.txt` has a dependency conflict: `aiosignal==1.3.2` is incompatible with `aiohttp==3.13.3` (requires `>=1.4.0`). Use `pip install --no-deps -r requirements.txt` as a workaround.
-- Some `frontend_server` Django tests fail (12 failures) due to JWT authentication requirements on endpoints that tests call unauthenticated. This is a pre-existing issue.
-- `backend_server/` mypy reports 1 error in `utils/qdrant_utils.py` (pre-existing).
-- CI is failing on `main` due to `scikit-learn==1.8.0` requiring Python >=3.11 but CI uses Python 3.10.
-
-### Package manager
-
-Frontend uses **npm** (`package-lock.json` is present). Use `npm ci` to install.
+- **API Django check & migrations**:
+  `cd apps/api && DJANGO_SECRET_KEY=dev DJANGO_ENV=development .venv/bin/python manage.py check && .venv/bin/python manage.py makemigrations --check --dry-run`
+- **API tests**:
+  `cd apps/api && DJANGO_SECRET_KEY=dev DJANGO_ENV=development .venv/bin/python manage.py test translator.tests`
+- **Sim Legacy lint / typecheck / tests**:
+  `cd apps/sim-legacy && .venv/bin/python -m ruff check . && .venv/bin/python -m mypy . && .venv/bin/python -m pytest`
+- **Sim V2 tests**:
+  `cd apps/sim-v2 && .venv/bin/python -m pytest`
+- **Web lint / typecheck / tests / build**:
+  `cd apps/web && npx eslint . && npx tsc --noEmit && npx vitest run && npm run build`
 
 ## Available skills
 
-- `skills/cloud_agents_starter_skill.md`
-  - Use this first when you need to run, test, or manually verify anything in this repo.
-  - It includes practical setup, login, app startup, API smoke checks, and area-specific test workflows.
-- `skills/build_3d_map/SKILL.md`
-  - Use this when building, visually inspecting, or polishing stylized 3D Studio Ghibli & Nintendo-style worlds, living dioramas, and interactive coupled mechanical workshops in Three.js (`WebGPU`/`WebGL`) — supporting both real-world geospatial places (Copernicus DEM, Sentinel-2, OSM, WorldCover) and original imaginary scenes, including cutaway interiors and Phase 6 multi-specialist 3D spatial soundscapes & non-spatial musical scores.
+- `skills/cloud_agents_starter_skill.md` — setup, login, smoke checks, and service workflows.
+- `skills/build_3d_map/SKILL.md` — stylized 3D Studio Ghibli & Nintendo-style world building in Three.js & Unity.
 
-## Default workflow for cloud agents
+## Default workflow for agents
 
 1. Read `skills/cloud_agents_starter_skill.md`.
-2. Follow the relevant section for the area you are changing (`frontend`, `frontend_server`, or `backend_server`).
-3. Prefer targeted tests over full-suite runs.
-4. When you learn a repeatable runbook trick, update the skill file in the same PR.
+2. Follow the relevant section for the area you are changing (`apps/web`, `apps/api`, `apps/sim-v2`, `apps/sim-legacy`).
+3. Prefer targeted tests over full-suite runs during iteration, then run full checks before committing.
+4. Any doc containing status/progress/checklists MUST be published to **MyArtifact** (`--project free-guy`) per the top rule above.
