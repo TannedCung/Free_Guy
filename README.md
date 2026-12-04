@@ -14,7 +14,9 @@
 
 <br />
 
-<img src="docs/showcase/na_hang_hero_overview.jpg" alt="Free Guy — Studio Ghibli 3D Na Hang Hydroelectric Dam & Song Gam Valley" width="94%" />
+<img src="docs/showcase/na_hang_hero_overview.jpg" alt="Free Guy — Three.js WebGL2/WebGPU Studio Ghibli 3D Na Hang Hydroelectric Dam & Song Gam Valley" width="94%" />
+
+*Real-time **Three.js (`?renderer=three`)** render of Hồ Thủy Điện Na Hang — 342 MW CFRD dam, 4-bay spillway, EVN powerhouse, 220kV grid, and Kazuo Oga gouache mountains.*
 
 </div>
 
@@ -37,27 +39,41 @@
 
 ## Visual Showcase (Real Renders)
 
-### Dual-Engine 3D Na Hang Valley (`Three.js WebGL2/WebGPU` & `Unity 6 LTS URP`)
+Grounded in real-world **Copernicus DEM (GLO-30)**, **Sentinel-2 L2A**, **ESA WorldCover**, and **OpenStreetMap** data around **Hồ Thủy Điện Na Hang (Tuyên Quang, Vietnam)** — rendered in real time across **Three.js (`WebGL2`/`WebGPU`)** and **Unity 6 LTS URP** via a shared **39-`.glb` kit** and **`1024×1024` Kazuo Oga gouache craft atlas**.
 
-Grounded in real-world **Copernicus DEM (GLO-30)**, **Sentinel-2 L2A**, **ESA WorldCover**, and **OpenStreetMap** data around **Hồ Thủy Điện Na Hang (Tuyên Quang, Vietnam)** — rendered identically across Three.js and Unity 6 via a shared **39-`.glb` kit** and **`1024×1024` Kazuo Oga gouache craft atlas**.
+### Three.js Real-Time World Gallery (`?renderer=three`)
 
-<p align="center">
-  <img src="docs/showcase/ghibli_detailness_collage.jpg" alt="Three.js and Unity 6 side-by-side detail collage: 52k Wind Rises grass, Koi ponds, mirror rice paddies, and La Ca Quan cafe" width="94%" />
-</p>
+| *Sông Gâm* Bridge, *La Cà Quán* Café & *Cọn Nước* Waterwheels | Floating Fish-Cage Cove & Emerald Karst Reservoir |
+| :---: | :---: |
+| <img src="docs/showcase/threejs_riverside_bridge_cafe.jpg" alt="Three.js render of Song Gam box-girder bridge, La Ca Quan riverside cafe, and Con Nuoc bamboo waterwheels" width="100%" /> | <img src="docs/showcase/threejs_floating_village_cove.jpg" alt="Three.js render of Lang Chai floating restaurant, Be Ca fish cages, and emerald reservoir cove" width="100%" /> |
+| *Three.js Beer-Lambert turquoise river, 3-span parabolic bridge, `Cọn Nước` bamboo wheels, and cantilevered café.* | *Three.js depth-absorbed reservoir water, floating aquaculture rafts, and Kazuo Oga canopy shoreline.* |
 
-### Interactive `[C]` Mechanical Cutaways
+| Live Three.js HUD, 360° Artisan Follow-Cam & Character Drop | Nocturnal 342 MW Powerhouse, Lanterns & Starry Gorge |
+| :---: | :---: |
+| <img src="docs/showcase/threejs_artisan_hud_inspector.jpg" alt="Three.js live HUD inspector following Tay brocade weaver Chi Ma Thi Cham with 360 degree orbit active" width="100%" /> | <img src="docs/showcase/threejs_night_powerhouse.jpg" alt="Three.js nocturnal Na Hang scene with warm glowing powerhouse windows, lanterns, and starry sky" width="100%" /> |
+| *Three.js Follow-Cam inspecting `Chị Ma Thị Chàm` weaving `Thổ Cẩm` brocade alongside live HUD & character drop.* | *Three.js night cycle with `COLOR_0.a` warm amber window glow, pilot lanterns, and illuminated spillway flow.* |
+
+### Interactive `[C]` Mechanical Cutaways (`Three.js`)
 
 | EVN 342 MW Turbine Hall (`evn_powerhouse_342mw.glb`) | *Tày* Watermill Sawmill & *Red Dao* Forge (`tay_watermill_forge.glb`) |
 | :---: | :---: |
-| <img src="docs/showcase/powerhouse_cutaway_342mw.jpg" alt="EVN 342 MW Turbine Hall Cutaway with 3 Francis rotors and 340T bridge crane" width="100%" /> | <img src="docs/showcase/watermill_forge_cutaway.jpg" alt="Coupled waterwheel, wooden peg gears, reciprocating frame saw, twin Tatara bellows, and blacksmith forge" width="100%" /> |
+| <img src="docs/showcase/powerhouse_cutaway_342mw.jpg" alt="Three.js EVN 342 MW Turbine Hall Cutaway with 3 Francis rotors and 340T bridge crane" width="100%" /> | <img src="docs/showcase/watermill_forge_cutaway.jpg" alt="Three.js coupled waterwheel, wooden peg gears, reciprocating frame saw, twin Tatara bellows, and blacksmith forge" width="100%" /> |
 | *Perforated terrazzo floor, 3 spinning Francis rotors, indoor 340T bridge crane, and 78° ridge-hinged roof hatch.* | *Coupled 20-bucket overshot wheel, pegged gear train, frame saw, twin 180° Tatara bellows, and anvil sparks.* |
 
-### Living Atmosphere, Weather & 7-Dimension Cultural Artisans
+### Diurnal Atmosphere & 7-Dimension Cultural Artisans (`Three.js`)
 
-| Northern Vietnam Diurnal & 12-State Weather | 7 Cultural Craft Artisans & Character Studio |
+| Northern Vietnam Diurnal & 12-State Weather (`Three.js`) | 7 Cultural Craft Artisans & Character Studio (`Three.js`) |
 | :---: | :---: |
-| <img src="docs/showcase/atmosphere_diurnal_weather.jpg" alt="Dawn valley mist, midday breeze, sun-shower rainbow, sunset, tropical rain, and nocturnal lanterns" width="100%" /> | <img src="docs/showcase/craft_artisans_character_studio.jpg" alt="7 Tày and Red Dao cultural artisans plus articulated mountain scooter rider" width="100%" /> |
+| <img src="docs/showcase/atmosphere_diurnal_weather.jpg" alt="Three.js dawn valley mist, midday breeze, sun-shower rainbow, sunset, tropical rain, and nocturnal lanterns" width="100%" /> | <img src="docs/showcase/craft_artisans_character_studio.jpg" alt="Three.js 7 Tay and Red Dao cultural artisans plus articulated mountain scooter rider" width="100%" /> |
 | *Dawn mist, sunny breeze, sun-shower rainbows, golden sunset, monsoon rain sheen, and nocturnal fireflies.* | *Hát Then (Đàn Tính), Thổ Cẩm loom, Rượu Men Lá still, Dao drum, Shan Tuyết tea, flute child, blacksmith & scooter.* |
+
+### Dual-Engine Parity: `Three.js` ↔ `Unity 6 LTS URP` (`?renderer=unity`)
+
+Side-by-side verification of shared `.glb` botanical/village assets, `52k` 15-blade *Wind Rises* meadow grass, *Komorebi* light shafts, vivid turquoise Koi ponds, and Totoro mirror rice paddies running identically in **Three.js** and **Unity 6 WebGL/WebGPU**:
+
+| Shared `.glb` Detail & Botanical Parity (`Three.js` + `Unity 6`) | 52k *Wind Rises* Meadow Grass & *Komorebi* Sunbeams (`Three.js` + `Unity 6`) |
+| :---: | :---: |
+| <img src="docs/showcase/ghibli_detailness_collage.jpg" alt="Three.js and Unity 6 side-by-side detail collage: 52k Wind Rises grass, Koi ponds, mirror rice paddies, and La Ca Quan cafe" width="100%" /> | <img src="docs/showcase/threejs_vs_unity6_grass_komorebi.jpg" alt="Three.js and Unity 6 side-by-side Wind Rises 52k meadow grass and Komorebi sunbeam verification" width="100%" /> |
 
 ### Classic 2D Reverie Pixel Town (`Phaser 3`)
 
