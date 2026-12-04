@@ -31,11 +31,13 @@ from tools.gis_to_unity.compile_region import (
     compile_detail_placements_for_unity,
     compile_nahang_fields_spec_for_unity,
     compile_region_bundle,
+    compile_vfx_spec_for_unity,
     compile_villagers_every_corner_for_unity,
     compile_vivid_ponds_for_unity,
 )
 from tools.gis_to_unity.region_schema import (
     CoupledMechanicsManifest,
+    GhibliVfxSpecManifest,
     KineticCorridorsSpecManifest,
     RegionSpecYaml,
 )
@@ -61,6 +63,7 @@ def test_region_spec_yaml_has_zero_frontend_data_paths_and_canonical_specs_exist
         "camera_presets_spec_json": "packages/regions/na_hang/camera_presets.json",
         "coupled_mechanics_spec_json": "packages/regions/na_hang/coupled_mechanics.json",
         "kinetic_corridors_spec_json": "packages/regions/na_hang/kinetic_corridors.json",
+        "vfx_spec_json": "packages/regions/na_hang/ghibli_vfx_spec.json",
     }
     for field_name, rel_path in expected_paths.items():
         assert getattr(spec, field_name) == rel_path
@@ -305,6 +308,7 @@ def test_camera_presets_coupled_mechanics_and_kinetic_corridors_parity(tmp_path:
         "ghibli_vivid_ponds.json",
         "camera_presets.json",
         "coupled_mechanics.json",
+        "ghibli_vfx_spec.json",
     ):
         assert (tmp_res / res_name).exists()
         assert (tmp_res / f"{res_name}.meta").exists()
@@ -384,3 +388,91 @@ def test_slackwater_shoals_cinematic_reel_and_all_corner_villagers(tmp_path: Pat
     lh_copy.write_text(json.dumps(lh_vil), encoding="utf-8")
     reconverted = compile_villagers_every_corner_for_unity(lh_copy)
     assert reconverted["villagers"] == lh_vil["villagers"]
+
+
+def test_ghibli_vfx_spec_lh_conversion_and_no_double_flip(tmp_path: Path) -> None:
+    rh_path = REGIONS_DIR / "ghibli_vfx_spec.json"
+    lh_path = UNITY_RES_DIR / "ghibli_vfx_spec.json"
+    assert rh_path.exists()
+    assert lh_path.exists()
+    assert (UNITY_RES_DIR / "ghibli_vfx_spec.json.meta").exists()
+
+    rh = json.loads(rh_path.read_text(encoding="utf-8"))
+    lh = json.loads(lh_path.read_text(encoding="utf-8"))
+    GhibliVfxSpecManifest.model_validate(rh)
+    GhibliVfxSpecManifest.model_validate(lh)
+
+    assert rh["schemaVersion"] == "1.0.0"
+    assert rh["regionSlug"] == "na_hang"
+    assert rh["coordinateSystem"] == "three_right_handed_y_up"
+    assert lh["coordinateSystem"] == "unity_left_handed_y_up"
+
+    assert rh["postProcessing"] == lh["postProcessing"]
+    assert math.isclose(rh["postProcessing"]["threeBloomThreshold"], 1.04, abs_tol=1e-6)
+    assert math.isclose(rh["postProcessing"]["unityBloomThreshold"], 1.02, abs_tol=1e-6)
+    assert set(rh["postProcessing"]["diurnal"].keys()) == {
+        "day",
+        "dawn",
+        "golden_sunset",
+        "night",
+    }
+    assert rh["qualityBudgets"] == lh["qualityBudgets"]
+    assert rh["qualityBudgets"]["fast"]["petals"] == 48
+    assert rh["qualityBudgets"]["balanced"]["petals"] == 110
+    assert rh["qualityBudgets"]["high"]["petals"] == 180
+
+    assert len(rh["woodsmokeEmitters"]) == len(lh["woodsmokeEmitters"])
+    for r_e, u_e in zip(rh["woodsmokeEmitters"], lh["woodsmokeEmitters"]):
+        assert r_e["id"] == u_e["id"]
+        if r_e["id"] == "forge_chimney":
+            assert r_e["posXYZ"] == [-629.65, 72.5, 224.45]
+            assert r_e["unityPosXYZ"] == [-489.2, 49.0, -378.1]
+            assert u_e["unityPosXYZ"] == [-489.2, 49.0, -378.1]
+            assert u_e["posXYZ"] == [-489.2, 49.0, -378.1]
+        else:
+            assert "unityPosXYZ" not in r_e
+            assert math.isclose(u_e["posXYZ"][0], r_e["posXYZ"][0], abs_tol=1e-4)
+            assert math.isclose(u_e["posXYZ"][1], r_e["posXYZ"][1], abs_tol=1e-4)
+            assert math.isclose(u_e["posXYZ"][2], -r_e["posXYZ"][2], abs_tol=1e-4)
+
+    assert len(rh["campfireEmitters"]) == 2
+    for r_c, u_c in zip(rh["campfireEmitters"], lh["campfireEmitters"]):
+        assert math.isclose(u_c["posXYZ"][0], r_c["posXYZ"][0], abs_tol=1e-4)
+        assert math.isclose(u_c["posXYZ"][1], r_c["posXYZ"][1], abs_tol=1e-4)
+        assert math.isclose(u_c["posXYZ"][2], -r_c["posXYZ"][2], abs_tol=1e-4)
+
+    assert 24 <= len(rh["lanternHaloAnchors"]) <= 32
+    assert len(rh["lanternHaloAnchors"]) == len(lh["lanternHaloAnchors"])
+    for r_l, u_l in zip(rh["lanternHaloAnchors"], lh["lanternHaloAnchors"]):
+        assert math.isclose(u_l["posXYZ"][0], r_l["posXYZ"][0], abs_tol=1e-4)
+        assert math.isclose(u_l["posXYZ"][1], r_l["posXYZ"][1], abs_tol=1e-4)
+        assert math.isclose(u_l["posXYZ"][2], -r_l["posXYZ"][2], abs_tol=1e-4)
+
+    assert len(rh["petalAndLeafZones"]) == 6
+    for r_p, u_p in zip(rh["petalAndLeafZones"], lh["petalAndLeafZones"]):
+        assert math.isclose(u_p["centerXZ"][0], r_p["centerXZ"][0], abs_tol=1e-4)
+        assert math.isclose(u_p["centerXZ"][1], -r_p["centerXZ"][1], abs_tol=1e-4)
+
+    assert len(rh["valleyMistRibbons"]) == 5
+    for r_m, u_m in zip(rh["valleyMistRibbons"], lh["valleyMistRibbons"]):
+        assert math.isclose(u_m["posXYZ"][0], r_m["posXYZ"][0], abs_tol=1e-4)
+        assert math.isclose(u_m["posXYZ"][1], r_m["posXYZ"][1], abs_tol=1e-4)
+        assert math.isclose(u_m["posXYZ"][2], -r_m["posXYZ"][2], abs_tol=1e-4)
+        assert math.isclose(u_m["yawRad"], -r_m["yawRad"], abs_tol=1e-5)
+
+    r_sp = rh["spillwaySprayAnchor"]
+    u_sp = lh["spillwaySprayAnchor"]
+    assert math.isclose(u_sp["lipPosXYZ"][0], r_sp["lipPosXYZ"][0], abs_tol=1e-4)
+    assert math.isclose(u_sp["lipPosXYZ"][1], r_sp["lipPosXYZ"][1], abs_tol=1e-4)
+    assert math.isclose(u_sp["lipPosXYZ"][2], -r_sp["lipPosXYZ"][2], abs_tol=1e-4)
+    assert math.isclose(u_sp["impactPosXYZ"][0], r_sp["impactPosXYZ"][0], abs_tol=1e-4)
+    assert math.isclose(u_sp["impactPosXYZ"][1], r_sp["impactPosXYZ"][1], abs_tol=1e-4)
+    assert math.isclose(u_sp["impactPosXYZ"][2], -r_sp["impactPosXYZ"][2], abs_tol=1e-4)
+    assert math.isclose(u_sp["curtainWidthM"], r_sp["curtainWidthM"], abs_tol=1e-4)
+    assert u_sp["curtainWidthM"] >= 38.0
+
+    # Zero double-flip idempotency when fed already-compiled Unity LH JSON
+    lh_copy = tmp_path / "lh_vfx.json"
+    lh_copy.write_text(json.dumps(lh), encoding="utf-8")
+    reconverted = compile_vfx_spec_for_unity(lh_copy)
+    assert reconverted == lh

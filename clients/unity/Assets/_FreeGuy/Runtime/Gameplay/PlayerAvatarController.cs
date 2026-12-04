@@ -19,9 +19,12 @@ namespace FreeGuy.Gameplay
         [SerializeField] private float walkSpeedMps = 4.2f;
         [SerializeField] private float sprintSpeedMps = 7.6f;
         [SerializeField] private LayerMask groundRaycastMask = ~0;
+        [SerializeField] private GhibliTactileVfxDirector tactileVfxDirector;
 
         private const float MaxClickDragSqPx = 36.0f; // 6px click threshold
         private const float MaxWadeDepthM = 0.42f;
+        private const float WalkStrideMeters = 1.15f;
+        private const float SprintStrideMeters = 0.95f;
 
         private WorldHeightSampler _heightSampler;
         private GeoProjector _projector = GeoProjector.CreateDefaultNaHang();
@@ -39,6 +42,7 @@ namespace FreeGuy.Gameplay
         private Vector3 _mouseDownScreenPos;
         private bool _mouseDownPending;
         private float _poseEmitTimer;
+        private float _stepDistAccum;
         private Vector2Int _lastTile = new Vector2Int(-1, -1);
         private bool _isHeadlessMode;
 
@@ -55,6 +59,7 @@ namespace FreeGuy.Gameplay
         private void Awake()
         {
             _cameraDirector = GetComponent<FreeGuyCameraDirector>();
+            ResolveTactileVfxDirector();
         }
 
         public void ConfigureWorld(
@@ -69,6 +74,15 @@ namespace FreeGuy.Gameplay
             {
                 _cameraDirector = GetComponent<FreeGuyCameraDirector>();
             }
+            ResolveTactileVfxDirector();
+        }
+
+        private void ResolveTactileVfxDirector()
+        {
+            if (tactileVfxDirector == null)
+            {
+                tactileVfxDirector = GetComponent<GhibliTactileVfxDirector>() ?? FindFirstObjectByType<GhibliTactileVfxDirector>();
+            }
         }
 
         public void SetDropMode(bool enabled)
@@ -79,6 +93,7 @@ namespace FreeGuy.Gameplay
         public void BindControlledAgent(string personaId, Transform agentTransform)
         {
             _hasClickDestination = false;
+            _stepDistAccum = 0f;
 
             if (agentTransform == null || string.IsNullOrEmpty(personaId))
             {
@@ -179,6 +194,9 @@ namespace FreeGuy.Gameplay
             }
 
             float actualSpeed = 0f;
+            Vector3 prevPlayerPos = _playerWorldPos;
+            float waterSurfaceY = _playerWorldPos.y - 10.0f;
+            bool isWet = false;
             if (moveDir.sqrMagnitude > 0.001f)
             {
                 Vector3 candidatePos = _playerWorldPos + moveDir * (moveSpeed * dt);
@@ -192,7 +210,8 @@ namespace FreeGuy.Gameplay
                     float curWalkY = _heightSampler.SampleWalkableHeight(_playerWorldPos.x, _playerWorldPos.z);
                     float curWaterDepth = _heightSampler.SampleWaterSurfaceY(_playerWorldPos.x, _playerWorldPos.z) - curWalkY;
                     float nextWalkY = _heightSampler.SampleWalkableHeight(candidatePos.x, candidatePos.z);
-                    float nextWaterDepth = _heightSampler.SampleWaterSurfaceY(candidatePos.x, candidatePos.z) - nextWalkY;
+                    float nextWaterY = _heightSampler.SampleWaterSurfaceY(candidatePos.x, candidatePos.z);
+                    float nextWaterDepth = nextWaterY - nextWalkY;
 
                     // Prevent walking from shoreline into deep open reservoir/river water
                     if (nextWaterDepth <= MaxWadeDepthM || nextWaterDepth < curWaterDepth)
@@ -200,6 +219,8 @@ namespace FreeGuy.Gameplay
                         candidatePos.y = nextWalkY;
                         _playerWorldPos = candidatePos;
                         actualSpeed = moveSpeed;
+                        waterSurfaceY = nextWaterY;
+                        isWet = nextWaterDepth > 0.01f;
                     }
                     else
                     {
@@ -215,6 +236,27 @@ namespace FreeGuy.Gameplay
                 float desiredYawDeg = Mathf.Atan2(moveDir.x, moveDir.z) * Mathf.Rad2Deg;
                 float turnAlpha = 1.0f - Mathf.Exp(-14.0f * dt);
                 _playerYawDeg = Mathf.LerpAngle(_playerYawDeg, desiredYawDeg, turnAlpha);
+
+                float stepDx = _playerWorldPos.x - prevPlayerPos.x;
+                float stepDz = _playerWorldPos.z - prevPlayerPos.z;
+                float movedDist = Mathf.Sqrt(stepDx * stepDx + stepDz * stepDz);
+                if (movedDist > 1e-4f)
+                {
+                    _stepDistAccum += movedDist;
+                    float strideThreshold = sprinting ? SprintStrideMeters : WalkStrideMeters;
+                    if (_stepDistAccum >= strideThreshold)
+                    {
+                        _stepDistAccum -= strideThreshold;
+                        if (_stepDistAccum >= strideThreshold)
+                        {
+                            _stepDistAccum = 0f;
+                        }
+                        if (!_isHeadlessMode && tactileVfxDirector != null)
+                        {
+                            tactileVfxDirector.NotifyLocomotionStep(_playerWorldPos, sprinting, isWet, waterSurfaceY);
+                        }
+                    }
+                }
             }
             else if (_heightSampler != null)
             {
@@ -291,6 +333,10 @@ namespace FreeGuy.Gameplay
                 {
                     _clickDestination = hit.point;
                     _hasClickDestination = true;
+                    if (tactileVfxDirector != null)
+                    {
+                        tactileVfxDirector.NotifyClickDestination(_clickDestination);
+                    }
                 }
             }
         }

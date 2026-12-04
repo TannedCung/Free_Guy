@@ -36,11 +36,21 @@ namespace FreeGuy.Editor
             ImportRegionBundle("na_hang");
         }
 
+        private static string ResolveRegionsDir(string projectRoot)
+        {
+            string monorepoRegions = Path.GetFullPath(Path.Combine(projectRoot, "..", "..", "packages", "regions"));
+            if (Directory.Exists(monorepoRegions))
+            {
+                return monorepoRegions;
+            }
+            return Path.GetFullPath(Path.Combine(projectRoot, "..", "regions"));
+        }
+
         public static string ImportRegionBundle(string regionSlug = "na_hang")
         {
             string projectRoot = Directory.GetParent(Application.dataPath)!.FullName;
-            string repoRoot = Directory.GetParent(projectRoot)!.FullName;
-            string bundleDir = Path.Combine(repoRoot, "regions", regionSlug, "bundle");
+            string regionsRoot = ResolveRegionsDir(projectRoot);
+            string bundleDir = Path.Combine(regionsRoot, regionSlug, "bundle");
 
             string vectorsPath = Path.Combine(bundleDir, "world_vectors.json");
             string coreRawPath = Path.Combine(bundleDir, "terrain_core.raw");
@@ -48,7 +58,7 @@ namespace FreeGuy.Editor
             if (!File.Exists(vectorsPath) || !File.Exists(coreRawPath))
             {
                 throw new FileNotFoundException(
-                    $"Compiled GIS bundle missing at '{bundleDir}'. Run 'python -m tools.gis_to_unity.compile_region --spec regions/{regionSlug}/region_spec.yaml' first.");
+                    $"Compiled GIS bundle missing at '{bundleDir}'. Run 'python -m tools.gis_to_unity.compile_region --spec packages/regions/{regionSlug}/region_spec.yaml' first.");
             }
 
             EnsureAssetFolder("Assets/_FreeGuy");
@@ -121,26 +131,25 @@ namespace FreeGuy.Editor
             ConfigureNoiseLutTexture(noiseLutAssetPath);
 
             EnsureAssetFolder("Assets/_FreeGuy/Resources");
-            string repoRootDir = Path.GetFullPath(Path.Combine(projectRoot, ".."));
             string detailPlacementsAssetPath = "Assets/_FreeGuy/Resources/ghibli_detail_placements.json";
             string fieldsSpecAssetPath = "Assets/_FreeGuy/Resources/nahang_fields_spec.json";
             string vividPondsAssetPath = "Assets/_FreeGuy/Resources/ghibli_vivid_ponds.json";
             string villagersCornerAssetPath = "Assets/_FreeGuy/Resources/ghibli_villagers_every_corner.json";
             if (!File.Exists(Path.Combine(projectRoot, detailPlacementsAssetPath)))
             {
-                CopyIfExists(Path.Combine(repoRootDir, "regions/na_hang/ghibli_detail_placements.json"), Path.Combine(projectRoot, detailPlacementsAssetPath));
+                CopyIfExists(Path.Combine(regionsRoot, "na_hang", "ghibli_detail_placements.json"), Path.Combine(projectRoot, detailPlacementsAssetPath));
             }
             if (!File.Exists(Path.Combine(projectRoot, fieldsSpecAssetPath)))
             {
-                CopyIfExists(Path.Combine(repoRootDir, "regions/na_hang/nahang_fields_spec.json"), Path.Combine(projectRoot, fieldsSpecAssetPath));
+                CopyIfExists(Path.Combine(regionsRoot, "na_hang", "nahang_fields_spec.json"), Path.Combine(projectRoot, fieldsSpecAssetPath));
             }
             if (!File.Exists(Path.Combine(projectRoot, vividPondsAssetPath)))
             {
-                CopyIfExists(Path.Combine(repoRootDir, "regions/na_hang/ghibli_vivid_ponds.json"), Path.Combine(projectRoot, vividPondsAssetPath));
+                CopyIfExists(Path.Combine(regionsRoot, "na_hang", "ghibli_vivid_ponds.json"), Path.Combine(projectRoot, vividPondsAssetPath));
             }
             if (!File.Exists(Path.Combine(projectRoot, villagersCornerAssetPath)))
             {
-                CopyIfExists(Path.Combine(repoRootDir, "regions/na_hang/ghibli_villagers_every_corner.json"), Path.Combine(projectRoot, villagersCornerAssetPath));
+                CopyIfExists(Path.Combine(regionsRoot, "na_hang", "ghibli_villagers_every_corner.json"), Path.Combine(projectRoot, villagersCornerAssetPath));
             }
             AssetDatabase.Refresh();
 
@@ -436,7 +445,7 @@ namespace FreeGuy.Editor
             sunGo.transform.rotation = Quaternion.LookRotation(-new Vector3(0.54f, 0.72f, 0.43f).normalized, Vector3.up);
             sunGo.AddComponent<UniversalAdditionalLightData>();
 
-            CreateGlobalGhibliPostProcessVolume();
+            Volume globalPostVolume = CreateGlobalGhibliPostProcessVolume();
 
             // 6. Welded 4x4 Core Terrain Meshes (257x257 stride-2 valley grid) + Seamless Downsampled Horizon Mountain Skirt
             GameObject terrainRoot = new GameObject("TerrainAndHorizonSkirt");
@@ -957,6 +966,9 @@ namespace FreeGuy.Editor
             PlayerAvatarController player = bridgeGo.AddComponent<PlayerAvatarController>();
             WebSpatialAudioDirector audio = bridgeGo.AddComponent<WebSpatialAudioDirector>();
             DynamicSceneryAnimator dynAnim = bridgeGo.AddComponent<DynamicSceneryAnimator>();
+            GhibliVolumeDirector volumeDir = bridgeGo.AddComponent<GhibliVolumeDirector>();
+            GhibliWorldVfxDirector worldVfxDir = bridgeGo.AddComponent<GhibliWorldVfxDirector>();
+            GhibliTactileVfxDirector tactileVfxDir = bridgeGo.AddComponent<GhibliTactileVfxDirector>();
             SimulationBridgeController bridge = bridgeGo.AddComponent<SimulationBridgeController>();
 
             GameObject workshopGo = new GameObject("CoupledWorkshopMechanics");
@@ -1088,6 +1100,10 @@ namespace FreeGuy.Editor
             audioSo.FindProperty("listenerLowPassFilter").objectReferenceValue = lpf;
             audioSo.ApplyModifiedPropertiesWithoutUndo();
 
+            SerializedObject playerSo = new SerializedObject(player);
+            playerSo.FindProperty("tactileVfxDirector").objectReferenceValue = tactileVfxDir;
+            playerSo.ApplyModifiedPropertiesWithoutUndo();
+
             SerializedObject bridgeSo = new SerializedObject(bridge);
             bridgeSo.FindProperty("worldVectorsJsonAsset").objectReferenceValue = AssetDatabase.LoadAssetAtPath<TextAsset>(vectorsAssetPath);
             bridgeSo.FindProperty("terrainCoreRawAsset").objectReferenceValue = AssetDatabase.LoadAssetAtPath<TextAsset>(coreRawAssetPath);
@@ -1105,6 +1121,10 @@ namespace FreeGuy.Editor
             bridgeSo.FindProperty("coupledWorkshop").objectReferenceValue = workshop;
             bridgeSo.FindProperty("sharedDetailDirector").objectReferenceValue = sharedDetail;
             bridgeSo.FindProperty("vividPondKoiDirector").objectReferenceValue = vividPonds;
+            bridgeSo.FindProperty("globalPostProcessVolume").objectReferenceValue = globalPostVolume;
+            bridgeSo.FindProperty("volumeDirector").objectReferenceValue = volumeDir;
+            bridgeSo.FindProperty("worldVfxDirector").objectReferenceValue = worldVfxDir;
+            bridgeSo.FindProperty("tactileVfxDirector").objectReferenceValue = tactileVfxDir;
             bridgeSo.ApplyModifiedPropertiesWithoutUndo();
 
             EditorSceneManager.SaveScene(scene, DefaultScenePath);
@@ -1175,20 +1195,34 @@ namespace FreeGuy.Editor
             AssetDatabase.SaveAssets();
         }
 
-        private static void CreateGlobalGhibliPostProcessVolume()
+        private static Volume CreateGlobalGhibliPostProcessVolume()
         {
             string profilePath = $"{GeneratedDir}/FreeGuy_GhibliVolumeProfile.asset";
             AssetDatabase.DeleteAsset(profilePath);
             VolumeProfile profile = ScriptableObject.CreateInstance<VolumeProfile>();
+            AssetDatabase.CreateAsset(profile, profilePath);
 
             Bloom bloom = profile.Add<Bloom>(overrides: true);
             bloom.threshold.value = 1.02f;
             bloom.intensity.value = 0.28f;
             bloom.scatter.value = 0.65f;
+            AssetDatabase.AddObjectToAsset(bloom, profile);
+
+            Tonemapping tonemapping = profile.Add<Tonemapping>(overrides: true);
+            tonemapping.mode.value = TonemappingMode.ACES;
+            AssetDatabase.AddObjectToAsset(tonemapping, profile);
 
             ColorAdjustments colorAdj = profile.Add<ColorAdjustments>(overrides: true);
-            colorAdj.contrast.value = 8.0f;
+            colorAdj.contrast.value = 7.0f;
             colorAdj.saturation.value = 6.0f;
+            colorAdj.postExposure.value = 0.04f;
+            AssetDatabase.AddObjectToAsset(colorAdj, profile);
+
+            Vignette vignette = profile.Add<Vignette>(overrides: true);
+            vignette.color.value = new Color(0.11f, 0.17f, 0.28f, 1.0f);
+            vignette.intensity.value = 0.14f;
+            vignette.smoothness.value = 0.45f;
+            AssetDatabase.AddObjectToAsset(vignette, profile);
 
             DepthOfField dof = profile.Add<DepthOfField>(overrides: true);
             dof.mode.value = DepthOfFieldMode.Off;
@@ -1198,17 +1232,16 @@ namespace FreeGuy.Editor
             dof.bladeCount.value = 6;
             dof.bladeCurvature.value = 0.85f;
             dof.active = false;
-
-            AssetDatabase.CreateAsset(profile, profilePath);
-            AssetDatabase.AddObjectToAsset(bloom, profile);
-            AssetDatabase.AddObjectToAsset(colorAdj, profile);
             AssetDatabase.AddObjectToAsset(dof, profile);
+
             EditorUtility.SetDirty(profile);
+            AssetDatabase.SaveAssets();
 
             GameObject volGo = new GameObject("Global Ghibli PostProcess Volume");
             Volume vol = volGo.AddComponent<Volume>();
             vol.isGlobal = true;
             vol.sharedProfile = profile;
+            return vol;
         }
 
         private static byte[] BakeExcavatedDamTerrainBathyAndScatter(

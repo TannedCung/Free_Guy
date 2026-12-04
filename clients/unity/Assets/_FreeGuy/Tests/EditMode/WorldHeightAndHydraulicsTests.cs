@@ -10,6 +10,11 @@ namespace FreeGuy.Tests.EditMode
         private static string GetNaHangBundleDir()
         {
             string projectRoot = Directory.GetParent(Application.dataPath)!.FullName;
+            string monorepoBundle = Path.GetFullPath(Path.Combine(projectRoot, "..", "..", "packages", "regions", "na_hang", "bundle"));
+            if (Directory.Exists(monorepoBundle))
+            {
+                return monorepoBundle;
+            }
             string repoRoot = Directory.GetParent(projectRoot)!.FullName;
             return Path.Combine(repoRoot, "regions", "na_hang", "bundle");
         }

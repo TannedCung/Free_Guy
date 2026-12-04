@@ -84,6 +84,7 @@ namespace FreeGuy.Atmosphere
 
         private bool _searchedDirectionalLight;
         private Transform _rainFollowTransform;
+        private Material _runtimeRainMaterial;
         private bool _noiseLutBound;
         private Texture2D _runtimeFallbackNoiseLut;
         private bool _staticGlobalsDirty = true;
@@ -98,6 +99,7 @@ namespace FreeGuy.Atmosphere
         public float MistDensity => _mistDensity;
         public float RainIntensity => _rainIntensity;
         public float NocturnalGlowFactor => _nocturnalGlow;
+        public float LightningFlash => _lightningFlash;
 
         private void Awake()
         {
@@ -160,6 +162,18 @@ namespace FreeGuy.Atmosphere
                     DestroyImmediate(_runtimeFallbackNoiseLut);
                 }
                 _runtimeFallbackNoiseLut = null;
+            }
+            if (_runtimeRainMaterial != null)
+            {
+                if (Application.isPlaying)
+                {
+                    Destroy(_runtimeRainMaterial);
+                }
+                else
+                {
+                    DestroyImmediate(_runtimeRainMaterial);
+                }
+                _runtimeRainMaterial = null;
             }
         }
 
@@ -600,7 +614,12 @@ namespace FreeGuy.Atmosphere
 
         private void BuildRuntimeRainParticleSystem()
         {
-            Shader rainShader = Shader.Find("FreeGuy/GhibliSpillwayFoam");
+            Shader rainShader = Shader.Find("FreeGuy/GhibliVfxBillboards");
+            bool usingVfxBillboards = rainShader != null;
+            if (!usingVfxBillboards)
+            {
+                rainShader = Shader.Find("FreeGuy/GhibliSpillwayFoam");
+            }
             if (rainShader == null)
             {
                 return;
@@ -636,7 +655,14 @@ namespace FreeGuy.Atmosphere
                 psr.lengthScale = 3.2f;
                 psr.shadowCastingMode = ShadowCastingMode.Off;
                 psr.receiveShadows = false;
-                psr.sharedMaterial = new Material(rainShader) { name = "Runtime_GhibliRainMat" };
+                _runtimeRainMaterial = new Material(rainShader) { name = "Runtime_GhibliRainMat" };
+                if (usingVfxBillboards)
+                {
+                    if (_runtimeRainMaterial.HasProperty("_VfxMode")) _runtimeRainMaterial.SetFloat("_VfxMode", 5.0f);
+                    if (_runtimeRainMaterial.HasProperty("_SrcBlend")) _runtimeRainMaterial.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
+                    if (_runtimeRainMaterial.HasProperty("_DstBlend")) _runtimeRainMaterial.SetFloat("_DstBlend", (float)BlendMode.OneMinusSrcAlpha);
+                }
+                psr.sharedMaterial = _runtimeRainMaterial;
             }
         }
 

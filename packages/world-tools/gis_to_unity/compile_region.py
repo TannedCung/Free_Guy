@@ -50,6 +50,7 @@ from tools.gis_to_unity.region_schema import (
     CoupledMechanicsManifest,
     EcologicalZoneManifest,
     GeoMetaManifest,
+    GhibliVfxSpecManifest,
     HillsideTerraceManifest,
     KineticCorridorManifest,
     KineticCorridorsSpecManifest,
@@ -99,6 +100,7 @@ DEFAULT_KINETIC_CORRIDORS_REL_PATH = (
 DEFAULT_VILLAGERS_CORNER_REL_PATH = (
     "packages/regions/na_hang/ghibli_villagers_every_corner.json"
 )
+DEFAULT_VFX_SPEC_REL_PATH = "packages/regions/na_hang/ghibli_vfx_spec.json"
 
 Vec2 = Tuple[float, float]
 
@@ -830,6 +832,70 @@ def compile_villagers_every_corner_for_unity(spec_json_path: Path) -> Dict[str, 
         "Pre-converted ONCE by tools/gis_to_unity/compile_region.py "
         "(x_unity = x_three, z_unity = -z_three); DO NOT double-flip when "
         "coordinateSystem == unity_left_handed_y_up."
+    )
+    return out
+
+
+def compile_vfx_spec_for_unity(spec_json_path: Path) -> Dict[str, Any]:
+    """Loads canonical RH `ghibli_vfx_spec.json`, validates its schema, and performs an
+    idempotent single-pass RH -> Unity LH conversion (`z -> -z`, `yawRad -> -yawRad`),
+    preserving any explicit `unityPosXYZ` override (e.g. `forge_chimney`).
+    """
+    raw = json.loads(spec_json_path.read_text(encoding="utf-8"))
+    GhibliVfxSpecManifest.model_validate(raw)
+    out = copy.deepcopy(raw)
+    is_three_rh = (
+        out.get("coordinateSystem", "three_right_handed_y_up")
+        == "three_right_handed_y_up"
+    )
+
+    def _convert_xyz_list(xyz: Sequence[float]) -> List[float]:
+        ux, uz = three_rh_to_unity_lh_xz(float(xyz[0]), float(xyz[2]))
+        return [round(ux, 4), round(float(xyz[1]), 4), round(uz, 4)]
+
+    if is_three_rh:
+        for group_key in ("woodsmokeEmitters", "campfireEmitters", "lanternHaloAnchors"):
+            for item in out.get(group_key, []):
+                unity_override = item.get("unityPosXYZ")
+                if isinstance(unity_override, list) and len(unity_override) >= 3:
+                    preserved = [
+                        round(float(unity_override[0]), 4),
+                        round(float(unity_override[1]), 4),
+                        round(float(unity_override[2]), 4),
+                    ]
+                    item["unityPosXYZ"] = preserved
+                    item["posXYZ"] = list(preserved)
+                else:
+                    pos = item.get("posXYZ")
+                    if isinstance(pos, list) and len(pos) >= 3:
+                        item["posXYZ"] = _convert_xyz_list(pos)
+
+        for zone in out.get("petalAndLeafZones", []):
+            center = zone.get("centerXZ")
+            if isinstance(center, list) and len(center) >= 2:
+                ux, uz = three_rh_to_unity_lh_xz(float(center[0]), float(center[1]))
+                zone["centerXZ"] = [round(ux, 4), round(uz, 4)]
+
+        for ribbon in out.get("valleyMistRibbons", []):
+            pos = ribbon.get("posXYZ")
+            if isinstance(pos, list) and len(pos) >= 3:
+                ribbon["posXYZ"] = _convert_xyz_list(pos)
+            if "yawRad" in ribbon:
+                ribbon["yawRad"] = round(-float(ribbon["yawRad"]), 6)
+
+        spillway_spray = out.get("spillwaySprayAnchor")
+        if isinstance(spillway_spray, dict):
+            for key in ("lipPosXYZ", "impactPosXYZ"):
+                vec = spillway_spray.get(key)
+                if isinstance(vec, list) and len(vec) >= 3:
+                    spillway_spray[key] = _convert_xyz_list(vec)
+
+    out["coordinateSystem"] = "unity_left_handed_y_up"
+    out["unityHandednessRule"] = (
+        "Pre-converted ONCE by tools/gis_to_unity/compile_region.py "
+        "(x_unity = x_three, y_unity = y_three, z_unity = -z_three, "
+        "yawRad_unity = -yawRad_three; explicit unityPosXYZ overrides preserved); "
+        "DO NOT re-flip when coordinateSystem == unity_left_handed_y_up."
     )
     return out
 
@@ -3420,6 +3486,7 @@ def compile_region_bundle(
         spec.vivid_ponds_spec_json or DEFAULT_VIVID_PONDS_REL_PATH
     )
     villagers_corner_path = repo_root / DEFAULT_VILLAGERS_CORNER_REL_PATH
+    vfx_spec_path = repo_root / (spec.vfx_spec_json or DEFAULT_VFX_SPEC_REL_PATH)
 
     target_unity_res_dir = (
         unity_resources_dir
@@ -3494,6 +3561,18 @@ def compile_region_bundle(
                 + "\n",
             )
             _ensure_text_asset_meta(vc_out)
+        if vfx_spec_path.exists():
+            vfx_out = target_unity_res_dir / "ghibli_vfx_spec.json"
+            _write_json_if_changed(
+                vfx_out,
+                json.dumps(
+                    compile_vfx_spec_for_unity(vfx_spec_path),
+                    indent=2,
+                    ensure_ascii=False,
+                )
+                + "\n",
+            )
+            _ensure_text_asset_meta(vfx_out)
 
     # Single-source policy: do not copy duplicate JSONs into apps/web/public/regions/.
     # Only emit to public_regions_dir when a caller/test explicitly supplies one.
@@ -3510,6 +3589,7 @@ def compile_region_bundle(
             camera_presets_path,
             coupled_mechanics_path,
             kinetic_corridors_path,
+            vfx_spec_path,
         ):
             if src_path.exists():
                 dst_path = target_public_dir / src_path.name

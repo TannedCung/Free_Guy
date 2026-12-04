@@ -1,0 +1,669 @@
+{
+  "schemaVersion": "1.0.0",
+  "regionSlug": "na_hang",
+  "coordinateSystem": "unity_left_handed_y_up",
+  "unityHandednessRule": "Pre-converted ONCE by tools/gis_to_unity/compile_region.py (x_unity = x_three, y_unity = y_three, z_unity = -z_three, yawRad_unity = -yawRad_three; explicit unityPosXYZ overrides preserved); DO NOT re-flip when coordinateSystem == unity_left_handed_y_up.",
+  "postProcessing": {
+    "threeBloomThreshold": 1.04,
+    "unityBloomThreshold": 1.02,
+    "bloomRadius": 0.58,
+    "bloomScatter": 0.65,
+    "diurnal": {
+      "day": {
+        "bloomIntensity": 0.24,
+        "vignette": 0.12,
+        "contrast": 7.0,
+        "saturation": 6.0,
+        "warmTintHex": "#fff8ea"
+      },
+      "dawn": {
+        "bloomIntensity": 0.3,
+        "vignette": 0.15,
+        "contrast": 6.0,
+        "saturation": 8.0,
+        "warmTintHex": "#ffe2bf"
+      },
+      "golden_sunset": {
+        "bloomIntensity": 0.34,
+        "vignette": 0.17,
+        "contrast": 8.5,
+        "saturation": 10.0,
+        "warmTintHex": "#ffd099"
+      },
+      "night": {
+        "bloomIntensity": 0.42,
+        "vignette": 0.22,
+        "contrast": 9.0,
+        "saturation": 4.0,
+        "warmTintHex": "#d8e4ff"
+      }
+    }
+  },
+  "qualityBudgets": {
+    "fast": {
+      "petals": 48,
+      "smokePuffs": 36,
+      "campfires": 2,
+      "lanternHalos": 16,
+      "valleyMistRibbons": 10,
+      "rainSplashes": 32,
+      "spillwayDroplets": 40
+    },
+    "balanced": {
+      "petals": 110,
+      "smokePuffs": 72,
+      "campfires": 2,
+      "lanternHalos": 28,
+      "valleyMistRibbons": 20,
+      "rainSplashes": 64,
+      "spillwayDroplets": 90
+    },
+    "high": {
+      "petals": 180,
+      "smokePuffs": 112,
+      "campfires": 2,
+      "lanternHalos": 42,
+      "valleyMistRibbons": 32,
+      "rainSplashes": 96,
+      "spillwayDroplets": 140
+    }
+  },
+  "woodsmokeEmitters": [
+    {
+      "id": "forge_chimney",
+      "landmarkId": "tay_watermill_and_forge",
+      "posXYZ": [
+        -489.2,
+        49.0,
+        -378.1
+      ],
+      "unityPosXYZ": [
+        -489.2,
+        49.0,
+        -378.1
+      ],
+      "radiusM": 0.55,
+      "riseHeightM": 14.0,
+      "coupledToHearth": true,
+      "isSteam": false
+    },
+    {
+      "id": "distillery_still_0",
+      "landmarkId": "ruou_men_la_distillery",
+      "posXYZ": [
+        -585.4,
+        68.4,
+        -253.2
+      ],
+      "radiusM": 0.45,
+      "riseHeightM": 8.5,
+      "coupledToHearth": false,
+      "isSteam": true
+    },
+    {
+      "id": "distillery_still_1",
+      "landmarkId": "ruou_men_la_distillery",
+      "posXYZ": [
+        -582.6,
+        68.4,
+        -254.8
+      ],
+      "radiusM": 0.45,
+      "riseHeightM": 8.5,
+      "coupledToHearth": false,
+      "isSteam": true
+    },
+    {
+      "id": "tay_homestead_west_1_chimney",
+      "landmarkId": "tay_homestead_west_1",
+      "posXYZ": [
+        -623.36,
+        73.2,
+        -274.9
+      ],
+      "radiusM": 0.5,
+      "riseHeightM": 12.5,
+      "coupledToHearth": false,
+      "isSteam": false
+    },
+    {
+      "id": "tay_homestead_west_2_chimney",
+      "landmarkId": "tay_homestead_west_2",
+      "posXYZ": [
+        -605.33,
+        73.2,
+        -229.98
+      ],
+      "radiusM": 0.5,
+      "riseHeightM": 12.0,
+      "coupledToHearth": false,
+      "isSteam": false
+    },
+    {
+      "id": "tay_homestead_west_3_chimney",
+      "landmarkId": "tay_homestead_west_3",
+      "posXYZ": [
+        -526.6,
+        89.0,
+        -30.46
+      ],
+      "radiusM": 0.48,
+      "riseHeightM": 11.5,
+      "coupledToHearth": false,
+      "isSteam": false
+    },
+    {
+      "id": "tay_homestead_south_1_chimney",
+      "landmarkId": "tay_homestead_south_1",
+      "posXYZ": [
+        -396.54,
+        65.5,
+        -430.16
+      ],
+      "radiusM": 0.52,
+      "riseHeightM": 12.5,
+      "coupledToHearth": false,
+      "isSteam": false
+    },
+    {
+      "id": "tay_homestead_south_2_chimney",
+      "landmarkId": "tay_homestead_south_2",
+      "posXYZ": [
+        -426.33,
+        65.5,
+        -436.96
+      ],
+      "radiusM": 0.48,
+      "riseHeightM": 11.5,
+      "coupledToHearth": false,
+      "isSteam": false
+    },
+    {
+      "id": "tay_homestead_south_3_chimney",
+      "landmarkId": "tay_homestead_south_3",
+      "posXYZ": [
+        -641.3,
+        56.6,
+        -514.16
+      ],
+      "radiusM": 0.5,
+      "riseHeightM": 12.0,
+      "coupledToHearth": false,
+      "isSteam": false
+    }
+  ],
+  "campfireEmitters": [
+    {
+      "id": "la_ca_quan_campfire",
+      "landmarkId": "la_ca_quan_cafe",
+      "posXYZ": [
+        -550.11,
+        48.68,
+        -409.96
+      ],
+      "radiusM": 0.62,
+      "flameHeightM": 1.25,
+      "emberRate": 14.0
+    },
+    {
+      "id": "na_hang_camping_campfire",
+      "landmarkId": "na_hang_camping",
+      "posXYZ": [
+        -617.79,
+        50.25,
+        -491.14
+      ],
+      "radiusM": 1.05,
+      "flameHeightM": 1.65,
+      "emberRate": 18.0
+    }
+  ],
+  "lanternHaloAnchors": [
+    {
+      "id": "la_ca_quan_lantern_01",
+      "posXYZ": [
+        -555.2,
+        50.4,
+        -401.8
+      ],
+      "radiusM": 2.4,
+      "colorHex": "#f6b94d",
+      "hasMoths": true
+    },
+    {
+      "id": "la_ca_quan_lantern_02",
+      "posXYZ": [
+        -551.6,
+        50.8,
+        -405.3
+      ],
+      "radiusM": 2.6,
+      "colorHex": "#ffca6b",
+      "hasMoths": true
+    },
+    {
+      "id": "la_ca_quan_lantern_03",
+      "posXYZ": [
+        -547.8,
+        50.4,
+        -407.6
+      ],
+      "radiusM": 2.4,
+      "colorHex": "#f6b94d",
+      "hasMoths": true
+    },
+    {
+      "id": "la_ca_quan_lantern_04",
+      "posXYZ": [
+        -549.4,
+        50.2,
+        -411.2
+      ],
+      "radiusM": 2.2,
+      "colorHex": "#ffbe55",
+      "hasMoths": true
+    },
+    {
+      "id": "la_ca_quan_lantern_05",
+      "posXYZ": [
+        -554.0,
+        50.1,
+        -409.5
+      ],
+      "radiusM": 2.2,
+      "colorHex": "#f6b94d",
+      "hasMoths": false
+    },
+    {
+      "id": "na_hang_camping_lantern_01",
+      "posXYZ": [
+        -621.8,
+        53.0,
+        -484.2
+      ],
+      "radiusM": 2.5,
+      "colorHex": "#f6b94d",
+      "hasMoths": true
+    },
+    {
+      "id": "na_hang_camping_lantern_02",
+      "posXYZ": [
+        -617.2,
+        53.4,
+        -487.1
+      ],
+      "radiusM": 2.7,
+      "colorHex": "#ffca6b",
+      "hasMoths": true
+    },
+    {
+      "id": "na_hang_camping_lantern_03",
+      "posXYZ": [
+        -612.4,
+        53.0,
+        -489.6
+      ],
+      "radiusM": 2.4,
+      "colorHex": "#f6b94d",
+      "hasMoths": true
+    },
+    {
+      "id": "na_hang_camping_lantern_04",
+      "posXYZ": [
+        -616.5,
+        52.8,
+        -492.4
+      ],
+      "radiusM": 2.3,
+      "colorHex": "#ffbe55",
+      "hasMoths": false
+    },
+    {
+      "id": "gam_bridge_luminaire_nw",
+      "posXYZ": [
+        -669.2,
+        55.6,
+        -403.5
+      ],
+      "radiusM": 3.1,
+      "colorHex": "#ffd27d",
+      "hasMoths": true
+    },
+    {
+      "id": "gam_bridge_luminaire_ne",
+      "posXYZ": [
+        -661.0,
+        55.6,
+        -400.2
+      ],
+      "radiusM": 3.1,
+      "colorHex": "#ffd27d",
+      "hasMoths": true
+    },
+    {
+      "id": "gam_bridge_luminaire_cw",
+      "posXYZ": [
+        -659.4,
+        55.8,
+        -431.2
+      ],
+      "radiusM": 3.2,
+      "colorHex": "#ffd27d",
+      "hasMoths": true
+    },
+    {
+      "id": "gam_bridge_luminaire_ce",
+      "posXYZ": [
+        -651.1,
+        55.8,
+        -427.9
+      ],
+      "radiusM": 3.2,
+      "colorHex": "#ffd27d",
+      "hasMoths": true
+    },
+    {
+      "id": "gam_bridge_luminaire_sw",
+      "posXYZ": [
+        -649.5,
+        55.6,
+        -458.8
+      ],
+      "radiusM": 3.1,
+      "colorHex": "#ffd27d",
+      "hasMoths": true
+    },
+    {
+      "id": "gam_bridge_luminaire_se",
+      "posXYZ": [
+        -641.2,
+        55.6,
+        -455.5
+      ],
+      "radiusM": 3.1,
+      "colorHex": "#ffd27d",
+      "hasMoths": true
+    },
+    {
+      "id": "hao_nam_pier_lantern_01",
+      "posXYZ": [
+        -289.2,
+        95.2,
+        267.4
+      ],
+      "radiusM": 2.6,
+      "colorHex": "#f6b94d",
+      "hasMoths": true
+    },
+    {
+      "id": "hao_nam_pier_lantern_02",
+      "posXYZ": [
+        -284.85,
+        95.6,
+        263.97
+      ],
+      "radiusM": 2.8,
+      "colorHex": "#ffc864",
+      "hasMoths": true
+    },
+    {
+      "id": "hao_nam_pier_lantern_03",
+      "posXYZ": [
+        -280.4,
+        95.2,
+        260.6
+      ],
+      "radiusM": 2.6,
+      "colorHex": "#f6b94d",
+      "hasMoths": true
+    },
+    {
+      "id": "hao_nam_pier_lantern_04",
+      "posXYZ": [
+        -276.2,
+        94.8,
+        257.4
+      ],
+      "radiusM": 2.4,
+      "colorHex": "#ffbe55",
+      "hasMoths": false
+    },
+    {
+      "id": "tay_homestead_west_1_lantern_01",
+      "posXYZ": [
+        -625.8,
+        69.6,
+        -272.8
+      ],
+      "radiusM": 2.2,
+      "colorHex": "#f6b94d",
+      "hasMoths": true
+    },
+    {
+      "id": "tay_homestead_west_1_lantern_02",
+      "posXYZ": [
+        -620.9,
+        69.6,
+        -277.0
+      ],
+      "radiusM": 2.2,
+      "colorHex": "#f6b94d",
+      "hasMoths": false
+    },
+    {
+      "id": "tay_homestead_west_2_lantern_01",
+      "posXYZ": [
+        -607.8,
+        69.6,
+        -227.8
+      ],
+      "radiusM": 2.2,
+      "colorHex": "#f6b94d",
+      "hasMoths": true
+    },
+    {
+      "id": "tay_homestead_west_2_lantern_02",
+      "posXYZ": [
+        -602.9,
+        69.6,
+        -232.1
+      ],
+      "radiusM": 2.2,
+      "colorHex": "#f6b94d",
+      "hasMoths": false
+    },
+    {
+      "id": "tay_watermill_lantern_boardwalk",
+      "posXYZ": [
+        -634.8,
+        69.1,
+        -228.4
+      ],
+      "radiusM": 2.4,
+      "colorHex": "#f6b94d",
+      "hasMoths": true
+    },
+    {
+      "id": "tay_watermill_lantern_forge_door",
+      "posXYZ": [
+        -629.8,
+        69.4,
+        -226.2
+      ],
+      "radiusM": 2.6,
+      "colorHex": "#ffad42",
+      "hasMoths": false
+    },
+    {
+      "id": "tay_watermill_lantern_sawmill",
+      "posXYZ": [
+        -636.2,
+        69.2,
+        -224.6
+      ],
+      "radiusM": 2.3,
+      "colorHex": "#f6b94d",
+      "hasMoths": true
+    },
+    {
+      "id": "ruou_distillery_lantern_01",
+      "posXYZ": [
+        -586.8,
+        69.2,
+        -255.4
+      ],
+      "radiusM": 2.3,
+      "colorHex": "#f6b94d",
+      "hasMoths": true
+    },
+    {
+      "id": "ruou_distillery_lantern_02",
+      "posXYZ": [
+        -581.2,
+        69.2,
+        -252.6
+      ],
+      "radiusM": 2.3,
+      "colorHex": "#ffbe55",
+      "hasMoths": true
+    }
+  ],
+  "petalAndLeafZones": [
+    {
+      "id": "cay_neu_meadow_hoa_ban",
+      "centerXZ": [
+        -586.0,
+        -458.0
+      ],
+      "radiusM": 28.0,
+      "minY": 50.5,
+      "maxY": 62.0,
+      "kind": "hoa_ban_petal"
+    },
+    {
+      "id": "hao_nam_cove_hoa_ban",
+      "centerXZ": [
+        -418.0,
+        252.0
+      ],
+      "radiusM": 30.0,
+      "minY": 94.0,
+      "maxY": 112.0,
+      "kind": "hoa_ban_petal"
+    },
+    {
+      "id": "la_ca_quan_riverside_hoa_ban",
+      "centerXZ": [
+        -538.0,
+        -400.0
+      ],
+      "radiusM": 24.0,
+      "minY": 47.8,
+      "maxY": 59.5,
+      "kind": "hoa_ban_petal"
+    },
+    {
+      "id": "na_tong_stilt_bamboo",
+      "centerXZ": [
+        -614.0,
+        -288.0
+      ],
+      "radiusM": 26.0,
+      "minY": 66.5,
+      "maxY": 79.0,
+      "kind": "bamboo_leaf"
+    },
+    {
+      "id": "tay_watermill_gorge_bamboo",
+      "centerXZ": [
+        -646.0,
+        -218.0
+      ],
+      "radiusM": 24.0,
+      "minY": 66.5,
+      "maxY": 78.5,
+      "kind": "bamboo_leaf"
+    },
+    {
+      "id": "tay_foothill_terraces_bamboo",
+      "centerXZ": [
+        -564.0,
+        -222.0
+      ],
+      "radiusM": 26.0,
+      "minY": 68.0,
+      "maxY": 81.0,
+      "kind": "bamboo_leaf"
+    }
+  ],
+  "valleyMistRibbons": [
+    {
+      "id": "song_gam_plunge_reach",
+      "posXYZ": [
+        -148.0,
+        43.2,
+        -212.0
+      ],
+      "widthM": 64.0,
+      "lengthM": 155.0,
+      "yawRad": 0.74
+    },
+    {
+      "id": "song_gam_mid_bend",
+      "posXYZ": [
+        -332.0,
+        43.1,
+        -302.0
+      ],
+      "widthM": 68.0,
+      "lengthM": 165.0,
+      "yawRad": 1.32
+    },
+    {
+      "id": "song_gam_la_ca_bridge",
+      "posXYZ": [
+        -578.0,
+        43.0,
+        -392.0
+      ],
+      "widthM": 72.0,
+      "lengthM": 175.0,
+      "yawRad": 1.12
+    },
+    {
+      "id": "reservoir_hao_nam_cove",
+      "posXYZ": [
+        -235.0,
+        93.2,
+        290.0
+      ],
+      "widthM": 92.0,
+      "lengthM": 190.0,
+      "yawRad": -0.42
+    },
+    {
+      "id": "reservoir_northern_cove",
+      "posXYZ": [
+        82.0,
+        93.2,
+        370.0
+      ],
+      "widthM": 105.0,
+      "lengthM": 210.0,
+      "yawRad": 0.28
+    }
+  ],
+  "spillwaySprayAnchor": {
+    "lipPosXYZ": [
+      -164.0,
+      49.5,
+      57.0
+    ],
+    "impactPosXYZ": [
+      -202.0,
+      43.2,
+      -12.0
+    ],
+    "curtainWidthM": 58.0
+  }
+}

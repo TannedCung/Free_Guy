@@ -314,6 +314,10 @@ namespace FreeGuy.Simulation
         [SerializeField] private CoupledWorkshopController coupledWorkshop = null;
         [SerializeField] private SharedGhibliDetailDirector sharedDetailDirector = null;
         [SerializeField] private GhibliVividPondKoiDirector vividPondKoiDirector = null;
+        [SerializeField] private Volume globalPostProcessVolume = null;
+        [SerializeField] private GhibliVolumeDirector volumeDirector = null;
+        [SerializeField] private GhibliWorldVfxDirector worldVfxDirector = null;
+        [SerializeField] private GhibliTactileVfxDirector tactileVfxDirector = null;
 
         private WorldVectorsManifest _manifest;
         private WorldHeightSampler _heightSampler;
@@ -473,7 +477,7 @@ namespace FreeGuy.Simulation
             }
             if (mainCam != null && mainCam.TryGetComponent(out UniversalAdditionalCameraData camData))
             {
-                camData.renderPostProcessing = level >= 2;
+                camData.renderPostProcessing = volumeDirector != null ? level >= 1 : level >= 2;
                 camData.antialiasing = AntialiasingMode.None;
             }
 
@@ -482,8 +486,20 @@ namespace FreeGuy.Simulation
             {
                 if (volumes[i] != null && volumes[i].isGlobal)
                 {
-                    volumes[i].enabled = level >= 2;
+                    volumes[i].enabled = volumeDirector != null ? level >= 1 : level >= 2;
                 }
+            }
+            if (volumeDirector != null)
+            {
+                volumeDirector.SetQualityLevel(level);
+            }
+            if (worldVfxDirector != null)
+            {
+                worldVfxDirector.SetQualityLevel(level);
+            }
+            if (tactileVfxDirector != null)
+            {
+                tactileVfxDirector.SetQualityLevel(level);
             }
             UpdateSwitchyardMicroVisibility();
         }
@@ -591,6 +607,18 @@ namespace FreeGuy.Simulation
                 {
                     audioDirector.SetWorkshopOrigin(coupledWorkshop.SawmillFocusTarget);
                 }
+            }
+            if (volumeDirector != null)
+            {
+                volumeDirector.Configure(globalPostProcessVolume, atmosphereController);
+            }
+            if (worldVfxDirector != null)
+            {
+                worldVfxDirector.Configure(atmosphereController, _heightSampler, coupledWorkshop, _sceneryAnimator);
+            }
+            if (tactileVfxDirector != null)
+            {
+                tactileVfxDirector.Configure(_heightSampler, atmosphereController);
             }
 
             _cumulusCloudRingObject = GameObject.Find("CumulusCloudRing_28");
@@ -708,6 +736,30 @@ namespace FreeGuy.Simulation
             if (vividPondKoiDirector == null)
             {
                 vividPondKoiDirector = GetComponent<GhibliVividPondKoiDirector>() ?? FindFirstObjectByType<GhibliVividPondKoiDirector>();
+            }
+            if (volumeDirector == null)
+            {
+                volumeDirector = GetComponent<GhibliVolumeDirector>() ?? FindFirstObjectByType<GhibliVolumeDirector>();
+            }
+            if (worldVfxDirector == null)
+            {
+                worldVfxDirector = GetComponent<GhibliWorldVfxDirector>() ?? FindFirstObjectByType<GhibliWorldVfxDirector>();
+            }
+            if (tactileVfxDirector == null)
+            {
+                tactileVfxDirector = GetComponent<GhibliTactileVfxDirector>() ?? FindFirstObjectByType<GhibliTactileVfxDirector>();
+            }
+            if (globalPostProcessVolume == null)
+            {
+                Volume[] vols = FindObjectsByType<Volume>(FindObjectsSortMode.None);
+                for (int i = 0; i < vols.Length; i++)
+                {
+                    if (vols[i] != null && vols[i].isGlobal)
+                    {
+                        globalPostProcessVolume = vols[i];
+                        break;
+                    }
+                }
             }
         }
 
@@ -2150,6 +2202,9 @@ namespace FreeGuy.Simulation
             if (faunaController != null) faunaController.ApplyHeadlessState(enable);
             if (vividPondKoiDirector != null) vividPondKoiDirector.ApplyHeadlessState(enable);
             if (corridorSystem != null) corridorSystem.ApplyHeadlessState(enable);
+            if (volumeDirector != null) volumeDirector.ApplyHeadlessState(enable);
+            if (worldVfxDirector != null) worldVfxDirector.ApplyHeadlessState(enable);
+            if (tactileVfxDirector != null) tactileVfxDirector.ApplyHeadlessState(enable);
 
             if (atmosphereController != null)
             {

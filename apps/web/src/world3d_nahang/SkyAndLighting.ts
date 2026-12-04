@@ -30,6 +30,8 @@ export interface SkyAndLightingSystem {
   getDiurnalPreset(): DiurnalPresetId
   getWeather(): NaHangWeatherId
   getNocturnalFactor(): number
+  getRainIntensity(): number
+  getLightningFlash(): number
   setDiurnalPreset(preset: DiurnalPresetId, immediate?: boolean): void
   setWeather(weather: NaHangWeatherId, immediate?: boolean): void
   registerNocturnalMaterials(
@@ -1080,11 +1082,14 @@ function createCumulusCloudMaterial(
 }
 
 /**
- * GPU-animated slanted tropical rain streaks centered smoothly around camera focus (zero CPU loop!).
+ * GPU-animated slanted tropical rain streaks + camera-facing volumetric rain ribbons
+ * centered smoothly around camera focus (zero CPU per-frame loop!).
  */
 function buildTropicalRainLines(sharedUniforms: GhibliShaderUniforms): {
   lines: THREE.LineSegments
   material: THREE.ShaderMaterial
+  ribbons: THREE.InstancedMesh
+  ribbonMaterial: THREE.ShaderMaterial
 } {
   const dropCount = 720
   const positions = new Float32Array(dropCount * 2 * 3)
@@ -1120,9 +1125,11 @@ function buildTropicalRainLines(sharedUniforms: GhibliShaderUniforms): {
   geom.setAttribute('aRainSeed', new THREE.BufferAttribute(seeds, 2))
   geom.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 4000)
 
+  const sharedRainCenter = new THREE.Vector3(0, 80, 0)
   const uniforms: Record<string, THREE.IUniform> = {
     uRainIntensity: { value: 0.0 },
-    uRainCenter: { value: new THREE.Vector3(0, 80, 0) },
+    uRainCenter: { value: sharedRainCenter },
+    uLightningFlash: { value: 0.0 },
   }
   bindSharedGhibliUniforms(uniforms, sharedUniforms)
 
@@ -1134,6 +1141,8 @@ function buildTropicalRainLines(sharedUniforms: GhibliShaderUniforms): {
     vertexShader: /* glsl */ `
       attribute vec2 aRainSeed;
       varying float vTipFlag;
+      varying float vShimmer;
+      varying float vDistFade;
       uniform float uTime;
       uniform float uWindStrength;
       uniform vec2 uWindDir;
@@ -1141,32 +1150,48 @@ function buildTropicalRainLines(sharedUniforms: GhibliShaderUniforms): {
       uniform vec3 uRainCenter;
 
       void main() {
-        float fallSpeed = 42.0 + 18.0 * uRainIntensity;
+        float phase = aRainSeed.x;
+        float speedJitter = 0.88 + 0.24 * fract(phase * 13.7);
+        float fallSpeed = (42.0 + 18.0 * uRainIntensity) * speedJitter;
         float hSpan = 95.0;
         float yLocal = mod(position.y - uTime * fallSpeed, hSpan) - 20.0;
-        float streakLen = (2.2 + 2.4 * uRainIntensity) * aRainSeed.y;
+        float streakLen = (2.4 + 2.6 * uRainIntensity) * aRainSeed.y;
 
-        vec2 slant = normalize(uWindDir + vec2(0.0001)) * (0.32 + 0.65 * uWindStrength) * streakLen;
+        float gust = 0.86 + 0.22 * sin(uTime * 1.45 + phase * 6.2831853);
+        vec2 slant = normalize(uWindDir + vec2(0.0001)) * (0.34 + 0.68 * uWindStrength) * gust * streakLen;
         vec3 worldPos = vec3(
           uRainCenter.x + position.x - slant.x,
           uRainCenter.y + yLocal + streakLen,
           uRainCenter.z + position.z - slant.y
         );
 
+        float camDist = length(worldPos - cameraPosition);
+        vDistFade = smoothstep(3.0, 12.0, camDist) * (1.0 - smoothstep(68.0, 118.0, camDist));
+        vShimmer = 0.72 + 0.28 * sin(uTime * 5.2 + phase * 31.4);
         vTipFlag = aRainSeed.y;
         gl_Position = projectionMatrix * viewMatrix * vec4(worldPos, 1.0);
       }
     `,
     fragmentShader: /* glsl */ `
       varying float vTipFlag;
+      varying float vShimmer;
+      varying float vDistFade;
       uniform float uRainIntensity;
+      uniform float uLightningFlash;
       uniform vec3 uSkyHorizonColor;
+      uniform vec3 uSunColor;
       uniform float uDayFactor;
 
       void main() {
-        if (uRainIntensity <= 0.02) discard;
-        vec3 col = mix(vec3(0.58, 0.70, 0.86), mix(vec3(0.86, 0.93, 0.96), uSkyHorizonColor, 0.4), uDayFactor);
-        float alpha = (1.0 - vTipFlag * 0.72) * 0.34 * uRainIntensity;
+        if (uRainIntensity <= 0.02 || vDistFade <= 0.01) discard;
+        vec3 baseCol = mix(
+          vec3(0.56, 0.70, 0.88),
+          mix(vec3(0.84, 0.92, 0.96), uSkyHorizonColor, 0.42),
+          uDayFactor
+        );
+        vec3 col = baseCol + uSunColor * (0.08 * uDayFactor * vShimmer) + vec3(0.68, 0.80, 1.0) * (uLightningFlash * 0.35);
+        float tipEnvelope = (0.35 + 0.65 * smoothstep(0.0, 0.14, vTipFlag)) * (1.0 - smoothstep(0.18, 1.0, vTipFlag) * 0.84);
+        float alpha = tipEnvelope * vDistFade * (0.24 + 0.14 * vShimmer) * uRainIntensity;
         gl_FragColor = vec4(col, alpha);
       }
     `,
@@ -1178,7 +1203,132 @@ function buildTropicalRainLines(sharedUniforms: GhibliShaderUniforms): {
   lines.visible = false
   lines.renderOrder = 8
 
-  return { lines, material }
+  // Camera-facing cylindrical-billboard volumetric rain ribbons child for soft translucent depth
+  const ribbonCount = 240
+  const ribbonGeom = new THREE.PlaneGeometry(1.0, 1.0)
+  const ribbonOffsets = new Float32Array(ribbonCount * 3)
+  const ribbonSeeds = new Float32Array(ribbonCount * 4)
+
+  for (let i = 0; i < ribbonCount; i++) {
+    const f1 = sampleCpuGouacheFbm(i * 1.73 + 11.4, i * 0.91 - 6.3)
+    const f2 = sampleCpuGouacheFbm(i * 2.41 - 4.8, i * 1.33 + 9.2)
+    const f3 = ((i * 59 + 31) % 211) / 211
+
+    ribbonOffsets[i * 3] = (f1 - 0.5) * 124.0
+    ribbonOffsets[i * 3 + 1] = f3 * 68.0
+    ribbonOffsets[i * 3 + 2] = (f2 - 0.5) * 124.0
+
+    ribbonSeeds[i * 4] = f3
+    ribbonSeeds[i * 4 + 1] = 0.78 + ((i * 37) % 29) / 29 * 0.55 // width scale
+    ribbonSeeds[i * 4 + 2] = 0.8 + ((i * 43) % 31) / 31 * 0.55 // length scale
+    ribbonSeeds[i * 4 + 3] = 0.86 + ((i * 17) % 23) / 23 * 0.28 // speed scale
+  }
+
+  ribbonGeom.setAttribute('aRibbonOffset', new THREE.InstancedBufferAttribute(ribbonOffsets, 3))
+  ribbonGeom.setAttribute('aRibbonSeed', new THREE.InstancedBufferAttribute(ribbonSeeds, 4))
+  ribbonGeom.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 4000)
+
+  const ribbonUniforms: Record<string, THREE.IUniform> = {
+    uRainIntensity: { value: 0.0 },
+    uRainCenter: { value: sharedRainCenter },
+    uLightningFlash: { value: 0.0 },
+  }
+  bindSharedGhibliUniforms(ribbonUniforms, sharedUniforms)
+
+  const ribbonMaterial = new THREE.ShaderMaterial({
+    name: 'NaHangTropicalRainRibbons',
+    uniforms: ribbonUniforms,
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    vertexShader: /* glsl */ `
+      attribute vec3 aRibbonOffset;
+      attribute vec4 aRibbonSeed;
+      varying vec2 vUv;
+      varying float vShimmer;
+      varying float vDistFade;
+      uniform float uTime;
+      uniform float uWindStrength;
+      uniform vec2 uWindDir;
+      uniform float uRainIntensity;
+      uniform vec3 uRainCenter;
+
+      void main() {
+        float phase = aRibbonSeed.x;
+        float fallSpeed = (38.0 + 18.0 * uRainIntensity) * aRibbonSeed.w;
+        float hSpan = 68.0;
+        float yLocal = mod(aRibbonOffset.y - uTime * fallSpeed, hSpan) - 16.0;
+        float streakLen = (2.2 + 2.4 * uRainIntensity) * aRibbonSeed.z;
+
+        float gust = 0.85 + 0.22 * sin(uTime * 1.45 + phase * 6.2831853);
+        vec2 windXZ = normalize(uWindDir + vec2(0.0001)) * (0.30 + 0.64 * uWindStrength) * gust;
+        vec3 streakDir = normalize(vec3(-windXZ.x, 1.0, -windXZ.y));
+
+        vec3 basePos = vec3(
+          uRainCenter.x + aRibbonOffset.x,
+          uRainCenter.y + yLocal,
+          uRainCenter.z + aRibbonOffset.z
+        );
+
+        vec3 toCam = normalize(cameraPosition - basePos);
+        vec3 side = cross(streakDir, toCam);
+        float sideLen = length(side);
+        side = sideLen > 0.001 ? side / sideLen : vec3(1.0, 0.0, 0.0);
+
+        float ribbonWidth = (0.026 + 0.022 * uRainIntensity) * aRibbonSeed.y;
+        vec3 worldPos = basePos
+          + side * (position.x * ribbonWidth)
+          + streakDir * ((position.y + 0.5) * streakLen);
+
+        float camDist = length(basePos - cameraPosition);
+        vDistFade = smoothstep(2.8, 7.5, camDist) * (1.0 - smoothstep(42.0, 74.0, camDist));
+        vShimmer = 0.7 + 0.3 * sin(uTime * 6.0 + phase * 37.7);
+        vUv = uv;
+        gl_Position = projectionMatrix * viewMatrix * vec4(worldPos, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      varying vec2 vUv;
+      varying float vShimmer;
+      varying float vDistFade;
+      uniform float uRainIntensity;
+      uniform float uLightningFlash;
+      uniform vec3 uSkyHorizonColor;
+      uniform vec3 uSunColor;
+      uniform float uDayFactor;
+
+      void main() {
+        if (uRainIntensity <= 0.02 || vDistFade <= 0.01) discard;
+        // Soft Gaussian-like horizontal core & tapered droplet head-to-tail (zero hard quad edges)
+        float across = max(0.0, 1.0 - abs(vUv.x * 2.0 - 1.0));
+        float softCore = pow(across, 1.85);
+        float along = smoothstep(0.0, 0.16, vUv.y) * pow(max(0.0, 1.0 - vUv.y), 1.35);
+
+        vec3 baseCol = mix(
+          vec3(0.58, 0.72, 0.90),
+          mix(vec3(0.86, 0.94, 0.98), uSkyHorizonColor, 0.36),
+          uDayFactor
+        );
+        vec3 col = baseCol + uSunColor * (0.12 * uDayFactor * vShimmer) + vec3(0.72, 0.84, 1.0) * (uLightningFlash * 0.42);
+        float alpha = softCore * along * vDistFade * (0.28 + 0.16 * vShimmer) * uRainIntensity;
+        if (alpha < 0.008) discard;
+        gl_FragColor = vec4(col, alpha);
+      }
+    `,
+  })
+
+  const ribbons = new THREE.InstancedMesh(ribbonGeom, ribbonMaterial, ribbonCount)
+  ribbons.name = 'NaHangTropicalRainRibbons'
+  ribbons.frustumCulled = false
+  ribbons.renderOrder = 8
+  const identityMat = new THREE.Matrix4()
+  for (let i = 0; i < ribbonCount; i++) {
+    ribbons.setMatrixAt(i, identityMat)
+  }
+  ribbons.instanceMatrix.needsUpdate = true
+  lines.add(ribbons)
+
+  return { lines, material, ribbons, ribbonMaterial }
 }
 
 /**
@@ -1464,8 +1614,13 @@ export function createNaHangSkyAndLighting(options: SkyAndLightingOptions): SkyA
     })
   }
 
-  // 4. Rain Streaks & Nocturnal Cove Fireflies
-  const { lines: rainLines, material: rainMaterial } = buildTropicalRainLines(sharedUniforms)
+  // 4. Rain Streaks, Volumetric Rain Ribbons & Nocturnal Cove Fireflies
+  const {
+    lines: rainLines,
+    material: rainMaterial,
+    ribbons: rainRibbons,
+    ribbonMaterial: rainRibbonMaterial,
+  } = buildTropicalRainLines(sharedUniforms)
   const { points: firefliesPoints, material: firefliesMaterial } = buildNocturnalFireflies(
     sharedUniforms,
     terrain
@@ -1475,6 +1630,7 @@ export function createNaHangSkyAndLighting(options: SkyAndLightingOptions): SkyA
   const nocturnalMats: NocturnalMatEntry[] = []
   const nocturnalLanterns: NocturnalLanternEntry[] = []
   const lanternAmberCol = new THREE.Color(KAZUO_OGA_PALETTE.lanternAmber)
+  let currentLightningFlash = 0.0
 
   let shadowFocusInitialized = false
   const lastShadowFocus = new THREE.Vector3(Infinity, Infinity, Infinity)
@@ -1562,6 +1718,7 @@ export function createNaHangSkyAndLighting(options: SkyAndLightingOptions): SkyA
         lightningFlash = ((wave - 0.91) / 0.09) * currentState.lightningChance
       }
     }
+    currentLightningFlash = lightningFlash
 
     // Scene lights (preserve texel-snapped sunLight.target offset!)
     const tx = sunLight.target.position.x
@@ -1625,6 +1782,9 @@ export function createNaHangSkyAndLighting(options: SkyAndLightingOptions): SkyA
     if (currentState.rainIntensity > 0.02) {
       rainLines.visible = true
       rainMaterial.uniforms.uRainIntensity.value = currentState.rainIntensity
+      rainMaterial.uniforms.uLightningFlash.value = lightningFlash
+      rainRibbonMaterial.uniforms.uRainIntensity.value = currentState.rainIntensity
+      rainRibbonMaterial.uniforms.uLightningFlash.value = lightningFlash
       if (cameraFocus) {
         ;(rainMaterial.uniforms.uRainCenter.value as THREE.Vector3).set(
           cameraFocus.x,
@@ -1757,6 +1917,7 @@ export function createNaHangSkyAndLighting(options: SkyAndLightingOptions): SkyA
 
   const applyQualityTier = (tier: 'fast' | 'balanced' | 'high'): void => {
     cloudsGroup.visible = tier === 'high'
+    rainRibbons.count = tier === 'fast' ? 80 : tier === 'balanced' ? 160 : 240
     if (tier === 'fast') {
       sunLight.castShadow = false
       return
@@ -1786,6 +1947,8 @@ export function createNaHangSkyAndLighting(options: SkyAndLightingOptions): SkyA
     for (const mat of cloudMaterials) mat.dispose()
     rainLines.geometry.dispose()
     rainMaterial.dispose()
+    rainRibbons.geometry.dispose()
+    rainRibbonMaterial.dispose()
     firefliesPoints.geometry.dispose()
     firefliesMaterial.dispose()
     sunLight.shadow.map?.dispose()
@@ -1803,6 +1966,8 @@ export function createNaHangSkyAndLighting(options: SkyAndLightingOptions): SkyA
     getDiurnalPreset: () => activeDiurnal,
     getWeather: () => activeWeather,
     getNocturnalFactor: () => currentState.nocturnalGlow,
+    getRainIntensity: () => currentState.rainIntensity,
+    getLightningFlash: () => currentLightningFlash,
     setDiurnalPreset,
     setWeather,
     registerNocturnalMaterials,

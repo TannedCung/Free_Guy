@@ -2,6 +2,7 @@ using System;
 using System.Globalization;
 using FreeGuy.World;
 using UnityEngine;
+using UnityEngine.Rendering;
 
 namespace FreeGuy.Mechanics
 {
@@ -25,6 +26,7 @@ namespace FreeGuy.Mechanics
 
         private const int IncandescenceLevels = 12;
         private const int SparkFadeLevels = 8;
+        private const int WheelSplashPoolCount = 24;
 
         // Default calibrated physics constants synchronized with Resources/coupled_mechanics.json
         private float _wheelInertiaKgM2 = 42.0f;
@@ -63,8 +65,19 @@ namespace FreeGuy.Mechanics
         private struct SparkParticle
         {
             public bool Active;
+            public byte BounceCount;
             public float Age;
             public float Lifetime;
+            public Vector3 LocalPos;
+            public Vector3 LocalVel;
+        }
+
+        private struct WheelSplashDroplet
+        {
+            public bool Active;
+            public float Age;
+            public float Lifetime;
+            public float Scale;
             public Vector3 LocalPos;
             public Vector3 LocalVel;
         }
@@ -137,15 +150,24 @@ namespace FreeGuy.Mechanics
         private Vector3 _bellowsLeftLeafRestPos = new Vector3(-TayWatermillForgeSynthesizer.BellowsLeftX, TayWatermillForgeSynthesizer.BellowsHingeY, TayWatermillForgeSynthesizer.BellowsHingeZ);
         private Vector3 _bellowsRightLeafRestPos = new Vector3(-TayWatermillForgeSynthesizer.BellowsRightX, TayWatermillForgeSynthesizer.BellowsHingeY, TayWatermillForgeSynthesizer.BellowsHingeZ);
         private Vector3 _hotIronBilletRestPos = new Vector3(-TayWatermillForgeSynthesizer.HammerX, 0.948f, TayWatermillForgeSynthesizer.AnvilZ);
+        private Vector3 _wheelCenterLocalPos = new Vector3(-TayWatermillForgeSynthesizer.WheelCenterX, TayWatermillForgeSynthesizer.MainShaftY, TayWatermillForgeSynthesizer.MainShaftZ);
         private float _cutawayShutterWestSign = 1.0f;
         private Vector3 _phShutterRestPos = new Vector3(5.5f, 19.2f, 14.6f);
 
         // Pre-allocated zero-GC buffers & URP SRP-Batcher quantized material pools (zero MaterialPropertyBlock)
         private readonly SparkParticle[] _sparks = new SparkParticle[TayWatermillForgeSynthesizer.SparkPoolCount];
+        private readonly WheelSplashDroplet[] _wheelSplashes = new WheelSplashDroplet[WheelSplashPoolCount];
+        private readonly Matrix4x4[] _wheelSplashMatrices = new Matrix4x4[WheelSplashPoolCount];
         private int _sparkCursor;
+        private int _wheelSplashCursor;
+        private float _wheelSplashSpawnAccum;
+        private int _activeWheelSplashCount;
         private uint _sparkRngState = 0x51A7C39Du;
 
         private bool _materialPoolsPrepared;
+        private bool _wheelSplashAssetsPrepared;
+        private Mesh _wheelSplashMesh;
+        private Material _wheelSplashMaterial;
         private Material[] _emberMaterials;
         private Material[] _billetMaterials;
         private Material[] _sparkMaterials;
@@ -163,9 +185,11 @@ namespace FreeGuy.Mechanics
         public float WheelRpm => _wheelOmegaRadS * (60.0f / (Mathf.PI * 2.0f));
         public float TurbineOmegaRadS => _turbineOmegaRadS;
         public float TurbineRpm => _turbineOmegaRadS * (60.0f / (Mathf.PI * 2.0f));
+        public float BellowsAirflow01 => _bellowsAirflow01;
         public float HearthGlow01 => _hearthGlow01;
         public int HammerStrikeCount => _hammerStrikeCount;
         public float LastAnvilImpactVelocity => _lastAnvilImpactVelocity;
+        public int ActiveWheelSplashCount => _activeWheelSplashCount;
         public bool IsHeadlessMode => _isHeadlessMode;
 
         public void ApplyHeadlessState(bool headless)
@@ -248,6 +272,7 @@ namespace FreeGuy.Mechanics
                     {
                         _sparks[i].Active = false;
                     }
+                    ClearWheelSplashPool();
                 }
                 ApplyVisualTransforms();
             }
@@ -299,7 +324,20 @@ namespace FreeGuy.Mechanics
             DestroyMaterialPool(ref _emberMaterials);
             DestroyMaterialPool(ref _billetMaterials);
             DestroyMaterialPool(ref _sparkMaterials);
+            if (_wheelSplashMesh != null)
+            {
+                if (Application.isPlaying) Destroy(_wheelSplashMesh);
+                else DestroyImmediate(_wheelSplashMesh);
+                _wheelSplashMesh = null;
+            }
+            if (_wheelSplashMaterial != null)
+            {
+                if (Application.isPlaying) Destroy(_wheelSplashMaterial);
+                else DestroyImmediate(_wheelSplashMaterial);
+                _wheelSplashMaterial = null;
+            }
             _materialPoolsPrepared = false;
+            _wheelSplashAssetsPrepared = false;
         }
 
         private static void DestroyMaterialPool(ref Material[] pool)
@@ -382,6 +420,11 @@ namespace FreeGuy.Mechanics
             {
                 ApplyVisualTransforms();
             }
+
+            if (_watermillDetailVisible && _activeWheelSplashCount > 0)
+            {
+                RenderWheelSplashDroplets();
+            }
         }
 
         private void EnsureInitialized()
@@ -452,7 +495,14 @@ namespace FreeGuy.Mechanics
 
         private void PrepareMaterialPoolsIfNeeded()
         {
-            if (_materialPoolsPrepared || _isHeadlessMode)
+            if (_isHeadlessMode)
+            {
+                return;
+            }
+
+            PrepareWheelSplashAssetsIfNeeded();
+
+            if (_materialPoolsPrepared)
             {
                 return;
             }
@@ -504,11 +554,86 @@ namespace FreeGuy.Mechanics
                     _sparkMaterials = BuildIncandescenceMaterialPool(
                         sparkBase,
                         SparkFadeLevels,
-                        1.10f,
-                        2.85f,
+                        1.15f,
+                        3.25f,
                         "Mat_ForgeSpark_Level");
                 }
             }
+        }
+
+        private void PrepareWheelSplashAssetsIfNeeded()
+        {
+            if (_wheelSplashAssetsPrepared || _isHeadlessMode)
+            {
+                return;
+            }
+            _wheelSplashAssetsPrepared = true;
+
+            if (_wheelSplashMesh == null)
+            {
+                _wheelSplashMesh = BuildWheelSplashDropletMesh();
+            }
+            if (_wheelSplashMaterial == null)
+            {
+                Shader sh = Shader.Find("FreeGuy/GhibliVfxBillboards");
+                bool usingVfxShader = sh != null;
+                if (!usingVfxShader)
+                {
+                    sh = Shader.Find("FreeGuy/GhibliFoliageInstanced")
+                        ?? Shader.Find("FreeGuy/GhibliGouacheLit")
+                        ?? Shader.Find("Universal Render Pipeline/Lit");
+                }
+                if (sh != null)
+                {
+                    _wheelSplashMaterial = new Material(sh)
+                    {
+                        name = "Mat_WaterwheelSplashDroplets",
+                        enableInstancing = true
+                    };
+                    if (usingVfxShader)
+                    {
+                        if (_wheelSplashMaterial.HasProperty("_VfxMode")) _wheelSplashMaterial.SetFloat("_VfxMode", 4.0f);
+                        if (_wheelSplashMaterial.HasProperty("_SrcBlend")) _wheelSplashMaterial.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
+                        if (_wheelSplashMaterial.HasProperty("_DstBlend")) _wheelSplashMaterial.SetFloat("_DstBlend", (float)BlendMode.OneMinusSrcAlpha);
+                        if (_wheelSplashMaterial.HasProperty(BaseColorPropId)) _wheelSplashMaterial.SetColor(BaseColorPropId, new Color(0.86f, 0.97f, 0.97f, 0.82f));
+                    }
+                    else
+                    {
+                        if (_wheelSplashMaterial.HasProperty("_UseVertexColorAlbedo")) _wheelSplashMaterial.SetFloat("_UseVertexColorAlbedo", 1.0f);
+                        if (_wheelSplashMaterial.HasProperty("_SwayAmplitude")) _wheelSplashMaterial.SetFloat("_SwayAmplitude", 0.0f);
+                        if (_wheelSplashMaterial.HasProperty("_CastShadowFlag")) _wheelSplashMaterial.SetFloat("_CastShadowFlag", 0.0f);
+                        if (_wheelSplashMaterial.HasProperty(BaseColorPropId)) _wheelSplashMaterial.SetColor(BaseColorPropId, new Color(0.90f, 0.98f, 0.98f, 1.0f));
+                    }
+                }
+            }
+        }
+
+        private static Mesh BuildWheelSplashDropletMesh()
+        {
+            GhibliMeshBuilder b = new GhibliMeshBuilder();
+            Color32 colFoamTop = GhibliMeshBuilder.Hex("#f4fcfb");
+            Color32 colAquaMid = GhibliMeshBuilder.Hex("#a4ece5");
+            Color32 colMistTail = GhibliMeshBuilder.Hex("#6bc8c2");
+
+            const float r = 0.042f;
+            Vector3 top = new Vector3(0f, 0.095f, 0f);
+            Vector3 bot = new Vector3(0f, -0.075f, 0f);
+            Vector3 px = new Vector3(r, 0.01f, 0f);
+            Vector3 nx = new Vector3(-r, 0.01f, 0f);
+            Vector3 pz = new Vector3(0f, 0.01f, r);
+            Vector3 nz = new Vector3(0f, 0.01f, -r);
+
+            b.AddShadedTri(pz, top, px, colAquaMid, colFoamTop, colAquaMid, Vector2.zero, Vector2.up, Vector2.right, new Vector3(1f, 1f, 1f).normalized);
+            b.AddShadedTri(px, top, nz, colAquaMid, colFoamTop, colAquaMid, Vector2.zero, Vector2.up, Vector2.right, new Vector3(1f, 1f, -1f).normalized);
+            b.AddShadedTri(nz, top, nx, colAquaMid, colFoamTop, colAquaMid, Vector2.zero, Vector2.up, Vector2.right, new Vector3(-1f, 1f, -1f).normalized);
+            b.AddShadedTri(nx, top, pz, colAquaMid, colFoamTop, colAquaMid, Vector2.zero, Vector2.up, Vector2.right, new Vector3(-1f, 1f, 1f).normalized);
+
+            b.AddShadedTri(px, bot, pz, colAquaMid, colMistTail, colAquaMid, Vector2.zero, Vector2.down, Vector2.right, new Vector3(1f, -1f, 1f).normalized);
+            b.AddShadedTri(nz, bot, px, colAquaMid, colMistTail, colAquaMid, Vector2.zero, Vector2.down, Vector2.right, new Vector3(1f, -1f, -1f).normalized);
+            b.AddShadedTri(nx, bot, nz, colAquaMid, colMistTail, colAquaMid, Vector2.zero, Vector2.down, Vector2.right, new Vector3(-1f, -1f, -1f).normalized);
+            b.AddShadedTri(pz, bot, nx, colAquaMid, colMistTail, colAquaMid, Vector2.zero, Vector2.down, Vector2.right, new Vector3(-1f, -1f, 1f).normalized);
+
+            return b.ToMesh("TayMill_WheelSplashDroplet_Mesh");
         }
 
         private static Material[] BuildIncandescenceMaterialPool(
@@ -591,6 +716,10 @@ namespace FreeGuy.Mechanics
                 if (watermillRig.HotIronBillet != null)
                 {
                     _hotIronBilletRestPos = watermillRig.HotIronBillet.localPosition;
+                }
+                if (watermillRig.MillWheelRotor != null)
+                {
+                    _wheelCenterLocalPos = watermillRig.MillWheelRotor.localPosition;
                 }
                 if (watermillRig.CutawayShutterWest != null)
                 {
@@ -989,22 +1118,35 @@ namespace FreeGuy.Mechanics
                 _sparks[idx] = new SparkParticle
                 {
                     Active = true,
+                    BounceCount = 0,
                     Age = 0f,
-                    Lifetime = 0.44f + NextRand01() * 0.28f,
+                    Lifetime = 0.48f + NextRand01() * 0.30f,
                     LocalPos = new Vector3(
                         _hotIronBilletRestPos.x + (NextRand01() - 0.5f) * 0.10f,
                         0.948f,
                         _hotIronBilletRestPos.z + (NextRand01() - 0.5f) * 0.08f),
                     LocalVel = new Vector3(
                         Mathf.Cos(baseAz) * hSpeed,
-                        (1.05f + NextRand01() * 1.95f) * speedScale,
+                        (1.15f + NextRand01() * 2.05f) * speedScale,
                         vz)
                 };
             }
         }
 
+        private void ClearWheelSplashPool()
+        {
+            for (int i = 0; i < _wheelSplashes.Length; i++)
+            {
+                _wheelSplashes[i].Active = false;
+            }
+            _activeWheelSplashCount = 0;
+            _wheelSplashSpawnAccum = 0f;
+        }
+
         private void StepParticles(float dt)
         {
+            // 1. Parabolic glowing HDR forge sparks with subtle drag and damped floor bounce
+            float sparkDrag = Mathf.Max(0.85f, 1.0f - 0.55f * dt);
             for (int i = 0; i < _sparks.Length; i++)
             {
                 if (!_sparks[i].Active) continue;
@@ -1017,17 +1159,178 @@ namespace FreeGuy.Mechanics
                     continue;
                 }
 
+                sp.LocalVel.x *= sparkDrag;
+                sp.LocalVel.z *= sparkDrag;
                 sp.LocalVel.y -= 9.8f * dt;
                 sp.LocalPos += sp.LocalVel * dt;
                 if (sp.LocalPos.y < TayWatermillForgeSynthesizer.FloorSurfaceY + 0.03f && sp.LocalVel.y < 0f)
                 {
                     sp.LocalPos.y = TayWatermillForgeSynthesizer.FloorSurfaceY + 0.03f;
-                    sp.LocalVel.y = -sp.LocalVel.y * 0.30f;
-                    sp.LocalVel.x *= 0.78f;
-                    sp.LocalVel.z *= 0.78f;
+                    sp.LocalVel.y = -sp.LocalVel.y * 0.36f;
+                    sp.LocalVel.x *= 0.76f;
+                    sp.LocalVel.z *= 0.76f;
+                    if (sp.BounceCount == 0)
+                    {
+                        sp.LocalVel.x += (NextRand01() - 0.5f) * 0.55f;
+                        sp.LocalVel.z += (NextRand01() - 0.5f) * 0.55f;
+                    }
+                    if (sp.BounceCount < 255)
+                    {
+                        sp.BounceCount++;
+                    }
                 }
                 _sparks[i] = sp;
             }
+
+            // 2. Overshot waterwheel bucket splash droplet pool (24 droplets, 0 active when _wheelOmegaRadS < 0.02f)
+            if (_wheelOmegaRadS < 0.02f)
+            {
+                if (_activeWheelSplashCount > 0 || _wheelSplashSpawnAccum > 0f)
+                {
+                    ClearWheelSplashPool();
+                }
+                return;
+            }
+
+            float flowBoost = 0.45f + 0.55f * Mathf.Clamp01(_flumeFlowAtWheel01);
+            float spawnRate = _wheelOmegaRadS * (6.8f + 7.2f * flowBoost);
+            _wheelSplashSpawnAccum = Mathf.Min(_wheelSplashSpawnAccum + spawnRate * dt, 4.0f);
+            while (_wheelSplashSpawnAccum >= 1.0f)
+            {
+                _wheelSplashSpawnAccum -= 1.0f;
+                SpawnWheelSplashDroplet();
+            }
+
+            int activeCount = 0;
+            float floorCutoffY = TayWatermillForgeSynthesizer.FloorSurfaceY - 0.42f;
+            for (int i = 0; i < _wheelSplashes.Length; i++)
+            {
+                if (!_wheelSplashes[i].Active) continue;
+                WheelSplashDroplet d = _wheelSplashes[i];
+                d.Age += dt;
+                if (d.Age >= d.Lifetime)
+                {
+                    d.Active = false;
+                    _wheelSplashes[i] = d;
+                    continue;
+                }
+
+                d.LocalVel.y -= 9.8f * dt;
+                d.LocalPos += d.LocalVel * dt;
+                if (d.LocalPos.y <= floorCutoffY)
+                {
+                    d.Active = false;
+                    _wheelSplashes[i] = d;
+                    continue;
+                }
+
+                _wheelSplashes[i] = d;
+                activeCount++;
+            }
+            _activeWheelSplashCount = activeCount;
+        }
+
+        private void SpawnWheelSplashDroplet()
+        {
+            int idx = _wheelSplashCursor;
+            _wheelSplashCursor = (_wheelSplashCursor + 1) % WheelSplashPoolCount;
+
+            // Overshot wheel rotates around +X so wet buckets descend on the +Z front arc (theta in 0.12..2.75 rad)
+            float bucketTheta = 0.12f + NextRand01() * 2.63f;
+            float sinT = Mathf.Sin(bucketTheta);
+            float cosT = Mathf.Cos(bucketTheta);
+            float r = TayWatermillForgeSynthesizer.WheelRadiusM + 0.04f;
+            float halfW = TayWatermillForgeSynthesizer.WheelWidthM * 0.48f;
+            float sideX = (NextRand01() * 2.0f - 1.0f) * halfW;
+
+            Vector3 localPos = new Vector3(
+                _wheelCenterLocalPos.x + sideX,
+                _wheelCenterLocalPos.y + cosT * r,
+                _wheelCenterLocalPos.z + sinT * r);
+
+            // Tangential rim velocity omega * R * (0, -sinT, cosT) + outward centrifugal bucket lip spill
+            float rimSpeed = _wheelOmegaRadS * r;
+            float outward = rimSpeed * (0.24f + 0.30f * NextRand01());
+            float lateralSpray = (sideX >= 0f ? 1f : -1f) * (0.18f + 0.45f * NextRand01()) * Mathf.Min(1.6f, _wheelOmegaRadS * 0.55f);
+
+            Vector3 localVel = new Vector3(
+                lateralSpray,
+                -sinT * rimSpeed * 0.72f + cosT * outward + 0.18f,
+                cosT * rimSpeed * 0.72f + sinT * outward);
+
+            _wheelSplashes[idx] = new WheelSplashDroplet
+            {
+                Active = true,
+                Age = 0f,
+                Lifetime = 0.42f + NextRand01() * 0.38f,
+                Scale = 0.78f + NextRand01() * 0.62f,
+                LocalPos = localPos,
+                LocalVel = localVel
+            };
+        }
+
+        private void RenderWheelSplashDroplets()
+        {
+            if (!_wheelSplashAssetsPrepared
+                || _wheelSplashMesh == null
+                || _wheelSplashMaterial == null
+                || _activeWheelSplashCount <= 0
+                || !SystemInfo.supportsInstancing)
+            {
+                return;
+            }
+
+            Matrix4x4 rootLocalToWorld = (watermillRig != null && watermillRig.RootObject != null)
+                ? watermillRig.RootObject.transform.localToWorldMatrix
+                : transform.localToWorldMatrix;
+
+            int count = 0;
+            for (int i = 0; i < _wheelSplashes.Length; i++)
+            {
+                WheelSplashDroplet d = _wheelSplashes[i];
+                if (!d.Active) continue;
+
+                float life01 = Mathf.Clamp01(d.Age / Mathf.Max(0.05f, d.Lifetime));
+                float fade = Mathf.Sin(life01 * Mathf.PI);
+                if (fade <= 0.01f) continue;
+
+                float speed = d.LocalVel.magnitude;
+                Quaternion localRot = AlignUpToVelocity(d.LocalVel, speed);
+                float stretchY = d.Scale * Mathf.Clamp(0.85f + speed * 0.32f, 0.85f, 2.35f) * (0.45f + 0.55f * fade);
+                float radiusXZ = d.Scale * (0.55f + 0.45f * fade);
+                Matrix4x4 localM = Matrix4x4.TRS(d.LocalPos, localRot, new Vector3(radiusXZ, stretchY, radiusXZ));
+                _wheelSplashMatrices[count++] = rootLocalToWorld * localM;
+            }
+
+            if (count > 0)
+            {
+                Graphics.DrawMeshInstanced(
+                    _wheelSplashMesh,
+                    0,
+                    _wheelSplashMaterial,
+                    _wheelSplashMatrices,
+                    count,
+                    null,
+                    ShadowCastingMode.Off,
+                    false,
+                    0,
+                    null,
+                    LightProbeUsage.Off);
+            }
+        }
+
+        private static Quaternion AlignUpToVelocity(Vector3 vel, float speed)
+        {
+            if (speed <= 1e-3f)
+            {
+                return Quaternion.identity;
+            }
+            Vector3 dir = vel / speed;
+            if (dir.y < -0.999f)
+            {
+                return Quaternion.Euler(180.0f, 0f, 0f);
+            }
+            return Quaternion.FromToRotation(Vector3.up, dir);
         }
 
         private void ApplyVisualTransforms()
@@ -1235,8 +1538,8 @@ namespace FreeGuy.Mechanics
                 }
                 if (watermillRig.HearthPointLight != null)
                 {
-                    float flicker = 0.96f + 0.04f * Mathf.Sin(_elapsedSec * 10.7f) * Mathf.Cos(_elapsedSec * 6.9f);
-                    watermillRig.HearthPointLight.intensity = (0.35f + 3.10f * hGlow) * flicker;
+                    float flicker = 0.95f + 0.05f * Mathf.Sin(_elapsedSec * 10.7f) * Mathf.Cos(_elapsedSec * 6.9f);
+                    watermillRig.HearthPointLight.intensity = (0.35f + 2.85f * hGlow + 0.55f * _bellowsAirflow01) * flicker;
                 }
 
                 // Cam-Drop Trip-Hammer (negative X Euler lifts +Z hammer head UPWARD above anvil!)
@@ -1275,12 +1578,11 @@ namespace FreeGuy.Mechanics
                         float life01 = Mathf.Clamp01(sp.Age / Mathf.Max(0.05f, sp.Lifetime));
                         float fade = 1.0f - life01 * 0.72f;
                         float speed = sp.LocalVel.magnitude;
-                        Quaternion rot = speed > 1e-3f
-                            ? Quaternion.FromToRotation(Vector3.up, sp.LocalVel / speed)
-                            : Quaternion.identity;
+                        Quaternion rot = AlignUpToVelocity(sp.LocalVel, speed);
                         spTr.SetLocalPositionAndRotation(sp.LocalPos, rot);
-                        float stretch = Mathf.Min(2.4f, 0.75f + speed * 0.28f) * fade;
-                        spTr.localScale = new Vector3(1.05f * fade, stretch, 1.05f * fade);
+                        float stretchY = Mathf.Clamp(0.62f + speed * 0.42f, 0.55f, 3.15f) * (0.42f + 0.58f * fade);
+                        float widthXZ = Mathf.Lerp(0.95f, 0.64f, Mathf.Clamp01(speed * 0.16f)) * (0.35f + 0.65f * fade);
+                        spTr.localScale = new Vector3(widthXZ, stretchY, widthXZ);
 
                         if (i < nRends && sparkRends[i] != null && _sparkMaterials != null && _sparkMaterials.Length > 0)
                         {
