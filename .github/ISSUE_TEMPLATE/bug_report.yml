@@ -1,0 +1,41 @@
+name: Bug Report
+description: Report a bug in the 2D/3D frontend, Django/FastAPI backends, or GIS/GLB pipeline
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Clear description of the bug and expected behavior.
+    validations:
+      required: true
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      options:
+        - Frontend SPA / Phaser 3 (`frontend/`)
+        - 3D Na Hang World — Three.js (`frontend/src/world3d_nahang/`)
+        - 3D Na Hang World — Unity 6 Web (`unity_client/`)
+        - Platform API (`frontend_server/`)
+        - Spatial Sim Engine (`backend/`)
+        - GIS / GLB Kit (`tools/`)
+        - Docker / Infra
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Start services via ...
+        2. Navigate to ...
+        3. Observe error ...
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Console / server logs or screenshots
+      description: Paste relevant browser console errors, traceback, or attach a screenshot.

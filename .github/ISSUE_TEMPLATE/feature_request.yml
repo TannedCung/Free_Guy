@@ -1,0 +1,26 @@
+name: Feature Request
+description: Propose a new simulation capability, 3D world feature, or agent architecture improvement
+title: "[Feat]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Motivation & Problem
+      description: What problem does this solve or what capability would it unlock?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Design
+      description: Describe the API, UI, 3D shader/asset, or agent cognition changes you have in mind.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance Criteria
+      placeholder: |
+        - [ ] Works in both Three.js and Unity 6 (if 3D)
+        - [ ] Unit / integration tests added
