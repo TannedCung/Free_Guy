@@ -436,7 +436,7 @@ namespace FreeGuy.Editor
             sunGo.transform.rotation = Quaternion.LookRotation(-new Vector3(0.54f, 0.72f, 0.43f).normalized, Vector3.up);
             sunGo.AddComponent<UniversalAdditionalLightData>();
 
-            CreateGlobalGhibliPostProcessVolume();
+            _ = CreateGlobalGhibliPostProcessVolume();
 
             // 6. Welded 4x4 Core Terrain Meshes (257x257 stride-2 valley grid) + Seamless Downsampled Horizon Mountain Skirt
             GameObject terrainRoot = new GameObject("TerrainAndHorizonSkirt");
@@ -1161,20 +1161,34 @@ namespace FreeGuy.Editor
             AssetDatabase.SaveAssets();
         }
 
-        private static void CreateGlobalGhibliPostProcessVolume()
+        private static Volume CreateGlobalGhibliPostProcessVolume()
         {
             string profilePath = $"{GeneratedDir}/FreeGuy_GhibliVolumeProfile.asset";
             AssetDatabase.DeleteAsset(profilePath);
             VolumeProfile profile = ScriptableObject.CreateInstance<VolumeProfile>();
+            AssetDatabase.CreateAsset(profile, profilePath);
 
             Bloom bloom = profile.Add<Bloom>(overrides: true);
             bloom.threshold.value = 1.02f;
             bloom.intensity.value = 0.28f;
             bloom.scatter.value = 0.65f;
+            AssetDatabase.AddObjectToAsset(bloom, profile);
+
+            Tonemapping tonemapping = profile.Add<Tonemapping>(overrides: true);
+            tonemapping.mode.value = TonemappingMode.ACES;
+            AssetDatabase.AddObjectToAsset(tonemapping, profile);
 
             ColorAdjustments colorAdj = profile.Add<ColorAdjustments>(overrides: true);
-            colorAdj.contrast.value = 8.0f;
+            colorAdj.contrast.value = 7.0f;
             colorAdj.saturation.value = 6.0f;
+            colorAdj.postExposure.value = 0.04f;
+            AssetDatabase.AddObjectToAsset(colorAdj, profile);
+
+            Vignette vignette = profile.Add<Vignette>(overrides: true);
+            vignette.color.value = new Color(0.11f, 0.17f, 0.28f, 1.0f);
+            vignette.intensity.value = 0.14f;
+            vignette.smoothness.value = 0.45f;
+            AssetDatabase.AddObjectToAsset(vignette, profile);
 
             DepthOfField dof = profile.Add<DepthOfField>(overrides: true);
             dof.mode.value = DepthOfFieldMode.Off;
@@ -1184,13 +1198,16 @@ namespace FreeGuy.Editor
             dof.bladeCount.value = 6;
             dof.bladeCurvature.value = 0.85f;
             dof.active = false;
+            AssetDatabase.AddObjectToAsset(dof, profile);
 
-            AssetDatabase.CreateAsset(profile, profilePath);
+            EditorUtility.SetDirty(profile);
+            AssetDatabase.SaveAssets();
 
             GameObject volGo = new GameObject("Global Ghibli PostProcess Volume");
             Volume vol = volGo.AddComponent<Volume>();
             vol.isGlobal = true;
             vol.sharedProfile = profile;
+            return vol;
         }
 
         private static byte[] BakeExcavatedDamTerrainBathyAndScatter(
