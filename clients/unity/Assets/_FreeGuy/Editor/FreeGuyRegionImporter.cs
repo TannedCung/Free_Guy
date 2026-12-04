@@ -36,11 +36,21 @@ namespace FreeGuy.Editor
             ImportRegionBundle("na_hang");
         }
 
+        private static string ResolveRegionsDir(string projectRoot)
+        {
+            string monorepoRegions = Path.GetFullPath(Path.Combine(projectRoot, "..", "..", "packages", "regions"));
+            if (Directory.Exists(monorepoRegions))
+            {
+                return monorepoRegions;
+            }
+            return Path.GetFullPath(Path.Combine(projectRoot, "..", "regions"));
+        }
+
         public static string ImportRegionBundle(string regionSlug = "na_hang")
         {
             string projectRoot = Directory.GetParent(Application.dataPath)!.FullName;
-            string repoRoot = Directory.GetParent(projectRoot)!.FullName;
-            string bundleDir = Path.Combine(repoRoot, "regions", regionSlug, "bundle");
+            string regionsRoot = ResolveRegionsDir(projectRoot);
+            string bundleDir = Path.Combine(regionsRoot, regionSlug, "bundle");
 
             string vectorsPath = Path.Combine(bundleDir, "world_vectors.json");
             string coreRawPath = Path.Combine(bundleDir, "terrain_core.raw");
@@ -48,7 +58,7 @@ namespace FreeGuy.Editor
             if (!File.Exists(vectorsPath) || !File.Exists(coreRawPath))
             {
                 throw new FileNotFoundException(
-                    $"Compiled GIS bundle missing at '{bundleDir}'. Run 'python -m tools.gis_to_unity.compile_region --spec regions/{regionSlug}/region_spec.yaml' first.");
+                    $"Compiled GIS bundle missing at '{bundleDir}'. Run 'python -m tools.gis_to_unity.compile_region --spec packages/regions/{regionSlug}/region_spec.yaml' first.");
             }
 
             EnsureAssetFolder("Assets/_FreeGuy");
@@ -121,26 +131,25 @@ namespace FreeGuy.Editor
             ConfigureNoiseLutTexture(noiseLutAssetPath);
 
             EnsureAssetFolder("Assets/_FreeGuy/Resources");
-            string repoRootDir = Path.GetFullPath(Path.Combine(projectRoot, ".."));
             string detailPlacementsAssetPath = "Assets/_FreeGuy/Resources/ghibli_detail_placements.json";
             string fieldsSpecAssetPath = "Assets/_FreeGuy/Resources/nahang_fields_spec.json";
             string vividPondsAssetPath = "Assets/_FreeGuy/Resources/ghibli_vivid_ponds.json";
             string villagersCornerAssetPath = "Assets/_FreeGuy/Resources/ghibli_villagers_every_corner.json";
             if (!File.Exists(Path.Combine(projectRoot, detailPlacementsAssetPath)))
             {
-                CopyIfExists(Path.Combine(repoRootDir, "regions/na_hang/ghibli_detail_placements.json"), Path.Combine(projectRoot, detailPlacementsAssetPath));
+                CopyIfExists(Path.Combine(regionsRoot, "na_hang", "ghibli_detail_placements.json"), Path.Combine(projectRoot, detailPlacementsAssetPath));
             }
             if (!File.Exists(Path.Combine(projectRoot, fieldsSpecAssetPath)))
             {
-                CopyIfExists(Path.Combine(repoRootDir, "regions/na_hang/nahang_fields_spec.json"), Path.Combine(projectRoot, fieldsSpecAssetPath));
+                CopyIfExists(Path.Combine(regionsRoot, "na_hang", "nahang_fields_spec.json"), Path.Combine(projectRoot, fieldsSpecAssetPath));
             }
             if (!File.Exists(Path.Combine(projectRoot, vividPondsAssetPath)))
             {
-                CopyIfExists(Path.Combine(repoRootDir, "regions/na_hang/ghibli_vivid_ponds.json"), Path.Combine(projectRoot, vividPondsAssetPath));
+                CopyIfExists(Path.Combine(regionsRoot, "na_hang", "ghibli_vivid_ponds.json"), Path.Combine(projectRoot, vividPondsAssetPath));
             }
             if (!File.Exists(Path.Combine(projectRoot, villagersCornerAssetPath)))
             {
-                CopyIfExists(Path.Combine(repoRootDir, "regions/na_hang/ghibli_villagers_every_corner.json"), Path.Combine(projectRoot, villagersCornerAssetPath));
+                CopyIfExists(Path.Combine(regionsRoot, "na_hang", "ghibli_villagers_every_corner.json"), Path.Combine(projectRoot, villagersCornerAssetPath));
             }
             AssetDatabase.Refresh();
 
