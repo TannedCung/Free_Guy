@@ -1,36 +1,45 @@
 """Qdrant utility module for embedding storage and retrieval.
 
-All embedding operations go through this single interface.
-The Qdrant client is a module-level singleton to avoid reconnecting per call.
+Supports Qdrant Cloud (QDRANT_URL + QDRANT_API_KEY) and self-hosted Qdrant
+(QDRANT_HOST + QDRANT_PORT). Caches collection & payload index setup once per process.
 """
+
+from __future__ import annotations
 
 import os
 import uuid
-from typing import List, Optional
+from typing import Any, List, Optional
 
 from qdrant_client import QdrantClient
 from qdrant_client.http import models
 
-# ── Configuration ──────────────────────────────────────────────────────────────
+QDRANT_URL = os.environ.get("QDRANT_URL", "")
+QDRANT_API_KEY = os.environ.get("QDRANT_API_KEY", "")
 QDRANT_HOST = os.environ.get("QDRANT_HOST", "localhost")
 QDRANT_PORT = int(os.environ.get("QDRANT_PORT", "6333"))
 EMBEDDING_DIMENSION = int(os.environ.get("EMBEDDING_DIMENSION", "1536"))
 COLLECTION_NAME = "persona_embeddings"
 
-# ── Module-level singleton ─────────────────────────────────────────────────────
 _client: Optional[QdrantClient] = None
+_collection_ready: bool = False
 
 
 def _get_client() -> QdrantClient:
     """Return (and lazily create) the module-level Qdrant client singleton."""
     global _client
     if _client is None:
-        _client = QdrantClient(host=QDRANT_HOST, port=QDRANT_PORT)
+        if QDRANT_URL:
+            _client = QdrantClient(url=QDRANT_URL, api_key=QDRANT_API_KEY or None)
+        else:
+            _client = QdrantClient(host=QDRANT_HOST, port=QDRANT_PORT)
     return _client
 
 
 def _ensure_collection() -> None:
-    """Create *persona_embeddings* collection if it does not already exist."""
+    """Ensure *persona_embeddings* collection and persona_id payload index exist."""
+    global _collection_ready
+    if _collection_ready:
+        return
     client = _get_client()
     existing = {col.name for col in client.get_collections().collections}
     if COLLECTION_NAME not in existing:
@@ -41,6 +50,15 @@ def _ensure_collection() -> None:
                 distance=models.Distance.COSINE,
             ),
         )
+    try:
+        client.create_payload_index(
+            collection_name=COLLECTION_NAME,
+            field_name="persona_id",
+            field_schema=models.PayloadSchemaType.INTEGER,
+        )
+    except Exception:
+        pass
+    _collection_ready = True
 
 
 def batch_store_embeddings(
@@ -49,17 +67,7 @@ def batch_store_embeddings(
     embeddings: dict,
     batch_size: int = 500,
 ) -> int:
-    """Batch-upsert a dict of {embedding_key: vector} into Qdrant.
-
-    Args:
-        persona_id: Primary key of the Persona DB row.
-        simulation_id: Primary key of the Simulation DB row.
-        embeddings: Mapping from embedding_key string to float vector list.
-        batch_size: Number of points to upsert per API call.
-
-    Returns:
-        Total number of points upserted.
-    """
+    """Batch-upsert a dict of {embedding_key: vector} into Qdrant."""
     _ensure_collection()
     client = _get_client()
 
@@ -85,17 +93,7 @@ def batch_store_embeddings(
 
 
 def get_all_persona_embeddings(persona_id: int) -> dict:
-    """Retrieve all embeddings for a persona as a {embedding_key: vector} dict.
-
-    Scrolls through the Qdrant collection and returns every embedding stored
-    for the given persona_id.
-
-    Args:
-        persona_id: Primary key of the Persona DB row.
-
-    Returns:
-        Dict mapping embedding_key → float vector list.
-    """
+    """Retrieve all embeddings for a persona as a {embedding_key: vector} dict."""
     _ensure_collection()
     client = _get_client()
 
@@ -134,16 +132,7 @@ def copy_persona_embeddings(
     dst_persona_id: int,
     dst_simulation_id: int,
 ) -> None:
-    """Deep-copy all embedding vectors from one persona to another.
-
-    Used during simulation fork operations so the new persona starts with
-    identical embeddings without re-computing them.
-
-    Args:
-        src_persona_id: Primary key of the source Persona row.
-        dst_persona_id: Primary key of the destination Persona row.
-        dst_simulation_id: Primary key of the destination Simulation row.
-    """
+    """Deep-copy all embedding vectors from one persona to another."""
     _ensure_collection()
     client = _get_client()
 
@@ -172,7 +161,7 @@ def copy_persona_embeddings(
             if point.payload is None or point.vector is None:
                 continue
             embedding_key: str = point.payload["embedding_key"]
-            vector = point.vector
+            vector: Any = point.vector
             new_point_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"{dst_persona_id}:{embedding_key}"))
             new_points.append(
                 models.PointStruct(

@@ -54,7 +54,7 @@ class OpenAIProvider:
         # When the embedding provider differs from the chat provider (e.g., vLLM
         # for chat + Ollama for embeddings), create a second client pointed at
         # the embedding service instead of the vLLM base_url.
-        if config.embedding_provider and config.embedding_provider != config.provider and config.base_url:
+        if config.embedding_provider and config.embedding_provider != config.provider:
             import os
 
             embed_base_url = config.embedding_base_url or None

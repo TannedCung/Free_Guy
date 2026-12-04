@@ -2489,3 +2489,86 @@ class SecurityHardeningTests(AuthenticatedAPITestCase):
         self.assertEqual(self.client.get("/api/v1/auth/csrf/").status_code, 200)
         self.assertEqual(self.client.get("/health/live/").status_code, 200)
         self.assertEqual(self.client.get("/health/ready/").status_code, 200)
+
+
+class SimWorkerAndApiQdrantTests(TestCase):
+    """Focused tests for run_sim_worker leasing and apps/api Qdrant helpers."""
+
+    def setUp(self) -> None:
+        from django.contrib.auth import get_user_model
+
+        User = get_user_model()
+        self.user = User.objects.create_user(username="worker-owner", password="StrongWorkerPass!9")
+        self.sim = Simulation.objects.create(
+            name="worker-test-sim",
+            owner=self.user,
+            status=Simulation.Status.RUNNING,
+            maze_name="the_ville",
+            step=0,
+        )
+
+    def test_run_sim_worker_once_executes_stages_and_skips_held_lease(self) -> None:
+        from django.core.management import call_command
+        from translator.management.commands.run_sim_worker import Command
+
+        fake_redis = MagicMock()
+        fake_redis.set.return_value = False  # lease already held by another worker
+        fake_reverie = MagicMock()
+
+        with (
+            patch.object(Command, "_get_redis_client", return_value=fake_redis),
+            patch("translator.management.commands.run_sim_worker._ensure_backend_on_path"),
+            patch.dict("sys.modules", {"reverie": MagicMock(ReverieServer=fake_reverie)}),
+        ):
+            call_command("run_sim_worker", "--once")
+            self.assertEqual(fake_reverie.run_perceive.call_count, 0)
+
+        # Now grant the lease and verify all 5 stages execute
+        lease_store: dict[str, bytes] = {}
+
+        def _fake_set(key: str, value: str, nx: bool = False, ex: int = 120) -> bool:
+            lease_store[key] = value.encode("utf-8")
+            return True
+
+        fake_redis.set.side_effect = _fake_set
+        fake_redis.get.side_effect = lambda key: lease_store.get(key)
+        fake_reverie.reset_mock()
+        fake_reverie.run_execute.return_value = {"movements": {"Alice": {"movement": [1, 2]}}}
+        with (
+            patch.object(Command, "_get_redis_client", return_value=fake_redis),
+            patch("translator.management.commands.run_sim_worker._ensure_backend_on_path"),
+            patch.dict("sys.modules", {"reverie": MagicMock(ReverieServer=fake_reverie)}),
+            patch.dict("os.environ", {"ENABLE_CHANNELS": "false"}),
+        ):
+            call_command("run_sim_worker", "--once")
+            self.assertEqual(fake_reverie.run_perceive.call_count, 1)
+            self.assertEqual(fake_reverie.run_execute.call_count, 1)
+            self.assertEqual(fake_redis.delete.call_count, 1)
+
+    def test_api_qdrant_utils_supports_cloud_url_and_payload_index(self) -> None:
+        import qdrant_utils as api_qdrant_utils
+
+        mock_client = MagicMock()
+        mock_col = MagicMock()
+        mock_col.name = api_qdrant_utils.COLLECTION_NAME
+        mock_client.get_collections.return_value.collections = [mock_col]
+
+        with (
+            patch.object(api_qdrant_utils, "_client", None),
+            patch.object(api_qdrant_utils, "_collection_ready", False),
+            patch.object(api_qdrant_utils, "QDRANT_URL", "https://example.cloud.qdrant.io:6333"),
+            patch.object(api_qdrant_utils, "QDRANT_API_KEY", "test-api-key"),
+            patch("qdrant_utils.QdrantClient", return_value=mock_client) as client_cls,
+        ):
+            count = api_qdrant_utils.batch_store_embeddings(
+                persona_id=10,
+                simulation_id=self.sim.pk,
+                embeddings={"morning walk": [0.1, 0.2, 0.3]},
+            )
+            self.assertEqual(count, 1)
+            client_cls.assert_called_once_with(
+                url="https://example.cloud.qdrant.io:6333",
+                api_key="test-api-key",
+            )
+            mock_client.create_payload_index.assert_called_once()
+            self.assertEqual(mock_client.upsert.call_count, 1)

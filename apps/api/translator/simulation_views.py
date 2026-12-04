@@ -18,6 +18,7 @@ Endpoints:
 """
 
 import datetime
+import os
 
 from django.contrib.auth import get_user_model
 from django.db import models
@@ -193,9 +194,10 @@ def start_simulation(request: Request, sim_id: str) -> Response:
     sim.status = Simulation.Status.RUNNING
     sim.save(update_fields=["status", "start_date"])
 
-    from . import simulation_runner  # noqa: PLC0415
+    if os.environ.get("SIM_RUNNER_IN_PROCESS", "0") == "1":
+        from . import simulation_runner  # noqa: PLC0415
 
-    simulation_runner.start(sim_id)
+        simulation_runner.start(sim_id)
 
     return Response(_sim_summary_from_orm(sim))
 
@@ -235,9 +237,10 @@ def resume_simulation(request: Request, sim_id: str) -> Response:
     sim.status = Simulation.Status.RUNNING
     sim.save(update_fields=["status"])
 
-    from . import simulation_runner  # noqa: PLC0415
+    if os.environ.get("SIM_RUNNER_IN_PROCESS", "0") == "1":
+        from . import simulation_runner  # noqa: PLC0415
 
-    simulation_runner.start(sim_id)
+        simulation_runner.start(sim_id)
 
     return Response(_sim_summary_from_orm(sim))
 

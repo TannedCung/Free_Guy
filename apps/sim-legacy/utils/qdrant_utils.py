@@ -23,6 +23,7 @@ COLLECTION_NAME = "persona_embeddings"
 
 # ── Module-level singleton ─────────────────────────────────────────────────────
 _client: Optional[QdrantClient] = None
+_collection_ready: bool = False
 
 
 def _get_client() -> QdrantClient:
@@ -41,7 +42,10 @@ def _get_client() -> QdrantClient:
 
 
 def _ensure_collection() -> None:
-    """Create *persona_embeddings* collection if it does not already exist."""
+    """Create *persona_embeddings* collection and payload index once per process."""
+    global _collection_ready
+    if _collection_ready:
+        return
     client = _get_client()
     existing = {col.name for col in client.get_collections().collections}
     if COLLECTION_NAME not in existing:
@@ -52,6 +56,15 @@ def _ensure_collection() -> None:
                 distance=models.Distance.COSINE,
             ),
         )
+    try:
+        client.create_payload_index(
+            collection_name=COLLECTION_NAME,
+            field_name="persona_id",
+            field_schema=models.PayloadSchemaType.INTEGER,
+        )
+    except Exception:
+        pass
+    _collection_ready = True
 
 
 # ── Public API ─────────────────────────────────────────────────────────────────

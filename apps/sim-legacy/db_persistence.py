@@ -8,7 +8,7 @@ no-ops and a warning is logged once.
 
 Usage from reverie.py (or any non-Django process):
     import os
-    os.environ.setdefault("DJANGO_SETTINGS_MODULE", "frontend_server.settings.development")
+    os.environ.setdefault("DJANGO_SETTINGS_MODULE", "frontend_server.settings")
     from db_persistence import init_django, get_or_create_simulation, ...
     init_django()  # must be called before any DB functions
 """
@@ -53,10 +53,10 @@ def init_django() -> bool:
             _warned_unavailable = True
         return False
 
-    # Ensure the apps/api package root is on sys.path so that
-    # Django can import settings and translator models.
-    frontend_root = os.path.join(os.path.dirname(__file__), "..", "api")
-    frontend_root = os.path.normpath(frontend_root)
+    # Ensure the apps/api package root is on sys.path when run standalone.
+    from pathlib import Path
+
+    frontend_root = str(Path(__file__).resolve().parents[1] / "api")
     if frontend_root not in sys.path:
         sys.path.insert(0, frontend_root)
 

@@ -84,15 +84,14 @@ def compress(sim_code: str) -> None:
 if __name__ == "__main__":
     import os
     import sys
+    from pathlib import Path
 
-    # Ensure the frontend_server root is importable so Django settings & models load.
-    _here = os.path.dirname(os.path.abspath(__file__))
-    _frontend_root = os.path.normpath(os.path.join(_here, "..", "..", "frontend_server"))
-    if _frontend_root not in sys.path:
-        sys.path.insert(0, _frontend_root)
+    # Ensure apps/api is importable so Django settings & models load cleanly.
+    _api_root = str(Path(__file__).resolve().parents[2] / "api")
+    if _api_root not in sys.path:
+        sys.path.insert(0, _api_root)
 
-    if not os.environ.get("DJANGO_SETTINGS_MODULE"):
-        os.environ["DJANGO_SETTINGS_MODULE"] = "frontend_server.settings.development"
+    os.environ.setdefault("DJANGO_SETTINGS_MODULE", "frontend_server.settings")
 
     import django
 
