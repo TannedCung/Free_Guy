@@ -57,6 +57,22 @@ class AuthenticatedAPITestCase(TestCase):
         self.client.defaults["HTTP_AUTHORIZATION"] = f"Bearer {refresh.access_token}"
 
 
+class StaffAPITestCase(TestCase):
+    """TestCase that authenticates requests as a staff/admin user with JWT."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        user_model = get_user_model()
+        self.admin_user = user_model.objects.create_user(
+            username="staff_admin",
+            email="staff_admin@example.com",
+            password="StaffPassword!123",
+            is_staff=True,
+        )
+        refresh = RefreshToken.for_user(self.admin_user)
+        self.client.defaults["HTTP_AUTHORIZATION"] = f"Bearer {refresh.access_token}"
+
+
 def _make_map(
     map_id: str = "test_ville",
     *,
@@ -148,8 +164,8 @@ class SimulationsListGetTests(AuthenticatedAPITestCase):
         self.assertEqual(data["simulations"], [])
 
     def test_lists_existing_simulations(self) -> None:
-        _make_sim("sim-alpha")
-        _make_sim("sim-beta")
+        _make_sim("sim-alpha", owner=self.user)
+        _make_sim("sim-beta", owner=self.user)
         resp = self.client.get("/api/v1/simulations/")
         self.assertEqual(resp.status_code, 200)
         ids = [s["id"] for s in resp.json()["simulations"]]
@@ -157,7 +173,7 @@ class SimulationsListGetTests(AuthenticatedAPITestCase):
         self.assertIn("sim-beta", ids)
 
     def test_simulation_has_required_fields(self) -> None:
-        sim = _make_sim("sim-test")
+        sim = _make_sim("sim-test", owner=self.user)
         _make_persona(sim, "Alice")
         resp = self.client.get("/api/v1/simulations/")
         sim_data = next(s for s in resp.json()["simulations"] if s["id"] == "sim-test")
@@ -209,7 +225,7 @@ class SimulationsListPostTests(AuthenticatedAPITestCase):
 
     @patch("qdrant_utils.copy_persona_embeddings")
     def test_fork_from_existing_simulation(self, mock_copy: MagicMock) -> None:
-        src = _make_sim("source-sim")
+        src = _make_sim("source-sim", owner=self.user)
         _make_persona(src, "Bob")
         resp = self._post({"name": "forked-sim", "fork_from": "source-sim"})
         self.assertEqual(resp.status_code, 201)
@@ -370,7 +386,7 @@ class SimulationMapSelectionTests(AuthenticatedAPITestCase):
     @patch("qdrant_utils.copy_persona_embeddings")
     def test_fork_inherits_map_from_request_not_source(self, _mock) -> None:
         """When forking, the new map_id comes from the request, not the source sim."""
-        src = _make_sim("src-for-fork", map_id=self.ville)
+        src = _make_sim("src-for-fork", map_id=self.ville, owner=self.user)
         _make_persona(src, "Carol")
         resp = self._post({"name": "forked-forest", "fork_from": "src-for-fork", "map_id": "test_forest"})
         self.assertEqual(resp.status_code, 201)
@@ -446,7 +462,7 @@ class CharacterFlowTests(AuthenticatedAPITestCase):
 # ---------------------------------------------------------------------------
 
 
-class SimulationStateTests(TestCase):
+class SimulationStateTests(AuthenticatedAPITestCase):
     def _get(self, sim_id: str) -> object:
         return self.client.get(f"/api/v1/simulations/{sim_id}/state/")
 
@@ -455,7 +471,7 @@ class SimulationStateTests(TestCase):
         self.assertEqual(resp.status_code, 404)
 
     def test_simulation_with_no_env_steps_returns_empty_agents(self) -> None:
-        _make_sim("empty-sim")
+        _make_sim("empty-sim", owner=self.user)
         resp = self._get("empty-sim")
         self.assertEqual(resp.status_code, 200)
         data = resp.json()
@@ -463,7 +479,7 @@ class SimulationStateTests(TestCase):
         self.assertEqual(data["agents"], {})
 
     def test_returns_latest_env_step_agents(self) -> None:
-        sim = _make_sim("sim-with-env")
+        sim = _make_sim("sim-with-env", owner=self.user)
         EnvironmentState.objects.create(
             simulation=sim, step=0, agent_positions={"Alice": {"maze": "the_ville", "x": 10, "y": 20}}
         )
@@ -483,7 +499,7 @@ class SimulationStateTests(TestCase):
 # ---------------------------------------------------------------------------
 
 
-class SimulationAgentsTests(TestCase):
+class SimulationAgentsTests(AuthenticatedAPITestCase):
     def _get(self, sim_id: str) -> object:
         return self.client.get(f"/api/v1/simulations/{sim_id}/agents/")
 
@@ -492,7 +508,7 @@ class SimulationAgentsTests(TestCase):
         self.assertEqual(resp.status_code, 404)
 
     def test_returns_agents_from_db(self) -> None:
-        sim = _make_sim("agent-sim")
+        sim = _make_sim("agent-sim", owner=self.user)
         _make_persona(sim, "Alice")
         _make_persona(sim, "Bob")
         resp = self._get("agent-sim")
@@ -504,7 +520,7 @@ class SimulationAgentsTests(TestCase):
         self.assertIn("Bob", agent_ids)
 
     def test_agent_has_required_fields(self) -> None:
-        sim = _make_sim("field-check-sim")
+        sim = _make_sim("field-check-sim", owner=self.user)
         _make_persona(sim, "Carol", innate="friendly", currently="studying")
         resp = self._get("field-check-sim")
         self.assertEqual(resp.status_code, 200)
@@ -588,8 +604,8 @@ class DemosListTests(TestCase):
 # ---------------------------------------------------------------------------
 
 
-class ProcessEnvironmentTest(TestCase):
-    """Test: process_environment POST → EnvironmentState row created."""
+class ProcessEnvironmentTest(StaffAPITestCase):
+    """Test: process_environment POST → EnvironmentState row created (admin only)."""
 
     def _post(self, payload: dict) -> object:
         return self.client.post(
@@ -652,8 +668,8 @@ class ProcessEnvironmentTest(TestCase):
 # ---------------------------------------------------------------------------
 
 
-class UpdateEnvironmentTest(TestCase):
-    """Test: update_environment → reads from MovementRecord."""
+class UpdateEnvironmentTest(StaffAPITestCase):
+    """Test: update_environment → reads from MovementRecord (admin only)."""
 
     def _post(self, payload: dict) -> object:
         return self.client.post(
@@ -703,8 +719,8 @@ class UpdateEnvironmentTest(TestCase):
         self.assertEqual(resp.json()["<step>"], -1)
 
 
-class PathTesterUpdateTest(TestCase):
-    """Test: path_tester_update validates input and does not 500 on bad payloads."""
+class PathTesterUpdateTest(StaffAPITestCase):
+    """Test: path_tester_update validates input and does not 500 on bad payloads (admin only)."""
 
     def test_get_returns_405_not_500(self) -> None:
         resp = self.client.get("/path_tester_update/")
@@ -997,7 +1013,7 @@ class ForkSimulationTest(AuthenticatedAPITestCase):
     @patch("qdrant_utils.copy_persona_embeddings")
     def test_fork_copies_all_rows(self, mock_copy: MagicMock) -> None:
         # Build source simulation with all row types
-        src = _make_sim("src-fork-sim")
+        src = _make_sim("src-fork-sim", owner=self.user)
         p = _make_persona(src, "Alice")
         PersonaScratch.objects.create(
             persona=p,
@@ -1640,6 +1656,7 @@ class EndToEndLifecycleTest(AuthenticatedAPITestCase):
         """Create a simulation with 3 personas and PersonaScratch/SpatialMemory rows."""
         sim = Simulation.objects.create(
             name=SIM_NAME,
+            owner=self.user,
             sec_per_step=10,
             maze_name="the_ville",
             start_date=datetime.datetime(2023, 2, 13, tzinfo=datetime.timezone.utc),
@@ -2029,13 +2046,11 @@ class SimulationPatchTests(AuthenticatedAPITestCase):
         )
         self.assertEqual(resp.status_code, 401)
 
-    def test_get_still_works_without_auth(self) -> None:
-        """GET should remain public (no auth required)."""
+    def test_unauthenticated_get_private_returns_401(self) -> None:
+        """Unauthenticated GET on a private simulation must be rejected."""
         unauth_client = self.client_class()
         resp = unauth_client.get(f"/api/v1/simulations/{self.sim.name}/")
-        self.assertEqual(resp.status_code, 200)
-        data = resp.json()
-        self.assertEqual(data["id"], self.sim.name)
+        self.assertEqual(resp.status_code, 401)
 
 
 # ---------------------------------------------------------------------------
@@ -2332,3 +2347,145 @@ class CompleteUserFlowTest(AuthenticatedAPITestCase):
         )
         self.assertEqual(second.status_code, 400)
         self.assertIn("already in a simulation", second.json()["detail"])
+
+
+# ---------------------------------------------------------------------------
+# Security & Access Control Hardening Tests (Phase 2)
+# ---------------------------------------------------------------------------
+
+
+class SecurityHardeningTests(AuthenticatedAPITestCase):
+    """Verify BOLA/IDOR fixes, membership status enforcement, WS tickets, and health probes."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        user_model = get_user_model()
+        self.other_user = user_model.objects.create_user(
+            username="other_user",
+            email="other@example.com",
+            password="OtherStrongPassword!99",
+        )
+        other_refresh = RefreshToken.for_user(self.other_user)
+        self.other_auth = f"Bearer {other_refresh.access_token}"
+        self.private_sim = _make_sim("owner-private-sim", owner=self.user, visibility=Simulation.Visibility.PRIVATE)
+        _make_persona(self.private_sim, "Secret Alice")
+
+    def test_unauthenticated_blocked_on_private_and_legacy_endpoints(self) -> None:
+        from django.test import Client
+
+        anon = Client()
+        for url in (
+            "/api/v1/simulations/",
+            f"/api/v1/simulations/{self.private_sim.name}/",
+            f"/api/v1/simulations/{self.private_sim.name}/state/",
+            f"/api/v1/simulations/{self.private_sim.name}/agents/",
+        ):
+            self.assertEqual(anon.get(url).status_code, 401, url)
+
+        self.assertEqual(anon.post(f"/api/v1/simulations/{self.private_sim.name}/ws-ticket/").status_code, 401)
+        self.assertEqual(
+            anon.post("/process_environment/", data="{}", content_type="application/json").status_code, 401
+        )
+        self.assertEqual(anon.post("/update_environment/", data="{}", content_type="application/json").status_code, 401)
+
+    def test_private_simulation_isolated_from_other_users(self) -> None:
+        # Other user cannot list, inspect, read/write state, read agents, fork, or mint WS ticket
+        list_resp = self.client.get("/api/v1/simulations/", HTTP_AUTHORIZATION=self.other_auth)
+        self.assertEqual(list_resp.status_code, 200)
+        self.assertNotIn(self.private_sim.name, [s["id"] for s in list_resp.json()["simulations"]])
+
+        for url in (
+            f"/api/v1/simulations/{self.private_sim.name}/",
+            f"/api/v1/simulations/{self.private_sim.name}/state/",
+            f"/api/v1/simulations/{self.private_sim.name}/agents/",
+            f"/api/v1/simulations/{self.private_sim.name}/agents/Secret%20Alice/",
+        ):
+            self.assertEqual(self.client.get(url, HTTP_AUTHORIZATION=self.other_auth).status_code, 403, url)
+
+        state_post = self.client.post(
+            f"/api/v1/simulations/{self.private_sim.name}/state/",
+            data=json.dumps({"step": 1, "agent_positions": {}}),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=self.other_auth,
+        )
+        self.assertEqual(state_post.status_code, 403)
+
+        fork_resp = self.client.post(
+            "/api/v1/simulations/",
+            data=json.dumps({"name": "stolen-fork", "fork_from": self.private_sim.name}),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=self.other_auth,
+        )
+        self.assertEqual(fork_resp.status_code, 403)
+
+        ticket_resp = self.client.post(
+            f"/api/v1/simulations/{self.private_sim.name}/ws-ticket/",
+            HTTP_AUTHORIZATION=self.other_auth,
+        )
+        self.assertEqual(ticket_resp.status_code, 403)
+
+    def test_non_staff_forbidden_on_legacy_admin_endpoints(self) -> None:
+        resp = self.client.post(
+            "/process_environment/",
+            data=json.dumps({"sim_code": self.private_sim.name, "step": 1, "environment": {}}),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=self.other_auth,
+        )
+        self.assertEqual(resp.status_code, 403)
+
+    def test_declined_or_invited_member_cannot_access_or_reinstate(self) -> None:
+        membership = SimulationMembership.objects.create(
+            simulation=self.private_sim,
+            user=self.other_user,
+            role=SimulationMembership.Role.OBSERVER,
+            status=SimulationMembership.MemberStatus.DECLINED,
+        )
+        self.assertEqual(
+            self.client.get(
+                f"/api/v1/simulations/{self.private_sim.name}/",
+                HTTP_AUTHORIZATION=self.other_auth,
+            ).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.post(
+                f"/api/v1/invites/{membership.pk}/accept/",
+                HTTP_AUTHORIZATION=self.other_auth,
+            ).status_code,
+            404,
+        )
+
+    def test_ws_ticket_is_single_use_and_sim_scoped(self) -> None:
+        from translator.ws_auth import verify_ws_ticket
+
+        resp = self.client.post(f"/api/v1/simulations/{self.private_sim.name}/ws-ticket/")
+        self.assertEqual(resp.status_code, 200)
+        ticket = resp.json()["ticket"]
+
+        # Wrong sim_id must fail even without consuming
+        self.assertIsNone(verify_ws_ticket(ticket, expected_sim_id="wrong-sim", consume=False))
+        # Valid sim_id succeeds once, then replay is rejected
+        payload = verify_ws_ticket(ticket, expected_sim_id=self.private_sim.name, consume=True)
+        self.assertIsNotNone(payload)
+        assert payload is not None
+        self.assertEqual(payload["uid"], self.user.pk)
+        self.assertIsNone(verify_ws_ticket(ticket, expected_sim_id=self.private_sim.name, consume=True))
+
+    def test_weak_password_rejected_and_csrf_health_endpoints(self) -> None:
+        weak = self.client.post(
+            "/api/v1/auth/register/",
+            data=json.dumps(
+                {
+                    "username": "weakuser",
+                    "email": "weak@example.com",
+                    "password": "password",
+                    "password_confirm": "password",
+                }
+            ),
+            content_type="application/json",
+            HTTP_AUTHORIZATION="",
+        )
+        self.assertEqual(weak.status_code, 400)
+        self.assertEqual(self.client.get("/api/v1/auth/csrf/").status_code, 200)
+        self.assertEqual(self.client.get("/health/live/").status_code, 200)
+        self.assertEqual(self.client.get("/health/ready/").status_code, 200)

@@ -77,7 +77,7 @@ async def generate_dialogue_turn(
         fallback_factory=_fallback_turn,
     )
 
-    chat_desc = f"{speaker.identity.name} chatted with {listener.identity.name} at {lm_name}: \"{turn.utterance}\""
+    chat_desc = f'{speaker.identity.name} chatted with {listener.identity.name} at {lm_name}: "{turn.utterance}"'
     for mem in (speaker_memory, listener_memory):
         mem.add_memory(
             node_type=MemoryNodeType.CHAT,

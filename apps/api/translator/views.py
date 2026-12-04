@@ -1,6 +1,9 @@
 """
-Author: Joon Sung Park (joonspk@stanford.edu)
-File: views.py
+Legacy & SPA fallback views for frontend_server.
+
+Legacy internal XHR endpoints (process_environment, update_environment,
+path_tester_update) are locked behind DRF IsAdminUser authentication
+with CSRF protection (no @csrf_exempt).
 """
 
 import json
@@ -8,14 +11,12 @@ import os
 
 from django.conf import settings
 from django.http import HttpResponse, JsonResponse
-from django.views.decorators.csrf import csrf_exempt
+from rest_framework.decorators import api_view, permission_classes
+from rest_framework.permissions import IsAdminUser
 
 
 def _parse_json_post(request):
-    """Validate POST + JSON body and return (data, error_response)."""
-    if request.method != "POST":
-        return None, JsonResponse({"detail": "Method not allowed."}, status=405)
-
+    """Validate JSON body and return (data, error_response)."""
     if not request.body:
         return None, JsonResponse({"detail": "Request body must be valid JSON."}, status=400)
 
@@ -31,14 +32,7 @@ def _parse_json_post(request):
 
 
 def spa_index(request):
-    """Serve the React SPA index.html for all non-API, non-admin routes.
-
-    In the Docker / nginx setup the frontend is served by the Vite container,
-    so the built dist/ does not exist inside the backend image.  Return a
-    plain 404 JSON response for unmatched /api/ paths; for all other paths
-    the request should never reach this view (nginx routes them to the
-    frontend container).
-    """
+    """Serve the React SPA index.html for all non-API, non-admin routes."""
     if request.path.startswith("/api/"):
         return JsonResponse({"detail": "Not found."}, status=404)
 
@@ -48,24 +42,15 @@ def spa_index(request):
             return HttpResponse(f.read(), content_type="text/html")
     except FileNotFoundError:
         return JsonResponse(
-            {"detail": "SPA not built. In Docker, access the app through nginx (port 80)."},
+            {"detail": "SPA not built. In production, access the app via the Vercel frontend."},
             status=404,
         )
 
 
-@csrf_exempt  # Exempt: called from Phaser game loop via XMLHttpRequest (no HTML form/session context)
+@api_view(["POST"])
+@permission_classes([IsAdminUser])
 def process_environment(request):
-    """
-    <FRONTEND to BACKEND>
-    This sends the frontend visual world information to the backend server.
-    It does this by writing the current environment representation to
-    the EnvironmentState database table.
-
-    ARGS:
-      request: Django request
-    RETURNS:
-      HttpResponse: string confirmation message.
-    """
+    """Admin-only legacy endpoint to upsert EnvironmentState."""
     data, error_response = _parse_json_post(request)
     if error_response is not None:
         return error_response
@@ -80,7 +65,7 @@ def process_environment(request):
             {"detail": "step, sim_code, and environment are required."},
             status=400,
         )
-    if not isinstance(step, int):
+    if not isinstance(step, int) or isinstance(step, bool):
         return JsonResponse({"detail": "step must be an integer."}, status=400)
     if not isinstance(sim_code, str) or not sim_code.strip():
         return JsonResponse({"detail": "sim_code must be a non-empty string."}, status=400)
@@ -102,20 +87,10 @@ def process_environment(request):
     return HttpResponse("received")
 
 
-@csrf_exempt  # Exempt: called from Phaser game loop via XMLHttpRequest (no HTML form/session context)
+@api_view(["POST"])
+@permission_classes([IsAdminUser])
 def update_environment(request):
-    """
-    <BACKEND to FRONTEND>
-    This sends the backend computation of the persona behavior to the frontend
-    visual server.
-    It does this by reading the new movement information from
-    the MovementRecord database table.
-
-    ARGS:
-      request: Django request
-    RETURNS:
-      HttpResponse
-    """
+    """Admin-only legacy endpoint to read MovementRecord."""
     data, error_response = _parse_json_post(request)
     if error_response is not None:
         return error_response
@@ -126,7 +101,7 @@ def update_environment(request):
 
     if step is None or sim_code is None:
         return JsonResponse({"detail": "step and sim_code are required."}, status=400)
-    if not isinstance(step, int):
+    if not isinstance(step, int) or isinstance(step, bool):
         return JsonResponse({"detail": "step must be an integer."}, status=400)
     if not isinstance(sim_code, str) or not sim_code.strip():
         return JsonResponse({"detail": "sim_code must be a non-empty string."}, status=400)
@@ -147,17 +122,10 @@ def update_environment(request):
     return JsonResponse(response_data)
 
 
-@csrf_exempt  # Exempt: called from path tester via XMLHttpRequest (internal tool, no form/session context)
+@api_view(["POST"])
+@permission_classes([IsAdminUser])
 def path_tester_update(request):
-    """
-    Processing the path and saving it to path_tester_env.json temp storage for
-    conducting the path tester.
-
-    ARGS:
-      request: Django request
-    RETURNS:
-      HttpResponse: string confirmation message.
-    """
+    """Admin-only legacy endpoint to store path_tester_env."""
     data, error_response = _parse_json_post(request)
     if error_response is not None:
         return error_response

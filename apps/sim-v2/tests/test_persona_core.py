@@ -122,7 +122,10 @@ def test_adaptive_retrieval_cadence_and_5min_sync() -> None:
     assert cfg.compute_interval_s(ActivityState.REACTING) == 30.0
 
     # High-salience event (>= 7.5) immediately drops interval to REACTING (30s)
-    assert cfg.compute_interval_s(ActivityState.ROUTINE, max_perceived_poignancy=8.5) == 30.0
+    assert (
+        cfg.compute_interval_s(ActivityState.ROUTINE, max_perceived_poignancy=8.5)
+        == 30.0
+    )
 
 
 def test_persona_agent_cognitive_step_weather_adaptation_and_dialogue() -> None:

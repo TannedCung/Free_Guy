@@ -155,8 +155,15 @@ STATICFILES_DIRS = (os.path.join(BASE_DIR, "static_dirs"),)
 MEDIA_URL = "/media/"
 MEDIA_ROOT = os.path.join(os.path.dirname(BASE_DIR), "media_root")
 
-# React SPA — path to the built frontend (frontend/dist/)
-REACT_DIST_DIR = os.path.join(os.path.dirname(BASE_DIR), "frontend", "dist")
+# React SPA — path to the built frontend (apps/web/dist/)
+REACT_DIST_DIR = os.path.join(os.path.dirname(os.path.dirname(BASE_DIR)), "apps", "web", "dist")
+
+# Frontend SPA URL (used for OAuth post-login redirects and password reset emails)
+FRONTEND_URL = os.environ.get("FRONTEND_URL", "http://localhost:3000").rstrip("/")
+
+# Cookie policy (override in production via env)
+COOKIE_SAMESITE = os.environ.get("COOKIE_SAMESITE", "Lax")
+COOKIE_DOMAIN = os.environ.get("COOKIE_DOMAIN", "") or None
 
 
 # CORS_ALLOWED_ORIGINS = [
@@ -172,13 +179,27 @@ SECURE_CONTENT_TYPE_NOSNIFF = True
 X_FRAME_OPTIONS = "DENY"
 
 
-# Django REST Framework
+# Django REST Framework — fail-closed IsAuthenticated default + throttling
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": [
         # Reads JWT from httpOnly 'access_token' cookie; falls back to
         # the Authorization: Bearer header for non-browser clients.
         "translator.authentication.JWTCookieAuthentication",
     ],
+    "DEFAULT_PERMISSION_CLASSES": [
+        "rest_framework.permissions.IsAuthenticated",
+    ],
+    "DEFAULT_THROTTLE_CLASSES": [
+        "rest_framework.throttling.AnonRateThrottle",
+        "rest_framework.throttling.UserRateThrottle",
+        "rest_framework.throttling.ScopedRateThrottle",
+    ],
+    "DEFAULT_THROTTLE_RATES": {
+        "anon": "60/min",
+        "user": "300/min",
+        "auth": "10/min",
+        "sim_step": "30/min",
+    },
 }
 
 # Where allauth redirects after a successful OAuth login.
@@ -213,9 +234,8 @@ SOCIALACCOUNT_QUERY_EMAIL = True
 _site_domain = os.environ.get("DJANGO_SITE_DOMAIN", "")
 ACCOUNT_DEFAULT_HTTP_PROTOCOL = "https" if _site_domain else "http"
 
-# Trust the ngrok (or any configured) domain for CSRF so Django accepts
-# POST requests (token refresh, logout, etc.) originating from it.
-_csrf_trusted = ["http://localhost", "http://127.0.0.1"]
+# Trust the configured site domain for CSRF (dev localhost origins live in development.py).
+_csrf_trusted = []
 if _site_domain:
     _csrf_trusted.append(f"https://{_site_domain}")
 CSRF_TRUSTED_ORIGINS = _csrf_trusted

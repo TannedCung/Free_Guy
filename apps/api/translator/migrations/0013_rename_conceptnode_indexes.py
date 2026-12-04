@@ -1,7 +1,7 @@
 """Rename ConceptNode indexes to fit the 30-character limit enforced by Django's
 system check (models.E034). The old names exceeded 30 characters."""
 
-from django.db import migrations, models
+from django.db import migrations
 
 
 class Migration(migrations.Migration):

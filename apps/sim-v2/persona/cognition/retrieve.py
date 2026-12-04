@@ -11,7 +11,12 @@ from typing import List, Optional
 
 from ..memory.associative import AssociativeMemory
 from ..memory.scratch import Scratchpad
-from ..models import EnvironmentState3D, PerceivedEvent, PersonaIdentity, RetrievalResult
+from ..models import (
+    EnvironmentState3D,
+    PerceivedEvent,
+    PersonaIdentity,
+    RetrievalResult,
+)
 
 
 def retrieve_focused_memories(
@@ -37,12 +42,16 @@ def retrieve_focused_memories(
         query = f"{top_event.subject} {top_event.predicate} {top_event.obj} {identity.occupation}{wx_tag}"
         focal_lm = top_event.landmark_id or scratch.current_landmark_id
     else:
-        goal_str = identity.daily_goals[0] if identity.daily_goals else identity.occupation
+        goal_str = (
+            identity.daily_goals[0] if identity.daily_goals else identity.occupation
+        )
         query = f"{identity.name} {goal_str} at {scratch.current_landmark_id}{wx_tag}"
         focal_lm = scratch.current_landmark_id
 
     if now is not None:
-        cadence_s = scratch.update_retrieval_schedule(now, max_perceived_poignancy=max_salience)
+        cadence_s = scratch.update_retrieval_schedule(
+            now, max_perceived_poignancy=max_salience
+        )
     else:
         cadence_s = scratch.retrieval_cadence_s
 

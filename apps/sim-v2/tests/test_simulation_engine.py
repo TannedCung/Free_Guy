@@ -162,7 +162,9 @@ def test_fastapi_v2_multi_simulation_and_websocket_unity_bridge() -> None:
     assert pose_resp.status_code == 200
     pose_frame = pose_resp.json()
     exp_list = [
-        p for p in pose_frame["personas"] if p["identity"]["persona_id"] == "unity_explorer"
+        p
+        for p in pose_frame["personas"]
+        if p["identity"]["persona_id"] == "unity_explorer"
     ]
     assert len(exp_list) == 1
     assert exp_list[0]["is_player_controlled"] is True
@@ -210,12 +212,12 @@ def test_multi_sim_world_isolation_and_nonblocking_llm() -> None:
 
     async def _run_concurrent() -> None:
         client = StructuredLLMClient(api_key="test-key", base_url="http://127.0.0.1:9")
-        # Blocking sleep inside _post_completion_sync must not block concurrent asyncio tasks
-        def _slow_sync(_payload: bytes) -> str:
-            time.sleep(0.06)
+
+        async def _slow_async(_payload: dict) -> str:
+            await asyncio.sleep(0.06)
             return '{"ok": true}'
 
-        client._post_completion_sync = _slow_sync  # type: ignore[method-assign]
+        client._post_completion_async = _slow_async  # type: ignore[method-assign]
         t0 = time.perf_counter()
         results = await asyncio.gather(
             *(
@@ -227,7 +229,51 @@ def test_multi_sim_world_isolation_and_nonblocking_llm() -> None:
         )
         elapsed = time.perf_counter() - t0
         assert all(r.ok for r in results)
-        # 4 sequential 60ms calls would take >= 0.24s; threadpool runs them in ~0.06-0.12s
+        # 4 sequential 60ms calls would take >= 0.24s; concurrent async awaits finish in ~0.06-0.12s
         assert elapsed < 0.20
 
     asyncio.run(_run_concurrent())
+
+
+def test_fastapi_v2_fail_closed_auth_and_lru_eviction(monkeypatch) -> None:
+    import time as _time
+    from backend.api import main as v2_main
+
+    monkeypatch.setenv("FASTAPI_REQUIRE_JWT", "1")
+    monkeypatch.delenv("JWT_VERIFY_SECRET", raising=False)
+    monkeypatch.delenv("DJANGO_SECRET_KEY", raising=False)
+    client = TestClient(app)
+
+    # Fail-closed 503 when JWT required and secret is absent
+    assert client.get("/api/v2/simulation/state").status_code == 503
+
+    # With secret configured, unauthenticated calls return 401 across singleton & multi-sim routes
+    monkeypatch.setenv("JWT_VERIFY_SECRET", "unit-test-secret-key-at-least-32-bytes")
+    assert client.get("/api/v2/simulation/state").status_code == 401
+    assert client.get("/api/v2/simulations/sim-a/state").status_code == 401
+
+    # Valid Bearer JWT passes
+    import jwt as pyjwt
+
+    tok = pyjwt.encode(
+        {"user_id": 1, "exp": int(_time.time()) + 60},
+        "unit-test-secret-key-at-least-32-bytes",
+        algorithm="HS256",
+    )
+    assert (
+        client.get(
+            "/api/v2/simulation/state?dt_seconds=0",
+            headers={"Authorization": f"Bearer {tok}"},
+        ).status_code
+        == 200
+    )
+
+    # Health endpoints always accessible
+    assert client.get("/health/live").status_code == 200
+    assert client.get("/health/ready").status_code == 200
+
+    # LRU cap prevents unbounded _engines_by_sim_id growth
+    monkeypatch.setenv("SIM_V2_MAX_ENGINES", "3")
+    for idx in range(5):
+        v2_main.get_or_create_sim_engine(f"lru_test_{idx}")
+    assert len(v2_main._engines_by_sim_id) <= 3

@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
+import { API_BASE_URL } from '../config/env'
 import { useAuth } from '../context/AuthContext'
 
 export default function LoginPage() {
@@ -80,7 +81,7 @@ export default function LoginPage() {
           </div>
           <div className="mt-4 flex flex-col gap-3">
             <a
-              href="/api/v1/auth/social/google/"
+              href={`${API_BASE_URL}/auth/social/google/`}
               className="flex items-center justify-center gap-2 w-full retro-button retro-button-ghost no-underline"
             >
               <svg className="w-5 h-5" viewBox="0 0 24 24" aria-hidden="true">
@@ -92,7 +93,7 @@ export default function LoginPage() {
               Continue with Google
             </a>
             <a
-              href="/api/v1/auth/social/github/"
+              href={`${API_BASE_URL}/auth/social/github/`}
               className="flex items-center justify-center gap-2 w-full retro-button retro-button-ghost no-underline"
             >
               <svg className="w-5 h-5" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor">

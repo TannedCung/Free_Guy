@@ -264,15 +264,30 @@ def infer_held_prop_from_label(label: str) -> HeldProp3D:
         return "shan_tea_gui_basket"
     if "sáo" in lower or "flute" in lower:
         return "bamboo_flute_sao"
-    if "cà phê" in lower or "coffee" in lower or "phin" in lower or "ấm cổ ngỗng" in lower:
+    if (
+        "cà phê" in lower
+        or "coffee" in lower
+        or "phin" in lower
+        or "ấm cổ ngỗng" in lower
+    ):
         return "phin_coffee_tray"
     if "bảng kẹp" in lower or "clipboard" in lower or "hồ sơ" in lower:
         return "dam_clipboard_gauge"
     if "đèn lồng" in lower or "chuông" in lower or "trống" in lower or "drum" in lower:
         return "dao_drum_beater_bell"
-    if "mái chèo" in lower or "dây neo" in lower or "mooring" in lower or "oar" in lower:
+    if (
+        "mái chèo" in lower
+        or "dây neo" in lower
+        or "mooring" in lower
+        or "oar" in lower
+    ):
         return "coiled_mooring_rope"
-    if "phác thảo" in lower or "sketch" in lower or "ống nhòm" in lower or "bản đồ" in lower:
+    if (
+        "phác thảo" in lower
+        or "sketch" in lower
+        or "ống nhòm" in lower
+        or "bản đồ" in lower
+    ):
         return "plein_air_sketchbook"
     if "rượu" in lower or "wine" in lower or "ladle" in lower:
         return "bamboo_wine_ladle"
@@ -353,9 +368,16 @@ class PersonaAppearance3D(BaseModel):
         if not self.accent_cloth_color:
             self.accent_cloth_color = self.secondary_cloth_color
         if self.studio_headgear == "none" and self.hat_type != "none":
-            self.studio_headgear = _CANONICAL_HEADGEAR_MAP.get(self.hat_type, self.hat_type)
-        canonical_attire = _CANONICAL_ATTIRE_MAP.get(self.clothing_style, self.clothing_style)
-        if self.studio_attire_style == "tay_cham_indigo_tunic" and canonical_attire != "tay_cham_indigo_tunic":
+            self.studio_headgear = _CANONICAL_HEADGEAR_MAP.get(
+                self.hat_type, self.hat_type
+            )
+        canonical_attire = _CANONICAL_ATTIRE_MAP.get(
+            self.clothing_style, self.clothing_style
+        )
+        if (
+            self.studio_attire_style == "tay_cham_indigo_tunic"
+            and canonical_attire != "tay_cham_indigo_tunic"
+        ):
             self.studio_attire_style = canonical_attire
         if not self.outfit_set:
             self.outfit_set = self.studio_attire_style
@@ -403,9 +425,15 @@ class EnvironmentState3D(BaseModel):
     scenic_phenomenon: Optional[str] = None
 
     def model_post_init(self, __context: object) -> None:
-        if self.weather != WeatherCondition.SHINY and self.current_weather == WeatherCondition.SHINY:
+        if (
+            self.weather != WeatherCondition.SHINY
+            and self.current_weather == WeatherCondition.SHINY
+        ):
             self.current_weather = self.weather
-        elif self.current_weather != WeatherCondition.SHINY and self.weather == WeatherCondition.SHINY:
+        elif (
+            self.current_weather != WeatherCondition.SHINY
+            and self.weather == WeatherCondition.SHINY
+        ):
             self.weather = self.current_weather
         self.is_sheltering_weather = self.weather in (
             WeatherCondition.THUNDERSTORM,
@@ -471,12 +499,12 @@ class RetrievalCadenceConfig(BaseModel):
     map_refresh_interval_s: float = Field(default=300.0, ge=5.0)
     state_multipliers: Dict[ActivityState, float] = Field(
         default_factory=lambda: {
-            ActivityState.SLEEPING: 3.0,      # 900s (every 15 mins when sleeping)
-            ActivityState.ROUTINE: 1.0,       # 300s (1:1 sync with 5-min global map refresh)
-            ActivityState.COMMUTING: 0.5,     # 150s (twice per 5-min cycle while walking QL279)
-            ActivityState.EXPLORING: 0.4,     # 120s (active sightseeing around Na Hang lake)
-            ActivityState.SOCIALIZING: 0.2,   # 60s (rapid retrieval during conversations)
-            ActivityState.REACTING: 0.1,      # 30s (immediate high-salience interrupt mode)
+            ActivityState.SLEEPING: 3.0,  # 900s (every 15 mins when sleeping)
+            ActivityState.ROUTINE: 1.0,  # 300s (1:1 sync with 5-min global map refresh)
+            ActivityState.COMMUTING: 0.5,  # 150s (twice per 5-min cycle while walking QL279)
+            ActivityState.EXPLORING: 0.4,  # 120s (active sightseeing around Na Hang lake)
+            ActivityState.SOCIALIZING: 0.2,  # 60s (rapid retrieval during conversations)
+            ActivityState.REACTING: 0.1,  # 30s (immediate high-salience interrupt mode)
         }
     )
     high_salience_threshold: float = Field(default=7.5, ge=1.0, le=10.0)
@@ -685,7 +713,11 @@ class PersonaState(BaseModel):
             self.z = self.current_z
         if abs(self.yaw_rad) < 1e-6 and abs(self.facing_yaw) >= 1e-6:
             self.yaw_rad = self.facing_yaw
-        if self.speed_m_per_s <= 0.0 and self.waypoints_3d and not self.is_player_controlled:
+        if (
+            self.speed_m_per_s <= 0.0
+            and self.waypoints_3d
+            and not self.is_player_controlled
+        ):
             self.speed_m_per_s = 3.6
         if not self.current_activity:
             self.current_activity = self.current_action

@@ -149,7 +149,9 @@ class PersonaAgent:
                 else f"At {lm_name} ({self.identity.occupation})"
             ),
             current_emoji=plan.emoji if plan else "🌿",
-            target_landmark_id=plan.target_landmark_id if plan else self.scratch.current_landmark_id,
+            target_landmark_id=plan.target_landmark_id
+            if plan
+            else self.scratch.current_landmark_id,
             waypoints_3d=list(self.scratch.waypoints_3d),
             retrieval_cadence_s=self.scratch.retrieval_cadence_s,
             last_retrieval_at=self.scratch.last_retrieval_at,
@@ -303,7 +305,11 @@ class PersonaAgent:
         and `facing_yaw` along their planned 3D road/driveway waypoint spline on the
         terrain-integrated road surface (`ROAD_SURFACE_OFFSET = 0.0m`).
         """
-        if self.is_player_controlled or dt_seconds <= 0.0 or not self.scratch.waypoints_3d:
+        if (
+            self.is_player_controlled
+            or dt_seconds <= 0.0
+            or not self.scratch.waypoints_3d
+        ):
             return
 
         remaining_dist = dt_seconds * speed_m_per_s
@@ -322,7 +328,10 @@ class PersonaAgent:
                 self.scratch.current_y = self.world.get_walkable_surface_height(
                     target_wp.x, target_wp.z
                 )
-                if target_wp.landmark_id and target_wp.landmark_id in self.world.landmarks:
+                if (
+                    target_wp.landmark_id
+                    and target_wp.landmark_id in self.world.landmarks
+                ):
                     self.scratch.current_landmark_id = target_wp.landmark_id
                     self.spatial_memory.record_visit(target_wp.landmark_id)
                 self.scratch.waypoints_3d.pop(0)
@@ -417,10 +426,38 @@ def create_default_na_hang_personas(
                 "offer afternoon incense at Đền Pác Tạ",
             ],
             daily_schedule=[
-                DailyScheduleBlock(start_hour=5.5, end_hour=8.5, landmark_id="bldg_tay_stilt_homestay_1", activity_state=ActivityState.ROUTINE, activity_description="Steeping morning Shan Tuyết tea & weaving indigo brocade on the stilt veranda", emoji="🍵"),
-                DailyScheduleBlock(start_hour=8.5, end_hour=13.5, landmark_id="bldg_lakeview_cafe", activity_state=ActivityState.SOCIALIZING, activity_description="Sharing highland tea & welcoming eco-travelers at Na Hang Lakeview Café", emoji="🌿"),
-                DailyScheduleBlock(start_hour=13.5, end_hour=18.5, landmark_id="bldg_pac_ta_temple", activity_state=ActivityState.EXPLORING, activity_description="Offering afternoon incense & admiring lotus coves near Đền Pác Tạ", emoji="🏮"),
-                DailyScheduleBlock(start_hour=18.5, end_hour=24.0, landmark_id="bldg_tay_stilt_homestay_2", activity_state=ActivityState.ROUTINE, activity_description="Hosting evening cultural stories by warm lantern light at Bản Tày Homestay", emoji="🏡"),
+                DailyScheduleBlock(
+                    start_hour=5.5,
+                    end_hour=8.5,
+                    landmark_id="bldg_tay_stilt_homestay_1",
+                    activity_state=ActivityState.ROUTINE,
+                    activity_description="Steeping morning Shan Tuyết tea & weaving indigo brocade on the stilt veranda",
+                    emoji="🍵",
+                ),
+                DailyScheduleBlock(
+                    start_hour=8.5,
+                    end_hour=13.5,
+                    landmark_id="bldg_lakeview_cafe",
+                    activity_state=ActivityState.SOCIALIZING,
+                    activity_description="Sharing highland tea & welcoming eco-travelers at Na Hang Lakeview Café",
+                    emoji="🌿",
+                ),
+                DailyScheduleBlock(
+                    start_hour=13.5,
+                    end_hour=18.5,
+                    landmark_id="bldg_pac_ta_temple",
+                    activity_state=ActivityState.EXPLORING,
+                    activity_description="Offering afternoon incense & admiring lotus coves near Đền Pác Tạ",
+                    emoji="🏮",
+                ),
+                DailyScheduleBlock(
+                    start_hour=18.5,
+                    end_hour=24.0,
+                    landmark_id="bldg_tay_stilt_homestay_2",
+                    activity_state=ActivityState.ROUTINE,
+                    activity_description="Hosting evening cultural stories by warm lantern light at Bản Tày Homestay",
+                    emoji="🏡",
+                ),
             ],
             avatar_color="#f472b6",
             appearance=PersonaAppearance3D(
@@ -477,10 +514,38 @@ def create_default_na_hang_personas(
                 "enjoy morning coffee at Na Hang Lakeview Café",
             ],
             daily_schedule=[
-                DailyScheduleBlock(start_hour=5.5, end_hour=12.0, landmark_id="bldg_powerhouse", activity_state=ActivityState.ROUTINE, activity_description="Inspecting 342 MW Francis turbine telemetry & spillway gates at Nhà máy Thủy điện", emoji="⚡"),
-                DailyScheduleBlock(start_hour=12.0, end_hour=15.0, landmark_id="bldg_lakeview_cafe", activity_state=ActivityState.SOCIALIZING, activity_description="Reviewing reservoir hydrographs over Arabica coffee at Lakeview Café", emoji="📋"),
-                DailyScheduleBlock(start_hour=15.0, end_hour=19.5, landmark_id="bldg_powerhouse", activity_state=ActivityState.ROUTINE, activity_description="Checking penstock pressure & tailrace flow at Nhà máy Thủy điện", emoji="🔧"),
-                DailyScheduleBlock(start_hour=19.5, end_hour=24.0, landmark_id="bldg_valley_cottage_1", activity_state=ActivityState.ROUTINE, activity_description="Reading hydrological journals at the hillside cottage", emoji="📘"),
+                DailyScheduleBlock(
+                    start_hour=5.5,
+                    end_hour=12.0,
+                    landmark_id="bldg_powerhouse",
+                    activity_state=ActivityState.ROUTINE,
+                    activity_description="Inspecting 342 MW Francis turbine telemetry & spillway gates at Nhà máy Thủy điện",
+                    emoji="⚡",
+                ),
+                DailyScheduleBlock(
+                    start_hour=12.0,
+                    end_hour=15.0,
+                    landmark_id="bldg_lakeview_cafe",
+                    activity_state=ActivityState.SOCIALIZING,
+                    activity_description="Reviewing reservoir hydrographs over Arabica coffee at Lakeview Café",
+                    emoji="📋",
+                ),
+                DailyScheduleBlock(
+                    start_hour=15.0,
+                    end_hour=19.5,
+                    landmark_id="bldg_powerhouse",
+                    activity_state=ActivityState.ROUTINE,
+                    activity_description="Checking penstock pressure & tailrace flow at Nhà máy Thủy điện",
+                    emoji="🔧",
+                ),
+                DailyScheduleBlock(
+                    start_hour=19.5,
+                    end_hour=24.0,
+                    landmark_id="bldg_valley_cottage_1",
+                    activity_state=ActivityState.ROUTINE,
+                    activity_description="Reading hydrological journals at the hillside cottage",
+                    emoji="📘",
+                ),
             ],
             avatar_color="#38bdf8",
             appearance=PersonaAppearance3D(
@@ -537,10 +602,38 @@ def create_default_na_hang_personas(
                 "watch sightseeing boats at Bến Thuyền Du Lịch Na Hang",
             ],
             daily_schedule=[
-                DailyScheduleBlock(start_hour=5.5, end_hour=11.0, landmark_id="bldg_lakeview_cafe", activity_state=ActivityState.ROUTINE, activity_description="Pour-over brewing highland Arabica coffee on the Lakeview Café terrace", emoji="☕"),
-                DailyScheduleBlock(start_hour=11.0, end_hour=14.5, landmark_id="bldg_ql279_bakery_shop", activity_state=ActivityState.COMMUTING, activity_description="Picking up warm Bánh Ngô corn cakes from Cô Lan at Tiệm Bánh QL279", emoji="🥐"),
-                DailyScheduleBlock(start_hour=14.5, end_hour=19.0, landmark_id="bldg_ben_thuyen_pavilion", activity_state=ActivityState.EXPLORING, activity_description="Sketching tourist boats & lotus blossoms at Bến Thuyền Marina", emoji="🎨"),
-                DailyScheduleBlock(start_hour=19.0, end_hour=24.0, landmark_id="bldg_lakeview_cafe", activity_state=ActivityState.SOCIALIZING, activity_description="Hosting acoustic evening coffee & stories under the café pergola", emoji="✨"),
+                DailyScheduleBlock(
+                    start_hour=5.5,
+                    end_hour=11.0,
+                    landmark_id="bldg_lakeview_cafe",
+                    activity_state=ActivityState.ROUTINE,
+                    activity_description="Pour-over brewing highland Arabica coffee on the Lakeview Café terrace",
+                    emoji="☕",
+                ),
+                DailyScheduleBlock(
+                    start_hour=11.0,
+                    end_hour=14.5,
+                    landmark_id="bldg_ql279_bakery_shop",
+                    activity_state=ActivityState.COMMUTING,
+                    activity_description="Picking up warm Bánh Ngô corn cakes from Cô Lan at Tiệm Bánh QL279",
+                    emoji="🥐",
+                ),
+                DailyScheduleBlock(
+                    start_hour=14.5,
+                    end_hour=19.0,
+                    landmark_id="bldg_ben_thuyen_pavilion",
+                    activity_state=ActivityState.EXPLORING,
+                    activity_description="Sketching tourist boats & lotus blossoms at Bến Thuyền Marina",
+                    emoji="🎨",
+                ),
+                DailyScheduleBlock(
+                    start_hour=19.0,
+                    end_hour=24.0,
+                    landmark_id="bldg_lakeview_cafe",
+                    activity_state=ActivityState.SOCIALIZING,
+                    activity_description="Hosting acoustic evening coffee & stories under the café pergola",
+                    emoji="✨",
+                ),
             ],
             avatar_color="#fbbf24",
             appearance=PersonaAppearance3D(
@@ -596,10 +689,38 @@ def create_default_na_hang_personas(
                 "coordinate eco-tours at Nhà Văn Hóa Thị Trấn Nà Hang",
             ],
             daily_schedule=[
-                DailyScheduleBlock(start_hour=5.5, end_hour=12.5, landmark_id="bldg_ben_thuyen_pavilion", activity_state=ActivityState.ROUTINE, activity_description="Preparing sightseeing boats & guiding eco-tourists at Bến Thuyền Marina", emoji="⛵"),
-                DailyScheduleBlock(start_hour=12.5, end_hour=16.5, landmark_id="bldg_pac_ta_temple", activity_state=ActivityState.EXPLORING, activity_description="Sharing legends of Cọc Vài Phạ & Núi Pác Tạ with visitors", emoji="🧭"),
-                DailyScheduleBlock(start_hour=16.5, end_hour=19.5, landmark_id="bldg_ql279_town_hall", activity_state=ActivityState.SOCIALIZING, activity_description="Coordinating lake safety & eco-tourism schedules at Nhà Văn Hóa", emoji="⚓"),
-                DailyScheduleBlock(start_hour=19.5, end_hour=24.0, landmark_id="bldg_valley_farmhouse_1", activity_state=ActivityState.ROUTINE, activity_description="Resting by the Sông Gâm valley farmhouse veranda", emoji="🏡"),
+                DailyScheduleBlock(
+                    start_hour=5.5,
+                    end_hour=12.5,
+                    landmark_id="bldg_ben_thuyen_pavilion",
+                    activity_state=ActivityState.ROUTINE,
+                    activity_description="Preparing sightseeing boats & guiding eco-tourists at Bến Thuyền Marina",
+                    emoji="⛵",
+                ),
+                DailyScheduleBlock(
+                    start_hour=12.5,
+                    end_hour=16.5,
+                    landmark_id="bldg_pac_ta_temple",
+                    activity_state=ActivityState.EXPLORING,
+                    activity_description="Sharing legends of Cọc Vài Phạ & Núi Pác Tạ with visitors",
+                    emoji="🧭",
+                ),
+                DailyScheduleBlock(
+                    start_hour=16.5,
+                    end_hour=19.5,
+                    landmark_id="bldg_ql279_town_hall",
+                    activity_state=ActivityState.SOCIALIZING,
+                    activity_description="Coordinating lake safety & eco-tourism schedules at Nhà Văn Hóa",
+                    emoji="⚓",
+                ),
+                DailyScheduleBlock(
+                    start_hour=19.5,
+                    end_hour=24.0,
+                    landmark_id="bldg_valley_farmhouse_1",
+                    activity_state=ActivityState.ROUTINE,
+                    activity_description="Resting by the Sông Gâm valley farmhouse veranda",
+                    emoji="🏡",
+                ),
             ],
             avatar_color="#34d399",
             appearance=PersonaAppearance3D(
@@ -656,10 +777,38 @@ def create_default_na_hang_personas(
                 "stroll along the eastern lakeside promenade",
             ],
             daily_schedule=[
-                DailyScheduleBlock(start_hour=5.5, end_hour=11.5, landmark_id="bldg_pac_ta_temple", activity_state=ActivityState.ROUTINE, activity_description="Lighting morning incense & tending ancient lanterns at Đền Pác Tạ", emoji="🏮"),
-                DailyScheduleBlock(start_hour=11.5, end_hour=15.5, landmark_id="bldg_ql279_town_hall", activity_state=ActivityState.SOCIALIZING, activity_description="Archiving Tuyên Quang & Sông Gâm folklore at Nhà Văn Hóa", emoji="📜"),
-                DailyScheduleBlock(start_hour=15.5, end_hour=19.0, landmark_id="bldg_lakeview_cafe", activity_state=ActivityState.EXPLORING, activity_description="Strolling the lakeside promenade & observing Voọc mũi hếch on the cliffs", emoji="⛰️"),
-                DailyScheduleBlock(start_hour=19.0, end_hour=24.0, landmark_id="bldg_pac_ta_temple", activity_state=ActivityState.ROUTINE, activity_description="Evening meditation beneath the illuminated Tam Quan gate of Đền Pác Tạ", emoji="🕯️"),
+                DailyScheduleBlock(
+                    start_hour=5.5,
+                    end_hour=11.5,
+                    landmark_id="bldg_pac_ta_temple",
+                    activity_state=ActivityState.ROUTINE,
+                    activity_description="Lighting morning incense & tending ancient lanterns at Đền Pác Tạ",
+                    emoji="🏮",
+                ),
+                DailyScheduleBlock(
+                    start_hour=11.5,
+                    end_hour=15.5,
+                    landmark_id="bldg_ql279_town_hall",
+                    activity_state=ActivityState.SOCIALIZING,
+                    activity_description="Archiving Tuyên Quang & Sông Gâm folklore at Nhà Văn Hóa",
+                    emoji="📜",
+                ),
+                DailyScheduleBlock(
+                    start_hour=15.5,
+                    end_hour=19.0,
+                    landmark_id="bldg_lakeview_cafe",
+                    activity_state=ActivityState.EXPLORING,
+                    activity_description="Strolling the lakeside promenade & observing Voọc mũi hếch on the cliffs",
+                    emoji="⛰️",
+                ),
+                DailyScheduleBlock(
+                    start_hour=19.0,
+                    end_hour=24.0,
+                    landmark_id="bldg_pac_ta_temple",
+                    activity_state=ActivityState.ROUTINE,
+                    activity_description="Evening meditation beneath the illuminated Tam Quan gate of Đền Pác Tạ",
+                    emoji="🕯️",
+                ),
             ],
             avatar_color="#a78bfa",
             appearance=PersonaAppearance3D(
@@ -718,10 +867,38 @@ def create_default_na_hang_personas(
                 "gather community news at Nhà Văn Hóa Thị Trấn Nà Hang",
             ],
             daily_schedule=[
-                DailyScheduleBlock(start_hour=5.5, end_hour=12.0, landmark_id="bldg_ql279_bakery_shop", activity_state=ActivityState.ROUTINE, activity_description="Baking golden Bánh Ngô corn cakes & brewing forest honey tea on QL279", emoji="🥐"),
-                DailyScheduleBlock(start_hour=12.0, end_hour=15.5, landmark_id="bldg_lakeview_cafe", activity_state=ActivityState.COMMUTING, activity_description="Delivering warm pastries & chatting with Mai at Na Hang Lakeview Café", emoji="🧺"),
-                DailyScheduleBlock(start_hour=15.5, end_hour=19.0, landmark_id="bldg_ql279_town_hall", activity_state=ActivityState.SOCIALIZING, activity_description="Sharing herbal tea with neighbors at Nhà Văn Hóa Thị Trấn Nà Hang", emoji="🍵"),
-                DailyScheduleBlock(start_hour=19.0, end_hour=24.0, landmark_id="bldg_tay_stilt_homestay_1", activity_state=ActivityState.ROUTINE, activity_description="Preparing cornmeal dough for tomorrow's dawn bake at Bản Tày", emoji="🌾"),
+                DailyScheduleBlock(
+                    start_hour=5.5,
+                    end_hour=12.0,
+                    landmark_id="bldg_ql279_bakery_shop",
+                    activity_state=ActivityState.ROUTINE,
+                    activity_description="Baking golden Bánh Ngô corn cakes & brewing forest honey tea on QL279",
+                    emoji="🥐",
+                ),
+                DailyScheduleBlock(
+                    start_hour=12.0,
+                    end_hour=15.5,
+                    landmark_id="bldg_lakeview_cafe",
+                    activity_state=ActivityState.COMMUTING,
+                    activity_description="Delivering warm pastries & chatting with Mai at Na Hang Lakeview Café",
+                    emoji="🧺",
+                ),
+                DailyScheduleBlock(
+                    start_hour=15.5,
+                    end_hour=19.0,
+                    landmark_id="bldg_ql279_town_hall",
+                    activity_state=ActivityState.SOCIALIZING,
+                    activity_description="Sharing herbal tea with neighbors at Nhà Văn Hóa Thị Trấn Nà Hang",
+                    emoji="🍵",
+                ),
+                DailyScheduleBlock(
+                    start_hour=19.0,
+                    end_hour=24.0,
+                    landmark_id="bldg_tay_stilt_homestay_1",
+                    activity_state=ActivityState.ROUTINE,
+                    activity_description="Preparing cornmeal dough for tomorrow's dawn bake at Bản Tày",
+                    emoji="🌾",
+                ),
             ],
             avatar_color="#fb7185",
             appearance=PersonaAppearance3D(
@@ -777,10 +954,38 @@ def create_default_na_hang_personas(
                 "watch the Cọn nước bamboo waterwheels along Sông Gâm",
             ],
             daily_schedule=[
-                DailyScheduleBlock(start_hour=5.5, end_hour=11.0, landmark_id="bldg_valley_farmhouse_1", activity_state=ActivityState.EXPLORING, activity_description="Foraging rare medicinal leaves & watching Cọn nước waterwheels in Sông Gâm valley", emoji="🌿"),
-                DailyScheduleBlock(start_hour=11.0, end_hour=15.5, landmark_id="bldg_ql279_town_hall", activity_state=ActivityState.SOCIALIZING, activity_description="Sharing Red Dao herbal remedies at Nhà Văn Hóa market plaza", emoji="🌺"),
-                DailyScheduleBlock(start_hour=15.5, end_hour=19.0, landmark_id="bldg_pac_ta_temple", activity_state=ActivityState.EXPLORING, activity_description="Observing spotted deer & medicinal ferns around Đền Pác Tạ sanctuary", emoji="🦌"),
-                DailyScheduleBlock(start_hour=19.0, end_hour=24.0, landmark_id="bldg_valley_farmhouse_1", activity_state=ActivityState.ROUTINE, activity_description="Drying forest herbs under the farmhouse eaves", emoji="🏡"),
+                DailyScheduleBlock(
+                    start_hour=5.5,
+                    end_hour=11.0,
+                    landmark_id="bldg_valley_farmhouse_1",
+                    activity_state=ActivityState.EXPLORING,
+                    activity_description="Foraging rare medicinal leaves & watching Cọn nước waterwheels in Sông Gâm valley",
+                    emoji="🌿",
+                ),
+                DailyScheduleBlock(
+                    start_hour=11.0,
+                    end_hour=15.5,
+                    landmark_id="bldg_ql279_town_hall",
+                    activity_state=ActivityState.SOCIALIZING,
+                    activity_description="Sharing Red Dao herbal remedies at Nhà Văn Hóa market plaza",
+                    emoji="🌺",
+                ),
+                DailyScheduleBlock(
+                    start_hour=15.5,
+                    end_hour=19.0,
+                    landmark_id="bldg_pac_ta_temple",
+                    activity_state=ActivityState.EXPLORING,
+                    activity_description="Observing spotted deer & medicinal ferns around Đền Pác Tạ sanctuary",
+                    emoji="🦌",
+                ),
+                DailyScheduleBlock(
+                    start_hour=19.0,
+                    end_hour=24.0,
+                    landmark_id="bldg_valley_farmhouse_1",
+                    activity_state=ActivityState.ROUTINE,
+                    activity_description="Drying forest herbs under the farmhouse eaves",
+                    emoji="🏡",
+                ),
             ],
             avatar_color="#ef4444",
             appearance=PersonaAppearance3D(
@@ -837,10 +1042,38 @@ def create_default_na_hang_personas(
                 "compose evening ballads overlooking Hồ thủy điện Na Hang",
             ],
             daily_schedule=[
-                DailyScheduleBlock(start_hour=5.5, end_hour=11.5, landmark_id="bldg_ben_thuyen_pavilion", activity_state=ActivityState.ROUTINE, activity_description="Playing Hát Then melodies on the Đàn Tính gourd lute near Cây Còn at Bến Thuyền", emoji="🪕"),
-                DailyScheduleBlock(start_hour=11.5, end_hour=15.5, landmark_id="bldg_lakeview_cafe", activity_state=ActivityState.SOCIALIZING, activity_description="Performing acoustic highland ballads beside the Carp-Dragon monument", emoji="🎶"),
-                DailyScheduleBlock(start_hour=15.5, end_hour=19.0, landmark_id="bldg_ql279_town_hall", activity_state=ActivityState.ROUTINE, activity_description="Rehearsing Lồng Tông festival songs at Nhà Văn Hóa plaza", emoji="🎏"),
-                DailyScheduleBlock(start_hour=19.0, end_hour=24.0, landmark_id="bldg_tay_stilt_homestay_2", activity_state=ActivityState.SOCIALIZING, activity_description="Singing nocturnal Hát Then folk songs by firefly light at Bản Tày", emoji="🌙"),
+                DailyScheduleBlock(
+                    start_hour=5.5,
+                    end_hour=11.5,
+                    landmark_id="bldg_ben_thuyen_pavilion",
+                    activity_state=ActivityState.ROUTINE,
+                    activity_description="Playing Hát Then melodies on the Đàn Tính gourd lute near Cây Còn at Bến Thuyền",
+                    emoji="🪕",
+                ),
+                DailyScheduleBlock(
+                    start_hour=11.5,
+                    end_hour=15.5,
+                    landmark_id="bldg_lakeview_cafe",
+                    activity_state=ActivityState.SOCIALIZING,
+                    activity_description="Performing acoustic highland ballads beside the Carp-Dragon monument",
+                    emoji="🎶",
+                ),
+                DailyScheduleBlock(
+                    start_hour=15.5,
+                    end_hour=19.0,
+                    landmark_id="bldg_ql279_town_hall",
+                    activity_state=ActivityState.ROUTINE,
+                    activity_description="Rehearsing Lồng Tông festival songs at Nhà Văn Hóa plaza",
+                    emoji="🎏",
+                ),
+                DailyScheduleBlock(
+                    start_hour=19.0,
+                    end_hour=24.0,
+                    landmark_id="bldg_tay_stilt_homestay_2",
+                    activity_state=ActivityState.SOCIALIZING,
+                    activity_description="Singing nocturnal Hát Then folk songs by firefly light at Bản Tày",
+                    emoji="🌙",
+                ),
             ],
             avatar_color="#8b5cf6",
             appearance=PersonaAppearance3D(

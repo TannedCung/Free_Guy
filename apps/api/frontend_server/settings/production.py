@@ -1,12 +1,5 @@
 """
-Django production settings for frontend_server project.
-
-Imports base settings and adds production-specific configuration:
-  - DEBUG = False
-  - ALLOWED_HOSTS from DJANGO_ALLOWED_HOSTS env var (required)
-  - PostgreSQL via DATABASE_URL env var (required)
-  - whitenoise for static file serving
-  - Enforced HTTPS cookies and security headers
+Django production settings for frontend_server project (Fly.io + Managed Postgres/Redis).
 
 Usage: DJANGO_ENV=production
 """
@@ -17,7 +10,6 @@ import dj_database_url
 
 from .base import *  # noqa: F401, F403
 
-# SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = False
 
 _allowed_hosts_env = os.environ.get("DJANGO_ALLOWED_HOSTS", "")
@@ -28,9 +20,6 @@ if not ALLOWED_HOSTS:
         "Set it to a comma-separated list of allowed hostnames."
     )
 
-# Database — PostgreSQL required in production
-# https://docs.djangoproject.com/en/4.2/ref/settings/#databases
-
 _database_url = os.environ.get("DATABASE_URL")
 if not _database_url:
     raise ValueError(
@@ -38,51 +27,81 @@ if not _database_url:
         "Example: postgres://user:password@localhost:5432/free_guy_db"
     )
 DATABASES = {"default": dj_database_url.parse(_database_url)}
+DATABASES["default"]["CONN_MAX_AGE"] = int(os.environ.get("DB_CONN_MAX_AGE", "60"))
+DATABASES["default"]["CONN_HEALTH_CHECKS"] = True
 
-# Vercel serverless: disable persistent DB connections (new connection per invocation).
-# Supabase PgBouncer handles pooling at the infrastructure level.
-DATABASES["default"]["CONN_MAX_AGE"] = 0
+# Explicit CORS & CSRF allowlists for Vercel SPA -> Fly.io API
+_cors_origins_env = os.environ.get("CORS_ALLOWED_ORIGINS", "")
+CORS_ALLOWED_ORIGINS = [o.strip() for o in _cors_origins_env.split(",") if o.strip()]
+CORS_ALLOW_CREDENTIALS = True
 
-# Vercel: automatically include .vercel.app hostnames so deploys work without
-# manually listing the preview URL.
-ALLOWED_HOSTS += [h for h in [".vercel.app"] if h not in ALLOWED_HOSTS]
+_csrf_env = os.environ.get("CSRF_TRUSTED_ORIGINS", "")
+CSRF_TRUSTED_ORIGINS = list(
+    dict.fromkeys(
+        [o.strip() for o in _csrf_env.split(",") if o.strip()] + CSRF_TRUSTED_ORIGINS  # noqa: F405
+    )
+)
 
-# Cookie security — enforce HTTPS in production
-SESSION_COOKIE_SECURE = True
-CSRF_COOKIE_SECURE = True
-
-# Trust forwarded headers from the nginx reverse proxy
+# Trust TLS termination at Fly Proxy and enforce HTTPS + HSTS
 USE_X_FORWARDED_HOST = True
 SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+SECURE_SSL_REDIRECT = os.environ.get("SECURE_SSL_REDIRECT", "true").lower() != "false"
+SECURE_HSTS_SECONDS = 31536000
+SECURE_HSTS_INCLUDE_SUBDOMAINS = True
+SECURE_HSTS_PRELOAD = True
 
-# whitenoise for serving compressed static files in production
-# https://whitenoise.readthedocs.io/en/stable/django.html
+SESSION_COOKIE_SECURE = True
+SESSION_COOKIE_HTTPONLY = True
+SESSION_COOKIE_SAMESITE = COOKIE_SAMESITE  # noqa: F405
+CSRF_COOKIE_SECURE = True
+CSRF_COOKIE_SAMESITE = COOKIE_SAMESITE  # noqa: F405
+if COOKIE_DOMAIN:  # noqa: F405
+    SESSION_COOKIE_DOMAIN = COOKIE_DOMAIN  # noqa: F405
+    CSRF_COOKIE_DOMAIN = COOKIE_DOMAIN  # noqa: F405
+
+# WhiteNoise for Django Admin static assets only (game media served via R2 CDN)
 INSTALLED_APPS = ["whitenoise.runserver_nostatic"] + INSTALLED_APPS  # noqa: F405
-
 MIDDLEWARE = [  # noqa: F405
     "django.middleware.security.SecurityMiddleware",
-    "whitenoise.middleware.WhiteNoiseMiddleware",  # must be right after SecurityMiddleware
+    "whitenoise.middleware.WhiteNoiseMiddleware",
 ] + [m for m in MIDDLEWARE if m != "django.middleware.security.SecurityMiddleware"]  # noqa: F405
 
-STATICFILES_STORAGE = "whitenoise.storage.CompressedManifestStaticFilesStorage"
+STORAGES = {
+    "default": {
+        "BACKEND": "django.core.files.storage.FileSystemStorage",
+    },
+    "staticfiles": {
+        "BACKEND": "whitenoise.storage.CompressedManifestStaticFilesStorage",
+    },
+}
 
-# Serve the React SPA static bundle (assets/, vite.svg, etc.) at root URL paths.
-# Whitenoise resolves /assets/... directly from this directory before Django routing.
-WHITENOISE_ROOT = REACT_DIST_DIR  # noqa: F405
+# Email (SMTP in production if configured; otherwise safe console fallback)
+if os.environ.get("EMAIL_HOST"):
+    EMAIL_BACKEND = "django.core.mail.backends.smtp.EmailBackend"
+    EMAIL_HOST = os.environ["EMAIL_HOST"]
+    EMAIL_PORT = int(os.environ.get("EMAIL_PORT", "587"))
+    EMAIL_HOST_USER = os.environ.get("EMAIL_HOST_USER", "")
+    EMAIL_HOST_PASSWORD = os.environ.get("EMAIL_HOST_PASSWORD", "")
+    EMAIL_USE_TLS = os.environ.get("EMAIL_USE_TLS", "true").lower() != "false"
+    DEFAULT_FROM_EMAIL = os.environ.get("DEFAULT_FROM_EMAIL", "noreply@freeguy.app")
 
-# Production logging — WARNING level only to reduce noise
+# Structured JSON logging to stdout at INFO level for Fly.io log aggregation
 LOGGING = {
     "version": 1,
     "disable_existing_loggers": False,
     "formatters": {
-        "verbose": {"format": "%(asctime)s %(levelname)s %(name)s %(module)s %(lineno)d - %(message)s"},
+        "json": {
+            "()": "pythonjsonlogger.json.JsonFormatter",
+            "format": "%(asctime)s %(levelname)s %(name)s %(module)s %(lineno)d %(message)s",
+        },
     },
     "handlers": {
-        "console": {"level": "WARNING", "class": "logging.StreamHandler", "formatter": "verbose"},
+        "console": {"level": "INFO", "class": "logging.StreamHandler", "formatter": "json"},
     },
     "loggers": {
-        "django": {"handlers": ["console"], "level": "WARNING", "propagate": True},
-        "django.request": {"handlers": ["console"], "level": "ERROR", "propagate": True},
-        "": {"handlers": ["console"], "level": "WARNING", "propagate": True},
+        "django": {"handlers": ["console"], "level": "INFO", "propagate": True},
+        "django.request": {"handlers": ["console"], "level": "WARNING", "propagate": True},
+        "translator": {"handlers": ["console"], "level": "INFO", "propagate": True},
+        "": {"handlers": ["console"], "level": "INFO", "propagate": True},
     },
 }

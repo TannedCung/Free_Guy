@@ -1,29 +1,27 @@
 """
 Authentication API views.
 
-Tokens are stored exclusively in httpOnly, SameSite=Lax cookies so that
-JavaScript never has direct access to them (XSS-safe).
-
-Endpoints:
-  POST /api/v1/auth/register/               - register; sets auth cookies
-  POST /api/v1/auth/login/                  - login; sets auth cookies
-  POST /api/v1/auth/token/refresh/          - rotate tokens via cookie
-  POST /api/v1/auth/logout/                 - blacklist refresh + clear cookies
-  GET  /api/v1/auth/me/                     - get current user profile
-  PATCH /api/v1/auth/me/                    - update current user profile
-  POST /api/v1/auth/password-reset/         - request password reset
-  POST /api/v1/auth/password-reset/confirm/ - confirm password reset
+Tokens are stored exclusively in httpOnly cookies so that JavaScript never has
+direct access to them (XSS-safe).
 """
 
 import logging
 
 from django.conf import settings as django_settings
 from django.contrib.auth import authenticate, get_user_model
+from django.contrib.auth.password_validation import validate_password
+from django.contrib.auth.tokens import default_token_generator
+from django.core.exceptions import ValidationError as DjangoValidationError
+from django.core.mail import send_mail
+from django.utils.encoding import force_bytes, force_str
+from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
+from django.views.decorators.csrf import ensure_csrf_cookie
 from rest_framework import status
-from rest_framework.decorators import api_view, permission_classes
+from rest_framework.decorators import api_view, permission_classes, throttle_classes
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.request import Request
 from rest_framework.response import Response
+from rest_framework.throttling import ScopedRateThrottle
 from rest_framework_simplejwt.exceptions import TokenError
 from rest_framework_simplejwt.serializers import TokenRefreshSerializer
 from rest_framework_simplejwt.tokens import RefreshToken
@@ -35,14 +33,22 @@ AUTH_COOKIE_ACCESS = "access_token"
 AUTH_COOKIE_REFRESH = "refresh_token"
 
 
+class AuthScopedThrottle(ScopedRateThrottle):
+    scope = "auth"
+
+
 def _cookie_kwargs(max_age: int) -> dict:
-    return {
+    kwargs: dict = {
         "max_age": max_age,
         "httponly": True,
-        "samesite": "Lax",
+        "samesite": getattr(django_settings, "COOKIE_SAMESITE", "Lax"),
         "secure": not django_settings.DEBUG,
         "path": "/",
     }
+    domain = getattr(django_settings, "COOKIE_DOMAIN", None)
+    if domain:
+        kwargs["domain"] = domain
+    return kwargs
 
 
 def _set_auth_cookies(response, *, access_token: str, refresh_token: str | None = None) -> None:
@@ -63,8 +69,9 @@ def _set_auth_cookies(response, *, access_token: str, refresh_token: str | None 
 
 
 def _clear_auth_cookies(response) -> None:
-    response.delete_cookie(AUTH_COOKIE_ACCESS, path="/")
-    response.delete_cookie(AUTH_COOKIE_REFRESH, path="/")
+    domain = getattr(django_settings, "COOKIE_DOMAIN", None)
+    response.delete_cookie(AUTH_COOKIE_ACCESS, path="/", domain=domain)
+    response.delete_cookie(AUTH_COOKIE_REFRESH, path="/", domain=domain)
 
 
 def _user_data(user: object) -> dict:
@@ -81,13 +88,22 @@ def _tokens_for_user(user: object) -> tuple[str, str]:
     return str(refresh.access_token), str(refresh)
 
 
+@api_view(["GET"])
+@permission_classes([AllowAny])
+@ensure_csrf_cookie
+def csrf_cookie(request: Request) -> Response:
+    """Issue a CSRF cookie for SPA clients using cookie-based JWT auth."""
+    return Response({"detail": "CSRF cookie set."})
+
+
 @api_view(["POST"])
 @permission_classes([AllowAny])
+@throttle_classes([AuthScopedThrottle])
 def register(request: Request) -> Response:
-    username = request.data.get("username", "").strip()
-    email = request.data.get("email", "").strip()
-    password = request.data.get("password", "")
-    password_confirm = request.data.get("password_confirm", "")
+    username = str(request.data.get("username", "")).strip()
+    email = str(request.data.get("email", "")).strip()
+    password = str(request.data.get("password", ""))
+    password_confirm = str(request.data.get("password_confirm", ""))
 
     errors: dict = {}
 
@@ -105,10 +121,11 @@ def register(request: Request) -> Response:
         errors["password"] = ["This field is required."]
     elif password != password_confirm:
         errors["password_confirm"] = ["Passwords do not match."]
-    elif len(password) < 8:
-        errors["password"] = ["Password must be at least 8 characters."]
-    elif password.isdigit():
-        errors["password"] = ["Password cannot be entirely numeric."]
+    else:
+        try:
+            validate_password(password, user=User(username=username, email=email))
+        except DjangoValidationError as exc:
+            errors["password"] = list(exc.messages)
 
     if errors:
         return Response(errors, status=status.HTTP_400_BAD_REQUEST)
@@ -122,9 +139,10 @@ def register(request: Request) -> Response:
 
 @api_view(["POST"])
 @permission_classes([AllowAny])
+@throttle_classes([AuthScopedThrottle])
 def login_view(request: Request) -> Response:
-    username = request.data.get("username", "")
-    password = request.data.get("password", "")
+    username = str(request.data.get("username", ""))
+    password = str(request.data.get("password", ""))
     user = authenticate(request=request, username=username, password=password)
     if user is None:
         return Response({"detail": "Invalid credentials."}, status=status.HTTP_401_UNAUTHORIZED)
@@ -136,6 +154,7 @@ def login_view(request: Request) -> Response:
 
 @api_view(["POST"])
 @permission_classes([AllowAny])
+@throttle_classes([AuthScopedThrottle])
 def token_refresh(request: Request) -> Response:
     """Rotate tokens using the refresh cookie. No request body needed."""
     refresh_token = request.COOKIES.get(AUTH_COOKIE_REFRESH, "")
@@ -154,7 +173,6 @@ def token_refresh(request: Request) -> Response:
     _set_auth_cookies(
         response,
         access_token=serializer.validated_data["access"],
-        # serializer returns new refresh token when ROTATE_REFRESH_TOKENS=True
         refresh_token=serializer.validated_data.get("refresh", refresh_token),
     )
     return response
@@ -163,15 +181,13 @@ def token_refresh(request: Request) -> Response:
 @api_view(["POST"])
 @permission_classes([AllowAny])
 def logout_view(request: Request) -> Response:
-    """Blacklist the refresh token and clear auth cookies.
-    AllowAny so the user can log out even when the access token has expired.
-    """
+    """Blacklist the refresh token and clear auth cookies."""
     refresh_token = request.COOKIES.get(AUTH_COOKIE_REFRESH, "")
     if refresh_token:
         try:
             RefreshToken(refresh_token).blacklist()
         except TokenError:
-            pass  # already expired/blacklisted — that's fine
+            pass
     response = Response(status=status.HTTP_200_OK)
     _clear_auth_cookies(response)
     return response
@@ -190,7 +206,6 @@ def me(request: Request) -> Response:
                 "date_joined": user.date_joined.isoformat(),
             }
         )
-    # PATCH
     errors: dict = {}
     new_username = request.data.get("username", None)
     new_email = request.data.get("email", None)
@@ -229,44 +244,41 @@ def me(request: Request) -> Response:
 
 @api_view(["POST"])
 @permission_classes([AllowAny])
+@throttle_classes([AuthScopedThrottle])
 def password_reset(request: Request) -> Response:
-    email = request.data.get("email", "").strip()
-    user_qs = User.objects.filter(email=email)
-    if user_qs.exists():
-        user = user_qs.first()
-        from django.contrib.auth.tokens import default_token_generator
-        from django.utils.encoding import force_bytes
-        from django.utils.http import urlsafe_base64_encode
-
-        uid = urlsafe_base64_encode(force_bytes(user.pk))
-        token = default_token_generator.make_token(user)
-        logger.info("Password reset link: /api/v1/auth/password-reset/confirm/?uid=%s&token=%s", uid, token)
+    email = str(request.data.get("email", "")).strip()
+    if email:
+        user = User.objects.filter(email=email).first()
+        if user is not None:
+            uid = urlsafe_base64_encode(force_bytes(user.pk))
+            token = default_token_generator.make_token(user)
+            frontend_url = getattr(django_settings, "FRONTEND_URL", "http://localhost:3000").rstrip("/")
+            reset_url = f"{frontend_url}/reset-password?uid={uid}&token={token}"
+            try:
+                send_mail(
+                    subject="Free Guy Password Reset",
+                    message=f"Reset your Free Guy password here: {reset_url}",
+                    from_email=getattr(django_settings, "DEFAULT_FROM_EMAIL", "noreply@freeguy.app"),
+                    recipient_list=[user.email],
+                    fail_silently=True,
+                )
+            except Exception:
+                logger.warning("Failed to dispatch password reset email for user_id=%s", user.pk)
     return Response({"detail": "If that email is registered, a reset link has been sent."})
 
 
 @api_view(["POST"])
 @permission_classes([AllowAny])
+@throttle_classes([AuthScopedThrottle])
 def password_reset_confirm(request: Request) -> Response:
-    from django.contrib.auth.tokens import default_token_generator
-    from django.utils.encoding import force_str
-    from django.utils.http import urlsafe_base64_decode
-
-    token = request.data.get("token", "")
-    uid = request.data.get("uid", "")
-    password = request.data.get("password", "")
-    password_confirm = request.data.get("password_confirm", "")
+    token = str(request.data.get("token", ""))
+    uid = str(request.data.get("uid", ""))
+    password = str(request.data.get("password", ""))
+    password_confirm = str(request.data.get("password_confirm", ""))
 
     errors: dict = {}
-
     if password != password_confirm:
         errors["password_confirm"] = ["Passwords do not match."]
-    elif len(password) < 8:
-        errors["password"] = ["Password must be at least 8 characters."]
-    elif password.isdigit():
-        errors["password"] = ["Password cannot be entirely numeric."]
-
-    if errors:
-        return Response(errors, status=status.HTTP_400_BAD_REQUEST)
 
     try:
         user_id = force_str(urlsafe_base64_decode(uid))
@@ -276,6 +288,15 @@ def password_reset_confirm(request: Request) -> Response:
 
     if not default_token_generator.check_token(user, token):
         return Response({"detail": "Token is invalid or expired."}, status=status.HTTP_400_BAD_REQUEST)
+
+    if not errors:
+        try:
+            validate_password(password, user=user)
+        except DjangoValidationError as exc:
+            errors["password"] = list(exc.messages)
+
+    if errors:
+        return Response(errors, status=status.HTTP_400_BAD_REQUEST)
 
     user.set_password(password)
     user.save()

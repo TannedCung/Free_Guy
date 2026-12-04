@@ -347,8 +347,7 @@ class SpatialWorld3D:
             (self.heightmap_res, self.heightmap_res)
         )
         self.heights_m: np.ndarray = (
-            meta.elev_min_m
-            + (raw_u16.astype(np.float32) / 65535.0) * meta.elev_span_m
+            meta.elev_min_m + (raw_u16.astype(np.float32) / 65535.0) * meta.elev_span_m
         )
 
         self.landmarks: LandmarkRegistryDict = LandmarkRegistryDict()
@@ -366,7 +365,9 @@ class SpatialWorld3D:
         self._deck_bbox: Optional[Tuple[float, float, float, float]] = None
         self.ecological_zones: List[EcologicalZone3D] = []
         self._eco_routes: List[
-            Tuple[List[Tuple[float, float]], List[float], float, List[float], List[float]]
+            Tuple[
+                List[Tuple[float, float]], List[float], float, List[float], List[float]
+            ]
         ] = []
         self._eco_elapsed_s: float = 0.0
 
@@ -412,14 +413,28 @@ class SpatialWorld3D:
     def unity_xz_to_reverie_tile(self, x: float, z: float) -> Tuple[int, int]:
         return self.projector.unity_xz_to_reverie_tile(x, z)
 
-    def reverie_tile_to_unity_xz(self, tile_x: float, tile_y: float) -> Tuple[float, float]:
+    def reverie_tile_to_unity_xz(
+        self, tile_x: float, tile_y: float
+    ) -> Tuple[float, float]:
         return self.projector.reverie_tile_to_unity_xz(tile_x, tile_y)
 
     def get_terrain_height(self, x: float, z: float) -> float:
         """Bilinear sample of `terrain_core.raw` (`row 0 = South -Z`, `row N-1 = North +Z`)."""
         n_minus_1 = self.heightmap_res - 1
-        u = max(0.0, min(float(n_minus_1) - 1e-4, ((x + self.half_w) / self.world_width_m) * n_minus_1))
-        v = max(0.0, min(float(n_minus_1) - 1e-4, ((z + self.half_d) / self.world_depth_m) * n_minus_1))
+        u = max(
+            0.0,
+            min(
+                float(n_minus_1) - 1e-4,
+                ((x + self.half_w) / self.world_width_m) * n_minus_1,
+            ),
+        )
+        v = max(
+            0.0,
+            min(
+                float(n_minus_1) - 1e-4,
+                ((z + self.half_d) / self.world_depth_m) * n_minus_1,
+            ),
+        )
         i0 = int(math.floor(u))
         j0 = int(math.floor(v))
         fu = u - i0
@@ -440,7 +455,16 @@ class SpatialWorld3D:
         """
         bbox = self._deck_bbox
         if bbox is not None and bbox[0] <= x <= bbox[1] and bbox[2] <= z <= bbox[3]:
-            for ka_x, ka_z, ka_y, dx, dz, dy, inv_l2, half_band_sq in self._deck_segments:
+            for (
+                ka_x,
+                ka_z,
+                ka_y,
+                dx,
+                dz,
+                dy,
+                inv_l2,
+                half_band_sq,
+            ) in self._deck_segments:
                 t = ((x - ka_x) * dx + (z - ka_z) * dz) * inv_l2
                 if t < 0.0:
                     t = 0.0
@@ -645,7 +669,9 @@ class SpatialWorld3D:
         for lm in self.landmarks.values():
             dist = math.hypot(lm.x - x, lm.z - z)
             if dist <= radius_m:
-                aff = lm.affordances[0] if lm.affordances else "scenic highland activity"
+                aff = (
+                    lm.affordances[0] if lm.affordances else "scenic highland activity"
+                )
                 salience = 6.2 if dist < 40.0 else 4.8
                 events.append(
                     PerceivedEvent(
@@ -658,7 +684,12 @@ class SpatialWorld3D:
                         z=lm.z,
                         landmark_id=lm.id,
                         poignancy=salience,
-                        keywords=[lm.id, lm.role, *lm.legacy_aliases, *aff.lower().split()],
+                        keywords=[
+                            lm.id,
+                            lm.role,
+                            *lm.legacy_aliases,
+                            *aff.lower().split(),
+                        ],
                     )
                 )
         return events
@@ -747,6 +778,7 @@ class SpatialWorld3D:
             waypoints[-1].landmark_id = target_landmark_id
         return waypoints
 
+
 # >>> fast-anything: backend.persona.spatial_world.astar_nav_graph_csr >>>
 # Uses the verified Rust port. FAST_ANYTHING_DISABLE=1 runs the Python above instead.
 def _fast_anything_load():
@@ -764,7 +796,9 @@ def _fast_anything_load():
         if lib and os.path.isdir(lib) and lib not in sys.path:
             sys.path.append(lib)
     try:
-        from fa_backend_persona_spatial_world_astar_nav_graph_csr import astar_nav_graph_csr
+        from fa_backend_persona_spatial_world_astar_nav_graph_csr import (
+            astar_nav_graph_csr,
+        )
     except ImportError:
         return None
     return astar_nav_graph_csr

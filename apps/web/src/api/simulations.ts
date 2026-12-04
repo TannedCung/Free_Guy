@@ -3,9 +3,10 @@
  * All endpoints served by the Django backend at /api/v1/
  */
 
+import { API_BASE_URL } from '../config/env'
 import { apiFetch } from './client'
 
-const API_BASE = '/api/v1'
+const API_BASE = API_BASE_URL
 
 export interface AgentLocation {
   maze: string

@@ -15,17 +15,20 @@ Endpoints:
 
 import asyncio
 import json
+import logging
 import string
 
 import qdrant_utils
 from asgiref.sync import sync_to_async
 from django.db import transaction
+from django.db.models import Q
 from django.http import HttpResponse, StreamingHttpResponse
 from rest_framework import status
-from rest_framework.decorators import api_view, permission_classes
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.decorators import api_view, permission_classes, throttle_classes
+from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.request import Request
 from rest_framework.response import Response
+from rest_framework.throttling import ScopedRateThrottle
 from translator.models import (
     ConceptNode,
     Demo,
@@ -45,6 +48,40 @@ from translator.models import (
 # ---------------------------------------------------------------------------
 # DB-based helpers
 # ---------------------------------------------------------------------------
+
+
+logger = logging.getLogger(__name__)
+
+
+class SimStepScopedThrottle(ScopedRateThrottle):
+    scope = "sim_step"
+
+
+def _can_view_simulation(user: object, sim: Simulation) -> bool:
+    if sim.visibility == Simulation.Visibility.PUBLIC:
+        return True
+    if not getattr(user, "is_authenticated", False):
+        return False
+    if sim.owner_id == getattr(user, "pk", None):
+        return True
+    return SimulationMembership.objects.filter(
+        simulation=sim,
+        user=user,
+        status=SimulationMembership.MemberStatus.ACTIVE,
+    ).exists()
+
+
+def _can_admin_simulation(user: object, sim: Simulation) -> bool:
+    if not getattr(user, "is_authenticated", False):
+        return False
+    if sim.owner_id == getattr(user, "pk", None):
+        return True
+    return SimulationMembership.objects.filter(
+        simulation=sim,
+        user=user,
+        role=SimulationMembership.Role.ADMIN,
+        status=SimulationMembership.MemberStatus.ACTIVE,
+    ).exists()
 
 
 def _normalize_location(pos: dict | None) -> dict | None:
@@ -217,18 +254,36 @@ def _fork_simulation(src_name: str, new_name: str) -> Simulation:
 @permission_classes([IsAuthenticated])
 def simulations_list(request: Request) -> Response:
     """
-    GET  - list all available simulations.
-    POST - create a new simulation or fork from an existing one.
+    GET  - list simulations accessible to the requesting user (owned, active member, or public).
+    POST - create a new simulation or fork from an accessible existing one.
     """
     if request.method == "GET":
-        sims = [_sim_summary_from_orm(s) for s in Simulation.objects.all()]
+        accessible = (
+            Simulation.objects.filter(
+                Q(owner=request.user)
+                | Q(visibility=Simulation.Visibility.PUBLIC)
+                | Q(
+                    memberships__user=request.user,
+                    memberships__status=SimulationMembership.MemberStatus.ACTIVE,
+                )
+            )
+            .distinct()
+            .order_by("-created_at")
+        )
+        sims = [_sim_summary_from_orm(s) for s in accessible]
         return Response({"simulations": sims})
 
     # POST — create or fork
-    sim_name: str = request.data.get("name", "").strip()
-    fork_from: str = request.data.get("fork_from", "").strip()
-    map_id_val: str = request.data.get("map_id", "the_ville").strip() or "the_ville"
-    visibility_val: str = request.data.get("visibility", Simulation.Visibility.PRIVATE)
+    sim_name: str = str(request.data.get("name", "")).strip()
+    fork_from: str = str(request.data.get("fork_from", "")).strip()
+    map_id_val: str = str(request.data.get("map_id", "the_ville")).strip() or "the_ville"
+    visibility_val: str = str(request.data.get("visibility", Simulation.Visibility.PRIVATE))
+    valid_visibilities = {c[0] for c in Simulation.Visibility.choices}
+    if visibility_val not in valid_visibilities:
+        return Response(
+            {"visibility": [f"Must be one of: {', '.join(sorted(valid_visibilities))}."]},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
 
     if not sim_name:
         return Response(
@@ -260,10 +315,17 @@ def simulations_list(request: Request) -> Response:
         )
 
     if fork_from:
-        if not Simulation.objects.filter(name=fork_from).exists():
+        try:
+            source_sim = Simulation.objects.get(name=fork_from)
+        except Simulation.DoesNotExist:
             return Response(
                 {"error": f"fork_from simulation '{fork_from}' not found"},
                 status=status.HTTP_404_NOT_FOUND,
+            )
+        if not _can_view_simulation(request.user, source_sim):
+            return Response(
+                {"detail": "You do not have permission to fork this simulation."},
+                status=status.HTTP_403_FORBIDDEN,
             )
         new_sim = _fork_simulation(fork_from, sim_name)
         new_sim.owner = request.user  # type: ignore[assignment]
@@ -295,9 +357,10 @@ def simulations_list(request: Request) -> Response:
 
 
 @api_view(["GET", "PATCH"])
+@permission_classes([IsAuthenticated])
 def simulation_detail(request: Request, sim_id: str) -> Response:
     """
-    GET  /api/v1/simulations/:id/ — simulation metadata (public).
+    GET  /api/v1/simulations/:id/ — simulation metadata (owner/member/public).
     PATCH /api/v1/simulations/:id/ — update simulation settings (admin only).
     """
     try:
@@ -309,18 +372,7 @@ def simulation_detail(request: Request, sim_id: str) -> Response:
         )
 
     if request.method == "PATCH":
-        # Require authentication for mutations
-        if not request.user or not request.user.is_authenticated:
-            return Response({"detail": "Authentication required."}, status=status.HTTP_401_UNAUTHORIZED)
-
-        # Only admins may update
-        is_admin = SimulationMembership.objects.filter(
-            simulation=sim,
-            user=request.user,
-            role=SimulationMembership.Role.ADMIN,
-            status=SimulationMembership.MemberStatus.ACTIVE,
-        ).exists()
-        if not is_admin:
+        if not _can_admin_simulation(request.user, sim):
             return Response({"detail": "Only simulation admins can update settings."}, status=status.HTTP_403_FORBIDDEN)
 
         if "visibility" in request.data:
@@ -332,18 +384,20 @@ def simulation_detail(request: Request, sim_id: str) -> Response:
                 )
             sim.visibility = visibility
             sim.save(update_fields=["visibility"])
+        return Response(_sim_summary_from_orm(sim))
+
+    if not _can_view_simulation(request.user, sim):
+        return Response({"detail": "Access denied."}, status=status.HTTP_403_FORBIDDEN)
 
     return Response(_sim_summary_from_orm(sim))
 
 
 @api_view(["GET", "POST"])
+@permission_classes([IsAuthenticated])
 def simulation_state(request: Request, sim_id: str) -> Response:
     """
     GET  /api/v1/simulations/:id/state/  — returns the latest EnvironmentState.
-    POST /api/v1/simulations/:id/state/  — upserts an EnvironmentState for the
-        given step. Body: { "step": int, "agent_positions": { name: {x, y} } }.
-        Called by the frontend before running each step's cognitive stages so
-        that run_execute can read the latest canvas positions.
+    POST /api/v1/simulations/:id/state/  — upserts an EnvironmentState (admin only).
     """
     try:
         sim = Simulation.objects.get(name=sim_id)
@@ -354,16 +408,27 @@ def simulation_state(request: Request, sim_id: str) -> Response:
         )
 
     if request.method == "POST":
-        step = request.data.get("step")
+        if not _can_admin_simulation(request.user, sim):
+            return Response({"detail": "Only simulation admins can update state."}, status=status.HTTP_403_FORBIDDEN)
+        step_raw = request.data.get("step")
         agent_positions = request.data.get("agent_positions", {})
-        if step is None:
+        if step_raw is None:
             return Response({"error": "'step' is required"}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            step = int(step_raw)
+        except (TypeError, ValueError):
+            return Response({"error": "'step' must be an integer"}, status=status.HTTP_400_BAD_REQUEST)
+        if not isinstance(agent_positions, dict):
+            return Response({"error": "'agent_positions' must be an object"}, status=status.HTTP_400_BAD_REQUEST)
         EnvironmentState.objects.update_or_create(
             simulation=sim,
             step=step,
             defaults={"agent_positions": agent_positions},
         )
         return Response({"simulation_id": sim_id, "step": step, "agents": agent_positions})
+
+    if not _can_view_simulation(request.user, sim):
+        return Response({"detail": "Access denied."}, status=status.HTTP_403_FORBIDDEN)
 
     env = EnvironmentState.objects.filter(simulation=sim).order_by("-step").first()
     return Response(
@@ -381,6 +446,7 @@ def simulation_state(request: Request, sim_id: str) -> Response:
 
 
 @api_view(["GET"])
+@permission_classes([IsAuthenticated])
 def simulation_agents(request: Request, sim_id: str) -> Response:
     """
     GET /api/v1/simulations/:id/agents/
@@ -394,6 +460,9 @@ def simulation_agents(request: Request, sim_id: str) -> Response:
             {"error": f"simulation '{sim_id}' not found"},
             status=status.HTTP_404_NOT_FOUND,
         )
+
+    if not _can_view_simulation(request.user, sim):
+        return Response({"detail": "Access denied."}, status=status.HTTP_403_FORBIDDEN)
 
     env = EnvironmentState.objects.filter(simulation=sim).order_by("-step").first()
     positions: dict = env.agent_positions if env else {}
@@ -425,12 +494,12 @@ def simulation_agents(request: Request, sim_id: str) -> Response:
 
 
 @api_view(["GET"])
+@permission_classes([IsAuthenticated])
 def simulation_agent_detail(request: Request, sim_id: str, agent_id: str) -> Response:
     """
     GET /api/v1/simulations/:id/agents/:agent_id/
 
     Returns detailed agent state: persona info, current location, plan, memory summary.
-    agent_id is the agent's full name (URL-encoded, spaces as %20 or +).
     """
     try:
         sim = Simulation.objects.get(name=sim_id)
@@ -439,6 +508,9 @@ def simulation_agent_detail(request: Request, sim_id: str, agent_id: str) -> Res
             {"error": f"simulation '{sim_id}' not found"},
             status=status.HTTP_404_NOT_FOUND,
         )
+
+    if not _can_view_simulation(request.user, sim):
+        return Response({"detail": "Access denied."}, status=status.HTTP_403_FORBIDDEN)
 
     try:
         persona = sim.personas.select_related("scratch").get(name=agent_id)
@@ -568,6 +640,7 @@ def _demo_summary_from_orm(demo: Demo) -> dict:
 
 
 @api_view(["GET"])
+@permission_classes([AllowAny])
 def demos_list(request: Request) -> Response:
     """GET /api/v1/demos/ — list all available demos."""
     demos = [_demo_summary_from_orm(d) for d in Demo.objects.all()]
@@ -575,6 +648,7 @@ def demos_list(request: Request) -> Response:
 
 
 @api_view(["GET"])
+@permission_classes([AllowAny])
 def demo_step(request: Request, demo_id: str, step: int) -> Response:
     """
     GET /api/v1/demos/:id/step/:step/
@@ -629,14 +703,13 @@ def simulation_latest_movement(request: Request, sim_id: str) -> Response:
     except Simulation.DoesNotExist:
         return Response({"detail": f"Simulation '{sim_id}' not found."}, status=status.HTTP_404_NOT_FOUND)
 
-    # Basic access check: must be owner, member, or public simulation.
-    is_owner = sim.owner == request.user
-    is_member = SimulationMembership.objects.filter(simulation=sim, user=request.user).exists()
-    is_public = sim.visibility == Simulation.Visibility.PUBLIC
-    if not (is_owner or is_member or is_public):
+    if not _can_view_simulation(request.user, sim):
         return Response({"detail": "Access denied."}, status=status.HTTP_403_FORBIDDEN)
 
-    after_step = int(request.query_params.get("after_step", -1))
+    try:
+        after_step = int(request.query_params.get("after_step", -1))
+    except (TypeError, ValueError):
+        return Response({"detail": "after_step must be an integer."}, status=status.HTTP_400_BAD_REQUEST)
 
     record = MovementRecord.objects.filter(simulation=sim, step__gt=after_step).order_by("-step").first()
     if record is None:
@@ -692,7 +765,13 @@ async def simulation_sse_stream(request, sim_id: str):
         return HttpResponse("Not Found", status=404)
 
     is_owner = await sync_to_async(lambda: sim.owner_id == user.pk)()
-    is_member = await sync_to_async(SimulationMembership.objects.filter(simulation=sim, user=user).exists)()
+    is_member = await sync_to_async(
+        SimulationMembership.objects.filter(
+            simulation=sim,
+            user=user,
+            status=SimulationMembership.MemberStatus.ACTIVE,
+        ).exists
+    )()
     is_public = await sync_to_async(lambda: sim.visibility == Simulation.Visibility.PUBLIC)()
     if not (is_owner or is_member or is_public):
         return HttpResponse("Forbidden", status=403)
@@ -758,11 +837,10 @@ def _run_stage(request: Request, sim_id: str, stage_fn_name: str) -> Response:
     except Simulation.DoesNotExist:
         return Response({"detail": f"Simulation '{sim_id}' not found."}, status=status.HTTP_404_NOT_FOUND)
 
-    is_owner = sim.owner == request.user
-    is_member = SimulationMembership.objects.filter(simulation=sim, user=request.user).exists()
-    is_public = sim.visibility == Simulation.Visibility.PUBLIC
-    if not (is_owner or is_member or is_public):
-        return Response({"detail": "Access denied."}, status=status.HTTP_403_FORBIDDEN)
+    if not _can_admin_simulation(request.user, sim):
+        return Response(
+            {"detail": "Only simulation admins can advance simulation stages."}, status=status.HTTP_403_FORBIDDEN
+        )
 
     try:
         stage_fn = getattr(ReverieServer, stage_fn_name)
@@ -770,12 +848,32 @@ def _run_stage(request: Request, sim_id: str, stage_fn_name: str) -> Response:
         return Response(result)
     except RuntimeError as exc:
         return Response({"detail": str(exc)}, status=status.HTTP_409_CONFLICT)
-    except Exception as exc:
-        return Response({"detail": f"Stage failed: {exc}"}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+    except Exception:
+        logger.exception("Simulation stage %s failed for sim=%s", stage_fn_name, sim_id)
+        return Response({"detail": "Simulation stage execution failed."}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 @api_view(["POST"])
 @permission_classes([IsAuthenticated])
+def simulation_ws_ticket(request: Request, sim_id: str) -> Response:
+    """POST /api/v1/simulations/:id/ws-ticket/ — mint short-lived WS ticket."""
+    from translator.ws_auth import WS_TICKET_TTL_SECONDS, create_ws_ticket  # noqa: PLC0415
+
+    try:
+        sim = Simulation.objects.get(name=sim_id)
+    except Simulation.DoesNotExist:
+        return Response({"detail": f"Simulation '{sim_id}' not found."}, status=status.HTTP_404_NOT_FOUND)
+
+    if not _can_view_simulation(request.user, sim):
+        return Response({"detail": "Access denied."}, status=status.HTTP_403_FORBIDDEN)
+
+    ticket = create_ws_ticket(user_id=request.user.pk, sim_id=sim.name)  # type: ignore[arg-type]
+    return Response({"ticket": ticket, "expires_in": WS_TICKET_TTL_SECONDS})
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+@throttle_classes([SimStepScopedThrottle])
 def simulation_step_perceive(request: Request, sim_id: str) -> Response:
     """POST /api/v1/simulations/:id/step/perceive/ — run perceive stage."""
     return _run_stage(request, sim_id, "run_perceive")
@@ -783,6 +881,7 @@ def simulation_step_perceive(request: Request, sim_id: str) -> Response:
 
 @api_view(["POST"])
 @permission_classes([IsAuthenticated])
+@throttle_classes([SimStepScopedThrottle])
 def simulation_step_retrieve(request: Request, sim_id: str) -> Response:
     """POST /api/v1/simulations/:id/step/retrieve/ — run retrieve stage."""
     return _run_stage(request, sim_id, "run_retrieve")
@@ -790,6 +889,7 @@ def simulation_step_retrieve(request: Request, sim_id: str) -> Response:
 
 @api_view(["POST"])
 @permission_classes([IsAuthenticated])
+@throttle_classes([SimStepScopedThrottle])
 def simulation_step_plan(request: Request, sim_id: str) -> Response:
     """POST /api/v1/simulations/:id/step/plan/ — run plan stage (LLM-intensive)."""
     return _run_stage(request, sim_id, "run_plan")
@@ -797,6 +897,7 @@ def simulation_step_plan(request: Request, sim_id: str) -> Response:
 
 @api_view(["POST"])
 @permission_classes([IsAuthenticated])
+@throttle_classes([SimStepScopedThrottle])
 def simulation_step_reflect(request: Request, sim_id: str) -> Response:
     """POST /api/v1/simulations/:id/step/reflect/ — run reflect stage."""
     return _run_stage(request, sim_id, "run_reflect")
@@ -804,6 +905,7 @@ def simulation_step_reflect(request: Request, sim_id: str) -> Response:
 
 @api_view(["POST"])
 @permission_classes([IsAuthenticated])
+@throttle_classes([SimStepScopedThrottle])
 def simulation_step_execute(request: Request, sim_id: str) -> Response:
     """POST /api/v1/simulations/:id/step/execute/ — finalize step, write MovementRecord."""
     return _run_stage(request, sim_id, "run_execute")

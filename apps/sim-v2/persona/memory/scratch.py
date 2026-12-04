@@ -47,7 +47,9 @@ class Scratchpad:
         self.retrieval_cadence_s: float = self.cadence_config.compute_interval_s(
             self.activity_state
         )
-        self.last_retrieval_at: datetime = now - timedelta(seconds=self.retrieval_cadence_s)
+        self.last_retrieval_at: datetime = now - timedelta(
+            seconds=self.retrieval_cadence_s
+        )
         self.next_retrieval_at: datetime = now
         self.retrieval_count: int = 0
         self.reflection_count: int = 0

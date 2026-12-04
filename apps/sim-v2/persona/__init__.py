@@ -11,7 +11,12 @@ from .cognition import (
     plan_next_action_3d,
     retrieve_focused_memories,
 )
-from .memory import AssociativeMemory, DeterministicSemanticEmbedder, Scratchpad, SpatialMemoryTree
+from .memory import (
+    AssociativeMemory,
+    DeterministicSemanticEmbedder,
+    Scratchpad,
+    SpatialMemoryTree,
+)
 from .models import (
     ActionPlan,
     ActivityState,

@@ -31,23 +31,167 @@ from ..models import (
 EMBED_DIM = 64
 
 DOMAIN_CONCEPT_CLUSTERS: Dict[int, Set[str]] = {
-    0: {"turbine", "penstock", "penstocks", "hydro", "dam", "spillway", "voltage", "generator", "powerhouse", "scada", "kien_kysu"},
-    1: {"coffee", "cafe", "espresso", "tea", "shan", "terrace", "barista", "roast", "latte", "mai_cafe"},
-    2: {"boat", "ferry", "kayak", "pier", "marina", "lake", "reservoir", "water", "captain", "navigation", "bac_hung"},
-    3: {"temple", "shrine", "incense", "bell", "prayer", "pac", "spiritual", "ritual", "lantern", "thay_tam"},
-    4: {"weave", "weaving", "brocade", "indigo", "loom", "fabric", "craft", "homestay", "tay", "linh_tay"},
-    5: {"bread", "bakery", "pastry", "banh", "honey", "oven", "flour", "breakfast", "snack", "co_lan"},
-    6: {"herbal", "herb", "medicine", "forest", "trail", "botanical", "KARST", "mountain", "dao", "em_pa"},
-    7: {"music", "lute", "tinh", "song", "melody", "acoustic", "sing", "festival", "pavilion", "anh_dao"},
-    8: {"rain", "storm", "thunder", "thunderstorm", "snow", "blizzard", "mist", "fog", "wind", "weather", "sunny", "shiny", "rainbow"},
-    9: {"buffalo", "deer", "horse", "goat", "monkey", "egret", "bird", "duck", "carp", "fish", "butterfly", "wildlife", "flock", "herd"},
-    10: {"chat", "talk", "converse", "greet", "friend", "meet", "discuss", "share", "story", "social"},
-    11: {"walk", "commute", "bridge", "road", "ql279", "path", "explore", "arrive", "visit"},
+    0: {
+        "turbine",
+        "penstock",
+        "penstocks",
+        "hydro",
+        "dam",
+        "spillway",
+        "voltage",
+        "generator",
+        "powerhouse",
+        "scada",
+        "kien_kysu",
+    },
+    1: {
+        "coffee",
+        "cafe",
+        "espresso",
+        "tea",
+        "shan",
+        "terrace",
+        "barista",
+        "roast",
+        "latte",
+        "mai_cafe",
+    },
+    2: {
+        "boat",
+        "ferry",
+        "kayak",
+        "pier",
+        "marina",
+        "lake",
+        "reservoir",
+        "water",
+        "captain",
+        "navigation",
+        "bac_hung",
+    },
+    3: {
+        "temple",
+        "shrine",
+        "incense",
+        "bell",
+        "prayer",
+        "pac",
+        "spiritual",
+        "ritual",
+        "lantern",
+        "thay_tam",
+    },
+    4: {
+        "weave",
+        "weaving",
+        "brocade",
+        "indigo",
+        "loom",
+        "fabric",
+        "craft",
+        "homestay",
+        "tay",
+        "linh_tay",
+    },
+    5: {
+        "bread",
+        "bakery",
+        "pastry",
+        "banh",
+        "honey",
+        "oven",
+        "flour",
+        "breakfast",
+        "snack",
+        "co_lan",
+    },
+    6: {
+        "herbal",
+        "herb",
+        "medicine",
+        "forest",
+        "trail",
+        "botanical",
+        "KARST",
+        "mountain",
+        "dao",
+        "em_pa",
+    },
+    7: {
+        "music",
+        "lute",
+        "tinh",
+        "song",
+        "melody",
+        "acoustic",
+        "sing",
+        "festival",
+        "pavilion",
+        "anh_dao",
+    },
+    8: {
+        "rain",
+        "storm",
+        "thunder",
+        "thunderstorm",
+        "snow",
+        "blizzard",
+        "mist",
+        "fog",
+        "wind",
+        "weather",
+        "sunny",
+        "shiny",
+        "rainbow",
+    },
+    9: {
+        "buffalo",
+        "deer",
+        "horse",
+        "goat",
+        "monkey",
+        "egret",
+        "bird",
+        "duck",
+        "carp",
+        "fish",
+        "butterfly",
+        "wildlife",
+        "flock",
+        "herd",
+    },
+    10: {
+        "chat",
+        "talk",
+        "converse",
+        "greet",
+        "friend",
+        "meet",
+        "discuss",
+        "share",
+        "story",
+        "social",
+    },
+    11: {
+        "walk",
+        "commute",
+        "bridge",
+        "road",
+        "ql279",
+        "path",
+        "explore",
+        "arrive",
+        "visit",
+    },
 }
 
 
 def _tokenize(text: str) -> List[str]:
-    return [tok for tok in re.split(r"[^a-zA-Z0-9_\u00C0-\u1EF9]+", text.lower()) if len(tok) > 1]
+    return [
+        tok
+        for tok in re.split(r"[^a-zA-Z0-9_\u00C0-\u1EF9]+", text.lower())
+        if len(tok) > 1
+    ]
 
 
 def compute_text_embedding(text: str, dim: int = EMBED_DIM) -> List[float]:
@@ -152,7 +296,12 @@ class AssociativeMemory:
                     existing.last_accessed_at = created_at or utc_now()
                     return existing
 
-        kws = list({*(keywords or []), *_tokenize(f"{subject} {predicate} {obj} {description}")})
+        kws = list(
+            {
+                *(keywords or []),
+                *_tokenize(f"{subject} {predicate} {obj} {description}"),
+            }
+        )
         if landmark_id:
             kws.append(landmark_id.lower())
 
@@ -242,8 +391,10 @@ class AssociativeMemory:
 
         for node in self.nodes:
             # 1. Recency score
-            delta_hours = max(0.0, (ref_now - node.last_accessed_at).total_seconds() / 3600.0)
-            recency_score = self.recency_decay ** delta_hours
+            delta_hours = max(
+                0.0, (ref_now - node.last_accessed_at).total_seconds() / 3600.0
+            )
+            recency_score = self.recency_decay**delta_hours
 
             # 2. Poignancy / Importance score
             poignancy_score = node.poignancy / 10.0

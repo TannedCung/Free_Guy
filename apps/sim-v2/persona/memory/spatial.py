@@ -35,11 +35,17 @@ class SpatialMemoryTree:
         if landmark_id in self.world.landmarks:
             lm = self.world.landmarks[landmark_id]
             self.known_landmarks[landmark_id] = lm
-            self.visited_landmarks[landmark_id] = self.visited_landmarks.get(landmark_id, 0) + 1
-            self.discovered_affordances.setdefault(landmark_id, set()).update(lm.affordances)
+            self.visited_landmarks[landmark_id] = (
+                self.visited_landmarks.get(landmark_id, 0) + 1
+            )
+            self.discovered_affordances.setdefault(landmark_id, set()).update(
+                lm.affordances
+            )
 
     def record_fauna_sighting(self, zone_id: str) -> None:
-        self.observed_fauna_zones[zone_id] = self.observed_fauna_zones.get(zone_id, 0) + 1
+        self.observed_fauna_zones[zone_id] = (
+            self.observed_fauna_zones.get(zone_id, 0) + 1
+        )
 
     def get_candidate_landmarks_for_role(self, role: str) -> List[LandmarkNode3D]:
         return [lm for lm in self.known_landmarks.values() if lm.role == role]

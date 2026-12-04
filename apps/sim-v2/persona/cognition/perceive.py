@@ -22,18 +22,54 @@ from ..models import (
 from ..spatial_world import SpatialWorld3D
 
 WEATHER_EVENT_SALIENCE: Dict[WeatherCondition, Tuple[float, str]] = {
-    WeatherCondition.CLEAR: (4.2, "clear highland sky and gentle breeze over Hồ Na Hang"),
-    WeatherCondition.SHINY: (5.2, "bright golden sunbeams and crepuscular rays illuminating the lake"),
-    WeatherCondition.CLOUDY: (4.8, "cool overcast clouds drifting above the karst ridges"),
-    WeatherCondition.MISTY: (6.4, "thick valley mist and low fog blankets rolling across Sông Gâm"),
-    WeatherCondition.WINDY: (6.2, "strong highland gusts swaying the meadow grass and pine trees"),
-    WeatherCondition.DRIZZLING: (6.0, "fine mountain drizzle dampening the stone paths and roofs"),
-    WeatherCondition.RAIN: (7.0, "steady highland rain pattering across QL279 and the reservoir"),
-    WeatherCondition.SHOWERING: (7.4, "passing sun-shower with a vibrant double rainbow over the dam"),
-    WeatherCondition.THUNDERY: (7.8, "dark bruised storm clouds and distant rumbles of thunder"),
-    WeatherCondition.THUNDERSTORM: (8.9, "heavy thunderstorm with lightning flashes and torrential rain"),
-    WeatherCondition.SNOWY: (8.4, "rare highland snowfall frosting the roofs and pine canopies"),
-    WeatherCondition.BLIZZARD: (9.2, "intense mountain blizzard with swirling snow and freezing gusts"),
+    WeatherCondition.CLEAR: (
+        4.2,
+        "clear highland sky and gentle breeze over Hồ Na Hang",
+    ),
+    WeatherCondition.SHINY: (
+        5.2,
+        "bright golden sunbeams and crepuscular rays illuminating the lake",
+    ),
+    WeatherCondition.CLOUDY: (
+        4.8,
+        "cool overcast clouds drifting above the karst ridges",
+    ),
+    WeatherCondition.MISTY: (
+        6.4,
+        "thick valley mist and low fog blankets rolling across Sông Gâm",
+    ),
+    WeatherCondition.WINDY: (
+        6.2,
+        "strong highland gusts swaying the meadow grass and pine trees",
+    ),
+    WeatherCondition.DRIZZLING: (
+        6.0,
+        "fine mountain drizzle dampening the stone paths and roofs",
+    ),
+    WeatherCondition.RAIN: (
+        7.0,
+        "steady highland rain pattering across QL279 and the reservoir",
+    ),
+    WeatherCondition.SHOWERING: (
+        7.4,
+        "passing sun-shower with a vibrant double rainbow over the dam",
+    ),
+    WeatherCondition.THUNDERY: (
+        7.8,
+        "dark bruised storm clouds and distant rumbles of thunder",
+    ),
+    WeatherCondition.THUNDERSTORM: (
+        8.9,
+        "heavy thunderstorm with lightning flashes and torrential rain",
+    ),
+    WeatherCondition.SNOWY: (
+        8.4,
+        "rare highland snowfall frosting the roofs and pine canopies",
+    ),
+    WeatherCondition.BLIZZARD: (
+        9.2,
+        "intense mountain blizzard with swirling snow and freezing gusts",
+    ),
 }
 
 
@@ -116,7 +152,13 @@ def perceive_environment_3d(
                     z=zone.current_z,
                     landmark_id=state.current_landmark_id,
                     poignancy=zone.poignancy,
-                    keywords=[zone.zone_id, zone.species, "wildlife", "ecology", state.current_landmark_id],
+                    keywords=[
+                        zone.zone_id,
+                        zone.species,
+                        "wildlife",
+                        "ecology",
+                        state.current_landmark_id,
+                    ],
                 )
             )
 

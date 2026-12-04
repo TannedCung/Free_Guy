@@ -65,6 +65,7 @@ credentials/
 
 # Node / Frontend
 node_modules/
+.node_modules_root_backup/
 apps/web/.vite/
 apps/web/dist/
 apps/web/public/ghibli-kit/

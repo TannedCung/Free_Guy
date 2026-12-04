@@ -28,6 +28,12 @@ import {
   type World3DCanvasProps,
 } from '../world_shared/contracts'
 import { WorldHudShell } from '../world_shared/WorldHudShell'
+import { apiFetch } from '../api/client'
+import {
+  buildV2SimulationWsUrl,
+  UNITY_ADDRESSABLES_URL,
+  UNITY_BUILD_BASE_URL,
+} from '../config/env'
 import {
   installUnityWebAudioBridge,
   type UnityWebAudioBridgeHandle,
@@ -89,14 +95,6 @@ interface UnityCustomEventDetail {
   type: string
   payload: Record<string, unknown>
 }
-
-const UNITY_BUILD_BASE_URL = (
-  (import.meta.env.VITE_UNITY_BUILD_BASE_URL as string | undefined) || '/unity-build'
-).replace(/\/+$/, '')
-
-const UNITY_ADDRESSABLES_URL = (
-  (import.meta.env.VITE_UNITY_ADDRESSABLES_URL as string | undefined) || '/unity-addressables'
-).replace(/\/+$/, '')
 
 const UNITY_LOADER_URL = `${UNITY_BUILD_BASE_URL}/FreeGuyWeb.loader.js?v=2.11.0`
 
@@ -1057,24 +1055,45 @@ export default function UnityWorldHost({
     sendToBridge,
   ])
 
-  // Sync simulation context & FastAPI v2 WebSocket endpoint
+  // Sync simulation context & FastAPI v2 WebSocket endpoint using short-lived WS ticket
   useEffect(() => {
     if (status !== 'ready') return
+    let cancelled = false
     const targetSimId = simId || 'na-hang-3d'
-    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
-    const jwtToken = window.localStorage.getItem('access_token') || ''
-    const query = jwtToken ? `?token=${encodeURIComponent(jwtToken)}` : ''
-    const wsUrl = `${proto}//${window.location.host}/api/v2/simulations/${encodeURIComponent(targetSimId)}/ws${query}`
 
-    sendToBridge(
-      'SetSimulationContext',
-      JSON.stringify({
-        simId: targetSimId,
-        jwtToken,
-        wsUrl,
-        isSimAdmin,
-      }),
-    )
+    const syncContext = async () => {
+      let ticket = ''
+      if (simId) {
+        try {
+          const ticketRes = await apiFetch(
+            `/simulations/${encodeURIComponent(simId)}/ws-ticket/`,
+            { method: 'POST' },
+          )
+          if (ticketRes.ok) {
+            const body = (await ticketRes.json()) as { ticket?: string }
+            ticket = body.ticket || ''
+          }
+        } catch {
+          // Public/demo mode falls back to ticketless URL when allowed
+        }
+      }
+      if (cancelled) return
+      const wsUrl = buildV2SimulationWsUrl(targetSimId, ticket || undefined)
+      sendToBridge(
+        'SetSimulationContext',
+        JSON.stringify({
+          simId: targetSimId,
+          jwtToken: '',
+          wsUrl,
+          isSimAdmin,
+        }),
+      )
+    }
+
+    void syncContext()
+    return () => {
+      cancelled = true
+    }
   }, [status, simId, isSimAdmin, sendToBridge])
 
   // Forward legacy/parent agent list snapshots when provided by SimulatePage

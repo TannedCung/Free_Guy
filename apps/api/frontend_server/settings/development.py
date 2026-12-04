@@ -79,7 +79,10 @@ CSRF_TRUSTED_ORIGINS = _csrf_trusted_origins
 SESSION_COOKIE_SECURE = False
 CSRF_COOKIE_SECURE = False
 
-# Verbose logging for development
+# Email backend in local dev
+EMAIL_BACKEND = "django.core.mail.backends.console.EmailBackend"
+
+# Console logging for development (avoids stray ./django.log files)
 LOGGING = {
     "version": 1,
     "disable_existing_loggers": False,
@@ -89,20 +92,11 @@ LOGGING = {
     },
     "handlers": {
         "console": {"level": "DEBUG", "class": "logging.StreamHandler", "formatter": "verbose"},
-        "file_daily": {
-            "level": "DEBUG",
-            "class": "logging.handlers.TimedRotatingFileHandler",
-            "filename": "./django.log",
-            "when": "D",
-            "interval": 1,
-            "backupCount": 7,
-            "formatter": "verbose",
-        },
     },
     "loggers": {
-        "django": {"handlers": ["file_daily", "console"], "level": "DEBUG", "propagate": True},
-        "django.request": {"handlers": ["file_daily", "console"], "level": "INFO", "propagate": True},
-        "back_end": {"handlers": ["file_daily", "console"], "level": "DEBUG", "propagate": True},
-        "": {"handlers": ["file_daily", "console"], "level": "DEBUG", "propagate": True},
+        "django": {"handlers": ["console"], "level": "INFO", "propagate": True},
+        "django.request": {"handlers": ["console"], "level": "INFO", "propagate": True},
+        "back_end": {"handlers": ["console"], "level": "DEBUG", "propagate": True},
+        "": {"handlers": ["console"], "level": "INFO", "propagate": True},
     },
 }

@@ -100,8 +100,14 @@ def drop_character(request: Request, sim_id: str) -> Response:
     # Parse optional spawn tile from request body (e.g. {"x": 72, "y": 14})
     spawn_tile_raw = request.data.get("spawn_tile")
     if isinstance(spawn_tile_raw, dict):
-        spawn_x = int(spawn_tile_raw.get("x", 72))
-        spawn_y = int(spawn_tile_raw.get("y", 14))
+        try:
+            spawn_x = int(spawn_tile_raw.get("x", 72))
+            spawn_y = int(spawn_tile_raw.get("y", 14))
+        except (TypeError, ValueError):
+            return Response(
+                {"detail": "spawn_tile x and y must be integers."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
     else:
         spawn_x, spawn_y = 72, 14  # default safe tile in the_ville
 
@@ -261,29 +267,6 @@ def public_simulations(request: Request) -> Response:
     return Response({"simulations": [_sim_summary_from_orm(s) for s in qs]})
 
 
-@api_view(["PATCH"])
-@permission_classes([IsAuthenticated])
-def update_simulation(request: Request, sim_id: str) -> Response:
-    sim = _get_simulation(sim_id)
-    if sim is None:
-        return Response({"detail": f"Simulation '{sim_id}' not found."}, status=status.HTTP_404_NOT_FOUND)
-
-    if not _is_admin(sim, request.user):
-        return Response({"detail": "Only simulation admins can update settings."}, status=status.HTTP_403_FORBIDDEN)
-
-    if "visibility" in request.data:
-        visibility = request.data["visibility"]
-        valid = [c[0] for c in Simulation.Visibility.choices]
-        if visibility not in valid:
-            return Response(
-                {"visibility": [f"Must be one of: {', '.join(valid)}."]}, status=status.HTTP_400_BAD_REQUEST
-            )
-        sim.visibility = visibility
-        sim.save(update_fields=["visibility"])
-
-    return Response(_sim_summary_from_orm(sim))
-
-
 # ---------------------------------------------------------------------------
 # US-015: Simulation invite system
 # ---------------------------------------------------------------------------
@@ -379,9 +362,13 @@ def my_invites(request: Request) -> Response:
 @permission_classes([IsAuthenticated])
 def accept_invite(request: Request, membership_id: int) -> Response:
     try:
-        membership = SimulationMembership.objects.get(pk=membership_id, user=request.user)
+        membership = SimulationMembership.objects.get(
+            pk=membership_id,
+            user=request.user,
+            status=SimulationMembership.MemberStatus.INVITED,
+        )
     except SimulationMembership.DoesNotExist:
-        return Response({"detail": "Invite not found."}, status=status.HTTP_404_NOT_FOUND)
+        return Response({"detail": "Pending invite not found."}, status=status.HTTP_404_NOT_FOUND)
 
     membership.status = SimulationMembership.MemberStatus.ACTIVE
     membership.joined_at = timezone.now()
@@ -393,9 +380,13 @@ def accept_invite(request: Request, membership_id: int) -> Response:
 @permission_classes([IsAuthenticated])
 def decline_invite(request: Request, membership_id: int) -> Response:
     try:
-        membership = SimulationMembership.objects.get(pk=membership_id, user=request.user)
+        membership = SimulationMembership.objects.get(
+            pk=membership_id,
+            user=request.user,
+            status=SimulationMembership.MemberStatus.INVITED,
+        )
     except SimulationMembership.DoesNotExist:
-        return Response({"detail": "Invite not found."}, status=status.HTTP_404_NOT_FOUND)
+        return Response({"detail": "Pending invite not found."}, status=status.HTTP_404_NOT_FOUND)
 
     membership.status = SimulationMembership.MemberStatus.DECLINED
     membership.save(update_fields=["status"])

@@ -144,8 +144,12 @@ async def plan_next_action_3d(
             if sched_block and sched_block.landmark_id in world.landmarks:
                 cycle_order.insert(0, sched_block.landmark_id)
 
-            valid_cycle = [lid for lid in cycle_order if lid in world.landmarks] or landmark_ids
-            idx = (step_index + sum(ord(c) for c in identity.persona_id)) % len(valid_cycle)
+            valid_cycle = [
+                lid for lid in cycle_order if lid in world.landmarks
+            ] or landmark_ids
+            idx = (step_index + sum(ord(c) for c in identity.persona_id)) % len(
+                valid_cycle
+            )
             chosen_id = valid_cycle[idx]
             if chosen_id == current_landmark_id and len(valid_cycle) > 1:
                 chosen_id = valid_cycle[(idx + 1) % len(valid_cycle)]
@@ -158,14 +162,24 @@ async def plan_next_action_3d(
             )
             if chosen_id == identity.workplace_landmark_id:
                 act_state = ActivityState.ROUTINE
-            elif chosen_id in ("bldg_lakeview_cafe", "bldg_ql279_bakery_shop", "bldg_ql279_town_hall"):
+            elif chosen_id in (
+                "bldg_lakeview_cafe",
+                "bldg_ql279_bakery_shop",
+                "bldg_ql279_town_hall",
+            ):
                 act_state = ActivityState.SOCIALIZING
-            elif chosen_id in ("bldg_ben_thuyen_pavilion", "bldg_pac_ta_temple", "bldg_island_pavilion"):
+            elif chosen_id in (
+                "bldg_ben_thuyen_pavilion",
+                "bldg_pac_ta_temple",
+                "bldg_island_pavilion",
+            ):
                 act_state = ActivityState.EXPLORING
             else:
                 act_state = ActivityState.COMMUTING
 
-            fauna_ev = next((ev for ev in perceived_events if "wildlife" in ev.keywords), None)
+            fauna_ev = next(
+                (ev for ev in perceived_events if "wildlife" in ev.keywords), None
+            )
             fauna_suffix = f" while admiring {fauna_ev.subject}" if fauna_ev else ""
             if wx == WeatherCondition.SHOWERING:
                 fauna_suffix += " under the double rainbow"

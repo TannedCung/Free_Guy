@@ -148,7 +148,9 @@ class AdaptiveRetrievalScheduler:
         time_scale: float | None = None,
     ) -> None:
         if map_refresh_interval_s is not None:
-            self.cadence_config.map_refresh_interval_s = max(5.0, float(map_refresh_interval_s))
+            self.cadence_config.map_refresh_interval_s = max(
+                5.0, float(map_refresh_interval_s)
+            )
             self.next_map_refresh_at = self.last_map_refresh_at + timedelta(
                 seconds=self.cadence_config.map_refresh_interval_s
             )
@@ -198,7 +200,8 @@ class AdaptiveRetrievalScheduler:
         if self.transition_progress < 1.0:
             self.transition_progress = min(
                 1.0,
-                self.transition_progress + clamped_real_dt / max(0.2, self.transition_duration_s),
+                self.transition_progress
+                + clamped_real_dt / max(0.2, self.transition_duration_s),
             )
 
         if self.sim_time >= self.next_map_refresh_at:

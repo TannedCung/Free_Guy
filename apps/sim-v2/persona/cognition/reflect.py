@@ -10,7 +10,12 @@ from datetime import datetime
 from typing import Optional
 
 from ..memory.associative import AssociativeMemory
-from ..models import EnvironmentState3D, MemoryNodeType, PersonaIdentity, ReflectionInsight
+from ..models import (
+    EnvironmentState3D,
+    MemoryNodeType,
+    PersonaIdentity,
+    ReflectionInsight,
+)
 from .llm_client import StructuredLLMClient
 
 
@@ -22,7 +27,9 @@ async def generate_reflection(
     environment: Optional[EnvironmentState3D] = None,
     now: Optional[datetime] = None,
 ) -> Optional[ReflectionInsight]:
-    recent_events = [n for n in memory.nodes[-12:] if n.node_type != MemoryNodeType.THOUGHT]
+    recent_events = [
+        n for n in memory.nodes[-12:] if n.node_type != MemoryNodeType.THOUGHT
+    ]
     if len(recent_events) < 2:
         return None
 

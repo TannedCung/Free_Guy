@@ -376,7 +376,10 @@ class SimulationEngine:
                 backstory="Visiting Hồ Thủy Điện Tuyên Quang & Bản Tày to explore the highland valley.",
                 home_landmark_id=nearest_lm.id,
                 workplace_landmark_id="la_ca_quan_cafe",
-                daily_goals=["explore Hồ Thủy Điện Tuyên Quang", "chat with local villagers"],
+                daily_goals=[
+                    "explore Hồ Thủy Điện Tuyên Quang",
+                    "chat with local villagers",
+                ],
                 avatar_color="#f59e0b",
                 appearance=PersonaAppearance3D(
                     height_m=1.96,

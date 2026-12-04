@@ -18,9 +18,9 @@ export default function Map3DPage() {
 
   return (
     <Suspense fallback={<div className="w-screen h-screen bg-[#1c2d35]" />}>
-      {stage === 'turntable' ? (
+      {import.meta.env.DEV && stage === 'turntable' ? (
         <TurntableHarness />
-      ) : stage === 'style_gate' ? (
+      ) : import.meta.env.DEV && stage === 'style_gate' ? (
         <StyleGateHarness />
       ) : (
         <div className="relative w-screen h-screen overflow-hidden">
