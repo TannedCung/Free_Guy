@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { hydrateAaaLandmarkGroup } from '../SharedGlbAssetRegistry'
 import {
   KAZUO_OGA_PALETTE,
   type HeroObjectBuildResult,
@@ -1276,6 +1277,14 @@ export function createTayStiltHouseGroup(options?: {
 
   setCastReceiveShadow(root)
 
+  const stiltGlbFile =
+    variant === 'terracotta_tile'
+      ? 'tay_stilt_house_terracotta.glb'
+      : variant === 'homestay_lodge'
+        ? 'tay_stilt_house_homestay.glb'
+        : 'tay_stilt_house_nha_san.glb'
+  hydrateAaaLandmarkGroup(root, stiltGlbFile)
+
   return {
     spec: TAY_STILT_HOUSE_SCULPT_SPEC,
     group: root,
@@ -1634,6 +1643,7 @@ export function createLaCaQuanCafeGroup(): HeroObjectBuildResult {
   riversideCampfireCircle.add(brazierEmber)
 
   setCastReceiveShadow(root)
+  hydrateAaaLandmarkGroup(root, 'laca_quan_lakeview_cafe.glb')
 
   return {
     spec: RIVERSIDE_CAFE_SCULPT_SPEC,
@@ -1934,6 +1944,7 @@ export function createNaHangCampingClusterGroup(): HeroObjectBuildResult {
   }
 
   setCastReceiveShadow(root)
+  hydrateAaaLandmarkGroup(root, 'nahang_camping_cluster.glb')
 
   return {
     spec: RIVERSIDE_CAFE_SCULPT_SPEC,

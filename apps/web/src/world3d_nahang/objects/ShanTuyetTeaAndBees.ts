@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { hydrateAaaLandmarkGroup } from '../SharedGlbAssetRegistry'
 import {
   createGhibliGouacheMaterial,
   sampleTravelingWindGust,
@@ -1224,6 +1225,15 @@ export function createShanTuyetAncientTeaGroup(
   doorwaySocket.name = 'doorwaySocket'
   doorwaySocket.position.set(0.3, 0.2, 5.2)
   root.add(doorwaySocket)
+  hydrateAaaLandmarkGroup(root, 'cultural_craft_pavilion.glb', {
+    sharedUniforms: options?.sharedUniforms,
+    proceduralNodesToHide: [
+      workshop.pavilionGroup,
+      workshop.stoveGroup,
+      workshop.traysGroup,
+      workshop.tableAndSignGroup,
+    ],
+  })
 
   const namedNodes: Record<string, THREE.Object3D> = {
     stoneTerraceSkirtPad,

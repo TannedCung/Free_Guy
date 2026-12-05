@@ -20,6 +20,11 @@
  */
 import * as THREE from 'three'
 import {
+  disposeHydratedGlbClone,
+  hydrateAaaLandmarkGroup,
+} from '../SharedGlbAssetRegistry'
+import type { AaaAnimationController } from '../AaaGlbRuntime'
+import {
   sampleTravelingWindGust,
   type GhibliShaderUniforms,
 } from '../GhibliMaterials'
@@ -370,6 +375,16 @@ export function createWaterBuffaloRig(options: WaterBuffaloRigOptions = {}): Wat
     isCalf,
   })
 
+  let aaaBuffaloCtrl: AaaAnimationController | null = null
+  hydrateAaaLandmarkGroup(rig.root, 'fauna_water_buffalo.glb', {
+    sharedUniforms,
+    scale: (isCalf ? 0.62 : 1.0) * dioramaScale,
+    autoPlayMotion: 'idle',
+    onHydrated: (_clone, ctrl) => {
+      aaaBuffaloCtrl = ctrl
+    },
+  })
+
   return {
     group: rig.root,
     bodyGroup: rig.bodyGroup,
@@ -399,8 +414,16 @@ export function createWaterBuffaloRig(options: WaterBuffaloRigOptions = {}): Wat
     studioRig: rig,
     namedNodes: sculpted.namedNodes,
     getBehavioralState: () => activeState,
-    update,
+    update: (...args: Parameters<typeof update>) => {
+      update(...args)
+      const speedMps = args[2] ?? 0
+      if (aaaBuffaloCtrl) {
+        aaaBuffaloCtrl.setMotionState(speedMps > 0.12 ? 'move' : 'idle')
+      }
+    },
     dispose: () => {
+      rig.root.userData.__aaaDisposed = true
+      disposeHydratedGlbClone(rig.root.userData.__aaaGlbClone as THREE.Object3D | undefined)
       disposeFaunaTracker(sculpted.tracker)
     },
   }
@@ -497,6 +520,16 @@ export function createBacHaVillageDogRig(
     isPuppy,
   })
 
+  let aaaDogCtrl: AaaAnimationController | null = null
+  hydrateAaaLandmarkGroup(rig.root, 'fauna_bac_ha_dog.glb', {
+    sharedUniforms,
+    scale: (isPuppy ? 0.6 : 1.0) * dioramaScale,
+    autoPlayMotion: 'idle',
+    onHydrated: (_clone, ctrl) => {
+      aaaDogCtrl = ctrl
+    },
+  })
+
   return {
     group: rig.root,
     bodyGroup: rig.bodyGroup,
@@ -522,8 +555,16 @@ export function createBacHaVillageDogRig(
     studioRig: rig,
     namedNodes: sculpted.namedNodes,
     getBehavioralState: () => activeState,
-    update,
+    update: (...args: Parameters<typeof update>) => {
+      update(...args)
+      const speedMps = args[2] ?? 0
+      if (aaaDogCtrl) {
+        aaaDogCtrl.setMotionState(speedMps > 0.14 ? 'move' : 'idle')
+      }
+    },
     dispose: () => {
+      rig.root.userData.__aaaDisposed = true
+      disposeHydratedGlbClone(rig.root.userData.__aaaGlbClone as THREE.Object3D | undefined)
       disposeFaunaTracker(sculpted.tracker)
     },
   }
@@ -536,7 +577,21 @@ export function createBacHaVillageDogRig(
 export function createTonkinSnubNosedMonkeyRig(
   options: TonkinSnubNosedMonkeyOptions = {},
 ): TonkinSnubNosedMonkeyRigResult {
-  return buildTonkinSnubNosedMonkeyAtelierRig(options)
+  const res = buildTonkinSnubNosedMonkeyAtelierRig(options)
+  hydrateAaaLandmarkGroup(res.group, 'fauna_tonkin_monkey.glb', {
+    sharedUniforms: options.sharedUniforms,
+    scale: options.dioramaScale ?? 1.0,
+    autoPlayMotion: 'idle',
+  })
+  const origDispose = res.dispose
+  return {
+    ...res,
+    dispose: () => {
+      res.group.userData.__aaaDisposed = true
+      disposeHydratedGlbClone(res.group.userData.__aaaGlbClone as THREE.Object3D | undefined)
+      origDispose()
+    },
+  }
 }
 
 export function createTonkinMonkeyCanopyTroop(

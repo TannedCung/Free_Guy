@@ -19,6 +19,7 @@
  *    `'waving'` / `'conversing'` gestures, and natural syllable `talkIntensity` jaw motion).
  */
 import * as THREE from 'three'
+import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import rawKineticCorridors from '@regions/na_hang/kinetic_corridors.json' with { type: 'json' }
 import { KAZUO_OGA_PALETTE } from './contracts'
 import {
@@ -31,6 +32,7 @@ import {
 } from './GhibliMeshCoalescer'
 import {
   disposeHydratedGlbClone,
+  GHIBLI_KIT_BASE_URL,
   type SharedGlbAssetRegistry,
 } from './SharedGlbAssetRegistry'
 import type { RenderQualityTier } from '../utils/renderQuality'
@@ -54,6 +56,10 @@ import {
 } from './character_studio/CharacterStudioContracts'
 import { assembleCharacterInStudio } from './character_studio/SkeletonRigStudio'
 import { solveCharacterMotionZeroGC } from './character_studio/MotionEngine'
+import {
+  createVrmCharacterAdapter,
+  type VrmCharacterAdapter,
+} from './character_studio/VrmCharacterAdapter'
 import {
   EXTENDED_SIMULATION_ARCHETYPES,
   HERO_PERSONAS_CATALOG,
@@ -921,6 +927,7 @@ export interface AgentAvatarInstance {
   readonly persona: NaHangPersonaDef
   readonly motionSignature: HeroPersonaMotionSignature
   readonly characterRig: StudioCharacterRig
+  readonly vrmAdapter?: VrmCharacterAdapter | null
   readonly root: THREE.Group
   readonly bodyGroup: THREE.Group
   readonly headPivot: THREE.Group
@@ -988,6 +995,52 @@ export interface CreateNaHangAgentAvatarsOptions {
   isCaptureMode?: boolean
   /** Strictly false by default (`0` debug route lines visible by default) */
   showDebugRoutes?: boolean
+  /** Opt-in VRM 1.0 / rigged `.glb` URL for hero vertical-slice upgrade (falls back safely to procedural rig). */
+  vrmHeroAssetUrl?: string | null
+  /** Optional ordered fallback VRM URLs when `vrmHeroAssetUrl` fails. */
+  vrmHeroFallbackUrls?: readonly string[]
+  /** Persona ID receiving the opt-in VRM upgrade (defaults to first spawned persona when `vrmHeroAssetUrl` is set). */
+  vrmHeroPersonaId?: string | null
+  /** Optional custom GLTF loader hook for unit testing VRM hydration without network I/O. */
+  vrmLoadGltf?: (url: string) => Promise<GLTF>
+  /**
+   * Auto-upgrade all 16 Na Hang hero & cultural archetype personas to their skinned AAA `.glb`
+   * assets under `${aaaCastBaseUrl}/<slug>.glb` via `VrmCharacterAdapter` (default: enabled in
+   * real browsers, disabled in jsdom unless explicitly set true).
+   */
+  enableAaaCastGlbs?: boolean
+  /** Base URL serving deployed AAA cast GLBs (defaults to `GHIBLI_KIT_BASE_URL`). */
+  aaaCastBaseUrl?: string
+}
+
+/** Canonical mapping from Na Hang persona IDs to their locked 65-joint skinned AAA `.glb` files. */
+export const AAA_CAST_GLB_BY_PERSONA_ID: Readonly<Record<string, string>> = {
+  ba_hoa: 'ba_hoa_aaa_hero.glb',
+  nahang_elder_weaver: 'ba_hoa_aaa_hero.glb',
+  nahang_tay_weaver: 'nahang_tay_weaver.glb',
+  nahang_evn_inspector: 'nahang_evn_inspector.glb',
+  nahang_tay_schoolchild: 'nahang_tay_schoolchild.glb',
+  nahang_fisherman: 'nahang_fisherman.glb',
+  nahang_barista: 'nahang_barista.glb',
+  nahang_sketch_artist: 'nahang_sketch_artist.glb',
+  nahang_boat_skipper: 'nahang_boat_skipper.glb',
+  nahang_grid_tech: 'nahang_grid_tech.glb',
+  sim_archetype_red_dao_woman: 'sim_archetype_red_dao_woman.glb',
+  sim_archetype_shan_tea_harvester: 'sim_archetype_shan_tea_harvester.glb',
+  sim_archetype_hat_then_musician: 'sim_archetype_hat_then_musician.glb',
+  sim_archetype_ruou_distiller: 'sim_archetype_ruou_distiller.glb',
+  sim_archetype_dao_ritual_master: 'sim_archetype_dao_ritual_master.glb',
+  sim_archetype_flute_youth: 'sim_archetype_flute_youth.glb',
+  sim_archetype_blacksmith: 'sim_archetype_blacksmith.glb',
+}
+
+export function resolveAaaCastGlbUrl(
+  personaId: string,
+  baseUrl: string = GHIBLI_KIT_BASE_URL
+): string | null {
+  const filename = AAA_CAST_GLB_BY_PERSONA_ID[personaId]
+  if (!filename) return null
+  return `${baseUrl.replace(/\/+$/, '')}/${filename}`
 }
 
 export interface NaHangAgentAvatarsHandle {
@@ -1282,11 +1335,46 @@ export function createNaHangAgentAvatars(
       ? 'serving_phin_coffee'
       : 'locomotion'
 
+    const isJsdom =
+      typeof navigator !== 'undefined' && /jsdom/i.test(navigator.userAgent || '')
+    const enableAaaCast = opts.enableAaaCastGlbs ?? !isJsdom
+    const isVrmHeroTarget =
+      Boolean(opts.vrmHeroAssetUrl) &&
+      (opts.vrmHeroPersonaId ? persona.id === opts.vrmHeroPersonaId : idx === 0)
+    const aaaCastUrl =
+      !isVrmHeroTarget && enableAaaCast
+        ? resolveAaaCastGlbUrl(persona.id, opts.aaaCastBaseUrl ?? GHIBLI_KIT_BASE_URL)
+        : null
+    const resolvedVrmUrl = isVrmHeroTarget ? opts.vrmHeroAssetUrl ?? null : aaaCastUrl
+
+    let vrmAdapter: VrmCharacterAdapter | null = null
+    if (resolvedVrmUrl) {
+      vrmAdapter = createVrmCharacterAdapter({
+        spec: persona.appearance,
+        existingProceduralRig: built.studioRig,
+        buildOptions: {
+          id: persona.id,
+          seed: idx * 37 + 19,
+          dioramaScale: PERSONA_DIORAMA_SCALE,
+          sharedUniforms: reg.sharedUniforms,
+        },
+        assetUrl: resolvedVrmUrl,
+        fallbackAssetUrls: isVrmHeroTarget ? opts.vrmHeroFallbackUrls : undefined,
+        expression: persona.appearance.face.expression,
+        loadGltf: opts.vrmLoadGltf,
+      })
+      built.root.add(vrmAdapter.root)
+      if (!reg.childDisposers) reg.childDisposers = []
+      const adapterRef = vrmAdapter
+      reg.childDisposers.push(() => adapterRef.dispose())
+    }
+
     const inst: AgentAvatarInstance = {
       id: persona.id,
       persona,
       motionSignature,
       characterRig: built.studioRig,
+      vrmAdapter,
       root: built.root,
       bodyGroup: built.bodyGroup,
       headPivot: built.headPivot,
@@ -1894,7 +1982,11 @@ export function createNaHangAgentAvatars(
       _motionParams.talkIntensity = talkIntensity
       _motionParams.skipMicroBones = Boolean(camera) && !isSelected && distSq > 22 * 22
 
-      solveCharacterMotionZeroGC(av.characterRig, _motionParams)
+      if (av.vrmAdapter && av.vrmAdapter.mode !== 'procedural_fallback') {
+        av.vrmAdapter.update(_motionParams)
+      } else {
+        solveCharacterMotionZeroGC(av.characterRig, _motionParams)
+      }
 
       // Extra forward-velocity rotor coupling for Bé Hà's 6-vane bamboo pinwheel
       if (av.pinwheelRotor && sig.pinwheelVelocitySpinGain > 0 && stepDt > 0) {

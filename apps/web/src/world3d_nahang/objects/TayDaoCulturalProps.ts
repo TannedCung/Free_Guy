@@ -1,5 +1,10 @@
 import * as THREE from 'three'
 import {
+  disposeHydratedGlbClone,
+  hydrateAaaLandmarkGroup,
+} from '../SharedGlbAssetRegistry'
+import type { AaaAnimationController } from '../AaaGlbRuntime'
+import {
   KAZUO_OGA_PALETTE,
   type HeroObjectBuildResult,
   type ObjectSculptSpec,
@@ -876,6 +881,15 @@ export function createTayWaterwheelGroup(
   enableShadows(group, true, true)
   pouringWaterArcDroplets.castShadow = false
 
+  let aaaWheelAnimCtrl: AaaAnimationController | null = null
+  hydrateAaaLandmarkGroup(group, 'tay_waterwheel_cluster.glb', {
+    sharedUniforms: options.sharedUniforms,
+    autoPlayMotion: 'Spin_Steady',
+    onHydrated: (_clone, ctrl) => {
+      aaaWheelAnimCtrl = ctrl
+    },
+  })
+
   return {
     spec: TAY_WATERWHEEL_SCULPT_SPEC,
     group,
@@ -893,12 +907,17 @@ export function createTayWaterwheelGroup(
         currentAngle += baseOmega * currentFlowFactor * flowDir * clampedDt
         wheelRotor.rotation.z = currentAngle
         dropPhaseAccum = (dropPhaseAccum + 1.35 * currentFlowFactor * clampedDt) % 1
+        if (aaaWheelAnimCtrl) {
+          aaaWheelAnimCtrl.setTimeScale(Math.max(0.0, currentFlowFactor))
+        }
       }
       const gust = sampleTravelingWindGust(options.worldX ?? 0, options.worldZ ?? 0, elapsed)
       lanternNode.rotation.z = Math.sin(elapsed * 2.1) * 0.06 * gust
       updateDrops(dropPhaseAccum, currentFlowFactor)
     },
     dispose(): void {
+      group.userData.__aaaDisposed = true
+      disposeHydratedGlbClone(group.userData.__aaaGlbClone as THREE.Object3D | undefined)
       disposeGroupResources(group)
     },
   }
@@ -1600,6 +1619,9 @@ export function createThoCamBrocadeWorkshopGroup(
   group.add(indigoDyeVats)
 
   enableShadows(group, true, true)
+  hydrateAaaLandmarkGroup(group, 'tho_cam_brocade_workshop.glb', {
+    sharedUniforms: options.sharedUniforms,
+  })
 
   return {
     spec: THO_CAM_WORKSHOP_SCULPT_SPEC,
@@ -1614,6 +1636,8 @@ export function createThoCamBrocadeWorkshopGroup(
       weaverLantern.rotation.z = Math.sin(elapsed * 2.1) * 0.065 * gust
     },
     dispose(): void {
+      group.userData.__aaaDisposed = true
+      disposeHydratedGlbClone(group.userData.__aaaGlbClone as THREE.Object3D | undefined)
       disposeGroupResources(group)
     },
   }
