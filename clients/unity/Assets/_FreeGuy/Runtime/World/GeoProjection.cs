@@ -49,7 +49,7 @@ namespace FreeGuy.World
                 : 111320.0 * Math.Cos(meta.center_lat * Math.PI / 180.0);
             WorldWidthM = meta.world_width_m > 1f ? meta.world_width_m : 1440.0f;
             WorldDepthM = meta.world_depth_m > 1f ? meta.world_depth_m : 1120.0f;
-            UseTanhWarp = meta.projection_mode != "metric_1_to_1";
+            UseTanhWarp = meta.projection_mode != "metric_1to1" && meta.projection_mode != "metric_1_to_1";
             WarpX = meta.warp_x.knee_m > 1f ? meta.warp_x : WarpAxisSpec.DefaultX;
             WarpZ = meta.warp_z.knee_m > 1f ? meta.warp_z : WarpAxisSpec.DefaultZ;
         }

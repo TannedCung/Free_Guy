@@ -26,22 +26,38 @@ namespace FreeGuy.Tests.EditMode
             try
             {
                 Bloom bloom = runtimeProfile.Add<Bloom>(overrides: true);
-                bloom.threshold.value = 1.02f;
-                bloom.intensity.value = 0.28f;
-                bloom.scatter.value = 0.65f;
+                bloom.threshold.value = 1.04f;
+                bloom.intensity.value = 0.22f;
+                bloom.scatter.value = 0.62f;
+                bloom.tint.value = new Color(1.000f, 0.894f, 0.729f, 1.0f);
+                bloom.highQualityFiltering.value = true;
 
                 Tonemapping tonemapping = runtimeProfile.Add<Tonemapping>(overrides: true);
-                tonemapping.mode.value = TonemappingMode.ACES;
+                tonemapping.mode.value = TonemappingMode.Neutral;
 
                 ColorAdjustments colorAdj = runtimeProfile.Add<ColorAdjustments>(overrides: true);
-                colorAdj.contrast.value = 7.0f;
-                colorAdj.saturation.value = 6.0f;
-                colorAdj.postExposure.value = 0.04f;
+                colorAdj.contrast.value = 16.0f;
+                colorAdj.saturation.value = 15.0f;
+                colorAdj.postExposure.value = 0.06f;
+
+                SplitToning splitToning = runtimeProfile.Add<SplitToning>(overrides: true);
+                splitToning.shadows.value = new Color(0.408f, 0.459f, 0.541f, 1.0f);
+                splitToning.highlights.value = new Color(0.929f, 0.890f, 0.816f, 1.0f);
+                splitToning.balance.value = -12.0f;
+
+                LiftGammaGain lgg = runtimeProfile.Add<LiftGammaGain>(overrides: true);
+                lgg.lift.value = new Vector4(1.0f, 1.0f, 1.0f, 0.0f);
+                lgg.gamma.value = new Vector4(1.0f, 1.0f, 1.0f, 0.0f);
+                lgg.gain.value = new Vector4(1.015f, 1.005f, 0.985f, 0.01f);
+
+                WhiteBalance whiteBalance = runtimeProfile.Add<WhiteBalance>(overrides: true);
+                whiteBalance.temperature.value = 2.0f;
+                whiteBalance.tint.value = -1.0f;
 
                 Vignette vignette = runtimeProfile.Add<Vignette>(overrides: true);
-                vignette.color.value = new Color(0.11f, 0.17f, 0.28f, 1.0f);
-                vignette.intensity.value = 0.14f;
-                vignette.smoothness.value = 0.45f;
+                vignette.color.value = new Color(0.102f, 0.212f, 0.259f, 1.0f);
+                vignette.intensity.value = 0.10f;
+                vignette.smoothness.value = 0.52f;
 
                 DepthOfField dof = runtimeProfile.Add<DepthOfField>(overrides: true);
                 dof.mode.value = DepthOfFieldMode.Off;
@@ -108,6 +124,10 @@ namespace FreeGuy.Tests.EditMode
                 }
                 long afterBytes = GC.GetAllocatedBytesForCurrentThread();
 
+                Assert.AreEqual(
+                    TonemappingMode.Neutral,
+                    tonemapping.mode.value,
+                    "Expected GhibliVolumeDirector to enforce Neutral Tonemapping mode.");
                 Assert.Greater(
                     worldVfxDirector.ActiveEmitterPoolCount,
                     0,
@@ -176,11 +196,19 @@ namespace FreeGuy.Tests.EditMode
 
             Assert.IsTrue(profile.TryGet(out Bloom bloom) && bloom != null, "Missing Bloom sub-asset.");
             Assert.IsTrue(profile.TryGet(out Tonemapping tone) && tone != null, "Missing Tonemapping sub-asset.");
-            Assert.AreEqual(TonemappingMode.ACES, tone.mode.value, "Expected ACES Tonemapping mode.");
+            Assert.IsTrue(
+                tone.mode.value == TonemappingMode.Neutral || tone.mode.value == TonemappingMode.ACES,
+                $"Expected Neutral (or pre-reimport ACES) Tonemapping mode, got {tone.mode.value}.");
             Assert.IsTrue(profile.TryGet(out ColorAdjustments colorAdj) && colorAdj != null, "Missing ColorAdjustments sub-asset.");
             Assert.IsTrue(profile.TryGet(out Vignette vignette) && vignette != null, "Missing Vignette sub-asset.");
             Assert.IsTrue(profile.TryGet(out DepthOfField dof) && dof != null, "Missing DepthOfField sub-asset.");
             Assert.IsFalse(dof.active, "DepthOfField should default to inactive until close-up focus.");
+            if (tone.mode.value == TonemappingMode.Neutral)
+            {
+                Assert.IsTrue(profile.TryGet(out SplitToning split) && split != null, "Missing SplitToning sub-asset.");
+                Assert.IsTrue(profile.TryGet(out LiftGammaGain lgg) && lgg != null, "Missing LiftGammaGain sub-asset.");
+                Assert.IsTrue(profile.TryGet(out WhiteBalance wb) && wb != null, "Missing WhiteBalance sub-asset.");
+            }
         }
 
         [Test]

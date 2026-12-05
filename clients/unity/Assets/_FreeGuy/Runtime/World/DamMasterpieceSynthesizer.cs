@@ -9,7 +9,7 @@ namespace FreeGuy.World
     /// Tuyên Quang (Na Hang) 342 MW CFRD Dam, 6-Buttress Concrete Gravity Intake Headwall,
     /// Smooth-Walled 4-Bay / 8-Deep-Sluice Ski-Jump Spillway, 3D Parabolic Airborne Whitewater Jet,
     /// 64-Puff Billowing Vapor Plume, Quarry-Granite 3D Boulder-Relieved CFRD Embankment,
-    /// and 4-Tier NW Canyon Excavation Retaining Benches + Stone-Pitched Dividing Mole.
+    /// Grounded NW Plunge-Pool Shoreline Concrete/Riprap Revetment Apron &amp; Stone-Pitched Dividing Mole.
     /// </summary>
     public static class DamMasterpieceSynthesizer
     {
@@ -71,9 +71,6 @@ namespace FreeGuy.World
         private static readonly Color32 ColBuffLimestone      = GhibliMeshBuilder.Hex("#cbb896");
 
         private static readonly Color32 ColMeadowGrass        = GhibliMeshBuilder.Hex("#7db946");
-        private static readonly Color32 ColMeadowRich         = GhibliMeshBuilder.Hex("#619b39");
-        private static readonly Color32 ColShrubEmerald       = GhibliMeshBuilder.Hex("#589e42");
-        private static readonly Color32 ColShrubChartreuse    = GhibliMeshBuilder.Hex("#86c44c");
         private static readonly Color32 ColMossCrevice        = GhibliMeshBuilder.Hex("#5c7d4d");
 
         private static readonly Color32 ColAmberWindow        = GhibliMeshBuilder.Hex("#ffbf5e", nightGlow: 225);
@@ -1619,14 +1616,13 @@ namespace FreeGuy.World
             Vector3 weirRight,
             float botY)
         {
-            // Left (NW, +weirRight) & Right (SE, -weirRight) smooth lofted concrete plunge-pool training wing walls
+            // Left (NW, +weirRight) short structural flip-bucket cheek wing handing off smoothly into the
+            // terrain-grounded curved NW plunge-pool shoreline revetment apron (zero floating concrete jetty!)
             (float sDown, float nwLat, float topY, float slopeW)[] nwSt =
             {
-                (-2.0f, lipHalfW + 1.8f, 56.5f, 3.0f),
-                (14.0f, lipHalfW + 5.8f, 52.0f, 4.8f),
-                (38.0f, lipHalfW + 11.5f, 49.5f, 6.8f),
-                (72.0f, lipHalfW + 15.8f, 47.8f, 8.8f),
-                (112.0f, lipHalfW + 18.2f, 46.5f, 10.2f)
+                (-3.0f, lipHalfW + 1.8f, 56.5f, 3.0f),
+                ( 2.5f, lipHalfW + 3.2f, 54.4f, 3.8f),
+                ( 8.5f, lipHalfW + 5.2f, 52.2f, 4.8f)
             };
             Vector3[][] nwRings = new Vector3[nwSt.Length][];
             Color32[] nwCols = new Color32[nwSt.Length];
@@ -1634,11 +1630,11 @@ namespace FreeGuy.World
             {
                 var st = nwSt[i];
                 Vector3 crIn = new Vector3(lipCenter.x, st.topY, lipCenter.z) + flowFwd * st.sDown + weirRight * st.nwLat;
-                Vector3 crBk = crIn + weirRight * 4.8f;
+                Vector3 crBk = crIn + weirRight * 4.2f;
                 Vector3 pToe = new Vector3(crIn.x, botY, crIn.z) - weirRight * st.slopeW;
-                Vector3 hToe = new Vector3(crBk.x, botY, crBk.z) + weirRight * 3.2f;
+                Vector3 hToe = new Vector3(crBk.x, botY, crBk.z) + weirRight * 3.0f;
                 nwRings[i] = new[] { pToe, hToe, crBk, crIn };
-                nwCols[i] = i <= 2 ? ColConcreteSunlit : ColConcreteWeathered;
+                nwCols[i] = ColConcreteSunlit;
             }
             conc.AddLoftedCrossSections(nwRings, nwCols, capStart: true, capEnd: true);
 
@@ -3189,7 +3185,7 @@ namespace FreeGuy.World
         }
 
         // =====================================================================
-        // 4. TIERED NW CANYON EXCAVATION RETAINING BENCHES & STONE-PITCHED MOLE
+        // 4. NW PLUNGE-POOL SHORELINE REVETMENT APRON, ROCK-CUT COLLAR & MOLE
         // =====================================================================
 
         public static Mesh BuildNwExcavationBenchesAndDividingMoleMesh(
@@ -3212,22 +3208,26 @@ namespace FreeGuy.World
         {
             GhibliMeshBuilder b = new GhibliMeshBuilder();
 
-            AppendNwFourTierExcavationBenches(b, spillway, hyd, sampler);
+            AppendNwShorelineRevetmentAndRockCutCollar(b, spillway, hyd, sampler);
             AppendStonePitchedDividingMole(b, dividingMoleXZ, hyd);
 
             return b.ToMesh("NwExcavationBenchesAndDividingMole_Mesh");
         }
 
-        private static void AppendNwFourTierExcavationBenches(
+        /// <summary>
+        /// Authentic real-world NW spillway civil detail (replacing synthetic multi-tier green lawn terraces):
+        /// (a) A clean, terrain-grounded low sloped concrete/riprap revetment apron hugging the NW plunge-pool
+        ///     shoreline and curving smoothly around the plunge-pool head into the NW spillway training wall,
+        ///     with skirts buried cleanly below waterline and terrain (zero floating edges).
+        /// (b) A modest weathered concrete/granite rock-cut toe collar strictly along the outer base of the
+        ///     NW spillway chute training wall so the natural DEM rock-cut slope and lush forest show organically.
+        /// </summary>
+        private static void AppendNwShorelineRevetmentAndRockCutCollar(
             GhibliMeshBuilder b,
             SpillwayManifest sp,
             HydraulicDatumManifest hyd,
             WorldHeightSampler sampler)
         {
-            // Covers the entire bald melted-brown NW hillside to the left of the Spillway in dam_spillway.png
-            // (sAlong = -10m .. +212m, latNW = inner chute/plunge rim -> +148m into the mountain bluff)
-            // with 4 sculpted concrete/stone-masonry stepped retaining walls, lush green grass planter berms,
-            // concrete V-stormwater drainage chutes, and galvanized safety railings (matching ref_02.jpg & ref_05.jpg!).
             Vector2 weirOriginXZ = (sp != null && sp.weir_center_xz != null && sp.weir_center_xz.Length >= 2)
                 ? new Vector2(sp.weir_center_xz[0], sp.weir_center_xz[1])
                 : new Vector2(-103.02f, 154.59f);
@@ -3240,201 +3240,286 @@ namespace FreeGuy.World
             float weirW = (sp != null && sp.weir_width_m > 20f) ? sp.weir_width_m : 91.1f;
             float lipW  = (sp != null && sp.chute_end_width_m > 15f) ? sp.chute_end_width_m : 52.0f;
             float chuteLen = (sp != null && sp.chute_length_m > 40f) ? sp.chute_length_m : 139.54f;
+            float tailraceY = hyd != null ? hyd.tailrace_water_y : 42.0f;
+            float weirY = hyd != null ? hyd.spillway_weir_y : 89.5f;
 
-            // Build a 19-station x 4-tier terrain-hugging stepped retaining terrace grid
-            const int nAlong = 19;
-            const int nTiers = 4;
-            const float skirtBotY = 31.0f;
+            Vector3 weirOrigin = new Vector3(weirOriginXZ.x, 0f, weirOriginXZ.y);
+            float lipHalfW = lipW * 0.5f;
+            const float subToeY = 32.0f;
+            float waterlineY = tailraceY + 0.72f;
 
-            // Camera sightline guard from dam_spillway preset (-305.63, 108.0, -155.18) -> lip NW corner (-199.0, 53.5, 50.0)
-            Vector3 camSpillway = new Vector3(-305.63f, 108.0f, -155.18f);
-            Vector3 lipNwTarget = new Vector3(-199.0f, 52.5f, 50.0f);
-            Vector2 sightAB = new Vector2(lipNwTarget.x - camSpillway.x, lipNwTarget.z - camSpillway.z);
-            float sightLenSq = Mathf.Max(1f, sightAB.sqrMagnitude);
-
-            float EvaluateBenchElevation(float wx, float wz, float nominalY, float latOffset)
+            // Helper: probe exact DEM shoreline crossing (y >= tailraceY) along +nwDir at station sM
+            float ProbeShorelineLat(float sM, float fallbackLat)
             {
-                float demY = sampler != null ? sampler.SampleTerrainHeight(wx, wz) : nominalY;
-                // Ensure retaining tier always clears raw DEM by >= 1.15m so ZERO brown dirt pokes through!
-                float y = Mathf.Max(nominalY, demY + 1.15f);
-
-                // Near the foreground camera-to-flip-bucket sightline corridor, hug closely to DEM + 0.85m so lip stays 100% clear!
-                Vector2 relCam = new Vector2(wx - camSpillway.x, wz - camSpillway.z);
-                float tRay = Vector2.Dot(relCam, sightAB) / sightLenSq;
-                if (tRay > 0.25f && tRay < 1.05f)
+                if (sampler == null) return fallbackLat;
+                float bestLat = fallbackLat;
+                for (float lat = lipHalfW + 10.0f; lat <= 78.0f; lat += 1.5f)
                 {
-                    Vector2 closest = new Vector2(camSpillway.x, camSpillway.z) + sightAB * tRay;
-                    float distToRay = Vector2.Distance(new Vector2(wx, wz), closest);
-                    if (distToRay < 26.0f && latOffset < 78.0f)
+                    Vector3 p = weirOrigin + flowFwd * sM + nwDir * lat;
+                    float h = sampler.SampleTerrainHeight(p.x, p.z);
+                    if (h >= tailraceY + 0.15f)
                     {
-                        float rayCeiling = Mathf.Lerp(camSpillway.y, lipNwTarget.y, tRay) - 2.6f;
-                        if (demY + 0.85f < rayCeiling)
-                        {
-                            y = Mathf.Min(y, Mathf.Max(demY + 0.88f, rayCeiling));
-                        }
-                        else
-                        {
-                            y = demY + 0.72f;
-                        }
+                        bestLat = lat;
+                        break;
                     }
                 }
-                return y;
+                return Mathf.Clamp(bestLat, lipHalfW + 12.0f, 74.0f);
             }
 
-            Vector3[,] wallBase = new Vector3[nAlong, nTiers];
-            Vector3[,] wallTop  = new Vector3[nAlong, nTiers];
-            Vector3[,] bermBack = new Vector3[nAlong, nTiers];
+            // -----------------------------------------------------------------
+            // A. Curved Grounded NW Plunge-Pool Shoreline Concrete/Riprap Revetment Apron
+            //    Curves seamlessly from NW flip-bucket cheek (s = chuteLen - 2m, lat = lipHalfW + 3m)
+            //    around the rounded plunge-pool head into the NW plunge-pool shoreline (out to s = chuteLen + 118m).
+            // -----------------------------------------------------------------
+            const int nRev = 30;
+            float[] revS = new float[nRev];
+            float[] revShoreLat = new float[nRev];
+            float[] revApronWidth = new float[nRev];
 
-            for (int i = 0; i < nAlong; i++)
+            float headShoreLat = ProbeShorelineLat(chuteLen + 18.0f, 51.0f);
+            for (int i = 0; i < nRev; i++)
             {
-                float uAlong = i / (float)(nAlong - 1);
-                float sM = Mathf.Lerp(-8.0f, 212.0f, uAlong);
-
-                // Inner edge tracks just outside the Spillway NW Training Wall & NW Plunge-Pool Revetment!
-                float innerLat;
-                if (sM <= chuteLen)
+                if (i <= 7)
                 {
-                    float tCh = Mathf.Clamp01(sM / chuteLen);
-                    innerLat = Mathf.Lerp(weirW * 0.5f, lipW * 0.5f, tCh) + 4.2f;
+                    // Smooth curved plunge-pool head apron wrapping from NW spillway cheek wall to the NW bank
+                    float tCurve = i / 7.0f;
+                    float easeOut = 1.0f - (1.0f - tCurve) * (1.0f - tCurve);
+                    revS[i] = Mathf.Lerp(chuteLen - 2.0f, chuteLen + 19.0f, tCurve * tCurve * 0.35f + tCurve * 0.65f);
+                    revShoreLat[i] = Mathf.Lerp(lipHalfW + 3.2f, headShoreLat, easeOut);
+                    revApronWidth[i] = Mathf.Lerp(6.2f, 9.6f, Mathf.Sin(tCurve * Mathf.PI * 0.85f));
                 }
                 else
                 {
-                    float tPl = Mathf.Clamp01((sM - chuteLen) / 72.0f);
-                    innerLat = lipW * 0.5f + Mathf.Lerp(5.5f, 18.5f, tPl);
-                }
-
-                // Nominal stepped canyon bench elevations descending gently downstream like ref_02.jpg!
-                float[] nominalYs =
-                {
-                    Mathf.Lerp(74.0f, 49.5f, uAlong),
-                    Mathf.Lerp(82.5f, 60.5f, uAlong),
-                    Mathf.Lerp(90.5f, 72.0f, uAlong),
-                    Mathf.Lerp(98.5f, 84.5f, uAlong)
-                };
-                float[] tierStepSpans = { 21.0f, 25.0f, 28.0f, 34.0f };
-
-                float curLat = innerLat;
-                float prevTopY = skirtBotY;
-
-                for (int t = 0; t < nTiers; t++)
-                {
-                    float wallTopLat = curLat + (t == 0 ? 3.5f : 5.2f);
-                    float bermBackLat = wallTopLat + tierStepSpans[t];
-
-                    Vector3 xzBase = new Vector3(weirOriginXZ.x, 0f, weirOriginXZ.y) + flowFwd * sM + nwDir * curLat;
-                    Vector3 xzTop  = new Vector3(weirOriginXZ.x, 0f, weirOriginXZ.y) + flowFwd * sM + nwDir * wallTopLat;
-                    Vector3 xzBack = new Vector3(weirOriginXZ.x, 0f, weirOriginXZ.y) + flowFwd * sM + nwDir * bermBackLat;
-
-                    float yTop  = EvaluateBenchElevation(xzTop.x, xzTop.z, nominalYs[t], wallTopLat);
-                    float yBack = EvaluateBenchElevation(xzBack.x, xzBack.z, nominalYs[t] + 1.4f, bermBackLat);
-                    if (t > 0 && yTop < prevTopY + 2.4f)
-                    {
-                        yTop = prevTopY + 2.4f;
-                    }
-                    if (yBack < yTop + 0.25f)
-                    {
-                        yBack = yTop + 0.25f;
-                    }
-
-                    float yBase = (t == 0) ? skirtBotY : (prevTopY - 1.2f);
-                    wallBase[i, t] = new Vector3(xzBase.x, yBase, xzBase.z);
-                    wallTop[i, t]  = new Vector3(xzTop.x,  yTop,  xzTop.z);
-                    bermBack[i, t] = new Vector3(xzBack.x, yBack, xzBack.z);
-
-                    prevTopY = yBack;
-                    curLat = bermBackLat - 0.6f; // Slight overlap so zero seam ever appears between tiers!
+                    // Straight-to-gentle SW shoreline run hugging the compiled DEM 42.0m waterline contour
+                    float tBank = (i - 7) / (float)(nRev - 8);
+                    float sM = Mathf.Lerp(chuteLen + 23.0f, chuteLen + 118.0f, tBank);
+                    revS[i] = sM;
+                    float fallback = Mathf.Lerp(headShoreLat, 59.5f, tBank);
+                    revShoreLat[i] = ProbeShorelineLat(sM, fallback);
+                    revApronWidth[i] = Mathf.Lerp(8.8f, 6.2f, tBank);
                 }
             }
 
-            Vector3 faceOutHint = -nwDir + Vector3.up * 0.45f; // Faces SE toward spillway & camera!
-
-            for (int i = 0; i < nAlong - 1; i++)
+            // 3-pass smoothing on shoreline lateral offset beyond the flip-bucket tie-in so concrete joints stay crisp
+            float[] tmpLat = new float[nRev];
+            for (int pass = 0; pass < 3; pass++)
             {
-                for (int t = 0; t < nTiers; t++)
+                tmpLat[0] = revShoreLat[0];
+                tmpLat[nRev - 1] = revShoreLat[nRev - 1];
+                for (int i = 1; i < nRev - 1; i++)
                 {
-                    Vector3 wb0 = wallBase[i, t], wb1 = wallBase[i + 1, t];
-                    Vector3 wt0 = wallTop[i, t],  wt1 = wallTop[i + 1, t];
-                    Vector3 bb0 = bermBack[i, t], bb1 = bermBack[i + 1, t];
+                    tmpLat[i] = revShoreLat[i - 1] * 0.25f + revShoreLat[i] * 0.50f + revShoreLat[i + 1] * 0.25f;
+                }
+                Array.Copy(tmpLat, revShoreLat, nRev);
+            }
 
-                    // 1. Battered Coursed Stone-Masonry / Concrete Panel Retaining Wall Face (2 courses per tier + 3D boulders!)
-                    Color32 topStone = (t % 2 == 0) ? ColConcreteMid : ColGraniteSilverLight;
-                    Color32 botStone = (t == 0) ? ColConcreteWaterline : ColGraniteSlateDark;
-                    Vector3 wm0 = Vector3.Lerp(wt0, wb0, 0.52f);
-                    Vector3 wm1 = Vector3.Lerp(wt1, wb1, 0.52f);
+            Vector3[] pSubToe = new Vector3[nRev];
+            Vector3[] pWater  = new Vector3[nRev];
+            Vector3[] pCrestF = new Vector3[nRev];
+            Vector3[] pCrestB = new Vector3[nRev];
+            Vector3[] pSkirtB = new Vector3[nRev];
 
-                    b.AddRibbonQuad(wm0, wm1, wt1, wt0, ColGraniteMid, ColGraniteMid, topStone, topStone,
-                        Vector2.zero, Vector2.right, Vector2.one, Vector2.up, faceOutHint);
-                    b.AddRibbonQuad(wb0, wb1, wm1, wm0, botStone, botStone, ColGraniteMid, ColGraniteMid,
-                        Vector2.zero, Vector2.right, Vector2.one, Vector2.up, faceOutHint);
+            for (int i = 0; i < nRev; i++)
+            {
+                float u = i / (float)(nRev - 1);
+                Vector3 baseLine = weirOrigin + flowFwd * revS[i];
 
-                    // Scatter 3D beveled quarry boulders across retaining stone faces
-                    ScatterTierQuarryBoulders(b, wt0, wt1, wm0, wm1, faceOutHint, count: 2, seedBase: i * 41 + t * 13 + 5);
+                float waterLat = revShoreLat[i] - 0.8f;
+                float toeLat   = waterLat - 7.8f;
+                float crestFLat = revShoreLat[i] + revApronWidth[i];
+                float crestBLat = crestFLat + 2.45f;
+                float skirtBLat = crestBLat + 3.4f;
 
-                    // 2. Lush Studio Ghibli Green Grass Planter Berm on top of each stepped excavation bench (ref_02.jpg & ref_05.jpg!)
-                    Color32 grassIn  = (t >= 2) ? ColMeadowRich : ColMeadowGrass;
-                    Color32 grassOut = (t >= 1) ? ColMeadowRich : ColMeadowGrass;
-                    b.AddRibbonQuad(wt0, wt1, bb1, bb0, grassIn, grassIn, grassOut, grassOut,
-                        Vector2.zero, Vector2.right, Vector2.one, Vector2.up, Vector3.up);
+                Vector3 xzToe    = baseLine + nwDir * toeLat;
+                Vector3 xzWater  = baseLine + nwDir * waterLat;
+                Vector3 xzCrestF = baseLine + nwDir * crestFLat;
+                Vector3 xzCrestB = baseLine + nwDir * crestBLat;
+                Vector3 xzSkirtB = baseLine + nwDir * skirtBLat;
 
-                    // 3. Crisp White Concrete Berm Coping Curb Gutter + Galvanized Safety Railing along bench rim!
-                    Vector3 rimSeg = wt1 - wt0;
-                    float rimLen = rimSeg.magnitude;
-                    if (rimLen > 0.3f)
+                float demF = sampler != null ? sampler.SampleTerrainHeight(xzCrestF.x, xzCrestF.z) : (tailraceY + 5.2f);
+                float demB = sampler != null ? sampler.SampleTerrainHeight(xzCrestB.x, xzCrestB.z) : (demF + 0.8f);
+
+                // Smoothly tie crest height into the 52.2m flip-bucket cheek at i=0, then settle to a low grounded
+                // ~46.0m..49.0m shoreline revetment apron hugging the natural bank (and tapering cleanly at the SW end)
+                float cheekBlend = 1.0f - Mathf.SmoothStep(0.0f, 0.22f, u);
+                float tailTaper  = 1.0f - Mathf.SmoothStep(0.84f, 1.0f, u);
+                float targetLowCrestY = Mathf.Clamp(Mathf.Max(demF + 0.42f, tailraceY + 3.6f), tailraceY + 3.2f, tailraceY + 6.9f);
+                float crestY = Mathf.Lerp(targetLowCrestY, 52.2f, cheekBlend);
+                crestY = Mathf.Lerp(Mathf.Max(tailraceY + 1.8f, demF + 0.15f), crestY, 0.25f + 0.75f * tailTaper);
+
+                float backY = Mathf.Max(crestY + 0.16f, Mathf.Min(demB + 0.35f, crestY + 1.35f));
+                float skirtY = Mathf.Min(Mathf.Min(demB, crestY) - 5.2f, tailraceY - 3.0f);
+
+                pSubToe[i] = new Vector3(xzToe.x,    subToeY,    xzToe.z);
+                pWater[i]  = new Vector3(xzWater.x,  waterlineY, xzWater.z);
+                pCrestF[i] = new Vector3(xzCrestF.x, crestY,     xzCrestF.z);
+                pCrestB[i] = new Vector3(xzCrestB.x, backY,      xzCrestB.z);
+                pSkirtB[i] = new Vector3(xzSkirtB.x, skirtY,     xzSkirtB.z);
+            }
+
+            // Smooth crest heights lightly to keep concrete coping line architectural & clean
+            for (int pass = 0; pass < 2; pass++)
+            {
+                for (int i = 1; i < nRev - 1; i++)
+                {
+                    float avgF = pCrestF[i - 1].y * 0.25f + pCrestF[i].y * 0.50f + pCrestF[i + 1].y * 0.25f;
+                    float avgB = pCrestB[i - 1].y * 0.25f + pCrestB[i].y * 0.50f + pCrestB[i + 1].y * 0.25f;
+                    pCrestF[i].y = avgF;
+                    pCrestB[i].y = Mathf.Max(avgF + 0.14f, avgB);
+                }
+            }
+
+            for (int i = 0; i < nRev - 1; i++)
+            {
+                Vector3 seg = pCrestF[i + 1] - pCrestF[i];
+                Vector3 segFlat = new Vector3(seg.x, 0f, seg.z);
+                float segLen = segFlat.magnitude;
+                if (segLen < 0.1f) continue;
+
+                // Outward water-facing normal (points SE/S toward plunge pool!)
+                Vector3 tang = segFlat / segLen;
+                Vector3 waterOut = new Vector3(-tang.z, 0f, tang.x);
+                if (Vector3.Dot(waterOut, -nwDir) < 0f) waterOut = -waterOut;
+                Vector3 slopeNorm = (waterOut + Vector3.up * 0.85f).normalized;
+
+                // 1. Submerged stone-pitched / concrete foundation toe (y = 32.0m -> 42.72m)
+                b.AddRibbonQuad(
+                    pSubToe[i], pSubToe[i + 1], pWater[i + 1], pWater[i],
+                    ColGraniteCrevice, ColGraniteCrevice, ColConcreteWaterline, ColConcreteWaterline,
+                    Vector2.zero, Vector2.right, Vector2.one, Vector2.up,
+                    slopeNorm);
+
+                // 2. Low sloped concrete / quarry-stone shoreline revetment armor apron (waterline -> crest)
+                Vector3 pMid0 = Vector3.Lerp(pWater[i], pCrestF[i], 0.48f);
+                Vector3 pMid1 = Vector3.Lerp(pWater[i + 1], pCrestF[i + 1], 0.48f);
+                Color32 upperApronCol = (i % 2 == 0) ? ColConcreteSunlit : ColConcreteMid;
+                Color32 lowerApronCol = (i <= 9) ? ColConcreteWeathered : ColGraniteWarmLight;
+
+                b.AddRibbonQuad(
+                    pWater[i], pWater[i + 1], pMid1, pMid0,
+                    ColConcreteWaterline, ColConcreteWaterline, lowerApronCol, lowerApronCol,
+                    Vector2.zero, Vector2.right, Vector2.one, Vector2.up,
+                    slopeNorm);
+                b.AddRibbonQuad(
+                    pMid0, pMid1, pCrestF[i + 1], pCrestF[i],
+                    lowerApronCol, lowerApronCol, upperApronCol, upperApronCol,
+                    Vector2.zero, Vector2.right, Vector2.one, Vector2.up,
+                    slopeNorm);
+
+                // 3. Narrow concrete maintenance coping berm at top of revetment apron
+                b.AddRibbonQuad(
+                    pCrestF[i], pCrestF[i + 1], pCrestB[i + 1], pCrestB[i],
+                    ColConcreteIvory, ColConcreteIvory, ColConcreteWeathered, ColConcreteWeathered,
+                    Vector2.zero, Vector2.right, Vector2.one, Vector2.up,
+                    Vector3.up);
+
+                // 4. Deep buried rear anchor skirt sealing revetment seamlessly into the DEM hillside
+                b.AddRibbonQuad(
+                    pCrestB[i], pCrestB[i + 1], pSkirtB[i + 1], pSkirtB[i],
+                    ColGraniteMid, ColGraniteMid, ColGraniteSlateDark, ColGraniteSlateDark,
+                    Vector2.zero, Vector2.right, Vector2.one, Vector2.up,
+                    (-waterOut + Vector3.up * 0.25f).normalized);
+
+                // 5. Crisp low concrete coping curb along top lip + radial expansion joint ribs down sloped concrete panels
+                Quaternion segRot = Quaternion.LookRotation(seg / Mathf.Max(0.1f, seg.magnitude), Vector3.up);
+                Vector3 curbMid = (pCrestF[i] + pCrestF[i + 1]) * 0.5f - waterOut * 0.28f;
+                b.AddBox(curbMid + Vector3.up * 0.16f, new Vector3(0.56f, 0.34f, segLen + 0.14f), ColConcreteIvory, segRot);
+
+                if (i % 2 == 1 && i < nRev - 2)
+                {
+                    Vector3 ribSpan = pCrestF[i] - pWater[i];
+                    if (ribSpan.sqrMagnitude > 1.2f)
                     {
-                        Quaternion rimRot = Quaternion.LookRotation(rimSeg / rimLen, Vector3.up);
-                        Vector3 rimMid = (wt0 + wt1) * 0.5f + nwDir * 0.35f;
-                        b.AddBox(rimMid + Vector3.up * 0.22f, new Vector3(0.68f, 0.44f, rimLen + 0.16f), ColGutterWhite, rimRot);
-
-                        if (t <= 2)
-                        {
-                            b.AddBox(rimMid + Vector3.up * 0.98f, new Vector3(0.075f, 0.075f, rimLen + 0.12f), ColSteelGalv, rimRot);
-                            b.AddBox(rimMid + Vector3.up * 0.58f, new Vector3(0.055f, 0.055f, rimLen + 0.12f), ColSteelGalv, rimRot);
-                            b.AddBox(wt0 + nwDir * 0.35f + Vector3.up * 0.56f, new Vector3(0.08f, 0.96f, 0.08f), ColSteelDark, rimRot);
-                        }
-                    }
-
-                    // 4. Stepped Concrete V-Stormwater Drainage Chutes descending down the retaining benches (distinctive pale chutes in ref_02.jpg!)
-                    if (i % 3 == 1)
-                    {
-                        Vector3 chTop = (wt0 + wt1) * 0.5f;
-                        Vector3 chBot = (t == 0) ? Vector3.Lerp(wt0, wb0, 0.65f) : (wb0 + wb1) * 0.5f;
-                        Vector3 chSeg = chTop - chBot;
-                        if (chSeg.sqrMagnitude > 1.0f)
-                        {
-                            Quaternion chRot = Quaternion.LookRotation(chSeg.normalized, faceOutHint.normalized);
-                            Vector3 chMid = (chTop + chBot) * 0.5f + faceOutHint.normalized * 0.16f;
-                            b.AddBox(chMid, new Vector3(1.15f, 0.22f, chSeg.magnitude), ColConcreteIvory, chRot);
-                            b.AddBox(chMid + faceOutHint.normalized * 0.10f, new Vector3(0.55f, 0.12f, chSeg.magnitude * 0.96f), ColGutterTrough, chRot);
-                        }
-                    }
-
-                    // 5. Organic Ghibli Shrub Clusters along Upper Planter Benches (Tiers 2 & 3) for lush hillside transition!
-                    if (t >= 2 && (i + t) % 2 == 0)
-                    {
-                        Vector3 shPos = Vector3.Lerp((wt0 + wt1) * 0.5f, (bb0 + bb1) * 0.5f, 0.58f);
-                        Color32 shCol = ((i + t) % 4 == 0) ? ColShrubChartreuse : ColShrubEmerald;
-                        b.AddOrganicFoliagePuff(
-                            shPos + Vector3.up * 1.15f,
-                            shPos,
-                            new Vector3(2.85f, 1.95f, 2.65f),
-                            4,
-                            7,
-                            shCol,
-                            0.18f,
-                            i * 3.7f + t * 5.1f);
+                        b.AddBox(
+                            (pCrestF[i] + pWater[i]) * 0.5f + slopeNorm * 0.08f,
+                            new Vector3(0.32f, 0.18f, ribSpan.magnitude),
+                            ColConcreteFormBand,
+                            Quaternion.LookRotation(ribSpan.normalized, slopeNorm));
                     }
                 }
 
-                // Back hill-anchoring skirt on Tier 3 plunging -14m into mountain so upper edge never floats!
-                Vector3 topBack0 = bermBack[i, nTiers - 1];
-                Vector3 topBack1 = bermBack[i + 1, nTiers - 1];
-                b.AddQuad(
-                    topBack0,
-                    topBack1,
-                    topBack1 + nwDir * 6.0f - Vector3.up * 14.0f,
-                    topBack0 + nwDir * 6.0f - Vector3.up * 14.0f,
-                    ColMeadowRich,
-                    nwDir + Vector3.up * 0.3f);
+                // 6. Grounded quarry-granite riprap boulders along the lower waterline & SW bank transition
+                if (i >= 8 && i % 2 == 0)
+                {
+                    ScatterTierQuarryBoulders(b, pMid0, pMid1, pWater[i], pWater[i + 1], slopeNorm, count: 2, seedBase: i * 37 + 19, maxDownT: 0.92f);
+                }
+            }
+
+            // End-cap closure at SW terminus buried cleanly into bank
+            b.AddQuad(
+                pSubToe[nRev - 1],
+                pWater[nRev - 1],
+                pCrestF[nRev - 1],
+                pSkirtB[nRev - 1],
+                ColGraniteSlateDark,
+                flowFwd);
+
+            // -----------------------------------------------------------------
+            // B. Modest Weathered Rock-Cut Concrete/Granite Toe Collar Along NW Spillway Chute Wall
+            //    Strictly hugs the outer foot of the NW training wall (~5.5m wide), letting the
+            //    natural DEM rock-cut hillside and lush forest above it show 100% organically!
+            // -----------------------------------------------------------------
+            const int nChuteCollar = 16;
+            Vector3[] colInTop = new Vector3[nChuteCollar];
+            Vector3[] colOutTop = new Vector3[nChuteCollar];
+            Vector3[] colOutBot = new Vector3[nChuteCollar];
+
+            for (int i = 0; i < nChuteCollar; i++)
+            {
+                float u = i / (float)(nChuteCollar - 1);
+                float sM = Mathf.Lerp(-4.0f, chuteLen - 1.5f, u);
+                float tW = Mathf.Clamp01(sM / chuteLen);
+                float hw = Mathf.Lerp(weirW * 0.5f, lipW * 0.5f, tW);
+
+                Vector3 cBase = weirOrigin + flowFwd * sM;
+                Vector3 xzIn  = cBase + nwDir * (hw + 2.5f);
+                Vector3 xzOut = cBase + nwDir * (hw + 8.0f);
+                Vector3 xzBot = cBase + nwDir * (hw + 11.2f);
+
+                float invY = SampleMasterSpillwayInvertY(sM, chuteLen, weirY);
+                float wallTopY = sM <= 4.0f
+                    ? (hyd != null ? hyd.dam_crest_y : 96.5f)
+                    : Mathf.Min(hyd != null ? hyd.dam_crest_y : 96.5f, invY + Mathf.Lerp(8.4f, 6.35f, tW));
+
+                float demIn  = sampler != null ? sampler.SampleTerrainHeight(xzIn.x, xzIn.z) : (wallTopY - 2.0f);
+                float demOut = sampler != null ? sampler.SampleTerrainHeight(xzOut.x, xzOut.z) : (demIn + 1.5f);
+
+                float yIn  = Mathf.Clamp(demIn + 0.35f, invY - 1.0f, wallTopY - 0.35f);
+                float yOut = Mathf.Max(demOut + 0.20f, yIn - 0.6f);
+                float yBot = Mathf.Min(demOut, yIn) - 4.5f;
+
+                colInTop[i]  = new Vector3(xzIn.x,  yIn,  xzIn.z);
+                colOutTop[i] = new Vector3(xzOut.x, yOut, xzOut.z);
+                colOutBot[i] = new Vector3(xzBot.x, yBot, xzBot.z);
+            }
+
+            for (int i = 0; i < nChuteCollar - 1; i++)
+            {
+                b.AddRibbonQuad(
+                    colInTop[i], colInTop[i + 1], colOutTop[i + 1], colOutTop[i],
+                    ColConcreteWeathered, ColConcreteWeathered, ColGraniteMid, ColGraniteMid,
+                    Vector2.zero, Vector2.right, Vector2.one, Vector2.up,
+                    (-nwDir * 0.25f + Vector3.up).normalized);
+
+                b.AddRibbonQuad(
+                    colOutTop[i], colOutTop[i + 1], colOutBot[i + 1], colOutBot[i],
+                    ColGraniteMid, ColGraniteMid, ColGraniteSlateDark, ColGraniteSlateDark,
+                    Vector2.zero, Vector2.right, Vector2.one, Vector2.up,
+                    (nwDir + Vector3.up * 0.25f).normalized);
+
+                if (i % 2 == 0)
+                {
+                    ScatterTierQuarryBoulders(
+                        b,
+                        colOutTop[i],
+                        colOutTop[i + 1],
+                        colInTop[i],
+                        colInTop[i + 1],
+                        (-nwDir * 0.25f + Vector3.up).normalized,
+                        count: 2,
+                        seedBase: i * 53 + 11,
+                        maxDownT: 0.85f);
+                }
             }
         }
 

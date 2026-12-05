@@ -92,6 +92,17 @@ Shader "FreeGuy/GhibliVfxBillboards"
                 return (_FreeGuyAtmosphereExtra.w > 0.5) ? saturate(_FreeGuyAtmosphereExtra.x) : 1.0;
             }
 
+            // Explicit LOD-0 LUT tap (100% WebGPU/WGSL-safe inside per-mode & clip branches)
+            float4 SampleVfxNoiseLod0(float2 p)
+            {
+                if (_FreeGuyNoiseLutReady > 0.5)
+                {
+                    return SAMPLE_TEXTURE2D_LOD(_FreeGuyNoiseLUT, sampler_FreeGuyNoiseLUT, p * 0.03125, 0);
+                }
+                float n = GhibliHash21(floor(p));
+                return float4(n, n, n, n);
+            }
+
             Varyings vert(Attributes IN)
             {
                 Varyings OUT;
@@ -254,12 +265,12 @@ Shader "FreeGuy/GhibliVfxBillboards"
 
                     clip(shapeMask - 0.02);
 
-                    float brush = GhibliBrushGrain(IN.uv * 4.2 + float2(phase * 7.1, phase * 3.7));
-                    // Sunlit translucent subsurface lift when backlit by sun
-                    float backlit = pow(max(saturate(dot(-viewDir, sunDir)), 0.0001), 2.4) * dayF * (1.0 - overcast * 0.65);
-                    half3 litCol = baseTint * (half3)instColor.rgb * (half)(lerp(0.30, 1.02, dayF) * (0.90 + 0.18 * brush));
-                    litCol += lerp(tipTint, sunCol, 0.45h) * (half)(backlit * 0.38);
-                    litCol = SoftGouacheHighlightRollOff(litCol);
+                    float brush = SampleVfxNoiseLod0(IN.uv * 4.2 + float2(phase * 7.1, phase * 3.7)).b;
+                    // Sunlit translucent subsurface lift when backlit by sun (delicate warm HDR rim sparkle!)
+                    float backlit = pow(max(saturate(dot(-viewDir, sunDir)), 0.0001), 2.2) * dayF * (1.0 - overcast * 0.65);
+                    half3 warmBacklitGlow = lerp(GhibliSRGB(0.996, 0.933, 0.416), GhibliSRGB(0.957, 0.757, 0.561), 0.45h); // #FEEE6A -> #F4C18F
+                    half3 litCol = baseTint * (half3)instColor.rgb * (half)(lerp(0.34, 1.05, dayF) * (0.90 + 0.18 * brush));
+                    litCol += lerp(tipTint, lerp(sunCol, warmBacklitGlow, 0.45h), 0.55h) * (half)(backlit * 0.56);
                     litCol = ApplyGhibliAerialPerspective(litCol, IN.positionWS);
 
                     half alpha = (half)saturate(shapeMask * distMask * instColor.a * alphaParam);
@@ -283,8 +294,8 @@ Shader "FreeGuy/GhibliVfxBillboards"
 
                     float scrollT = _FreeGuyTime * 0.36;
                     float2 fbmUV = IN.uv * 2.35 + float2(phase * 5.7, -scrollT + phase * 2.3);
-                    float fbm = GhibliFbm2D(fbmUV);
-                    float brush = GhibliBrushGrain(IN.uv * 3.6 + float2(phase * 3.1, -scrollT * 0.7));
+                    float fbm = SampleVfxNoiseLod0(fbmUV).g;
+                    float brush = SampleVfxNoiseLod0(IN.uv * 3.6 + float2(phase * 3.1, -scrollT * 0.7)).b;
 
                     // Multi-lobed organic Kazuo Oga puff silhouette (zero circular polka-dot outline)
                     float d0 = length((p - float2(0.00, 0.04)) * float2(1.02, 1.06));
@@ -326,10 +337,11 @@ Shader "FreeGuy/GhibliVfxBillboards"
 
                     if (subMode < 0.5)
                     {
-                        // Procedural animated 3-band Kazuo Oga cel flame (#fff4b8 -> #ff9c38 -> #d9481e)
+                        // Procedural animated 3-band Kazuo Oga cel flame calibrated to #74 Spirited Away halation ramp
+                        // (#FEEE6A golden core -> #F4C18F apricot mid -> #F87671 / cinnabar outer tongue)
                         float2 uv = IN.uv;
                         float animT = _FreeGuyTime * 3.4;
-                        float warp = GhibliFbm2D(float2(uv.x * 2.5 + phase * 4.1, uv.y * 1.9 - animT));
+                        float warp = SampleVfxNoiseLod0(float2(uv.x * 2.5 + phase * 4.1, uv.y * 1.9 - animT)).g;
                         float lick = sin(uv.y * 7.2 - _FreeGuyTime * 11.5 + phase * 6.2831853) * 0.14 * uv.y;
 
                         float cx = (uv.x - 0.5) * 2.0 + lick + (warp - 0.5) * (0.28 + 0.52 * uv.y);
@@ -346,16 +358,16 @@ Shader "FreeGuy/GhibliVfxBillboards"
                         float midMask  = smoothstep(0.30, 0.48, flameField - cy * 0.14);
                         float coreMask = smoothstep(0.56, 0.74, flameField - cy * 0.30);
 
-                        half3 colOuter = half3(0.7012h, 0.0617h, 0.0091h); // #d9481e cinnabar-vermilion
-                        half3 colMid   = half3(1.0000h, 0.3395h, 0.0358h); // #ff9c38 tangerine-amber
-                        half3 colCore  = half3(1.0000h, 0.9078h, 0.4884h); // #fff4b8 warm cream-gold
+                        half3 colOuter = GhibliSRGB(0.973, 0.463, 0.443); // #F87671 Spirited Away warm coral-vermilion halation
+                        half3 colMid   = GhibliSRGB(0.957, 0.757, 0.561); // #F4C18F warm apricot-amber
+                        half3 colCore  = GhibliSRGB(0.996, 0.933, 0.416); // #FEEE6A Spirited Away glowing lantern/fire core
 
                         half3 celFlame = lerp(colOuter, colMid, (half)midMask);
                         celFlame = lerp(celFlame, colCore, (half)coreMask);
 
-                        // HDR 1.6x boost ONLY on the hot luminous flame core so URP Bloom (threshold 1.02) catches true emissives
+                        // Warm HDR boost on luminous flame core so URP Bloom renders genuine Spirited Away halation!
                         float flicker = 0.92 + 0.14 * sin(_FreeGuyTime * 14.3 + phase * 19.1);
-                        float hdrGain = lerp(0.95, 1.60, coreMask) * flicker;
+                        float hdrGain = lerp(1.10, 2.05, coreMask) * flicker;
                         half3 finalFlame = celFlame * (half3)instColor.rgb * (half)hdrGain;
 
                         half alpha = (half)saturate(outerMask * farFade * instColor.a * alphaParam);
@@ -363,28 +375,30 @@ Shader "FreeGuy/GhibliVfxBillboards"
                     }
                     else
                     {
-                        // Crackling rising campfire embers with HDR bloom sparkle
+                        // Crackling rising campfire embers with Spirited Away HDR bloom sparkle
                         float2 p = IN.uv * 2.0 - 1.0;
                         float r = length(p * float2(1.25, 0.85));
                         clip(0.99 - r);
 
                         float core = exp(-r * r * 11.0);
-                        float halo = pow(max(1.0 - r, 0.0001), 2.2);
+                        float halo = pow(max(1.0 - r, 0.0001), 2.1);
                         float twinkle = 0.68 + 0.32 * sin(_FreeGuyTime * 18.0 + phase * 27.3);
 
-                        half3 emberRim  = half3(1.0000h, 0.1971h, 0.0134h); // #ff7a24
-                        half3 emberCore = half3(1.0000h, 0.8504h, 0.3494h); // #ffed9e
-                        half3 col = lerp(emberRim, emberCore, (half)saturate(core * 1.35)) * (half3)instColor.rgb;
-                        col *= (half)((0.85 + 0.75 * core) * 1.35 * twinkle); // HDR > 1.2 at spark core
+                        half3 emberOuter = GhibliSRGB(0.973, 0.463, 0.443); // #F87671
+                        half3 emberMid   = GhibliSRGB(0.957, 0.757, 0.561); // #F4C18F
+                        half3 emberCore  = GhibliSRGB(0.996, 0.933, 0.416); // #FEEE6A
+                        half3 col = lerp(emberOuter, emberMid, (half)saturate(halo * 1.4));
+                        col = lerp(col, emberCore, (half)saturate(core * 1.35)) * (half3)instColor.rgb;
+                        col *= (half)((0.95 + 1.05 * core) * 1.55 * twinkle); // HDR > 1.5 at spark core
 
-                        half alpha = (half)saturate((core * 0.92 + halo * 0.42) * farFade * instColor.a * alphaParam);
+                        half alpha = (half)saturate((core * 0.94 + halo * 0.48) * farFade * instColor.a * alphaParam);
                         clip(alpha - 0.01h);
                         return half4(col, alpha);
                     }
                 }
 
                 // =========================================================================
-                // MODE 3: Nocturnal Amber Lantern Halos (subMode < 0.5) & Moths (subMode >= 0.5)
+                // MODE 3: Nocturnal Spirited Away Lantern Halos (subMode < 0.5) & Fireflies/Moths (subMode >= 0.5)
                 // =========================================================================
                 if (mode == 3)
                 {
@@ -398,34 +412,46 @@ Shader "FreeGuy/GhibliVfxBillboards"
 
                     if (subMode < 0.5)
                     {
-                        // Soft radial amber lantern halo — strictly zero quad edges, restrained for clustered porch lanterns
-                        float edgeMask = saturate(1.0 - r);
-                        float softHalo = pow(max(edgeMask, 0.0001), 3.0);
-                        float hotCore  = exp(-r * r * 18.0) * 0.48;
+                        // Genuine Spirited Away (#chihiro008/#chihiro011) radial halation curve:
+                        // Hot #FEEE6A gold core -> #F4C18F apricot corona -> wide soft #F87671 coral exponential tail!
+                        float edgeMask  = saturate(1.0 - r);
+                        float wideTail  = exp(-r * 3.6) * edgeMask;
+                        float midCorona = exp(-r * r * 6.5) * edgeMask;
+                        float hotCore   = exp(-r * r * 20.0);
                         float gentlePulse = 0.94 + 0.06 * sin(_FreeGuyTime * 3.1 + phase * 12.7);
 
-                        half3 warmOuter = half3(1.0000h, 0.3995h, 0.0478h); // #ffa840
-                        half3 warmCore  = half3(1.0000h, 0.8666h, 0.5233h); // #ffefbe
-                        half3 haloCol = lerp(warmOuter, warmCore, (half)hotCore) * (half3)instColor.rgb;
-                        float hdrBoost = lerp(0.84, 1.12, hotCore) * gentlePulse;
+                        half3 halationCoral = GhibliSRGB(0.973, 0.463, 0.443); // #F87671 Lantern Warm Halation (chihiro008)
+                        half3 coronaApricot = GhibliSRGB(0.957, 0.757, 0.561); // #F4C18F Sunset Apricot (marnie021)
+                        half3 lanternGold   = GhibliSRGB(0.996, 0.933, 0.416); // #FEEE6A Lantern Core Glow (chihiro011)
+
+                        half3 haloCol = lerp(halationCoral, coronaApricot, (half)saturate(midCorona * 1.45));
+                        haloCol = lerp(haloCol, lanternGold, (half)saturate(hotCore * 1.35)) * (half3)instColor.rgb;
+                        // Warm HDR core (1.75..2.15) catches URP Bloom with authentic Spirited Away halation!
+                        float hdrBoost = (0.72 + 0.58 * midCorona + 1.15 * hotCore) * gentlePulse;
                         haloCol *= (half)hdrBoost;
 
-                        half alpha = (half)clamp((softHalo * 0.28 + hotCore) * noct * farFade * instColor.a * alphaParam, 0.0, 0.72);
+                        half alpha = (half)clamp((wideTail * 0.34 + midCorona * 0.28 + hotCore * 0.62) * noct * farFade * instColor.a * alphaParam, 0.0, 0.82);
                         clip(alpha - 0.004h);
                         return half4(haloCol, alpha);
                     }
                     else
                     {
-                        // Delicate nocturnal moth circling warm lantern
+                        // Luminous nocturnal fireflies & lantern-moths circling warm eaves with golden HDR glow
                         float wingWave = 0.65 + 0.35 * sin(_FreeGuyTime * 22.0 + phase * 19.0);
                         float2 wL = (p - float2(-0.32 * wingWave, 0.04)) * float2(1.85, 1.35);
                         float2 wR = (p - float2( 0.32 * wingWave, 0.04)) * float2(1.85, 1.35);
                         float wingMask = 1.0 - smoothstep(0.52, 0.86, min(length(wL), length(wR)));
-                        float bodyMask = 1.0 - smoothstep(0.14, 0.26, length(p * float2(2.8, 1.1)));
-                        float mothMask = saturate(max(wingMask, bodyMask));
-                        clip(mothMask - 0.05);
+                        float bodyMask = 1.0 - smoothstep(0.14, 0.28, length(p * float2(2.6, 1.1)));
+                        float fireflyCore = exp(-r * r * 14.0);
+                        float fireflyHalo = pow(max(1.0 - r, 0.0001), 2.4) * 0.45;
+                        float mothMask = saturate(max(max(wingMask, bodyMask), fireflyHalo));
+                        clip(mothMask - 0.02);
 
-                        half3 mothCol = half3(0.9825h, 0.8126h, 0.5049h) * (half3)instColor.rgb * 0.92h;
+                        float pulse = 0.72 + 0.28 * sin(_FreeGuyTime * 3.8 + phase * 15.7);
+                        half3 warmOuter = GhibliSRGB(0.957, 0.757, 0.561); // #F4C18F
+                        half3 warmCore  = GhibliSRGB(0.996, 0.933, 0.416); // #FEEE6A
+                        half3 mothCol = lerp(warmOuter, warmCore, (half)saturate(fireflyCore * 1.4)) * (half3)instColor.rgb;
+                        mothCol *= (half)(lerp(1.08, 1.85, fireflyCore) * pulse);
                         half alpha = (half)saturate(mothMask * noct * farFade * instColor.a * alphaParam);
                         return half4(mothCol, alpha);
                     }
@@ -438,8 +464,8 @@ Shader "FreeGuy/GhibliVfxBillboards"
                 {
                     if (subMode < 0.5)
                     {
-                        // Feathered Valley River Mist Ribbon with mandatory camera near-fade smoothstep(10, 26, camDist)
-                        float nearFade = smoothstep(10.0, 26.0, camDist);
+                        // Feathered Valley River Mist Ribbon: keep 0..95m foreground dam & river crisp and legible!
+                        float nearFade = smoothstep(28.0, 95.0, camDist);
                         float farFade  = 1.0 - smoothstep(460.0, 860.0, camDist);
                         float distMask = nearFade * farFade;
                         clip(distMask - 0.003);
@@ -455,24 +481,32 @@ Shader "FreeGuy/GhibliVfxBillboards"
                         float drift = _FreeGuyTime * (0.045 + 0.05 * GhibliResolveWindStrength());
                         float2 mistUV1 = IN.uv * float2(2.6, 1.6) - windDir * (drift * 1.4) + float2(phase * 4.3, phase * 1.9);
                         float2 mistUV2 = IN.uv * float2(5.2, 3.1) - windDir * (drift * 0.85) - float2(phase * 2.1, 3.7);
-                        float fbm = GhibliFbm2D(mistUV1) * 0.65 + GhibliFbm2D(mistUV2) * 0.35;
+                        float fbm = SampleVfxNoiseLod0(mistUV1).g * 0.65 + SampleVfxNoiseLod0(mistUV2).a * 0.35;
 
-                        float mistMask = radialMask * smoothstep(0.24, 0.78, fbm * 0.85 + 0.22);
+                        float mistMask = radialMask * smoothstep(0.28, 0.80, fbm * 0.85 + 0.20);
                         clip(mistMask - 0.004);
 
-                        half3 dayMist = lerp(GhibliResolveSkyHorizon(), half3(0.9037h, 0.9651h, 0.9480h), (half)(0.42 + 0.36 * IN.uv.y));
-                        half3 nightMist = half3(0.0815h, 0.1989h, 0.3746h) * 0.68h;
+                        // Luminous airy pastel mist (#D6DEEC pearl-blue Day / #F7D9C2 warm pastel peach-rose-gold Dawn & Sunset!)
+                        float warmMistWindow = saturate(1.0 - abs(dayF - 0.72) * 3.8) * (1.0 - overcast * 0.70);
+                        half3 mistCoolPearl = GhibliSRGB(0.8392, 0.8706, 0.9255); // #D6DEEC
+                        half3 mistDawnPeach = GhibliSRGB(0.9686, 0.8510, 0.7608); // #F7D9C2
+                        half3 dayMistBase = lerp(lerp(GhibliResolveSkyHorizon(), mistCoolPearl, 0.58h), mistDawnPeach, (half)(warmMistWindow * 0.72));
+                        half3 dayMist = lerp(dayMistBase, lerp(mistCoolPearl, mistDawnPeach, (half)(warmMistWindow * 0.85)), (half)(0.35 + 0.45 * IN.uv.y));
+                        float sunForward = pow(max(saturate(dot(-viewDir, sunDir)), 0.0001), 2.5) * dayF * (1.0 - overcast * 0.7);
+                        dayMist += lerp(sunCol, GhibliSRGB(0.992, 0.929, 0.737), 0.48h) * (half)(sunForward * 0.26);
+
+                        half3 nightMist = GhibliSRGB(0.090, 0.286, 0.435) * 0.58h; // #17496F moonlit mist
                         half3 mistCol = lerp(nightMist, dayMist, (half)smoothstep(0.06, 0.52, dayF)) * (half3)instColor.rgb;
-                        mistCol = SoftGouacheHighlightRollOff(mistCol);
                         mistCol = ApplyGhibliAerialPerspective(mistCol, IN.positionWS);
 
-                        half alpha = (half)clamp(mistMask * distMask * instColor.a * alphaParam, 0.0, 0.42);
+                        // Restrained airy alpha (~50% cut in foreground!) so dam, spillway & turquoise river remain crisp!
+                        half alpha = (half)clamp(mistMask * distMask * instColor.a * alphaParam * 0.58, 0.0, 0.26);
                         clip(alpha - 0.003h);
                         return half4(mistCol, alpha);
                     }
                     else
                     {
-                        // Crisp sunlit spillway ballistic spray droplets
+                        // Crisp sunlit spillway ballistic spray droplets with dreamy HDR sun glints
                         float nearFade = smoothstep(1.5, 5.5, camDist);
                         float farFade  = 1.0 - smoothstep(260.0, 440.0, camDist);
                         float distMask = nearFade * farFade;
@@ -483,17 +517,16 @@ Shader "FreeGuy/GhibliVfxBillboards"
                         clip(0.98 - r);
 
                         float bead = 1.0 - smoothstep(0.36, 0.92, r);
-                        float glint = exp(-length(p - float2(-0.18, 0.22)) * 5.5) * dayF * (1.0 - overcast * 0.65);
+                        float glint = exp(-length(p - float2(-0.18, 0.22)) * 5.2) * dayF * (1.0 - overcast * 0.65);
 
-                        half3 aquaCore = half3(0.6940h, 0.9331h, 0.9416h); // #d8f7f8
-                        half3 foamCrown = half3(0.9480h, 0.9825h, 0.9738h);
+                        half3 aquaCore  = GhibliSRGB(0.7137, 0.9059, 0.9255); // #B6E7EC Water Foam/Sparkle (ponyo044)
+                        half3 foamCrown = GhibliSRGB(0.955, 0.978, 0.972);
                         half3 col = lerp(aquaCore, foamCrown, (half)saturate(bead * 0.65 + glint * 0.45)) * (half3)instColor.rgb;
-                        col *= (half)lerp(0.48, 1.0, dayF);
-                        col += sunCol * (half)(glint * 0.24);
-                        col = SoftGouacheHighlightRollOff(col);
+                        col *= (half)lerp(0.48, 1.04, dayF);
+                        col += sunCol * (half)(glint * 0.48); // allows bright sunlit spray drops to kiss 1.25..1.42 HDR!
                         col = ApplyGhibliAerialPerspective(col, IN.positionWS);
 
-                        half alpha = (half)clamp(bead * distMask * instColor.a * alphaParam, 0.0, 0.84);
+                        half alpha = (half)clamp(bead * distMask * instColor.a * alphaParam, 0.0, 0.86);
                         clip(alpha - 0.008h);
                         return half4(col, alpha);
                     }

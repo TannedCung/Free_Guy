@@ -44,7 +44,7 @@ describe('UnityWorldHost', () => {
     expect(onSwitchToThree).toHaveBeenCalledTimes(1)
   })
 
-  it('boots createUnityInstance (v2.11.0), bridges events, toggles music, inspects villagers, and calls Quit on unmount', async () => {
+  it('boots createUnityInstance (v2.12.0), bridges events, toggles music, inspects villagers, and calls Quit on unmount', async () => {
     globalThis.fetch = vi.fn().mockResolvedValue({
       ok: true,
       headers: new Headers({ 'content-type': 'application/javascript' }),
@@ -83,9 +83,9 @@ describe('UnityWorldHost', () => {
     })
 
     const capturedConfig = capturedConfigs[0]
-    expect(capturedConfig?.productVersion).toBe('2.11.0')
-    expect(String(capturedConfig?.dataUrl)).toContain('.unityweb?v=2.11.0')
-    expect(String(capturedConfig?.wasmUrl ?? capturedConfig?.codeUrl)).toContain('.unityweb?v=2.11.0')
+    expect(capturedConfig?.productVersion).toBe('2.12.0')
+    expect(String(capturedConfig?.dataUrl)).toContain('.unityweb?v=2.12.0')
+    expect(String(capturedConfig?.wasmUrl ?? capturedConfig?.codeUrl)).toContain('.unityweb?v=2.12.0')
     expect(capturedConfig?.devicePixelRatio).toBe(1)
 
     // Emit unity_ready with WebGPU graphicsApi + telemetry

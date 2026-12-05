@@ -63,6 +63,17 @@ Shader "FreeGuy/GhibliSpillwayFoam"
                 UNITY_VERTEX_INPUT_INSTANCE_ID
             };
 
+            // Explicit LOD-0 LUT tap (100% WebGPU/WGSL-safe inside per-mode & discard branches)
+            float4 SampleSpillwayNoiseLod0(float2 p)
+            {
+                if (_FreeGuyNoiseLutReady > 0.5)
+                {
+                    return SAMPLE_TEXTURE2D_LOD(_FreeGuyNoiseLUT, sampler_FreeGuyNoiseLUT, p * 0.03125, 0);
+                }
+                float n = GhibliHash21(floor(p));
+                return float4(n, n, n, n);
+            }
+
             // Soft pastel Studio Ghibli mist-rainbow prism spectrum (linear space)
             half3 EvaluateGhibliMistRainbow(float spectralT)
             {
@@ -186,10 +197,9 @@ Shader "FreeGuy/GhibliSpillwayFoam"
                         // Compact Tày Craft Village / Forge steam wisps (preserve delicate hearth/still steam)
                         float steamRim = pow(max(ndv, 0.0001), 1.45) * smoothstep(0.03, 0.35, ndv);
                         float2 steamUV = IN.positionWS.xz * 0.85 + float2(IN.positionWS.y * 0.65, -_FreeGuyTime * 0.85);
-                        float steamFbm = saturate(GhibliFbm2D(steamUV) * 0.65 + GhibliBrushGrain(steamUV * 1.9) * 0.35);
+                        float steamFbm = saturate(SampleSpillwayNoiseLod0(steamUV).g * 0.65 + SampleSpillwayNoiseLod0(steamUV * 1.9).b * 0.35);
                         float steamTop = saturate(nMist.y * 0.5 + 0.5) * lerp(0.78, 1.02, saturate(IN.vcol.a));
                         half3 steamDay = lerp(GhibliResolveSkyHorizon(), GhibliResolveCloudTop(), (half)(0.58 + 0.32 * steamTop));
-                        steamDay = SoftGouacheHighlightRollOff(steamDay);
                         half3 steamNight = GhibliSRGB(0.48, 0.76, 0.82) * 0.62h;
                         half3 steamCol = ApplyGhibliAerialPerspective(
                             lerp(steamNight, steamDay, (half)smoothstep(0.06, 0.56, dayF)),
@@ -197,43 +207,61 @@ Shader "FreeGuy/GhibliSpillwayFoam"
                         float steamOpacity = _MistOpacity > 0.01 ? _MistOpacity : 0.58;
                         float steamAlpha = steamRim * (0.42 + 0.58 * steamFbm) * smoothstep(1.2, 5.5, camDist) * steamOpacity;
                         clip((half)steamAlpha - 0.006h);
-                        return half4(steamCol, (half)clamp(steamAlpha, 0.0, 0.42));
+                        return half4(steamCol, (half)clamp(steamAlpha, 0.0, 0.44));
                     }
 
                     // Spillway Plunge-Cauldron Mist Veil:
                     // 1. Unified macro-volume envelope across all 6 puff sub-lobes (eliminates per-lobe cotton-ball spheres!)
-                    float3 relMacro = (IN.positionOS - float3(0.0, 0.52, 0.0)) / float3(7.9, 5.1, 6.9);
+                    float3 relMacro = (IN.positionOS - float3(0.0, 0.52, 0.0)) / float3(8.2, 5.4, 7.2);
                     float macroDist = length(relMacro);
 
-                    // 2. World-coherent 3-octave rising Kazuo Oga vapor FBM shared across all 48 overlapping veil layers
-                    float2 mistUV1 = IN.positionWS.xz * 0.038 + float2(IN.positionWS.y * 0.032, -_FreeGuyTime * 0.28);
-                    float2 mistUV2 = IN.positionWS.xz * 0.088 + float2(-IN.positionWS.y * 0.056 + 4.1, -_FreeGuyTime * 0.46);
-                    float vaporCoarse = GhibliFbm4(mistUV1);
-                    float vaporMid    = GhibliFbm2D(mistUV2);
-                    float vaporBrush  = GhibliBrushGrain(IN.positionWS.xz * 0.19 + float2(1.7, -_FreeGuyTime * 0.62));
-                    float vaporBillow = saturate(vaporCoarse * 0.48 + vaporMid * 0.34 + vaporBrush * 0.18);
+                    // 2. Multi-layered world-coherent rising Kazuo Oga vapor billows using 512x512 5-octave (.a), 3-octave (.g) & dry-brush (.b)!
+                    float2 mistUV1 = IN.positionWS.xz * 0.036 + float2(IN.positionWS.y * 0.030, -_FreeGuyTime * 0.28);
+                    float2 mistUV2 = IN.positionWS.xz * 0.086 + float2(-IN.positionWS.y * 0.058 + 4.1, -_FreeGuyTime * 0.48);
+                    float2 mistUV3 = IN.positionWS.xz * 0.185 + float2(IN.positionWS.y * 0.092 - 2.3, -_FreeGuyTime * 0.68);
+                    float vaporCoarse = SampleSpillwayNoiseLod0(mistUV1).a;
+                    float vaporMid    = SampleSpillwayNoiseLod0(mistUV2).g;
+                    float vaporBrush  = SampleSpillwayNoiseLod0(mistUV3).b;
+                    float vaporBillow = saturate(vaporCoarse * 0.46 + vaporMid * 0.34 + vaporBrush * 0.20);
 
                     // Deep FBM radial & grazing feather — ZERO circular polka-dot silhouettes!
-                    float warpedMacroR = macroDist + (vaporCoarse - 0.5) * 0.44 + (vaporMid - 0.5) * 0.24;
-                    float radialSoft = pow(saturate(1.0 - warpedMacroR * 0.92), 1.75);
-                    float grazingSoft = smoothstep(0.03, 0.46, ndv) * pow(max(ndv, 0.0001), 0.72);
-                    float wispyVeil = smoothstep(0.18, 0.76, radialSoft * (0.34 + 1.08 * vaporBillow)) * grazingSoft;
+                    float warpedMacroR = macroDist + (vaporCoarse - 0.5) * 0.48 + (vaporMid - 0.5) * 0.26;
+                    float radialSoft = pow(saturate(1.0 - warpedMacroR * 0.90), 1.65);
+                    float grazingSoft = smoothstep(0.03, 0.44, ndv) * pow(max(ndv, 0.0001), 0.68);
+                    float wispyVeil = smoothstep(0.15, 0.74, radialSoft * (0.36 + 1.12 * vaporBillow)) * grazingSoft;
 
-                    float waterDepthSoft = smoothstep(riverY - 0.55, riverY + 3.50, IN.positionWS.y);
+                    float waterDepthSoft = smoothstep(riverY - 0.55, riverY + 3.20, IN.positionWS.y);
                     float nearCamSoft = smoothstep(2.5, 11.5, camDist);
 
-                    // 3. Luminous Kazuo Oga sunlit ivory-cream crown (#f7fbfa) grading into airy sky-jade mist base
-                    float heightCrown = saturate((IN.positionWS.y - riverY) / 18.5);
-                    float topLift = saturate(0.32 + 0.44 * heightCrown + 0.24 * vaporBillow) * lerp(0.84, 1.04, saturate(IN.vcol.a));
-                    half3 ivoryMistCrown = lerp(GhibliSRGB(0.969, 0.984, 0.980), GhibliResolveCloudTop(), 0.45h); // #f7fbfa
-                    half3 ceruleanMistBelly = lerp(GhibliResolveSkyHorizon(), GhibliSRGB(0.800, 0.925, 0.935), 0.58h);
-                    half3 dayMistCol = lerp(ceruleanMistBelly, ivoryMistCrown, (half)saturate(topLift));
-
+                    // 3. Lush Multi-Layered Spray Lighting:
+                    //    Warm sunlit cream/honey crest (#E8EDE9 / #FDEDBC) + cool turquoise-jade cauldron bounce (#4AA5A1 / #B6E7EC)!
                     float3 sunDir = GhibliResolveSunDir();
+                    half3 sunCol  = GhibliResolveSunColor();
+                    float heightCrown = saturate((IN.positionWS.y - riverY) / 18.5);
+                    float sunSideLobe = saturate(dot(nMist, sunDir) * 0.5 + 0.5);
+                    float topLift = saturate(0.24 + 0.42 * heightCrown + 0.22 * vaporBillow + 0.18 * sunSideLobe) * lerp(0.84, 1.06, saturate(IN.vcol.a));
+
+                    float sunsetMask = saturate(1.0 - abs(dayF - 0.66) * 3.2) * (1.0 - overcast * 0.7);
+                    half3 warmMistCrown = lerp(
+                        lerp(GhibliSRGB(0.910, 0.929, 0.914), GhibliResolveCloudTop(), 0.50h), // #E8EDE9 warm daylight cream
+                        GhibliSRGB(0.992, 0.929, 0.737),                                       // #FDEDBC golden sunset halo
+                        (half)(sunsetMask * 0.72));
+                    half3 coolTurquoiseBounce = lerp(
+                        GhibliSRGB(0.290, 0.647, 0.631), // #4AA5A1 Ponyo mid turquoise-jade cauldron shadow bounce
+                        GhibliSRGB(0.714, 0.906, 0.925), // #B6E7EC airy aerated mist aqua
+                        (half)(0.42 + 0.38 * heightCrown));
+                    half3 lavenderFold = lerp(GhibliResolveSkyHorizon(), GhibliSRGB(0.831, 0.847, 0.878), 0.52h); // #D4D8E0
+
+                    // Base catches turquoise water bounce, mid catches lavender-sky air, crown catches warm sunlight!
+                    half3 dayMistCol = lerp(coolTurquoiseBounce, lavenderFold, (half)smoothstep(0.05, 0.52, topLift));
+                    dayMistCol = lerp(dayMistCol, warmMistCrown, (half)smoothstep(0.42, 0.92, topLift));
+
                     float clearSunGate = dayF * smoothstep(0.18, 0.48, dayF) * (1.0 - overcast * 0.72);
-                    float sunForward = pow(max(saturate(dot(-viewDir, sunDir)), 0.0001), 2.8) * clearSunGate;
-                    float sunCrown = saturate(dot(float3(0.0, 1.0, 0.0), sunDir) * 0.5 + 0.5) * clearSunGate;
-                    dayMistCol += GhibliResolveSunColor() * (half)(sunForward * 0.14 + sunCrown * 0.08);
+                    float sunForward = pow(max(saturate(dot(-viewDir, sunDir)), 0.0001), 2.5) * clearSunGate;
+                    float sunCrown = saturate(dot(nMist, sunDir) * 0.55 + 0.45) * clearSunGate * smoothstep(0.35, 0.92, topLift);
+                    // Gentle HDR warm sunlit spray glow (1.08..1.22) so waterfall mist catches soft dreamy URP Bloom!
+                    dayMistCol += lerp(sunCol, GhibliSRGB(0.992, 0.929, 0.737), (half)(sunsetMask * 0.6))
+                        * (half)(sunForward * 0.28 + sunCrown * 0.18);
 
                     // 4. Subtle sunlit waterfall mist-rainbow prism (_SunRainbowHint)
                     float rainbowHint = _SunRainbowHint * (1.0 + saturate(_FreeGuyWeatherParams.y) * 0.45);
@@ -251,20 +279,20 @@ Shader "FreeGuy/GhibliSpillwayFoam"
                             * (0.65 + 0.35 * vaporMid);
                         float spectralCoord = saturate(lerp(spatialArcT, saturate((antiSolarCos - 0.52) / 0.32), viewBowBand * 0.55));
                         half3 prismCol = EvaluateGhibliMistRainbow(spectralCoord);
-                        dayMistCol = lerp(dayMistCol, prismCol, (half)clamp(bowMask * rainbowHint * clearSunGate * 0.26, 0.0, 0.24));
+                        dayMistCol = lerp(dayMistCol, prismCol, (half)clamp(bowMask * rainbowHint * clearSunGate * 0.30, 0.0, 0.28));
                     }
 
-                    dayMistCol = SoftGouacheHighlightRollOff(dayMistCol * (half)lerp(0.86, 1.0, overcast * 0.25));
+                    dayMistCol *= (half)lerp(1.0, 0.84, overcast * 0.45);
 
-                    half3 nightMistCol = GhibliSRGB(0.46, 0.77, 0.84) * (half)lerp(0.48, 0.76, saturate(topLift));
+                    half3 nightMistCol = lerp(GhibliSRGB(0.090, 0.286, 0.435), GhibliSRGB(0.42, 0.70, 0.80), (half)saturate(topLift)) * 0.78h;
                     half3 mistCol = lerp(nightMistCol, dayMistCol, (half)smoothstep(0.06, 0.56, dayF));
                     mistCol = ApplyGhibliAerialPerspective(mistCol, IN.positionWS);
 
-                    // Gentle per-wall alpha so 64 overlapping veil puffs compound smoothly into a lush waterfall vapor cloud!
-                    float baseOpacity = _MistOpacity > 0.01 ? _MistOpacity : 0.36;
-                    float mistAlpha = wispyVeil * waterDepthSoft * nearCamSoft * (baseOpacity * 0.45);
+                    // Lush layered billowing alpha so overlapping veil puffs compound into a rich sunlit mist plume!
+                    float baseOpacity = _MistOpacity > 0.01 ? _MistOpacity : 0.38;
+                    float mistAlpha = wispyVeil * waterDepthSoft * nearCamSoft * (baseOpacity * 0.54);
                     clip((half)mistAlpha - 0.003h);
-                    return half4(mistCol, (half)clamp(mistAlpha, 0.0, 0.132));
+                    return half4(mistCol, (half)clamp(mistAlpha, 0.0, 0.185));
                 }
 
                 // =========================================================================
@@ -304,20 +332,20 @@ Shader "FreeGuy/GhibliSpillwayFoam"
                 float streamCoord = lerp(alongChuteM * 0.080 + headDropM * 0.050, flowV * 4.6, onPoolWake * 0.72);
                 float ribbonCrossM = (uCross - 0.5) * 52.0;
 
-                float warpCoarse = GhibliFbm2D(float2(ribbonCrossM * 0.095, streamCoord * 0.42 - _FreeGuyTime * (speed * 0.36)));
-                float warpMed    = GhibliFbm2D(IN.positionWS.xz * 0.068 - float2(-0.53, -0.85) * (_FreeGuyTime * 1.55));
+                float warpCoarse = SampleSpillwayNoiseLod0(float2(ribbonCrossM * 0.095, streamCoord * 0.42 - _FreeGuyTime * (speed * 0.36))).g;
+                float warpMed    = SampleSpillwayNoiseLod0(IN.positionWS.xz * 0.068 - float2(-0.53, -0.85) * (_FreeGuyTime * 1.55)).g;
                 float crossWarped = ribbonCrossM + (warpCoarse - 0.5) * (3.2 + 5.8 * saturate(flowV * 0.55)) + (warpMed - 0.5) * 2.8;
 
                 float2 flowUV1 = float2(crossWarped * 0.165, streamCoord - _FreeGuyTime * speed);
                 float2 flowUV2 = float2(crossWarped * 0.340 + 3.7, streamCoord * 1.62 - _FreeGuyTime * (speed * 1.38));
                 float2 flowUV3 = float2(crossWarped * 0.720 - 7.1, streamCoord * 2.45 - _FreeGuyTime * (speed * 1.82));
 
-                float streakMacro = GhibliFbm4(flowUV1);
-                float streakMid   = GhibliFbm2D(flowUV2);
-                float sprayFine   = GhibliNoise2D(flowUV3);
-                float brushGrain  = GhibliBrushGrain(float2(crossWarped * 0.45, streamCoord * 1.25 - _FreeGuyTime * (speed * 1.05)));
+                float streakMacro = SampleSpillwayNoiseLod0(flowUV1).a;
+                float streakMid   = SampleSpillwayNoiseLod0(flowUV2).g;
+                float sprayFine   = SampleSpillwayNoiseLod0(flowUV3).r;
+                float brushGrain  = SampleSpillwayNoiseLod0(float2(crossWarped * 0.45, streamCoord * 1.25 - _FreeGuyTime * (speed * 1.05))).b;
 
-                float filamentNoise = GhibliNoise2D(float2(crossWarped * 0.82, streamCoord * 0.54 - _FreeGuyTime * (speed * 1.22)));
+                float filamentNoise = SampleSpillwayNoiseLod0(float2(crossWarped * 0.82, streamCoord * 0.54 - _FreeGuyTime * (speed * 1.22))).r;
                 float waterfallFilaments = smoothstep(0.36, 0.76, filamentNoise * 0.54 + streakMid * 0.46);
 
                 // 2. Upper 4 Gate Bays & 3 Splitter Piers: V-Spreading FBM-Meandering Pier Wakes (merges cleanly down glacis!)
@@ -395,18 +423,17 @@ Shader "FreeGuy/GhibliSpillwayFoam"
 
                 // Sparkling sunlit spray droplets along aerated cascade & ski-jump lip
                 float2 dropletCellUV = float2(crossWarped * 1.65, streamCoord * 4.0 - _FreeGuyTime * (speed * 2.15));
-                float dropletNoise = GhibliNoise2D(dropletCellUV);
-                float sprayDroplets = smoothstep(0.76, 0.93, dropletNoise)
+                float dropletNoise = SampleSpillwayNoiseLod0(dropletCellUV).r;
+                float sprayDroplets = smoothstep(0.74, 0.92, dropletNoise)
                     * smoothstep(0.22, 0.72, flowV) * (1.0 - onPoolWake * 0.75)
                     * (0.42 + 0.58 * skiJumpCrest + 0.35 * hydraulicJumpRoller);
 
-                // 4. Linear-space Kazuo Oga Palette Progression:
-                //    Reservoir Deep Emerald (#196d6b) -> Accelerating Emerald (#369b94) -> Aerated Jade-Turquoise (#7fd4cf)
-                //    -> Creamy Whitewater (#f7fbfa), blending into calm River Jade-Emerald (#268a83) at southern confluence!
-                half3 deepEmeraldLin  = (_DeepEmerald.a > 0.01)   ? (half3)_DeepEmerald.rgb   : GhibliSRGB(0.098, 0.427, 0.420);
-                half3 accelEmeraldLin = (_AccelEmerald.a > 0.01)  ? (half3)_AccelEmerald.rgb  : GhibliSRGB(0.212, 0.608, 0.580);
-                half3 jadeTurqLin     = (_TurquoiseBase.a > 0.01) ? (half3)_TurquoiseBase.rgb : GhibliSRGB(0.498, 0.831, 0.812); // #7fd4cf
-                half3 confluenceEmeraldLin = GhibliSRGB(0.149, 0.541, 0.514); // #268a83 calm confluence jade-emerald
+                // 4. Linear-space Studio Ghibli Ponyo / Marnie Palette Progression (#74 Table 1D):
+                //    Deep Cerulean-Teal (#218795) -> Mid Turquoise-Jade (#4AA5A1) -> Aerated Water Foam (#B6E7EC) -> Sunlit Cream Foam
+                half3 deepEmeraldLin  = (_DeepEmerald.a > 0.01)   ? (half3)_DeepEmerald.rgb   : GhibliSRGB(0.129, 0.529, 0.584); // #218795
+                half3 accelEmeraldLin = (_AccelEmerald.a > 0.01)  ? (half3)_AccelEmerald.rgb  : GhibliSRGB(0.290, 0.647, 0.631); // #4AA5A1
+                half3 jadeTurqLin     = (_TurquoiseBase.a > 0.01) ? (half3)_TurquoiseBase.rgb : GhibliSRGB(0.714, 0.906, 0.925); // #B6E7EC
+                half3 confluenceEmeraldLin = GhibliSRGB(0.290, 0.647, 0.631); // #4AA5A1 calm confluence turquoise-jade
 
                 float accelPhase = smoothstep(-0.26, 0.22, flowV);
                 float turquoisePhase = smoothstep(0.14, 0.62, flowV);
@@ -416,29 +443,31 @@ Shader "FreeGuy/GhibliSpillwayFoam"
                 jadeCore = lerp(jadeCore, confluenceEmeraldLin, (half)(confluenceFade * 0.74));
 
                 float nightGlow = 1.0 - smoothstep(0.08, 0.52, dayF);
-                float diurnalScale = lerp(0.55, 1.0, smoothstep(0.0, 0.85, dayF)) * lerp(1.0, 0.74, overcast);
+                float diurnalScale = lerp(0.55, 1.04, smoothstep(0.0, 0.85, dayF)) * lerp(1.0, 0.76, overcast);
 
                 half3 dayBase = jadeCore * (half)diurnalScale;
-                half3 nightBase = GhibliSRGB(0.14, 0.58, 0.62) * 0.74h;
+                half3 nightBase = GhibliSRGB(0.10, 0.42, 0.54) * 0.72h;
                 half3 waterCoreCol = lerp(dayBase, nightBase, (half)(nightGlow * 0.82));
 
                 half3 creamFoamLin = (_WhitewaterFoam.a > 0.01) ? (half3)_WhitewaterFoam.rgb : GhibliSRGB(0.969, 0.984, 0.980); // #f7fbfa
-                half3 dayFoam = creamFoamLin * (half)lerp(0.76, 1.03, dayF * (1.0 - overcast * 0.42));
-                half3 nightFoam = GhibliSRGB(0.62, 0.88, 0.92) * 0.85h;
+                half3 dayFoam = creamFoamLin * (half)lerp(0.80, 1.08, dayF * (1.0 - overcast * 0.40));
+                half3 nightFoam = GhibliSRGB(0.58, 0.84, 0.90) * 0.82h;
                 half3 foamCol = lerp(nightFoam, dayFoam, (half)smoothstep(0.06, 0.68, dayF));
 
                 half3 col = lerp(waterCoreCol, foamCol, (half)smoothstep(0.14, 0.84, foamMask));
 
-                // Sunlit sky-Fresnel gleam on translucent upper-bay emerald sheet + sparkling spray droplets
+                // Sunlit sky-Fresnel gleam on translucent upper-bay emerald sheet + sparkling HDR spray droplets
                 float3 nWS = length(IN.normalWS) > 0.01 ? normalize(IN.normalWS) : float3(0.0, 1.0, 0.0);
                 float3 viewDirWS = normalize(_WorldSpaceCameraPos.xyz - IN.positionWS);
                 float weirFresnel = pow(max(1.0 - saturate(dot(nWS, viewDirWS)), 0.0001), 3.0) * upperBayEmeraldMask;
-                col += GhibliResolveSkyHorizon() * (half)(weirFresnel * 0.20 * dayF);
+                col += GhibliResolveSkyHorizon() * (half)(weirFresnel * 0.22 * dayF);
 
                 float sunFacing = saturate(dot(nWS, GhibliResolveSunDir()));
-                float sunSpecBoost = (0.32 + 0.68 * skiJumpCrest) * 0.12 + sprayDroplets * 0.20;
+                float sunSpecBoost = (0.34 + 0.66 * skiJumpCrest) * 0.16;
                 col += GhibliResolveSunColor() * (half)(sunFacing * sunSpecBoost * dayF * (1.0 - overcast * 0.7));
-                col = SoftGouacheHighlightRollOff(col);
+                // Sparkling sunlit droplets kiss 1.18..1.38 HDR for soft dreamy spray bloom!
+                col += lerp(GhibliResolveSunColor(), GhibliSRGB(1.0, 0.99, 0.92), 0.45h)
+                    * (half)(sprayDroplets * (0.32 + 0.42 * sunFacing) * dayF * (1.0 - overcast * 0.65));
 
                 col = ApplyGhibliAerialPerspective(col, IN.positionWS);
 

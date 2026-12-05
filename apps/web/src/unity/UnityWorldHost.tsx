@@ -98,7 +98,7 @@ interface UnityCustomEventDetail {
   payload: Record<string, unknown>
 }
 
-const UNITY_LOADER_URL = `${UNITY_BUILD_BASE_URL}/FreeGuyWeb.loader.js?v=2.11.0`
+const UNITY_LOADER_URL = `${UNITY_BUILD_BASE_URL}/FreeGuyWeb.loader.js?v=2.12.0`
 
 const CINEMATIC_REEL_SHOTS: ReadonlyArray<CinematicShotSpec> = (
   (cameraPresetsJson as { cinematicReelShots?: unknown[] }).cinematicReelShots ?? []
@@ -788,13 +788,13 @@ export default function UnityWorldHost({
         const instance = await window.createUnityInstance(
           canvasRef.current,
           {
-            dataUrl: `${UNITY_BUILD_BASE_URL}/FreeGuyWeb.data.unityweb?v=2.11.0`,
-            frameworkUrl: `${UNITY_BUILD_BASE_URL}/FreeGuyWeb.framework.js.unityweb?v=2.11.0`,
-            codeUrl: `${UNITY_BUILD_BASE_URL}/FreeGuyWeb.wasm.unityweb?v=2.11.0`,
+            dataUrl: `${UNITY_BUILD_BASE_URL}/FreeGuyWeb.data.unityweb?v=2.12.0`,
+            frameworkUrl: `${UNITY_BUILD_BASE_URL}/FreeGuyWeb.framework.js.unityweb?v=2.12.0`,
+            codeUrl: `${UNITY_BUILD_BASE_URL}/FreeGuyWeb.wasm.unityweb?v=2.12.0`,
             streamingAssetsUrl: UNITY_ADDRESSABLES_URL,
             companyName: 'FreeGuy',
             productName: 'NaHangGhibliWorld',
-            productVersion: '2.11.0',
+            productVersion: '2.12.0',
             devicePixelRatio: computeTargetPixelRatio(
               qualityTierRef.current,
               isCaptureModeRef.current,

@@ -7,6 +7,7 @@ using FreeGuy.CameraSystem;
 using FreeGuy.Characters;
 using FreeGuy.Gameplay;
 using FreeGuy.Mechanics;
+using FreeGuy.Rendering;
 using FreeGuy.Simulation;
 using FreeGuy.World;
 using UnityEditor;
@@ -82,6 +83,7 @@ namespace FreeGuy.Editor
             string jsonText = File.ReadAllText(vectorsPath);
             WorldVectorsManifest manifest = JsonUtility.FromJson<WorldVectorsManifest>(jsonText);
             Vector2[] damCrestXZ = WorldVectorsManifest.ParsePolyline2D(jsonText, "dam_crest_polyline_xz");
+            Vector2[] damWaterproofXZ = WorldVectorsManifest.ParsePolyline2D(jsonText, "dam_waterproof_polyline_xz");
             Vector2[] dividingMoleXZ = WorldVectorsManifest.ParsePolyline2D(jsonText, "dividing_mole_polygon_xz");
 
             File.WriteAllText(Path.Combine(projectRoot, vectorsAssetPath), jsonText);
@@ -93,16 +95,17 @@ namespace FreeGuy.Editor
 
             byte[] rawCoreBytes = File.ReadAllBytes(coreRawPath);
             byte[] skirtRawBytes = File.Exists(skirtRawPath) ? File.ReadAllBytes(skirtRawPath) : null;
-            WorldHeightSampler rawSampler = new WorldHeightSampler(rawCoreBytes, manifest);
+            WorldHeightSampler rawSampler = new WorldHeightSampler(rawCoreBytes, manifest, damWaterproofXZ);
             byte[] coreRawBytes = BakeExcavatedDamTerrainBathyAndScatter(
                 manifest,
                 rawCoreBytes,
                 damCrestXZ,
+                damWaterproofXZ,
                 dividingMoleXZ,
                 Path.Combine(projectRoot, coreRawAssetPath),
                 Path.Combine(projectRoot, bathyAssetPath),
                 Path.Combine(projectRoot, scatterAssetPath));
-            WorldHeightSampler sampler = new WorldHeightSampler(coreRawBytes, manifest);
+            WorldHeightSampler sampler = new WorldHeightSampler(coreRawBytes, manifest, damWaterproofXZ);
 
             AssetDatabase.Refresh();
             ConfigureDataMapTexture(splat0AssetPath, linearData: true, readable: false);
@@ -116,9 +119,60 @@ namespace FreeGuy.Editor
             BakeRoadAndCourtyardOverlayPng(manifest, sampler, Path.Combine(projectRoot, roadOverlayAssetPath));
 
             string noiseLutAssetPath = $"{GeneratedDir}/noise_lut.png";
-            Texture2D noiseLutTmp = GhibliAtmosphereController.BuildSeamlessNoiseLutTexture();
+            Texture2D noiseLutTmp = GhibliAtmosphereController.BuildSeamlessNoiseLutTexture(keepReadable: true);
+            Color32[] noiseLutPixels = noiseLutTmp.GetPixels32();
+            int noiseLutRes = noiseLutTmp.width;
             File.WriteAllBytes(Path.Combine(projectRoot, noiseLutAssetPath), noiseLutTmp.EncodeToPNG());
             UnityEngine.Object.DestroyImmediate(noiseLutTmp);
+
+            string skyCathedralLutAssetPath = $"{GeneratedDir}/sky_cathedral_lut.png";
+            Texture2D skyLutTmp = GhibliAtmosphereController.BuildSkyCathedralLutTexture(keepReadable: true);
+            File.WriteAllBytes(Path.Combine(projectRoot, skyCathedralLutAssetPath), skyLutTmp.EncodeToPNG());
+            UnityEngine.Object.DestroyImmediate(skyLutTmp);
+
+            string voronoiLutAssetPath = $"{GeneratedDir}/voronoi_lut.png";
+            Texture2D vorLutTmp = GhibliAtmosphereController.BuildSeamlessVoronoiLutTexture(keepReadable: true);
+            Color32[] voronoiLutPixels = vorLutTmp.GetPixels32();
+            int voronoiLutRes = vorLutTmp.width;
+            File.WriteAllBytes(Path.Combine(projectRoot, voronoiLutAssetPath), vorLutTmp.EncodeToPNG());
+            UnityEngine.Object.DestroyImmediate(vorLutTmp);
+
+            // 3b. Pre-bake smooth bathymetry, water derivative/static/pebble LUTs, and 2048x2048 static valley terrain albedo
+            string bathySmoothAssetPath = $"{GeneratedDir}/bathymetry_flow_smooth.png";
+            FreeGuyTerrainAndWaterBaker.BakePreBlurredBathymetry(
+                Path.Combine(projectRoot, bathyAssetPath),
+                Path.Combine(projectRoot, bathySmoothAssetPath));
+
+            string waterNormalGradAssetPath = $"{GeneratedDir}/water_normal_grad_lut.png";
+            string waterStaticMasksAssetPath = $"{GeneratedDir}/water_static_masks.png";
+            string submergedPebbleAssetPath = $"{GeneratedDir}/submerged_pebble_bed_albedo.png";
+            FreeGuyTerrainAndWaterBaker.BakeWaterLuts(
+                noiseLutPixels,
+                noiseLutRes,
+                voronoiLutPixels,
+                voronoiLutRes,
+                manifest,
+                sampler,
+                Path.Combine(projectRoot, waterNormalGradAssetPath),
+                Path.Combine(projectRoot, waterStaticMasksAssetPath),
+                Path.Combine(projectRoot, submergedPebbleAssetPath));
+
+            string bakedTerrainAlbedoAssetPath = $"{GeneratedDir}/core_terrain_baked_albedo.png";
+            string bakedTerrainMasksAssetPath = $"{GeneratedDir}/core_terrain_baked_masks.png";
+            FreeGuyTerrainAndWaterBaker.BakeCoreTerrainAlbedoAndMasks(
+                manifest,
+                sampler,
+                Path.Combine(projectRoot, splat0AssetPath),
+                Path.Combine(projectRoot, splat1AssetPath),
+                Path.Combine(projectRoot, biomeAssetPath),
+                Path.Combine(projectRoot, roadOverlayAssetPath),
+                Path.Combine(projectRoot, bathyAssetPath),
+                noiseLutPixels,
+                noiseLutRes,
+                voronoiLutPixels,
+                voronoiLutRes,
+                Path.Combine(projectRoot, bakedTerrainAlbedoAssetPath),
+                Path.Combine(projectRoot, bakedTerrainMasksAssetPath));
 
             AssetDatabase.Refresh();
             ConfigureDataMapTexture(
@@ -129,6 +183,20 @@ namespace FreeGuy.Editor
                 maxTextureSize: 2048,
                 anisoLevel: 8);
             ConfigureNoiseLutTexture(noiseLutAssetPath);
+            ConfigureNoMipLutTexture(voronoiLutAssetPath, TextureWrapMode.Repeat, TextureImporterCompression.Uncompressed, maxTextureSize: 512);
+            ConfigureSkyCathedralLutTexture(skyCathedralLutAssetPath);
+            ConfigureNoMipLutTexture(bathySmoothAssetPath, TextureWrapMode.Clamp, TextureImporterCompression.Uncompressed, maxTextureSize: 512);
+            ConfigureNoMipLutTexture(waterNormalGradAssetPath, TextureWrapMode.Repeat, TextureImporterCompression.Uncompressed, maxTextureSize: 256);
+            ConfigureNoMipLutTexture(waterStaticMasksAssetPath, TextureWrapMode.Clamp, TextureImporterCompression.Compressed, maxTextureSize: 512);
+            ConfigureRepeatAlbedoTexture(submergedPebbleAssetPath, maxTextureSize: 512);
+            ConfigureDataMapTexture(
+                bakedTerrainAlbedoAssetPath,
+                linearData: false,
+                readable: false,
+                TextureImporterCompression.CompressedHQ,
+                maxTextureSize: 2048,
+                anisoLevel: 8);
+            ConfigureNoMipLutTexture(bakedTerrainMasksAssetPath, TextureWrapMode.Clamp, TextureImporterCompression.Compressed, maxTextureSize: 512);
 
             EnsureAssetFolder("Assets/_FreeGuy/Resources");
             string detailPlacementsAssetPath = "Assets/_FreeGuy/Resources/ghibli_detail_placements.json";
@@ -178,6 +246,10 @@ namespace FreeGuy.Editor
                     m.SetTexture("_SplatMap1", AssetDatabase.LoadAssetAtPath<Texture2D>(splat1AssetPath));
                     m.SetTexture("_BiomeMap", AssetDatabase.LoadAssetAtPath<Texture2D>(biomeAssetPath));
                     m.SetTexture("_RoadOverlay", AssetDatabase.LoadAssetAtPath<Texture2D>(roadOverlayAssetPath));
+                    m.SetTexture("_BathymetryFlow", AssetDatabase.LoadAssetAtPath<Texture2D>(bathyAssetPath));
+                    m.SetTexture("_BakedTerrainAlbedo", AssetDatabase.LoadAssetAtPath<Texture2D>(bakedTerrainAlbedoAssetPath));
+                    m.SetTexture("_BakedTerrainMasks", AssetDatabase.LoadAssetAtPath<Texture2D>(bakedTerrainMasksAssetPath));
+                    m.EnableKeyword("_GHIBLI_BAKED_TERRAIN");
                     m.SetVector("_WorldBounds", new Vector4(
                         manifest.meta.world_width_m,
                         manifest.meta.world_depth_m,
@@ -194,6 +266,7 @@ namespace FreeGuy.Editor
                     m.SetTexture("_SplatMap0", AssetDatabase.LoadAssetAtPath<Texture2D>(splat0AssetPath));
                     m.SetTexture("_SplatMap1", AssetDatabase.LoadAssetAtPath<Texture2D>(splat1AssetPath));
                     m.SetTexture("_BiomeMap", AssetDatabase.LoadAssetAtPath<Texture2D>(biomeAssetPath));
+                    m.SetTexture("_BathymetryFlow", AssetDatabase.LoadAssetAtPath<Texture2D>(bathyAssetPath));
                     m.SetVector("_WorldBounds", new Vector4(
                         manifest.meta.world_width_m,
                         manifest.meta.world_depth_m,
@@ -327,6 +400,18 @@ namespace FreeGuy.Editor
                     m.enableInstancing = false;
                 });
 
+            // Dedicated character & fauna GLB material: sets _CraftMatIdOverride = 0.90 so architectural
+            // masonry/wood/bamboo micro-detail NEVER runs on villagers or M3 fauna, and enables warm sunlit rim!
+            Material sharedGlbCharacterFaunaMat = CreateAndSaveMaterial(
+                $"{GeneratedDir}/Mat_SharedGlbCharacterFauna.mat",
+                "FreeGuy/GhibliGouacheLit",
+                m =>
+                {
+                    SharedGhibliDetailDirector.ConfigureSharedGlbMaterial(m, paletteAtlasTex, doubleSided: false);
+                    m.enableInstancing = false;
+                    m.SetFloat("_CraftMatIdOverride", 0.90f);
+                });
+
             Material sharedGlbInstancedMat = CreateAndSaveMaterial(
                 $"{GeneratedDir}/Mat_SharedGlbGouacheInstanced.mat",
                 "FreeGuy/GhibliGouacheLit",
@@ -427,7 +512,7 @@ namespace FreeGuy.Editor
             mainCam.fieldOfView = 48f;
             UniversalAdditionalCameraData camData = camGo.AddComponent<UniversalAdditionalCameraData>();
             camData.renderPostProcessing = true;
-            camData.antialiasing = AntialiasingMode.None;
+            camData.antialiasing = AntialiasingMode.FastApproximateAntialiasing;
             camGo.AddComponent<AudioListener>();
             AudioLowPassFilter lpf = camGo.AddComponent<AudioLowPassFilter>();
             lpf.cutoffFrequency = 22000f;
@@ -451,9 +536,9 @@ namespace FreeGuy.Editor
 
             Volume globalPostVolume = CreateGlobalGhibliPostProcessVolume();
 
-            // 6. Welded 4x4 Core Terrain Meshes (257x257 stride-2 valley grid) + Seamless Downsampled Horizon Mountain Skirt
+            // 6. Welded 4x4 Core Terrain Meshes (full 513x513 matching WorldHeightSampler 1:1) + Seamless Horizon Mountain Skirt
             GameObject terrainRoot = new GameObject("TerrainAndHorizonSkirt");
-            BuildCoreTerrainMeshTiles(sampler, coreTerrainMat, terrainRoot.transform, FindLandmark(manifest, "powerhouse"), damCrestXZ);
+            BuildCoreTerrainMeshTiles(sampler, coreTerrainMat, terrainRoot.transform);
             if (skirtRawBytes != null && skirtRawBytes.Length >= manifest.meta.skirt_heightmap_res * manifest.meta.skirt_heightmap_res * 2)
             {
                 Mesh skirtMesh = SaveGeneratedMesh(
@@ -465,10 +550,19 @@ namespace FreeGuy.Editor
             }
 
             // 7. Physically Bounded Reservoir (92.0m) & Tailrace/Sông Gâm (42.0m) Water Meshes
+            //    Split into Geometry+10 DeepOpaque core (Early-Z rejects ~35% terrain) + Transparent-10 shallow margins!
             Texture2D bathyTex = AssetDatabase.LoadAssetAtPath<Texture2D>(bathyAssetPath);
+            Texture2D bathySmoothTex = AssetDatabase.LoadAssetAtPath<Texture2D>(bathySmoothAssetPath);
+            Texture2D waterNormalGradTex = AssetDatabase.LoadAssetAtPath<Texture2D>(waterNormalGradAssetPath);
+            Texture2D waterStaticMasksTex = AssetDatabase.LoadAssetAtPath<Texture2D>(waterStaticMasksAssetPath);
+            Texture2D submergedPebbleTex = AssetDatabase.LoadAssetAtPath<Texture2D>(submergedPebbleAssetPath);
             GameObject hydrologyRoot = new GameObject("HydrologyAndSpillway");
-            BuildBoundedWaterSurface("ReservoirWater_92m", manifest, bathyTex, bathyAssetPath, manifest.hydraulics.reservoir_water_y, isReservoir: true, hydrologyRoot.transform);
-            BuildBoundedWaterSurface("TailraceRiverWater_42m", manifest, bathyTex, bathyAssetPath, manifest.hydraulics.tailrace_water_y, isReservoir: false, hydrologyRoot.transform);
+            BuildBoundedWaterSurface(
+                "ReservoirWater_92m", manifest, bathyTex, bathySmoothTex, waterNormalGradTex, waterStaticMasksTex, submergedPebbleTex,
+                manifest.hydraulics.reservoir_water_y, isReservoir: true, hydrologyRoot.transform, damWaterproofXZ);
+            BuildBoundedWaterSurface(
+                "TailraceRiverWater_42m", manifest, bathyTex, bathySmoothTex, waterNormalGradTex, waterStaticMasksTex, submergedPebbleTex,
+                manifest.hydraulics.tailrace_water_y, isReservoir: false, hydrologyRoot.transform, damWaterproofXZ);
 
             // 8. Sculpted Wave-5 Hydroelectric Dam Masterpiece & Vernacular Landmarks
             GameObject landmarksRoot = new GameObject("Landmarks_21");
@@ -776,7 +870,11 @@ namespace FreeGuy.Editor
                 Vector3 waterAnchor = new Vector3(flm.x, reservoirY, flm.z);
                 if (floatId == "lang_chai_floating_village")
                 {
-                    waterAnchor += new Vector3(-16.0f, 0f, 26.0f);
+                    // Legacy dry-hill escape offset only needed if manifest anchor is on dry land (> reservoirY - 2m)
+                    if (sampler.SampleTerrainHeight(flm.x, flm.z) > reservoirY - 2.0f)
+                    {
+                        waterAnchor += new Vector3(-16.0f, 0f, 26.0f);
+                    }
                 }
                 else
                 {
@@ -916,6 +1014,8 @@ namespace FreeGuy.Editor
             cloudMr.receiveShadows = false;
             cloudMr.motionVectorGenerationMode = MotionVectorGenerationMode.ForceNoMotion;
 
+            MarkStaticLandmarkGlbChildren(landmarksRoot, tainterGatePivots, waterwheelRotors, floatingTransforms);
+
             // 9. Save Botanical Meshes & Vehicle/Villager/Fauna Prefabs for GPU Instancing & Runtime Corridors
             Mesh broadleafMesh     = SaveGeneratedMesh(InstancedBiomeRenderer.BuildBroadleafTreeVariantMesh(0), "GhibliBroadleaf9x14_0_Mesh");
             Mesh hoaBanMesh        = SaveGeneratedMesh(InstancedBiomeRenderer.BuildHoaBanSmoothTreeMesh(),      "GhibliHoaBan9x14_Mesh");
@@ -949,15 +1049,15 @@ namespace FreeGuy.Editor
             GameObject sampanPrefab         = SaveGlbPrefab("CorridorWoodenSampan.prefab",  "Assets/_FreeGuy/Art/Models/boat_wooden_sampan.glb",       sharedGlbGouacheMat, "M3_BoatSampan")
                                          ?? SaveMeshPrefab("CorridorWoodenSampan.prefab", sampanMesh, gouacheArchMat);
 
-            GameObject villagerPrefab       = BuildAndSaveVillagerHumanoidPrefab(sharedGlbGouacheMat);
+            GameObject villagerPrefab       = BuildAndSaveVillagerHumanoidPrefab(sharedGlbCharacterFaunaMat);
 
-            GameObject buffaloPrefab        = SaveGlbPrefab("WaterBuffalo.prefab",          "Assets/_FreeGuy/Art/Models/fauna_water_buffalo.glb",      sharedGlbGouacheMat, "M3_FaunaBuffalo");
-            GameObject bacHaDogPrefab       = SaveGlbPrefab("BacHaDog.prefab",              "Assets/_FreeGuy/Art/Models/fauna_bac_ha_dog.glb",         sharedGlbGouacheMat, "M3_FaunaBacHaDog");
-            GameObject tonkinMonkeyPrefab   = SaveGlbPrefab("TonkinMonkey.prefab",          "Assets/_FreeGuy/Art/Models/fauna_tonkin_monkey.glb",      sharedGlbGouacheMat, "M3_FaunaTonkinMonkey");
-            GameObject egretPrefab          = SaveGlbPrefab("MountainEgret.prefab",         "Assets/_FreeGuy/Art/Models/fauna_mountain_egret.glb",     sharedGlbGouacheMat, "M3_FaunaMountainEgret");
-            GameObject riverSwallowPrefab   = SaveGlbPrefab("RiverSwallow.prefab",          "Assets/_FreeGuy/Art/Models/fauna_river_swallow.glb",      sharedGlbGouacheMat, "M3_FaunaRiverSwallow");
-            GameObject streamDuckPrefab     = SaveGlbPrefab("StreamDuck.prefab",            "Assets/_FreeGuy/Art/Models/fauna_stream_duck.glb",        sharedGlbGouacheMat, "M3_FaunaStreamDuck");
-            GameObject butterflyPrefab      = SaveGlbPrefab("PapilioButterfly.prefab",      "Assets/_FreeGuy/Art/Models/fauna_papilio_butterfly.glb",  sharedGlbGouacheMat, "M3_FaunaPapilioButterfly");
+            GameObject buffaloPrefab        = SaveGlbPrefab("WaterBuffalo.prefab",          "Assets/_FreeGuy/Art/Models/fauna_water_buffalo.glb",      sharedGlbCharacterFaunaMat, "M3_FaunaBuffalo");
+            GameObject bacHaDogPrefab       = SaveGlbPrefab("BacHaDog.prefab",              "Assets/_FreeGuy/Art/Models/fauna_bac_ha_dog.glb",         sharedGlbCharacterFaunaMat, "M3_FaunaBacHaDog");
+            GameObject tonkinMonkeyPrefab   = SaveGlbPrefab("TonkinMonkey.prefab",          "Assets/_FreeGuy/Art/Models/fauna_tonkin_monkey.glb",      sharedGlbCharacterFaunaMat, "M3_FaunaTonkinMonkey");
+            GameObject egretPrefab          = SaveGlbPrefab("MountainEgret.prefab",         "Assets/_FreeGuy/Art/Models/fauna_mountain_egret.glb",     sharedGlbCharacterFaunaMat, "M3_FaunaMountainEgret");
+            GameObject riverSwallowPrefab   = SaveGlbPrefab("RiverSwallow.prefab",          "Assets/_FreeGuy/Art/Models/fauna_river_swallow.glb",      sharedGlbCharacterFaunaMat, "M3_FaunaRiverSwallow");
+            GameObject streamDuckPrefab     = SaveGlbPrefab("StreamDuck.prefab",            "Assets/_FreeGuy/Art/Models/fauna_stream_duck.glb",        sharedGlbCharacterFaunaMat, "M3_FaunaStreamDuck");
+            GameObject butterflyPrefab      = SaveGlbPrefab("PapilioButterfly.prefab",      "Assets/_FreeGuy/Art/Models/fauna_papilio_butterfly.glb",  sharedGlbCharacterFaunaMat, "M3_FaunaPapilioButterfly");
 
             // 10. SimulationBridge Root & Serialized Component Wiring
             GameObject bridgeGo = new GameObject("SimulationBridge");
@@ -993,6 +1093,8 @@ namespace FreeGuy.Editor
             atmosSo.FindProperty("directionalSunLight").objectReferenceValue = sunLight;
             atmosSo.FindProperty("riverBaseY").floatValue = manifest.hydraulics.tailrace_water_y;
             atmosSo.FindProperty("noiseLutTexture").objectReferenceValue = AssetDatabase.LoadAssetAtPath<Texture2D>(noiseLutAssetPath);
+            atmosSo.FindProperty("skyCathedralLutTexture").objectReferenceValue = AssetDatabase.LoadAssetAtPath<Texture2D>(skyCathedralLutAssetPath);
+            atmosSo.FindProperty("voronoiLutTexture").objectReferenceValue = AssetDatabase.LoadAssetAtPath<Texture2D>(voronoiLutAssetPath);
             atmosSo.ApplyModifiedPropertiesWithoutUndo();
 
             SerializedObject agentsSo = new SerializedObject(agents);
@@ -1086,7 +1188,8 @@ namespace FreeGuy.Editor
                 vividPondKoiMat,
                 vividPondShadowMat,
                 vividPondEelgrassMat,
-                vividPondCausticMat);
+                vividPondCausticMat,
+                villagerPrefab);
             EditorUtility.SetDirty(vividPonds);
 
             SerializedObject dynSo = new SerializedObject(dynAnim);
@@ -1193,36 +1296,117 @@ namespace FreeGuy.Editor
             {
                 rendererData.postProcessData = postProcessData;
             }
+            rendererData.copyDepthMode = CopyDepthMode.AfterOpaques;
             AssetDatabase.CreateAsset(rendererData, rendererPath);
+
+            // Lightweight Depth-based SSAO RendererFeature (InterleavedGradient, half-res, 4 samples, AfterOpaque)
+            // Gives subtle painterly contact grounding under eaves, piers, pillars, boulders & feet without requiring G-buffer or BlueNoise assets on WebGL.
+            ScreenSpaceAmbientOcclusion ssaoFeature = ScriptableObject.CreateInstance<ScreenSpaceAmbientOcclusion>();
+            ssaoFeature.name = "GhibliContactSSAO";
+            SerializedObject ssaoSo = new SerializedObject(ssaoFeature);
+            SerializedProperty ssaoSettings = ssaoSo.FindProperty("m_Settings");
+            if (ssaoSettings != null)
+            {
+                SerializedProperty aoMethodProp = ssaoSettings.FindPropertyRelative("AOMethod");
+                if (aoMethodProp != null) aoMethodProp.intValue = 1; // InterleavedGradient
+                SerializedProperty downsampleProp = ssaoSettings.FindPropertyRelative("Downsample");
+                if (downsampleProp != null) downsampleProp.boolValue = true;
+                SerializedProperty afterOpaqueProp = ssaoSettings.FindPropertyRelative("AfterOpaque");
+                if (afterOpaqueProp != null) afterOpaqueProp.boolValue = true;
+                SerializedProperty sourceProp = ssaoSettings.FindPropertyRelative("Source");
+                if (sourceProp != null) sourceProp.intValue = 0; // DepthSource.Depth
+                SerializedProperty normalSamplesProp = ssaoSettings.FindPropertyRelative("NormalSamples");
+                if (normalSamplesProp != null) normalSamplesProp.intValue = 1; // NormalQuality.Medium
+                SerializedProperty intensityProp = ssaoSettings.FindPropertyRelative("Intensity");
+                if (intensityProp != null) intensityProp.floatValue = 0.50f;
+                SerializedProperty directLightingProp = ssaoSettings.FindPropertyRelative("DirectLightingStrength");
+                if (directLightingProp != null) directLightingProp.floatValue = 0.25f;
+                SerializedProperty radiusProp = ssaoSettings.FindPropertyRelative("Radius");
+                if (radiusProp != null) radiusProp.floatValue = 0.38f;
+                SerializedProperty samplesProp = ssaoSettings.FindPropertyRelative("Samples");
+                if (samplesProp != null) samplesProp.intValue = 2; // AOSampleOption.Low (4 samples)
+                SerializedProperty blurQualityProp = ssaoSettings.FindPropertyRelative("BlurQuality");
+                if (blurQualityProp != null) blurQualityProp.intValue = 1; // BlurQualityOptions.Medium (Gaussian)
+                SerializedProperty falloffProp = ssaoSettings.FindPropertyRelative("Falloff");
+                if (falloffProp != null) falloffProp.floatValue = 90.0f;
+            }
+            ssaoSo.ApplyModifiedPropertiesWithoutUndo();
+            ssaoFeature.SetActive(true);
+            AssetDatabase.AddObjectToAsset(ssaoFeature, rendererData);
+            AssetDatabase.TryGetGUIDAndLocalFileIdentifier(ssaoFeature, out _, out long ssaoLocalId);
+
+            // Attach GhibliStaticShadowCacheFeature (persistent 2048x2048 +-520m static-sun shadow cache)
+            GhibliStaticShadowCacheFeature staticShadowFeature = ScriptableObject.CreateInstance<GhibliStaticShadowCacheFeature>();
+            staticShadowFeature.name = "GhibliStaticShadowCacheFeature";
+            staticShadowFeature.settings.depthShader = Shader.Find("Hidden/FreeGuy/StaticShadowDepth");
+            staticShadowFeature.SetActive(true);
+            AssetDatabase.AddObjectToAsset(staticShadowFeature, rendererData);
+            AssetDatabase.TryGetGUIDAndLocalFileIdentifier(staticShadowFeature, out _, out long staticShadowLocalId);
+
             SerializedObject rendererSo = new SerializedObject(rendererData);
+            SerializedProperty copyDepthProp = rendererSo.FindProperty("m_CopyDepthMode");
+            if (copyDepthProp != null) copyDepthProp.intValue = (int)CopyDepthMode.AfterOpaques;
             SerializedProperty interTexProp = rendererSo.FindProperty("m_IntermediateTextureMode");
             if (interTexProp != null) interTexProp.intValue = 0; // Auto (no forced RT copy/blit when HDR/MSAA/PostFX off)
             SerializedProperty nativeRpProp = rendererSo.FindProperty("m_UseNativeRenderPass");
             if (nativeRpProp != null) nativeRpProp.boolValue = true;
             SerializedProperty shadowTransRecvProp = rendererSo.FindProperty("m_ShadowTransparentReceive");
             if (shadowTransRecvProp != null) shadowTransRecvProp.boolValue = false;
+            SerializedProperty featuresProp = rendererSo.FindProperty("m_RendererFeatures");
+            SerializedProperty featureMapProp = rendererSo.FindProperty("m_RendererFeatureMap");
+            if (featuresProp != null && featureMapProp != null)
+            {
+                featuresProp.arraySize = 2;
+                featuresProp.GetArrayElementAtIndex(0).objectReferenceValue = ssaoFeature;
+                featuresProp.GetArrayElementAtIndex(1).objectReferenceValue = staticShadowFeature;
+                featureMapProp.arraySize = 2;
+                featureMapProp.GetArrayElementAtIndex(0).longValue = ssaoLocalId;
+                featureMapProp.GetArrayElementAtIndex(1).longValue = staticShadowLocalId;
+            }
             rendererSo.ApplyModifiedPropertiesWithoutUndo();
 
             UniversalRenderPipelineAsset urpAsset = UniversalRenderPipelineAsset.Create(rendererData);
             urpAsset.supportsHDR = true;
-            urpAsset.msaaSampleCount = 2;
+            urpAsset.supportsCameraDepthTexture = true;
+            urpAsset.colorGradingMode = ColorGradingMode.HighDynamicRange;
+            urpAsset.colorGradingLutSize = 32;
+            urpAsset.msaaSampleCount = 1; // 1x HDR + FXAA + FSR 1.0 avoids 2x MSAA HDR resolve bandwidth on Intel UHD
+            urpAsset.upscalingFilter = UpscalingFilterSelection.FSR;
             urpAsset.shadowDistance = 520f;
-            urpAsset.shadowCascadeCount = 3;
+            urpAsset.shadowCascadeCount = 4;
             AssetDatabase.CreateAsset(urpAsset, urpAssetPath);
 
             SerializedObject urpSo = new SerializedObject(urpAsset);
+            SerializedProperty requireDepthProp = urpSo.FindProperty("m_RequireDepthTexture");
+            if (requireDepthProp != null) requireDepthProp.boolValue = true;
+            SerializedProperty colorGradingModeProp = urpSo.FindProperty("m_ColorGradingMode");
+            if (colorGradingModeProp != null) colorGradingModeProp.intValue = (int)ColorGradingMode.HighDynamicRange;
+            SerializedProperty colorGradingLutSizeProp = urpSo.FindProperty("m_ColorGradingLutSize");
+            if (colorGradingLutSizeProp != null) colorGradingLutSizeProp.intValue = 32;
             SerializedProperty shadowResProp = urpSo.FindProperty("m_MainLightShadowmapResolution");
             if (shadowResProp != null) shadowResProp.intValue = 2048;
             SerializedProperty softShadowProp = urpSo.FindProperty("m_SoftShadowsSupported");
             if (softShadowProp != null) softShadowProp.boolValue = true;
             SerializedProperty softShadowQualityProp = urpSo.FindProperty("m_SoftShadowQuality");
             if (softShadowQualityProp != null) softShadowQualityProp.intValue = 2; // Full High PCF soft shadows
+            SerializedProperty cascade2SplitProp = urpSo.FindProperty("m_Cascade2Split");
+            if (cascade2SplitProp != null) cascade2SplitProp.floatValue = 0.20f;
+            SerializedProperty cascade3SplitProp = urpSo.FindProperty("m_Cascade3Split");
+            if (cascade3SplitProp != null) cascade3SplitProp.vector2Value = new Vector2(0.08f, 0.26f);
             SerializedProperty cascade4SplitProp = urpSo.FindProperty("m_Cascade4Split");
-            if (cascade4SplitProp != null) cascade4SplitProp.vector3Value = new Vector3(0.055f, 0.16f, 0.38f);
+            if (cascade4SplitProp != null) cascade4SplitProp.vector3Value = new Vector3(0.04f, 0.12f, 0.32f);
+            SerializedProperty cascadeBorderProp = urpSo.FindProperty("m_CascadeBorder");
+            if (cascadeBorderProp != null) cascadeBorderProp.floatValue = 0.20f;
+            SerializedProperty shadowDepthBiasProp = urpSo.FindProperty("m_ShadowDepthBias");
+            if (shadowDepthBiasProp != null) shadowDepthBiasProp.floatValue = 0.75f;
+            SerializedProperty shadowNormalBiasProp = urpSo.FindProperty("m_ShadowNormalBias");
+            if (shadowNormalBiasProp != null) shadowNormalBiasProp.floatValue = 0.85f;
             SerializedProperty addLightsModeProp = urpSo.FindProperty("m_AdditionalLightsRenderingMode");
-            if (addLightsModeProp != null) addLightsModeProp.intValue = 0; // Disabled (Ghibli shaders do not use URP additional lights)
+            if (addLightsModeProp != null) addLightsModeProp.intValue = (int)LightRenderingMode.PerPixel;
             SerializedProperty addLightsLimitProp = urpSo.FindProperty("m_AdditionalLightsPerObjectLimit");
-            if (addLightsLimitProp != null) addLightsLimitProp.intValue = 0;
+            if (addLightsLimitProp != null) addLightsLimitProp.intValue = 4;
+            SerializedProperty addLightShadowsProp = urpSo.FindProperty("m_AdditionalLightShadowsSupported");
+            if (addLightShadowsProp != null) addLightShadowsProp.boolValue = false;
             SerializedProperty lightCookiesProp = urpSo.FindProperty("m_SupportsLightCookies");
             if (lightCookiesProp != null) lightCookiesProp.boolValue = false;
             urpSo.ApplyModifiedPropertiesWithoutUndo();
@@ -1238,6 +1422,7 @@ namespace FreeGuy.Editor
             QualitySettings.SetQualityLevel(prevQuality, applyExpensiveChanges: false);
             QualitySettings.renderPipeline = urpAsset;
 
+            EditorUtility.SetDirty(ssaoFeature);
             EditorUtility.SetDirty(urpAsset);
             EditorUtility.SetDirty(rendererData);
             AssetDatabase.SaveAssets();
@@ -1251,25 +1436,48 @@ namespace FreeGuy.Editor
             AssetDatabase.CreateAsset(profile, profilePath);
 
             Bloom bloom = profile.Add<Bloom>(overrides: true);
-            bloom.threshold.value = 1.02f;
-            bloom.intensity.value = 0.28f;
-            bloom.scatter.value = 0.65f;
+            bloom.threshold.value = 1.04f;
+            bloom.intensity.value = 0.22f;
+            bloom.scatter.value = 0.62f;
+            bloom.tint.value = new Color(1.000f, 0.894f, 0.729f, 1.0f); // #FFE4BA warm honey-cream halation
+            bloom.clamp.value = 12.0f;
+            bloom.highQualityFiltering.value = true;
+            bloom.downscale.value = BloomDownscaleMode.Half;
+            bloom.maxIterations.value = 6;
             AssetDatabase.AddObjectToAsset(bloom, profile);
 
             Tonemapping tonemapping = profile.Add<Tonemapping>(overrides: true);
-            tonemapping.mode.value = TonemappingMode.ACES;
+            tonemapping.mode.value = TonemappingMode.Neutral;
             AssetDatabase.AddObjectToAsset(tonemapping, profile);
 
             ColorAdjustments colorAdj = profile.Add<ColorAdjustments>(overrides: true);
-            colorAdj.contrast.value = 7.0f;
-            colorAdj.saturation.value = 6.0f;
-            colorAdj.postExposure.value = 0.04f;
+            colorAdj.contrast.value = 16.0f;
+            colorAdj.saturation.value = 15.0f;
+            colorAdj.postExposure.value = 0.06f;
+            colorAdj.colorFilter.value = Color.white;
             AssetDatabase.AddObjectToAsset(colorAdj, profile);
 
+            SplitToning splitToning = profile.Add<SplitToning>(overrides: true);
+            splitToning.shadows.value = new Color(0.408f, 0.459f, 0.541f, 1.0f);    // #68758A deep cobalt shadow (non-milky)
+            splitToning.highlights.value = new Color(0.929f, 0.890f, 0.816f, 1.0f); // #EDE3D0 warm sunlit cream highlight
+            splitToning.balance.value = -12.0f;
+            AssetDatabase.AddObjectToAsset(splitToning, profile);
+
+            LiftGammaGain lgg = profile.Add<LiftGammaGain>(overrides: true);
+            lgg.lift.value = new Vector4(1.0f, 1.0f, 1.0f, 0.0f);
+            lgg.gamma.value = new Vector4(1.0f, 1.0f, 1.0f, 0.0f);
+            lgg.gain.value = new Vector4(1.015f, 1.005f, 0.985f, 0.01f);
+            AssetDatabase.AddObjectToAsset(lgg, profile);
+
+            WhiteBalance whiteBalance = profile.Add<WhiteBalance>(overrides: true);
+            whiteBalance.temperature.value = 2.0f;
+            whiteBalance.tint.value = -1.0f;
+            AssetDatabase.AddObjectToAsset(whiteBalance, profile);
+
             Vignette vignette = profile.Add<Vignette>(overrides: true);
-            vignette.color.value = new Color(0.11f, 0.17f, 0.28f, 1.0f);
-            vignette.intensity.value = 0.14f;
-            vignette.smoothness.value = 0.45f;
+            vignette.color.value = new Color(0.102f, 0.212f, 0.259f, 1.0f); // #1A3642 cool cerulean-indigo
+            vignette.intensity.value = 0.10f;
+            vignette.smoothness.value = 0.52f;
             AssetDatabase.AddObjectToAsset(vignette, profile);
 
             DepthOfField dof = profile.Add<DepthOfField>(overrides: true);
@@ -1296,6 +1504,7 @@ namespace FreeGuy.Editor
             WorldVectorsManifest manifest,
             byte[] rawCoreBytes,
             Vector2[] damCrestXZ,
+            Vector2[] damWaterproofXZ,
             Vector2[] dividingMoleXZ,
             string outCoreRawPath,
             string outBathyPngPath,
@@ -1306,40 +1515,28 @@ namespace FreeGuy.Editor
             float worldD = Mathf.Max(1f, manifest.meta.world_depth_m);
             float halfW = worldW * 0.5f;
             float halfD = worldD * 0.5f;
-            float elevMin = manifest.meta.elev_min_m;
-            float elevSpan = Mathf.Max(0.01f, manifest.meta.elev_span_m);
             float tailraceY = manifest.hydraulics != null ? manifest.hydraulics.tailrace_water_y : 42.0f;
             LandmarkAnchorManifest phLm = FindLandmark(manifest, "powerhouse");
 
-            int totalSamples = res * res;
-            ushort[] samples = new ushort[totalSamples];
-            if (rawCoreBytes != null && rawCoreBytes.Length >= totalSamples * 2)
+            // Preserve canonical compiled terrain_core.raw byte-for-byte (0.000m RMSE parity with Sim V2 & Three.js;
+            // canonical dam/spillway/powerhouse/NW-bench excavation lives in compile_region.py!).
+            int expectedBytes = res * res * 2;
+            byte[] outBytes;
+            if (rawCoreBytes != null && rawCoreBytes.Length >= expectedBytes)
             {
-                Buffer.BlockCopy(rawCoreBytes, 0, samples, 0, totalSamples * 2);
+                outBytes = new byte[expectedBytes];
+                Buffer.BlockCopy(rawCoreBytes, 0, outBytes, 0, expectedBytes);
             }
-
-            for (int r = 0; r < res; r++)
+            else
             {
-                float wz = -halfD + (r / (float)(res - 1)) * worldD;
-                for (int c = 0; c < res; c++)
-                {
-                    float wx = -halfW + (c / (float)(res - 1)) * worldW;
-                    int idx = r * res + c;
-                    float rawWy = elevMin + (samples[idx] / 65535.0f) * elevSpan;
-                    float excavWy = ExcavateDamAndTailraceTerrainHeight(wx, wz, rawWy, damCrestXZ, phLm);
-                    float norm = Mathf.Clamp01((excavWy - elevMin) / elevSpan);
-                    samples[idx] = (ushort)Mathf.RoundToInt(norm * 65535.0f);
-                }
+                outBytes = new byte[expectedBytes];
             }
-
-            byte[] outBytes = new byte[totalSamples * 2];
-            Buffer.BlockCopy(samples, 0, outBytes, 0, outBytes.Length);
             File.WriteAllBytes(outCoreRawPath, outBytes);
 
-            WorldHeightSampler excavSampler = new WorldHeightSampler(outBytes, manifest);
+            WorldHeightSampler coreSampler = new WorldHeightSampler(outBytes, manifest, damWaterproofXZ);
 
-            // Update GeneratedBundle/bathymetry_flow.png green channel across excavated tailrace forebay & plunge cauldron
-            // so TailraceRiverWater_42m & GhibliWaterBeerLambert.shader meet all 3x2 Powerhouse draft-tube portals cleanly!
+            // Top-up bathymetry_flow.png green channel using exact texel centers & exact dam waterproof polyline
+            // (strictly gated to downstream wx <= -8m so the dry quarry behind the CFRD dam never floods!).
             if (File.Exists(outBathyPngPath))
             {
                 Texture2D bathyTmp = new Texture2D(2, 2, TextureFormat.RGBA32, mipChain: false, linear: true);
@@ -1350,13 +1547,13 @@ namespace FreeGuy.Editor
                     Color32[] bPixels = bathyTmp.GetPixels32();
                     for (int py = 0; py < bh; py++)
                     {
-                        float wz = -halfD + (py / (float)Mathf.Max(1, bh - 1)) * worldD;
+                        float wz = -halfD + ((py + 0.5f) / Mathf.Max(1, bh)) * worldD;
                         for (int px = 0; px < bw; px++)
                         {
-                            float wx = -halfW + (px / (float)Mathf.Max(1, bw - 1)) * worldW;
-                            if (wz > SampleDamCrestZAtX(wx, damCrestXZ) - 4.0f) continue;
+                            float wx = -halfW + ((px + 0.5f) / Mathf.Max(1, bw)) * worldW;
+                            if (wx > -8.0f || coreSampler.IsUpstreamOfDam(wx, wz)) continue;
 
-                            float wy = excavSampler.SampleTerrainHeight(wx, wz);
+                            float wy = coreSampler.SampleTerrainHeight(wx, wz);
                             if (wy < tailraceY - 0.12f)
                             {
                                 float depthM = tailraceY - wy;
@@ -1388,10 +1585,10 @@ namespace FreeGuy.Editor
                     Color32[] sPixels = scatterTmp.GetPixels32();
                     for (int py = 0; py < sh; py++)
                     {
-                        float wz = -halfD + (py / (float)Mathf.Max(1, sh - 1)) * worldD;
+                        float wz = -halfD + ((py + 0.5f) / Mathf.Max(1, sh)) * worldD;
                         for (int px = 0; px < sw; px++)
                         {
-                            float wx = -halfW + (px / (float)Mathf.Max(1, sw - 1)) * worldW;
+                            float wx = -halfW + ((px + 0.5f) / Mathf.Max(1, sw)) * worldW;
                             if (IsInsideDamInfrastructureScatterSuppression(wx, wz, damCrestXZ, dividingMoleXZ, phLm))
                             {
                                 sPixels[py * sw + px] = new Color32(0, 0, 0, 0);
@@ -1408,96 +1605,6 @@ namespace FreeGuy.Editor
             return outBytes;
         }
 
-        private static float ExcavateDamAndTailraceTerrainHeight(
-            float wx,
-            float wz,
-            float rawWy,
-            Vector2[] damCrestXZ,
-            LandmarkAnchorManifest powerhouseLm)
-        {
-            float wy = DamMasterpieceSynthesizer.ClampTerrainHeightForDamAndTailrace(wx, wz, rawWy, powerhouseLm);
-
-            // Spillway local coordinates: weir (-103.02, 154.59), flow (-0.5297, -0.8482), NW right (-0.8482, +0.5297)
-            float relSpX = wx - (-103.02f);
-            float relSpZ = wz - 154.59f;
-            float spAlong = relSpX * (-0.5297f) + relSpZ * (-0.8482f);
-            float spAcross = relSpX * (-0.8482f) + relSpZ * 0.5297f;
-
-            // 1. Spillway Chute, Cantilevered Flip-Bucket Cliff & 38m Parabolic Ski-Jump Impact Cauldron
-            if (spAlong >= -10.0f && spAlong <= 145.0f)
-            {
-                float hw = Mathf.Lerp(45.55f, 26.0f, Mathf.Clamp01(spAlong / 139.54f));
-                if (spAcross >= -(hw + 8.5f) && spAcross <= (hw + 5.2f))
-                {
-                    float chuteFloorCap = spAlong >= 96.0f
-                        ? 36.2f
-                        : Mathf.Lerp(82.0f, 36.2f, Mathf.Clamp01(spAlong / 120.0f));
-                    wy = Mathf.Min(wy, chuteFloorCap);
-                }
-            }
-            if (spAlong >= 130.0f && spAlong <= 248.0f && Mathf.Abs(spAcross) <= 38.0f)
-            {
-                wy = Mathf.Min(wy, 35.5f);
-            }
-
-            // 2. Concrete Gravity Intake Headwall & West Intake Courtyard Pocket (x ~ -156..+43.5):
-            //    Extend excavation +5.5m upstream of crest centerline (under 92m reservoir & inside 96.5m concrete monolith)
-            //    so zero diagonal 5.6m x 4.4m terrain triangles can ever poke through the 6 buttress piers or penstock bays!
-            float crestZ = SampleDamCrestZAtX(wx, damCrestXZ);
-            if (wx >= -156.0f && wx <= 43.5f && spAcross <= 4.0f && wz >= 28.0f && wz <= crestZ + 5.5f)
-            {
-                wy = Mathf.Min(wy, 42.8f);
-            }
-
-            // 3. Spillway SE Wall -> Dividing Mole Saddle (x ~ -162..-72, south of West Courtyard front retaining wall):
-            //    Eliminates the 48..58m DEM mound between Spillway SE wall and Dividing Mole so 42.0m water & stone revetment meet cleanly!
-            if (wx >= -162.0f && wx <= -72.0f && spAcross <= -18.0f && wz >= -26.0f)
-            {
-                float courtyardFrontZ = Mathf.Lerp(39.75f, 54.0f, Mathf.InverseLerp(-138.13f, -75.0f, wx));
-                if (wz <= courtyardFrontZ + 1.5f)
-                {
-                    wy = Mathf.Min(wy, 37.8f);
-                }
-            }
-
-            // 4. CFRD Quarry-Granite Embankment Envelope (x ~ +38..+372): guarantee zero DEM humps poke through rockfill tiers!
-            if (wx >= 38.0f && wx <= 372.0f && damCrestXZ != null && damCrestXZ.Length >= 2)
-            {
-                if (TryEvaluateDownstreamDistFromCrest(wx, wz, damCrestXZ, out float dnDist) && dnDist >= -5.5f && dnDist <= 86.0f)
-                {
-                    float cfrdCapY = Mathf.Max(44.5f, 94.0f - Mathf.Max(0f, dnDist - 4.0f) * 0.66f);
-                    wy = Mathf.Min(wy, cfrdCapY);
-                }
-            }
-
-            // 5. EVN Powerhouse Footprint & Downstream 42.0m Draft-Tube Tailrace Channel (<= 38.2m <= 39.5m!)
-            Vector3 phPos = powerhouseLm != null ? powerhouseLm.Position : new Vector3(-26.34f, 48.0f, 55.58f);
-            Quaternion invPhRot = powerhouseLm != null
-                ? Quaternion.Inverse(powerhouseLm.Rotation)
-                : Quaternion.Inverse(Quaternion.Euler(0f, -2.8416f * Mathf.Rad2Deg, 0f));
-            Vector3 lp = invPhRot * (new Vector3(wx, phPos.y, wz) - phPos);
-
-            if (lp.x >= -54.5f && lp.x <= 50.5f && lp.z >= -34.0f && lp.z <= 20.5f)
-            {
-                wy = Mathf.Min(wy, phPos.y - 4.85f);
-            }
-            if (lp.x >= -52.0f && lp.x <= 54.0f && lp.z > 16.0f && lp.z <= 146.0f)
-            {
-                float latOver = lp.x < 0f
-                    ? Mathf.InverseLerp(-40.5f, -52.0f, lp.x)
-                    : Mathf.InverseLerp(47.5f, 54.0f, lp.x);
-                float latMask = 1.0f - Mathf.SmoothStep(0f, 1f, latOver);
-                float longMask = 1.0f - Mathf.SmoothStep(116.0f, 146.0f, lp.z);
-                float mask = latMask * longMask;
-                if (mask > 0.001f)
-                {
-                    wy = Mathf.Min(wy, Mathf.Lerp(wy, 38.2f, mask));
-                }
-            }
-
-            return wy;
-        }
-
         private static bool IsInsideDamInfrastructureScatterSuppression(
             float wx,
             float wz,
@@ -1510,15 +1617,26 @@ namespace FreeGuy.Editor
                 return true;
             }
 
-            // 4-Tier NW Canyon Excavation Retaining Benches (spAlong in [-12..216], spAcross in [hw..hw+112])
+            // Narrow NW Spillway Chute + Modest Rock-Cut Shoulder (~20m beside chute wall) & Low NW Plunge-Pool Shoreline Revetment
+            // (Lets dense natural forest grow right down the NW hillside up to the natural rock-cut forest edge!)
             float relSpX = wx - (-103.02f);
             float relSpZ = wz - 154.59f;
             float spAlong = relSpX * (-0.5297f) + relSpZ * (-0.8482f);
             float spAcross = relSpX * (-0.8482f) + relSpZ * 0.5297f;
             float hw = Mathf.Lerp(45.55f, 26.0f, Mathf.Clamp01(spAlong / 139.54f));
-            if (spAlong >= -14.0f && spAlong <= 216.0f && spAcross >= -12.0f && spAcross <= hw + 112.0f)
+            if (spAlong >= -14.0f && spAlong <= 138.0f && spAcross >= -12.0f && spAcross <= hw + 20.0f)
             {
                 return true;
+            }
+            if (spAlong > 138.0f && spAlong <= 258.0f && spAcross >= -12.0f)
+            {
+                float tPlunge = Mathf.Clamp01((spAlong - 138.0f) / 42.0f);
+                float smoothPlunge = tPlunge * tPlunge * (3.0f - 2.0f * tPlunge);
+                float nwRevetmentClear = Mathf.Lerp(26.0f + 22.0f, 68.0f, smoothPlunge);
+                if (spAcross <= nwRevetmentClear)
+                {
+                    return true;
+                }
             }
 
             // CFRD Quarry-Granite Embankment & Crest Highway
@@ -1538,26 +1656,6 @@ namespace FreeGuy.Editor
             return false;
         }
 
-        private static float SampleDamCrestZAtX(float wx, Vector2[] damCrestXZ)
-        {
-            if (damCrestXZ != null && damCrestXZ.Length >= 2)
-            {
-                for (int i = 0; i < damCrestXZ.Length - 1; i++)
-                {
-                    Vector2 a = damCrestXZ[i];
-                    Vector2 b = damCrestXZ[i + 1];
-                    if ((wx >= a.x && wx <= b.x) || (wx <= a.x && wx >= b.x))
-                    {
-                        float t = Mathf.Abs(b.x - a.x) > 1e-4f ? (wx - a.x) / (b.x - a.x) : 0f;
-                        return Mathf.Lerp(a.y, b.y, Mathf.Clamp01(t));
-                    }
-                }
-                if (wx < damCrestXZ[0].x) return damCrestXZ[0].y;
-                return damCrestXZ[damCrestXZ.Length - 1].y;
-            }
-            return 115.0f;
-        }
-
         private static bool TryEvaluateDownstreamDistFromCrest(float wx, float wz, Vector2[] damCrestXZ, out float signedDnDist)
         {
             signedDnDist = 9999f;
@@ -1566,6 +1664,9 @@ namespace FreeGuy.Editor
             Vector2 p = new Vector2(wx, wz);
             float bestDistSq = float.MaxValue;
             float bestSigned = 9999f;
+            float bestAxialUnclamped = -1f;
+            float cumLen = 0f;
+
             for (int i = 0; i < damCrestXZ.Length - 1; i++)
             {
                 Vector2 a = damCrestXZ[i];
@@ -1573,18 +1674,31 @@ namespace FreeGuy.Editor
                 Vector2 ab = b - a;
                 float lenSq = ab.sqrMagnitude;
                 if (lenSq < 1e-4f) continue;
-                float t = Mathf.Clamp01(Vector2.Dot(p - a, ab) / lenSq);
-                Vector2 closest = a + ab * t;
+
+                float segLen = Mathf.Sqrt(lenSq);
+                float tUnclamped = Vector2.Dot(p - a, ab) / lenSq;
+                float tClamped = Mathf.Clamp01(tUnclamped);
+                Vector2 closest = a + ab * tClamped;
                 Vector2 diff = p - closest;
                 float dSq = diff.sqrMagnitude;
                 if (dSq < bestDistSq)
                 {
                     bestDistSq = dSq;
-                    Vector2 tang = ab / Mathf.Sqrt(lenSq);
+                    Vector2 tang = ab / segLen;
                     Vector2 dn = new Vector2(tang.y, -tang.x); // SW downstream normal
                     bestSigned = Vector2.Dot(diff, dn);
+                    bestAxialUnclamped = cumLen + tUnclamped * segLen;
                 }
+                cumLen += segLen;
             }
+
+            // P0 fix: reject points whose unclamped axial projection falls outside [0, totalLen]
+            // (prevents carving the -140.94m SE karst mountain chasm and -56.4m QL279 highway drop!).
+            if (cumLen <= 1e-4f || bestAxialUnclamped < 0f || bestAxialUnclamped > cumLen)
+            {
+                return false;
+            }
+
             signedDnDist = bestSigned;
             return bestDistSq < 160.0f * 160.0f;
         }
@@ -1617,75 +1731,108 @@ namespace FreeGuy.Editor
             return inside;
         }
 
-        private static void BuildCoreTerrainMeshTiles(
+        private static Mesh BuildSingleCoreTerrainTileMesh(
             WorldHeightSampler sampler,
-            Material mat,
-            Transform parent,
-            LandmarkAnchorManifest powerhouseLm = null,
-            Vector2[] damCrestXZ = null)
+            int tx,
+            int tz,
+            int tilesX,
+            int tilesZ,
+            int vertsPerTile,
+            string meshName)
         {
-            const int tilesX = 4;
-            const int tilesZ = 4;
-            const int vertsPerTile = 65; // 4 * 64 + 1 = 257 stride-2 samples matching Three.js with 0.00m seams!
+            float totalCellsX = tilesX * (vertsPerTile - 1);
+            float totalCellsZ = tilesZ * (vertsPerTile - 1);
             float halfW = sampler.WorldWidthM * 0.5f;
             float halfD = sampler.WorldDepthM * 0.5f;
 
+            Vector3[] verts = new Vector3[vertsPerTile * vertsPerTile];
+            Vector3[] norms = new Vector3[vertsPerTile * vertsPerTile];
+            Color32[] cols  = new Color32[vertsPerTile * vertsPerTile];
+            int[] tris = new int[(vertsPerTile - 1) * (vertsPerTile - 1) * 6];
+
+            int startSampleX = tx * (vertsPerTile - 1);
+            int startSampleZ = tz * (vertsPerTile - 1);
+
+            for (int rz = 0; rz < vertsPerTile; rz++)
+            {
+                float gz = (startSampleZ + rz) / totalCellsZ;
+                float wz = -halfD + gz * sampler.WorldDepthM;
+                for (int cx = 0; cx < vertsPerTile; cx++)
+                {
+                    float gx = (startSampleX + cx) / totalCellsX;
+                    float wx = -halfW + gx * sampler.WorldWidthM;
+                    float wy = sampler.SampleTerrainHeight(wx, wz);
+
+                    int vi = rz * vertsPerTile + cx;
+                    verts[vi] = new Vector3(wx, wy, wz);
+                    norms[vi] = sampler.SampleTerrainNormal(wx, wz, 2.2f);
+                    cols[vi]  = new Color32(255, 255, 255, 255);
+                }
+            }
+
+            int ti = 0;
+            for (int rz = 0; rz < vertsPerTile - 1; rz++)
+            {
+                for (int cx = 0; cx < vertsPerTile - 1; cx++)
+                {
+                    int i00 = rz * vertsPerTile + cx;
+                    int i10 = i00 + 1;
+                    int i01 = i00 + vertsPerTile;
+                    int i11 = i01 + 1;
+                    tris[ti++] = i00; tris[ti++] = i01; tris[ti++] = i11;
+                    tris[ti++] = i00; tris[ti++] = i11; tris[ti++] = i10;
+                }
+            }
+
+            Mesh tileMesh = new Mesh { name = meshName };
+            tileMesh.SetVertices(verts);
+            tileMesh.SetNormals(norms);
+            tileMesh.SetColors(cols);
+            tileMesh.SetTriangles(tris, 0, calculateBounds: true);
+            return SaveGeneratedMesh(tileMesh, tileMesh.name);
+        }
+
+        private static void BuildCoreTerrainMeshTiles(
+            WorldHeightSampler sampler,
+            Material mat,
+            Transform parent)
+        {
+            const int tilesX = 4;
+            const int tilesZ = 4;
+            // Per-tile LODGroup: LOD0 = full 129x129 (513x513 1:1 foreground silhouette),
+            // LOD1 = 65x65 (257x257 mid-ground + MeshCollider -> 4x smaller physics data!),
+            // LOD2 = 33x33 (129x129 distant hills -> 16x fewer distant terrain tris, never culled!).
             for (int tz = 0; tz < tilesZ; tz++)
             {
                 for (int tx = 0; tx < tilesX; tx++)
                 {
-                    Vector3[] verts = new Vector3[vertsPerTile * vertsPerTile];
-                    Vector3[] norms = new Vector3[vertsPerTile * vertsPerTile];
-                    Color32[] cols  = new Color32[vertsPerTile * vertsPerTile];
-                    int[] tris = new int[(vertsPerTile - 1) * (vertsPerTile - 1) * 6];
+                    Mesh lod0Mesh = BuildSingleCoreTerrainTileMesh(sampler, tx, tz, tilesX, tilesZ, 129, $"CoreTerrain_{tx}_{tz}_Mesh");
+                    Mesh lod1Mesh = BuildSingleCoreTerrainTileMesh(sampler, tx, tz, tilesX, tilesZ, 65,  $"CoreTerrain_{tx}_{tz}_LOD1_Mesh");
+                    Mesh lod2Mesh = BuildSingleCoreTerrainTileMesh(sampler, tx, tz, tilesX, tilesZ, 33,  $"CoreTerrain_{tx}_{tz}_LOD2_Mesh");
 
-                    int startSampleX = tx * (vertsPerTile - 1);
-                    int startSampleZ = tz * (vertsPerTile - 1);
+                    GameObject tileRoot = new GameObject($"CoreTerrainTile_{tx}_{tz}");
+                    tileRoot.transform.SetParent(parent, worldPositionStays: false);
+                    GameObjectUtility.SetStaticEditorFlags(
+                        tileRoot,
+                        StaticEditorFlags.OccluderStatic | StaticEditorFlags.OccludeeStatic);
+                    tileRoot.AddComponent<MeshCollider>().sharedMesh = lod1Mesh;
 
-                    for (int rz = 0; rz < vertsPerTile; rz++)
+                    GameObject go0 = SpawnStaticMeshObject($"CoreTerrainTile_{tx}_{tz}_LOD0", lod0Mesh, mat, tileRoot.transform, addCollider: false, castShadows: false);
+                    GameObject go1 = SpawnStaticMeshObject($"CoreTerrainTile_{tx}_{tz}_LOD1", lod1Mesh, mat, tileRoot.transform, addCollider: false, castShadows: false);
+                    GameObject go2 = SpawnStaticMeshObject($"CoreTerrainTile_{tx}_{tz}_LOD2", lod2Mesh, mat, tileRoot.transform, addCollider: false, castShadows: false);
+                    // Exclude LOD children from StaticBatching so LODGroup switches cleanly without merging all 3 LODs
+                    GameObjectUtility.SetStaticEditorFlags(go0, StaticEditorFlags.OccluderStatic | StaticEditorFlags.OccludeeStatic);
+                    GameObjectUtility.SetStaticEditorFlags(go1, StaticEditorFlags.OccluderStatic | StaticEditorFlags.OccludeeStatic);
+                    GameObjectUtility.SetStaticEditorFlags(go2, StaticEditorFlags.OccluderStatic | StaticEditorFlags.OccludeeStatic);
+
+                    LODGroup lodGroup = tileRoot.AddComponent<LODGroup>();
+                    lodGroup.SetLODs(new[]
                     {
-                        float gz = ((startSampleZ + rz) * 2) / 512.0f;
-                        float wz = -halfD + gz * sampler.WorldDepthM;
-                        for (int cx = 0; cx < vertsPerTile; cx++)
-                        {
-                            float gx = ((startSampleX + cx) * 2) / 512.0f;
-                            float wx = -halfW + gx * sampler.WorldWidthM;
-                            float wy = ExcavateDamAndTailraceTerrainHeight(
-                                wx,
-                                wz,
-                                sampler.SampleTerrainHeight(wx, wz),
-                                damCrestXZ,
-                                powerhouseLm);
-
-                            int vi = rz * vertsPerTile + cx;
-                            verts[vi] = new Vector3(wx, wy, wz);
-                            norms[vi] = sampler.SampleTerrainNormal(wx, wz, 2.2f);
-                            cols[vi]  = new Color32(255, 255, 255, 255);
-                        }
-                    }
-
-                    int ti = 0;
-                    for (int rz = 0; rz < vertsPerTile - 1; rz++)
-                    {
-                        for (int cx = 0; cx < vertsPerTile - 1; cx++)
-                        {
-                            int i00 = rz * vertsPerTile + cx;
-                            int i10 = i00 + 1;
-                            int i01 = i00 + vertsPerTile;
-                            int i11 = i01 + 1;
-                            // Unity upward (+Y) CW front-face winding: (i00 -> i01 -> i11) has Cross((0,0,+dz),(+dx,0,+dz)) = (0, +dx*dz, 0)!
-                            tris[ti++] = i00; tris[ti++] = i01; tris[ti++] = i11;
-                            tris[ti++] = i00; tris[ti++] = i11; tris[ti++] = i10;
-                        }
-                    }
-
-                    Mesh tileMesh = new Mesh { name = $"CoreTerrain_{tx}_{tz}_Mesh" };
-                    tileMesh.SetVertices(verts);
-                    tileMesh.SetNormals(norms);
-                    tileMesh.SetColors(cols);
-                    tileMesh.SetTriangles(tris, 0, calculateBounds: true);
-                    SaveGeneratedMesh(tileMesh, tileMesh.name);
-                    SpawnStaticMeshObject($"CoreTerrainTile_{tx}_{tz}", tileMesh, mat, parent, addCollider: true, castShadows: false);
+                        new LOD(0.32f, new Renderer[] { go0.GetComponent<MeshRenderer>() }),
+                        new LOD(0.14f, new Renderer[] { go1.GetComponent<MeshRenderer>() }),
+                        new LOD(0.00f, new Renderer[] { go2.GetComponent<MeshRenderer>() })
+                    });
+                    lodGroup.RecalculateBounds();
                 }
             }
         }
@@ -1707,6 +1854,10 @@ namespace FreeGuy.Editor
             float halfCoreD = manifest.meta.world_depth_m * 0.5f;
             float minElev = manifest.meta.skirt_elev_min_m;
             float spanElev = Mathf.Max(1f, manifest.meta.skirt_elev_max_m - minElev);
+            float cellDx = skirtW / Mathf.Max(1, outRes - 1);
+            float cellDz = skirtD / Mathf.Max(1, outRes - 1);
+            // Tight 1-cell border weld only (compiled terrain_skirt.raw is already blended onto core; no -0.6m drop & no 140m double-blend!)
+            float seamPinSpan = Mathf.Max(cellDx, cellDz) * 1.25f;
 
             Vector3[] verts = new Vector3[outRes * outRes];
             for (int r = 0; r < outRes; r++)
@@ -1721,31 +1872,48 @@ namespace FreeGuy.Editor
                     float wx = -halfSkirtW + u * skirtW;
                     float skirtY = minElev + (samples[srcR * res + srcC] / 65535.0f) * spanElev;
 
-                    // Seamless collar blend into core terrain perimeter (0.0m horizon seam!)
                     float dxCore = Mathf.Max(0f, Mathf.Abs(wx) - halfCoreW);
                     float dzCore = Mathf.Max(0f, Mathf.Abs(wz) - halfCoreD);
                     float collarDist = Mathf.Max(dxCore, dzCore);
-                    float blendToSkirt = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(collarDist / 140.0f));
-                    float coreEdgeY = coreSampler.SampleTerrainHeight(
-                        Mathf.Clamp(wx, -halfCoreW, halfCoreW),
-                        Mathf.Clamp(wz, -halfCoreD, halfCoreD));
-                    float wy = Mathf.Lerp(coreEdgeY - 0.6f, skirtY, blendToSkirt);
+                    float wy;
+                    if (collarDist <= 1e-3f)
+                    {
+                        wy = coreSampler.SampleTerrainHeight(
+                            Mathf.Clamp(wx, -halfCoreW, halfCoreW),
+                            Mathf.Clamp(wz, -halfCoreD, halfCoreD));
+                    }
+                    else if (collarDist < seamPinSpan)
+                    {
+                        float coreEdgeY = coreSampler.SampleTerrainHeight(
+                            Mathf.Clamp(wx, -halfCoreW, halfCoreW),
+                            Mathf.Clamp(wz, -halfCoreD, halfCoreD));
+                        float tPin = Mathf.SmoothStep(0f, 1f, collarDist / seamPinSpan);
+                        wy = Mathf.Lerp(coreEdgeY, skirtY, tPin);
+                    }
+                    else
+                    {
+                        wy = skirtY;
+                    }
                     verts[r * outRes + c] = new Vector3(wx, wy, wz);
                 }
             }
 
+            // Exact per-axis central finite-difference normals (2*dx, 2*dz) — eliminates 1.24x non-square Z normal distortion!
             Vector3[] norms = new Vector3[outRes * outRes];
             Color32[] cols  = new Color32[outRes * outRes];
-            float normalScaleY = 26f * step;
             for (int r = 0; r < outRes; r++)
             {
                 int rD = Mathf.Max(0, r - 1), rU = Mathf.Min(outRes - 1, r + 1);
+                float dzSpan = Mathf.Max(1e-4f, (rU - rD) * cellDz);
                 for (int c = 0; c < outRes; c++)
                 {
                     int cL = Mathf.Max(0, c - 1), cR = Mathf.Min(outRes - 1, c + 1);
+                    float dxSpan = Mathf.Max(1e-4f, (cR - cL) * cellDx);
                     float hL = verts[r * outRes + cL].y, hR = verts[r * outRes + cR].y;
                     float hD = verts[rD * outRes + c].y, hU = verts[rU * outRes + c].y;
-                    norms[r * outRes + c] = new Vector3(hL - hR, normalScaleY, hD - hU).normalized;
+                    float dhdx = (hR - hL) / dxSpan;
+                    float dhdz = (hU - hD) / dzSpan;
+                    norms[r * outRes + c] = new Vector3(-dhdx, 1.0f, -dhdz).normalized;
                     cols[r * outRes + c] = new Color32(255, 255, 255, 255);
                 }
             }
@@ -1779,14 +1947,71 @@ namespace FreeGuy.Editor
             return m;
         }
 
+        private static Mesh CompactIndexedWaterMesh(string meshName, Vector3[] srcVerts, Vector3[] srcNorms, List<int> srcTris)
+        {
+            Dictionary<int, int> remap = new Dictionary<int, int>(srcTris.Count / 2);
+            List<Vector3> outVerts = new List<Vector3>(srcTris.Count / 2);
+            List<Vector3> outNorms = new List<Vector3>(srcTris.Count / 2);
+            int[] outTris = new int[srcTris.Count];
+
+            for (int i = 0; i < srcTris.Count; i++)
+            {
+                int oldIdx = srcTris[i];
+                if (!remap.TryGetValue(oldIdx, out int newIdx))
+                {
+                    newIdx = outVerts.Count;
+                    remap[oldIdx] = newIdx;
+                    outVerts.Add(srcVerts[oldIdx]);
+                    outNorms.Add(srcNorms[oldIdx]);
+                }
+                outTris[i] = newIdx;
+            }
+
+            Mesh mesh = new Mesh { name = meshName };
+            if (outVerts.Count > 65000) mesh.indexFormat = IndexFormat.UInt32;
+            mesh.SetVertices(outVerts);
+            mesh.SetNormals(outNorms);
+            mesh.SetTriangles(outTris, 0, calculateBounds: true);
+            return SaveGeneratedMesh(mesh, mesh.name);
+        }
+
+        private static float SampleWaterCornerSignedDepth(
+            Vector3 p,
+            float halfW,
+            float halfD,
+            WorldVectorsManifest manifest,
+            Texture2D bathyTex,
+            bool isReservoir,
+            Vector2[] damWaterproofXZ)
+        {
+            if (Mathf.Abs(p.x) <= halfW && Mathf.Abs(p.z) <= halfD && bathyTex != null)
+            {
+                float u = (p.x + halfW) / manifest.meta.world_width_m;
+                float v = (p.z + halfD) / manifest.meta.world_depth_m;
+                Color sample = bathyTex.GetPixelBilinear(u, v);
+                float rawCh = isReservoir ? sample.r : sample.g;
+                return rawCh * 30.0f - 4.0f;
+            }
+            float signedUp = WorldHeightSampler.SignedUpstreamDistFromPolyline(p.x, p.z, damWaterproofXZ);
+            if (isReservoir)
+            {
+                return signedUp > 20.0f ? 14.0f : -4.0f;
+            }
+            return (signedUp < -220.0f && p.x < -280f) ? 6.0f : -4.0f;
+        }
+
         private static void BuildBoundedWaterSurface(
             string name,
             WorldVectorsManifest manifest,
             Texture2D bathyTex,
-            string bathyAssetPath,
+            Texture2D bathySmoothTex,
+            Texture2D waterNormalGradTex,
+            Texture2D waterStaticMasksTex,
+            Texture2D submergedPebbleTex,
             float surfaceY,
             bool isReservoir,
-            Transform parent)
+            Transform parent,
+            Vector2[] damWaterproofXZ = null)
         {
             const int gridX = 192;
             const int gridZ = 168;
@@ -1801,6 +2026,7 @@ namespace FreeGuy.Editor
 
             Vector3[] verts = new Vector3[(gridX + 1) * (gridZ + 1)];
             Vector3[] norms = new Vector3[verts.Length];
+            float[] cornerDepths = new float[verts.Length];
             for (int r = 0; r <= gridZ; r++)
             {
                 float wz = Mathf.Lerp(minZ, maxZ, r / (float)gridZ);
@@ -1810,10 +2036,12 @@ namespace FreeGuy.Editor
                     int idx = r * (gridX + 1) + c;
                     verts[idx] = new Vector3(wx, surfaceY, wz);
                     norms[idx] = Vector3.up;
+                    cornerDepths[idx] = SampleWaterCornerSignedDepth(verts[idx], halfW, halfD, manifest, bathyTex, isReservoir, damWaterproofXZ);
                 }
             }
 
-            List<int> tris = new List<int>(gridX * gridZ * 6);
+            List<int> deepOpaqueTris = new List<int>(gridX * gridZ * 4);
+            List<int> shallowTransTris = new List<int>(gridX * gridZ * 2);
             for (int r = 0; r < gridZ; r++)
             {
                 for (int c = 0; c < gridX; c++)
@@ -1824,54 +2052,63 @@ namespace FreeGuy.Editor
                     int i11 = i01 + 1;
 
                     Vector3 mid = (verts[i00] + verts[i11]) * 0.5f;
-                    bool inCore = Mathf.Abs(mid.x) <= halfW && Mathf.Abs(mid.z) <= halfD;
+                    float midDepth = SampleWaterCornerSignedDepth(mid, halfW, halfD, manifest, bathyTex, isReservoir, damWaterproofXZ);
+                    if (midDepth <= -0.5f) continue;
 
-                    bool includeCell;
-                    if (inCore && bathyTex != null)
+                    float minCornerDepth = Mathf.Min(
+                        Mathf.Min(cornerDepths[i00], cornerDepths[i10]),
+                        Mathf.Min(cornerDepths[i01], cornerDepths[i11]));
+                    float shoalMask = FreeGuyTerrainAndWaterBaker.EvaluateSlackwaterShoalEnvelope(mid.x, mid.z, isReservoir);
+
+                    if (minCornerDepth >= 4.5f && shoalMask < 0.01f)
                     {
-                        float u = (mid.x + halfW) / manifest.meta.world_width_m;
-                        float v = (mid.z + halfD) / manifest.meta.world_depth_m;
-                        Color sample = bathyTex.GetPixelBilinear(u, v);
-                        float rawCh = isReservoir ? sample.r : sample.g;
-                        float signedDepth = rawCh * 30.0f - 4.0f;
-                        // Trim dry-land overhang triangles (signedDepth < -0.5m) to minimize transparent overdraw & clip() discard
-                        includeCell = signedDepth > -0.5f;
+                        deepOpaqueTris.Add(i00); deepOpaqueTris.Add(i01); deepOpaqueTris.Add(i11);
+                        deepOpaqueTris.Add(i00); deepOpaqueTris.Add(i11); deepOpaqueTris.Add(i10);
                     }
                     else
                     {
-                        // Strictly separate upstream NE reservoir vs downstream SW river!
-                        float damSide = mid.x * 0.76f + mid.z * 0.65f;
-                        includeCell = isReservoir ? (damSide > 125.0f) : (damSide < -320.0f && mid.x < -280f);
+                        shallowTransTris.Add(i00); shallowTransTris.Add(i01); shallowTransTris.Add(i11);
+                        shallowTransTris.Add(i00); shallowTransTris.Add(i11); shallowTransTris.Add(i10);
                     }
-
-                    if (!includeCell) continue;
-                    tris.Add(i00); tris.Add(i01); tris.Add(i11);
-                    tris.Add(i00); tris.Add(i11); tris.Add(i10);
                 }
             }
 
-            Mesh waterMesh = new Mesh { name = $"{name}_Mesh" };
-            if (verts.Length > 65000) waterMesh.indexFormat = IndexFormat.UInt32;
-            waterMesh.SetVertices(verts);
-            waterMesh.SetNormals(norms);
-            waterMesh.SetTriangles(tris, 0, calculateBounds: true);
-            SaveGeneratedMesh(waterMesh, waterMesh.name);
+            Vector4 worldBoundsVec = new Vector4(
+                manifest.meta.world_width_m,
+                manifest.meta.world_depth_m,
+                -halfW,
+                -halfD);
 
-            Material waterMat = CreateAndSaveMaterial(
-                $"{GeneratedDir}/Mat_{name}.mat",
-                "FreeGuy/GhibliWaterBeerLambert",
-                m =>
-                {
-                    m.SetTexture("_BathymetryFlow", AssetDatabase.LoadAssetAtPath<Texture2D>(bathyAssetPath));
-                    m.SetFloat("_IsReservoir", isReservoir ? 1.0f : 0.0f);
-                    m.SetVector("_WorldBounds", new Vector4(
-                        manifest.meta.world_width_m,
-                        manifest.meta.world_depth_m,
-                        -halfW,
-                        -halfD));
-                });
+            void BindWaterTextures(Material m)
+            {
+                m.SetTexture("_BathymetryFlow", bathySmoothTex != null ? bathySmoothTex : bathyTex);
+                m.SetTexture("_WaterNormalGradLUT", waterNormalGradTex);
+                m.SetTexture("_WaterStaticMasks", waterStaticMasksTex);
+                m.SetTexture("_SubmergedPebbleBed", submergedPebbleTex);
+                m.SetFloat("_IsReservoir", isReservoir ? 1.0f : 0.0f);
+                m.SetFloat("_WaterLutsReady", (bathySmoothTex != null && waterNormalGradTex != null && waterStaticMasksTex != null) ? 1.0f : 0.0f);
+                m.SetVector("_WorldBounds", worldBoundsVec);
+            }
 
-            SpawnStaticMeshObject(name, waterMesh, waterMat, parent, addCollider: false, castShadows: false);
+            if (deepOpaqueTris.Count > 0)
+            {
+                Mesh deepMesh = CompactIndexedWaterMesh($"{name}_DeepOpaque_Mesh", verts, norms, deepOpaqueTris);
+                Material deepMat = CreateAndSaveMaterial(
+                    $"{GeneratedDir}/Mat_{name}_DeepOpaque.mat",
+                    "FreeGuy/GhibliWaterDeepOpaque",
+                    BindWaterTextures);
+                SpawnStaticMeshObject($"{name}_DeepOpaque", deepMesh, deepMat, parent, addCollider: false, castShadows: false);
+            }
+
+            if (shallowTransTris.Count > 0)
+            {
+                Mesh shallowMesh = CompactIndexedWaterMesh($"{name}_Mesh", verts, norms, shallowTransTris);
+                Material shallowMat = CreateAndSaveMaterial(
+                    $"{GeneratedDir}/Mat_{name}.mat",
+                    "FreeGuy/GhibliWaterBeerLambert",
+                    BindWaterTextures);
+                SpawnStaticMeshObject(name, shallowMesh, shallowMat, parent, addCollider: false, castShadows: false);
+            }
         }
 
         private static void BakeRoadAndCourtyardOverlayPng(WorldVectorsManifest manifest, WorldHeightSampler sampler, string outPngPath)
@@ -2366,10 +2603,99 @@ namespace FreeGuy.Editor
 
         private static Mesh SaveGeneratedMesh(Mesh mesh, string assetName)
         {
+            if (mesh != null)
+            {
+                mesh.Optimize();
+                MeshUtility.SetMeshCompression(mesh, ModelImporterMeshCompression.Medium);
+            }
             string path = $"{GeneratedMeshesDir}/{assetName}.asset";
             AssetDatabase.DeleteAsset(path);
             AssetDatabase.CreateAsset(mesh, path);
             return mesh;
+        }
+
+        private static void MarkStaticLandmarkGlbChildren(
+            GameObject landmarksRoot,
+            List<Transform> tainterGatePivots,
+            List<Transform> waterwheelRotors,
+            List<Transform> floatingTransforms)
+        {
+            if (landmarksRoot == null) return;
+            HashSet<Transform> dynamicSubtrees = new HashSet<Transform>();
+            if (tainterGatePivots != null)
+            {
+                for (int i = 0; i < tainterGatePivots.Count; i++)
+                {
+                    if (tainterGatePivots[i] != null) dynamicSubtrees.Add(tainterGatePivots[i]);
+                }
+            }
+            if (waterwheelRotors != null)
+            {
+                for (int i = 0; i < waterwheelRotors.Count; i++)
+                {
+                    if (waterwheelRotors[i] != null) dynamicSubtrees.Add(waterwheelRotors[i]);
+                }
+            }
+            if (floatingTransforms != null)
+            {
+                for (int i = 0; i < floatingTransforms.Count; i++)
+                {
+                    if (floatingTransforms[i] != null) dynamicSubtrees.Add(floatingTransforms[i]);
+                }
+            }
+
+            MeshRenderer[] renderers = landmarksRoot.GetComponentsInChildren<MeshRenderer>(includeInactive: true);
+            for (int i = 0; i < renderers.Length; i++)
+            {
+                MeshRenderer mr = renderers[i];
+                if (mr == null) continue;
+                GameObject go = mr.gameObject;
+                if (GameObjectUtility.GetStaticEditorFlags(go) != 0) continue;
+
+                // Skip any animated mechanical pivot, cutaway roof, floating pier/village, or rotor
+                bool isDynamic = false;
+                Transform cur = go.transform;
+                while (cur != null && cur != landmarksRoot.transform)
+                {
+                    if (dynamicSubtrees.Contains(cur))
+                    {
+                        isDynamic = true;
+                        break;
+                    }
+                    string n = cur.name;
+                    if (n.IndexOf("Rotor", StringComparison.OrdinalIgnoreCase) >= 0
+                        || n.IndexOf("Gate", StringComparison.OrdinalIgnoreCase) >= 0
+                        || n.IndexOf("Pivot", StringComparison.OrdinalIgnoreCase) >= 0
+                        || n.IndexOf("Cutaway", StringComparison.OrdinalIgnoreCase) >= 0
+                        || n.IndexOf("Roof", StringComparison.OrdinalIgnoreCase) >= 0
+                        || n.IndexOf("Saw", StringComparison.OrdinalIgnoreCase) >= 0
+                        || n.IndexOf("Hammer", StringComparison.OrdinalIgnoreCase) >= 0
+                        || n.IndexOf("Bellows", StringComparison.OrdinalIgnoreCase) >= 0
+                        || n.IndexOf("Crank", StringComparison.OrdinalIgnoreCase) >= 0
+                        || n.IndexOf("Crane", StringComparison.OrdinalIgnoreCase) >= 0
+                        || n.IndexOf("Hook", StringComparison.OrdinalIgnoreCase) >= 0
+                        || n.IndexOf("Float", StringComparison.OrdinalIgnoreCase) >= 0
+                        || n.IndexOf("Sampan", StringComparison.OrdinalIgnoreCase) >= 0
+                        || n.IndexOf("Boat", StringComparison.OrdinalIgnoreCase) >= 0
+                        || n.IndexOf("Waterwheel", StringComparison.OrdinalIgnoreCase) >= 0
+                        || n.IndexOf("Sluice", StringComparison.OrdinalIgnoreCase) >= 0
+                        || n.IndexOf("Shaft", StringComparison.OrdinalIgnoreCase) >= 0
+                        || n.IndexOf("Flag", StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        isDynamic = true;
+                        break;
+                    }
+                    cur = cur.parent;
+                }
+                if (isDynamic) continue;
+
+                Material mat = mr.sharedMaterial;
+                bool isTransparent = mat != null && mat.renderQueue >= (int)RenderQueue.Transparent - 100;
+                StaticEditorFlags flags = isTransparent
+                    ? StaticEditorFlags.OccludeeStatic
+                    : (StaticEditorFlags.BatchingStatic | StaticEditorFlags.OccluderStatic | StaticEditorFlags.OccludeeStatic);
+                GameObjectUtility.SetStaticEditorFlags(go, flags);
+            }
         }
 
         private static Material CreateAndSaveMaterial(string assetPath, string shaderName, Action<Material> configure)
@@ -2507,19 +2833,17 @@ namespace FreeGuy.Editor
             bool readable,
             TextureImporterCompression compression = TextureImporterCompression.Uncompressed,
             int maxTextureSize = 2048,
-            int anisoLevel = 1)
+            int anisoLevel = 8)
         {
             TextureImporter importer = AssetImporter.GetAtPath(assetPath) as TextureImporter;
             if (importer == null) return;
             importer.sRGBTexture = !linearData;
             importer.isReadable = readable;
+            importer.mipmapEnabled = true;
             importer.wrapMode = TextureWrapMode.Clamp;
             importer.maxTextureSize = maxTextureSize;
-            if (anisoLevel > 1)
-            {
-                importer.filterMode = FilterMode.Trilinear;
-                importer.anisoLevel = anisoLevel;
-            }
+            importer.filterMode = FilterMode.Trilinear;
+            importer.anisoLevel = Mathf.Max(1, anisoLevel);
             importer.textureCompression = compression;
             importer.SaveAndReimport();
         }
@@ -2584,12 +2908,14 @@ namespace FreeGuy.Editor
             importer.sRGBTexture = true;
             importer.isReadable = false;
             importer.mipmapEnabled = true;
+            importer.mipMapBias = -0.35f;
             importer.alphaIsTransparency = false;
             importer.wrapMode = TextureWrapMode.Clamp;
             importer.maxTextureSize = 2048;
             importer.filterMode = FilterMode.Trilinear;
-            importer.anisoLevel = 4;
-            importer.textureCompression = TextureImporterCompression.Uncompressed;
+            importer.anisoLevel = 8;
+            importer.textureCompression = TextureImporterCompression.CompressedHQ;
+            importer.compressionQuality = 100;
             importer.SaveAndReimport();
         }
 
@@ -2599,10 +2925,61 @@ namespace FreeGuy.Editor
             if (importer == null) return;
             importer.sRGBTexture = false;
             importer.isReadable = false;
-            importer.mipmapEnabled = false;
+            importer.mipmapEnabled = true;
+            importer.maxTextureSize = 512;
             importer.wrapMode = TextureWrapMode.Repeat;
-            importer.filterMode = FilterMode.Bilinear;
+            importer.filterMode = FilterMode.Trilinear;
+            importer.anisoLevel = 4;
             importer.textureCompression = TextureImporterCompression.Uncompressed;
+            importer.SaveAndReimport();
+        }
+
+        private static void ConfigureNoMipLutTexture(
+            string assetPath,
+            TextureWrapMode wrapMode,
+            TextureImporterCompression compression,
+            int maxTextureSize)
+        {
+            TextureImporter importer = AssetImporter.GetAtPath(assetPath) as TextureImporter;
+            if (importer == null) return;
+            importer.sRGBTexture = false;
+            importer.isReadable = false;
+            importer.mipmapEnabled = false;
+            importer.wrapMode = wrapMode;
+            importer.filterMode = FilterMode.Bilinear;
+            importer.maxTextureSize = maxTextureSize;
+            importer.textureCompression = compression;
+            importer.SaveAndReimport();
+        }
+
+        private static void ConfigureSkyCathedralLutTexture(string assetPath)
+        {
+            TextureImporter importer = AssetImporter.GetAtPath(assetPath) as TextureImporter;
+            if (importer == null) return;
+            importer.sRGBTexture = false;
+            importer.isReadable = false;
+            importer.mipmapEnabled = false;
+            importer.wrapModeU = TextureWrapMode.Repeat;
+            importer.wrapModeV = TextureWrapMode.Clamp;
+            importer.filterMode = FilterMode.Bilinear;
+            importer.maxTextureSize = 2048;
+            importer.textureCompression = TextureImporterCompression.CompressedHQ;
+            importer.compressionQuality = 100;
+            importer.SaveAndReimport();
+        }
+
+        private static void ConfigureRepeatAlbedoTexture(string assetPath, int maxTextureSize)
+        {
+            TextureImporter importer = AssetImporter.GetAtPath(assetPath) as TextureImporter;
+            if (importer == null) return;
+            importer.sRGBTexture = true;
+            importer.isReadable = false;
+            importer.mipmapEnabled = true;
+            importer.wrapMode = TextureWrapMode.Repeat;
+            importer.filterMode = FilterMode.Trilinear;
+            importer.anisoLevel = 4;
+            importer.maxTextureSize = maxTextureSize;
+            importer.textureCompression = TextureImporterCompression.Compressed;
             importer.SaveAndReimport();
         }
 

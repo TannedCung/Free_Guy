@@ -1042,13 +1042,22 @@ namespace FreeGuy.CameraSystem
             }
 
             if (_cachedGlobalVolume == null) return;
-            VolumeProfile prof = Application.isPlaying ? _cachedGlobalVolume.profile : _cachedGlobalVolume.sharedProfile;
+            // Use sharedProfile first so Play-mode doesn't clone VolumeProfile and detach GhibliVolumeDirector!
+            VolumeProfile prof = _cachedGlobalVolume.sharedProfile;
+            if (prof == null && Application.isPlaying)
+            {
+                prof = _cachedGlobalVolume.profile;
+            }
             if (prof == null) return;
             if (!prof.TryGet(out _cachedDof) && Application.isPlaying)
             {
-                _cachedDof = prof.Add<DepthOfField>(overrides: true);
-                _cachedDof.mode.value = DepthOfFieldMode.Off;
-                _cachedDof.active = false;
+                prof = _cachedGlobalVolume.profile;
+                if (prof != null && !prof.TryGet(out _cachedDof))
+                {
+                    _cachedDof = prof.Add<DepthOfField>(overrides: true);
+                    _cachedDof.mode.value = DepthOfFieldMode.Off;
+                    _cachedDof.active = false;
+                }
             }
         }
 

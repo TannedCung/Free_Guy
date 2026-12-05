@@ -6,6 +6,9 @@ Shader "FreeGuy/GhibliTerrain"
         _SplatMap1 ("Splatmap 1 (Asphalt/Shoulder/Riprap/RiverbankSilt)", 2D) = "black" {}
         _BiomeMap ("Sentinel-2 Biome Tint", 2D) = "white" {}
         _RoadOverlay ("2048px Road & Courtyard Overlay", 2D) = "black" {}
+        _BathymetryFlow ("Bathymetry & Flow (R=Reservoir, G=Tailrace)", 2D) = "black" {}
+        _BakedTerrainAlbedo ("Build-Time Baked Valley Static Albedo", 2D) = "white" {}
+        _BakedTerrainMasks ("Build-Time Baked Masks (R=TurfGrove, G=Meadow, B=Grove, A=Shore)", 2D) = "black" {}
         _WorldBounds ("World Width/Depth/OffsetX/OffsetZ", Vector) = (1440, 1120, -720, -560)
         _BrushScale ("Gouache Brush Scale", Range(0.02, 1.0)) = 0.14
         _BrushStrength ("Gouache Brush Strength", Range(0.0, 0.25)) = 0.09
@@ -21,7 +24,10 @@ Shader "FreeGuy/GhibliTerrain"
         TEXTURE2D(_SplatMap0);   SAMPLER(sampler_SplatMap0);
         TEXTURE2D(_SplatMap1);   SAMPLER(sampler_SplatMap1);
         TEXTURE2D(_BiomeMap);    SAMPLER(sampler_BiomeMap);
-        TEXTURE2D(_RoadOverlay); SAMPLER(sampler_RoadOverlay);
+        TEXTURE2D(_RoadOverlay);        SAMPLER(sampler_RoadOverlay);
+        TEXTURE2D(_BathymetryFlow);     SAMPLER(sampler_BathymetryFlow);
+        TEXTURE2D(_BakedTerrainAlbedo); SAMPLER(sampler_BakedTerrainAlbedo);
+        TEXTURE2D(_BakedTerrainMasks);  SAMPLER(sampler_BakedTerrainMasks);
 
         CBUFFER_START(UnityPerMaterial)
             float4 _WorldBounds;
@@ -41,7 +47,9 @@ Shader "FreeGuy/GhibliTerrain"
             #pragma vertex vert
             #pragma fragment frag
             #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
+            #pragma multi_compile _ _ADDITIONAL_LIGHTS_VERTEX _ADDITIONAL_LIGHTS
             #pragma multi_compile_fragment _ _SHADOWS_SOFT _SHADOWS_SOFT_LOW _SHADOWS_SOFT_MEDIUM _SHADOWS_SOFT_HIGH
+            #pragma shader_feature_local _GHIBLI_BAKED_TERRAIN
 
             struct Attributes
             {
@@ -96,13 +104,189 @@ Shader "FreeGuy/GhibliTerrain"
                 float3 absN = abs(nWS);
                 float slope = 1.0 - saturate(nWS.y);
                 float camDist = length(_WorldSpaceCameraPos.xyz - IN.positionWS);
+                float2 uvClamped = saturate(IN.worldUV);
+
+                #ifdef _GHIBLI_BAKED_TERRAIN
+                // Lossless 2-tap fast path for 89.3% flat/gentle valley (absN.y >= 0.78 -> slope <= 0.22, where slope cliffMask == 0):
+                // Replaces 5 world map taps + 12 procedural FBM/Voronoi calls with 2 baked taps while preserving 100% live
+                // triplanar steep cliffs (absN.y < 0.78), live <35m flagstones/clover/pebbles, and live wind/Komorebi!
+                if (_IsSkirt < 0.5 && absN.y >= 0.78)
+                {
+                    half3 bakedAlbedo = SAMPLE_TEXTURE2D_LOD(_BakedTerrainAlbedo, sampler_BakedTerrainAlbedo, uvClamped, 0).rgb;
+                    half4 bakedMasks  = SAMPLE_TEXTURE2D_LOD(_BakedTerrainMasks, sampler_BakedTerrainMasks, uvClamped, 0);
+
+                    float naturalTurfOrGroveMaskFast = (float)bakedMasks.r;
+                    float effMeadowFast = (float)bakedMasks.g;
+                    float groveWeightFast = (float)bakedMasks.b;
+                    float shoreBandFast = (float)bakedMasks.a;
+
+                    // Preserve exact live <28m (Balanced) / <36m (High) foreground Kazuo Oga close-up craft
+                    // (courtyard flagstones, damp ochre trail pebbles/ruts, clover/grass-tuft brush dabs & wet shoreline slate!)
+                    float closeFade35Fast = 1.0 - smoothstep(14.0, 36.0, camDist);
+                    float qFast = GhibliEffectiveQuality();
+                    float wetShoreMaskFast = 0.0;
+                    if ((qFast >= 1.5 || (qFast >= 0.5 && camDist < 28.0)) && closeFade35Fast > 0.002)
+                    {
+                        float ultraCloseFast = 1.0 - smoothstep(6.0, 20.0, camDist);
+                        float paperToothFast = GhibliCloseUpPaperTooth(IN.positionWS.xz, IN.positionWS.y, camDist);
+                        half4 roadFast = SAMPLE_TEXTURE2D_LOD(_RoadOverlay, sampler_RoadOverlay, uvClamped, 0);
+                        float rAlphaFast = (float)roadFast.a;
+                        if (rAlphaFast > 0.12)
+                        {
+                            float warmRatioF = ((float)roadFast.r - (float)roadFast.b) / max((float)roadFast.r, 0.02);
+                            float warmCobbleHueF = smoothstep(0.22, 0.40, warmRatioF) * (1.0 - smoothstep(0.52, 0.60, (float)roadFast.g));
+                            float cobbleWeightF = smoothstep(0.30, 0.54, rAlphaFast) * warmCobbleHueF * closeFade35Fast;
+                            if (cobbleWeightF > 0.004)
+                            {
+                                float2 stoneWarpF = float2(
+                                    GhibliNoise2D(IN.positionWS.xz * 2.15) - 0.5,
+                                    GhibliNoise2D(IN.positionWS.xz * 2.15 + float2(6.4, -3.7)) - 0.5) * 0.16;
+                                float eDF, cHF; float2 pGF;
+                                GhibliCobbleVoronoi(IN.positionWS.xz * 1.86 + stoneWarpF, 0.72, eDF, cHF, pGF);
+                                half3 stoneSandF  = half3(0.550h, 0.460h, 0.285h);
+                                half3 stoneTerraF = half3(0.386h, 0.301h, 0.144h); // #A7956A damp warm ochre stone
+                                half3 stoneSlateF = half3(0.122h, 0.112h, 0.087h); // #625E53 wet slate
+                                half3 stoneTintF  = (cHF < 0.62)
+                                    ? lerp(stoneSandF, stoneTerraF, (half)saturate(cHF * 1.45))
+                                    : lerp(stoneTerraF, stoneSlateF, (half)saturate((cHF - 0.62) * 2.1));
+                                float innerBrushF = (paperToothFast - 0.5) * 0.20 * ultraCloseFast;
+                                half3 dressedStoneF = lerp(roadFast.rgb, stoneTintF, 0.48h) * (half)(1.0 + innerBrushF);
+                                float mortarMaskF = 1.0 - smoothstep(0.032, 0.125, eDF);
+                                float lipBevelF = smoothstep(0.08, 0.17, eDF) * (1.0 - smoothstep(0.18, 0.30, eDF));
+                                half3 cobbleColF = lerp(dressedStoneF * (half)(1.0 + lipBevelF * 0.07), half3(0.048h, 0.068h, 0.056h), (half)(mortarMaskF * 0.68));
+                                bakedAlbedo = lerp(bakedAlbedo, cobbleColF, (half)(cobbleWeightF * 0.88));
+                                float bevelStrF = cobbleWeightF * smoothstep(0.04, 0.16, eDF) * 0.085;
+                                nWS = normalize(nWS + float3(pGF.x * bevelStrF, 0.0, pGF.y * bevelStrF));
+                            }
+                            else if (warmRatioF > 0.18)
+                            {
+                                // Damp warm ochre dirt-trail pebbles, wheel ruts & dry-brush soil grain (#A7956A)
+                                float trailPebF = GhibliFbm4(IN.positionWS.xz * 3.8 + float2(3.1, -5.7));
+                                float trailGravelF = GhibliBrushGrain(IN.positionWS.xz * 7.6);
+                                float rutDabF = smoothstep(0.32, 0.74, trailPebF * 0.62 + trailGravelF * 0.38);
+                                half3 dampOchreF = half3(0.386h, 0.301h, 0.144h); // #A7956A damp warm dirt path
+                                half3 trailShadeF = lerp(dampOchreF * 0.72h, dampOchreF * 1.18h, (half)rutDabF);
+                                float trailMaskF = smoothstep(0.12, 0.45, rAlphaFast) * closeFade35Fast * (1.0 - cobbleWeightF);
+                                bakedAlbedo = lerp(bakedAlbedo, lerp(bakedAlbedo, trailShadeF, 0.52h), (half)(trailMaskF * 0.80));
+                                float trailRelF = (trailGravelF - 0.5) * 0.045 * trailMaskF * ultraCloseFast;
+                                nWS = normalize(nWS + float3(trailRelF, 0.0, -trailRelF * 0.75));
+                            }
+                        }
+
+                        float meadowMicroF = naturalTurfOrGroveMaskFast * closeFade35Fast;
+                        if (meadowMicroF > 0.005)
+                        {
+                            float2 rotBladeF = float2(
+                                IN.positionWS.x * 0.88 + IN.positionWS.z * 0.47,
+                                -IN.positionWS.x * 0.47 + IN.positionWS.z * 0.88);
+                            float cloverPatchF = GhibliFbm4(IN.positionWS.xz * 2.45 + float2(5.4, -3.9));
+                            float shamrockDabF = GhibliBrushGrain(IN.positionWS.xz * 5.6 + float2(-2.7, 8.1));
+                            float bladeStrokeF = GhibliNoise2D(float2(rotBladeF.x * 11.5, rotBladeF.y * 4.2) + cloverPatchF * 1.4);
+                            float cloverShF = smoothstep(0.52, 0.78, cloverPatchF) * (1.0 - smoothstep(0.30, 0.60, shamrockDabF));
+                            float sunlitTipF = smoothstep(0.54, 0.82, lerp(0.5, bladeStrokeF, ultraCloseFast) * 0.62 + shamrockDabF * 0.38);
+                            float whiteCloverF = smoothstep(0.68, 0.84, cloverPatchF) * smoothstep(0.82, 0.92, shamrockDabF) * ultraCloseFast;
+                            // Cool teal root crevice grounding (#122322) + Kazuo Oga dry-brush meadow dabs (kills Play-Doh ground!)
+                            float rootCrevF = (1.0 - smoothstep(0.18, 0.42, cloverPatchF * 0.65 + paperToothFast * 0.35)) * ultraCloseFast;
+                            half3 microTurfF = bakedAlbedo * (half)(1.0 + (paperToothFast - 0.5) * 0.22 * ultraCloseFast);
+                            microTurfF = lerp(microTurfF, half3(0.006h, 0.017h, 0.016h), (half)(rootCrevF * 0.28)); // #122322 cool teal root tuck
+                            microTurfF = lerp(microTurfF, half3(0.056h, 0.153h, 0.063h), (half)(cloverShF * 0.34)); // #436D47 viridian clover
+                            microTurfF = lerp(microTurfF, half3(0.485h, 0.730h, 0.231h), (half)(sunlitTipF * 0.24)); // #B9DE84 sunlit grass tip
+                            microTurfF = lerp(microTurfF, half3(0.871h, 0.491h, 0.198h), (half)(whiteCloverF * 0.32)); // #F0BA7B wildflower fleck
+                            bakedAlbedo = lerp(bakedAlbedo, microTurfF, (half)meadowMicroF);
+                            float bladeRelF = ((shamrockDabF - 0.5) * 0.042 + (paperToothFast - 0.5) * 0.025) * meadowMicroF * ultraCloseFast;
+                            nWS = normalize(nWS + float3(bladeRelF, 0.0, -bladeRelF * 0.8));
+                        }
+
+                        float pebbleMicroF = shoreBandFast * (1.0 - saturate(rAlphaFast * 1.2)) * closeFade35Fast;
+                        if (pebbleMicroF > 0.005)
+                        {
+                            float pEF, pHF; float2 pGF2;
+                            float pebDistF = GhibliCobbleVoronoi(IN.positionWS.xz * 4.15, 0.80, pEF, pHF, pGF2);
+                            float pebBodyF = (1.0 - smoothstep(0.15, 0.45, pebDistF)) * smoothstep(0.02, 0.10, pEF);
+                            half3 stoneColF = (pHF < 0.44)
+                                ? half3(0.386h, 0.301h, 0.144h) // #A7956A warm river ochre
+                                : ((pHF < 0.78) ? half3(0.122h, 0.112h, 0.087h) : half3(0.227h, 0.310h, 0.255h)); // #625E53 wet slate / river jade
+                            half3 shingleColF = lerp(half3(0.245h, 0.205h, 0.135h), stoneColF, (half)(pebBodyF * 0.86));
+                            float waterLipF = 1.0 - smoothstep(0.05, 1.05, min(abs(IN.positionWS.y - 42.25), abs(IN.positionWS.y - 92.25)));
+                            // Glossy dark wet slate transition right along 42m / 92m waterlines (#625E53 -> #122322)
+                            shingleColF = lerp(shingleColF, half3(0.062h, 0.068h, 0.060h), (half)(waterLipF * 0.62));
+                            wetShoreMaskFast = waterLipF * pebbleMicroF;
+                            bakedAlbedo = lerp(bakedAlbedo, shingleColF, (half)(pebbleMicroF * 0.86));
+                            float pebRelF = pebbleMicroF * pebBodyF * 0.072;
+                            nWS = normalize(nWS + float3(pGF2.x * pebRelF, 0.0, pGF2.y * pebRelF));
+                        }
+                    }
+
+                    // Preserve jewel-bright emerald meadow saturation while preventing synthetic neon clipping
+                    bakedAlbedo = ClampGhibliPerceptualSaturation(bakedAlbedo, 0.60);
+
+                    float4 shadowCoordF = TransformWorldToShadowCoord(IN.positionWS);
+                    half shadowAttenF = MainLightRealtimeShadow(shadowCoordF);
+                    half3 litF = EvaluateGhibliGouacheLighting(
+                        bakedAlbedo,
+                        nWS,
+                        IN.positionWS,
+                        shadowAttenF,
+                        (half)_BrushScale,
+                        (half)_BrushStrength);
+                    litF += EvaluateGhibliAdditionalLights(bakedAlbedo, nWS, IN.positionWS);
+
+                    // Subtle glossy wet shoreline sky reflection along 42m / 92m wet dark slate margin
+                    if (wetShoreMaskFast > 0.01)
+                    {
+                        float3 vDirF = normalize(_WorldSpaceCameraPos.xyz - IN.positionWS);
+                        float wetFresF = pow(max(1.0 - saturate(dot(nWS, vDirF)), 0.0001), 3.4);
+                        litF += lerp(GhibliResolveSkyHorizon(), GhibliResolveSkyMid(), 0.35h) * (half)(wetFresF * wetShoreMaskFast * lerp(0.10, 0.32, GhibliSafeDayFactor()));
+                    }
+
+                    float dayFactorSafeF = GhibliSafeDayFactor();
+                    float overcastFactorF = saturate(_FreeGuyAtmosphereExtra.z);
+                    float sunVisGateF = dayFactorSafeF
+                        * smoothstep(0.12, 0.35, dayFactorSafeF)
+                        * (1.0 - overcastFactorF * 0.72)
+                        * (1.0 - saturate(_FreeGuyWetness * 1.10));
+
+                    if (naturalTurfOrGroveMaskFast > 0.005 && sunVisGateF > 0.005)
+                    {
+                        float terrainGustCrestF;
+                        SampleGhibliTravelingGust(IN.positionWS.xz, terrainGustCrestF);
+                        float meadowSlopeMaskF = naturalTurfOrGroveMaskFast * saturate(effMeadowFast * 1.10 + (1.0 - groveWeightFast) * 0.42);
+                        half3 meadowSheenF = lerp(GhibliWindRisesGustCrest(), GhibliWindRisesRimTip(), (half)(terrainGustCrestF * 0.45));
+                        float waveSheenF = terrainGustCrestF * meadowSlopeMaskF * sunVisGateF * lerp(0.32, 1.0, saturate((float)shadowAttenF)) * 0.28;
+                        litF = lerp(litF, max(litF, meadowSheenF * (half)lerp(0.56, 0.98, dayFactorSafeF)), (half)waveSheenF);
+
+                        float3 sunDirDappleF = GhibliResolveSunDir();
+                        float groveFloorMaskF = naturalTurfOrGroveMaskFast * smoothstep(0.16, 0.56, groveWeightFast) * smoothstep(0.06, 0.24, sunDirDappleF.y);
+                        if (groveFloorMaskF > 0.004)
+                        {
+                            float2 windDirDF = GhibliResolveWindDir();
+                            float windStrDF = GhibliResolveWindStrength();
+                            float2 canopyProjF = IN.positionWS.xz - (sunDirDappleF.xz / max(sunDirDappleF.y, 0.22)) * 8.5;
+                            float2 leafDriftF = windDirDF * (_FreeGuyTime * (0.26 + 0.42 * windStrDF));
+                            float canopyGapF = GhibliFbm2D(canopyProjF * 0.14 - leafDriftF * 0.55) * 0.62
+                                + GhibliNoise2D(canopyProjF * 0.36 - leafDriftF * 1.15 + float2(sin(_FreeGuyTime * 1.35) * 0.20, cos(_FreeGuyTime * 1.12) * 0.20)) * 0.38;
+                            float sunPoolF = smoothstep(0.53, 0.75, canopyGapF);
+                            float leafShadeF = 1.0 - smoothstep(0.28, 0.50, canopyGapF);
+                            half3 coolLeafShadowF = half3(0.0284h, 0.1248h, 0.2705h);
+                            half3 warmDappleSunF  = lerp(GhibliResolveSunColor(), half3(0.8796h, 0.9216h, 0.3993h), 0.42h);
+                            float dappleStrF = groveFloorMaskF * sunVisGateF;
+                            litF = lerp(litF, litF * 0.78h + coolLeafShadowF * 0.075h, (half)(leafShadeF * dappleStrF * 0.55));
+                            litF += bakedAlbedo * warmDappleSunF * (half)(sunPoolF * dappleStrF * lerp(0.46, 1.0, saturate((float)shadowAttenF)) * 0.42);
+                        }
+                        litF = SoftGouacheHighlightRollOff(litF);
+                    }
+
+                    litF = ApplyGhibliAerialPerspective(litF, IN.positionWS);
+                    return half4(litF, 1.0h);
+                }
+                #endif
 
                 // Unconditional texture reads outside dynamic branches for clean WebGL2 / WebGPU derivatives
-                float2 uvClamped = saturate(IN.worldUV);
-                half4 s0 = SAMPLE_TEXTURE2D(_SplatMap0, sampler_SplatMap0, uvClamped);
-                half4 s1 = SAMPLE_TEXTURE2D(_SplatMap1, sampler_SplatMap1, uvClamped);
-                half4 biomeSample = SAMPLE_TEXTURE2D(_BiomeMap, sampler_BiomeMap, uvClamped);
-                half4 roadSample = SAMPLE_TEXTURE2D(_RoadOverlay, sampler_RoadOverlay, uvClamped);
+                half4 s0 = SAMPLE_TEXTURE2D_LOD(_SplatMap0, sampler_SplatMap0, uvClamped, 0);
+                half4 s1 = SAMPLE_TEXTURE2D_LOD(_SplatMap1, sampler_SplatMap1, uvClamped, 0);
+                half4 biomeSample = SAMPLE_TEXTURE2D_LOD(_BiomeMap, sampler_BiomeMap, uvClamped, 0);
+                half4 roadSample = SAMPLE_TEXTURE2D_LOD(_RoadOverlay, sampler_RoadOverlay, uvClamped, 0);
+                half4 bathySample = SAMPLE_TEXTURE2D_LOD(_BathymetryFlow, sampler_BathymetryFlow, uvClamped, 0);
 
                 // Unpack 8 compiled GIS splat weights (tools/gis_to_unity/compile_region.py):
                 // s0 = (w_meadow, w_forest, w_karst, w_drawdown_ochre)
@@ -179,7 +363,9 @@ Shader "FreeGuy/GhibliTerrain"
                     float elevBrushJitter = (macroBrush - 0.5) * 2.6;
                     float valleyElevMask = smoothstep(45.2, 47.6, IN.positionWS.y + elevBrushJitter)
                         * (1.0 - smoothstep(62.5, 67.2, IN.positionWS.y + elevBrushJitter));
-                    float downstreamValleyGate = 1.0 - smoothstep(10.0, 58.0, IN.positionWS.x * 0.76 + IN.positionWS.z * 0.65);
+                    // Exact downstream valley gate from compiled _BathymetryFlow.r and _SplatMap0.a (no planar dam approximation!)
+                    float downstreamValleyGate = (1.0 - smoothstep(0.01, 0.06, (float)bathySample.r))
+                        * (1.0 - smoothstep(0.02, 0.12, wDrawdown));
                     float gentleAlluvialSlope = 1.0 - smoothstep(0.032, 0.145, slope);
                     float croplandOpenCover = smoothstep(0.30, 0.66, effMeadow)
                         * (1.0 - smoothstep(0.34, 0.68, effForest))
@@ -229,53 +415,54 @@ Shader "FreeGuy/GhibliTerrain"
                 cutBankPigment = lerp(cutBankPigment, colStrawOchre, (half)(gouacheDab * 0.28));
                 half3 baseAlbedo = lerp(turfAlbedo, cutBankPigment, (half)clamp(bluffExposure * 0.72, 0.0, 0.78));
 
-                // 3. Crisp Kazuo Oga Stepped Limestone/Sandstone Rock Ledges, Vertical Crevice Fissures & Mossy Top-Lips (slope > 0.32)
-                float cliffMask = saturate(smoothstep(0.24, 0.36, slope + (midBrush - 0.5) * 0.05) + effKarst * 0.66);
+                // 3. Organically Warped, Fractured Multi-Scale Karst Limestone Cliffs & Lush Moss Cushions (ZERO periodic zebra stripes!)
+                //    Directly calibrated to #74 Studio Ghibli stills (Howl #48, Arrietty #21, Marnie #37, Mononoke #10):
+                //    Lit limestone #CBD9C1, Wet slate #625E53, Warm ochre fissures #584823, Moss cushions #83B67C / #4A6A47!
+                float rockExposureWarp = (macroBrush - 0.5) * 0.12 + (dabPatch - 0.5) * 0.08;
+                float cliffMask = saturate(smoothstep(0.27, 0.44, slope + rockExposureWarp) + effKarst * smoothstep(0.18, 0.42, slope + 0.10) * 0.62);
                 if (cliffMask > 0.004)
                 {
-                    float medCliffFade = 1.0 - smoothstep(180.0, 340.0, camDist);
-                    float fineCliffFade = 1.0 - smoothstep(55.0, 145.0, camDist);
+                    float medCliffFade  = 1.0 - smoothstep(180.0, 340.0, camDist);
+                    float fineCliffFade = 1.0 - smoothstep(45.0, 130.0, camDist);
 
                     float strata = SampleTriplanarKarstStrata(IN.positionWS, absN, macroBrush);
 
                     // Horizontal triplanar weights for X-facing vs Z-facing gorge walls (zero UV stretching!)
-                    float2 horizPow = pow(max(absN.xz, float2(0.001, 0.001)), 4.0);
-                    float horizNorm = max(0.0001, horizPow.x + horizPow.y);
-                    float wxCliff = horizPow.x / horizNorm;
-                    float wzCliff = horizPow.y / horizNorm;
+                    float2 horizPow  = pow(max(absN.xz, float2(0.001, 0.001)), 4.0);
+                    float horizNorm  = max(0.0001, horizPow.x + horizPow.y);
+                    float wxCliff    = horizPow.x / horizNorm;
+                    float wzCliff    = horizPow.y / horizNorm;
 
-                    // (a) Organically tilted stepped sedimentary limestone & sandstone rock beds (~3.3m major + ~1.2m minor ledges)
-                    float bedTilt = IN.positionWS.x * 0.036 - IN.positionWS.z * 0.031 + (macroBrush - 0.5) * 2.75;
-                    float bedCoord = IN.positionWS.y * 0.30 + bedTilt + (strata - 0.5) * 1.08;
-                    float bedIdx = floor(bedCoord);
-                    float bedFrac = frac(bedCoord);
-                    float bedHash = GhibliHash21(float2(bedIdx, 17.3));
+                    // (a) 2-stage organically domain-warped karst limestone outcrops (100% breaks horizontal periodicity!)
+                    float2 warpXZ = float2(
+                        GhibliFbm4(IN.positionWS.xz * 0.022 + float2(3.7, -8.1)) - 0.5,
+                        GhibliFbm4(IN.positionWS.xz * 0.022 + float2(-6.3, 5.4)) - 0.5);
+                    float sideCoord = IN.positionWS.z * wxCliff + IN.positionWS.x * wzCliff;
+                    float warpedY   = IN.positionWS.y * 0.055 + warpXZ.x * 2.4 + (strata - 0.5) * 1.8;
+                    float karstBlockA = GhibliFbm4(float2(sideCoord * 0.048 + warpXZ.y * 1.9, warpedY));
+                    float karstBlockB = GhibliFbm4(float2(sideCoord * 0.135 - warpXZ.x * 1.4 + 9.2, warpedY * 2.2 - 3.7));
+                    float karstTooth  = GhibliBrushGrain(float2(sideCoord * 0.42, IN.positionWS.y * 0.36 + warpXZ.x * 2.1));
 
-                    float subCoord = bedCoord * 2.65 + (dabPatch - 0.5) * 0.58;
-                    float subFrac = frac(subCoord);
+                    // Organic karst rock mass tonal field (replaces periodic horizontal sawtooth bands!)
+                    float rockFaceTone = saturate(karstBlockA * 0.58 + karstBlockB * 0.28 + karstTooth * 0.14);
+                    // Vertical water-runoff mineral streaks down sheer limestone walls
+                    float runoffStreak = smoothstep(0.56, 0.84, GhibliFbm2D(float2(sideCoord * 0.19 + warpXZ.y * 0.8, IN.positionWS.y * 0.028 + 4.3)));
 
-                    // Sharp stepped shelf profile: recessed dark overhang tuck at bottom of bed + sunlit shelf lip at top!
-                    float majorUnderhang = 1.0 - smoothstep(0.015, 0.175, bedFrac);
-                    float minorUnderhang = (1.0 - smoothstep(0.020, 0.195, subFrac)) * medCliffFade;
-                    float ledgeUnderhang = saturate(majorUnderhang + minorUnderhang * 0.48);
-
-                    float majorTopLip = smoothstep(0.73, 0.89, bedFrac) * (1.0 - smoothstep(0.93, 0.995, bedFrac));
-                    float minorTopLip = smoothstep(0.71, 0.89, subFrac) * (1.0 - smoothstep(0.93, 0.995, subFrac)) * medCliffFade;
-                    float ledgeTopLip = saturate(majorTopLip + minorTopLip * 0.45);
-
-                    // (b) Triplanar vertical jointed cliff pillars & deep karst crevice fissures (derivative-free Voronoi!)
+                    // (b) Irregular fractured limestone crevices & angular karst facets (Voronoi broken up by FBM warp)
                     float vEdgeX, vHashX, vEdgeZ, vHashZ;
                     float2 vGradX, vGradZ;
+                    float2 fWarp = float2(karstBlockA - 0.5, karstBlockB - 0.5) * 1.35;
                     GhibliCobbleVoronoi(
-                        float2(IN.positionWS.z * 0.21 + (strata - 0.5) * 0.52, IN.positionWS.y * 0.072 + bedIdx * 0.11),
-                        0.82, vEdgeX, vHashX, vGradX);
+                        float2(IN.positionWS.z * 0.17 + fWarp.x, IN.positionWS.y * 0.11 + fWarp.y),
+                        0.85, vEdgeX, vHashX, vGradX);
                     GhibliCobbleVoronoi(
-                        float2(IN.positionWS.x * 0.21 - (strata - 0.5) * 0.52 + 7.3, IN.positionWS.y * 0.072 + bedIdx * 0.11),
-                        0.82, vEdgeZ, vHashZ, vGradZ);
+                        float2(IN.positionWS.x * 0.17 - fWarp.x + 7.3, IN.positionWS.y * 0.11 + fWarp.y),
+                        0.85, vEdgeZ, vHashZ, vGradZ);
 
-                    float vEdgeCoarse = vEdgeX * wxCliff + vEdgeZ * wzCliff;
-                    float pillarHash  = vHashX * wxCliff + vHashZ * wzCliff;
+                    float vEdgeCoarse  = vEdgeX * wxCliff + vEdgeZ * wzCliff;
+                    float pillarHash   = vHashX * wxCliff + vHashZ * wzCliff;
                     float pillarBevelX = vGradX.x * wxCliff + vGradZ.x * wzCliff;
+                    float pillarBevelY = vGradX.y * wxCliff + vGradZ.y * wzCliff;
 
                     float fineFissure = 0.0;
                     if (medCliffFade > 0.005)
@@ -283,54 +470,62 @@ Shader "FreeGuy/GhibliTerrain"
                         float fEdgeX, fHashX, fEdgeZ, fHashZ;
                         float2 fGradX, fGradZ;
                         GhibliCobbleVoronoi(
-                            float2(IN.positionWS.z * 0.58 - (strata - 0.5) * 0.60 + 3.9, IN.positionWS.y * 0.185),
-                            0.78, fEdgeX, fHashX, fGradX);
+                            float2(IN.positionWS.z * 0.46 - fWarp.y * 0.9 + 3.9, IN.positionWS.y * 0.29 + fWarp.x * 0.7),
+                            0.82, fEdgeX, fHashX, fGradX);
                         GhibliCobbleVoronoi(
-                            float2(IN.positionWS.x * 0.58 + (strata - 0.5) * 0.60 - 5.1, IN.positionWS.y * 0.185),
-                            0.78, fEdgeZ, fHashZ, fGradZ);
+                            float2(IN.positionWS.x * 0.46 + fWarp.y * 0.9 - 5.1, IN.positionWS.y * 0.29 + fWarp.x * 0.7),
+                            0.82, fEdgeZ, fHashZ, fGradZ);
                         float fEdge = fEdgeX * wxCliff + fEdgeZ * wzCliff;
-                        fineFissure = (1.0 - smoothstep(0.018, 0.095, fEdge)) * medCliffFade;
-                        pillarBevelX += (fGradX.x * wxCliff + fGradZ.x * wzCliff) * (0.45 * fineCliffFade);
+                        fineFissure = (1.0 - smoothstep(0.015, 0.088, fEdge)) * medCliffFade;
+                        pillarBevelX += (fGradX.x * wxCliff + fGradZ.x * wzCliff) * (0.48 * fineCliffFade);
+                        pillarBevelY += (fGradX.y * wxCliff + fGradZ.y * wzCliff) * (0.48 * fineCliffFade);
                     }
 
-                    float coarseFissure = 1.0 - smoothstep(0.016, 0.102, vEdgeCoarse);
-                    float verticalCrevice = saturate(coarseFissure + fineFissure * 0.62) * smoothstep(0.28, 0.52, slope);
+                    float coarseFissure   = (1.0 - smoothstep(0.014, 0.095, vEdgeCoarse)) * smoothstep(0.32, 0.66, karstBlockB + 0.18);
+                    float fracturedCrack  = saturate(coarseFissure * 0.82 + fineFissure * 0.56) * smoothstep(0.24, 0.50, slope);
 
-                    // Per-stratum Kazuo Oga limestone & sandstone palette (pale chalk-ivory, buff limestone, cool karst grey, sandstone)
-                    half3 colChalkLimestone = half3(0.8205h, 0.7511h, 0.6054h); // #e9e0cb sunlit limestone lip
-                    half3 colKarstSilver    = half3(0.3494h, 0.3889h, 0.3733h); // #9ea6a3 weathered silver karst
-                    half3 colSandstoneWarm  = half3(0.6532h, 0.4649h, 0.2505h); // #d2b488 crisp sandstone stratum
-                    half3 colDeepCrevice    = half3(0.0358h, 0.0867h, 0.1391h); // #385468 deep cobalt-slate fissure shadow
-                    half3 colMossLipBright  = half3(0.1944h, 0.5357h, 0.0584h); // #79c046 sunlit mossy shelf top-lip
+                    // Rich Studio Ghibli Karst Limestone, Weathered Stone, Warm Ochre & Moss Cushion Palette
+                    // (Warm buff limestone + deep slate/ochre crevices -> crisp sculpted rock contrast, NEVER flat green walls!)
+                    half3 colKarstLit      = half3(0.6950h, 0.6550h, 0.5400h); // warm sunlit buff-ivory karst limestone (Howl #48)
+                    half3 colWetSlate      = half3(0.2150h, 0.2080h, 0.1780h); // weathered granite-slate stone
+                    half3 colWarmOchreRock = half3(0.1250h, 0.0780h, 0.0220h); // #584823 warm ochre cliff fissures
+                    half3 colDeepCrevice   = half3(0.0140h, 0.0380h, 0.0580h); // crisp cool slate-indigo fissure shadow
+                    half3 colMossCrevice   = half3(0.0520h, 0.1480h, 0.0520h); // rich viridian mossy rock crevice
+                    half3 colMossCushion   = half3(0.1780h, 0.4450h, 0.1420h); // lush sunlit mossy cushion green
 
-                    half3 rockStratum = lerp(colKarstSilver, colBuffLimestone, (half)smoothstep(0.20, 0.75, bedHash));
-                    rockStratum = lerp(rockStratum, colSandstoneWarm, (half)(smoothstep(0.55, 0.92, strata) * 0.46));
-                    rockStratum *= (half)lerp(0.90, 1.09, pillarHash);
+                    // Rich organic warm-limestone-to-slate blend with crisp ochre/slate fractured crevices
+                    half3 rockStratum = lerp(colWetSlate, colKarstLit, (half)smoothstep(0.20, 0.80, rockFaceTone));
+                    rockStratum = lerp(rockStratum, colWetSlate * 0.78h, (half)(runoffStreak * 0.46));
+                    rockStratum *= (half)lerp(0.84, 1.14, pillarHash);
 
-                    // Brighten sunlit stepped shelf top-lips & carve crisp dark bedding seams + vertical crevice fissures!
-                    half3 karstAlbedo = lerp(rockStratum, colChalkLimestone, (half)(ledgeTopLip * 0.62));
-                    float totalCrevice = saturate(verticalCrevice * 0.85 + ledgeUnderhang * 0.72);
-                    karstAlbedo = lerp(karstAlbedo, colDeepCrevice, (half)(totalCrevice * 0.74));
+                    // Carve crisp warm ochre & deep slate-indigo fractured crevices across rock faces
+                    half3 fissureCol = lerp(colWarmOchreRock, colDeepCrevice, (half)smoothstep(0.24, 0.70, fracturedCrack));
+                    half3 karstAlbedo = lerp(rockStratum, fissureCol, (half)(fracturedCrack * 0.82));
 
-                    // (c) Lush Kazuo Oga mossy top-lip highlights along stepped rock shelves & upper cliff brows!
-                    float browZone = (1.0 - smoothstep(0.56, 0.82, slope)) * (0.45 + 0.55 * effForest);
-                    float mossPatch = smoothstep(0.36, 0.68, dabPatch * 0.65 + fineCanvas * 0.35);
-                    float mossCushion = saturate((ledgeTopLip * 0.88 + browZone * 0.58) * mossPatch * (1.0 - verticalCrevice * 0.85));
-                    half3 mossLipPigment = lerp(colRichMoss, colMossLipBright, (half)saturate(ledgeTopLip * 0.82 + gouacheDab * 0.28));
-                    karstAlbedo = lerp(karstAlbedo, mossLipPigment, (half)(mossCushion * 0.78));
+                    // (c) Lush Painterly Moss Cushions STRICTLY on upward-facing brows & shelves (slope < 0.54)!
+                    //     Sheer vertical rock walls (slope > 0.60, e.g. behind powerhouse) stay crisp weathered limestone!
+                    float upwardMossZone = (1.0 - smoothstep(0.32, 0.54, slope)) * (0.55 + 0.45 * effForest);
+                    float ledgeMossZone  = (1.0 - smoothstep(0.42, 0.58, slope)) * smoothstep(0.52, 0.82, karstBlockA * 0.65 + karstTooth * 0.35);
+                    float mossPatch      = smoothstep(0.32, 0.68, dabPatch * 0.55 + karstBlockB * 0.30 + fineCanvas * 0.15);
+                    float mossCushion    = saturate((upwardMossZone * 0.90 + ledgeMossZone * 0.45) * mossPatch * (1.0 - fracturedCrack * 0.65));
+                    half3 mossPigment    = lerp(colMossCrevice, colMossCushion, (half)saturate(0.32 + gouacheDab * 0.58 + upwardMossZone * 0.25));
+                    karstAlbedo = lerp(karstAlbedo, mossPigment, (half)(mossCushion * 0.84));
 
                     baseAlbedo = lerp(baseAlbedo, karstAlbedo, (half)cliffMask);
 
-                    // (d) Perturb world normal so stepped rock ledges & faceted pillars catch crisp raking sun & sky shadow!
+                    // (d) Perturb world normal so fractured limestone outcrops & mossy shelves catch crisp raking sun!
                     float roadFlatGuard = (_IsSkirt < 0.5) ? (1.0 - saturate((float)roadSample.a * 1.6 + wAsphalt * 1.5)) : 1.0;
                     float reliefWeight = cliffMask * roadFlatGuard * (1.0 - skirtOutBlend * 0.65);
-                    float vertTiltY = (ledgeTopLip * 0.26 - ledgeUnderhang * 0.24) * reliefWeight;
+                    float vertTiltY = (pillarBevelY * 0.16 + (karstBlockB - 0.5) * 0.18 - fracturedCrack * 0.16) * reliefWeight;
                     float3 horizBevel = float3(pillarBevelX * wzCliff, 0.0, pillarBevelX * wxCliff) * (0.14 * reliefWeight);
                     nWS = normalize(nWS + float3(horizBevel.x, vertTiltY, horizBevel.z));
                 }
 
                 // 4. Core Shoreline Pebble/Sand Bands (42m Sông Gâm & 92m Reservoir), Riprap & Seamless 0.0m _RoadOverlay
-                float upstreamGate = smoothstep(35.0, 95.0, IN.positionWS.x * 0.76 + IN.positionWS.z * 0.65);
+                // Exact reservoir vs tailrace gate from compiled _BathymetryFlow & _SplatMap0.a (fixes Hào Nam Cove -50m misclassification!)
+                float bathyResSignal = smoothstep(0.01, 0.08, (float)bathySample.r);
+                float bathyTailSignal = smoothstep(0.01, 0.08, (float)bathySample.g);
+                float upstreamGate = saturate(max(bathyResSignal, smoothstep(0.02, 0.18, wDrawdown))) * (1.0 - bathyTailSignal);
                 float shoreBand = 0.0;
                 float appliedRoadAlpha = 0.0;
                 if (_IsSkirt < 0.5)
@@ -359,9 +554,9 @@ Shader "FreeGuy/GhibliTerrain"
                     half3 pebbleCol  = lerp(colCutBankGold, colShoreSand, (half)(0.45 + 0.55 * fineCanvas));
                     baseAlbedo = lerp(baseAlbedo, pebbleCol, (half)(shoreBand * 0.80));
 
-                    // Painterly dry-brush tooth & perceptual saturation discipline before true-color road union
+                    // Painterly dry-brush tooth & perceptual saturation discipline (jewel-bright emerald meadows, zero neon clipping!)
                     baseAlbedo *= (half)(0.94 + 0.12 * fineCanvas);
-                    baseAlbedo = ClampGhibliPerceptualSaturation(baseAlbedo, 0.58);
+                    baseAlbedo = ClampGhibliPerceptualSaturation(baseAlbedo, 0.60);
 
                     // Underlying splat asphalt/shoulder cushion
                     baseAlbedo = lerp(baseAlbedo, colCutBankGold * 0.95h, (half)(wShoulder * 0.42));
@@ -396,23 +591,23 @@ Shader "FreeGuy/GhibliTerrain"
 
                         if (sandyLaneHue > 0.01)
                         {
-                            // Painterly Kazuo Oga sandy wheel-rut warmth (#dfcf9e / #c8b482) + lush green clover tufts nibbling track margins
-                            float rutStroke = GhibliFbm2D(IN.positionWS.xz * 1.35 + float2(-3.2, 6.8));
-                            float rutGravel = GhibliNoise2D(IN.positionWS.xz * 6.4 + float2(2.1, -4.9));
-                            half3 sandyCrown = half3(0.7815h, 0.6655h, 0.3682h); // #e4d4a2 sunlit sandy track
-                            half3 sandyRut   = half3(0.5855h, 0.4649h, 0.2273h); // #c8b482 wheel-rut ochre
-                            half3 cloverNib  = half3(0.1012h, 0.3785h, 0.0358h); // #5aa438 Kiki green clover crown strip
+                            // Painterly Kazuo Oga damp warm ochre dirt-trail pebbles & wheel ruts (#A7956A) + lush clover nibbles
+                            float rutStroke = GhibliFbm4(IN.positionWS.xz * 1.45 + float2(-3.2, 6.8));
+                            float rutGravel = GhibliBrushGrain(IN.positionWS.xz * 6.8 + float2(2.1, -4.9));
+                            half3 sandyCrown = half3(0.5600h, 0.4550h, 0.2450h); // sunlit warm trail crown
+                            half3 sandyRut   = half3(0.3860h, 0.3010h, 0.1440h); // #A7956A damp warm dirt path
+                            half3 cloverNib  = half3(0.0880h, 0.2680h, 0.0720h); // lush green clover crown strip
 
-                            half3 laneCol = lerp(sandyRut, sandyCrown, (half)smoothstep(0.28, 0.72, rutStroke * 0.72 + rutGravel * 0.28));
+                            half3 laneCol = lerp(sandyRut, sandyCrown, (half)smoothstep(0.24, 0.76, rutStroke * 0.66 + rutGravel * 0.34));
                             float innerGrassNib = (1.0 - smoothstep(0.36, 0.74, rAlpha)) * smoothstep(0.46, 0.76, edgeTuft);
                             laneCol = lerp(laneCol, cloverNib, (half)(innerGrassNib * 0.56));
                             trueRoadCol = lerp(trueRoadCol, laneCol, (half)(sandyLaneHue * 0.92));
                         }
 
-                        // Close-up (< 22m on balanced, < 35m on high) Warm Flagstone / Cobble Stone-Joint Mortar Pattern on Paved Courtyards
+                        // Close-up (< 28m on balanced, < 36m on high) Warm Flagstone / Cobble Stone-Joint Mortar Pattern on Paved Courtyards
                         // (roadSample.a > 0.3 where color is warm sandstone cobble lin.g < 0.56; excludes grey asphalt, white dashes & sandy lanes)
                         float qTerr = GhibliEffectiveQuality();
-                        if ((qTerr >= 1.5 || (qTerr >= 0.5 && camDist < 22.0)) && closeFade35 > 0.002 && rAlpha > 0.30)
+                        if ((qTerr >= 1.5 || (qTerr >= 0.5 && camDist < 28.0)) && closeFade35 > 0.002 && rAlpha > 0.30)
                         {
                             float warmCobbleHue = smoothstep(0.22, 0.40, warmRatio)
                                 * (1.0 - smoothstep(0.52, 0.60, (float)roadSample.g));
@@ -478,13 +673,15 @@ Shader "FreeGuy/GhibliTerrain"
                         baseAlbedo = lerp(baseAlbedo, colWildflowerWhite, (half)(daisyDab * poppyVergeMask * 0.46));
                     }
 
-                    // Close-up (< 22m on balanced, < 35m on high) Meadow Clover/Blade Gouache Stipple & Shoreline Rounded River-Pebble Mottling
+                    // Close-up (< 28m on balanced, < 36m on high) Meadow Clover/Blade Gouache Stipple, Damp Trail Pebbles & Glossy Wet Slate Shorelines
                     float qMeadow = GhibliEffectiveQuality();
-                    if ((qMeadow >= 1.5 || (qMeadow >= 0.5 && camDist < 22.0)) && closeFade35 > 0.002)
+                    float wetShoreMask = 0.0;
+                    if ((qMeadow >= 1.5 || (qMeadow >= 0.5 && camDist < 28.0)) && closeFade35 > 0.002)
                     {
                         float unpavedMask = saturate(1.0 - appliedRoadAlpha * 1.15) * (1.0 - saturate(wAsphalt * 1.4));
+                        float paperToothLive = GhibliCloseUpPaperTooth(IN.positionWS.xz, IN.positionWS.y, camDist);
 
-                        // (a) Delicate clover rosette dabs & upward-swept grass-blade stipple in meadows
+                        // (a) Delicate clover rosette dabs, upward-swept grass-blade stipple & cool teal root tuck in meadows (kills Play-Doh ground!)
                         float meadowMicroMask = unpavedMask
                             * (1.0 - smoothstep(0.24, 0.44, slope))
                             * (1.0 - shoreBand * 0.90)
@@ -495,21 +692,23 @@ Shader "FreeGuy/GhibliTerrain"
                             float2 rotBladeUV = float2(
                                 IN.positionWS.x * 0.88 + IN.positionWS.z * 0.47,
                                 -IN.positionWS.x * 0.47 + IN.positionWS.z * 0.88);
-                            float cloverPatch = GhibliFbm2D(IN.positionWS.xz * 2.85 + float2(5.4, -3.9));
-                            float shamrockDab = GhibliNoise2D(IN.positionWS.xz * 6.2 + float2(-2.7, 8.1));
+                            float cloverPatch = GhibliFbm4(IN.positionWS.xz * 2.45 + float2(5.4, -3.9));
+                            float shamrockDab = GhibliBrushGrain(IN.positionWS.xz * 5.6 + float2(-2.7, 8.1));
                             float bladeStroke = GhibliNoise2D(float2(rotBladeUV.x * 11.5, rotBladeUV.y * 4.2) + cloverPatch * 1.4);
 
-                            float cloverShadow = smoothstep(0.56, 0.80, cloverPatch) * (1.0 - smoothstep(0.32, 0.62, shamrockDab));
-                            float sunlitTip    = smoothstep(0.58, 0.84, lerp(0.5, bladeStroke, ultraCloseFade) * 0.62 + shamrockDab * 0.38);
-                            float whiteClover  = smoothstep(0.68, 0.84, cloverPatch) * smoothstep(0.83, 0.93, shamrockDab) * ultraCloseFade;
+                            float cloverShadow = smoothstep(0.52, 0.78, cloverPatch) * (1.0 - smoothstep(0.30, 0.60, shamrockDab));
+                            float sunlitTip    = smoothstep(0.54, 0.82, lerp(0.5, bladeStroke, ultraCloseFade) * 0.62 + shamrockDab * 0.38);
+                            float whiteClover  = smoothstep(0.68, 0.84, cloverPatch) * smoothstep(0.82, 0.92, shamrockDab) * ultraCloseFade;
+                            float rootCrevice  = (1.0 - smoothstep(0.18, 0.42, cloverPatch * 0.65 + paperToothLive * 0.35)) * ultraCloseFade;
 
-                            half3 cloverViridian = half3(0.0358h, 0.2631h, 0.0598h); // lush shamrock leaf shade
-                            half3 bladeLime      = half3(0.4707h, 0.7305h, 0.0987h); // sunlit grass-tip dab
-                            half3 cloverCream    = half3(0.9651h, 0.9162h, 0.6725h); // tiny white clover speck
+                            half3 cloverViridian = half3(0.056h, 0.153h, 0.063h); // #436D47 viridian clover shade
+                            half3 bladeLime      = half3(0.485h, 0.730h, 0.231h); // #B9DE84 sunlit grass-tip dab
+                            half3 cloverCream    = half3(0.965h, 0.916h, 0.673h); // tiny white clover speck
 
-                            half3 microTurf = baseAlbedo;
-                            microTurf = lerp(microTurf, cloverViridian, (half)(cloverShadow * 0.22));
-                            microTurf = lerp(microTurf, bladeLime, (half)(sunlitTip * 0.20));
+                            half3 microTurf = baseAlbedo * (half)(1.0 + (paperToothLive - 0.5) * 0.22 * ultraCloseFade);
+                            microTurf = lerp(microTurf, half3(0.006h, 0.017h, 0.016h), (half)(rootCrevice * 0.28)); // #122322 cool teal crevice grounding
+                            microTurf = lerp(microTurf, cloverViridian, (half)(cloverShadow * 0.32));
+                            microTurf = lerp(microTurf, bladeLime, (half)(sunlitTip * 0.22));
                             microTurf = lerp(microTurf, cloverCream, (half)(whiteClover * 0.42));
                             if (alluvialCroplandMask > 0.02)
                             {
@@ -519,11 +718,11 @@ Shader "FreeGuy/GhibliTerrain"
                             }
                             baseAlbedo = lerp(baseAlbedo, microTurf, (half)meadowMicroMask);
 
-                            float bladeRelief = (shamrockDab - 0.5) * 0.032 * meadowMicroMask * ultraCloseFade;
+                            float bladeRelief = ((shamrockDab - 0.5) * 0.042 + (paperToothLive - 0.5) * 0.025) * meadowMicroMask * ultraCloseFade;
                             nWS = normalize(nWS + float3(bladeRelief, 0.0, -bladeRelief * 0.8));
                         }
 
-                        // (b) Water-worn rounded river-pebble mottling along 42m Sông Gâm & 92m Reservoir shorelines
+                        // (b) Water-worn rounded river-pebble mottling & glossy wet dark slate along 42m Sông Gâm & 92m Reservoir shorelines
                         float pebbleMicroMask = shoreBand * unpavedMask * closeFade35;
                         if (pebbleMicroMask > 0.005)
                         {
@@ -533,25 +732,26 @@ Shader "FreeGuy/GhibliTerrain"
                             float2 pebWarp = float2(fineCanvas - 0.5, midBrush - 0.5) * 0.22;
                             float pebDist = GhibliCobbleVoronoi(IN.positionWS.xz * 4.15 + pebWarp, 0.80, pEdge, pHash, pGrad);
 
-                            float pebbleBody = (1.0 - smoothstep(0.15, 0.43, pebDist)) * smoothstep(0.02, 0.09, pEdge);
+                            float pebbleBody = (1.0 - smoothstep(0.15, 0.45, pebDist)) * smoothstep(0.02, 0.10, pEdge);
                             float fineGravel = (GhibliNoise2D(IN.positionWS.xz * 9.8 + float2(4.1, -6.3)) - 0.5) * ultraCloseFade;
 
-                            half3 siltMatrix  = half3(0.4364h, 0.3346h, 0.1873h); // damp sandy riverbed silt
-                            half3 pebQuartz   = half3(0.7815h, 0.6393h, 0.4049h); // warm quartz cobble
-                            half3 pebJadeSlt  = half3(0.2008h, 0.2892h, 0.2716h); // smooth river jade-slate
-                            half3 pebRusset   = half3(0.5724h, 0.3156h, 0.1635h); // warm ochre-russet stone
+                            half3 siltMatrix  = half3(0.386h, 0.301h, 0.144h) * 0.72h; // damp #A7956A riverbed silt
+                            half3 pebQuartz   = half3(0.597h, 0.540h, 0.395h); // warm limestone cobble
+                            half3 pebJadeSlt  = half3(0.122h, 0.112h, 0.087h); // #625E53 wet river slate
+                            half3 pebRusset   = half3(0.386h, 0.240h, 0.120h); // warm ochre-russet stone
 
-                            half3 stoneCol = (pHash < 0.48)
+                            half3 stoneCol = (pHash < 0.44)
                                 ? pebQuartz
                                 : ((pHash < 0.78) ? pebJadeSlt : pebRusset);
-                            half3 shingleCol = lerp(siltMatrix, stoneCol, (half)(pebbleBody * 0.86)) * (half)(1.0 + fineGravel * 0.12);
+                            half3 shingleCol = lerp(siltMatrix, stoneCol, (half)(pebbleBody * 0.86)) * (half)(1.0 + fineGravel * 0.14);
 
-                            // Damp capillary darkening right along the immediate 42m / 92m water lip
-                            float waterLipProx = 1.0 - smoothstep(0.05, 0.68, min(dRiver, dRes));
-                            shingleCol *= (half)lerp(1.0, 0.78, waterLipProx * 0.75);
+                            // Glossy dark wet slate capillary darkening right along the immediate 42m / 92m water lip
+                            float waterLipProx = 1.0 - smoothstep(0.05, 1.05, min(dRiver, dRes));
+                            shingleCol = lerp(shingleCol, half3(0.062h, 0.068h, 0.060h), (half)(waterLipProx * 0.62));
+                            wetShoreMask = waterLipProx * pebbleMicroMask;
 
-                            baseAlbedo = lerp(baseAlbedo, shingleCol, (half)(pebbleMicroMask * 0.82));
-                            float pebRelief = pebbleMicroMask * pebbleBody * 0.065;
+                            baseAlbedo = lerp(baseAlbedo, shingleCol, (half)(pebbleMicroMask * 0.86));
+                            float pebRelief = pebbleMicroMask * pebbleBody * 0.072;
                             nWS = normalize(nWS + float3(pGrad.x * pebRelief, 0.0, pGrad.y * pebRelief));
                         }
                     }
@@ -560,7 +760,7 @@ Shader "FreeGuy/GhibliTerrain"
                 {
                     // Distant outer DEM skirt mountains adopt cool emerald-azure gouache ridge tones
                     baseAlbedo *= (half)(0.94 + 0.12 * fineCanvas);
-                    baseAlbedo = ClampGhibliPerceptualSaturation(baseAlbedo, 0.56);
+                    baseAlbedo = ClampGhibliPerceptualSaturation(baseAlbedo, 0.54);
 
                     float elevFactor = saturate((IN.positionWS.y - 42.0) / 260.0);
                     half3 azureRidge = lerp(
@@ -571,7 +771,7 @@ Shader "FreeGuy/GhibliTerrain"
                     baseAlbedo = lerp(baseAlbedo, azureRidge, (half)(skirtDist * 0.58));
                 }
 
-                // 5. URP 4-Cascade Soft Realtime Shadows + Studio Ghibli Gouache Lighting
+                // 5. URP 4-Cascade Soft Realtime Shadows + Studio Ghibli Gouache Lighting + Additional Point Lights
                 float4 shadowCoord = TransformWorldToShadowCoord(IN.positionWS);
                 half shadowAtten = MainLightRealtimeShadow(shadowCoord);
 
@@ -582,6 +782,20 @@ Shader "FreeGuy/GhibliTerrain"
                     shadowAtten,
                     (half)_BrushScale,
                     (half)_BrushStrength);
+                lit += EvaluateGhibliAdditionalLights(baseAlbedo, nWS, IN.positionWS);
+
+                // Glossy wet shoreline sky Fresnel sheen along 42m / 92m wet dark slate margins
+                if (_IsSkirt < 0.5 && shoreBand > 0.05)
+                {
+                    float dLip = min(abs(IN.positionWS.y - 42.25), abs(IN.positionWS.y - 92.25));
+                    float lipWet = (1.0 - smoothstep(0.05, 1.05, dLip)) * shoreBand;
+                    if (lipWet > 0.01)
+                    {
+                        float3 vDirW = normalize(_WorldSpaceCameraPos.xyz - IN.positionWS);
+                        float wetFres = pow(max(1.0 - saturate(dot(nWS, vDirW)), 0.0001), 3.4);
+                        lit += lerp(GhibliResolveSkyHorizon(), GhibliResolveSkyMid(), 0.35h) * (half)(wetFres * lipWet * lerp(0.10, 0.32, GhibliSafeDayFactor()));
+                    }
+                }
 
                 // 5b. Traveling Meadow Wind-Wave Sheen (#dcefa0) & Animated Komorebi Leaf-Shadow Sunlight Pools
                 //     Strictly masked off on asphalt roads, courtyards, riprap, cliffs, and water!

@@ -1610,16 +1610,17 @@ namespace FreeGuy.World
             }
 
             int drawCount = Mathf.Min(count, Mathf.Min(MaxInstancesPerBatch, matrices.Length));
-            Graphics.DrawMeshInstanced(
-                mesh,
-                0,
-                mat,
-                matrices,
-                drawCount,
-                propBlock,
-                ShadowCastingMode.Off,
-                receiveShadows: false,
-                layer: 0);
+            RenderParams rp = new RenderParams(mat)
+            {
+                matProps = propBlock,
+                shadowCastingMode = ShadowCastingMode.Off,
+                receiveShadows = false,
+                layer = 0,
+                lightProbeUsage = LightProbeUsage.Off,
+                reflectionProbeUsage = ReflectionProbeUsage.Off,
+                worldBounds = new Bounds(new Vector3(0f, 110f, 0f), new Vector3(1600f, 320f, 1400f))
+            };
+            Graphics.RenderMeshInstanced(in rp, mesh, 0, matrices, drawCount);
         }
 
         private static void DestroyUnityObject<T>(ref T obj) where T : UnityEngine.Object

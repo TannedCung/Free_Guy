@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using FreeGuy.Characters;
 using UnityEngine;
 using UnityEngine.Rendering;
 
@@ -311,6 +312,8 @@ namespace FreeGuy.World
             public Transform SampanRoot;
             public Transform LineTransform;
             public Transform BobberTransform;
+            public VillagerAnimatorDriver AnglerDriver;
+            public float AnglerTickAccum;
             public Vector3 WakePosWS;
             public float WakeYawDeg;
         }
@@ -339,6 +342,7 @@ namespace FreeGuy.World
         [SerializeField] private Material koiShadowMaterial = null;
         [SerializeField] private Material eelgrassInstancedMaterial = null;
         [SerializeField] private Material causticInstancedMaterial = null;
+        [SerializeField] private GameObject anglerHumanoidPrefab = null;
 
         private GhibliVividPondsManifestJson _manifest;
         private WorldHeightSampler _heightSampler;
@@ -609,7 +613,8 @@ namespace FreeGuy.World
             Material koiMat = null,
             Material shadowMat = null,
             Material eelgrassMat = null,
-            Material causticMat = null)
+            Material causticMat = null,
+            GameObject anglerPrefab = null)
         {
             pondManifestAsset = manifestJson;
             worldVectorsJsonAsset = worldVectorsJson;
@@ -620,6 +625,7 @@ namespace FreeGuy.World
             if (shadowMat != null) koiShadowMaterial = shadowMat;
             if (eelgrassMat != null) eelgrassInstancedMaterial = eelgrassMat;
             if (causticMat != null) causticInstancedMaterial = causticMat;
+            if (anglerPrefab != null) anglerHumanoidPrefab = anglerPrefab;
         }
 
         private void Start()
@@ -1395,16 +1401,59 @@ namespace FreeGuy.World
                 Vector3 rodButtLocal = new Vector3(0.08f, 0.72f, 0.42f);
                 Vector3 rodTipLocal = rodButtLocal + dirLocalXZ * rodLen + new Vector3(0f, 0.92f, 0f);
 
+                bool useRealHumanoidAngler = anglerHumanoidPrefab != null;
                 Mesh sampanMesh = TrackOwnedMesh(BuildMooredSampanAndAnglerMesh(
                     sa != null ? sa.shirtHex : "#2f4e6d",
                     rodButtLocal,
                     rodTipLocal,
                     dirLocalXZ,
-                    pal));
+                    pal,
+                    includeFallbackAngler: !useRealHumanoidAngler));
 
                 string childLabel = (sa != null && !string.IsNullOrEmpty(sa.id)) ? sa.id : $"Slackwater_Sampan_{i}";
                 GameObject sampanGo = SpawnStaticChildRenderer(childLabel, sampanMesh, _surfacePropsMat, receiveShadows: true);
                 sampanGo.transform.SetPositionAndRotation(new Vector3(posXZ.x, waterY, posXZ.y), Quaternion.Euler(0f, yawDeg, 0f));
+
+                VillagerAnimatorDriver anglerDriver = null;
+                if (useRealHumanoidAngler)
+                {
+                    GameObject anglerGo = Instantiate(anglerHumanoidPrefab, sampanGo.transform, worldPositionStays: false);
+                    anglerGo.name = $"{childLabel}_SeatedAngler";
+                    // Seat hips cleanly atop the y=0.37m center wooden thwart facing cast direction
+                    anglerGo.transform.localPosition = new Vector3(0f, 0.25f, 0.10f);
+                    anglerGo.transform.localRotation = Quaternion.LookRotation(dirLocalXZ, Vector3.up);
+                    CapsuleCollider cap = anglerGo.GetComponent<CapsuleCollider>();
+                    if (cap != null) cap.enabled = false;
+
+                    CharacterAppearanceBinder binder = anglerGo.GetComponent<CharacterAppearanceBinder>();
+                    if (binder != null)
+                    {
+                        binder.ApplyAppearance(new PersonaAppearancePayload
+                        {
+                            gender_presentation = i == 2 ? "feminine" : "masculine",
+                            age_tier = i == 1 ? "elder" : "adult",
+                            body_build = 0.0f,
+                            height_scale = 0.96f,
+                            skin_tone_hex = "#e6b48c",
+                            hair_color_hex = i == 1 ? "#b8bec8" : "#1f1b18",
+                            headgear = "conical_non_la",
+                            hat_color = "#d6b874",
+                            clothing_style = "river_fisher_shirt",
+                            primary_cloth_color = (sa != null && !string.IsNullOrEmpty(sa.shirtHex)) ? sa.shirtHex : "#2f4e6d",
+                            secondary_cloth_color = "#9e3b2b",
+                            accent_cloth_color = "#b8402e",
+                            pants_color = "#1f2b38",
+                            shoe_color = "#402e21",
+                            hand_prop = "none"
+                        });
+                    }
+                    anglerDriver = anglerGo.GetComponent<VillagerAnimatorDriver>();
+                    if (anglerDriver != null)
+                    {
+                        anglerDriver.InitializeRigLinks();
+                        anglerDriver.TickLocomotion(0f, "seated fishing bobber", null, 0.05f);
+                    }
+                }
 
                 GameObject lineGo = SpawnStaticChildRenderer($"{childLabel}_Line", _unitFishingLineMesh, _surfacePropsMat, receiveShadows: false);
                 GameObject bobberGo = SpawnStaticChildRenderer($"{childLabel}_Bobber", _bobberFloatMesh, _surfacePropsMat, receiveShadows: false);
@@ -1420,6 +1469,7 @@ namespace FreeGuy.World
                     SampanRoot = sampanGo.transform,
                     LineTransform = lineGo.transform,
                     BobberTransform = bobberGo.transform,
+                    AnglerDriver = anglerDriver,
                     WakePosWS = new Vector3(posXZ.x, waterY + 0.025f, posXZ.y),
                     WakeYawDeg = yawDeg
                 };
@@ -2095,6 +2145,24 @@ namespace FreeGuy.World
                 {
                     ss.SampanRoot.SetPositionAndRotation(hullPos, hullRot);
                 }
+                if (ss.AnglerDriver != null)
+                {
+                    float camDistSq = (hullPos - _cullCamPos).sqrMagnitude;
+                    if (camDistSq <= 160f * 160f)
+                    {
+                        ss.AnglerDriver.TickLocomotion(0f, "seated fishing bobber", null, Time.deltaTime + ss.AnglerTickAccum);
+                        ss.AnglerTickAccum = 0f;
+                    }
+                    else
+                    {
+                        ss.AnglerTickAccum += Time.deltaTime;
+                        if (ss.AnglerTickAccum >= 0.25f)
+                        {
+                            ss.AnglerDriver.TickLocomotion(0f, "seated fishing bobber", null, ss.AnglerTickAccum);
+                            ss.AnglerTickAccum = 0f;
+                        }
+                    }
+                }
 
                 // Gentle bobber float + occasional playful fish nibble dip
                 float nibbleWave = Mathf.Pow(Mathf.Max(0f, Mathf.Sin(_swimClockSec * 0.85f + ss.Phase)), 8.0f);
@@ -2288,6 +2356,9 @@ namespace FreeGuy.World
             else DestroyImmediate(m);
         }
 
+        private static readonly Bounds DefaultPondInstancedBounds =
+            new Bounds(new Vector3(0f, 70f, 0f), new Vector3(1600f, 260f, 1400f));
+
         private static void DrawInstancedSafe(
             Mesh mesh,
             Material mat,
@@ -2297,16 +2368,17 @@ namespace FreeGuy.World
         {
             if (mesh == null || mat == null || matrices == null || count <= 0) return;
             int drawCount = Mathf.Min(count, Mathf.Min(1023, matrices.Length));
-            Graphics.DrawMeshInstanced(
-                mesh,
-                0,
-                mat,
-                matrices,
-                drawCount,
-                propBlock,
-                ShadowCastingMode.Off,
-                receiveShadows: false,
-                layer: 0);
+            RenderParams rp = new RenderParams(mat)
+            {
+                matProps = propBlock,
+                shadowCastingMode = ShadowCastingMode.Off,
+                receiveShadows = false,
+                layer = 0,
+                lightProbeUsage = LightProbeUsage.Off,
+                reflectionProbeUsage = ReflectionProbeUsage.Off,
+                worldBounds = DefaultPondInstancedBounds
+            };
+            Graphics.RenderMeshInstanced(in rp, mesh, 0, matrices, drawCount);
         }
 
         #region Slackwater Procedural Mesh Synthesis
@@ -2839,7 +2911,8 @@ namespace FreeGuy.World
             Vector3 rodButtLocal,
             Vector3 rodTipLocal,
             Vector3 castDirLocalXZ,
-            VividPondsPaletteJson pal)
+            VividPondsPaletteJson pal,
+            bool includeFallbackAngler = true)
         {
             GhibliMeshBuilder b = new GhibliMeshBuilder();
 
@@ -2917,22 +2990,54 @@ namespace FreeGuy.World
             b.AddCylinderY(new Vector3(0f, 0.56f, 1.88f), 0.16f, 0.065f, 0.072f, 7, lanternAmber, uvMeta: SmoothUv);
             b.AddCylinderY(new Vector3(0f, 0.72f, 1.88f), 0.05f, 0.105f, 0.02f, 7, hullDark, uvMeta: SmoothUv);
 
-            // 2. Seated Conical-Hat (Nón Lá) Angler oriented cleanly toward bobber direction
-            Quaternion anglerRot = Quaternion.LookRotation(castDirLocalXZ, Vector3.up);
-            Vector3 seatBase = new Vector3(0f, 0.37f, 0.10f);
-            Vector3 P(float x, float y, float z) => seatBase + anglerRot * new Vector3(x, y, z);
+            // 2. Stylized Seated Conical-Hat (Nón Lá) Angler fallback (used only when VillagerHumanoid prefab is unassigned!)
+            if (includeFallbackAngler)
+            {
+                Color32 hairCol = GhibliMeshBuilder.Hex("#201c19");
+                Color32 eyeCol = GhibliMeshBuilder.Hex("#18161a");
+                Color32 sashCol = GhibliMeshBuilder.Hex("#a83428");
+                Color32 sandalCol = GhibliMeshBuilder.Hex("#543d29");
 
-            // Seated legs, torso, shoulders, head, Nón lá conical hat
-            b.AddBox(P(-0.11f, -0.04f, 0.16f), new Vector3(0.14f, 0.13f, 0.34f), trouserCol, anglerRot, uvMeta: SmoothUv);
-            b.AddBox(P( 0.11f, -0.04f, 0.16f), new Vector3(0.14f, 0.13f, 0.34f), trouserCol, anglerRot, uvMeta: SmoothUv);
-            b.AddBox(P(0f, 0.26f, 0f), new Vector3(0.36f, 0.46f, 0.22f), shirtCol, anglerRot * Quaternion.Euler(10f, 0f, 0f), uvMeta: SmoothUv);
-            b.AddGouacheSphere(P(0f, 0.58f, 0.04f), new Vector3(0.105f, 0.115f, 0.105f), 5, 8, skinCol, skinCol, uvMeta: SmoothUv);
-            b.AddCylinderY(P(0f, 0.64f, 0.04f), 0.24f, 0.36f, 0.02f, 12, hatStraw, anglerRot * Quaternion.Euler(6f, 0f, 0f), uvMeta: SmoothUv);
-            b.AddTorusRing(P(0f, 0.64f, 0.04f), 0.36f, 0.016f, 12, 4, hatRim, anglerRot * Quaternion.Euler(6f, 0f, 0f), uvMeta: SmoothUv);
+                Quaternion anglerRot = Quaternion.LookRotation(castDirLocalXZ, Vector3.up);
+                Vector3 seatBase = new Vector3(0f, 0.37f, 0.10f);
+                Vector3 P(float x, float y, float z) => seatBase + anglerRot * new Vector3(x, y, z);
 
-            // Angler arms reaching forward to grip bamboo rod butt
-            b.AddTubeAlongPolyline(new[] { P(-0.19f, 0.40f, 0.02f), rodButtLocal }, 0.048f, 0.036f, 5, shirtCol, skinCol, uvMeta: SmoothUv);
-            b.AddTubeAlongPolyline(new[] { P( 0.19f, 0.40f, 0.02f), rodButtLocal + castDirLocalXZ * 0.18f + new Vector3(0f, 0.06f, 0f) }, 0.048f, 0.036f, 5, shirtCol, skinCol, uvMeta: SmoothUv);
+                // Seated thighs, bent knees, shins & sandals resting cleanly on slatted cedar floor
+                for (int side = -1; side <= 1; side += 2)
+                {
+                    float sx = side * 0.105f;
+                    b.AddTubeAlongPolyline(
+                        new[] { P(sx, 0.02f, 0.00f), P(sx * 1.05f, 0.03f, 0.27f), P(sx * 0.96f, -0.18f, 0.32f) },
+                        0.068f, 0.048f, 7, trouserCol, trouserCol, capEnds: true, uvMeta: SmoothUv);
+                    b.AddGouacheSphere(P(sx * 0.96f, -0.20f, 0.36f), new Vector3(0.048f, 0.030f, 0.088f), 4, 6, sandalCol, sandalCol, uvMeta: SmoothUv);
+                }
+
+                // Tapered Ghibli tunic torso + waist sash + collar + neck (zero rectangular box-man blocks!)
+                b.AddCylinderY(P(0f, 0.01f, -0.01f), 0.18f, 0.175f, 0.145f, 10, shirtCol, anglerRot * Quaternion.Euler(8f, 0f, 0f), uvMeta: SmoothUv);
+                b.AddCylinderY(P(0f, 0.17f, 0.01f), 0.29f, 0.142f, 0.165f, 10, shirtCol, anglerRot * Quaternion.Euler(11f, 0f, 0f), uvMeta: SmoothUv);
+                b.AddTorusRing(P(0f, 0.16f, 0.00f), 0.146f, 0.024f, 10, 5, sashCol, anglerRot * Quaternion.Euler(10f, 0f, 0f), uvMeta: SmoothUv);
+                b.AddGouacheSphere(P(0f, 0.44f, 0.05f), new Vector3(0.172f, 0.068f, 0.115f), 5, 8, shirtCol, shirtCol, uvMeta: SmoothUv);
+                b.AddCylinderY(P(0f, 0.47f, 0.05f), 0.075f, 0.048f, 0.044f, 8, skinCol, anglerRot, uvMeta: SmoothUv);
+
+                // Sculpted Ghibli head, swept dark hair cap, eyes & Nón lá conical hat with crimson chin-ribbon
+                b.AddGouacheSphere(P(0f, 0.60f, 0.06f), new Vector3(0.104f, 0.116f, 0.108f), 6, 10, skinCol, skinCol, uvMeta: SmoothUv);
+                b.AddGouacheSphere(P(0f, 0.635f, 0.032f), new Vector3(0.108f, 0.098f, 0.112f), 5, 9, hairCol, hairCol, uvMeta: SmoothUv);
+                b.AddGouacheSphere(P(-0.036f, 0.602f, 0.156f), new Vector3(0.014f, 0.017f, 0.008f), 4, 5, eyeCol, eyeCol, uvMeta: SmoothUv);
+                b.AddGouacheSphere(P( 0.036f, 0.602f, 0.156f), new Vector3(0.014f, 0.017f, 0.008f), 4, 5, eyeCol, eyeCol, uvMeta: SmoothUv);
+
+                Quaternion hatRot = anglerRot * Quaternion.Euler(7f, 0f, 0f);
+                b.AddCylinderY(P(0f, 0.655f, 0.055f), 0.25f, 0.37f, 0.018f, 14, hatStraw, hatRot, uvMeta: SmoothUv);
+                b.AddTorusRing(P(0f, 0.655f, 0.055f), 0.37f, 0.015f, 14, 5, hatRim, hatRot, uvMeta: SmoothUv);
+                b.AddTubeAlongPolyline(new[] { P(-0.105f, 0.63f, 0.06f), P(0f, 0.495f, 0.095f), P(0.105f, 0.63f, 0.06f) }, 0.008f, 0.008f, 4, sashCol, sashCol, capEnds: false, uvMeta: SmoothUv);
+
+                // Rounded sleeved arms & hands gripping bamboo rod butt naturally
+                Vector3 leftGrip = rodButtLocal;
+                Vector3 rightGrip = rodButtLocal + castDirLocalXZ * 0.20f + new Vector3(0f, 0.065f, 0f);
+                b.AddTubeAlongPolyline(new[] { P(-0.175f, 0.415f, 0.04f), P(-0.195f, 0.285f, 0.14f), leftGrip }, 0.050f, 0.036f, 7, shirtCol, shirtCol, capEnds: true, uvMeta: SmoothUv);
+                b.AddTubeAlongPolyline(new[] { P( 0.175f, 0.415f, 0.04f), P( 0.195f, 0.295f, 0.18f), rightGrip }, 0.050f, 0.036f, 7, shirtCol, shirtCol, capEnds: true, uvMeta: SmoothUv);
+                b.AddGouacheSphere(leftGrip, new Vector3(0.036f, 0.034f, 0.042f), 4, 6, skinCol, skinCol, uvMeta: SmoothUv);
+                b.AddGouacheSphere(rightGrip, new Vector3(0.036f, 0.034f, 0.042f), 4, 6, skinCol, skinCol, uvMeta: SmoothUv);
+            }
 
             // 3. Tapered Segmented Curved Bamboo Rod ending cleanly at rodTipLocal
             const int rodSegs = 7;
@@ -2988,8 +3093,10 @@ namespace FreeGuy.World
                 StringComparison.OrdinalIgnoreCase);
 
             Color32 colWarmSand = GhibliMeshBuilder.Hex(pal.warmSandyBankHex);
+            Color32 colDampShoreStone = GhibliMeshBuilder.Hex("#6f7366"); // wet slate-ochre shoreline cobble collar
             Color32 colMossBerm = GhibliMeshBuilder.Hex(pal.mossyBoulderCapHex);
-            Color32 colWarmEarth = GhibliMeshBuilder.Hex(pal.mossyBoulderStoneHex);
+            Color32 colSedgeMeadow = GhibliMeshBuilder.Hex("#58963c"); // lush Kazuo Oga sedge & meadow edge matching GhibliTerrain
+            Color32 colSpringMeadow = GhibliMeshBuilder.Hex("#68b041"); // GhibliWindRisesSpringBody seamless grass blend
 
             for (int p = 0; p < ponds.Length; p++)
             {
@@ -3034,12 +3141,15 @@ namespace FreeGuy.World
                         {
                             float lipT = Smoothstep(1.0f, 1.12f, u);
                             float innerY = Mathf.Max(deepFloorY + pr.ClearBedDepthM * 0.78f, terrY + 0.05f);
-                            wy = Mathf.Lerp(innerY, pr.WaterSurfaceY + 0.085f, Mathf.Sin(lipT * Mathf.PI * 0.5f));
+                            float rimTargetY = Mathf.Max(pr.WaterSurfaceY + 0.075f, terrY + 0.045f);
+                            wy = Mathf.Lerp(innerY, rimTargetY, Mathf.Sin(lipT * Mathf.PI * 0.5f));
                         }
                         else
                         {
+                            // Smooth gentle grassy bank feathering into valley meadow (eliminates sharp -0.85m mud-cut seam!)
                             float skirtT = Smoothstep(1.12f, 1.72f, u);
-                            wy = Mathf.Lerp(pr.WaterSurfaceY + 0.085f, terrY - 0.85f, skirtT);
+                            float rimStartY = Mathf.Max(pr.WaterSurfaceY + 0.075f, terrY + 0.045f);
+                            wy = Mathf.Lerp(rimStartY, terrY - 0.22f, skirtT * skirtT);
                         }
 
                         float shadowArc = 0.5f + 0.5f * Mathf.Cos(theta - shadowAngUnity);
@@ -3049,6 +3159,7 @@ namespace FreeGuy.World
                             ? Smoothstep(thresh - 0.04f, thresh + 0.04f, shadowArc * (0.35f + 0.78f * Mathf.Min(1.1f, u)) + wobble)
                             : 0f;
 
+                        float shoreVar = 0.5f + 0.5f * Mathf.Sin(theta * 7.0f + pr.SeedPhase * 3.1f);
                         Color32 c;
                         if (u <= 0.96f)
                         {
@@ -3060,15 +3171,26 @@ namespace FreeGuy.World
                             }
                             c = Color32.Lerp(c, colShadow, celMask * 0.86f);
                         }
-                        else if (u <= 1.14f)
+                        else if (u <= 1.10f)
                         {
-                            float bMix = Smoothstep(0.94f, 1.08f, u);
-                            c = Color32.Lerp(colMid, colWarmSand, bMix * (isTurquoise ? 0.62f : 0.92f));
-                            c = Color32.Lerp(c, colShadow, celMask * 0.50f * (1f - bMix * 0.6f));
+                            // Damp waterline stone/gravel transition
+                            float bMix = Smoothstep(0.95f, 1.08f, u);
+                            Color32 wetEdge = Color32.Lerp(colDampShoreStone, colWarmSand, 0.35f + 0.30f * shoreVar);
+                            c = Color32.Lerp(colMid, wetEdge, bMix * (isTurquoise ? 0.76f : 0.90f));
+                            c = Color32.Lerp(c, colShadow, celMask * 0.45f * (1f - bMix * 0.65f));
+                        }
+                        else if (u <= 1.32f)
+                        {
+                            // Damp mossy stone -> sedge bank transition
+                            float mMix = Smoothstep(1.08f, 1.30f, u);
+                            Color32 dampCollar = Color32.Lerp(colDampShoreStone, colMossBerm, 0.55f + 0.25f * shoreVar);
+                            c = Color32.Lerp(dampCollar, colSedgeMeadow, mMix);
                         }
                         else
                         {
-                            c = Color32.Lerp(colWarmEarth, colMossBerm, 0.68f);
+                            // Feathered outer verge matching lush Kazuo Oga valley meadow (#68b041)
+                            float gMix = Smoothstep(1.30f, 1.72f, u);
+                            c = Color32.Lerp(colSedgeMeadow, colSpringMeadow, gMix * (0.65f + 0.25f * shoreVar));
                         }
 
                         ringPts[ir, ia] = new Vector3(wxz.x, wy, wxz.y);
@@ -3230,6 +3352,61 @@ namespace FreeGuy.World
                         b.AddShadedTri(pMid - side, pMid + side, pTip,
                             colFernMid, colFernMid, colFernTip,
                             Vector2.zero, Vector2.zero, Vector2.zero, Vector3.up);
+                    }
+                }
+
+                // Damp flat shoreline coping stones & arching sedge-grass tufts around pond rim (hides any terrain intersection seam!)
+                Color32 colDampCoping = GhibliMeshBuilder.Hex("#646b62");
+                Color32 colSedgeBase = GhibliMeshBuilder.Hex("#3a6d33");
+                Color32 colSedgeTip = GhibliMeshBuilder.Hex("#78ba47");
+                int copingCount = Mathf.Clamp(pz.mossyBoulderCount * 2 + 10, 14, 28);
+                for (int cs = 0; cs < copingCount; cs++)
+                {
+                    float theta = ((cs + 0.35f) / copingCount) * Mathf.PI * 2.0f + Hash11(p * 53.1f + cs * 9.7f) * 0.16f;
+                    if (pz.weir != null && pz.weir.enabled)
+                    {
+                        float dA = Mathf.DeltaAngle(theta * Mathf.Rad2Deg, weirCenterUnity * Mathf.Rad2Deg) * Mathf.Deg2Rad;
+                        if (Mathf.Abs(dA) < pz.weir.arcSpanRad * 0.48f) continue;
+                    }
+                    float contour = SampleContourRadius(theta, pr.ShapeLobeAmp, pr.SeedPhase);
+                    float uStone = 1.00f + Hash11(p * 19.3f + cs * 7.1f) * 0.14f;
+                    Vector2 sxz = LocalToWorldUnityXZ(in pr, Mathf.Cos(theta) * pr.RadiusXZ.x * contour * uStone, Mathf.Sin(theta) * pr.RadiusXZ.y * contour * uStone);
+                    float stW = 0.42f + Hash11(cs * 11.3f + p) * 0.44f;
+                    float stD = stW * (0.58f + Hash11(cs * 3.7f + p * 2.1f) * 0.30f);
+                    float stH = 0.12f + Hash11(cs * 5.9f + p) * 0.12f;
+                    b.AddFrustumBox(
+                        new Vector3(sxz.x, pr.WaterSurfaceY - 0.04f, sxz.y),
+                        new Vector2(stW, stD),
+                        new Vector2(stW * 0.80f, stD * 0.78f),
+                        stH,
+                        colDampCoping,
+                        Color32.Lerp(colStoneWarm, colMoss, 0.45f + 0.35f * Hash11(cs * 13.7f + p)),
+                        Quaternion.Euler(0f, theta * Mathf.Rad2Deg + 90f + (Hash11(cs * 2.3f) - 0.5f) * 28f, 0f));
+
+                    // Paired upright arching sedge reed cluster nestled behind every other coping stone
+                    if ((cs & 1) == 0)
+                    {
+                        float uSedge = uStone + 0.08f;
+                        Vector2 gxz = LocalToWorldUnityXZ(in pr, Mathf.Cos(theta) * pr.RadiusXZ.x * contour * uSedge, Mathf.Sin(theta) * pr.RadiusXZ.y * contour * uSedge);
+                        float gBaseY = pr.WaterSurfaceY + 0.04f;
+                        for (int bl = 0; bl < 4; bl++)
+                        {
+                            float bYaw = theta * Mathf.Rad2Deg + (bl - 1.5f) * 34f + Hash11(cs * 17f + bl) * 22f;
+                            Quaternion bRot = Quaternion.Euler(0f, bYaw, 0f);
+                            float bH = 0.36f + Hash11(cs * 7.1f + bl * 4.3f + p) * 0.28f;
+                            float bLean = 0.12f + Hash11(bl * 9.7f + cs) * 0.16f;
+                            Vector3 bp0 = new Vector3(gxz.x, gBaseY, gxz.y) + bRot * new Vector3(0.05f, 0f, 0f);
+                            Vector3 bpMid = bp0 + bRot * new Vector3(0f, bH * 0.55f, bLean * 0.45f);
+                            Vector3 bpTip = bp0 + bRot * new Vector3(0f, bH, bLean);
+                            Vector3 bSide = bRot * new Vector3(0.036f, 0f, 0f);
+
+                            b.AddRibbonQuad(bp0 - bSide, bp0 + bSide, bpMid + bSide * 0.65f, bpMid - bSide * 0.65f,
+                                colSedgeBase, colSedgeBase, colFernMid, colFernMid,
+                                Vector2.zero, Vector2.zero, Vector2.zero, Vector2.zero, Vector3.up);
+                            b.AddShadedTri(bpMid - bSide * 0.65f, bpMid + bSide * 0.65f, bpTip,
+                                colFernMid, colFernMid, colSedgeTip,
+                                Vector2.zero, Vector2.zero, Vector2.zero, Vector3.up);
+                        }
                     }
                 }
 

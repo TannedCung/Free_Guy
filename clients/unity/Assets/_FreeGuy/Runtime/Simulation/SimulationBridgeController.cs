@@ -420,7 +420,7 @@ namespace FreeGuy.Simulation
             }
             if (_cumulusCloudRingObject != null)
             {
-                _cumulusCloudRingObject.SetActive(level >= 2);
+                _cumulusCloudRingObject.SetActive(level >= 1);
             }
 
             UniversalRenderPipelineAsset urpAsset =
@@ -433,6 +433,8 @@ namespace FreeGuy.Simulation
                     urpAsset.renderScale = 0.75f;
                     urpAsset.msaaSampleCount = 1;
                     urpAsset.supportsHDR = false;
+                    urpAsset.supportsCameraDepthTexture = false;
+                    urpAsset.colorGradingMode = ColorGradingMode.LowDynamicRange;
                     urpAsset.shadowDistance = 0f;
                     urpAsset.shadowCascadeCount = 1;
                 }
@@ -440,17 +442,23 @@ namespace FreeGuy.Simulation
                 {
                     urpAsset.renderScale = normalized == "balanced_low" ? 0.85f : 1.0f;
                     urpAsset.msaaSampleCount = 1;
-                    urpAsset.supportsHDR = false;
-                    urpAsset.shadowDistance = normalized == "balanced_low" ? 135f : 160f;
-                    urpAsset.shadowCascadeCount = 1;
+                    urpAsset.upscalingFilter = UpscalingFilterSelection.Auto;
+                    urpAsset.supportsHDR = true;
+                    urpAsset.supportsCameraDepthTexture = true;
+                    urpAsset.colorGradingMode = ColorGradingMode.HighDynamicRange;
+                    urpAsset.shadowDistance = normalized == "balanced_low" ? 210f : 280f;
+                    urpAsset.shadowCascadeCount = 2;
                 }
                 else
                 {
                     urpAsset.renderScale = 1.0f;
                     urpAsset.msaaSampleCount = 2;
+                    urpAsset.upscalingFilter = UpscalingFilterSelection.Auto;
                     urpAsset.supportsHDR = true;
+                    urpAsset.supportsCameraDepthTexture = true;
+                    urpAsset.colorGradingMode = ColorGradingMode.HighDynamicRange;
                     urpAsset.shadowDistance = 520f;
-                    urpAsset.shadowCascadeCount = 3;
+                    urpAsset.shadowCascadeCount = 4;
                 }
             }
 
@@ -461,7 +469,7 @@ namespace FreeGuy.Simulation
                 {
                     lights[i].shadows = level == 0
                         ? LightShadows.None
-                        : (level == 1 ? LightShadows.Hard : LightShadows.Soft);
+                        : LightShadows.Soft;
                     break;
                 }
             }
@@ -477,8 +485,20 @@ namespace FreeGuy.Simulation
             }
             if (mainCam != null && mainCam.TryGetComponent(out UniversalAdditionalCameraData camData))
             {
-                camData.renderPostProcessing = volumeDirector != null ? level >= 1 : level >= 2;
-                camData.antialiasing = AntialiasingMode.None;
+                camData.renderPostProcessing = level >= 1;
+                if (level == 0)
+                {
+                    camData.antialiasing = AntialiasingMode.None;
+                }
+                else if (level == 1)
+                {
+                    camData.antialiasing = AntialiasingMode.FastApproximateAntialiasing;
+                }
+                else
+                {
+                    camData.antialiasing = AntialiasingMode.SubpixelMorphologicalAntiAliasing;
+                    camData.antialiasingQuality = AntialiasingQuality.Medium;
+                }
             }
 
             Volume[] volumes = FindObjectsByType<Volume>(FindObjectsSortMode.None);
@@ -486,7 +506,7 @@ namespace FreeGuy.Simulation
             {
                 if (volumes[i] != null && volumes[i].isGlobal)
                 {
-                    volumes[i].enabled = volumeDirector != null ? level >= 1 : level >= 2;
+                    volumes[i].enabled = level >= 1;
                 }
             }
             if (volumeDirector != null)

@@ -49,7 +49,8 @@ namespace FreeGuy.Characters
             "Hat_DaoTurban",
             "Hat_DaoCrown",
             "Hat_TayIndigoScarf",
-            "Hat_HardHat"
+            "Hat_HardHat",
+            "Hat_SkipperCap"
         };
 
         private static readonly string[] HandPropPackNodeNames =
@@ -211,7 +212,8 @@ namespace FreeGuy.Characters
 
                 string n = r.gameObject.name;
                 if (n == "EyeL" || n == "EyeR") continue;
-                if (n == "HeadHair" || n.StartsWith("Hair", StringComparison.Ordinal))
+                if (n == "HeadHair" || n.StartsWith("Hair", StringComparison.Ordinal) ||
+                    (r.transform.parent != null && r.transform.parent.name == "HeadHair"))
                 {
                     hairRends.Add(r);
                 }

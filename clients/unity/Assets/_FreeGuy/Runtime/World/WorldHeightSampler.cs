@@ -17,6 +17,26 @@ namespace FreeGuy.World
         private readonly float _elevSpanM;
         private readonly HydraulicDatumManifest _hydraulics;
         private readonly RoadSplineManifest[] _roads;
+        private readonly Vector2[] _damWaterproofPolylineXZ;
+
+        // Canonical Na Hang dam waterproof barrier polyline in Unity LH XZ (+X East, +Z North),
+        // matching packages/regions/na_hang/bundle/world_vectors.json (0 B GC fallback when JSON polyline is not passed).
+        private static readonly Vector2[] DefaultNaHangDamWaterproofPolylineXZ =
+        {
+            new Vector2(-156.38f,  223.65f),
+            new Vector2(-140.30f,  214.40f),
+            new Vector2(-106.44f,  164.44f),
+            new Vector2( -74.08f,  136.52f),
+            new Vector2( -49.97f,  120.38f),
+            new Vector2(  17.10f,   94.38f),
+            new Vector2(  85.26f,   98.15f),
+            new Vector2( 129.13f,   77.63f),
+            new Vector2( 160.60f,   28.18f),
+            new Vector2( 221.72f,  -67.01f),
+            new Vector2( 283.10f, -166.22f),
+            new Vector2( 334.46f, -249.59f),
+            new Vector2( 370.74f, -305.76f)
+        };
 
         public float WorldWidthM => _worldWidthM;
         public float WorldDepthM => _worldDepthM;
@@ -25,7 +45,10 @@ namespace FreeGuy.World
         public float SpillwayWeirY => _hydraulics.spillway_weir_y;
         public float TailraceWaterY => _hydraulics.tailrace_water_y;
 
-        public WorldHeightSampler(byte[] raw16LeBytes, WorldVectorsManifest manifest)
+        public WorldHeightSampler(
+            byte[] raw16LeBytes,
+            WorldVectorsManifest manifest,
+            Vector2[] damWaterproofPolylineXZ = null)
         {
             if (manifest == null)
             {
@@ -39,6 +62,21 @@ namespace FreeGuy.World
             _elevSpanM = Mathf.Max(0.01f, manifest.meta.elev_span_m);
             _hydraulics = manifest.hydraulics ?? new HydraulicDatumManifest();
             _roads = manifest.roads ?? Array.Empty<RoadSplineManifest>();
+
+            if (damWaterproofPolylineXZ != null && damWaterproofPolylineXZ.Length >= 2)
+            {
+                _damWaterproofPolylineXZ = damWaterproofPolylineXZ;
+            }
+            else if (manifest.meta == null
+                || string.IsNullOrEmpty(manifest.meta.slug)
+                || string.Equals(manifest.meta.slug, "na_hang", StringComparison.OrdinalIgnoreCase))
+            {
+                _damWaterproofPolylineXZ = DefaultNaHangDamWaterproofPolylineXZ;
+            }
+            else
+            {
+                _damWaterproofPolylineXZ = Array.Empty<Vector2>();
+            }
 
             int expectedSamples = _res * _res;
             _heights = new ushort[expectedSamples];
@@ -75,11 +113,14 @@ namespace FreeGuy.World
         }
 
         /// <summary>
-        /// Returns walkable height including elevated bridge decks (e.g., Sông Gâm Highway Bridge).
+        /// Returns walkable height including elevated bridge decks (e.g., Sông Gâm Highway Bridge)
+        /// and the 96.5m dam crest roadway cap, matching Sim V2 spatial_world.py (flat_half_w + 0.5m).
         /// </summary>
         public float SampleWalkableHeight(float wx, float wz)
         {
             float baseY = SampleTerrainHeight(wx, wz);
+            float damCrestY = _hydraulics.dam_crest_y;
+
             for (int r = 0; r < _roads.Length; r++)
             {
                 RoadSplineManifest road = _roads[r];
@@ -89,11 +130,15 @@ namespace FreeGuy.World
                     continue;
                 }
 
-                float halfDeckW = road.width_m * 0.65f;
-                float halfDeckWSq = halfDeckW * halfDeckW;
+                bool isDamCrestRoad = string.Equals(road.id, "dam_crest_road", StringComparison.OrdinalIgnoreCase);
+                float flatHalfW = road.flat_half_w > 0.1f ? road.flat_half_w : road.width_m * 0.5f;
+                float halfBand = flatHalfW + 0.5f;
+                float halfBandSq = halfBand * halfBand;
+
                 for (int i = 0; i < knots.Length - 1; i++)
                 {
-                    if (!knots[i].on_deck && !knots[i + 1].on_deck)
+                    bool segOnDeck = knots[i].on_deck || knots[i + 1].on_deck;
+                    if (!segOnDeck && !isDamCrestRoad)
                     {
                         continue;
                     }
@@ -110,12 +155,19 @@ namespace FreeGuy.World
                     float pz = az + abz * t;
                     float dx = wx - px;
                     float dz = wz - pz;
-                    if (dx * dx + dz * dz <= halfDeckWSq)
+                    if (dx * dx + dz * dz <= halfBandSq)
                     {
-                        float deckY = Mathf.Lerp(knots[i].y, knots[i + 1].y, t);
-                        if (deckY > baseY)
+                        float roadY = Mathf.Lerp(knots[i].y, knots[i + 1].y, t);
+                        if (segOnDeck)
                         {
-                            baseY = deckY;
+                            if (roadY > baseY)
+                            {
+                                baseY = roadY;
+                            }
+                        }
+                        else if (isDamCrestRoad && Mathf.Abs(roadY - damCrestY) <= 0.35f && roadY > baseY)
+                        {
+                            baseY = roadY;
                         }
                     }
                 }
@@ -132,9 +184,71 @@ namespace FreeGuy.World
             return new Vector3(hL - hR, 2.0f * eps, hD - hU).normalized;
         }
 
+        /// <summary>
+        /// Zero-GC exact signed distance from a NW-to-SE Unity LH XZ dam waterproof polyline.
+        /// Positive = NE upstream reservoir side; negative = SW downstream tailrace/valley side.
+        /// First and last segments extend outward as rays so outer-valley &amp; Hào Nam Cove queries stay exact.
+        /// </summary>
+        public static float SignedUpstreamDistFromPolyline(float wx, float wz, Vector2[] polylineXZ)
+        {
+            if (polylineXZ == null || polylineXZ.Length < 2)
+            {
+                return (wx * 0.76f + wz * 0.65f) - 105.0f;
+            }
+
+            int n = polylineXZ.Length;
+            float bestDistSq = float.MaxValue;
+            float bestSigned = 0f;
+
+            for (int i = 0; i < n - 1; i++)
+            {
+                Vector2 a = polylineXZ[i];
+                Vector2 b = polylineXZ[i + 1];
+                float dx = b.x - a.x;
+                float dz = b.y - a.y;
+                float lenSq = dx * dx + dz * dz;
+                if (lenSq < 1e-6f)
+                {
+                    continue;
+                }
+
+                float t = ((wx - a.x) * dx + (wz - a.y) * dz) / lenSq;
+                if (i == 0)
+                {
+                    if (t > 1f) t = 1f;
+                }
+                else if (i == n - 2)
+                {
+                    if (t < 0f) t = 0f;
+                }
+                else
+                {
+                    t = Mathf.Clamp01(t);
+                }
+
+                float qx = a.x + dx * t;
+                float qz = a.y + dz * t;
+                float ex = wx - qx;
+                float ez = wz - qz;
+                float dSq = ex * ex + ez * ez;
+                if (dSq < bestDistSq)
+                {
+                    bestDistSq = dSq;
+                    float invLen = 1.0f / Mathf.Sqrt(lenSq);
+                    // NW->SE tangent (dx>0, dz<0): +90 deg CCW normal (-dz, dx) points NE (upstream reservoir)
+                    bestSigned = (ex * (-dz) + ez * dx) * invLen;
+                }
+            }
+
+            return bestSigned;
+        }
+
         public bool IsUpstreamOfDam(float wx, float wz)
         {
-            // NW-SE CFRD dam axis separates NE reservoir (+X, +Z) from SW tailrace/valley
+            if (_damWaterproofPolylineXZ != null && _damWaterproofPolylineXZ.Length >= 2)
+            {
+                return SignedUpstreamDistFromPolyline(wx, wz, _damWaterproofPolylineXZ) >= 0.0f;
+            }
             return (wx * 0.76f + wz * 0.65f) > 105.0f;
         }
 
