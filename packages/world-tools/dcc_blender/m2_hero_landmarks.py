@@ -527,7 +527,35 @@ def _build_evn_powerhouse_342mw(
             _add_strut(tg, (sx * 4.2, 0.5, sz * leg_half_z), (sx * 2.65, gantry_y, sz * (leg_half_z - 0.35)), 0.45, "safety_yellow", vcol=(0.92, 0.0, 0.0, 0.0), uv1=(0.0, 0.50))
         _add_strut(tg, (sx * 3.45, 4.8, -leg_half_z + 0.15), (sx * 3.45, 4.8, leg_half_z - 0.15), 0.28, "safety_yellow", vcol=(0.90, 0.0, 0.0, 0.0), uv1=(0.0, 0.50))
     tg.add_box(0.0, gantry_y + 0.35, 0.0, 7.2, 0.75, 7.2, "safety_yellow", vcol=(0.94, 0.0, 0.0, 0.0), uv1=(0.0, 0.50))
-    tg.add_box(0.0, gantry_y + 1.8, 0.0, 4.6, 2.15, 4.4, "rotor_orange", vcol=(0.94, 0.0, 0.0, 0.0))
+    # Operator & hoist machine house with overhanging cream roof cap, panoramic framed windows, vents & side ladder
+    cab_y = gantry_y + 1.80
+    tg.add_box(0.0, cab_y, 0.0, 4.6, 2.15, 4.4, "rotor_orange", vcol=(0.92, 0.0, 0.0, 0.0))
+    # Lower structural skirt band & overhanging cream roof cap with ventilator cowling
+    tg.add_box(0.0, gantry_y + 0.84, 0.0, 4.78, 0.24, 4.58, "forged_charcoal_iron", vcol=(0.84, 0.0, 0.0, 0.0), uv1=(0.0, 0.50))
+    tg.add_box(0.0, cab_y + 1.18, 0.0, 5.15, 0.22, 4.95, "sandstone_linen", vcol=(0.96, 0.0, 0.0, 0.0))
+    tg.add_box(0.0, cab_y + 1.46, -0.55, 1.55, 0.36, 1.25, "oxide_steel", vcol=(0.88, 0.0, 0.0, 0.0), uv1=(0.0, 0.50))
+    # Panoramic front (+Z) & rear (-Z) operator windows with steel mullions (COLOR_0.a = 0.84 for day slate / night amber)
+    for wz_s in (-1.0, 1.0):
+        wz_face = wz_s * 2.22
+        tg.add_box(0.0, cab_y + 0.16, wz_face, 3.45, 1.10, 0.08, "forged_charcoal_iron", vcol=(0.82, 0.0, 0.0, 0.0), uv1=(0.0, 0.50))
+        tg.add_box(0.0, cab_y + 0.16, wz_face + wz_s * 0.03, 3.22, 0.88, 0.06, "lantern_amber", vcol=(0.96, 0.0, 0.0, 0.84))
+        for mx_w in (-0.80, 0.0, 0.80):
+            tg.add_box(mx_w, cab_y + 0.16, wz_face + wz_s * 0.055, 0.09, 0.96, 0.06, "forged_charcoal_iron", vcol=(0.80, 0.0, 0.0, 0.0), uv1=(0.0, 0.50))
+    # Side (+X / -X) forward cab window + rear louvered exhaust vents
+    for wx_s in (-1.0, 1.0):
+        wx_face = wx_s * 2.32
+        tg.add_box(wx_face, cab_y + 0.16, 0.82, 0.08, 1.04, 1.68, "forged_charcoal_iron", vcol=(0.82, 0.0, 0.0, 0.0), uv1=(0.0, 0.50))
+        tg.add_box(wx_face + wx_s * 0.03, cab_y + 0.16, 0.82, 0.06, 0.84, 1.48, "lantern_amber", vcol=(0.96, 0.0, 0.0, 0.84))
+        tg.add_box(wx_face, cab_y + 0.08, -1.05, 0.09, 1.12, 1.24, "cabinet_slate", vcol=(0.80, 0.0, 0.0, 0.0))
+        for lv in range(4):
+            tg.add_box(wx_face + wx_s * 0.04, cab_y - 0.30 + lv * 0.25, -1.05, 0.05, 0.07, 1.10, "forged_charcoal_iron", vcol=(0.76, 0.0, 0.0, 0.0), uv1=(0.0, 0.50))
+    # Gantry deck safety handrail + side steel access ladder
+    for rz_h in (-3.45, 3.45):
+        tg.add_box(0.0, gantry_y + 1.56, rz_h, 7.0, 0.07, 0.07, "safety_yellow", vcol=(0.94, 0.0, 0.0, 0.0), uv1=(0.0, 0.50))
+        for px_h in (-3.4, -1.7, 0.0, 1.7, 3.4):
+            tg.add_box(px_h, gantry_y + 1.14, rz_h, 0.07, 0.86, 0.07, "safety_yellow", vcol=(0.92, 0.0, 0.0, 0.0), uv1=(0.0, 0.50))
+    for lx_r in (3.10, 3.55):
+        _add_strut(tg, (lx_r + 0.72, 0.60, 2.95), (lx_r - 0.58, gantry_y + 0.55, 2.70), 0.065, "forged_charcoal_iron", vcol=(0.84, 0.0, 0.0, 0.0), uv1=(0.0, 0.50))
     tg.add_box(0.0, 3.6, 1.8, 5.2, 0.42, 0.55, "safety_yellow", vcol=(0.90, 0.0, 0.0, 0.0), uv1=(0.0, 0.50))
     for cx_c in (-1.8, 1.8):
         tg.add_cylinder_y(cx_c, 3.6, gantry_y, 1.8, 0.04, 0.04, 6, "forged_charcoal_iron", vcol=(0.88, 0.0, 0.0, 0.0), uv1=(0.0, 0.50))
@@ -586,6 +614,15 @@ def _build_evn_powerhouse_342mw(
     # 3 Perforated R = 4.92m Open Turbine-Pit Cutouts + Open-Bore EVN Blue Stators + Copper Coils + Stairs + Governors + IPB
     pit_bot_y = -1.05
     u0_t, v0_t, u1_t, v1_t = TILE_UV_RECTS["terrazzo_sage_tile"]
+    u_span_t = u1_t - u0_t
+    v_span_t = v1_t - v0_t
+
+    def _planar_terrazzo_uv(px: float, pz: float, cx_ref: float, cz_ref: float) -> tuple[float, float]:
+        # World-space planar projection inside terrazzo_sage_tile so pit surround has zero radial UV stretching!
+        fu = max(0.04, min(0.96, 0.5 + (px - cx_ref) / (2.0 * pit_half_sq) * 0.92))
+        fv = max(0.04, min(0.96, 0.5 + (pz - cz_ref) / (2.0 * pit_half_sq) * 0.92))
+        return (u0_t + fu * u_span_t, v0_t + fv * v_span_t)
+
     for u_idx, ux in enumerate(unit_xs):
         # True Circular R = 4.92m Perforated Terrazzo Pit Collar (32 sectors -> hits square corners cleanly, ZERO cap tris over pit!)
         segs = 32
@@ -605,10 +642,15 @@ def _build_evn_powerhouse_342mw(
             p_sq0 = (ux + c0 * sq_r0, floor_top_y, unit_z + s0 * sq_r0)
             p_sq1 = (ux + c1 * sq_r1, floor_top_y, unit_z + s1 * sq_r1)
 
-            # Outward +Y top normal: (c1, s1) -> (c0, s0) goes CCW around +Y!
-            sector_sw = "terrazzo_cream_check" if (((i // 2) + u_idx) % 2 == 0) else "terrazzo_sage"
+            # Outward +Y top normal with planar XZ terrazzo UVs (zero radial wedge stretch!)
+            q_uvs = (
+                _planar_terrazzo_uv(p_curb1[0], p_curb1[2], ux, unit_z),
+                _planar_terrazzo_uv(p_sq1[0], p_sq1[2], ux, unit_z),
+                _planar_terrazzo_uv(p_sq0[0], p_sq0[2], ux, unit_z),
+                _planar_terrazzo_uv(p_curb0[0], p_curb0[2], ux, unit_z),
+            )
             curb_sw = "safety_yellow" if (i % 2 == 0) else "weathered_concrete"
-            interior.add_quad(p_curb1, p_sq1, p_sq0, p_curb0, sector_sw, vcol=(0.94, 0.0, 0.0, 0.0))
+            interior.add_uv_quad(p_curb1, p_sq1, p_sq0, p_curb0, q_uvs, vcol=(0.94, 0.0, 0.0, 0.0))
             interior.add_quad(p_hole1, p_curb1, p_curb0, p_hole0, curb_sw, vcol=(0.94, 0.0, 0.0, 0.0))
 
             # Cylindrical slab cut-face lining the R = 4.92m cutout (facing INWARD toward center!)
@@ -854,14 +896,30 @@ def _build_evn_powerhouse_342mw(
 
     # 6B. Cutaway_ClerestoryPivot at (-5.5, 25.4, -1.2)
     clerestory = MeshPart()
-    # Raised ridge ventilator monitor
+    # Raised ridge ventilator monitor aligned cleanly along X (-28.6..+28.6, width 4.1m in Z — fixes 90-deg roof pierce!)
     clerestory.add_box(0.0, 1.35, 0.0, 56.0, 1.10, 3.2, "cabinet_slate", vcol=(0.86, 0.0, 0.0, 0.0))
-    clerestory.add_gable_roof(0.0, 1.90, 0.0, 4.1, 0.72, 57.2, "terracotta_roof")
-    # Upper clerestory frieze & glazing band at z_world = +14.6 -> local z = +15.8, y_world = 16.4..19.2 -> local y = -9.0..-6.2
+    for vx_s in (-24.0, -16.0, -8.0, 0.0, 8.0, 16.0, 24.0):
+        for vz_s in (-1.62, 1.62):
+            clerestory.add_box(vx_s, 1.35, vz_s, 6.4, 0.68, 0.08, "forged_charcoal_iron", vcol=(0.76, 0.0, 0.0, 0.0), uv1=(0.0, 0.50))
+    _add_curved_roof_slab(clerestory, -28.6, 28.6, -2.05, 0.0, 1.88, 2.62, 0.16, "yin_yang_terracotta", is_tile=True, repeat_m=3.2, vcol=(0.92, 0.0, 0.0, 0.0))
+    _add_curved_roof_slab(clerestory, -28.6, 28.6, 0.0, 2.05, 2.62, 1.88, 0.16, "yin_yang_terracotta", is_tile=True, repeat_m=3.2, vcol=(0.94, 0.0, 0.0, 0.0))
+    clerestory.add_box(0.0, 2.66, 0.0, 57.4, 0.14, 0.36, "terracotta_roof", vcol=(0.96, 0.0, 0.0, 0.0))
+    # X-end gable cheeks on the ridge ventilator monitor
+    for gx_end in (-28.0, 28.0):
+        clerestory.add_box(gx_end, 2.18, 0.0, 0.18, 0.58, 3.2, "cabinet_slate", vcol=(0.84, 0.0, 0.0, 0.0))
+    # Upper clerestory frieze & mullioned glazing band at z_world = +14.6 -> local z = +15.8, y_world = 16.4..19.2 -> local y = -9.0..-6.2
     clerestory.add_box(0.0, -7.6, 15.8, hall_len_x, 2.8, 0.84, "sandstone_linen", vcol=(0.88, 0.0, 0.0, 0.0))
     for i in range(9):
         wx_loc = (-39.5 + 0.8) + (i + 0.5) * bay_span_x
-        clerestory.add_box(wx_loc, -7.6, 15.95, bay_span_x - 1.6, 2.2, 0.65, "lantern_amber", vcol=(0.94, 0.0, 0.0, 0.78))
+        win_w = bay_span_x - 1.6
+        clerestory.add_box(wx_loc, -7.6, 15.95, win_w, 2.2, 0.65, "lantern_amber", vcol=(0.94, 0.0, 0.0, 0.78))
+        # Dark steel clerestory mullions & outer sash frame
+        clerestory.add_box(wx_loc, -6.54, 16.30, win_w + 0.16, 0.14, 0.12, "forged_charcoal_iron", vcol=(0.82, 0.0, 0.0, 0.0), uv1=(0.0, 0.50))
+        clerestory.add_box(wx_loc, -8.66, 16.30, win_w + 0.16, 0.14, 0.12, "forged_charcoal_iron", vcol=(0.82, 0.0, 0.0, 0.0), uv1=(0.0, 0.50))
+        clerestory.add_box(wx_loc, -7.60, 16.30, win_w, 0.09, 0.10, "forged_charcoal_iron", vcol=(0.82, 0.0, 0.0, 0.0), uv1=(0.0, 0.50))
+        for m_i in range(5):
+            mx_c = (wx_loc - win_w * 0.5) + (win_w * m_i) / 4.0
+            clerestory.add_box(mx_c, -7.60, 16.30, 0.10, 2.22, 0.10, "forged_charcoal_iron", vcol=(0.82, 0.0, 0.0, 0.0), uv1=(0.0, 0.50))
     clerestory_node = GlbNodeSpec(name="Cutaway_ClerestoryPivot", translation=(hall_mid_x, 25.4, ridge_z), mesh=clerestory)
 
     # 6C. Cutaway_LowerFrontShutter at (-5.5, 19.2, 14.6)
@@ -873,8 +931,20 @@ def _build_evn_powerhouse_342mw(
         front_shutter.add_box(px_loc, -9.4, 0.16, 1.15, 13.2, 0.72, "weathered_concrete", vcol=(0.88, 0.0, 0.0, 0.0))
         if i < 9:
             wx_loc = px_loc + bay_span_x * 0.5
-            # Glazing with COLOR_0.a = 0.78
-            front_shutter.add_box(wx_loc, -9.6, 0.05, bay_span_x - 1.6, 10.6, 0.36, "lantern_amber", vcol=(0.94, 0.0, 0.0, 0.78))
+            win_w = bay_span_x - 1.6
+            win_h = 10.6
+            win_cy = -9.6
+            # Glazing with COLOR_0.a = 0.78 (day sky-slate reflection, dusk/night warm amber glow)
+            front_shutter.add_box(wx_loc, win_cy, 0.05, win_w, win_h, 0.36, "lantern_amber", vcol=(0.94, 0.0, 0.0, 0.78))
+            # Industrial dark steel window sash perimeter, 3 vertical mullions (4 panes wide) & 4 horizontal transoms (5 rows tall)
+            for ty_f in (0.0, 0.20, 0.40, 0.60, 0.80, 1.0):
+                ty_loc = (win_cy - win_h * 0.5) + win_h * ty_f
+                th = 0.16 if ty_f in (0.0, 1.0) else 0.11
+                front_shutter.add_box(wx_loc, ty_loc, 0.26, win_w + 0.12, th, 0.12, "forged_charcoal_iron", vcol=(0.82, 0.0, 0.0, 0.0), uv1=(0.0, 0.50))
+            for mx_f in range(5):
+                mx_loc = (wx_loc - win_w * 0.5) + (win_w * mx_f) / 4.0
+                mw = 0.16 if mx_f in (0, 4) else 0.11
+                front_shutter.add_box(mx_loc, win_cy, 0.26, mw, win_h + 0.12, 0.12, "forged_charcoal_iron", vcol=(0.82, 0.0, 0.0, 0.0), uv1=(0.0, 0.50))
     front_shutter_node = GlbNodeSpec(name="Cutaway_LowerFrontShutter", translation=(hall_mid_x, 19.2, hall_z1), mesh=front_shutter)
 
     root = GlbNodeSpec(
@@ -908,7 +978,7 @@ def _build_ruou_men_la_distillery(
     plinth_top_y = 0.48
     arch = MeshPart()
 
-    # +0.48m stone plinth with -4.5m hillside skirt (`coursed_quarry_riprap`) + front slate steps
+    # +0.48m stone plinth with -4.5m hillside skirt (upgraded irregular mountain stonework) + weathered stone coping + front slate steps
     arch.add_frustum_box(
         (0.0, -4.5, 0.0),
         (15.2, 12.2),
@@ -916,13 +986,15 @@ def _build_ruou_men_la_distillery(
         4.98,
         "coursed_quarry_riprap",
         is_tile=True,
-        repeat_m=3.5,
-        vcol=(0.74, 0.0, 0.0, 0.0),
+        repeat_m=2.3,
+        vcol=(0.78, 0.0, 0.0, 0.0),
     )
+    # Stone coping rim & mossy base collar framing the distillery terrace
+    arch.add_box(0.0, plinth_top_y - 0.04, 0.0, 13.38, 0.11, 10.18, "mossy_cobble_ochre", vcol=(0.82, 0.0, 0.0, 0.0))
     arch.add_box(0.0, plinth_top_y + 0.02, 0.0, 12.8, 0.05, 9.6, "sandstone_linen", vcol=(0.86, 0.0, 0.0, 0.0))
     arch.add_box(-2.35, plinth_top_y + 0.03, -1.2, 5.0, 0.05, 4.2, "green_slate", vcol=(0.84, 0.0, 0.0, 0.0))
     # Stepped green-slate threshold at z = +5.0 .. +5.9
-    arch.add_frustum_box((0.0, -4.5, 5.45), (4.2, 1.45), (3.4, 0.95), 4.65, "coursed_quarry_riprap", is_tile=True, repeat_m=3.0, vcol=(0.72, 0.0, 0.0, 0.0))
+    arch.add_frustum_box((0.0, -4.5, 5.45), (4.2, 1.45), (3.4, 0.95), 4.65, "coursed_quarry_riprap", is_tile=True, repeat_m=2.0, vcol=(0.76, 0.0, 0.0, 0.0))
     for s in range(3):
         arch.add_box(0.0, plinth_top_y - 0.06 - s * 0.11, 5.05 + s * 0.30, 3.2 - s * 0.14, 0.09, 0.34, "green_slate", vcol=(0.88, 0.0, 0.0, 0.0))
 
@@ -1175,17 +1247,21 @@ def _build_tay_watermill_forge(
     # --- 1. Static Workshop Architecture, -6.5m Pilings, Flume Trestle, Footbridge, Hearth, Anvil & Props ---
     arch = MeshPart()
 
-    # Main battered mossy stone plinth plunging to y = -6.5m (`coursed_quarry_riprap`) + moss waterline collar
-    arch.add_frustum_box((1.48, -6.50, -0.25), (10.8, 8.6), (8.52, 6.42), 6.74, "coursed_quarry_riprap", is_tile=True, repeat_m=2.5, vcol=(0.74, 0.0, 0.0, 0.0))
+    # Main battered mossy stone plinth plunging to y = -6.5m (upgraded fine mountain stonework) + moss waterline collar
+    arch.add_frustum_box((1.48, -6.50, -0.25), (10.8, 8.6), (8.52, 6.42), 6.74, "coursed_quarry_riprap", is_tile=True, repeat_m=2.1, vcol=(0.78, 0.0, 0.0, 0.0))
+    arch.add_box(1.48, floor_y - 0.04, -0.25, 8.66, 0.10, 6.56, "mossy_cobble_ochre", vcol=(0.82, 0.0, 0.0, 0.0))
     arch.add_box(1.48, -0.52, 2.96, 8.72, 0.55, 0.24, "river_moss_collar", vcol=(0.72, 0.0, 0.0, 0.0))
     arch.add_box(-2.72, -0.52, -0.10, 0.32, 0.55, 6.85, "river_moss_collar", vcol=(0.72, 0.0, 0.0, 0.0))
 
-    # West outer wheel-pit wall + tailrace slate floor + outboard stone axle pier (-6.5m .. +1.48m)
-    arch.add_frustum_box((-5.02, -6.50, 0.05), (1.95, 9.2), (1.22, 8.3), 6.92, "coursed_quarry_riprap", is_tile=True, repeat_m=2.5, vcol=(0.74, 0.0, 0.0, 0.0))
+    # West outer wheel-pit wall + tailrace slate floor + multi-tone aerated tailrace + outboard stone axle pier (-6.5m .. +1.48m)
+    arch.add_frustum_box((-5.02, -6.50, 0.05), (1.95, 9.2), (1.22, 8.3), 6.92, "coursed_quarry_riprap", is_tile=True, repeat_m=2.1, vcol=(0.78, 0.0, 0.0, 0.0))
     arch.add_box(-2.74, -0.20, 0.05, 0.38, 1.08, 8.25, "green_slate", vcol=(0.78, 0.0, 0.0, 0.0))
     arch.add_box(wheel_center_x, -0.78, 0.08, 1.62, 0.16, 8.30, "green_slate", vcol=(0.66, 0.0, 0.0, 0.0))
-    arch.add_box(wheel_center_x, -0.56, 0.12, 1.46, 0.12, 8.20, "jade_water", vcol=(0.86, 0.0, 0.0, 0.0), uv1=(0.0, 0.25))
-    arch.add_frustum_box((-4.48, -6.50, main_shaft_z), (1.15, 1.45), (0.56, 0.84), 7.98, "coursed_quarry_riprap", is_tile=True, repeat_m=2.0, vcol=(0.76, 0.0, 0.0, 0.0))
+    arch.add_box(wheel_center_x, -0.57, 0.12, 1.46, 0.10, 8.20, "scenic_bridge_teal", vcol=(0.82, 0.0, 0.0, 0.0), uv1=(0.0, 0.25))
+    arch.add_box(wheel_center_x + 0.04, -0.51, 0.25, 0.96, 0.03, 7.60, "jade_water", vcol=(0.90, 0.0, 0.0, 0.0), uv1=(0.0, 0.25))
+    for fz_t in (-1.2, 0.35, 1.85, 3.10):
+        arch.add_box(wheel_center_x - 0.18 + 0.12 * (fz_t % 1.0), -0.49, fz_t, 0.42, 0.02, 1.05, "water_foam", vcol=(0.94, 0.0, 0.0, 0.0), uv1=(0.0, 0.25))
+    arch.add_frustum_box((-4.48, -6.50, main_shaft_z), (1.15, 1.45), (0.56, 0.84), 7.98, "coursed_quarry_riprap", is_tile=True, repeat_m=1.8, vcol=(0.78, 0.0, 0.0, 0.0))
     _add_pillow_block(arch, -4.48, main_shaft_y, main_shaft_z, 1.48, along_z=False)
 
     # 6 Deep -6.5m River Pilings + Observation Boardwalk
@@ -1208,13 +1284,36 @@ def _build_tay_watermill_forge(
     for rz in (2.32, 3.58):
         arch.add_tube_along_polyline([(-4.56, 1.06, rz), (-3.60, 1.36, rz), (-2.64, 1.06, rz)], 0.032, 0.032, 6, "warm_bamboo", vcol=(0.90, 0.0, 0.0, 0.0))
 
-    # Sawmill Plank Floor & Forge Sandstone Cobble Floor
-    arch.add_box(-0.56, floor_y + 0.02, -0.28, 4.10, 0.045, 5.66, "warm_bamboo", vcol=(0.86, 0.0, 0.0, 0.0))
-    arch.add_box(3.52, floor_y + 0.02, -0.28, 3.96, 0.042, 5.62, "sandstone_linen", vcol=(0.86, 0.0, 0.0, 0.0))
+    # Sawmill Plank Floor & Soot-Dusted Flagstone Cobble Forge Floor
+    arch.add_box(-0.56, floor_y + 0.015, -0.28, 4.10, 0.036, 5.66, "dark_teak_timber", vcol=(0.72, 0.0, 0.0, 0.0))
+    for pl_i in range(7):
+        px_pl = -2.32 + pl_i * 0.585
+        arch.add_box(px_pl, floor_y + 0.036, -0.28, 0.52, 0.020, 5.60, "warm_bamboo" if pl_i % 2 == 0 else "palm_thatch", vcol=(0.84 + 0.04 * (pl_i % 3), 0.0, 0.0, 0.0))
+    # Dark soot-grout sub-bed under forge + staggered hand-laid soot-dusted flagstone cobbles
+    arch.add_box(3.52, floor_y + 0.014, -0.28, 3.96, 0.032, 5.62, "soot_charcoal", vcol=(0.60, 0.0, 0.0, 0.0))
+    flag_swatches = ("green_slate", "karst_limestone", "mossy_cobble_ochre", "green_slate", "oxide_steel")
+    for fz_i in range(7):
+        z_row = -2.68 + fz_i * 0.80
+        row_off = 0.26 if (fz_i % 2 == 1) else 0.0
+        for fx_i in range(5):
+            x_col = 1.88 + fx_i * 0.78 + row_off
+            if x_col > 5.25:
+                continue
+            fw = 0.68 - 0.04 * ((fx_i + fz_i) % 2)
+            fd = 0.70 - 0.04 * ((fx_i * 2 + fz_i) % 2)
+            dist_hearth = math.hypot(x_col - hearth_x, z_row - hearth_z)
+            dist_anvil = math.hypot(x_col - hammer_x, z_row - anvil_z)
+            soot_dark = min(1.0, min(dist_hearth / 2.2, dist_anvil / 1.9))
+            ao_flag = 0.62 + 0.22 * soot_dark
+            sw_flag = "soot_charcoal" if dist_hearth < 1.15 else flag_swatches[(fx_i * 3 + fz_i * 2) % len(flag_swatches)]
+            arch.add_box(x_col, floor_y + 0.034, z_row, fw, 0.022, fd, sw_flag, vcol=(ao_flag, 0.0, 0.0, 0.0))
 
-    # Hillside Spring Intake Headbox (-6.5m) + Sluice Frame + Wet Flume Trough + Trestles
-    arch.add_frustum_box((-3.88, -6.50, -4.55), (3.40, 2.85), (2.45, 2.05), 10.74, "coursed_quarry_riprap", is_tile=True, repeat_m=2.5, vcol=(0.76, 0.0, 0.0, 0.0))
-    arch.add_box(-3.88, 4.34, -4.55, 2.02, 0.16, 1.68, "jade_water", vcol=(0.90, 0.0, 0.0, 0.0), uv1=(0.0, 0.25))
+    # Hillside Spring Intake Headbox (-6.5m) + Multi-Tone Rippling Intake Pool + Sluice Frame + Wet Flume Trough + Trestles
+    arch.add_frustum_box((-3.88, -6.50, -4.55), (3.40, 2.85), (2.45, 2.05), 10.74, "coursed_quarry_riprap", is_tile=True, repeat_m=2.0, vcol=(0.78, 0.0, 0.0, 0.0))
+    arch.add_box(-3.88, 4.30, -4.55, 2.02, 0.14, 1.68, "scenic_bridge_teal", vcol=(0.80, 0.0, 0.0, 0.0), uv1=(0.0, 0.25))
+    arch.add_box(-3.84, 4.39, -4.46, 1.62, 0.05, 1.32, "jade_water", vcol=(0.90, 0.0, 0.0, 0.0), uv1=(0.0, 0.25))
+    arch.add_box(-3.72, 4.42, -3.96, 1.05, 0.03, 0.34, "water_foam", vcol=(0.95, 0.0, 0.0, 0.0), uv1=(0.0, 0.25))
+    arch.add_box(-4.08, 4.415, -4.78, 0.72, 0.025, 0.24, "water_foam", vcol=(0.92, 0.0, 0.0, 0.0), uv1=(0.0, 0.25))
     for sx in (-0.42, 0.42):
         arch.add_box(wheel_center_x + sx, 4.72, sluice_z, 0.13, 1.44, 0.15, "dark_teak_timber", vcol=(0.82, 0.0, 0.0, 0.0))
     arch.add_box(wheel_center_x, 5.38, sluice_z, 1.10, 0.14, 0.18, "dark_teak_timber", vcol=(0.84, 0.0, 0.0, 0.0))
@@ -1276,7 +1375,11 @@ def _build_tay_watermill_forge(
     for rx in (-1.31, -0.77):
         arch.add_box(rx, log_rail_y - 0.055, 0.18, 0.095, 0.11, 4.12, "dark_teak_timber", vcol=(0.82, 0.0, 0.0, 0.0))
         arch.add_box(rx, log_rail_y + 0.009, 0.18, 0.036, 0.018, 4.10, "forged_charcoal_iron", vcol=(0.88, 0.0, 0.0, 0.0), uv1=(0.0, 0.50))
-    arch.add_cylinder_y(saw_log_x, floor_y + 0.02, floor_y + 0.26, saw_blade_z, 0.42, 0.03, 10, "golden_maize", vcol=(0.94, 0.0, 0.0, 0.0))
+    # Soft sculpted multi-lobe sawdust mound beneath saw blade (replaces flat yellow traffic-cone)
+    arch.add_sculpted_ellipsoid(saw_log_x, floor_y + 0.055, saw_blade_z, 0.46, 0.135, 0.42, 5, 10, "warm_bamboo", vcol=(0.90, 0.0, 0.0, 0.0))
+    arch.add_sculpted_ellipsoid(saw_log_x + 0.14, floor_y + 0.035, saw_blade_z + 0.12, 0.30, 0.085, 0.26, 4, 8, "sandstone_linen", vcol=(0.92, 0.0, 0.0, 0.0))
+    arch.add_sculpted_ellipsoid(saw_log_x - 0.16, floor_y + 0.040, saw_blade_z - 0.10, 0.28, 0.092, 0.25, 4, 8, "palm_thatch", vcol=(0.86, 0.0, 0.0, 0.0))
+    arch.add_sculpted_ellipsoid(saw_log_x + 0.02, floor_y + 0.135, saw_blade_z - 0.02, 0.18, 0.068, 0.17, 4, 8, "sandstone_linen", vcol=(0.96, 0.0, 0.0, 0.0))
     arch.add_box(0.50, floor_y + 0.16, 1.28, 0.68, 0.30, 1.65, "sandstone_linen", vcol=(0.90, 0.0, 0.0, 0.0))
 
     # Bellows Trestle, Y-Tuyere Manifold & Stone/Brick Coal Hearth + Chimney (`y = 6.32m`)
@@ -1317,10 +1420,13 @@ def _build_tay_watermill_forge(
     handwheel.add_box(0.0, 0.0, 0.0, 0.03, 0.42, 0.028, "forged_charcoal_iron", vcol=(0.92, 0.0, 0.0, 0.0), uv1=(0.0, 0.50))
     handwheel.add_box(0.0, 0.0, 0.0, 0.03, 0.028, 0.42, "forged_charcoal_iron", vcol=(0.92, 0.0, 0.0, 0.0), uv1=(0.0, 0.50))
 
-    # FlumeWaterSheet & FlumePourJet (`uv1.y = 0.25`)
+    # Multi-tone rippling FlumeWaterSheet & aerated FlumePourJet (`uv1.y = 0.25`)
     flume_water = MeshPart()
-    flume_water.add_oriented_box((0.0, 0.09, 0.0), (0.56, 0.18, 2.80), "jade_water", quat=flume_quat, vcol=(0.94, 0.0, 0.0, 0.0), uv1=(0.0, 0.25))
-    flume_water.add_oriented_box((0.0, 0.19, 0.0), (0.40, 0.028, 2.74), "water_foam", quat=flume_quat, vcol=(0.98, 0.0, 0.0, 0.0), uv1=(0.0, 0.25))
+    flume_water.add_oriented_box((0.0, 0.08, 0.0), (0.58, 0.14, 2.82), "scenic_bridge_teal", quat=flume_quat, vcol=(0.84, 0.0, 0.0, 0.0), uv1=(0.0, 0.25))
+    flume_water.add_oriented_box((-0.07, 0.155, -0.08), (0.28, 0.055, 2.74), "jade_water", quat=flume_quat, vcol=(0.92, 0.0, 0.0, 0.0), uv1=(0.0, 0.25))
+    flume_water.add_oriented_box((0.11, 0.148, 0.06), (0.22, 0.048, 2.66), "jade_water", quat=flume_quat, vcol=(0.90, 0.0, 0.0, 0.0), uv1=(0.0, 0.25))
+    for rx_f, rz_f, rlen_f in ((-0.12, -0.82, 0.72), (0.08, -0.18, 0.85), (-0.04, 0.56, 0.92), (0.10, 1.05, 0.62)):
+        flume_water.add_oriented_box((rx_f, 0.19, rz_f), (0.14, 0.022, rlen_f), "water_foam", quat=flume_quat, vcol=(0.97, 0.0, 0.0, 0.0), uv1=(0.0, 0.25))
 
     pour_jet = MeshPart()
     pour_jet.add_tube_along_polyline(
@@ -1556,7 +1662,7 @@ def _build_spillway_headworks_4bay(
         h_c = max(0.8, y_top_c - skirt_bot_y)
         headworks.add_box(0.0, skirt_bot_y + h_c * 0.5, z_c, chute_w, h_c, 4.8, "weathered_concrete", vcol=(0.84, 0.0, 0.0, 0.0))
 
-    # 2. 5 Semicircular-Cutwater Battered Spillway Piers
+    # 2. 5 Semicircular-Cutwater Battered Spillway Piers with warm waterline moss & damp concrete stain weathering
     for idx, px in enumerate(pier_centers_x):
         pw = 6.6 if (idx == 0 or idx == 4) else 3.6
         # Main concrete pier wall (z = -12.5 .. +13.5, y = -13.5 .. +5.35)
@@ -1564,9 +1670,16 @@ def _build_spillway_headworks_4bay(
         # Stepped downstream pier tail along chute (z = +13.5 .. +27.0)
         headworks.add_frustum_box((px, skirt_bot_y, 20.0), (pw + 0.3, 13.5), (pw, 10.5), 11.5, "weathered_concrete", vcol=(0.80, 0.0, 0.0, 0.0))
         # Rounded semicircular upstream cutwater nose at z = -12.5m
-        headworks.add_cylinder_y(px, skirt_bot_y, bridge_soffit_y, -12.5, pw * 0.54, pw * 0.50, 14, "karst_limestone", vcol=(0.88, 0.0, 0.0, 0.0))
-        # Waterline moss collar on piers
-        headworks.add_box(px, -4.5, 0.5, pw + 0.2, 1.8, 26.2, "river_moss_collar", vcol=(0.72, 0.0, 0.0, 0.0))
+        headworks.add_cylinder_y(px, skirt_bot_y, bridge_soffit_y, -12.5, pw * 0.54, pw * 0.50, 14, "karst_limestone", vcol=(0.86, 0.0, 0.0, 0.0))
+        # Multi-band waterline moss & warm damp ochre-mineral stain collar around piers & cutwater noses
+        headworks.add_box(px, -4.6, 0.5, pw + 0.22, 1.9, 26.25, "river_moss_collar", vcol=(0.68, 0.0, 0.0, 0.0))
+        headworks.add_box(px, -2.95, 0.5, pw + 0.16, 1.45, 26.18, "mossy_cobble_ochre", vcol=(0.76, 0.0, 0.0, 0.0))
+        headworks.add_cylinder_y(px, -5.6, -3.5, -12.5, pw * 0.555, pw * 0.545, 14, "river_moss_collar", vcol=(0.68, 0.0, 0.0, 0.0))
+        headworks.add_cylinder_y(px, -3.5, -2.0, -12.5, pw * 0.542, pw * 0.530, 14, "mossy_cobble_ochre", vcol=(0.76, 0.0, 0.0, 0.0))
+        # Vertical weathered stain pilaster ribs & top cap coping on pier flanks
+        headworks.add_box(px, 4.98, 0.5, pw + 0.32, 0.52, 26.4, "mossy_cobble_ochre", vcol=(0.84, 0.0, 0.0, 0.0))
+        for vz_r in (-6.5, 1.5, 9.5):
+            headworks.add_box(px, -0.5, vz_r, pw + 0.18, 9.5, 1.15, "mossy_cobble_ochre", vcol=(0.78, 0.0, 0.0, 0.0))
 
     # 3. 4 Intermediate Splitter Piers + 8 Deep-Sluice Portals (`sluice_dark_void`)
     splitter_w = 2.2
