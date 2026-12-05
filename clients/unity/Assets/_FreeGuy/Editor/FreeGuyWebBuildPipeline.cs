@@ -16,7 +16,8 @@ namespace FreeGuy.Editor
     /// </summary>
     public static class FreeGuyWebBuildPipeline
     {
-        public const long MaxBrotliCoreBytes = 30L * 1024L * 1024L; // 30 MB hard ceiling
+        public const long MaxBrotliCoreBytes = 30L * 1024L * 1024L; // 30 MB legacy ceiling
+        public const long MaxBrotliCoreBytesAaa = 48L * 1024L * 1024L; // 48 MB ceiling for full 51-asset AAA PBR + 69-clip build
 
         [MenuItem("FreeGuy/Build/Build Production Web (WebGPU + WebGL2 Brotli)")]
         public static void BuildProductionWeb()
@@ -33,7 +34,7 @@ namespace FreeGuy.Editor
             PlayerSettings.SetGraphicsAPIs(BuildTarget.WebGL, new[] { GraphicsDeviceType.OpenGLES3 });
 
             // 3. Configure Brotli compression, WASM 2023 (SIMD128 + BigInt), Master IL2CPP, and engine stripping
-            PlayerSettings.bundleVersion = "2.12.0";
+            PlayerSettings.bundleVersion = "2.13.0";
             PlayerSettings.colorSpace = ColorSpace.Linear;
             PlayerSettings.stripEngineCode = true;
             PlayerSettings.runInBackground = true;
@@ -98,11 +99,14 @@ namespace FreeGuy.Editor
                 }
             }
 
-            Debug.Log($"[FreeGuyWebBuildPipeline] Brotli core payload: {totalCoreBytes / (1024f * 1024f):F2} MB (budget <= 30.00 MB)");
-            if (totalCoreBytes > MaxBrotliCoreBytes)
+            bool isAaaBuild = File.Exists(Path.Combine(projectRoot, "Assets", "_FreeGuy", "Art", "Models", ".aaa_lock"))
+                || File.Exists(Path.Combine(repoRoot, "apps", "web", "public", "ghibli-kit", ".aaa_lock"));
+            long activeBudgetBytes = isAaaBuild ? MaxBrotliCoreBytesAaa : MaxBrotliCoreBytes;
+            Debug.Log($"[FreeGuyWebBuildPipeline] Brotli core payload: {totalCoreBytes / (1024f * 1024f):F2} MB (budget <= {activeBudgetBytes / (1024f * 1024f):F2} MB, aaa={isAaaBuild})");
+            if (totalCoreBytes > activeBudgetBytes)
             {
                 throw new InvalidOperationException(
-                    $"[FreeGuyWebBuildPipeline] Brotli core payload ({totalCoreBytes} bytes) exceeds 30 MB budget ({MaxBrotliCoreBytes} bytes)!");
+                    $"[FreeGuyWebBuildPipeline] Brotli core payload ({totalCoreBytes} bytes) exceeds budget ({activeBudgetBytes} bytes)!");
             }
         }
 
