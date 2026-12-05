@@ -5,11 +5,104 @@ import { resolveAssetUrl } from '../config/env'
 
 // Asset base path (served from local /assets in dev or Cloudflare R2 via VITE_ASSET_BASE_URL)
 const ASSETS = resolveAssetUrl('/assets/the_ville/visuals')
+const CHARACTERS_ASSETS = resolveAssetUrl('/assets/characters')
 const TILE_WIDTH = 32
 const MIN_CAMERA_ZOOM = 0.25
 const MAX_CAMERA_ZOOM = 2.0
 const DEFAULT_CANVAS_WIDTH = 1280
 const DEFAULT_CANVAS_HEIGHT = 720
+
+/**
+ * Canonical 2D character spritesheets available under `/assets/characters/*.png`
+ * sharing `/assets/characters/atlas.json` (`down`, `left`, `right`, `up`, `*-walk.000..003`).
+ */
+export const AVAILABLE_CHARACTER_SPRITES = [
+  'Abigail_Chen',
+  'Adam_Smith',
+  'Arthur_Burton',
+  'Ayesha_Khan',
+  'Carlos_Gomez',
+  'Carmen_Ortiz',
+  'Eddy_Lin',
+  'Francisco_Lopez',
+  'Giorgio_Rossi',
+  'Hailey_Johnson',
+  'Isabella_Rodriguez',
+  'Jane_Moreno',
+  'Jennifer_Moore',
+  'John_Lin',
+  'Klaus_Mueller',
+  'Latoya_Williams',
+  'Maria_Lopez',
+  'Mei_Lin',
+  'Rajiv_Patel',
+  'Ryan_Park',
+  'Sam_Moore',
+  'Tamara_Taylor',
+  'Tom_Moreno',
+  'Wolfgang_Schulz',
+  'Yuriko_Yamamoto',
+] as const
+
+const CHARACTER_SPRITE_BY_LOWER = new Map<string, string>(
+  AVAILABLE_CHARACTER_SPRITES.map((key) => [key.toLowerCase(), key]),
+)
+
+/**
+ * Deterministically maps an agent ID / display name to one of the available
+ * per-agent character spritesheets (exact name match first, then FNV-1a hash fallback).
+ */
+// eslint-disable-next-line react-refresh/only-export-components
+export function resolveAgentSpriteKey(agentId: string, agentName?: string): string {
+  for (const candidate of [agentName, agentId]) {
+    if (!candidate) continue
+    const normalized = candidate.trim().replace(/\s+/g, '_').toLowerCase()
+    const exact = CHARACTER_SPRITE_BY_LOWER.get(normalized)
+    if (exact) return exact
+  }
+  const seed = (agentName?.trim() || agentId || 'villager').toLowerCase()
+  let hash = 2166136261
+  for (let i = 0; i < seed.length; i++) {
+    hash ^= seed.charCodeAt(i)
+    hash = Math.imul(hash, 16777619)
+  }
+  const idx = (hash >>> 0) % AVAILABLE_CHARACTER_SPRITES.length
+  return AVAILABLE_CHARACTER_SPRITES[idx]
+}
+
+export interface ResolvedAgentSpriteBinding {
+  textureKey: string
+  idleFrame: string
+  animPrefix: string
+}
+
+/**
+ * Safely binds an agent to its resolved character spritesheet when loaded,
+ * falling back cleanly to the default `'atlas'` / `'misa-front'` spritesheet.
+ */
+// eslint-disable-next-line react-refresh/only-export-components
+export function resolveSpriteTextureBinding(
+  textures:
+    | {
+        exists(key: string): boolean
+        get(key: string): { has(frame: string): boolean } | undefined
+      }
+    | undefined,
+  spriteKey: string,
+): ResolvedAgentSpriteBinding {
+  if (textures?.exists(spriteKey) && textures.get(spriteKey)?.has('down')) {
+    return {
+      textureKey: spriteKey,
+      idleFrame: 'down',
+      animPrefix: spriteKey,
+    }
+  }
+  return {
+    textureKey: 'atlas',
+    idleFrame: 'misa-front',
+    animPrefix: 'misa',
+  }
+}
 
 export interface TilesetRangeLike {
   firstgid: number
@@ -104,12 +197,14 @@ interface AgentTarget {
   targetX: number
   targetY: number
   pronunciatio: string
+  spriteKey: string
 }
 
 interface SceneBridge {
   scene: Phaser.Scene | null
   agentTargets: Map<string, AgentTarget>
   agentSprites: Map<string, Phaser.Physics.Arcade.Sprite>
+  agentSpriteBindings: Map<string, ResolvedAgentSpriteBinding>
   agentLabels: Map<string, Phaser.GameObjects.Text>
 }
 
@@ -128,10 +223,11 @@ function createAgentSprite(
 ): void {
   if (bridge.agentSprites.has(agentId)) return
 
+  const binding = resolveSpriteTextureBinding(scene.textures, target.spriteKey)
   const sprite = scene.physics.add
-    .sprite(target.targetX, target.targetY, 'atlas', 'misa-front')
+    .sprite(target.targetX, target.targetY, binding.textureKey, binding.idleFrame)
     .setSize(30, 40)
-    .setOffset(0, 32)
+    .setOffset(0, binding.textureKey === 'atlas' ? 32 : 0)
     .setDepth(1)
 
   const label = scene.add
@@ -144,6 +240,7 @@ function createAgentSprite(
     .setDepth(3)
 
   bridge.agentSprites.set(agentId, sprite)
+  bridge.agentSpriteBindings.set(agentId, binding)
   bridge.agentLabels.set(agentId, label)
 }
 
@@ -190,6 +287,7 @@ export default function GameCanvas({
     scene: null,
     agentTargets: new Map(),
     agentSprites: new Map(),
+    agentSpriteBindings: new Map(),
     agentLabels: new Map(),
   })
 
@@ -205,6 +303,7 @@ export default function GameCanvas({
         targetX,
         targetY,
         pronunciatio: agent.pronunciatio ?? getInitials(agent.name),
+        spriteKey: resolveAgentSpriteKey(agent.id, agent.name),
       })
     }
     // Phaser's update() will create/move sprites on the next frame
@@ -266,6 +365,10 @@ export default function GameCanvas({
         resolveAssetUrl('/assets/atlas/atlas.png'),
         resolveAssetUrl('/assets/atlas/atlas.json'),
       )
+      const sharedCharacterAtlasJson = `${CHARACTERS_ASSETS}/atlas.json`
+      for (const charKey of AVAILABLE_CHARACTER_SPRITES) {
+        this.load.atlas(charKey, `${CHARACTERS_ASSETS}/${charKey}.png`, sharedCharacterAtlasJson)
+      }
     }
 
     function create(this: Phaser.Scene) {
@@ -394,6 +497,32 @@ export default function GameCanvas({
         repeat: -1,
       })
 
+      // Register directional walk animations for every loaded per-agent character spritesheet
+      const dirSpecs = [
+        { suffix: 'left-walk', prefix: 'left-walk.' },
+        { suffix: 'right-walk', prefix: 'right-walk.' },
+        { suffix: 'front-walk', prefix: 'down-walk.' },
+        { suffix: 'back-walk', prefix: 'up-walk.' },
+      ] as const
+      for (const charKey of AVAILABLE_CHARACTER_SPRITES) {
+        if (!this.textures.exists(charKey) || !this.textures.get(charKey).has('down')) continue
+        for (const dir of dirSpecs) {
+          const animKey = `${charKey}-${dir.suffix}`
+          if (anims.exists(animKey)) continue
+          anims.create({
+            key: animKey,
+            frames: anims.generateFrameNames(charKey, {
+              prefix: dir.prefix,
+              start: 0,
+              end: 3,
+              zeroPad: 3,
+            }),
+            frameRate: 4,
+            repeat: -1,
+          })
+        }
+      }
+
       // Camera: follows invisible player sprite (keyboard pan + drag-pan + wheel zoom)
       this.physics.world.setBounds(0, 0, map.widthInPixels, map.heightInPixels)
       const player = this.physics.add
@@ -515,6 +644,11 @@ export default function GameCanvas({
         }
 
         const sprite = bridge.agentSprites.get(id)
+        const binding = bridge.agentSpriteBindings.get(id) ?? {
+          textureKey: 'atlas',
+          idleFrame: 'misa-front',
+          animPrefix: 'misa',
+        }
         const label = bridge.agentLabels.get(id)
         if (!sprite) continue
 
@@ -528,16 +662,22 @@ export default function GameCanvas({
         const dx = target.targetX - sprite.x
         const dy = target.targetY - sprite.y
 
-        // Animate sprite toward target position
+        // Animate sprite toward target position using the agent's own character spritesheet
         if (Math.abs(dx) > MOVEMENT_SPEED || Math.abs(dy) > MOVEMENT_SPEED) {
           if (Math.abs(dx) >= Math.abs(dy)) {
             body.setVelocityX(dx > 0 ? MOVEMENT_SPEED * 60 : -MOVEMENT_SPEED * 60)
             body.setVelocityY(0)
-            sprite.anims.play(dx > 0 ? 'misa-right-walk' : 'misa-left-walk', true)
+            const animKey = `${binding.animPrefix}-${dx > 0 ? 'right-walk' : 'left-walk'}`
+            if (this.anims.exists(animKey)) {
+              sprite.anims.play(animKey, true)
+            }
           } else {
             body.setVelocityY(dy > 0 ? MOVEMENT_SPEED * 60 : -MOVEMENT_SPEED * 60)
             body.setVelocityX(0)
-            sprite.anims.play(dy > 0 ? 'misa-front-walk' : 'misa-back-walk', true)
+            const animKey = `${binding.animPrefix}-${dy > 0 ? 'front-walk' : 'back-walk'}`
+            if (this.anims.exists(animKey)) {
+              sprite.anims.play(animKey, true)
+            }
           }
         } else {
           if (
@@ -552,8 +692,8 @@ export default function GameCanvas({
           if (sprite.anims.isPlaying) {
             sprite.anims.stop()
           }
-          if (sprite.frame.name !== 'misa-front') {
-            sprite.setTexture('atlas', 'misa-front')
+          if (sprite.frame.name !== binding.idleFrame) {
+            sprite.setTexture(binding.textureKey, binding.idleFrame)
           }
         }
 
@@ -605,6 +745,7 @@ export default function GameCanvas({
       gameRef.current = null
       bridge.scene = null
       bridge.agentSprites.clear()
+      bridge.agentSpriteBindings.clear()
       bridge.agentLabels.clear()
     }
   }, []) // runs once on mount

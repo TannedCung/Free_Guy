@@ -1,13 +1,16 @@
-import { useEffect, useMemo, useState } from 'react'
+import { memo, useEffect, useMemo, useState } from 'react'
 import { fetchCharacters, type Character } from '../api/characters'
 import type { Agent } from '../api/simulations'
+import { GhibliCharacterPortrait } from '../components/GhibliCharacterPortrait'
 import {
   DEFAULT_PLAYER_PRESETS,
   inferPlayerStyleIndexFromText,
   resolvePlayerStudioProfile,
-  type DropPlaceOption,
-  type PlayerCharacterSpec,
-  type PlayerTelemetrySnapshot,
+} from '../world_shared/playerProfileHelpers'
+import type {
+  DropPlaceOption,
+  PlayerCharacterSpec,
+  PlayerTelemetrySnapshot,
 } from './PlayerController'
 
 const EMOJI_CHOICES = ['🧭', '🪕', '🌺', '🍵', '🎨', '🛥️', '☕', '📋', '🪈', '🎐'] as const
@@ -94,34 +97,7 @@ function dispatchPlayerEmoteKeyTap(): void {
   }, 90)
 }
 
-function StudioSwatchTrio({
-  primaryHex,
-  secondaryHex,
-  trouserHex,
-}: {
-  primaryHex: string
-  secondaryHex: string
-  trouserHex: string
-}) {
-  return (
-    <span className="inline-flex items-center -space-x-1 shrink-0" aria-hidden="true">
-      <span
-        className="h-3 w-3 rounded-full border border-white/45 shadow-sm"
-        style={{ backgroundColor: primaryHex }}
-      />
-      <span
-        className="h-3 w-3 rounded-full border border-white/40 shadow-sm"
-        style={{ backgroundColor: secondaryHex }}
-      />
-      <span
-        className="h-3 w-3 rounded-full border border-white/35 shadow-sm"
-        style={{ backgroundColor: trouserHex }}
-      />
-    </span>
-  )
-}
-
-export function DropCharacterOverlay({
+export const DropCharacterOverlay = memo(function DropCharacterOverlay({
   wizardStep,
   onChangeWizardStep,
   dropPlaces,
@@ -325,13 +301,13 @@ export function DropCharacterOverlay({
         <div className="pointer-events-auto absolute top-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1.5 rounded-full border border-[#f6b94d]/50 bg-[#18252c]/96 px-3 py-1.5 text-xs text-[#faf4e4] shadow-md ring-1 ring-inset ring-white/10">
           {activePlayer && activeStudioProfile ? (
             <>
-              <StudioSwatchTrio
-                primaryHex={activeStudioProfile.preset.accentHex}
-                secondaryHex={activeStudioProfile.preset.secondaryHex}
-                trouserHex={activeStudioProfile.preset.trouserHex}
+              <GhibliCharacterPortrait
+                studioSpec={activeStudioProfile.studioSpec}
+                name={activePlayer.name}
+                size={26}
+                rounded="full"
               />
               <span className="flex items-center gap-1.5 font-bold text-[#ffe29e] pr-0.5">
-                <span>{activePlayer.pronunciatio}</span>
                 <span className="max-w-[128px] truncate">{activePlayer.name}</span>
               </span>
               {playerTelemetry && (
@@ -514,17 +490,18 @@ export function DropCharacterOverlay({
                             }`}
                           >
                             <div className="flex items-center justify-between gap-2">
-                              <span className="flex items-center gap-1.5 text-xs font-bold text-[#faf4e4] truncate">
-                                <StudioSwatchTrio
-                                  primaryHex={resolved.preset.accentHex}
-                                  secondaryHex={resolved.preset.secondaryHex}
-                                  trouserHex={resolved.preset.trouserHex}
+                              <span className="flex items-center gap-2 text-xs font-bold text-[#faf4e4] truncate">
+                                <GhibliCharacterPortrait
+                                  studioSpec={resolved.studioSpec}
+                                  name={ch.name}
+                                  size={34}
+                                  rounded="lg"
                                 />
                                 <span className="truncate">{ch.name}</span>
                               </span>
                               <span className="flex items-center gap-1.5 shrink-0">
                                 <span className="rounded bg-[#1b2c34] px-1.5 py-0.5 text-[9.5px] font-medium text-[#9de0d3]">
-                                  {resolved.preset.icon} {resolved.preset.attireTag}
+                                  {resolved.preset.attireTag}
                                 </span>
                                 {ch.age !== null && (
                                   <span className="text-[10px] text-[#9fb2b8]">Age {ch.age}</span>
@@ -571,15 +548,16 @@ export function DropCharacterOverlay({
                         }`}
                       >
                         <div className="flex items-center justify-between gap-2">
-                          <span className="text-xs font-bold text-[#faf4e4] truncate">
-                            {ag.pronunciatio ?? resolved.preset.icon} {ag.name}
+                          <span className="flex items-center gap-2 text-xs font-bold text-[#faf4e4] truncate">
+                            <GhibliCharacterPortrait
+                              studioSpec={resolved.studioSpec}
+                              name={ag.name}
+                              size={34}
+                              rounded="lg"
+                            />
+                            <span className="truncate">{ag.name}</span>
                           </span>
                           <span className="inline-flex items-center gap-1 rounded bg-[#1b2c34] px-1.5 py-0.5 text-[9.5px] text-[#9de0d3] shrink-0">
-                            <StudioSwatchTrio
-                              primaryHex={resolved.preset.accentHex}
-                              secondaryHex={resolved.preset.secondaryHex}
-                              trouserHex={resolved.preset.trouserHex}
-                            />
                             <span>{resolved.preset.attireTag}</span>
                           </span>
                         </div>
@@ -707,26 +685,29 @@ export function DropCharacterOverlay({
                             : 'border-[#e6dfd0]/15 bg-[#152127] hover:bg-[#1e2f37]'
                         }`}
                       >
-                        <div className="flex items-center justify-between gap-1.5">
-                          <span className="text-[11px] font-bold text-[#faf4e4] truncate">
-                            {st.icon} {st.label}
-                          </span>
-                          <StudioSwatchTrio
-                            primaryHex={st.accentHex}
-                            secondaryHex={st.secondaryHex}
-                            trouserHex={st.trouserHex}
+                        <div className="flex items-center gap-2">
+                          <GhibliCharacterPortrait
+                            studioSpec={st.studioSpec}
+                            name={st.label}
+                            size={36}
+                            rounded="lg"
                           />
-                        </div>
-                        <div className="mt-1 flex flex-wrap gap-1">
-                          <span className="rounded bg-[#1b2d35] px-1.5 py-0.2 text-[9px] font-medium text-[#d8efe9] truncate">
-                            {st.attireTag}
-                          </span>
-                          <span className="rounded bg-[#1b2d35] px-1.5 py-0.2 text-[9px] text-[#cbbfa8] truncate">
-                            {st.headgearTag}
-                          </span>
-                          <span className="rounded bg-[#22343d] px-1.5 py-0.2 text-[9px] text-[#ffe29e] truncate">
-                            {st.propTag}
-                          </span>
+                          <div className="min-w-0 flex-1">
+                            <div className="text-[11px] font-bold text-[#faf4e4] truncate">
+                              {st.label}
+                            </div>
+                            <div className="mt-1 flex flex-wrap gap-1">
+                              <span className="rounded bg-[#1b2d35] px-1.5 py-0.2 text-[9px] font-medium text-[#d8efe9] truncate">
+                                {st.attireTag}
+                              </span>
+                              <span className="rounded bg-[#1b2d35] px-1.5 py-0.2 text-[9px] text-[#cbbfa8] truncate">
+                                {st.headgearTag}
+                              </span>
+                              <span className="rounded bg-[#22343d] px-1.5 py-0.2 text-[9px] text-[#ffe29e] truncate">
+                                {st.propTag}
+                              </span>
+                            </div>
+                          </div>
                         </div>
                       </button>
                     )
@@ -737,11 +718,12 @@ export function DropCharacterOverlay({
               {/* Active 7D Studio Rig Summary & Compact Controls Preview */}
               <div className="rounded-xl border border-[#e6dfd0]/15 bg-[#142026]/90 px-3 py-2 text-[10px] text-[#d8cfc0] space-y-1">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="flex items-center gap-1.5 font-semibold text-[#faf4e4] truncate">
-                    <StudioSwatchTrio
-                      primaryHex={pendingStudioProfile.preset.accentHex}
-                      secondaryHex={pendingStudioProfile.preset.secondaryHex}
-                      trouserHex={pendingStudioProfile.preset.trouserHex}
+                  <span className="flex items-center gap-2 font-semibold text-[#faf4e4] truncate">
+                    <GhibliCharacterPortrait
+                      studioSpec={pendingStudioProfile.studioSpec}
+                      name={pendingSpec.name || defaultExplorerName}
+                      size={40}
+                      rounded="xl"
                     />
                     <span className="truncate">
                       {pendingStudioProfile.preset.attireTag} ·{' '}
@@ -820,12 +802,13 @@ export function DropCharacterOverlay({
           </div>
 
           {/* Compact Selected Studio Outfit Badge */}
-          <div className="mb-2 flex items-center justify-between gap-1.5 rounded-lg border border-[#e6dfd0]/15 bg-[#131f25]/90 px-2.5 py-1 text-[10px] text-[#cbbfa8]">
-            <span className="flex items-center gap-1.5 truncate">
-              <StudioSwatchTrio
-                primaryHex={pendingStudioProfile.preset.accentHex}
-                secondaryHex={pendingStudioProfile.preset.secondaryHex}
-                trouserHex={pendingStudioProfile.preset.trouserHex}
+          <div className="mb-2 flex items-center justify-between gap-1.5 rounded-lg border border-[#e6dfd0]/15 bg-[#131f25]/90 px-2.5 py-1.5 text-[10px] text-[#cbbfa8]">
+            <span className="flex items-center gap-2 truncate">
+              <GhibliCharacterPortrait
+                studioSpec={pendingStudioProfile.studioSpec}
+                name={pendingSpec.name || defaultExplorerName}
+                size={28}
+                rounded="lg"
               />
               <span className="font-semibold text-[#faf4e4] truncate">
                 {pendingStudioProfile.preset.label}
@@ -940,6 +923,6 @@ export function DropCharacterOverlay({
       )}
     </>
   )
-}
+})
 
 export default DropCharacterOverlay
