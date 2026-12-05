@@ -2628,6 +2628,7 @@ export function World3DCanvas({
       postAtmosphereScratch.timeSec = absTimeSec
       postProcessSys.updateAtmosphere(postAtmosphereScratch)
       kineticSys.update(dt, absTimeSec, camera.position)
+      getSharedGlbAssetRegistry(sharedUniforms).updateAnimations(dt)
       avatarSys.update(
         dt,
         absTimeSec,
