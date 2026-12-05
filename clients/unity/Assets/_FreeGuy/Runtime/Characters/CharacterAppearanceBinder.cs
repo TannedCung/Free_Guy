@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using FreeGuy.World;
 using UnityEngine;
@@ -20,12 +21,52 @@ namespace FreeGuy.Characters
             public Color Color;
         }
 
+        private enum CharacterSurfaceRole : byte
+        {
+            Cloth = 0,
+            Skin = 1,
+            Hair = 2
+        }
+
+        private readonly struct TintedMatKey : IEquatable<TintedMatKey>
+        {
+            public readonly int BaseMatId;
+            public readonly byte Role;
+            public readonly uint Rgba;
+
+            public TintedMatKey(int baseMatId, CharacterSurfaceRole role, Color32 c)
+            {
+                BaseMatId = baseMatId;
+                Role = (byte)role;
+                Rgba = ((uint)c.r << 24) | ((uint)c.g << 16) | ((uint)c.b << 8) | c.a;
+            }
+
+            public bool Equals(TintedMatKey other) =>
+                BaseMatId == other.BaseMatId && Role == other.Role && Rgba == other.Rgba;
+
+            public override bool Equals(object obj) => obj is TintedMatKey other && Equals(other);
+
+            public override int GetHashCode()
+            {
+                unchecked
+                {
+                    int h = BaseMatId;
+                    h = (h * 397) ^ Role;
+                    h = (h * 397) ^ (int)Rgba;
+                    return h;
+                }
+            }
+        }
+
+        private static readonly int IdBaseColor = Shader.PropertyToID("_BaseColor");
         private static readonly int IdSmoothness = Shader.PropertyToID("_Smoothness");
         private static readonly int IdRoughness = Shader.PropertyToID("_Roughness");
         private static readonly int IdMetallic = Shader.PropertyToID("_Metallic");
         private static readonly int IdUseVertexColor = Shader.PropertyToID("_UseVertexColorAlbedo");
+        private static readonly int IdCraftMatIdOverride = Shader.PropertyToID("_CraftMatIdOverride");
 
         private static readonly Dictionary<ulong, Mesh> _tintedMeshCache = new Dictionary<ulong, Mesh>(128);
+        private static readonly Dictionary<TintedMatKey, Material> _tintedGlbMaterialCache = new Dictionary<TintedMatKey, Material>(128);
         private static readonly Dictionary<string, Mesh> _combinedSocketMeshCache = new Dictionary<string, Mesh>(64);
 
         private static Material _sharedGouacheMat;
@@ -59,6 +100,7 @@ namespace FreeGuy.Characters
         [SerializeField] private Renderer[] shoeRenderers;
 
         private readonly Dictionary<int, Mesh> _originalMeshesByFilterId = new Dictionary<int, Mesh>(32);
+        private readonly Dictionary<int, Material> _originalMaterialsByRendererId = new Dictionary<int, Material>(32);
         private readonly List<SocketPartSpec> _socketPartsScratch = new List<SocketPartSpec>(24);
         private Material _cachedCharacterMat;
 
@@ -160,12 +202,12 @@ namespace FreeGuy.Characters
                 : ParseHexOrDefault(resolvedHairHex, new Color(0.12f, 0.11f, 0.09f));
 
             AutoDiscoverSocketsAndRenderers();
-            ApplyColorBlock(primaryClothRenderers, PrimaryClothColor);
-            ApplyColorBlock(accentClothRenderers, AccentClothColor);
-            ApplyColorBlock(skinRenderers, SkinColor);
-            ApplyColorBlock(hairRenderers, HairColor);
-            ApplyColorBlock(trouserRenderers, TrouserColor);
-            ApplyColorBlock(shoeRenderers, ShoeColor);
+            ApplyColorBlock(primaryClothRenderers, PrimaryClothColor, CharacterSurfaceRole.Cloth);
+            ApplyColorBlock(accentClothRenderers, AccentClothColor, CharacterSurfaceRole.Cloth);
+            ApplyColorBlock(skinRenderers, SkinColor, CharacterSurfaceRole.Skin);
+            ApplyColorBlock(hairRenderers, HairColor, CharacterSurfaceRole.Hair);
+            ApplyColorBlock(trouserRenderers, TrouserColor, CharacterSurfaceRole.Cloth);
+            ApplyColorBlock(shoeRenderers, ShoeColor, CharacterSurfaceRole.Cloth);
 
             // 3. Normalize 7D cultural headgear, attire & prop IDs
             string rawHat = spec.ResolveHatType();
@@ -358,9 +400,10 @@ namespace FreeGuy.Characters
                 return;
             }
 
-            if (faceGlassesSocket.childCount == 0)
+            // Always synthesize and activate crisp round-wire glasses (never activate opaque horizontal-bar legacy GLB discs!)
+            const string procName = "ProcGlasses_round_wire";
+            if (FindDirectChild(faceGlassesSocket, procName) == null)
             {
-                const string procName = "ProcGlasses_round_wire";
                 Transform root = CreateSocketGroup(faceGlassesSocket, procName);
                 Color frameCol = new Color(0.26f, 0.31f, 0.37f);
                 Color brassNose = new Color(0.78f, 0.63f, 0.34f);
@@ -373,10 +416,7 @@ namespace FreeGuy.Characters
                 AddPart(_socketPartsScratch, GetCylinderMesh(), new Vector3(0.064f, 0.002f, -0.048f), new Vector3(90f, 8f, 0f), new Vector3(0.004f, 0.092f, 0.004f), frameCol);
                 BakeCombinedSocketMesh(root, procName, _socketPartsScratch);
             }
-            else
-            {
-                ActivateMatchingChild(faceGlassesSocket, "glasses", "round_wire");
-            }
+            ActivateOnlyDirectChild(faceGlassesSocket, procName);
         }
 
         private void BindAttireOrnaments()
@@ -1413,8 +1453,8 @@ namespace FreeGuy.Characters
                 case "dao_ritual_crown": return "Hat_DaoCrown";
                 case "khan_cham_tay":
                 case "tay_indigo_headscarf": return "Hat_TayIndigoScarf";
-                case "engineer_helmet":
-                case "skipper_visored_cap": return "Hat_HardHat";
+                case "engineer_helmet": return "Hat_HardHat";
+                case "skipper_visored_cap": return "Hat_SkipperCap"; // Falls back to sculpted procedural visored cap when absent in GLB pack!
                 default: return null;
             }
         }
@@ -1451,7 +1491,84 @@ namespace FreeGuy.Characters
             return null;
         }
 
-        private void ApplyColorBlock(Renderer[] renderers, Color color)
+        private static float RoleToCraftMatId(CharacterSurfaceRole role)
+        {
+            switch (role)
+            {
+                case CharacterSurfaceRole.Skin: return 0.85f;
+                case CharacterSurfaceRole.Hair: return 0.94f;
+                default: return 0.90f;
+            }
+        }
+
+        private static Color CompensateNeutralAtlasSwatch(Color targetSrgb, CharacterSurfaceRole role)
+        {
+            // Compensate for KazuoOgaPaletteAtlas.png Row 3 neutral swatch reflectance so _BaseColor * texCol
+            // reproduces exact ghibli_villagers_every_corner.json hex palettes while preserving cloth/skin/hair weave!
+            float sr, sg, sb;
+            switch (role)
+            {
+                case CharacterSurfaceRole.Skin:
+                    // tint_skin_warm (#f5e8de)
+                    sr = 0.961f; sg = 0.910f; sb = 0.871f;
+                    break;
+                case CharacterSurfaceRole.Hair:
+                    // tint_hair_strand (#e2e0dc)
+                    sr = 0.886f; sg = 0.878f; sb = 0.863f;
+                    break;
+                default:
+                    // tint_linen_cloth (#eae8e3) / tint_trim_weave (#e6e2d8)
+                    sr = 0.918f; sg = 0.910f; sb = 0.890f;
+                    break;
+            }
+            return new Color(
+                Mathf.Clamp(targetSrgb.r / sr, 0f, 1.12f),
+                Mathf.Clamp(targetSrgb.g / sg, 0f, 1.12f),
+                Mathf.Clamp(targetSrgb.b / sb, 0f, 1.12f),
+                1.0f);
+        }
+
+        private static Material GetOrCreateTintedCharacterMaterial(
+            Material baseMat,
+            Color tintSrgb,
+            CharacterSurfaceRole role,
+            bool preserveVertexColorAlbedo)
+        {
+            if (baseMat == null)
+            {
+                return GetSharedMatteGouacheMaterial();
+            }
+
+            Color appliedTint = preserveVertexColorAlbedo
+                ? Color.white
+                : CompensateNeutralAtlasSwatch(tintSrgb, role);
+            Color32 keyCol = preserveVertexColorAlbedo
+                ? new Color32(255, 255, 255, 255)
+                : (Color32)tintSrgb;
+            TintedMatKey key = new TintedMatKey(baseMat.GetInstanceID(), role, keyCol);
+            if (_tintedGlbMaterialCache.TryGetValue(key, out Material cached) && cached != null)
+            {
+                return cached;
+            }
+
+            Material mat = new Material(baseMat)
+            {
+                name = $"{baseMat.name}_{role}_{keyCol.r:X2}{keyCol.g:X2}{keyCol.b:X2}",
+                enableInstancing = false
+            };
+            if (!preserveVertexColorAlbedo && mat.HasProperty(IdBaseColor))
+            {
+                mat.SetColor(IdBaseColor, appliedTint);
+            }
+            if (mat.HasProperty(IdCraftMatIdOverride))
+            {
+                mat.SetFloat(IdCraftMatIdOverride, RoleToCraftMatId(role));
+            }
+            _tintedGlbMaterialCache[key] = mat;
+            return mat;
+        }
+
+        private void ApplyColorBlock(Renderer[] renderers, Color color, CharacterSurfaceRole role = CharacterSurfaceRole.Cloth)
         {
             if (renderers == null)
             {
@@ -1464,21 +1581,26 @@ namespace FreeGuy.Characters
                 {
                     continue;
                 }
-                if (r.sharedMaterial == null)
+
+                int rendId = r.GetInstanceID();
+                if (!_originalMaterialsByRendererId.TryGetValue(rendId, out Material baseMat) || baseMat == null)
                 {
-                    r.sharedMaterial = GetSharedMatteGouacheMaterial();
+                    baseMat = r.sharedMaterial != null ? r.sharedMaterial : GetSharedMatteGouacheMaterial();
+                    _originalMaterialsByRendererId[rendId] = baseMat;
                 }
-                else if (r.sharedMaterial.enableInstancing)
-                {
-                    r.sharedMaterial.enableInstancing = false;
-                }
+
                 r.SetPropertyBlock(null);
 
-                // Never overwrite baked COLOR_0 AO/SSS/nightGlow or uv2 on M1 atlas-textured .glb meshes!
-                if (!IsVertexColorAlbedoMaterial(r.sharedMaterial))
+                // Atlas-textured M3 GLB villager meshes (_UseVertexColorAlbedo <= 0.5):
+                // Preserve baked COLOR_0 AO & atlas linen/skin/hair micro-texture, and tint per-persona via
+                // SRP-Batcher-safe cached Material (_BaseColor + _CraftMatIdOverride for skin/cloth/hair lighting)!
+                if (!IsVertexColorAlbedoMaterial(baseMat))
                 {
+                    r.sharedMaterial = GetOrCreateTintedCharacterMaterial(baseMat, color, role, preserveVertexColorAlbedo: false);
                     continue;
                 }
+
+                r.sharedMaterial = GetOrCreateTintedCharacterMaterial(baseMat, color, role, preserveVertexColorAlbedo: true);
                 if (_cachedCharacterMat == null)
                 {
                     _cachedCharacterMat = r.sharedMaterial;
@@ -1631,14 +1753,14 @@ namespace FreeGuy.Characters
                 }
             }
 
-            // Auto-bind core rig renderers when instantiated directly without Inspector arrays
+            // Auto-bind core rig renderers when instantiated directly or when new nodes (e.g. HeadHair) are added to the GLB
             bool needCoreDiscovery = (primaryClothRenderers == null || primaryClothRenderers.Length == 0) &&
                                      (skinRenderers == null || skinRenderers.Length == 0);
-            bool needExtraDiscovery = (hairRenderers == null || hairRenderers.Length == 0) &&
-                                      (trouserRenderers == null || trouserRenderers.Length == 0) &&
-                                      (shoeRenderers == null || shoeRenderers.Length == 0);
+            bool needHairDiscovery = hairRenderers == null || hairRenderers.Length == 0;
+            bool needTrouserDiscovery = trouserRenderers == null || trouserRenderers.Length == 0;
+            bool needShoeDiscovery = shoeRenderers == null || shoeRenderers.Length == 0;
 
-            if (needCoreDiscovery || needExtraDiscovery)
+            if (needCoreDiscovery || needHairDiscovery || needTrouserDiscovery || needShoeDiscovery)
             {
                 Renderer[] all = GetComponentsInChildren<Renderer>(includeInactive: true);
                 if (all != null && all.Length > 0)
@@ -1646,9 +1768,9 @@ namespace FreeGuy.Characters
                     List<Renderer> prim = needCoreDiscovery ? new List<Renderer>() : null;
                     List<Renderer> acc = needCoreDiscovery ? new List<Renderer>() : null;
                     List<Renderer> skin = needCoreDiscovery ? new List<Renderer>() : null;
-                    List<Renderer> hair = needExtraDiscovery ? new List<Renderer>() : null;
-                    List<Renderer> trouser = needExtraDiscovery ? new List<Renderer>() : null;
-                    List<Renderer> shoe = needExtraDiscovery ? new List<Renderer>() : null;
+                    List<Renderer> hair = needHairDiscovery ? new List<Renderer>() : null;
+                    List<Renderer> trouser = needTrouserDiscovery ? new List<Renderer>() : null;
+                    List<Renderer> shoe = needShoeDiscovery ? new List<Renderer>() : null;
 
                     for (int i = 0; i < all.Length; i++)
                     {
@@ -1663,7 +1785,8 @@ namespace FreeGuy.Characters
                         // Note: EyeL and EyeR intentionally remain untinted (Color.white) so dual white catchlights stay crisp!
                         if (n == "EyeL" || n == "EyeR") continue;
 
-                        if (n == "HeadHair" || n.StartsWith("Hair"))
+                        if (n == "HeadHair" || n.StartsWith("Hair") ||
+                            (r.transform.parent != null && r.transform.parent.name == "HeadHair"))
                         {
                             hair?.Add(r);
                         }
@@ -1992,6 +2115,7 @@ namespace FreeGuy.Characters
                 if (_sharedGouacheMat.HasProperty(IdSmoothness)) _sharedGouacheMat.SetFloat(IdSmoothness, 0.16f);
                 if (_sharedGouacheMat.HasProperty(IdRoughness)) _sharedGouacheMat.SetFloat(IdRoughness, 0.84f);
                 if (_sharedGouacheMat.HasProperty(IdMetallic)) _sharedGouacheMat.SetFloat(IdMetallic, 0.02f);
+                if (_sharedGouacheMat.HasProperty(IdCraftMatIdOverride)) _sharedGouacheMat.SetFloat(IdCraftMatIdOverride, 0.90f);
             }
             return _sharedGouacheMat;
         }

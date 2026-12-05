@@ -1371,22 +1371,25 @@ def compile_region_bundle(
         )
 
     dividing_mole_real_rh: List[Vec2] = [
-        (-153.5, -69.5),
-        (-98.0, -58.0),
-        (-102.0, 18.0),
+        (-150.0, -70.0),
+        (-104.0, -52.0),
+        (-100.0, -26.0),
+        (-108.0, 22.0),
         (-136.0, 136.0),
         (-178.0, 248.0),
         (-214.0, 268.0),
-        (-282.0, 264.0),
-        (-238.0, 134.0),
-        (-172.0, -24.0),
+        (-286.0, 265.0),
+        (-336.0, 282.0),
+        (-256.0, 132.0),
+        (-170.0, -36.0),
     ]
     dividing_mole_rh = [proj_rh(rx, rz) for rx, rz in dividing_mole_real_rh]
     mole_center_rh: List[Vec2] = [
-        proj_rh(-131.0, -60.0),
-        proj_rh(-124.0, -22.0),
-        proj_rh(-158.0, 110.0),
-        proj_rh(-248.0, 262.0),
+        proj_rh(-128.0, -56.0),
+        proj_rh(-142.0, -16.0),
+        proj_rh(-178.0, 92.0),
+        proj_rh(-252.0, 236.0),
+        proj_rh(-296.0, 268.0),
     ]
     mole_cum = polyline_cum_lengths(mole_center_rh)
 
@@ -1664,10 +1667,15 @@ def compile_region_bundle(
                     in_valley_corridor
                     and (sat_water > 0.45 or wc_class == 80)
                     and real_elev <= 46.5
+                    and -385.0 <= rx <= 115.0
+                    and -85.0 <= rz_s <= 285.0
+                )
+                nw_plunge_edge = lerp(
+                    -34.0, -46.0, quintic_smooth01((s_ch - 94.0) / 38.0)
                 )
                 in_plunge_basin = (
-                    chute_length_m - 14.0 <= s_ch <= chute_length_m + 215.0
-                    and -46.0 <= se_lat <= 26.0
+                    94.0 <= s_ch <= chute_length_m + 215.0
+                    and nw_plunge_edge <= se_lat <= 28.5
                 )
                 if (not in_mole) and (not in_ph) and (
                     in_osm_river or in_eo_water or in_plunge_basin
@@ -1836,14 +1844,69 @@ def compile_region_bundle(
                 )
                 h = lerp(h, min(h, reservoir_water_y - 2.8), w_moor)
 
-        if tail_d > -22.0:
-            d_plunge = math.hypot(x - plunge_pool_rh[0], z_rh - plunge_pool_rh[1])
-            extra_plunge = 3.6 * quintic_falloff(d_plunge, 125.0)
-            target_river = tailrace_water_y - clamp(
-                3.5 + 0.16 * max(0.0, tail_d) + extra_plunge, 3.5, 9.6
-            )
-            h = lerp(h, min(h, target_river), quintic_smooth01((tail_d + 22.0) / 22.0))
+        rel_x = x - weir_center_rh[0]
+        rel_z = z_rh - weir_center_rh[1]
+        s_chute = rel_x * flow_dir_rh[0] + rel_z * flow_dir_rh[1]
+        se_lat = -(rel_x * weir_axis_dir_rh[0] + rel_z * weir_axis_dir_rh[1])
+        l_chute = abs(se_lat)
 
+        # Smooth Downstream Plunge Pool, Powerhouse Tailrace & Sông Gâm Bathymetry
+        if tail_d > -12.0:
+            d_plunge = math.hypot(x - plunge_pool_rh[0], z_rh - plunge_pool_rh[1])
+            nw_plunge_edge_c = lerp(
+                -34.0, -46.0, quintic_smooth01((s_chute - 94.0) / 38.0)
+            )
+            in_plunge_corridor = (
+                quintic_smooth01((s_chute - 90.0) / 10.0)
+                * quintic_falloff(max(0.0, s_chute - (chute_length_m + 175.0)), 40.0)
+                * quintic_smooth01((se_lat - nw_plunge_edge_c) / 6.0)
+                * quintic_falloff(max(0.0, se_lat - 25.0), 6.0)
+            )
+            extra_plunge = max(
+                3.2 * quintic_falloff(d_plunge, 95.0),
+                3.4 * in_plunge_corridor,
+            )
+            target_river = tailrace_water_y - clamp(
+                2.1 + 0.14 * max(0.0, tail_d) + extra_plunge, 2.1, 9.2
+            )
+            w_tail = max(
+                quintic_smooth01((tail_d + 12.0) / 18.0),
+                in_plunge_corridor * quintic_smooth01((tail_d + 4.0) / 5.0),
+            )
+            h = lerp(h, min(h, target_river), w_tail)
+
+        # Concrete-Armored Dividing Mole between Plunge Pool and Tailrace
+        m_dist, m_st, _, _, _, _, _ = closest_point_on_polyline_rh(
+            x, z_rh, mole_center_rh, mole_cum
+        )
+        mole_len = mole_cum[-1] or 1.0
+        mole_t = clamp(m_st / mole_len, 0.0, 1.0)
+        mole_half_top = lerp(22.0, 10.0, mole_t)
+        if m_st <= 0.0:
+            m_tip = math.hypot(x - mole_center_rh[0][0], z_rh - mole_center_rh[0][1])
+        elif m_st >= mole_len:
+            m_tip = math.hypot(x - mole_center_rh[-1][0], z_rh - mole_center_rh[-1][1])
+        else:
+            m_tip = 0.0
+        mole_water_guard = quintic_falloff(max(0.0, tail_d + 1.5), 3.5)
+        mole_top_y = tailrace_water_y + 5.5
+        if mole_water_guard > 0.001 and m_tip < 18.0 and m_dist < mole_half_top + 18.0:
+            d_out = max(0.0, m_dist - mole_half_top)
+            mole_y = max(tailrace_water_y + 0.8, mole_top_y - d_out * 0.42)
+            w_mole = (
+                quintic_falloff(d_out, 18.0)
+                * quintic_falloff(m_tip, 18.0)
+                * mole_water_guard
+            )
+            h = lerp(h, mole_y, w_mole)
+        if (
+            mole_water_guard > 0.001
+            and h > mole_top_y
+            and point_in_polygon_2d(x, z_rh, dividing_mole_rh)
+        ):
+            h = lerp(h, mole_top_y, mole_water_guard)
+
+        # Monumental NW-SE CFRD Embankment & Gravity Headworks
         d_dist, d_st, _, _, _, _, d_left = closest_point_on_polyline_rh(
             x, z_rh, dam_crest_rh, dam_crest_cum
         )
@@ -1857,17 +1920,24 @@ def compile_region_bundle(
             crest_hw = 8.5
             in_weir = spill_station_min + 3.0 <= d_st <= spill_station_max - 3.0
             local_crest_y = spillway_weir_y if in_weir else dam_crest_y - 0.25
-            dam_y = h
-            if abs(d_left) <= crest_hw:
-                dam_y = local_crest_y
-            elif d_left > crest_hw:
+            dam_w = quintic_falloff(end_dist, 36.0)
+            dam_y = local_crest_y
+            if d_left > crest_hw:
                 dam_y = local_crest_y - (d_left - crest_hw) / 1.4
-            elif d_left < -crest_hw and d_st >= spill_station_min + 2.0:
-                slope_inv = 1.45 if d_st > spill_station_max + 95.0 else 0.62
-                dam_y = local_crest_y - (-d_left - crest_hw) / slope_inv
-            tail_dam_guard = quintic_falloff(max(0.0, tail_d + 14.0), 8.0)
-            if dam_y > h and tail_dam_guard > 0.001:
-                h = lerp(h, dam_y, quintic_falloff(end_dist, 36.0) * tail_dam_guard)
+            elif d_left < -crest_hw:
+                if d_st < spill_station_min + 2.0 or tail_d > -6.0:
+                    dam_w = 0.0
+                else:
+                    nw_down_fade = quintic_smooth01(
+                        (d_st - (spill_station_min + 2.0)) / 8.0
+                    ) * quintic_falloff(max(0.0, tail_d + 12.0), 6.0)
+                    dam_w *= nw_down_fade
+                    slope_inv = 1.45 if d_st > spill_station_max + 95.0 else 0.62
+                    dam_y = local_crest_y - (-d_left - crest_hw) / slope_inv
+            elif tail_d > -6.0:
+                dam_w = 0.0
+            if dam_w > 0.001 and dam_y > h:
+                h = lerp(h, dam_y, dam_w)
             if in_weir and abs(d_left) <= crest_hw + 6.0:
                 edge_fade = quintic_smooth01(
                     min(
@@ -1878,9 +1948,11 @@ def compile_region_bundle(
                 )
                 h = lerp(h, spillway_weir_y, edge_fade)
 
-        _, cf_axial, cf_down = cfrd_rockfill_station_and_down_rh(x, z_rh)
+        # Active Downstream CFRD Rockfill Subgrade (strictly axially bounded so SE mountains & QL279 are untouched)
+        cf_dist, cf_axial, cf_down = cfrd_rockfill_station_and_down_rh(x, z_rh)
         if (
-            20.0 <= cf_axial <= cfrd_rockfill_len - 16.0
+            -14.0 <= cf_axial <= cfrd_rockfill_len - 16.0
+            and cf_dist <= 84.0
             and 5.2 <= cf_down <= 82.0
             and tail_d < -6.0
         ):
@@ -1888,7 +1960,7 @@ def compile_region_bundle(
                 67.45, dam_crest_y - 1.95 - max(0.0, cf_down - 5.5) / 1.45
             )
             w_rf = (
-                quintic_smooth01((cf_axial - 20.0) / 26.0)
+                quintic_smooth01((cf_axial + 14.0) / 16.0)
                 * quintic_falloff(max(0.0, cf_axial - (cfrd_rockfill_len - 34.0)), 18.0)
                 * quintic_smooth01((cf_down - 5.2) / 2.4)
                 * (1.0 if cf_down <= 56.0 else quintic_falloff(cf_down - 56.0, 26.0))
@@ -1896,70 +1968,93 @@ def compile_region_bundle(
             )
             h = lerp(h, cfrd_sub_y, w_rf)
 
-        rel_x = x - weir_center_rh[0]
-        rel_z = z_rh - weir_center_rh[1]
-        s_chute = rel_x * flow_dir_rh[0] + rel_z * flow_dir_rh[1]
-        se_lat = -(rel_x * weir_axis_dir_rh[0] + rel_z * weir_axis_dir_rh[1])
-        l_chute = abs(se_lat)
+        # Monotonic Ski-Jump Spillway Chute Carving
         if -6.0 <= s_chute <= chute_length_m + 28.0:
             t_c = clamp(s_chute / chute_length_m, 0.0, 1.0)
             hw_c = lerp(24.8, 35.6, quintic_smooth01((s_chute - 3.0) / 15.0))
-            wb_c = lerp(4.2, 16.0, quintic_smooth01((s_chute - 5.0) / 16.0))
+            wb_c = lerp(4.2, 14.0, quintic_smooth01((s_chute - 5.0) / 16.0))
             if l_chute < hw_c + wb_c:
-                apron_sub = 9.8 * quintic_smooth01(
-                    (s_chute - (chute_length_m - 62.0)) / 62.0
+                apron_sub = 14.0 * quintic_smooth01((s_chute - 82.0) / 18.0)
+                floor_y = max(
+                    tailrace_water_y - 7.5,
+                    (spillway_weir_y if s_chute < 0.0 else sample_chute_y(t_c))
+                    - 1.2
+                    - apron_sub,
                 )
-                floor_y = (
-                    spillway_weir_y if s_chute < 0.0 else sample_chute_y(t_c)
-                ) - 1.6 - apron_sub
-                target_y = floor_y + max(0.0, l_chute - hw_c) * 0.65
+                target_y = floor_y + max(0.0, l_chute - hw_c) * 0.55
                 w_lat = quintic_falloff(max(0.0, l_chute - hw_c), wb_c)
                 w_long = quintic_smooth01((s_chute + 6.0) / 6.0) * quintic_falloff(
                     max(0.0, s_chute - (chute_length_m + 10.0)), 18.0
                 )
                 h = lerp(h, min(h, target_y), w_lat * w_long)
 
-        # Natural 1:1.65 excavated bench grade behind NW left plunge training wall (no cliff blocking plunge pool)
-        if (
-            chute_length_m - 18.0 <= s_chute <= chute_length_m + 120.0
-            and -82.0 <= se_lat <= -26.0
-            and tail_d < -1.0
-        ):
-            nw_wall_dist = max(0.0, (-se_lat) - 34.0)
-            nw_bench_cap = tailrace_water_y + 4.2 + nw_wall_dist / 1.65
-            w_nw_bench = (
-                quintic_smooth01((s_chute - (chute_length_m - 18.0)) / 16.0)
-                * quintic_falloff(max(0.0, s_chute - (chute_length_m + 85.0)), 35.0)
-                * quintic_falloff(max(0.0, (-se_lat) - 58.0), 24.0)
-            )
-            if h > nw_bench_cap:
-                h = lerp(h, nw_bench_cap, w_nw_bench)
-
         down_guard = quintic_smooth01((-d_left - 9.0) / 6.0)
+
+        # Compact plunge-pool head bank grading collar (preserves natural Copernicus DEM on NW forested hillside)
+        nw_plunge_edge_b = lerp(
+            -34.0, -46.0, quintic_smooth01((s_chute - 94.0) / 38.0)
+        )
+        if (
+            down_guard > 0.001
+            and tail_d < -1.0
+            and nw_plunge_edge_b - 20.0 <= se_lat <= nw_plunge_edge_b + 2.0
+            and 74.0 <= s_chute <= chute_length_m + 35.0
+        ):
+            dc_dist_nw = closest_point_on_polyline_rh(
+                x, z_rh, dam_crest_road_pts_rh, dam_crest_road_cum_pre
+            )[0]
+            road_clear_guard = quintic_smooth01((dc_dist_nw - 16.0) / 10.0)
+            tail_guard_nw = quintic_falloff(max(0.0, tail_d + 4.0), 3.0)
+            d_bank_nw = max(0.0, nw_plunge_edge_b - se_lat)
+            bank_base_y = lerp(
+                58.5, 44.8, quintic_smooth01((s_chute - 74.0) / 56.0)
+            )
+            nw_bank_cap = bank_base_y + d_bank_nw * 1.05
+            w_nw_bank = (
+                down_guard
+                * road_clear_guard
+                * tail_guard_nw
+                * quintic_smooth01((nw_plunge_edge_b + 2.0 - se_lat) / 5.0)
+                * quintic_falloff(max(0.0, d_bank_nw - 4.0), 16.0)
+                * quintic_smooth01((s_chute - 74.0) / 14.0)
+                * quintic_falloff(max(0.0, s_chute - (chute_length_m + 10.0)), 25.0)
+            )
+            if w_nw_bank > 0.001 and h > nw_bank_cap:
+                h = lerp(h, nw_bank_cap, w_nw_bank)
+
+        # Unified Spillway-to-Powerhouse Civil Saddle Cap & Dividing Mole Root
         if (
             down_guard > 0.001
             and tail_d < -2.0
-            and 14.0 <= se_lat <= 165.0
+            and 26.0 <= se_lat <= 176.0
             and 8.0 <= s_chute <= chute_length_m + 65.0
         ):
-            saddle_cap = (
-                lerp(
+            if s_chute <= 30.0:
+                saddle_cap = lerp(
                     dam_crest_y - 0.4,
-                    48.5,
-                    quintic_smooth01((s_chute - 8.0) / 20.0),
+                    49.6,
+                    quintic_smooth01((s_chute - 8.0) / 22.0),
                 )
-                if s_chute <= 28.0
-                else lerp(
-                    48.5,
+            elif s_chute <= 64.0:
+                saddle_cap = lerp(
+                    49.6, 48.0, quintic_smooth01((s_chute - 30.0) / 34.0)
+                )
+            else:
+                saddle_cap = lerp(
+                    48.0,
                     tailrace_water_y + 5.5,
-                    quintic_smooth01((s_chute - 28.0) / (chute_length_m + 20.0)),
+                    quintic_smooth01((s_chute - 64.0) / 48.0),
                 )
-            )
+            max_se_lat = lerp(164.0, 136.0, quintic_smooth01((s_chute - 34.0) / 24.0))
             w_sad = (
                 down_guard
                 * quintic_falloff(max(0.0, tail_d + 6.0), 4.0)
-                * quintic_smooth01((se_lat - 14.0) / 8.0)
-                * (1.0 if se_lat <= 145.0 else quintic_falloff(se_lat - 145.0, 20.0))
+                * quintic_smooth01((se_lat - 26.0) / 6.0)
+                * (
+                    1.0
+                    if se_lat <= max_se_lat
+                    else quintic_falloff(se_lat - max_se_lat, 14.0)
+                )
                 * quintic_smooth01((s_chute - 8.0) / 5.0)
                 * (
                     1.0
@@ -1967,51 +2062,24 @@ def compile_region_bundle(
                     else quintic_falloff(s_chute - (chute_length_m + 40.0), 25.0)
                 )
             )
-            if h > saddle_cap:
+            if w_sad > 0.001 and h > saddle_cap:
                 h = lerp(h, saddle_cap, w_sad)
-
-        if down_guard > 0.001 and tail_d < -2.0 and 64.0 <= se_lat <= 178.0 and 8.0 <= s_chute <= 56.0:
-            intake_cap = lerp(
-                dam_crest_y - 0.4, 48.4, quintic_smooth01((s_chute - 8.0) / 20.0)
-            )
-            w_int = (
-                down_guard
-                * quintic_falloff(max(0.0, tail_d + 6.0), 4.0)
-                * quintic_smooth01((se_lat - 64.0) / 10.0)
-                * (1.0 if se_lat <= 162.0 else quintic_falloff(se_lat - 162.0, 16.0))
-                * quintic_smooth01((s_chute - 8.0) / 4.5)
-                * (1.0 if s_chute <= 42.0 else quintic_falloff(s_chute - 42.0, 14.0))
-            )
-            if h > intake_cap:
-                h = lerp(h, intake_cap, w_int)
-
-        m_dist, m_st, _, _, _, _, _ = closest_point_on_polyline_rh(
-            x, z_rh, mole_center_rh, mole_cum
-        )
-        mole_len = mole_cum[-1] or 1.0
-        mole_t = clamp(m_st / mole_len, 0.0, 1.0)
-        mole_half_top = lerp(14.5, 9.0, mole_t)
-        if m_st <= 0.0:
-            m_tip = math.hypot(x - mole_center_rh[0][0], z_rh - mole_center_rh[0][1])
-        elif m_st >= mole_len:
-            m_tip = math.hypot(x - mole_center_rh[-1][0], z_rh - mole_center_rh[-1][1])
-        else:
-            m_tip = 0.0
-        mole_water_guard = quintic_falloff(max(0.0, tail_d + 1.5), 3.5)
-        if m_tip < 18.0 and m_dist < mole_half_top + 16.0 and mole_water_guard > 0.001:
-            mole_top_y = lerp(48.4, tailrace_water_y + 5.5, quintic_smooth01(mole_t / 0.35))
-            d_out = max(0.0, m_dist - mole_half_top)
-            slope_to_water = quintic_smooth01((tail_d + 14.0) / 10.0)
-            mole_y = mole_top_y - d_out * 0.68 * slope_to_water
-            if h <= mole_top_y + 0.5 and tail_d < -8.0:
-                mole_y = max(mole_y, min(h, 47.9))
-            h = lerp(
-                h,
-                mole_y,
-                quintic_falloff(d_out, 16.0)
-                * quintic_falloff(m_tip, 18.0)
-                * mole_water_guard,
-            )
+            if (
+                68.0 <= s_chute <= chute_length_m + 35.0
+                and 35.0 <= se_lat <= 82.0
+                and tail_d <= -5.0
+                and h < tailrace_water_y + 5.5
+            ):
+                w_root_fill = (
+                    quintic_smooth01((s_chute - 68.0) / 14.0)
+                    * quintic_falloff(
+                        max(0.0, s_chute - (chute_length_m + 18.0)), 17.0
+                    )
+                    * quintic_smooth01((se_lat - 35.0) / 5.0)
+                    * quintic_falloff(max(0.0, se_lat - 72.0), 10.0)
+                    * quintic_smooth01((-5.0 - tail_d) / 4.0)
+                )
+                h = lerp(h, tailrace_water_y + 5.5, w_root_fill)
 
         water_guard = quintic_falloff(max(res_d, tail_d) + 6.0, 14.0)
         dam_guard = 0.0 if d_dist < 28.0 else quintic_smooth01((d_dist - 28.0) / 18.0)
@@ -2302,6 +2370,13 @@ def compile_region_bundle(
                     deck_w = quintic_smooth01((-1.0 - max(res_d, tail_d)) / 3.0)
                     if deck_w <= 0.001:
                         continue
+                # Ensure dam_crest_road NW switchback never grades a road shelf into the plunge pool
+                if rd["id"] == "dam_crest_road":
+                    if tail_d > -10.0:
+                        continue
+                    deck_w *= quintic_falloff(max(0.0, tail_d + 16.0), 6.0)
+                    if deck_w <= 0.001:
+                        continue
                 _, cf_st_r, _, _, _, _, cf_left_r = closest_point_on_polyline_rh(
                     x, z_rh, cfrd_rockfill_spine_rh, cfrd_rockfill_cum
                 )
@@ -2400,8 +2475,30 @@ def compile_region_bundle(
             core_heights_u[r_u, c_u] = evaluate_graded_core_height_rh(x_u, z_rh)
 
     # --- Bake 257x257 Skirt Heightmap in Left-Handed Unity Order ---
-    skirt_world_w = world_w * spec.skirt_scale
-    skirt_world_d = world_d * spec.skirt_scale
+    raw_skirt_world_w = world_w * spec.skirt_scale
+    raw_skirt_world_d = world_d * spec.skirt_scale
+    if spec.projection_mode == "tanh_diorama":
+        # Clamp skirt world footprint strictly inside the warped real dem_skirt extent
+        # so 100% of terrain_skirt.raw vertices unproject inside [0, 1] with 0% border clamping.
+        max_safe_half_w = min(
+            abs(proj_rh(-skirt_w * 0.5, 0.0)[0]),
+            abs(proj_rh(skirt_w * 0.5, 0.0)[0]),
+        )
+        max_safe_half_d = min(
+            abs(proj_rh(0.0, -skirt_d * 0.5)[1]),
+            abs(proj_rh(0.0, skirt_d * 0.5)[1]),
+        )
+        skirt_world_w = round(
+            min(raw_skirt_world_w, math.floor((max_safe_half_w * 2.0) / 16.0) * 16.0),
+            2,
+        )
+        skirt_world_d = round(
+            min(raw_skirt_world_d, math.floor((max_safe_half_d * 2.0) / 16.0) * 16.0),
+            2,
+        )
+    else:
+        skirt_world_w = raw_skirt_world_w
+        skirt_world_d = raw_skirt_world_d
     skirt_half_w = skirt_world_w * 0.5
     skirt_half_d = skirt_world_d * 0.5
     skirt_heights_u = np.zeros((SKIRT_RAW_N, SKIRT_RAW_N), dtype=np.float32)
@@ -2565,8 +2662,8 @@ def compile_region_bundle(
         mk_landmark_u("gam_river_bridge", "Cầu Sông Gâm (QL279 Bridge)", "infrastructure", -992.3, 620.9, -0.39, (14.0, 112.0), "Multi-span concrete girder highway bridge carrying QL279 across Sông Gâm", 50.2),
         mk_landmark_u("la_ca_quan_cafe", "La Cà Quán (Riverside Garden Café)", "social_hub", -792.0, 575.0, -0.52, (34.0, 24.0), "Warm lantern-lit timber/thatch riverside café overlooking Sông Gâm"),
         mk_landmark_u("na_hang_camping", "Na Hang Camping (SE Bridgehead Meadow Camp)", "social_hub", -918.0, 732.0, -0.62, (44.0, 32.0), "Grassy riverside glamping & gathering lawn adjacent to SE Sông Gâm bridgehead"),
-        mk_landmark_u("hao_nam_pier", "Bến Thuyền Du Lịch Hào Nam (NW Reservoir Cove Pier)", "waterfront", -345.0, -348.0, 0.72, (38.0, 28.0), "Sheltered NW reservoir cove boat landing for DU LỊCH NA HANG tour boats", reservoir_water_y),
-        mk_landmark_u("lang_chai_floating_village", "Ẩm Thực Làng Chài Tuấn Hoài (Floating Raft Village)", "waterfront", 48.0, -655.0, 0.18, (58.0, 46.0), "Floating timber/blue-pontoon restaurant & raft houses in northern reservoir cove", reservoir_water_y),
+        mk_landmark_u("hao_nam_pier", "Bến Thuyền Du Lịch Hào Nam (NW Reservoir Cove Pier)", "waterfront", -316.0, -410.0, 0.72, (38.0, 28.0), "Sheltered NW reservoir cove boat landing for DU LỊCH NA HANG tour boats", reservoir_water_y),
+        mk_landmark_u("lang_chai_floating_village", "Ẩm Thực Làng Chài Tuấn Hoài (Floating Raft Village)", "waterfront", 48.0, -704.0, 0.18, (58.0, 46.0), "Floating timber/blue-pontoon restaurant & raft houses in northern reservoir cove", reservoir_water_y),
         mk_landmark_u("be_ca_fish_cages", "Bè Cá Hồ Thủy Điện Na Hang (Floating Aquaculture Cages)", "waterfront", 52.0, -808.0, 0.12, (64.0, 52.0), "Grid of bamboo walkways & blue-drum fish cages anchored in northern cove", reservoir_water_y),
         mk_landmark_u("tay_homestead_west_1", "Bản Tày Ven Đồi Tây 1 (Lower Trần Nhật Duật Stilt Compound)", "vernacular_homestead", -930.0, 345.0, 0.52, (26.0, 22.0), "Timber Tày Nhà sàn compound with brocade loom overlooking lower Sông Gâm"),
         mk_landmark_u("tay_homestead_west_2", "Bản Tày Ven Đồi Tây 2 (Mid-South Trần Nhật Duật Stilt Compound)", "vernacular_homestead", -895.0, 275.0, 0.46, (26.0, 22.0), "Shared contour foothill homestead with men lá distillery along Trần Nhật Duật"),
@@ -2605,6 +2702,18 @@ def compile_region_bundle(
         r_clear = 0.42 * min(lm.footprint_m[0], lm.footprint_m[1]) + 4.0
         landmark_clear_circles.append((lm.x, lm.z, r_clear))
 
+    # Precompute smooth continuous ESA WorldCover class probability grids (separable [0.25, 0.5, 0.25] + bilinear)
+    # to eliminate blocky 16m nearest-neighbor squares in splatmap_0, sentinel2_biome, and scatter_density.
+    def _smooth_indicator_grid(mask: np.ndarray) -> np.ndarray:
+        arr = mask.astype(np.float64)
+        padded_x = np.pad(arr, ((0, 0), (1, 1)), mode="edge")
+        blur_x = 0.25 * padded_x[:, :-2] + 0.5 * padded_x[:, 1:-1] + 0.25 * padded_x[:, 2:]
+        padded_y = np.pad(blur_x, ((1, 1), (0, 0)), mode="edge")
+        return 0.25 * padded_y[:-2, :] + 0.5 * padded_y[1:-1, :] + 0.25 * padded_y[2:, :]
+
+    wc_tree_smooth = _smooth_indicator_grid(cover_grid == 10)
+    wc_bare_smooth = _smooth_indicator_grid(cover_grid == 60)
+
     for img_r in range(TEX_RES):
         v_u = 1.0 - (img_r + 0.5) / TEX_RES
         z_u = -half_d + v_u * world_d
@@ -2619,9 +2728,8 @@ def compile_region_bundle(
             u_s2 = clamp((rx + real_w * 0.5) / real_w, 0.0, 1.0)
             v_south_s2 = clamp((real_d * 0.5 - rz_s) / real_d, 0.0, 1.0)
             ndvi = sample_grid_bilinear_south_first(ndvi_grid, u_s2, v_south_s2)
-            wc_col = max(0, min(s2_w - 1, int(round(u_s2 * (s2_w - 1)))))
-            wc_row = max(0, min(s2_h - 1, int(round(v_south_s2 * (s2_h - 1)))))
-            wc = int(cover_grid[wc_row, wc_col])
+            wc_tree_frac = sample_grid_bilinear_south_first(wc_tree_smooth, u_s2, v_south_s2)
+            wc_bare_frac = sample_grid_bilinear_south_first(wc_bare_smooth, u_s2, v_south_s2)
 
             res_d = sample_lut_rh(res_sdf_rh, world_w, world_d, x_u, z_rh)
             tail_d = sample_lut_rh(tail_sdf_rh, world_w, world_d, x_u, z_rh)
@@ -2663,6 +2771,44 @@ def compile_region_bundle(
                 and tail_d < -6.0
             )
 
+            # NW Spillway weathered rock-cut/quarry apron ("Ẩm Thực Việt" area), low plunge-pool
+            # shoreline revetment collar, and restored dense natural NW forest slope behind it.
+            rel_sx = x_u - weir_center_rh[0]
+            rel_sz = z_rh - weir_center_rh[1]
+            s_ch_px = rel_sx * flow_dir_rh[0] + rel_sz * flow_dir_rh[1]
+            se_lat_px = -(rel_sx * weir_axis_dir_rh[0] + rel_sz * weir_axis_dir_rh[1])
+            rockcut_outer_lat = lerp(
+                -56.0, -64.0, quintic_smooth01((s_ch_px - 60.0) / 70.0)
+            )
+            w_nw_apron = (
+                quintic_smooth01((-b_hit[6] - 6.0) / 8.0)
+                * quintic_smooth01((s_ch_px - 4.0) / 10.0)
+                * quintic_falloff(max(0.0, s_ch_px - 128.0), 28.0)
+                * quintic_smooth01((-26.0 - se_lat_px) / 6.0)
+                * quintic_falloff(max(0.0, rockcut_outer_lat - se_lat_px), 10.0)
+                * (0.0 if (is_res or is_tail) else 1.0)
+            )
+            w_nw_revetment = (
+                quintic_smooth01((s_ch_px - 96.0) / 14.0)
+                * quintic_falloff(max(0.0, s_ch_px - (chute_length_m + 145.0)), 40.0)
+                * quintic_smooth01((-28.0 - se_lat_px) / 8.0)
+                * quintic_falloff(max(0.0, -tail_d - 2.0), 9.0)
+                * quintic_falloff(max(0.0, h - (tailrace_water_y + 5.5)), 5.0)
+                * (0.0 if (is_res or is_tail) else 1.0)
+            )
+            w_nw_rockcut = max(w_nw_apron, w_nw_revetment)
+            w_nw_forest = (
+                quintic_smooth01((-b_hit[6] - 12.0) / 10.0)
+                * quintic_smooth01((s_ch_px - 12.0) / 16.0)
+                * quintic_falloff(max(0.0, s_ch_px - 250.0), 40.0)
+                * quintic_smooth01((rockcut_outer_lat - 2.0 - se_lat_px) / 10.0)
+                * quintic_falloff(max(0.0, -185.0 - se_lat_px), 35.0)
+                * quintic_smooth01((-tail_d - 6.0) / 8.0)
+                * quintic_smooth01((h - (tailrace_water_y + 3.0)) / 4.0)
+                * (1.0 - w_nw_rockcut)
+                * (0.0 if (is_res or is_tail) else 1.0)
+            )
+
             w_asphalt = quintic_falloff(max(0.0, rd_dist - 3.6), 1.6)
             w_shoulder = (1.0 - w_asphalt) * quintic_falloff(max(0.0, rd_dist - 5.8), 3.6)
             w_riprap = (1.0 - w_asphalt) * (0.92 if on_riprap else 0.0)
@@ -2679,7 +2825,7 @@ def compile_region_bundle(
             )
             riverbank_green = quintic_smooth01((tail_d + 38.0) / 14.0)
             veg_canopy = clamp(
-                (0.45 if wc == 10 else 0.0)
+                0.45 * wc_tree_frac
                 + 0.75 * clamp((ndvi - 0.30) / 0.34, 0.0, 1.0)
                 + 0.80 * riverbank_green,
                 0.0,
@@ -2687,7 +2833,10 @@ def compile_region_bundle(
             )
             karst_slope_start = 0.68 + 0.60 * veg_canopy
             bare_karst_boost = (
-                0.55 if (wc == 60 and ndvi < 0.15 and tail_d < -30.0) else 0.0
+                0.55
+                * wc_bare_frac
+                * quintic_falloff(max(0.0, ndvi - 0.10), 0.10)
+                * quintic_falloff(max(0.0, tail_d + 36.0), 10.0)
             )
             w_karst = (
                 clamp(
@@ -2699,15 +2848,27 @@ def compile_region_bundle(
                 * (1.0 - 0.78 * veg_canopy)
                 * (1.0 - max(w_asphalt, w_riprap))
             )
+            if w_nw_rockcut > 0.001:
+                # Weathered-grey rock-cut apron right beside NW spillway chute + low shoreline collar
+                rev_karst_cap = 0.52 if h <= tailrace_water_y + 2.5 else 0.28
+                rev_sh_cap = 0.12 if h <= tailrace_water_y + 2.5 else 0.06
+                target_nw_karst = max(0.62 * w_nw_apron, rev_karst_cap * w_nw_revetment)
+                target_nw_sh = max(0.16 * w_nw_apron, rev_sh_cap * w_nw_revetment)
+                non_road = 1.0 - max(w_asphalt, w_riprap)
+                w_karst = max(w_karst, target_nw_karst * non_road)
+                w_shoulder = max(w_shoulder, target_nw_sh * non_road)
             rem = max(
                 0.0,
                 1.0 - (w_asphalt + w_shoulder + w_riprap + w_silt + w_ochre + w_karst),
             )
             forest_frac = clamp(
-                (0.72 if wc == 10 else 0.18) + 0.38 * clamp((ndvi - 0.32) / 0.42, 0.0, 1.0),
+                lerp(0.18, 0.72, wc_tree_frac)
+                + 0.38 * clamp((ndvi - 0.32) / 0.42, 0.0, 1.0),
                 0.0,
                 0.92,
             )
+            if w_nw_forest > 0.001:
+                forest_frac = max(forest_frac, lerp(forest_frac, 0.86, w_nw_forest))
             w_forest = rem * forest_frac
             w_meadow = max(0.02, rem * (1.0 - forest_frac))
 
@@ -2751,26 +2912,51 @@ def compile_region_bundle(
                 ndvi_u8,
             )
 
-            # Foliage & rock scatter density (strictly 0 on water, roads, dam rockfill, landmark pads)
+            # Foliage & rock scatter density (strictly 0 on water, roads, dam rockfill, landmark pads, spillway chute)
             in_lm = any(
                 (x_u - lx) ** 2 + (z_u - lz) ** 2 <= lr * lr
                 for lx, lz, lr in landmark_clear_circles
             )
-            if is_res or is_tail or rd_dist < 8.5 or on_riprap or in_lm or b_hit[0] < 16.0:
+            in_nw_chute = (
+                -6.0 <= s_ch_px <= chute_length_m + 14.0 and abs(se_lat_px) <= 36.0
+            )
+            if (
+                is_res
+                or is_tail
+                or rd_dist < 8.5
+                or on_riprap
+                or in_lm
+                or in_nw_chute
+                or b_hit[0] < 16.0
+            ):
                 scatter_png[img_r, img_c] = (0, 0, 0, 0)
             else:
-                sc_tree = int(round(clamp(weights[1] * 1.15, 0.0, 1.0) * 255.0))
+                nw_tree_clear = clamp(w_nw_rockcut * 1.45, 0.0, 1.0)
+                tree_allow = 1.0 - nw_tree_clear
+                sc_tree = int(
+                    round(clamp(weights[1] * 1.15 * tree_allow, 0.0, 1.0) * 255.0)
+                )
                 sc_bamboo = int(
                     round(
                         clamp(
-                            weights[1] * 0.65 * quintic_falloff(max(0.0, h - 88.0), 36.0),
+                            weights[1]
+                            * 0.65
+                            * tree_allow
+                            * quintic_falloff(max(0.0, h - 88.0), 36.0),
                             0.0,
                             1.0,
                         )
                         * 255.0
                     )
                 )
-                sc_grass = int(round(clamp(weights[0] * 1.1, 0.0, 1.0) * 255.0))
+                sc_grass = int(
+                    round(
+                        clamp(
+                            weights[0] * 1.1 * (1.0 - 0.65 * nw_tree_clear), 0.0, 1.0
+                        )
+                        * 255.0
+                    )
+                )
                 sc_rock = int(round(clamp(weights[2] * 0.9, 0.0, 1.0) * 255.0))
                 scatter_png[img_r, img_c] = (sc_tree, sc_bamboo, sc_grass, sc_rock)
 

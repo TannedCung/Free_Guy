@@ -41,6 +41,71 @@ RIVER_WATER_Y = TAILRACE_WATER_Y
 ROAD_SURFACE_OFFSET = 0.0
 
 
+def _quintic_smooth01(t: float) -> float:
+    if t <= 0.0:
+        return 0.0
+    if t >= 1.0:
+        return 1.0
+    return t * t * t * (t * (t * 6.0 - 15.0) + 10.0)
+
+
+def _quintic_falloff(dist: float, radius: float) -> float:
+    if dist <= 0.0:
+        return 1.0
+    if dist >= radius or radius <= 1e-9:
+        return 0.0
+    return 1.0 - _quintic_smooth01(dist / radius)
+
+
+def _polyline_cum_lengths(pts: List[Tuple[float, float]]) -> List[float]:
+    if not pts:
+        return []
+    cum = [0.0]
+    acc = 0.0
+    for idx in range(1, len(pts)):
+        acc += math.hypot(pts[idx][0] - pts[idx - 1][0], pts[idx][1] - pts[idx - 1][1])
+        cum.append(acc)
+    return cum
+
+
+def _closest_point_on_polyline_rh(
+    x: float,
+    z_rh: float,
+    pts: List[Tuple[float, float]],
+    cum: List[float],
+) -> Tuple[float, float, float]:
+    """Returns `(dist, station_m, signed_left)` in RH coordinates matching `compile_region.py`."""
+    best_dist_sq = float("inf")
+    best_station = 0.0
+    best_signed_left = 0.0
+    for idx in range(len(pts) - 1):
+        ax, az = pts[idx]
+        bx, bz = pts[idx + 1]
+        vx = bx - ax
+        vz = bz - az
+        l2 = vx * vx + vz * vz
+        if l2 < 1e-8:
+            continue
+        t = ((x - ax) * vx + (z_rh - az) * vz) / l2
+        if t < 0.0:
+            t = 0.0
+        elif t > 1.0:
+            t = 1.0
+        px = ax + vx * t
+        pz = az + vz * t
+        dx = x - px
+        dz = z_rh - pz
+        d2 = dx * dx + dz * dz
+        if d2 < best_dist_sq:
+            best_dist_sq = d2
+            seg_len = math.sqrt(l2)
+            tx = vx / seg_len
+            tz = vz / seg_len
+            best_station = cum[idx] + seg_len * t
+            best_signed_left = dx * tz - dz * tx
+    return (math.sqrt(best_dist_sq) if best_dist_sq < float("inf") else 0.0, best_station, best_signed_left)
+
+
 @dataclass
 class LandmarkNode3D:
     id: str
@@ -363,6 +428,22 @@ class SpatialWorld3D:
             Tuple[float, float, float, float, float, float, float, float]
         ] = []
         self._deck_bbox: Optional[Tuple[float, float, float, float]] = None
+        self._dam_crest_road_segments: List[
+            Tuple[float, float, float, float, float, float]
+        ] = []
+        self._dam_crest_road_bbox: Optional[Tuple[float, float, float, float]] = None
+        self._dam_crest_rh: List[Tuple[float, float]] = []
+        self._dam_crest_cum: List[float] = []
+        self._dam_crest_total_len: float = 0.0
+        self._cfrd_rockfill_spine_rh: List[Tuple[float, float]] = []
+        self._cfrd_rockfill_cum: List[float] = []
+        self._cfrd_rockfill_len: float = 0.0
+        self._weir_center_rh: Tuple[float, float] = (0.0, 0.0)
+        self._flow_dir_rh: Tuple[float, float] = (0.0, 1.0)
+        self._weir_axis_dir_rh: Tuple[float, float] = (-1.0, 0.0)
+        self._spill_station_min: float = 0.0
+        self._spill_station_max: float = 0.0
+        self._dam_crest_y: float = float(self.manifest.hydraulics.dam_crest_y)
         self.ecological_zones: List[EcologicalZone3D] = []
         self._eco_routes: List[
             Tuple[
@@ -401,6 +482,20 @@ class SpatialWorld3D:
         clone._nav_csr_weights = self._nav_csr_weights
         clone._deck_segments = self._deck_segments
         clone._deck_bbox = self._deck_bbox
+        clone._dam_crest_road_segments = self._dam_crest_road_segments
+        clone._dam_crest_road_bbox = self._dam_crest_road_bbox
+        clone._dam_crest_rh = self._dam_crest_rh
+        clone._dam_crest_cum = self._dam_crest_cum
+        clone._dam_crest_total_len = self._dam_crest_total_len
+        clone._cfrd_rockfill_spine_rh = self._cfrd_rockfill_spine_rh
+        clone._cfrd_rockfill_cum = self._cfrd_rockfill_cum
+        clone._cfrd_rockfill_len = self._cfrd_rockfill_len
+        clone._weir_center_rh = self._weir_center_rh
+        clone._flow_dir_rh = self._flow_dir_rh
+        clone._weir_axis_dir_rh = self._weir_axis_dir_rh
+        clone._spill_station_min = self._spill_station_min
+        clone._spill_station_max = self._spill_station_max
+        clone._dam_crest_y = self._dam_crest_y
         clone.ecological_zones = []
         clone._eco_routes = []
         clone._eco_elapsed_s = 0.0
@@ -447,11 +542,71 @@ class SpatialWorld3D:
         h1 = h10 * (1.0 - fu) + h11 * fu
         return round(h0 * (1.0 - fv) + h1 * fv, 2)
 
+    def _compute_dam_3d_crest_cap_weight_u(self, x_u: float, z_u: float) -> float:
+        """Exact mirror of `compile_region.py:compute_dam_3d_crest_cap_weight_rh` in Unity LH space."""
+        if len(self._dam_crest_rh) < 2:
+            return 0.0
+        z_rh = -z_u
+        d_dist, d_st, d_left = _closest_point_on_polyline_rh(
+            x_u, z_rh, self._dam_crest_rh, self._dam_crest_cum
+        )
+        if d_st <= 0.0:
+            d_end = math.hypot(
+                x_u - self._dam_crest_rh[0][0], z_rh - self._dam_crest_rh[0][1]
+            )
+        elif d_st >= self._dam_crest_total_len:
+            d_end = math.hypot(
+                x_u - self._dam_crest_rh[-1][0], z_rh - self._dam_crest_rh[-1][1]
+            )
+        else:
+            d_end = 0.0
+        if (
+            self._spill_station_min - 2.0 <= d_st <= self._spill_station_max + 2.0
+            and abs(d_left) <= 16.0
+        ):
+            return 0.0
+        w_poly = _quintic_falloff(max(0.0, d_dist - 10.5), 11.5) * _quintic_falloff(
+            max(0.0, d_end - 6.5), 15.5
+        )
+        rx_w = x_u - self._weir_center_rh[0]
+        rz_w = z_rh - self._weir_center_rh[1]
+        s_ch = rx_w * self._flow_dir_rh[0] + rz_w * self._flow_dir_rh[1]
+        se_lat = -(rx_w * self._weir_axis_dir_rh[0] + rz_w * self._weir_axis_dir_rh[1])
+        w_nw_wing = (
+            0.0
+            if abs(se_lat) <= 38.0
+            else _quintic_falloff(max(0.0, abs(s_ch) - 8.0), 10.0)
+            * _quintic_falloff(max(0.0, -90.0 - se_lat), 14.0)
+            * _quintic_falloff(max(0.0, se_lat - 120.0), 14.0)
+        )
+        w_se_chord = 0.0
+        if len(self._cfrd_rockfill_spine_rh) >= 2:
+            cf_dist, cf_st, _ = _closest_point_on_polyline_rh(
+                x_u, z_rh, self._cfrd_rockfill_spine_rh, self._cfrd_rockfill_cum
+            )
+            if cf_st <= 0.0:
+                cf_end = math.hypot(
+                    x_u - self._cfrd_rockfill_spine_rh[0][0],
+                    z_rh - self._cfrd_rockfill_spine_rh[0][1],
+                )
+            elif cf_st >= self._cfrd_rockfill_len:
+                cf_end = math.hypot(
+                    x_u - self._cfrd_rockfill_spine_rh[-1][0],
+                    z_rh - self._cfrd_rockfill_spine_rh[-1][1],
+                )
+            else:
+                cf_end = 0.0
+            w_se_chord = _quintic_falloff(
+                max(0.0, cf_dist - 9.0), 10.5
+            ) * _quintic_falloff(max(0.0, cf_end - 5.0), 14.0)
+        return max(w_poly, w_nw_wing, w_se_chord)
+
     def get_walkable_surface_height(self, x: float, z: float) -> float:
         """
-        Matches Unity `WorldHeightSampler.GetWalkableHeight(x, z)`: returns bridge/spillway
-        deck height when `(x, z)` lies on a road `on_deck` segment, reservoir pontoon height
-        near floating waterfront piers, or the graded terrain height (`ROAD_SURFACE_OFFSET = 0.0m`).
+        Matches Unity `WorldHeightSampler.GetWalkableHeight(x, z)` and Three.js `worldModel.ts`
+        (`<0.05m` parity): returns bridge/spillway deck height on `on_deck` road segments
+        (`flat_half_w + 0.5m` band), blends non-deck `dam_crest_road` onto the 3D `96.5m`
+        dam crest cap, or returns the graded terrain height (`ROAD_SURFACE_OFFSET = 0.0m`).
         """
         bbox = self._deck_bbox
         if bbox is not None and bbox[0] <= x <= bbox[1] and bbox[2] <= z <= bbox[3]:
@@ -474,7 +629,42 @@ class SpatialWorld3D:
                 ez = z - (ka_z + dz * t)
                 if ex * ex + ez * ez <= half_band_sq:
                     return round(ka_y + dy * t + ROAD_SURFACE_OFFSET, 2)
-        return round(self.get_terrain_height(x, z) + ROAD_SURFACE_OFFSET, 2)
+
+        terr_h = self.get_terrain_height(x, z)
+        dc_bbox = self._dam_crest_road_bbox
+        if (
+            dc_bbox is not None
+            and dc_bbox[0] <= x <= dc_bbox[1]
+            and dc_bbox[2] <= z <= dc_bbox[3]
+        ):
+            best_d2 = float("inf")
+            best_cx = 0.0
+            best_cz = 0.0
+            for ka_x, ka_z, dx, dz, inv_l2, half_band_sq in self._dam_crest_road_segments:
+                t = ((x - ka_x) * dx + (z - ka_z) * dz) * inv_l2
+                if t < 0.0:
+                    t = 0.0
+                elif t > 1.0:
+                    t = 1.0
+                cx = ka_x + dx * t
+                cz = ka_z + dz * t
+                ex = x - cx
+                ez = z - cz
+                d2 = ex * ex + ez * ez
+                if d2 <= half_band_sq and d2 < best_d2:
+                    best_d2 = d2
+                    best_cx = cx
+                    best_cz = cz
+            if best_d2 < float("inf"):
+                w_dam = self._compute_dam_3d_crest_cap_weight_u(best_cx, best_cz)
+                if w_dam > 0.05:
+                    blend = _quintic_smooth01((w_dam - 0.05) / 0.45)
+                    return round(
+                        terr_h + (self._dam_crest_y - terr_h) * blend + ROAD_SURFACE_OFFSET,
+                        2,
+                    )
+
+        return round(terr_h + ROAD_SURFACE_OFFSET, 2)
 
     def _load_manifest_graph_and_landmarks(self) -> None:
         for nd in self.manifest.nav_graph.nodes:
@@ -516,7 +706,7 @@ class SpatialWorld3D:
         self._nav_csr_neighbors = np.array(neighbors, dtype=np.int32)
         self._nav_csr_weights = np.array(weights, dtype=np.float64)
 
-        # Precompute road deck segments + bounding box for O(1) fast rejection
+        # Precompute road deck segments + dam_crest_road 3D crest-cap geometry for O(1) fast rejection
         deck_segments: List[
             Tuple[float, float, float, float, float, float, float, float]
         ] = []
@@ -524,39 +714,114 @@ class SpatialWorld3D:
         max_x = float("-inf")
         min_z = float("inf")
         max_z = float("-inf")
+        dam_crest_road_segments: List[
+            Tuple[float, float, float, float, float, float]
+        ] = []
+        dc_min_x = float("inf")
+        dc_max_x = float("-inf")
+        dc_min_z = float("inf")
+        dc_max_z = float("-inf")
         for rd in self.manifest.roads:
-            if not rd.deck_spans:
-                continue
-            half_band = rd.flat_half_w + 1.0
+            half_band = rd.flat_half_w + 0.5
             half_band_sq = half_band * half_band
             knots = rd.knots
-            for idx in range(len(knots) - 1):
-                ka = knots[idx]
-                kb = knots[idx + 1]
-                if not (ka.on_deck or kb.on_deck):
-                    continue
-                dx = kb.x - ka.x
-                dz = kb.z - ka.z
-                l2 = dx * dx + dz * dz
-                if l2 < 1e-6:
-                    continue
-                deck_segments.append(
-                    (ka.x, ka.z, ka.y, dx, dz, kb.y - ka.y, 1.0 / l2, half_band_sq)
-                )
-                lo_x = min(ka.x, kb.x) - half_band
-                hi_x = max(ka.x, kb.x) + half_band
-                lo_z = min(ka.z, kb.z) - half_band
-                hi_z = max(ka.z, kb.z) + half_band
-                if lo_x < min_x:
-                    min_x = lo_x
-                if hi_x > max_x:
-                    max_x = hi_x
-                if lo_z < min_z:
-                    min_z = lo_z
-                if hi_z > max_z:
-                    max_z = hi_z
+            if rd.deck_spans:
+                for idx in range(len(knots) - 1):
+                    ka = knots[idx]
+                    kb = knots[idx + 1]
+                    if not (ka.on_deck or kb.on_deck):
+                        continue
+                    dx = kb.x - ka.x
+                    dz = kb.z - ka.z
+                    l2 = dx * dx + dz * dz
+                    if l2 < 1e-6:
+                        continue
+                    deck_segments.append(
+                        (ka.x, ka.z, ka.y, dx, dz, kb.y - ka.y, 1.0 / l2, half_band_sq)
+                    )
+                    lo_x = min(ka.x, kb.x) - half_band
+                    hi_x = max(ka.x, kb.x) + half_band
+                    lo_z = min(ka.z, kb.z) - half_band
+                    hi_z = max(ka.z, kb.z) + half_band
+                    if lo_x < min_x:
+                        min_x = lo_x
+                    if hi_x > max_x:
+                        max_x = hi_x
+                    if lo_z < min_z:
+                        min_z = lo_z
+                    if hi_z > max_z:
+                        max_z = hi_z
+            if rd.id == "dam_crest_road":
+                for idx in range(len(knots) - 1):
+                    ka = knots[idx]
+                    kb = knots[idx + 1]
+                    if ka.on_deck and kb.on_deck:
+                        continue
+                    dx = kb.x - ka.x
+                    dz = kb.z - ka.z
+                    l2 = dx * dx + dz * dz
+                    if l2 < 1e-6:
+                        continue
+                    dam_crest_road_segments.append(
+                        (ka.x, ka.z, dx, dz, 1.0 / l2, half_band_sq)
+                    )
+                    lo_x = min(ka.x, kb.x) - half_band
+                    hi_x = max(ka.x, kb.x) + half_band
+                    lo_z = min(ka.z, kb.z) - half_band
+                    hi_z = max(ka.z, kb.z) + half_band
+                    if lo_x < dc_min_x:
+                        dc_min_x = lo_x
+                    if hi_x > dc_max_x:
+                        dc_max_x = hi_x
+                    if lo_z < dc_min_z:
+                        dc_min_z = lo_z
+                    if hi_z > dc_max_z:
+                        dc_max_z = hi_z
         self._deck_segments = deck_segments
         self._deck_bbox = (min_x, max_x, min_z, max_z) if deck_segments else None
+        self._dam_crest_road_segments = dam_crest_road_segments
+        self._dam_crest_road_bbox = (
+            (dc_min_x, dc_max_x, dc_min_z, dc_max_z)
+            if dam_crest_road_segments
+            else None
+        )
+
+        # Precompute 3D dam crest cap geometry from manifest (RH mirror for exact compiler parity)
+        self._dam_crest_rh = [
+            (float(px), -float(pz)) for px, pz in self.manifest.dam_crest_polyline_xz
+        ]
+        self._dam_crest_cum = _polyline_cum_lengths(self._dam_crest_rh)
+        self._dam_crest_total_len = (
+            self._dam_crest_cum[-1] if self._dam_crest_cum else 0.0
+        )
+        if len(self._dam_crest_rh) >= 8:
+            self._cfrd_rockfill_spine_rh = [
+                self._dam_crest_rh[5],
+                self._dam_crest_rh[6],
+                self._dam_crest_rh[7],
+                self._dam_crest_rh[-1],
+            ]
+            self._cfrd_rockfill_cum = _polyline_cum_lengths(
+                self._cfrd_rockfill_spine_rh
+            )
+            self._cfrd_rockfill_len = self._cfrd_rockfill_cum[-1] or 1.0
+        sp = self.manifest.spillway
+        self._weir_center_rh = (float(sp.weir_center_xz[0]), -float(sp.weir_center_xz[1]))
+        self._flow_dir_rh = (float(sp.flow_dir_xz[0]), -float(sp.flow_dir_xz[1]))
+        self._weir_axis_dir_rh = (
+            float(sp.weir_axis_dir_xz[0]),
+            -float(sp.weir_axis_dir_xz[1]),
+        )
+        if len(self._dam_crest_rh) >= 2:
+            _, weir_st, _ = _closest_point_on_polyline_rh(
+                self._weir_center_rh[0],
+                self._weir_center_rh[1],
+                self._dam_crest_rh,
+                self._dam_crest_cum,
+            )
+            half_weir = 0.5 * float(sp.weir_width_m)
+            self._spill_station_min = weir_st - half_weir
+            self._spill_station_max = weir_st + half_weir
 
         for lm in self.manifest.landmarks:
             b_nid = f"nav_lm_{lm.id}"

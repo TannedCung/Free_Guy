@@ -64,6 +64,27 @@ def test_spatial_world_3d_landmarks_pathfinding_and_ecology() -> None:
     moved_buffalo = world.ecological_zones[0]
     assert (moved_buffalo.current_x, moved_buffalo.current_z) != initial_xz
 
+    # Verify walkable surface height parity on dam_crest_road (non-deck 96.5m crest cap & deck spans)
+    dam_road = next(r for r in world.manifest.roads if r.id == "dam_crest_road")
+    non_deck_crest = [
+        kn for kn in dam_road.knots if (not kn.on_deck) and abs(kn.y - 96.5) < 0.05
+    ]
+    assert len(non_deck_crest) >= 30
+    for kn in non_deck_crest:
+        assert abs(world.get_walkable_surface_height(kn.x, kn.z) - 96.5) < 0.05
+    deck_knots = [kn for kn in dam_road.knots if kn.on_deck]
+    assert len(deck_knots) >= 5
+    for kn in deck_knots:
+        assert abs(world.get_walkable_surface_height(kn.x, kn.z) - kn.y) < 0.05
+
+    # Verify clone_for_simulation preserves dam_crest_road walkable height parity
+    world_clone = world.clone_for_simulation()
+    mid_crest = non_deck_crest[len(non_deck_crest) // 2]
+    assert (
+        world_clone.get_walkable_surface_height(mid_crest.x, mid_crest.z)
+        == world.get_walkable_surface_height(mid_crest.x, mid_crest.z)
+    )
+
 
 def test_hybrid_associative_memory_retrieval() -> None:
     mem = AssociativeMemory()

@@ -544,7 +544,7 @@ export const WorldHudShell = memo(function WorldHudShell({
             className="pointer-events-none absolute inset-x-0 bottom-0 z-[8] flex h-[9.5vh] flex-col items-center justify-center border-t border-[#e6dfd0]/10 bg-[#070d10]/94 px-6 text-center"
           >
             {cinematicShotTitle && (
-              <div className="text-[11px] font-semibold tracking-wide text-[#f6efe0] drop-shadow">
+              <div className="text-[11px] font-semibold tracking-wide text-[#f6efe0] [text-shadow:0_1px_2px_rgba(0,0,0,0.75)]">
                 [{cinematicShotIndex + 1}/{cinematicShotCount}] {cinematicShotTitle}
               </div>
             )}

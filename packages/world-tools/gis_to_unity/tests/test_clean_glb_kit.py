@@ -1,4 +1,4 @@
-"""Validation tests for Free Guy clean-slate glTF 2.0 (.glb) & 1024x1024 craft/signboard atlas pipeline."""
+"""Validation tests for Free Guy clean-slate glTF 2.0 (.glb) & 2048x2048 craft/signboard atlas pipeline."""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ import numpy as np
 from PIL import Image
 
 from tools.dcc_blender.generate_clean_glb_kit import (
+    ATLAS_SIZE,
     BOTANICAL_SUB_SWATCHES,
     CRAFT_TILE_NAMES,
     EXTENDED_PALETTE_SWATCHES,
@@ -154,7 +155,8 @@ def test_palette_atlas_gltf_uv_swatch_accuracy() -> None:
     assert web_atlas_path.exists()
 
     img = Image.open(unity_atlas_path)
-    assert img.size == (1024, 1024)
+    assert img.size == (2048, 2048)
+    assert img.size == (ATLAS_SIZE, ATLAS_SIZE)
     assert img.mode == "RGBA"
     arr = np.asarray(img)
 
@@ -167,8 +169,8 @@ def test_palette_atlas_gltf_uv_swatch_accuracy() -> None:
     for name, hex_str in expected_swatches.items():
         u, v = SWATCH_UV_LOOKUP[name]
         assert 0.0 < u < 1.0 and 0.0 < v < 1.0
-        px = int(u * 1024)
-        py = int(v * 1024)
+        px = int(u * ATLAS_SIZE)
+        py = int(v * ATLAS_SIZE)
         assert (px, py) not in seen_px, f"Overlapping swatch center for {name}"
         seen_px.add((px, py))
 
@@ -181,14 +183,14 @@ def test_palette_atlas_gltf_uv_swatch_accuracy() -> None:
     for tile_name in CRAFT_TILE_NAMES:
         u0, v0, u1, v1 = TILE_UV_RECTS[tile_name]
         assert 0.0 < u0 < u1 < 1.0 and 0.49 < v0 < v1 < 0.76
-        patch = arr[int(v0 * 1024) : int(v1 * 1024), int(u0 * 1024) : int(u1 * 1024), :3]
+        patch = arr[int(v0 * ATLAS_SIZE) : int(v1 * ATLAS_SIZE), int(u0 * ATLAS_SIZE) : int(u1 * ATLAS_SIZE), :3]
         assert float(patch.std()) > 4.0, f"Craft tile {tile_name} should show procedural weave texture contrast"
 
     assert len(SIGNBOARD_SPECS) == 8
     for sign_id, *_ in SIGNBOARD_SPECS:
         u0, v0, u1, v1 = SIGNBOARD_UV_RECTS[sign_id]
         assert 0.0 < u0 < u1 < 1.0 and 0.74 < v0 < v1 < 1.0
-        patch = arr[int(v0 * 1024) : int(v1 * 1024), int(u0 * 1024) : int(u1 * 1024), :3]
+        patch = arr[int(v0 * ATLAS_SIZE) : int(v1 * ATLAS_SIZE), int(u0 * ATLAS_SIZE) : int(u1 * ATLAS_SIZE), :3]
         assert float(patch.std()) > 10.0, f"Signboard {sign_id} should render visible calligraphy text"
 
 

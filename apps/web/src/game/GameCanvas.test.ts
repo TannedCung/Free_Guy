@@ -5,7 +5,10 @@ import { describe, expect, it, vi } from 'vitest'
 vi.mock('phaser', () => ({ default: {} }))
 
 import {
+  AVAILABLE_CHARACTER_SPRITES,
   computeCanvasViewportSize,
+  resolveAgentSpriteKey,
+  resolveSpriteTextureBinding,
   resolveUsedTilesetsForLayer,
   syncAgentLabelIfDirty,
 } from './GameCanvas'
@@ -132,4 +135,45 @@ describe('GameCanvas Phaser 3 runtime optimizations', () => {
       expect(totalResolved).toBe(42)
     },
   )
+
+  it('resolveAgentSpriteKey maps named and custom agents deterministically to character spritesheets', () => {
+    expect(resolveAgentSpriteKey('agent-1', 'Maria Lopez')).toBe('Maria_Lopez')
+    expect(resolveAgentSpriteKey('Isabella_Rodriguez')).toBe('Isabella_Rodriguez')
+
+    const customA = resolveAgentSpriteKey('tay-01', 'Bà Nông Thị Then')
+    const customB = resolveAgentSpriteKey('tay-02', 'Ông Hoàng Văn Mèn')
+    expect(AVAILABLE_CHARACTER_SPRITES).toContain(customA)
+    expect(AVAILABLE_CHARACTER_SPRITES).toContain(customB)
+    // Deterministic across repeated calls
+    expect(resolveAgentSpriteKey('tay-01', 'Bà Nông Thị Then')).toBe(customA)
+    // Different agents should not collapse to a single hardcoded clone
+    const distinctKeys = new Set(
+      [
+        'Bà Nông Thị Then',
+        'Ông Hoàng Văn Mèn',
+        'Chị Ma Thị Chàm',
+        'Thầy Bàn Văn Lễ',
+        'Cụ Triệu Văn Tuyết',
+        'Em Nông Văn Sáo',
+      ].map((name, idx) => resolveAgentSpriteKey(`villager-${idx}`, name)),
+    )
+    expect(distinctKeys.size).toBeGreaterThanOrEqual(4)
+  })
+
+  it('resolveSpriteTextureBinding uses loaded per-agent atlas and safely falls back to atlas/misa-front', () => {
+    const loadedTextures = {
+      exists: (k: string) => k === 'Maria_Lopez',
+      get: (k: string) => (k === 'Maria_Lopez' ? { has: (f: string) => f === 'down' } : undefined),
+    }
+    expect(resolveSpriteTextureBinding(loadedTextures, 'Maria_Lopez')).toEqual({
+      textureKey: 'Maria_Lopez',
+      idleFrame: 'down',
+      animPrefix: 'Maria_Lopez',
+    })
+    expect(resolveSpriteTextureBinding(loadedTextures, 'Missing_Sprite')).toEqual({
+      textureKey: 'atlas',
+      idleFrame: 'misa-front',
+      animPrefix: 'misa',
+    })
+  })
 })

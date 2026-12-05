@@ -167,3 +167,67 @@ def test_compiled_na_hang_bundle_integrity_and_hydraulics() -> None:
         assert abs(hl - hr) < 0.35
         checked += 1
     assert checked >= 5
+
+
+def test_skirt_zero_dem_clamping_waterfront_anchors_and_dry_quarry() -> None:
+    import json
+
+    blueprint = json.loads(
+        (REPO_ROOT / "packages" / "regions" / "na_hang" / "nahang_blueprint.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    manifest = WorldVectorsManifest.model_validate_json(
+        (NA_HANG_BUNDLE / "world_vectors.json").read_text(encoding="utf-8")
+    )
+    proj = _make_na_hang_projector()
+
+    core_u16 = np.frombuffer(
+        (NA_HANG_BUNDLE / "terrain_core.raw").read_bytes(), dtype="<u2"
+    ).reshape((513, 513))
+    skirt_u16 = np.frombuffer(
+        (NA_HANG_BUNDLE / "terrain_skirt.raw").read_bytes(), dtype="<u2"
+    ).reshape((257, 257))
+    assert int(np.sum((core_u16 == 0) | (core_u16 == 65535))) == 0
+    assert int(np.sum((skirt_u16 == 0) | (skirt_u16 == 65535))) == 0
+
+    # 100% of terrain_skirt.raw vertices must unproject inside real dem_skirt extent (0% flat clamping)
+    sk_real_half_w = float(blueprint["meta"]["skirt_width_m"]) * 0.5
+    sk_real_half_d = float(blueprint["meta"]["skirt_depth_m"]) * 0.5
+    sw = manifest.meta.skirt_world_width_m
+    sd = manifest.meta.skirt_world_depth_m
+    assert abs(proj.warp_x.unwarp(-sw * 0.5)) <= sk_real_half_w
+    assert abs(proj.warp_x.unwarp(sw * 0.5)) <= sk_real_half_w
+    assert abs(proj.warp_z.unwarp(-sd * 0.5)) <= sk_real_half_d
+    assert abs(proj.warp_z.unwarp(sd * 0.5)) <= sk_real_half_d
+
+    # Waterfront reservoir anchors sit on real open water (h < 90m, bathy depth > 2.0m)
+    heights_m = (
+        manifest.meta.elev_min_m
+        + (core_u16.astype(np.float64) / 65535.0) * manifest.meta.elev_span_m
+    )
+    bathy = np.asarray(Image.open(NA_HANG_BUNDLE / "bathymetry_flow.png"), dtype=np.float64) / 255.0
+    lm_by_id = {lm.id: lm for lm in manifest.landmarks}
+    for lid in ("hao_nam_pier", "lang_chai_floating_village", "be_ca_fish_cages"):
+        lm = lm_by_id[lid]
+        u = ((lm.x + 720.0) / 1440.0) * 512.0
+        v = ((lm.z + 560.0) / 1120.0) * 512.0
+        i, j = max(0, min(511, int(u))), max(0, min(511, int(v)))
+        fu, fv = u - i, v - j
+        terr_h = float(
+            (heights_m[j, i] * (1.0 - fu) + heights_m[j, i + 1] * fu) * (1.0 - fv)
+            + (heights_m[j + 1, i] * (1.0 - fu) + heights_m[j + 1, i + 1] * fu) * fv
+        )
+        assert terr_h < 90.0, f"{lid} buried on dry terrain: terr_h={terr_h:.2f}m"
+        col = max(0, min(511, int(((lm.x + 720.0) / 1440.0) * 512.0)))
+        row = max(0, min(511, int((1.0 - (lm.z + 560.0) / 1120.0) * 512.0)))
+        res_depth = float(bathy[row, col, 0]) * 30.0 - 4.0
+        assert res_depth > 2.0, f"{lid} not on open reservoir water: depth={res_depth:.2f}m"
+
+    # Dry quarry depression behind CFRD dam must never flood as tailrace water
+    for z_u in range(-180, -94, 4):
+        for x_u in range(50, 111, 4):
+            col = max(0, min(511, int(((x_u + 720.0) / 1440.0) * 512.0)))
+            row = max(0, min(511, int((1.0 - (z_u + 560.0) / 1120.0) * 512.0)))
+            tail_depth = float(bathy[row, col, 1]) * 30.0 - 4.0
+            assert tail_depth <= 0.1, f"Phantom tailrace puddle at ({x_u}, {z_u}): depth={tail_depth:.2f}m"

@@ -25,7 +25,7 @@ export const WORLD_WIDTH_M = 1440
 export const WORLD_DEPTH_M = 1120
 export const HALF_WORLD_W = WORLD_WIDTH_M / 2 // 720m
 export const HALF_WORLD_D = WORLD_DEPTH_M / 2 // 560m
-export const SKIRT_HALF_EXTENT_M = 1800
+export const SKIRT_HALF_EXTENT_M = 1280
 export const HEIGHT_LUT_N = 257
 export const ROAD_SURFACE_OFFSET = 0.0
 
@@ -847,14 +847,6 @@ export function createNaHangWorldModel(
         const rowWc = clamp(Math.round(vSouthS2 * (s2H - 1)), 0, s2H - 1)
         const worldCover =
           uS2 >= 0 && uS2 <= 1 && vSouthS2 >= 0 && vSouthS2 <= 1 ? coverGrid[rowWc][colWc] : 0
-        const inOpenDataRiver =
-          (satWater > 0.45 || worldCover === 80) &&
-          realElev <= 46.5 &&
-          rx >= -385.0 &&
-          rx <= 115.0 &&
-          rz >= -85.0 &&
-          rz <= 285.0
-
         const inMole = pointInPolygonXZ(x, z, dividingMolePolygon)
         // Exclude powerhouse building hall itself (`rx in [-92, 42], rz in [-128, -42]`)
         const inPowerhouseHall = rx >= -90.0 && rx <= 44.0 && rz >= -130.0 && rz <= -44.0
@@ -863,6 +855,17 @@ export function createNaHangWorldModel(
         const relChuteZ = z - weirCenter[1]
         const sCh = relChuteX * flowDir[0] + relChuteZ * flowDir[1]
         const seLat = -(relChuteX * weirAxisDir[0] + relChuteZ * weirAxisDir[1])
+        // Enforce canonical valley corridor (`x <= -8.0` or plunge/tailrace corridor) so the dry quarry depression
+        // behind the SE CFRD dam NEVER floods as a phantom tailrace puddle (1:1 parity with compile_region.py)!
+        const inValleyCorridor = x <= -8.0 || (seLat <= 135.0 && sCh <= chuteLengthM + 240.0)
+        const inOpenDataRiver =
+          inValleyCorridor &&
+          (satWater > 0.45 || worldCover === 80) &&
+          realElev <= 46.5 &&
+          rx >= -385.0 &&
+          rx <= 115.0 &&
+          rz >= -85.0 &&
+          rz <= 285.0
         const inPlungeBasin =
           sCh >= 94.0 &&
           sCh <= chuteLengthM + 215.0 &&
@@ -1194,6 +1197,7 @@ export function createNaHangWorldModel(
           : cfrdHit.station
     const cfrdDownDist = -cfrdHit.signedLeft
     if (
+      tailD < -6.0 &&
       cfrdAxialS >= -14.0 &&
       cfrdAxialS <= cfrdRockfillLen - 16.0 &&
       cfrdHit.dist <= 84.0 &&
@@ -1212,7 +1216,8 @@ export function createNaHangWorldModel(
       const wDownIn = quinticSmooth01((cfrdDownDist - 5.2) / 2.4)
       const wDownOut =
         cfrdDownDist <= 56.0 ? 1.0 : quinticFalloff(cfrdDownDist - 56.0, 26.0)
-      const wRockfill = wAxialStart * wAxialEnd * wDownIn * wDownOut
+      const wTailGuard = quinticFalloff(Math.max(0, tailD + 14.0), 8.0)
+      const wRockfill = wAxialStart * wAxialEnd * wDownIn * wDownOut * wTailGuard
       h = lerp(h, cfrdSubgradeY, wRockfill)
     }
 
@@ -2209,8 +2214,8 @@ export function createNaHangWorldModel(
       'hao_nam_pier',
       'Bến Thuyền Du Lịch Hào Nam (NW Reservoir Cove Pier)',
       'waterfront',
-      -345.0,
-      -348.0,
+      -316.0,
+      -410.0,
       0.72,
       [38, 28],
       'Sheltered NW reservoir cove boat landing for DU LỊCH NA HANG tour boats',
@@ -2221,7 +2226,7 @@ export function createNaHangWorldModel(
       'Ẩm Thực Làng Chài Tuấn Hoài (Floating Raft Village)',
       'waterfront',
       48.0,
-      -655.0,
+      -704.0,
       0.18,
       [58, 46],
       'Floating timber/blue-pontoon restaurant & fisherfolk raft houses in northern reservoir cove',

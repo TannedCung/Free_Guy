@@ -170,10 +170,10 @@ const DIURNAL_SPECS: Record<DiurnalPresetId, DiurnalSpec> = {
     hemiIntensity: 0.58,
     bounceColor: '#31548a',
     bounceIntensity: 0.32,
-    cloudTopTint: '#6b88b5',
-    cloudPearlTint: '#516d99',
-    cloudPeriwinkleTint: '#38507a',
-    cloudUndersideTint: '#26395e',
+    cloudTopTint: '#36507d',
+    cloudPearlTint: '#28406b',
+    cloudPeriwinkleTint: '#1e3257',
+    cloudUndersideTint: '#152544',
     dayFactor: 0.06,
     starIntensity: 1.0,
     nocturnalGlow: 1.0,
@@ -512,7 +512,7 @@ function buildTightCloudCardGeometry(data: Uint8Array, size: number): THREE.Buff
     }
     cx /= hull.length
     cy /= hull.length
-    const pad = 3.0 / size
+    const pad = 6.0 / size
     for (let i = 0; i < hull.length; i++) {
       const dx = hull[i][0] - cx
       const dy = hull[i][1] - cy
@@ -567,133 +567,137 @@ function buildTightCloudCardGeometry(data: Uint8Array, size: number): THREE.Buff
 function createPainterlyCumulusCard(variantSeed: number): BakedCumulusCard {
   const size = 512
   const total = size * size
-  const zBuf = new Float32Array(total).fill(-999.0)
+  const densityBuf = new Float32Array(total)
   const nxBuf = new Float32Array(total)
   const nyBuf = new Float32Array(total)
   const nzBuf = new Float32Array(total)
-  const rimDistBuf = new Float32Array(total)
-  const lobeBiasBuf = new Float32Array(total)
+  const biasBuf = new Float32Array(total)
+  const weightBuf = new Float32Array(total)
 
   interface SpherePuff {
     cx: number // [0..1] left to right
     cy: number // [0..1] bottom to top
     cz: number // depth layer (+ = foreground cauliflower puff)
-    r: number // radius in [0..1] UV space
+    rx: number // horizontal radius in [0..1] UV space
+    ry: number // vertical radius in [0..1] UV space
     bias: number // intrinsic sunlit crown vs interior fold weight
   }
 
   const puffs: SpherePuff[] =
     variantSeed === 1
       ? [
-          // Variant 1: Soaring Asymmetric Ref 3 Cumulonimbus Cathedral
-          // Flat atmospheric condensation base tier
-          { cx: 0.17, cy: 0.19, cz: -0.06, r: 0.125, bias: -0.14 },
-          { cx: 0.30, cy: 0.21, cz: 0.02, r: 0.145, bias: -0.10 },
-          { cx: 0.46, cy: 0.22, cz: 0.05, r: 0.165, bias: -0.08 },
-          { cx: 0.63, cy: 0.21, cz: 0.03, r: 0.155, bias: -0.06 },
-          { cx: 0.78, cy: 0.19, cz: -0.02, r: 0.135, bias: -0.09 },
-          { cx: 0.87, cy: 0.16, cz: -0.06, r: 0.095, bias: -0.12 },
-          // Sculpted mid-cathedral periwinkle interior folds & sunlit right flank
-          { cx: 0.26, cy: 0.36, cz: 0.04, r: 0.145, bias: -0.06 },
-          { cx: 0.41, cy: 0.39, cz: 0.12, r: 0.168, bias: -0.02 },
-          { cx: 0.59, cy: 0.38, cz: 0.15, r: 0.162, bias: 0.10 },
-          { cx: 0.73, cy: 0.33, cz: 0.10, r: 0.138, bias: 0.16 },
-          // Foreground lower cauliflower sub-cloud (like Ref 3's lower front billow)
-          { cx: 0.45, cy: 0.29, cz: 0.22, r: 0.122, bias: 0.08 },
-          { cx: 0.57, cy: 0.27, cz: 0.24, r: 0.118, bias: 0.14 },
-          // Upper-mid cauliflower tower shoulders
-          { cx: 0.33, cy: 0.55, cz: 0.06, r: 0.132, bias: 0.04 },
-          { cx: 0.48, cy: 0.58, cz: 0.16, r: 0.156, bias: 0.12 },
-          { cx: 0.64, cy: 0.54, cz: 0.18, r: 0.138, bias: 0.22 },
-          // Towering sunlit cumulonimbus crown & cauliflower buds
-          { cx: 0.40, cy: 0.72, cz: 0.10, r: 0.112, bias: 0.18 },
-          { cx: 0.51, cy: 0.77, cz: 0.19, r: 0.126, bias: 0.28 },
-          { cx: 0.61, cy: 0.70, cz: 0.21, r: 0.108, bias: 0.26 },
-          { cx: 0.49, cy: 0.86, cz: 0.16, r: 0.082, bias: 0.34 },
-          { cx: 0.56, cy: 0.84, cz: 0.22, r: 0.078, bias: 0.36 },
-          { cx: 0.68, cy: 0.64, cz: 0.20, r: 0.084, bias: 0.28 },
-          { cx: 0.79, cy: 0.44, cz: 0.14, r: 0.094, bias: 0.22 },
+          // Variant 1: Soft-feathered flat-bottomed Studio Ghibli cumulonimbus cathedral
+          // Broad atmospheric condensation base tier (flattened ellipses for authentic flat bottom)
+          { cx: 0.16, cy: 0.21, cz: -0.06, rx: 0.145, ry: 0.095, bias: -0.16 },
+          { cx: 0.30, cy: 0.22, cz: 0.02, rx: 0.175, ry: 0.115, bias: -0.12 },
+          { cx: 0.47, cy: 0.23, cz: 0.05, rx: 0.195, ry: 0.125, bias: -0.10 },
+          { cx: 0.65, cy: 0.22, cz: 0.03, rx: 0.180, ry: 0.115, bias: -0.08 },
+          { cx: 0.80, cy: 0.20, cz: -0.03, rx: 0.155, ry: 0.095, bias: -0.12 },
+          // Sculpted mid-cathedral painterly billows & sunlit right flank
+          { cx: 0.27, cy: 0.36, cz: 0.04, rx: 0.160, ry: 0.145, bias: -0.06 },
+          { cx: 0.42, cy: 0.39, cz: 0.12, rx: 0.185, ry: 0.168, bias: 0.00 },
+          { cx: 0.59, cy: 0.38, cz: 0.15, rx: 0.180, ry: 0.162, bias: 0.10 },
+          { cx: 0.74, cy: 0.33, cz: 0.09, rx: 0.150, ry: 0.130, bias: 0.14 },
+          // Foreground lower cumulus layer
+          { cx: 0.45, cy: 0.30, cz: 0.22, rx: 0.145, ry: 0.115, bias: 0.06 },
+          { cx: 0.58, cy: 0.29, cz: 0.24, rx: 0.140, ry: 0.110, bias: 0.12 },
+          // Upper-mid billowing tower shoulders
+          { cx: 0.35, cy: 0.54, cz: 0.07, rx: 0.142, ry: 0.135, bias: 0.05 },
+          { cx: 0.49, cy: 0.57, cz: 0.16, rx: 0.168, ry: 0.160, bias: 0.14 },
+          { cx: 0.64, cy: 0.52, cz: 0.18, rx: 0.148, ry: 0.140, bias: 0.22 },
+          // Towering sunlit cumulus crown & soft upper wisps
+          { cx: 0.42, cy: 0.70, cz: 0.11, rx: 0.122, ry: 0.118, bias: 0.18 },
+          { cx: 0.52, cy: 0.75, cz: 0.19, rx: 0.136, ry: 0.132, bias: 0.28 },
+          { cx: 0.61, cy: 0.68, cz: 0.20, rx: 0.118, ry: 0.112, bias: 0.26 },
+          { cx: 0.50, cy: 0.84, cz: 0.16, rx: 0.095, ry: 0.090, bias: 0.34 },
+          { cx: 0.57, cy: 0.82, cz: 0.21, rx: 0.088, ry: 0.084, bias: 0.36 },
+          { cx: 0.69, cy: 0.61, cz: 0.18, rx: 0.096, ry: 0.088, bias: 0.26 },
         ]
       : variantSeed === 2
         ? [
-            // Variant 2: Twin-Turreted Horizon Cumulonimbus Massif (Ref 3 + Ref 7)
-            { cx: 0.15, cy: 0.18, cz: -0.05, r: 0.12, bias: -0.14 },
-            { cx: 0.29, cy: 0.21, cz: 0.03, r: 0.15, bias: -0.10 },
-            { cx: 0.46, cy: 0.22, cz: 0.06, r: 0.16, bias: -0.08 },
-            { cx: 0.64, cy: 0.21, cz: 0.04, r: 0.15, bias: -0.08 },
-            { cx: 0.80, cy: 0.18, cz: -0.03, r: 0.125, bias: -0.11 },
-            { cx: 0.25, cy: 0.36, cz: 0.08, r: 0.135, bias: -0.03 },
-            { cx: 0.39, cy: 0.42, cz: 0.14, r: 0.155, bias: 0.05 },
-            { cx: 0.57, cy: 0.39, cz: 0.13, r: 0.15, bias: 0.08 },
-            { cx: 0.72, cy: 0.35, cz: 0.11, r: 0.132, bias: 0.14 },
-            // Left & central soaring cauliflower turrets
-            { cx: 0.34, cy: 0.59, cz: 0.12, r: 0.128, bias: 0.14 },
-            { cx: 0.45, cy: 0.66, cz: 0.18, r: 0.136, bias: 0.24 },
-            { cx: 0.42, cy: 0.80, cz: 0.17, r: 0.094, bias: 0.34 },
-            { cx: 0.50, cy: 0.77, cz: 0.21, r: 0.088, bias: 0.35 },
+            // Variant 2: Twin-turreted horizon cumulus massif with flat atmospheric base
+            { cx: 0.16, cy: 0.20, cz: -0.05, rx: 0.145, ry: 0.095, bias: -0.15 },
+            { cx: 0.30, cy: 0.22, cz: 0.03, rx: 0.175, ry: 0.115, bias: -0.11 },
+            { cx: 0.47, cy: 0.23, cz: 0.06, rx: 0.190, ry: 0.125, bias: -0.09 },
+            { cx: 0.65, cy: 0.22, cz: 0.04, rx: 0.180, ry: 0.118, bias: -0.09 },
+            { cx: 0.81, cy: 0.20, cz: -0.03, rx: 0.145, ry: 0.092, bias: -0.13 },
+            { cx: 0.26, cy: 0.36, cz: 0.08, rx: 0.155, ry: 0.138, bias: -0.04 },
+            { cx: 0.40, cy: 0.42, cz: 0.14, rx: 0.175, ry: 0.158, bias: 0.06 },
+            { cx: 0.58, cy: 0.39, cz: 0.13, rx: 0.170, ry: 0.152, bias: 0.08 },
+            { cx: 0.73, cy: 0.35, cz: 0.11, rx: 0.150, ry: 0.132, bias: 0.14 },
+            // Left & central soaring billowing turrets
+            { cx: 0.35, cy: 0.58, cz: 0.12, rx: 0.140, ry: 0.132, bias: 0.14 },
+            { cx: 0.45, cy: 0.65, cz: 0.18, rx: 0.148, ry: 0.142, bias: 0.24 },
+            { cx: 0.43, cy: 0.78, cz: 0.17, rx: 0.106, ry: 0.100, bias: 0.34 },
+            { cx: 0.51, cy: 0.75, cz: 0.21, rx: 0.098, ry: 0.094, bias: 0.35 },
             // Secondary right turret
-            { cx: 0.65, cy: 0.55, cz: 0.16, r: 0.122, bias: 0.20 },
-            { cx: 0.70, cy: 0.67, cz: 0.19, r: 0.092, bias: 0.30 },
-            // Foreground crisp belly florets
-            { cx: 0.49, cy: 0.30, cz: 0.22, r: 0.115, bias: 0.06 },
-            { cx: 0.62, cy: 0.29, cz: 0.23, r: 0.108, bias: 0.12 },
+            { cx: 0.66, cy: 0.54, cz: 0.16, rx: 0.136, ry: 0.126, bias: 0.20 },
+            { cx: 0.70, cy: 0.66, cz: 0.19, rx: 0.104, ry: 0.098, bias: 0.30 },
+            // Foreground lower puffs
+            { cx: 0.49, cy: 0.31, cz: 0.22, rx: 0.135, ry: 0.110, bias: 0.06 },
+            { cx: 0.63, cy: 0.30, cz: 0.23, rx: 0.128, ry: 0.105, bias: 0.12 },
           ]
         : [
-            // Variant 3: Ref 7 Kiki Crisp Flat-Bottomed Mid-Sky Cumulus Billow
-            { cx: 0.16, cy: 0.24, cz: -0.02, r: 0.115, bias: -0.10 },
-            { cx: 0.29, cy: 0.26, cz: 0.04, r: 0.142, bias: -0.06 },
-            { cx: 0.46, cy: 0.27, cz: 0.08, r: 0.158, bias: -0.04 },
-            { cx: 0.63, cy: 0.26, cz: 0.06, r: 0.148, bias: -0.02 },
-            { cx: 0.78, cy: 0.24, cz: 0.01, r: 0.122, bias: -0.05 },
-            { cx: 0.26, cy: 0.39, cz: 0.09, r: 0.125, bias: 0.08 },
-            { cx: 0.41, cy: 0.45, cz: 0.15, r: 0.148, bias: 0.16 },
-            { cx: 0.56, cy: 0.48, cz: 0.18, r: 0.152, bias: 0.22 },
-            { cx: 0.70, cy: 0.40, cz: 0.14, r: 0.126, bias: 0.20 },
-            { cx: 0.48, cy: 0.61, cz: 0.17, r: 0.112, bias: 0.30 },
-            { cx: 0.58, cy: 0.63, cz: 0.21, r: 0.106, bias: 0.34 },
-            { cx: 0.53, cy: 0.70, cz: 0.20, r: 0.078, bias: 0.36 },
+            // Variant 3: Soft flat-bottomed mid-sky Kiki cumulus billow
+            { cx: 0.16, cy: 0.26, cz: -0.02, rx: 0.142, ry: 0.092, bias: -0.11 },
+            { cx: 0.30, cy: 0.28, cz: 0.04, rx: 0.172, ry: 0.115, bias: -0.07 },
+            { cx: 0.47, cy: 0.29, cz: 0.08, rx: 0.188, ry: 0.125, bias: -0.04 },
+            { cx: 0.64, cy: 0.28, cz: 0.06, rx: 0.176, ry: 0.118, bias: -0.02 },
+            { cx: 0.80, cy: 0.26, cz: 0.01, rx: 0.146, ry: 0.095, bias: -0.06 },
+            { cx: 0.27, cy: 0.39, cz: 0.09, rx: 0.148, ry: 0.126, bias: 0.08 },
+            { cx: 0.42, cy: 0.45, cz: 0.15, rx: 0.168, ry: 0.148, bias: 0.16 },
+            { cx: 0.57, cy: 0.48, cz: 0.18, rx: 0.172, ry: 0.152, bias: 0.22 },
+            { cx: 0.71, cy: 0.40, cz: 0.14, rx: 0.148, ry: 0.126, bias: 0.20 },
+            { cx: 0.48, cy: 0.60, cz: 0.17, rx: 0.126, ry: 0.116, bias: 0.30 },
+            { cx: 0.58, cy: 0.62, cz: 0.21, rx: 0.120, ry: 0.110, bias: 0.34 },
+            { cx: 0.53, cy: 0.69, cz: 0.20, rx: 0.092, ry: 0.084, bias: 0.36 },
           ]
 
+  // Soft metaball / volumetric puff accumulation eliminates polygonal bubble-wrap seams
   for (let p = 0; p < puffs.length; p++) {
     const pf = puffs[p]
-    const minX = Math.max(0, Math.floor((pf.cx - pf.r) * (size - 1)))
-    const maxX = Math.min(size - 1, Math.ceil((pf.cx + pf.r) * (size - 1)))
-    const minY = Math.max(0, Math.floor((1.0 - (pf.cy + pf.r)) * (size - 1)))
-    const maxY = Math.min(size - 1, Math.ceil((1.0 - (pf.cy - pf.r)) * (size - 1)))
-    const invR = 1.0 / pf.r
+    const padRx = pf.rx * 1.18
+    const padRy = pf.ry * 1.18
+    const minX = Math.max(0, Math.floor((pf.cx - padRx) * (size - 1)))
+    const maxX = Math.min(size - 1, Math.ceil((pf.cx + padRx) * (size - 1)))
+    const minY = Math.max(0, Math.floor((1.0 - (pf.cy + padRy)) * (size - 1)))
+    const maxY = Math.min(size - 1, Math.ceil((1.0 - (pf.cy - padRy)) * (size - 1)))
+    const invRx = 1.0 / padRx
+    const invRy = 1.0 / padRy
 
     for (let py = minY; py <= maxY; py++) {
       const v = 1.0 - py / (size - 1)
-      const dy = (v - pf.cy) * invR
+      const dy = (v - pf.cy) * invRy
       const dy2 = dy * dy
       if (dy2 >= 1.0) continue
       const row = py * size
       for (let px = minX; px <= maxX; px++) {
         const u = px / (size - 1)
-        const dx = (u - pf.cx) * invR
+        const dx = (u - pf.cx) * invRx
         const r2 = dx * dx + dy2
         if (r2 >= 1.0) continue
-        const dz = Math.sqrt(1.0 - r2)
-        const surfZ = pf.cz + dz * pf.r
+        const oneMinusR2 = 1.0 - r2
+        // Smooth quintic-like bell falloff for seamless overlapping cumulus billows
+        const falloff = oneMinusR2 * oneMinusR2
+        const depthWeight = falloff * (0.65 + (pf.cz + 0.12) * 2.2)
+        const dz = Math.sqrt(oneMinusR2)
         const idx = row + px
-        if (surfZ > zBuf[idx]) {
-          zBuf[idx] = surfZ
-          nxBuf[idx] = dx
-          nyBuf[idx] = dy
-          nzBuf[idx] = dz
-          rimDistBuf[idx] = 1.0 - Math.sqrt(r2)
-          lobeBiasBuf[idx] = pf.bias
-        }
+        densityBuf[idx] += falloff * 1.12
+        nxBuf[idx] += dx * depthWeight
+        nyBuf[idx] += dy * depthWeight
+        nzBuf[idx] += dz * depthWeight
+        biasBuf[idx] += pf.bias * depthWeight
+        weightBuf[idx] += depthWeight
       }
     }
   }
 
   const data = new Uint8Array(total * 4)
-  const baseCutV = variantSeed === 3 ? 0.19 : 0.125
-  // Upper-right Kazuo Oga sunlight vector on cauliflower domes
+  const baseCutV = variantSeed === 3 ? 0.21 : 0.145
+  // Upper-right Kazuo Oga sunlight vector on cumulus domes
   const lx = 0.48
-  const ly = 0.73
-  const lz = 0.49
+  const ly = 0.74
+  const lz = 0.47
 
   for (let py = 0; py < size; py++) {
     const v = 1.0 - py / (size - 1)
@@ -701,45 +705,66 @@ function createPainterlyCumulusCard(variantSeed: number): BakedCumulusCard {
     for (let px = 0; px < size; px++) {
       const idx = row + px
       const i4 = idx * 4
-      if (zBuf[idx] < -100.0) {
+      const rawDensity = densityBuf[idx]
+      if (rawDensity <= 0.004) {
         data[i4 + 3] = 0
         continue
       }
       const u = px / (size - 1)
-      const brush = sampleCpuGouacheFbm(u * 15.0 + variantSeed * 3.7, v * 15.0 - variantSeed * 2.3)
-      const baseLine = baseCutV + (brush - 0.5) * 0.022
-      if (v < baseLine - 0.028) {
+      const brushMacro = sampleCpuGouacheFbm(u * 7.5 + variantSeed * 3.7, v * 7.5 - variantSeed * 2.3)
+      const brushFine = sampleCpuGouacheFbm(u * 19.0 - variantSeed * 5.1, v * 19.0 + variantSeed * 4.3)
+      const wispNoise = (brushMacro - 0.5) * 0.26 + (brushFine - 0.5) * 0.14
+
+      // Soft flat atmospheric condensation base line with gentle painterly waviness
+      const baseLine = baseCutV + (brushMacro - 0.5) * 0.028
+      if (v < baseLine - 0.045) {
         data[i4 + 3] = 0
         continue
       }
 
-      const baseFade = Math.max(0.0, Math.min(1.0, (v - (baseLine - 0.028)) / 0.036))
-      const edgeCrisp = Math.max(0.0, Math.min(1.0, (rimDistBuf[idx] + (brush - 0.5) * 0.05) / 0.075))
-      const alpha = baseFade * edgeCrisp
+      const baseFade = lutSmoothstep(baseLine - 0.042, baseLine + 0.048, v)
+      // Soft-feathered outer contour alpha (no hard polygonal bubble-wrap edge!)
+      const edgeField = rawDensity + wispNoise * (0.42 + 0.38 * (1.0 - Math.min(1.0, rawDensity)))
+      const edgeSoft = lutSmoothstep(0.08, 0.58, edgeField)
+      // Gentle radial vignette near card edges so no texture border ever shows
+      const borderX = Math.min(u, 1.0 - u)
+      const borderY = Math.min(v, 1.0 - v)
+      const borderFade = lutSmoothstep(0.02, 0.09, Math.min(borderX, borderY))
+      const bakedAlpha = baseFade * edgeSoft * borderFade
 
-      const ndl = nxBuf[idx] * lx + nyBuf[idx] * ly + nzBuf[idx] * lz
-      const towerHeight = Math.max(0.0, Math.min(1.0, (v - baseCutV) / (0.88 - baseCutV)))
-      // Combine 3D cauliflower lobe normal, tower height, intrinsic lobe bias & flat-base grounding
+      if (bakedAlpha < 0.008) {
+        data[i4 + 3] = 0
+        continue
+      }
+
+      const invW = 1.0 / Math.max(weightBuf[idx], 0.0001)
+      let nx = nxBuf[idx] * invW
+      let ny = nyBuf[idx] * invW
+      let nz = nzBuf[idx] * invW
+      const nLen = Math.hypot(nx, ny, nz) || 1.0
+      nx /= nLen
+      ny /= nLen
+      nz /= nLen
+      const avgBias = biasBuf[idx] * invW
+
+      const ndl = nx * lx + ny * ly + nz * lz
+      const towerHeight = Math.max(0.0, Math.min(1.0, (v - baseCutV) / (0.86 - baseCutV)))
+      // Combine smooth billow normal, tower altitude, lobe bias & painterly brush modulation
       let shade =
-        0.38 * Math.max(0.0, Math.min(1.0, ndl * 0.78 + 0.25)) +
+        0.38 * Math.max(0.0, Math.min(1.0, ndl * 0.72 + 0.30)) +
         0.38 * towerHeight +
-        lobeBiasBuf[idx] +
-        (brush - 0.5) * 0.08
-      // Ground flat atmospheric base into Band 4 (#6f95b2)
-      const baseShadow = Math.max(0.0, Math.min(1.0, (v - baseLine) / 0.095))
-      shade = shade * (0.35 + 0.65 * baseShadow)
+        avgBias +
+        wispNoise * 0.32
+      // Ground flat atmospheric base smoothly into cool underside band
+      const baseShadow = lutSmoothstep(baseLine - 0.01, baseLine + 0.14, v)
+      shade = shade * (0.32 + 0.68 * baseShadow)
       shade = Math.max(0.0, Math.min(1.0, shade))
 
-      const foldDetail = Math.max(0.0, Math.min(1.0, nzBuf[idx] * 0.65 + brush * 0.35))
-      const grain = (foldDetail - 0.5) * 0.9
-
-      // Pre-bake exact Kazuo Oga silhouette alpha + 4-band gouache cel weights once at startup
-      const silhouette = alpha + grain * 0.065
-      const bakedAlpha = lutSmoothstep(0.38, 0.56, silhouette)
-      const celVal = shade + grain * 0.095
-      const stepBaseToFold = lutSmoothstep(0.22, 0.265, celVal)
-      const stepFoldToPearl = lutSmoothstep(0.46, 0.505, celVal)
-      const stepPearlToSun = lutSmoothstep(0.68, 0.725, celVal)
+      const celVal = shade + (brushFine - 0.5) * 0.08
+      // Soft-feathered 4-band Kazuo Oga gouache transitions (painterly wet-on-wet, never sharp stickers)
+      const stepBaseToFold = lutSmoothstep(0.18, 0.33, celVal)
+      const stepFoldToPearl = lutSmoothstep(0.42, 0.59, celVal)
+      const stepPearlToSun = lutSmoothstep(0.65, 0.81, celVal)
 
       data[i4] = Math.round(stepBaseToFold * 255)
       data[i4 + 1] = Math.round(stepFoldToPearl * 255)
@@ -772,17 +797,6 @@ function lutHash21(px: number, py: number): number {
   return lutFract((qx + d) * (qy + d))
 }
 
-function lutHash22(px: number, py: number): [number, number] {
-  const p3x = lutFract(px * 0.1031)
-  const p3y = lutFract(py * 0.1030)
-  const p3z = lutFract(px * 0.0973)
-  const d = p3x * (p3y + 33.33) + p3y * (p3z + 33.33) + p3z * (p3x + 33.33)
-  const ax = p3x + d
-  const ay = p3y + d
-  const az = p3z + d
-  return [lutFract((ax + ay) * az), lutFract((ax + az) * ay)]
-}
-
 function lutNoise2D(px: number, py: number): number {
   const ix = Math.floor(px)
   const iy = Math.floor(py)
@@ -813,7 +827,54 @@ function lutFbm3(px: number, py: number): number {
   return val
 }
 
-function lutSampleCauliflowerPuff(px: number, py: number, radiusScale: number): [number, number, number] {
+function lutWrapInt(i: number, period: number): number {
+  const m = i % period
+  return m < 0 ? m + period : m
+}
+
+function lutNoise2DPeriodicX(px: number, py: number, periodX: number): number {
+  const ix = Math.floor(px)
+  const iy = Math.floor(py)
+  const fx = px - ix
+  const fy = py - iy
+  const ux = fx * fx * (3.0 - 2.0 * fx)
+  const uy = fy * fy * (3.0 - 2.0 * fy)
+  const ix0 = lutWrapInt(ix, periodX)
+  const ix1 = lutWrapInt(ix + 1, periodX)
+  const a = lutHash21(ix0, iy)
+  const b = lutHash21(ix1, iy)
+  const c = lutHash21(ix0, iy + 1)
+  const d = lutHash21(ix1, iy + 1)
+  return (a + (b - a) * ux) * (1.0 - uy) + (c + (d - c) * ux) * uy
+}
+
+function lutFbm3PeriodicX(px: number, py: number, periodX: number): number {
+  let val = 0.0
+  let amp = 0.52
+  let qx = px
+  let qy = py
+  let p = periodX
+  for (let i = 0; i < 3; i++) {
+    val += amp * lutNoise2DPeriodicX(qx, qy, p)
+    qx = qx * 2.0
+    qy = qy * 2.05 + 13.7 * (i + 1)
+    p = p * 2
+    amp *= 0.5
+  }
+  return val
+}
+
+// Zero-allocation scratch outputs for high-res 2048x256 cathedral LUT bake
+let _puffOutH = 0.0
+let _puffOutNx = 0.0
+let _puffOutNy = 1.0
+
+function lutSampleCauliflowerPuffPeriodicX(
+  px: number,
+  py: number,
+  periodX: number,
+  radiusScale: number
+): void {
   const ipx = Math.floor(px)
   const ipy = Math.floor(py)
   const fpx = px - ipx
@@ -822,8 +883,19 @@ function lutSampleCauliflowerPuff(px: number, py: number, radiusScale: number): 
   let bestNx = 0.0
   let bestNy = 1.0
   for (let j = -1; j <= 1; j++) {
+    const cyCell = ipy + j
     for (let i = -1; i <= 1; i++) {
-      const [rx, ry] = lutHash22(ipx + i, ipy + j)
+      const cxCell = lutWrapInt(ipx + i, periodX)
+      const p3x = lutFract(cxCell * 0.1031)
+      const p3y = lutFract(cyCell * 0.1030)
+      const p3z = lutFract(cxCell * 0.0973)
+      const d = p3x * (p3y + 33.33) + p3y * (p3z + 33.33) + p3z * (p3x + 33.33)
+      const ax = p3x + d
+      const ay = p3y + d
+      const az = p3z + d
+      const rx = lutFract((ax + ay) * az)
+      const ry = lutFract((ax + az) * ay)
+
       const cx = i + 0.5 + (rx - 0.5) * 0.72
       const cy = j + 0.5 + (ry - 0.5) * 0.72
       const rad = Math.max(0.05, radiusScale * (0.76 + 0.44 * lutFract(rx * 7.13 + ry * 3.71)))
@@ -837,7 +909,9 @@ function lutSampleCauliflowerPuff(px: number, py: number, radiusScale: number): 
       }
     }
   }
-  return [Math.sqrt(Math.max(0.0, bestHeight)), bestNx, bestNy]
+  _puffOutH = Math.sqrt(Math.max(0.0, bestHeight))
+  _puffOutNx = bestNx
+  _puffOutNy = bestNy
 }
 
 function lutSmoothstep(e0: number, e1: number, x: number): number {
@@ -846,17 +920,23 @@ function lutSmoothstep(e0: number, e1: number, x: number): number {
 }
 
 /**
- * Pre-bakes the 360-degree Kazuo Oga cumulonimbus cathedral LUT (`512x128`) so `balanced`/`fast`
- * sky rendering replaces ~66 procedural FBM/Voronoi calls per pixel with 1 single texture tap.
+ * Pre-bakes the 360-degree Kazuo Oga cumulonimbus cathedral LUT (`2048x256`) using monotonic
+ * periodic azimuth coordinates (`az / 2π`) so distant cumulus towers stay crisp at all bearings
+ * with zero horizontal smear or wrap seams.
  */
 function getSharedSkyCathedralLutTexture(): THREE.DataTexture {
   if (cachedSkyCathedralLut) return cachedSkyCathedralLut
-  const W = 512
-  const H = 128
+  const W = 2048
+  const H = 256
   const data = new Uint8Array(W * H * 4)
 
+  const macroPeriod = 14
+  const floretPeriod = 30
+  const brushPeriod = 60
+
   for (let x = 0; x < W; x++) {
-    const az = ((x + 0.5) / W - 0.5) * Math.PI * 2.0
+    const azNorm = (x + 0.5) / W // monotonic [0..1) === az / 2π + 0.5
+    const az = (azNorm - 0.5) * Math.PI * 2.0
     const hx = Math.cos(az)
     const hz = Math.sin(az)
 
@@ -866,39 +946,48 @@ function getSharedSkyCathedralLutTexture(): THREE.DataTexture {
     const lowHorizonBank = lutFbm3(hx * 6.4 - 3.2, hz * 6.4 + 8.4)
     const towerTopElev =
       0.055 +
-      lutSmoothstep(0.36, 0.78, cathedralMass) * 0.26 +
-      lutSmoothstep(0.46, 0.84, cathedralSpire) * 0.21 +
+      lutSmoothstep(0.36, 0.78, cathedralMass) * 0.25 +
+      lutSmoothstep(0.46, 0.84, cathedralSpire) * 0.20 +
       lutSmoothstep(0.42, 0.75, lowHorizonBank) * 0.065
-    const arcCoord = (hx * 0.82 - hz * 0.57) * 4.2 + (hx * 0.57 + hz * 0.82) * 2.9
-    const massGate = lutSmoothstep(0.34, 0.54, Math.max(cathedralMass, lowHorizonBank * 0.92))
+    const massGate = lutSmoothstep(0.34, 0.55, Math.max(cathedralMass, lowHorizonBank * 0.92))
+
+    const uv1x = azNorm * macroPeriod
+    const uv2x = azNorm * floretPeriod + 4.7
+    const uv3x = azNorm * brushPeriod + 9.1
 
     for (let y = 0; y < H; y++) {
       const elev = 0.006 + ((y + 0.5) / H) * 0.574
-      const uv1x = arcCoord * 1.55
       const uv1y = elev * 8.2
-      const uv2x = arcCoord * 3.35 + 4.7
       const uv2y = elev * 17.5 - 2.3
 
-      const puffMacro = lutSampleCauliflowerPuff(uv1x, uv1y, 0.86)
-      const puffFloret = lutSampleCauliflowerPuff(uv2x, uv2y, 0.78)
-      const brushTooth = lutFbm3(uv2x * 2.8 + 9.1, uv2y * 2.8 - 4.4) - 0.5
+      lutSampleCauliflowerPuffPeriodicX(uv1x, uv1y, macroPeriod, 0.88)
+      const mH = _puffOutH
+      const mNx = _puffOutNx
+      const mNy = _puffOutNy
+
+      lutSampleCauliflowerPuffPeriodicX(uv2x, uv2y, floretPeriod, 0.80)
+      const fH = _puffOutH
+      const fNx = _puffOutNx
+      const fNy = _puffOutNy
+
+      const brushTooth = lutFbm3PeriodicX(uv3x, uv2y * 2.4 - 4.4, brushPeriod) - 0.5
 
       const heightRatio = elev / Math.max(towerTopElev, 0.06)
       const caulDensity =
         (1.0 - heightRatio) * 0.68 +
-        puffMacro[0] * 0.44 +
-        puffFloret[0] * 0.2 +
-        brushTooth * 0.045
-      const baseCond = lutSmoothstep(0.01, 0.032 + brushTooth * 0.008, elev)
-      const cathedralMask = lutSmoothstep(0.47, 0.52, caulDensity) * baseCond * massGate
+        mH * 0.44 +
+        fH * 0.20 +
+        brushTooth * 0.055
+      const baseCond = lutSmoothstep(0.01, 0.038 + brushTooth * 0.009, elev)
+      const cathedralMask = lutSmoothstep(0.43, 0.56, caulDensity) * baseCond * massGate
 
-      const combNx = puffMacro[1] + (puffFloret[1] - puffMacro[1]) * 0.36
-      const combNy = puffMacro[2] + (puffFloret[2] - puffMacro[2]) * 0.36
+      const combNx = mNx + (fNx - mNx) * 0.36
+      const combNy = mNy + (fNy - mNy) * 0.36
       const len2 = Math.min(0.92, Math.max(0.0, combNx * combNx + combNy * combNy))
       const nz = Math.sqrt(Math.max(0.08, 1.0 - len2))
       const crownHeightWeight = Math.max(
         0.0,
-        Math.min(1.0, (elev - 0.03) / Math.max(towerTopElev - 0.02, 0.08)),
+        Math.min(1.0, (elev - 0.03) / Math.max(towerTopElev - 0.02, 0.08))
       )
       const baseCel =
         0.34 +
@@ -1079,23 +1168,23 @@ function createSkyDomeMaterial(
             float baseGroundWeight = smoothstep(0.014, 0.078, elev);
             float celField = (skyLut.b + combN2X * sunSideAlign * 0.52 * 0.42) * (0.34 + 0.66 * baseGroundWeight);
 
-            // Stepped 4-band Kazuo Oga gouache cel-shading:
-            // Band 4 (#6f95b2 base) -> Band 3 (#96b8cf periwinkle fold) -> Band 2 (#dfeff3 pearl-aqua) -> Band 1 (#fffef5 sunlit crown)
-            float stepBaseToFold = smoothstep(0.24, 0.29, celField);
-            float stepFoldToPearl = smoothstep(0.49, 0.54, celField);
-            float stepPearlToSun = smoothstep(0.71, 0.76, celField);
+            // Soft-stepped 4-band Kazuo Oga gouache cel-shading
+            float stepBaseToFold = smoothstep(0.20, 0.33, celField);
+            float stepFoldToPearl = smoothstep(0.44, 0.58, celField);
+            float stepPearlToSun = smoothstep(0.67, 0.80, celField);
 
             vec3 cloudCol = mix(uCloudUndersideTint, uCloudPeriwinkleTint, stepBaseToFold);
             cloudCol = mix(cloudCol, uCloudPearlTint, stepFoldToPearl);
             cloudCol = mix(cloudCol, uCloudTopTint, stepPearlToSun);
 
-            // Subtle warm solar rim on sunlit cauliflower crowns without washing out 4-band steps
-            float sunRim = pow(sunCos, 4.0) * stepPearlToSun * (0.25 + 0.75 * uDayFactor);
+            // Subtle warm solar rim on sunlit crowns (attenuated at night so clouds never glow lavender)
+            float sunRim = pow(sunCos, 4.0) * stepPearlToSun * smoothstep(0.15, 0.75, uDayFactor);
             cloudCol += uSunColor * sunRim * 0.08;
 
-            // Gentle atmospheric horizon grounding at the very lowest 2 degrees
-            cloudCol = mix(mix(uSkyHorizonColor, cloudCol, 0.58), cloudCol, smoothstep(0.008, 0.055, elev));
-            skyCol = mix(skyCol, cloudCol, clamp(cathedralMask * uCloudOpacityScale, 0.0, 0.98));
+            // Gentle atmospheric horizon grounding at the very lowest degrees
+            cloudCol = mix(mix(uSkyHorizonColor, cloudCol, 0.52), cloudCol, smoothstep(0.008, 0.065, elev));
+            float nightCloudOpacity = mix(0.58, 1.0, smoothstep(0.08, 0.45, uDayFactor));
+            skyCol = mix(skyCol, cloudCol, clamp(cathedralMask * uCloudOpacityScale * nightCloudOpacity, 0.0, 0.94));
           }
         }
 
@@ -1123,9 +1212,10 @@ function createCumulusCloudMaterial(
     uCloudPearlTint: { value: cloudPearlTint },
     uCloudPeriwinkleTint: { value: cloudPeriwinkleTint },
     uCloudUndersideTint: { value: cloudUndersideTint },
-    uCloudAlphaScale: { value: 0.975 },
+    uCloudAlphaScale: { value: 0.86 },
     uSunRimTint: { value: new THREE.Color('#fff3d1') },
     uLightningBoost: { value: new THREE.Color(0, 0, 0) },
+    uSkyTieColor: { value: new THREE.Color('#64bbd8') },
   }
   bindSharedGhibliUniforms(uniforms, sharedUniforms)
 
@@ -1145,13 +1235,13 @@ function createCumulusCloudMaterial(
       void main() {
         vUv = uv;
         vec4 wp = modelMatrix * vec4(position, 1.0);
-        // Evaluate smoothly-varying solar rim & distant horizon tie-in per vertex (12 verts vs 500k pixels)
+        // Evaluate smoothly-varying solar rim & distant horizon tie-in per vertex
         vec3 viewDir = normalize(wp.xyz - cameraPosition);
         float sunDot = max(dot(viewDir, normalize(uSunDirection)), 0.0);
         float sunDot2 = sunDot * sunDot;
         vSunRim = sunDot2 * sunDot2;
         float dist = length(wp.xz - cameraPosition.xz);
-        vHorizonBlend = smoothstep(2100.0, 3400.0, dist) * 0.16;
+        vHorizonBlend = smoothstep(2000.0, 3400.0, dist) * 0.24;
         gl_Position = projectionMatrix * viewMatrix * wp;
       }
     `,
@@ -1167,21 +1257,24 @@ function createCumulusCloudMaterial(
       uniform float uCloudAlphaScale;
       uniform vec3 uSunRimTint;
       uniform vec3 uLightningBoost;
-      uniform vec3 uSkyHorizonColor;
+      uniform vec3 uSkyTieColor;
 
       void main() {
-        // 1-tap pre-baked Kazuo Oga 4-band gouache cumulus billboard (zero per-pixel FBM/smoothstep/pow!)
+        // 1-tap pre-baked soft-feathered Kazuo Oga 4-band gouache cumulus billow (zero per-pixel smoothstep!)
         vec4 tex = texture2D(uCloudMap, vUv);
-        float alpha = min(tex.a * uCloudAlphaScale, 0.99);
-        if (alpha < 0.02) discard;
+        float alpha = min(tex.a * uCloudAlphaScale, 0.92);
+        if (alpha < 0.012) discard;
 
         vec3 cloudCol = mix(uCloudUndersideTint, uCloudPeriwinkleTint, tex.r);
         cloudCol = mix(cloudCol, uCloudPearlTint, tex.g);
         cloudCol = mix(cloudCol, uCloudTopTint, tex.b);
 
-        cloudCol += uSunRimTint * (0.04 + 0.10 * tex.b) * vSunRim;
+        // Warm sunlight crown rim scaled on CPU via uSunRimTint (zero glow at night)
+        cloudCol += uSunRimTint * (0.03 + 0.09 * tex.b) * vSunRim;
         cloudCol += uLightningBoost * tex.g;
-        cloudCol = mix(cloudCol, uSkyHorizonColor, vHorizonBlend * (1.0 - tex.b * 0.78));
+
+        // Soft sky tie-in pre-mixed on CPU via uSkyTieColor (zero per-pixel mix)
+        cloudCol = mix(cloudCol, uSkyTieColor, vHorizonBlend * (1.0 - tex.b * 0.65));
 
         vec3 over = max(cloudCol - vec3(0.97), vec3(0.0));
         cloudCol = min(cloudCol, vec3(0.97) + over / (vec3(1.0) + over * 2.5));
@@ -1902,8 +1995,9 @@ export function createNaHangSkyAndLighting(options: SkyAndLightingOptions): SkyA
 
     // Cumulus Cloud uniforms & gentle horizon drift (skip CPU transform work when hidden on balanced/fast)
     if (cloudsGroup.visible) {
-      const cloudAlphaScale = Math.min(1.0, currentState.cloudOpacityScale * 1.06)
-      const sunRimWeight = 0.3 + 0.7 * currentState.dayFactor
+      const nightAlphaFade = 0.56 + 0.44 * lutSmoothstep(0.08, 0.45, currentState.dayFactor)
+      const cloudAlphaScale = Math.min(0.92, currentState.cloudOpacityScale * 0.90 * nightAlphaFade)
+      const sunRimWeight = lutSmoothstep(0.16, 0.72, currentState.dayFactor)
       const lightScale = lightningFlash * 0.5
       for (let m = 0; m < cloudMaterials.length; m++) {
         const cm = cloudMaterials[m]
@@ -1920,6 +2014,9 @@ export function createNaHangSkyAndLighting(options: SkyAndLightingOptions): SkyA
           0.84 * lightScale,
           1.0 * lightScale
         )
+        ;(cm.uniforms.uSkyTieColor.value as THREE.Color)
+          .copy(currentState.skyHorizon)
+          .lerp(currentState.skyZenith, 0.32)
       }
 
       const driftScale = 0.45 + currentState.windStrength * 1.35

@@ -37,6 +37,7 @@ namespace FreeGuy.Atmosphere
         private static readonly int IdSkyLutReady = Shader.PropertyToID("_FreeGuySkyLutReady");
         private static Texture2D _sharedSkyCathedralLut;
         private static Texture2D _sharedVoronoiLut;
+        private static Texture2D _sharedNoiseLut;
 
         // Overcast monsoon slate-jade desaturation targets (sRGB)
         private static readonly Color OvercastSlateZenith = SrgbHex(0x4A, 0x5F, 0x78);
@@ -47,23 +48,26 @@ namespace FreeGuy.Atmosphere
 
         [SerializeField] private Light directionalSunLight;
         [SerializeField] private ParticleSystem rainParticleSystem;
-        [SerializeField] private Texture2D noiseLutTexture;
+        [SerializeField] private Texture2D noiseLutTexture = null;
+        [SerializeField] private Texture2D skyCathedralLutTexture = null;
+        [SerializeField] private Texture2D voronoiLutTexture = null;
         [SerializeField] private float riverBaseY = 42.0f;
 
         private string _diurnalPreset = "day";
         private string _weatherPreset = "clear";
 
         // sRGB state converted cleanly to Linear when pushing global shader vectors
+        // Calibrated directly to official Studio Ghibli stills (The Wind Rises #24, Howl #48/#09, Ponyo #41)
         private Vector3 _sunDir = new Vector3(0.54f, 0.72f, 0.43f).normalized;
-        private Color _sunColor = SrgbHex(0xFF, 0xF3, 0xD1);
-        private float _sunLightIntensity = 1.32f;
-        private Color _skyZenith = SrgbHex(0x21, 0x72, 0xCC);
-        private Color _skyMid = SrgbHex(0x5D, 0xB4, 0xF0);
-        private Color _skyHorizon = SrgbHex(0xD2, 0xF0, 0xF7);
-        private Color _hemiSky = SrgbHex(0x6E, 0xC2, 0xF7);
-        private Color _hemiGround = SrgbHex(0x3D, 0x87, 0x68);
-        private Color _cloudTop = SrgbHex(0xFF, 0xFD, 0xF6);
-        private Color _cloudUnderside = SrgbHex(0x94, 0xAE, 0xE0);
+        private Color _sunColor = SrgbHex(0xFF, 0xF7, 0xDE);
+        private float _sunLightIntensity = 1.42f;
+        private Color _skyZenith = SrgbHex(0x00, 0x7D, 0xB5);
+        private Color _skyMid = SrgbHex(0x2B, 0xA3, 0xD4);
+        private Color _skyHorizon = SrgbHex(0x9C, 0xD6, 0xEC);
+        private Color _hemiSky = SrgbHex(0x6E, 0xBC, 0xE0);
+        private Color _hemiGround = SrgbHex(0x43, 0x88, 0x66);
+        private Color _cloudTop = SrgbHex(0xFA, 0xFB, 0xF5);
+        private Color _cloudUnderside = SrgbHex(0x8B, 0xA4, 0xD0);
 
         private float _dayFactor = 1.0f;
         private float _wetness = 0.0f;
@@ -83,10 +87,10 @@ namespace FreeGuy.Atmosphere
         private float _lightningFlash = 0.0f;
 
         private bool _searchedDirectionalLight;
+        private bool _checkedLegacyCloudRing;
         private Transform _rainFollowTransform;
         private Material _runtimeRainMaterial;
         private bool _noiseLutBound;
-        private Texture2D _runtimeFallbackNoiseLut;
         private bool _staticGlobalsDirty = true;
         private float _lastPushedLightningFlash = -1.0f;
 
@@ -104,42 +108,73 @@ namespace FreeGuy.Atmosphere
         private void Awake()
         {
             EnsureNoiseLutBound();
+            HideLegacyLowPolyCloudRing();
             ApplyPresets(_diurnalPreset, _weatherPreset);
+        }
+
+        private void HideLegacyLowPolyCloudRing()
+        {
+            if (_checkedLegacyCloudRing)
+            {
+                return;
+            }
+            _checkedLegacyCloudRing = true;
+            // Disable renderer on the legacy faceted low-poly CumulusCloudRing_28 marshmallow mesh so
+            // our towering 2048x512 painterly sky-dome cumulus cathedrals & cirrus wisps shine unobstructed
+            // (disabling MeshRenderer instead of SetActive preserves SimulationBridgeController tier toggles cleanly).
+            GameObject cloudRing = GameObject.Find("CumulusCloudRing_28");
+            if (cloudRing != null && cloudRing.TryGetComponent(out Renderer cloudRenderer))
+            {
+                cloudRenderer.enabled = false;
+            }
         }
 
         public void EnsureNoiseLutBound()
         {
-            if (_sharedSkyCathedralLut == null)
+            // Upgrade to 2048x512 SkyCathedral LUT if serialized texture is missing or legacy 256px height
+            Texture2D skyLut = (skyCathedralLutTexture != null && skyCathedralLutTexture.height >= 512)
+                ? skyCathedralLutTexture
+                : _sharedSkyCathedralLut;
+            if (skyLut == null)
             {
                 _sharedSkyCathedralLut = BuildSkyCathedralLutTexture();
+                skyLut = _sharedSkyCathedralLut;
             }
-            if (_sharedSkyCathedralLut != null)
+            if (skyLut != null)
             {
-                Shader.SetGlobalTexture(IdSkyCathedralLut, _sharedSkyCathedralLut);
+                Shader.SetGlobalTexture(IdSkyCathedralLut, skyLut);
                 Shader.SetGlobalFloat(IdSkyLutReady, 1.0f);
             }
 
-            if (_sharedVoronoiLut == null)
+            // Upgrade to 512x512 mipmapped Trilinear Voronoi LUT (R=softF1, G=softF2-F1 ridge, B=caustic lobe, A=cellHash)
+            Texture2D vorLut = (voronoiLutTexture != null && voronoiLutTexture.width >= 512 && voronoiLutTexture.mipmapCount > 1)
+                ? voronoiLutTexture
+                : _sharedVoronoiLut;
+            if (vorLut == null)
             {
                 _sharedVoronoiLut = BuildSeamlessVoronoiLutTexture();
+                vorLut = _sharedVoronoiLut;
             }
-            if (_sharedVoronoiLut != null)
+            if (vorLut != null)
             {
-                Shader.SetGlobalTexture(IdVoronoiLut, _sharedVoronoiLut);
+                Shader.SetGlobalTexture(IdVoronoiLut, vorLut);
                 Shader.SetGlobalFloat(IdVoronoiLutReady, 1.0f);
             }
 
-            if (_noiseLutBound && noiseLutTexture != null)
+            // Upgrade to 512x512 mipmapped Trilinear Noise LUT (R=Value, G=3-oct FBM, B=paper tooth+bristle, A=5-oct FBM)
+            // Always supersede legacy 256x256 or non-mipmapped serialized noise_lut.png assets!
+            bool hasUpgradedNoise = noiseLutTexture != null && noiseLutTexture.width >= 512 && noiseLutTexture.mipmapCount > 1;
+            if (_noiseLutBound && hasUpgradedNoise)
             {
                 return;
             }
-            if (noiseLutTexture == null)
+            if (!hasUpgradedNoise)
             {
-                if (_runtimeFallbackNoiseLut == null)
+                if (_sharedNoiseLut == null)
                 {
-                    _runtimeFallbackNoiseLut = BuildSeamlessNoiseLutTexture();
+                    _sharedNoiseLut = BuildSeamlessNoiseLutTexture();
                 }
-                noiseLutTexture = _runtimeFallbackNoiseLut;
+                noiseLutTexture = _sharedNoiseLut;
             }
             if (noiseLutTexture != null)
             {
@@ -151,18 +186,6 @@ namespace FreeGuy.Atmosphere
 
         private void OnDestroy()
         {
-            if (_runtimeFallbackNoiseLut != null)
-            {
-                if (Application.isPlaying)
-                {
-                    Destroy(_runtimeFallbackNoiseLut);
-                }
-                else
-                {
-                    DestroyImmediate(_runtimeFallbackNoiseLut);
-                }
-                _runtimeFallbackNoiseLut = null;
-            }
             if (_runtimeRainMaterial != null)
             {
                 if (Application.isPlaying)
@@ -226,53 +249,56 @@ namespace FreeGuy.Atmosphere
             switch (_diurnalPreset)
             {
                 case "dawn":
-                    // Warm peach-rose horizon + periwinkle sky + gentle morning valley mist
-                    _sunDir = new Vector3(0.78f, 0.31f, 0.32f).normalized;
-                    _sunColor = SrgbHex(0xFF, 0xC8, 0x96);
-                    baseSunIntensity = 1.08f;
-                    _skyZenith = SrgbHex(0x2C, 0x62, 0xAB);
-                    _skyMid = SrgbHex(0x6E, 0xA8, 0xDE);
-                    _skyHorizon = SrgbHex(0xFF, 0xD2, 0xB3);
-                    _hemiSky = SrgbHex(0x7A, 0xB2, 0xEB);
-                    _hemiGround = SrgbHex(0x3B, 0x73, 0x62);
-                    _cloudTop = SrgbHex(0xFF, 0xEF, 0xE0);
-                    _cloudUnderside = SrgbHex(0x8D, 0xA4, 0xD4);
-                    _dayFactor = 0.72f;
-                    baseStar = 0.10f;
-                    baseNocturnal = 0.32f;
-                    baseMist = 0.14f;
+                    // Luminous pastel peach-rose-gold horizon (#F7D9C2) melting into crisp periwinkle-azure zenith
+                    _sunDir = new Vector3(0.78f, 0.30f, 0.32f).normalized;
+                    _sunColor = SrgbHex(0xFF, 0xE4, 0xBA);
+                    baseSunIntensity = 1.32f;
+                    _skyZenith = SrgbHex(0x43, 0x76, 0xBE);
+                    _skyMid = SrgbHex(0x9E, 0xC4, 0xE6);
+                    _skyHorizon = SrgbHex(0xF7, 0xD9, 0xC2);
+                    _hemiSky = SrgbHex(0x96, 0xBD, 0xE6);
+                    _hemiGround = SrgbHex(0x4B, 0x85, 0x6E);
+                    _cloudTop = SrgbHex(0xFF, 0xF2, 0xE6);
+                    _cloudUnderside = SrgbHex(0x92, 0xA8, 0xD6);
+                    _dayFactor = 0.78f;
+                    baseStar = 0.08f;
+                    baseNocturnal = 0.28f;
+                    baseMist = 0.09f;
                     break;
 
                 case "golden_sunset":
-                    // Luminous apricot-gold sunlit crowns contrasting against cool cobalt-cerulean shadows
-                    _sunDir = new Vector3(-0.75f, 0.28f, -0.48f).normalized;
-                    _sunColor = SrgbHex(0xFF, 0xB6, 0x64);
-                    baseSunIntensity = 1.18f;
-                    _skyZenith = SrgbHex(0x1F, 0x50, 0x9C);
-                    _skyMid = SrgbHex(0x56, 0x88, 0xCC);
-                    _skyHorizon = SrgbHex(0xFF, 0xAD, 0x73);
-                    _hemiSky = SrgbHex(0x6A, 0x9B, 0xE6);
-                    _hemiGround = SrgbHex(0x35, 0x69, 0x63);
-                    _cloudTop = SrgbHex(0xFF, 0xE0, 0xBA);
-                    _cloudUnderside = SrgbHex(0x7F, 0x93, 0xC7);
-                    _dayFactor = 0.62f;
-                    baseStar = 0.14f;
-                    baseNocturnal = 0.56f;
-                    baseMist = 0.05f;
+                    // Radiant Miyazaki Golden Hour (When Marnie Was There #21 / Spirited Away #43):
+                    // Zenith #5872A7 -> Mid Rose #D0908E -> Horizon Apricot #F4C18F + glowing #FDEDBC honey sun!
+                    // Elevated sun & ambient energy ensures the valley glows golden-honey (never dim/overcast).
+                    _sunDir = new Vector3(-0.74f, 0.30f, -0.46f).normalized;
+                    _sunColor = SrgbHex(0xFF, 0xD4, 0x8C);
+                    baseSunIntensity = 1.48f;
+                    _skyZenith = SrgbHex(0x58, 0x72, 0xA7);
+                    _skyMid = SrgbHex(0xD0, 0x90, 0x8E);
+                    _skyHorizon = SrgbHex(0xF4, 0xC1, 0x8F);
+                    _hemiSky = SrgbHex(0xB8, 0x9E, 0xC4);
+                    _hemiGround = SrgbHex(0x6B, 0x78, 0x58);
+                    _cloudTop = SrgbHex(0xE0, 0xAF, 0x95);
+                    _cloudUnderside = SrgbHex(0x61, 0x77, 0xC2);
+                    _dayFactor = 0.66f;
+                    baseStar = 0.16f;
+                    baseNocturnal = 0.58f;
+                    baseMist = 0.06f;
                     break;
 
                 case "night":
-                    // Moonlit indigo Studio Ghibli night — rich cerulean-indigo, never pitch-black #000000!
+                    // Velvety moonlit indigo Studio Ghibli night (Marnie #22 #17496F / Spirited Away #11 #2B2A2F)
+                    // Keeps P05 shadow floor >= 11% with rich moonlit indigo-teal — never pitch-black #000000!
                     _sunDir = new Vector3(-0.46f, 0.64f, 0.61f).normalized;
-                    _sunColor = SrgbHex(0x8F, 0xB4, 0xE8);
-                    baseSunIntensity = 0.36f;
-                    _skyZenith = SrgbHex(0x0E, 0x1F, 0x40);
-                    _skyMid = SrgbHex(0x1A, 0x35, 0x63);
-                    _skyHorizon = SrgbHex(0x2A, 0x4D, 0x7A);
-                    _hemiSky = SrgbHex(0x32, 0x56, 0x8F);
-                    _hemiGround = SrgbHex(0x1C, 0x33, 0x33);
-                    _cloudTop = SrgbHex(0x64, 0x82, 0xB0);
-                    _cloudUnderside = SrgbHex(0x2D, 0x42, 0x6B);
+                    _sunColor = SrgbHex(0x9C, 0xC2, 0xEE);
+                    baseSunIntensity = 0.42f;
+                    _skyZenith = SrgbHex(0x1A, 0x26, 0x3C);
+                    _skyMid = SrgbHex(0x17, 0x49, 0x6F);
+                    _skyHorizon = SrgbHex(0x2A, 0x5C, 0x82);
+                    _hemiSky = SrgbHex(0x31, 0x5C, 0x8A);
+                    _hemiGround = SrgbHex(0x1A, 0x35, 0x3B);
+                    _cloudTop = SrgbHex(0x6C, 0x8C, 0xB8);
+                    _cloudUnderside = SrgbHex(0x28, 0x39, 0x5B);
                     _dayFactor = 0.06f;
                     baseStar = 1.0f;
                     baseNocturnal = 1.0f;
@@ -280,17 +306,18 @@ namespace FreeGuy.Atmosphere
                     break;
 
                 default: // "day"
-                    // Radiant Miyazaki summer sky: deep cerulean-cobalt (#2172cc) -> azure (#5db4f0) -> creamy-aqua (#d2f0f7)
+                    // Unmistakably vibrant Miyazaki cerulean summer sky (The Wind Rises #24 / Howl #48):
+                    // Deep Cerulean Zenith #007DB5 -> Rich Mid #2BA3D4 -> Crisp Luminous Horizon #9CD6EC!
                     _sunDir = new Vector3(0.54f, 0.72f, 0.43f).normalized;
-                    _sunColor = SrgbHex(0xFF, 0xF3, 0xD1);
-                    baseSunIntensity = 1.32f;
-                    _skyZenith = SrgbHex(0x21, 0x72, 0xCC);
-                    _skyMid = SrgbHex(0x5D, 0xB4, 0xF0);
-                    _skyHorizon = SrgbHex(0xD2, 0xF0, 0xF7);
-                    _hemiSky = SrgbHex(0x6E, 0xC2, 0xF7);
-                    _hemiGround = SrgbHex(0x3D, 0x87, 0x68);
-                    _cloudTop = SrgbHex(0xFF, 0xFD, 0xF6);
-                    _cloudUnderside = SrgbHex(0x94, 0xAE, 0xE0);
+                    _sunColor = SrgbHex(0xFF, 0xF7, 0xDE);
+                    baseSunIntensity = 1.42f;
+                    _skyZenith = SrgbHex(0x00, 0x7D, 0xB5);
+                    _skyMid = SrgbHex(0x2B, 0xA3, 0xD4);
+                    _skyHorizon = SrgbHex(0x9C, 0xD6, 0xEC);
+                    _hemiSky = SrgbHex(0x6E, 0xBC, 0xE0);
+                    _hemiGround = SrgbHex(0x43, 0x88, 0x66);
+                    _cloudTop = SrgbHex(0xFA, 0xFB, 0xF5);
+                    _cloudUnderside = SrgbHex(0x8B, 0xA4, 0xD0);
                     _dayFactor = 1.0f;
                     baseStar = 0.0f;
                     baseNocturnal = 0.0f;
@@ -318,15 +345,16 @@ namespace FreeGuy.Atmosphere
                     break;
 
                 case "morning_valley_mist":
+                    // Airy poetic Dawn Mist: cut foreground veil by ~50% & keep sky pastel (zero muddy grey-tan!)
                     _windStrength = 0.24f;
                     _windDir = new Vector2(0.76f, 0.65f).normalized;
-                    weatherMist = 0.82f;
-                    _wetness = 0.18f;
+                    weatherMist = 0.42f;
+                    _wetness = 0.14f;
                     _rainIntensity = 0.0f;
                     _rainbowIntensity = 0.0f;
                     _cloudCoverageScale = 0.96f;
-                    _overcastDesat = 0.16f;
-                    sunAtten = 0.88f;
+                    _overcastDesat = 0.04f;
+                    sunAtten = 0.96f;
                     _lightningChance = 0.0f;
                     break;
 
@@ -666,34 +694,66 @@ namespace FreeGuy.Atmosphere
             }
         }
 
-        public static Texture2D BuildSeamlessNoiseLutTexture()
+        /// <summary>
+        /// Bakes a seamless 512x512 mipmapped Trilinear Noise LUT (period = 32 -> UV = p * 0.03125):
+        ///   R = smooth low-frequency quintic Value/Perlin noise
+        ///   G = 3-octave painterly FBM
+        ///   B = crisp high-frequency cold-press watercolor paper tooth + directional dry-brush bristle grain
+        ///   A = 5-octave multi-scale detail FBM
+        /// </summary>
+        public static Texture2D BuildSeamlessNoiseLutTexture(bool keepReadable = false)
         {
-            const int size = 256;
-            const float period = 32.0f;
+            const int size = 512;
+            const float invSize = 1.0f / size;
 
-            Texture2D tex = new Texture2D(size, size, TextureFormat.RGBA32, mipChain: false, linear: true)
+            Texture2D tex = new Texture2D(size, size, TextureFormat.RGBA32, mipChain: true, linear: true)
             {
-                name = "FreeGuy_SeamlessNoiseLUT",
+                name = "FreeGuy_SeamlessNoiseLUT_512",
                 wrapMode = TextureWrapMode.Repeat,
-                filterMode = FilterMode.Bilinear
+                filterMode = FilterMode.Trilinear,
+                anisoLevel = 4
             };
 
             Color32[] pixels = new Color32[size * size];
             for (int py = 0; py < size; py++)
             {
-                float y = (py / (float)size) * period;
+                float v = (py + 0.5f) * invSize;
                 for (int px = 0; px < size; px++)
                 {
-                    float x = (px / (float)size) * period;
+                    float u = (px + 0.5f) * invSize;
 
-                    float r = PeriodicValueNoise(x, y, 32, 32, 11u);
-                    float g = 0.54f * PeriodicValueNoise(x, y, 32, 32, 23u)
-                            + 0.29f * PeriodicValueNoise(x, y, 64, 64, 59u)
-                            + 0.17f * PeriodicValueNoise(x, y, 128, 128, 97u);
-                    float b = 0.62f * (0.58f * PeriodicValueNoise(x, y, 32, 32, 131u)
-                                     + 0.42f * PeriodicValueNoise(x, y, 64, 64, 173u))
-                            + 0.38f * PeriodicValueNoise(x, y, 256, 128, 211u);
-                    float a = PeriodicVoronoi(x, y, 32);
+                    // R: smooth low-frequency quintic Value/Perlin noise (32x32 period)
+                    float r = PeriodicQuinticNoise01(u, v, 32, 32, 11u);
+
+                    // G: 3-octave painterly FBM (32, 64, 128)
+                    float g0 = PeriodicQuinticNoise01(u, v, 32, 32, 23u);
+                    float g1 = PeriodicQuinticNoise01(u, v, 64, 64, 59u);
+                    float g2 = PeriodicQuinticNoise01(u, v, 128, 128, 97u);
+                    float g = 0.56f * g0 + 0.28f * g1 + 0.16f * g2;
+
+                    // B: crisp cold-press watercolor paper tooth + directional dry-brush bristle grain
+                    // Integer unimodular lattice transform (u + v, 2*v - u) is 100% seamless on [0..1)^2!
+                    float uBristle = u + v;
+                    float vBristle = 2.0f * v - u;
+                    float bristleCoarse = PeriodicQuinticNoise01(uBristle, vBristle, 64, 32, 131u);
+                    float bristleFine   = PeriodicQuinticNoise01(uBristle, vBristle, 192, 64, 173u);
+                    float paperMid      = PeriodicQuinticNoise01(u, v, 128, 128, 211u);
+                    float paperTooth    = PeriodicQuinticNoise01(u, v, 256, 256, 257u);
+                    float paperMicro    = PeriodicHash21(px, py, 313u);
+                    float b = 0.30f * bristleCoarse
+                            + 0.28f * bristleFine
+                            + 0.18f * paperMid
+                            + 0.16f * paperTooth
+                            + 0.08f * paperMicro;
+
+                    // A: 5-octave multi-scale detail FBM (32, 64, 128, 256, 512)
+                    float a3 = PeriodicQuinticNoise01(u, v, 256, 256, 353u);
+                    float a4 = PeriodicHash21(px, py, 409u);
+                    float a = 0.44f * g0
+                            + 0.25f * g1
+                            + 0.15f * g2
+                            + 0.10f * a3
+                            + 0.06f * a4;
 
                     pixels[py * size + px] = new Color32(
                         ToByte01(r),
@@ -704,27 +764,48 @@ namespace FreeGuy.Atmosphere
             }
 
             tex.SetPixels32(pixels);
-            tex.Apply(updateMipmaps: false, makeNoLongerReadable: false);
+            tex.Apply(updateMipmaps: true, makeNoLongerReadable: !keepReadable);
             return tex;
         }
 
         /// <summary>
-        /// Bakes a seamless 256x256 periodic 16x16-cell Voronoi LUT (R=edgeDist/0.8, G=cellHash,
-        /// B=pillowGrad.x*0.5+0.5, A=pillowGrad.y*0.5+0.5) replacing 3x3 nested ALU sqrt loops in
-        /// GhibliTerrain, GhibliGouacheLit, and GhibliWaterBeerLambert with a single bilinear tap.
+        /// Bakes a seamless 512x512 mipmapped Trilinear 16x16-cell Voronoi LUT (period = 16 -> UV = p * 0.0625):
+        ///   R = soft organic F1 distance (smoothly rounded, zero sharp wireframe creases)
+        ///   G = soft rounded F2-F1 pebble/caustic ridge ([0..0.8] -> [0..1])
+        ///   B = smooth rounded organic caustic cell lobe (Ponyo water caustics without polygonal lines)
+        ///   A = per-cell deterministic random hue/value ID ([0..1])
         /// </summary>
-        public static Texture2D BuildSeamlessVoronoiLutTexture()
+        public static Texture2D BuildSeamlessVoronoiLutTexture(bool keepReadable = false)
         {
-            const int size = 256;
+            const int size = 512;
             const int periodInt = 16;
-            const float jitter = 0.80f;
+            const float jitter = 0.78f;
 
-            Texture2D tex = new Texture2D(size, size, TextureFormat.RGBA32, mipChain: false, linear: true)
+            Texture2D tex = new Texture2D(size, size, TextureFormat.RGBA32, mipChain: true, linear: true)
             {
-                name = "FreeGuy_SeamlessVoronoiLUT_256",
+                name = "FreeGuy_SeamlessVoronoiLUT_512",
                 wrapMode = TextureWrapMode.Repeat,
-                filterMode = FilterMode.Bilinear
+                filterMode = FilterMode.Trilinear,
+                anisoLevel = 4
             };
+
+            // Precompute all 16x16 cell site offsets & deterministic cell IDs once before the 512x512 loop
+            float[] siteOffX = new float[periodInt * periodInt];
+            float[] siteOffY = new float[periodInt * periodInt];
+            float[] cellHashArr = new float[periodInt * periodInt];
+            for (int cy = 0; cy < periodInt; cy++)
+            {
+                for (int cx = 0; cx < periodInt; cx++)
+                {
+                    int idx = cy * periodInt + cx;
+                    float rx = PeriodicHash21(cx, cy, 521u);
+                    float ry = PeriodicHash21(cx, cy, 733u);
+                    siteOffX[idx] = 0.5f + (rx - 0.5f) * jitter;
+                    siteOffY[idx] = 0.5f + (ry - 0.5f) * jitter;
+                    float hMix = rx * 0.63f + ry * 0.37f;
+                    cellHashArr[idx] = hMix - Mathf.Floor(hMix);
+                }
+            }
 
             Color32[] pixels = new Color32[size * size];
             for (int py = 0; py < size; py++)
@@ -742,30 +823,29 @@ namespace FreeGuy.Atmosphere
                     float d1 = 8.0f;
                     float d2 = 8.0f;
                     float bestHash = 0.5f;
-                    float bestDx = 0.0f;
-                    float bestDy = 0.0f;
+                    float expSum = 0.0f;
+                    const float smoothK = 7.5f; // smooth-min softness eliminates hard polygonal Voronoi creases!
 
                     for (int dj = -1; dj <= 1; dj++)
                     {
                         int cy = WrapMod(iy + dj, periodInt);
+                        int rowBase = cy * periodInt;
                         for (int di = -1; di <= 1; di++)
                         {
                             int cx = WrapMod(ix + di, periodInt);
-                            float rx = PeriodicHash21(cx, cy, 521u);
-                            float ry = PeriodicHash21(cx, cy, 733u);
-                            float sx = di + 0.5f + (rx - 0.5f) * jitter;
-                            float sy = dj + 0.5f + (ry - 0.5f) * jitter;
+                            int idx = rowBase + cx;
+                            float sx = di + siteOffX[idx];
+                            float sy = dj + siteOffY[idx];
                             float dx = fx - sx;
                             float dy = fy - sy;
                             float dist = Mathf.Sqrt(dx * dx + dy * dy);
+                            expSum += Mathf.Exp(-smoothK * dist);
+
                             if (dist < d1)
                             {
                                 d2 = d1;
                                 d1 = dist;
-                                bestDx = dx;
-                                bestDy = dy;
-                                float hMix = rx * 0.63f + ry * 0.37f;
-                                bestHash = hMix - Mathf.Floor(hMix);
+                                bestHash = cellHashArr[idx];
                             }
                             else if (dist < d2)
                             {
@@ -774,17 +854,26 @@ namespace FreeGuy.Atmosphere
                         }
                     }
 
-                    float edgeDist = Mathf.Max(0.0f, d2 - d1);
+                    // Smooth organic F1 (log-sum-exp smin avoids harsh polygonal cusps at equidistant boundaries)
+                    float smoothF1 = Mathf.Clamp01(-Mathf.Log(Mathf.Max(expSum, 1e-6f)) / smoothK);
+                    float rawEdge = Mathf.Max(0.0f, d2 - d1);
+                    float softRidge = Mathf.Clamp01(Mathf.Pow(Mathf.Clamp01(rawEdge * 1.25f), 0.85f));
+
+                    // Smooth rounded organic caustic cell lobe (soft sunlit caustic pillow + gentle bright webbing)
+                    float lobeDome = HlslSmoothStep(0.08f, 0.86f, 1.0f - smoothF1 * 1.08f);
+                    float softCausticWeb = Mathf.Exp(-rawEdge * rawEdge * 18.0f);
+                    float causticLobe = Mathf.Clamp01(lobeDome * 0.42f + softCausticWeb * 0.68f);
+
                     pixels[py * size + px] = new Color32(
-                        ToByte01(edgeDist * 1.25f),         // [0..0.8] -> [0..1]
-                        ToByte01(bestHash),                 // [0..1]
-                        ToByte01(bestDx * 0.5f + 0.5f),     // [-1..1] -> [0..1]
-                        ToByte01(bestDy * 0.5f + 0.5f));    // [-1..1] -> [0..1]
+                        ToByte01(smoothF1),      // R: soft organic F1 distance
+                        ToByte01(softRidge),     // G: soft rounded F2-F1 pebble/caustic ridge
+                        ToByte01(causticLobe),   // B: smooth rounded organic caustic cell lobe
+                        ToByte01(bestHash));     // A: per-cell deterministic random hue/value ID
                 }
             }
 
             tex.SetPixels32(pixels);
-            tex.Apply(updateMipmaps: false, makeNoLongerReadable: true);
+            tex.Apply(updateMipmaps: true, makeNoLongerReadable: !keepReadable);
             return tex;
         }
 
@@ -803,8 +892,8 @@ namespace FreeGuy.Atmosphere
             float iy = Mathf.Floor(py);
             float fx = px - ix;
             float fy = py - iy;
-            float ux = fx * fx * (3.0f - 2.0f * fx);
-            float uy = fy * fy * (3.0f - 2.0f * fy);
+            float ux = fx * fx * fx * (fx * (fx * 6.0f - 15.0f) + 10.0f);
+            float uy = fy * fy * fy * (fy * (fy * 6.0f - 15.0f) + 10.0f);
             float a = SkyLutHash21(ix, iy);
             float b = SkyLutHash21(ix + 1f, iy);
             float c = SkyLutHash21(ix, iy + 1f);
@@ -812,7 +901,7 @@ namespace FreeGuy.Atmosphere
             return Mathf.Lerp(Mathf.Lerp(a, b, ux), Mathf.Lerp(c, d, ux), uy);
         }
 
-        private static float SkyLutFbm3(float px, float py)
+        private static float SkyLutFbm3Normalized(float px, float py)
         {
             float val = 0f;
             float amp = 0.52f;
@@ -827,58 +916,121 @@ namespace FreeGuy.Atmosphere
                 qy = ry;
                 amp *= 0.5f;
             }
-            return val;
+            return Mathf.Clamp01(val / 0.91f);
         }
 
-        private static void SkyLutCauliflowerPuff(float px, float py, float radiusScale, out float height, out float nx, out float ny)
+        private static void SkyLutCauliflowerPuffSoftPeriodic(
+            float px,
+            float py,
+            int periodX,
+            float radiusScale,
+            uint seedA,
+            uint seedB,
+            uint seedC,
+            out float height,
+            out float nx,
+            out float ny)
         {
-            float ipx = Mathf.Floor(px);
-            float ipy = Mathf.Floor(py);
+            int ipx = Mathf.FloorToInt(px);
+            int ipy = Mathf.FloorToInt(py);
             float fpx = px - ipx;
             float fpy = py - ipy;
-            float bestHeight = -1f;
-            nx = 0f;
-            ny = 1f;
+
+            float weightSum = 0.0001f;
+            float bestHeight = 0.0f;
+            float accNx = 0.0f;
+            float accNy = 0.0f;
+
             for (int j = -1; j <= 1; j++)
             {
+                int cy0 = ipy + j;
                 for (int i = -1; i <= 1; i++)
                 {
-                    float cx0 = ipx + i;
-                    float cy0 = ipy + j;
-                    float p3x = (cx0 * 0.1031f) - Mathf.Floor(cx0 * 0.1031f);
-                    float p3y = (cy0 * 0.1030f) - Mathf.Floor(cy0 * 0.1030f);
-                    float p3z = (cx0 * 0.0973f) - Mathf.Floor(cx0 * 0.0973f);
-                    float d = p3x * (p3y + 33.33f) + p3y * (p3z + 33.33f) + p3z * (p3x + 33.33f);
-                    float rx = ((p3x + d + p3y + d) * (p3z + d));
-                    rx -= Mathf.Floor(rx);
-                    float ry = ((p3x + d + p3z + d) * (p3y + d));
-                    ry -= Mathf.Floor(ry);
+                    int cx0 = WrapMod(ipx + i, periodX);
+                    float rx = PeriodicHash21(cx0, cy0, seedA);
+                    float ry = PeriodicHash21(cx0, cy0, seedB);
+                    float rr = PeriodicHash21(cx0, cy0, seedC);
 
-                    float cPosX = i + 0.5f + (rx - 0.5f) * 0.72f;
-                    float cPosY = j + 0.5f + (ry - 0.5f) * 0.72f;
-                    float sMix = rx * 7.13f + ry * 3.71f;
-                    float rad = Mathf.Max(0.05f, radiusScale * (0.76f + 0.44f * (sMix - Mathf.Floor(sMix))));
+                    float cPosX = i + 0.5f + (rx - 0.5f) * 0.64f;
+                    float cPosY = j + 0.5f + (ry - 0.5f) * 0.64f;
+                    float rad = Mathf.Max(0.10f, radiusScale * (0.80f + 0.38f * rr));
                     float dx = (fpx - cPosX) / rad;
                     float dy = (fpy - cPosY) / rad;
-                    float h = 1.0f - (dx * dx + dy * dy);
-                    if (h > bestHeight)
+                    float hSq = 1.0f - (dx * dx + dy * dy);
+                    if (hSq > 0.0f)
                     {
-                        bestHeight = h;
-                        nx = dx;
-                        ny = dy;
+                        float h = Mathf.Sqrt(hSq);
+                        // Smooth soft-blend weights across overlapping lobes prevent sharp geometric seam lines!
+                        float w = h * h * h;
+                        weightSum += w;
+                        accNx += dx * w;
+                        accNy += dy * w;
+                        if (h > bestHeight)
+                        {
+                            bestHeight = h;
+                        }
                     }
                 }
             }
-            height = Mathf.Sqrt(Mathf.Max(0f, bestHeight));
+
+            height = bestHeight;
+            nx = accNx / weightSum;
+            ny = accNy / weightSum;
         }
 
-        public static Texture2D BuildSkyCathedralLutTexture()
+        private static float SkyLutNoisePeriodicX(float px, float py, int periodX, uint seed)
         {
-            const int width = 512;
-            const int height = 128;
+            int ix0 = Mathf.FloorToInt(px);
+            int iy0 = Mathf.FloorToInt(py);
+            float fx = px - ix0;
+            float fy = py - iy0;
+            float ux = fx * fx * fx * (fx * (fx * 6.0f - 15.0f) + 10.0f);
+            float uy = fy * fy * fy * (fy * (fy * 6.0f - 15.0f) + 10.0f);
+            int wx0 = WrapMod(ix0, periodX);
+            int wx1 = WrapMod(ix0 + 1, periodX);
+            float a = PeriodicHash21(wx0, iy0, seed);
+            float b = PeriodicHash21(wx1, iy0, seed);
+            float c = PeriodicHash21(wx0, iy0 + 1, seed);
+            float d = PeriodicHash21(wx1, iy0 + 1, seed);
+            return Mathf.Lerp(Mathf.Lerp(a, b, ux), Mathf.Lerp(c, d, ux), uy);
+        }
+
+        private static float SkyLutFbm3PeriodicX(float uNorm, float py, int basePeriodX)
+        {
+            float val = 0f;
+            float amp = 0.52f;
+            int pX = basePeriodX;
+            float qy = py;
+            for (int i = 0; i < 3; i++)
+            {
+                val += amp * SkyLutNoisePeriodicX(uNorm * pX, qy, pX, (uint)(2003 + i * 317));
+                pX *= 2;
+                qy = qy * 2.05f + 13.7f;
+                amp *= 0.5f;
+            }
+            return val / 0.91f;
+        }
+
+        /// <summary>
+        /// Bakes a 2048x512 painterly Kazuo Oga cumulus cathedral sky-dome LUT (zero 8-bit vertical banding):
+        ///   R = crisp painterly cumulus silhouette mask (0..1 via HlslSmoothStep, never Mathf.SmoothStep!)
+        ///   G = horizontal lobe normal (combNx * 0.5 + 0.5) for dynamic sun-side shading
+        ///   B = continuous painterly billow/elevation shading field
+        ///   A = sunlit crown-rim / anvil puff highlight weight (for dreamy HDR warm cream Bloom!)
+        /// </summary>
+        public static Texture2D BuildSkyCathedralLutTexture(bool keepReadable = false)
+        {
+            const int width = 2048;
+            const int height = 512;
+            // Radian-matched isotropic billowing periods (360 deg = 2*pi rad vs 0.6 rad elev) -> plump cauliflower domes!
+            const int macroPeriodX = 28;
+            const int midPeriodX = 60;
+            const int floretPeriodX = 124;
+            const int toothPeriodX = 160;
+
             Texture2D tex = new Texture2D(width, height, TextureFormat.RGBA32, mipChain: false, linear: true)
             {
-                name = "FreeGuy_SkyCathedralLUT_512x128",
+                name = "FreeGuy_SkyCathedralLUT_2048x512",
                 wrapModeU = TextureWrapMode.Repeat,
                 wrapModeV = TextureWrapMode.Clamp,
                 filterMode = FilterMode.Bilinear
@@ -887,63 +1039,92 @@ namespace FreeGuy.Atmosphere
             Color32[] pixels = new Color32[width * height];
             for (int x = 0; x < width; x++)
             {
-                float az = ((x + 0.5f) / width - 0.5f) * Mathf.PI * 2.0f;
+                // Monotonic periodic azimuth uNorm in [0..1) eliminates direction-reversal horizontal smears!
+                float uNorm = (x + 0.5f) / width;
+                float az = (uNorm - 0.5f) * Mathf.PI * 2.0f;
                 float hx = Mathf.Cos(az);
                 float hz = Mathf.Sin(az);
 
-                float cathedralMass = SkyLutFbm3(hx * 2.15f, hz * 2.15f);
-                float spireRaw = Mathf.Clamp01(SkyLutFbm3(hx * 4.35f + 5.1f, hz * 4.35f - 2.8f));
-                float cathedralSpire = Mathf.Pow(spireRaw, 1.35f);
-                float lowHorizonBank = SkyLutFbm3(hx * 6.4f - 3.2f, hz * 6.4f + 8.4f);
+                // Sculpt 4 sweeping majestic Kazuo Oga cumulus cathedrals soaring ABOVE distant karst peaks
+                // separated by clean open cerulean sky bays (smooth envelope -> zero vertical massGate curtains!)
+                float bankWave = 0.5f + 0.5f * Mathf.Sin(az * 4.0f + 0.40f + Mathf.Sin(az * 2.0f - 0.85f) * 0.52f);
+                float cathedralMass = SkyLutFbm3Normalized(hx * 1.85f + 1.3f, hz * 1.85f - 0.8f);
+                float spireNoise = SkyLutFbm3Normalized(hx * 3.80f + 5.1f, hz * 3.80f - 2.8f);
+                float lowHorizonBank = SkyLutFbm3Normalized(hx * 5.20f - 3.2f, hz * 5.20f + 8.4f);
 
-                float towerTopElev =
-                    0.060f +
-                    Mathf.SmoothStep(0.35f, 0.77f, cathedralMass) * 0.27f +
-                    Mathf.SmoothStep(0.45f, 0.83f, cathedralSpire) * 0.22f +
-                    Mathf.SmoothStep(0.40f, 0.74f, lowHorizonBank) * 0.07f;
+                float bankProfile = HlslSmoothStep(0.24f, 0.80f, cathedralMass * 0.46f + bankWave * 0.54f);
+                float spireProfile = HlslSmoothStep(0.32f, 0.80f, spireNoise) * bankProfile;
+                float lowBank = HlslSmoothStep(0.38f, 0.78f, lowHorizonBank) * 0.065f;
+                float towerTopElev = 0.020f + bankProfile * 0.255f + spireProfile * 0.145f + lowBank;
+                float towerPresent = HlslSmoothStep(0.032f, 0.085f, towerTopElev);
 
-                float arcCoord = (hx * 0.82f - hz * 0.57f) * 4.2f + (hx * 0.57f + hz * 0.82f) * 2.9f;
-                float massGate = Mathf.SmoothStep(0.33f, 0.53f, Mathf.Max(cathedralMass, lowHorizonBank * 0.92f));
+                float uv1x = uNorm * macroPeriodX;
+                float uv2x = uNorm * midPeriodX + 4.7f;
+                float uv3x = uNorm * floretPeriodX - 9.3f;
 
                 for (int y = 0; y < height; y++)
                 {
                     float elev = 0.006f + ((y + 0.5f) / height) * 0.594f;
-                    float uv1x = arcCoord * 1.55f;
-                    float uv1y = elev * 8.2f;
-                    float uv2x = arcCoord * 3.35f + 4.7f;
-                    float uv2y = elev * 17.5f - 2.3f;
+                    float uv1y = elev * 5.8f;
+                    float uv2y = elev * 12.2f - 2.3f;
+                    float uv3y = elev * 24.5f + 5.1f;
 
-                    SkyLutCauliflowerPuff(uv1x, uv1y, 0.86f, out float pMacro, out float n1x, out float n1y);
-                    SkyLutCauliflowerPuff(uv2x, uv2y, 0.78f, out float pFloret, out float n2x, out float n2y);
-                    float brushTooth = SkyLutFbm3(uv2x * 2.8f + 9.1f, uv2y * 2.8f - 4.4f) - 0.5f;
+                    SkyLutCauliflowerPuffSoftPeriodic(uv1x, uv1y, macroPeriodX, 0.96f, 919u, 1237u, 1613u, out float pMacro, out float n1x, out float n1y);
+                    SkyLutCauliflowerPuffSoftPeriodic(uv2x, uv2y, midPeriodX, 0.88f, 1871u, 2143u, 2503u, out float pMid, out float n2x, out float n2y);
+                    SkyLutCauliflowerPuffSoftPeriodic(uv3x, uv3y, floretPeriodX, 0.78f, 2801u, 3109u, 3499u, out float pFloret, out float n3x, out float n3y);
+                    float brushTooth = SkyLutFbm3PeriodicX(uNorm, uv2y * 1.25f - 4.4f, toothPeriodX) - 0.5f;
 
-                    float heightRatio = elev / Mathf.Max(towerTopElev, 0.06f);
-                    float density =
-                        (1.0f - heightRatio) * 0.68f +
-                        pMacro * 0.44f +
-                        pFloret * 0.20f +
-                        brushTooth * 0.045f;
-                    float baseCond = Mathf.SmoothStep(0.010f, 0.032f + brushTooth * 0.008f, elev);
-                    float cathedralMask = Mathf.SmoothStep(0.47f, 0.52f, density) * baseCond * massGate;
+                    // Plump billowing cauliflower silhouette (soft overshoot prevents pointy peaks & detached confetti!)
+                    float elevOvershoot = Mathf.Max(0.0f, elev - towerTopElev);
+                    float heightField = 1.0f - (elev / Mathf.Max(towerTopElev, 0.055f));
+                    float puffSculpt = pMacro * 0.44f + pMid * 0.24f + pFloret * 0.11f + brushTooth * 0.055f;
+                    float density = heightField * 0.68f + puffSculpt - elevOvershoot * 1.65f;
 
-                    float combNx = Mathf.Lerp(n1x, n2x, 0.36f);
-                    float combNy = Mathf.Lerp(n1y, n2y, 0.36f);
+                    // Crisp painterly gouache cloud silhouette (alpha 0.92..1.00 across billows!)
+                    float baseCond = HlslSmoothStep(0.012f, 0.040f + brushTooth * 0.008f, elev);
+                    float cathedralMask = HlslSmoothStep(0.38f, 0.47f, density) * baseCond * towerPresent;
+
+                    float combNx = n1x * 0.54f + n2x * 0.30f + n3x * 0.16f;
+                    float combNy = n1y * 0.54f + n2y * 0.30f + n3y * 0.16f;
                     float lenSq = Mathf.Clamp(combNx * combNx + combNy * combNy, 0f, 0.92f);
                     float nz = Mathf.Sqrt(Mathf.Max(0.08f, 1.0f - lenSq));
-                    float crownWeight = Mathf.Clamp01((elev - 0.014f) / Mathf.Max(towerTopElev - 0.014f, 0.06f));
-                    float baseCel = 0.34f + (-combNy * 0.58f + nz * 0.34f) * 0.42f + 0.36f * crownWeight + brushTooth * 0.13f;
+                    float crownWeight = Mathf.Clamp01((elev - 0.018f) / Mathf.Max(towerTopElev - 0.018f, 0.07f));
+
+                    // Sculptural 3D Miyazaki cloud volume: rich lavender-periwinkle undersides & folds vs sunlit crowns!
+                    float baseCel = 0.16f
+                        + (-combNy * 0.62f + nz * 0.26f) * 0.48f
+                        + 0.42f * crownWeight
+                        + (pMid - 0.40f) * 0.16f
+                        + brushTooth * 0.08f;
+
+                    // Sunlit cauliflower crown-rim highlight weight (drives 1.14..1.24 HDR cream Bloom!)
+                    float rimHighlight = Mathf.Clamp01(
+                        HlslSmoothStep(0.42f, 0.88f, crownWeight) * 0.62f
+                        + HlslSmoothStep(0.32f, 0.82f, pMacro * 0.55f + pMid * 0.45f) * 0.38f
+                        + Mathf.Clamp01(-combNy) * 0.25f);
 
                     pixels[y * width + x] = new Color32(
                         ToByte01(cathedralMask),
                         ToByte01(combNx * 0.5f + 0.5f),
                         ToByte01(baseCel),
-                        255);
+                        ToByte01(rimHighlight));
                 }
             }
 
             tex.SetPixels32(pixels);
-            tex.Apply(updateMipmaps: false, makeNoLongerReadable: true);
+            tex.Apply(updateMipmaps: false, makeNoLongerReadable: !keepReadable);
             return tex;
+        }
+
+        private static float HlslSmoothStep(float edge0, float edge1, float x)
+        {
+            float denom = edge1 - edge0;
+            if (Mathf.Abs(denom) < 1e-6f)
+            {
+                return x >= edge1 ? 1.0f : 0.0f;
+            }
+            float t = Mathf.Clamp01((x - edge0) / denom);
+            return t * t * (3.0f - 2.0f * t);
         }
 
         private static byte ToByte01(float v)
@@ -965,16 +1146,17 @@ namespace FreeGuy.Atmosphere
             return (h & 0x00FFFFFFu) / 16777216.0f;
         }
 
-        private static float PeriodicValueNoise(float x, float y, int freqX, int freqY, uint seed)
+        private static float PeriodicQuinticNoise01(float u, float v, int freqX, int freqY, uint seed)
         {
-            float gx = x * (freqX / 32.0f);
-            float gy = y * (freqY / 32.0f);
+            float gx = u * freqX;
+            float gy = v * freqY;
             int ix = Mathf.FloorToInt(gx);
             int iy = Mathf.FloorToInt(gy);
             float fx = gx - ix;
             float fy = gy - iy;
-            float ux = fx * fx * (3.0f - 2.0f * fx);
-            float uy = fy * fy * (3.0f - 2.0f * fy);
+            // C2-continuous quintic interpolation eliminates grid crease artifacts at close range!
+            float ux = fx * fx * fx * (fx * (fx * 6.0f - 15.0f) + 10.0f);
+            float uy = fy * fy * fy * (fy * (fy * 6.0f - 15.0f) + 10.0f);
 
             int x0 = WrapMod(ix, freqX);
             int x1 = WrapMod(ix + 1, freqX);
@@ -987,36 +1169,6 @@ namespace FreeGuy.Atmosphere
             float d = PeriodicHash21(x1, y1, seed);
 
             return Mathf.Lerp(Mathf.Lerp(a, b, ux), Mathf.Lerp(c, d, ux), uy);
-        }
-
-        private static float PeriodicVoronoi(float x, float y, int periodInt)
-        {
-            int ix = Mathf.FloorToInt(x);
-            int iy = Mathf.FloorToInt(y);
-            float fx = x - ix;
-            float fy = y - iy;
-
-            float minDist = 8.0f;
-            for (int dj = -1; dj <= 1; dj++)
-            {
-                int cy = WrapMod(iy + dj, periodInt);
-                for (int di = -1; di <= 1; di++)
-                {
-                    int cx = WrapMod(ix + di, periodInt);
-                    float hx = PeriodicHash21(cx, cy, 307u);
-                    float hy = PeriodicHash21(cx, cy, 401u);
-                    float sx = di + 0.5f + (hx - 0.5f) * 0.78f;
-                    float sy = dj + 0.5f + (hy - 0.5f) * 0.78f;
-                    float dx = fx - sx;
-                    float dy = fy - sy;
-                    float dist = Mathf.Sqrt(dx * dx + dy * dy);
-                    if (dist < minDist)
-                    {
-                        minDist = dist;
-                    }
-                }
-            }
-            return Mathf.Clamp01(minDist);
         }
 
         private static Color SrgbHex(byte r, byte g, byte b)

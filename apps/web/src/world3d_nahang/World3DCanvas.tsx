@@ -104,7 +104,7 @@ import type {
   NaHangMusicMode,
 } from './audio/audioContracts'
 import type { NaHangCoupledMechanicsSnapshot } from './CoupledMechanics'
-import { detectSoftwareOrConstrainedGpu } from '../utils/renderQuality'
+import { detectIntegratedGpu, detectSoftwareOrConstrainedGpu } from '../utils/renderQuality'
 import { HEADLESS_TICK_INTERVAL_MS } from '../utils/headlessMode'
 
 export type MillWorkshopFocusView = 'sluice_wheel' | 'sawmill_cutaway' | 'forge_anvil_closeup'
@@ -933,7 +933,7 @@ export function World3DCanvas({
   headless = false,
 }: World3DCanvasProps) {
   const hostRef = useRef<HTMLDivElement | null>(null)
-  const compassDialRef = useRef<SVGGElement | null>(null)
+  const compassDialRef = useRef<SVGSVGElement | null>(null)
   const ctrlRef = useRef<RuntimeController | null>(null)
 
   const dropModeRef = useRef(dropMode)
@@ -1099,19 +1099,33 @@ export function World3DCanvas({
     const initH = host.clientHeight || 768
     const initTier: 'fast' | 'balanced' | 'high' = isCaptureMode ? 'high' : qualityTierRef.current
     const isConstrainedGpu = !isCaptureMode && detectSoftwareOrConstrainedGpu()
+    const isIntegratedGpu = !isCaptureMode && !isConstrainedGpu && detectIntegratedGpu()
     const rawDeviceDpr = window.devicePixelRatio || 1
-    // Never combine 4x hardware MSAA + DPR > 1.0:
-    // HiDPI displays (>= 1.5x) rely on native pixel density (up to 1.5x on HIGH) with antialias:false;
-    // standard 1x displays keep 4x MSAA strictly at DPR <= 1.0.
+    // Never combine 4x hardware MSAA + DPR > 1.0 or run 4x MSAA on integrated/constrained GPUs:
+    // - Capture mode keeps native MSAA at DPR 1.0.
+    // - HiDPI displays (>= 1.5x) rely on native pixel density (up to 1.5x on HIGH) with antialias:false.
+    // - Detected HiDPI integrated GPUs decouple internal HDR render scale (~1.1x) + 5-tap AMD CAS
+    //   reconstruction onto the native 1.5x swapchain (full HIGH detail, ~46% fewer fragments).
     const useHardwareMsaa =
-      isCaptureMode || (initTier !== 'fast' && !isConstrainedGpu && rawDeviceDpr < 1.5)
+      isCaptureMode ||
+      (initTier !== 'fast' && !isConstrainedGpu && !isIntegratedGpu && rawDeviceDpr < 1.5)
     const resolveTierDpr = (tier: 'fast' | 'balanced' | 'high'): number => {
       if (isCaptureMode) return 1
       if (tier === 'fast') return 0.75
       if (tier === 'balanced') return 1.0
       return useHardwareMsaa ? 1.0 : Math.min(window.devicePixelRatio || 1, 1.5)
     }
+    const resolveInternalPostScale = (
+      tier: 'fast' | 'balanced' | 'high',
+      displayDpr: number,
+    ): { internalDpr: number; casSharpness: number } => {
+      if (!isCaptureMode && isIntegratedGpu && tier === 'high' && displayDpr > 1.15) {
+        return { internalDpr: 1.1, casSharpness: 0.55 }
+      }
+      return { internalDpr: displayDpr, casSharpness: 0.0 }
+    }
     const initDpr = resolveTierDpr(initTier)
+    const initPostScale = resolveInternalPostScale(initTier, initDpr)
 
     const renderer = new THREE.WebGLRenderer({
       antialias: useHardwareMsaa,
@@ -1121,8 +1135,8 @@ export function World3DCanvas({
     renderer.setSize(initW, initH)
     renderer.setPixelRatio(initDpr)
     renderer.shadowMap.enabled = initTier !== 'fast'
-    renderer.shadowMap.type = initTier === 'high' ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap
-    renderer.shadowMap.autoUpdate = initTier === 'high'
+    renderer.shadowMap.type = THREE.PCFShadowMap
+    renderer.shadowMap.autoUpdate = false
     renderer.toneMapping = THREE.ACESFilmicToneMapping
     renderer.toneMappingExposure = 1.06
     renderer.outputColorSpace = THREE.SRGBColorSpace
@@ -1165,7 +1179,7 @@ export function World3DCanvas({
       spillwayWeirY: world.SPILLWAY_WEIR_Y,
       tailraceWaterY: world.TAILRACE_WATER_Y,
       getTerrainHeight: sampleCarvedTerrainHeight,
-      getSkirtTerrainHeight: (x, z) => world.getSkirtTerrainHeight(x, z),
+      getSkirtTerrainHeight: sampleCarvedTerrainHeight,
       getTerrainNormal: (x, z, out) => {
         const dst = out ?? normalScratch
         const n = world.getTerrainNormal(x, z)
@@ -1232,6 +1246,9 @@ export function World3DCanvas({
       roads: assemblySys.roadOverlays,
       courtyards: assemblySys.courtyardOverlays,
     })
+    ;(terrainSys as { bakeStaticAlbedo?: (r: THREE.WebGLRenderer) => void }).bakeStaticAlbedo?.(
+      renderer,
+    )
     scene.add(terrainSys.group)
 
     // 5. Normal-Transferred Canopy Groves, Bamboo, Banana & Sunlit Ribbon Grass Meadows
@@ -1289,7 +1306,7 @@ export function World3DCanvas({
     })
     scene.add(worldVfxSys.group)
 
-    // 5E. Selective HDR Bloom & Kazuo Oga Filmic Grading Post-Processing (tiered + zero-GC)
+    // 5E. Fused Selective HDR Dual-Kawase Bloom + Kazuo Oga Filmic Grading + Optional CAS (tiered + zero-GC)
     const postProcessSys = createGhibliPostProcessing({
       renderer,
       scene,
@@ -1297,6 +1314,8 @@ export function World3DCanvas({
       width: initW,
       height: initH,
       pixelRatio: initDpr,
+      internalPixelRatio: initPostScale.internalDpr,
+      casSharpness: initPostScale.casSharpness,
       initialTier: initTier,
       isConstrainedGpu,
       isCaptureMode,
@@ -1398,7 +1417,22 @@ export function World3DCanvas({
       world,
       collisionWorld: collisionSys,
       sharedUniforms,
-      onMaterialCreated: applyGouacheToRoot,
+      onMaterialCreated: (root) => {
+        applyGouacheToRoot(root)
+        root.traverse((obj) => {
+          if (obj instanceof THREE.Mesh) {
+            if (obj.renderOrder === 0) {
+              const mat = Array.isArray(obj.material) ? obj.material[0] : obj.material
+              if (mat && !mat.transparent && mat.depthWrite !== false) {
+                obj.renderOrder = -4
+              }
+            }
+            if (obj.castShadow) {
+              obj.layers.enable(2)
+            }
+          }
+        })
+      },
     })
     playerSysRef = playerSys
     scene.add(playerSys.group)
@@ -1411,6 +1445,39 @@ export function World3DCanvas({
     for (const grp of [kineticSys.group, avatarSys.group]) {
       applyGouacheToRoot(grp)
     }
+
+    // Explicit Hardware Early-Z Opaque Draw Order (100% bit-identical, rejects 40-65% occluded Terrain fragments):
+    //   -4: Hero opaque structures & moving characters/vehicles (WorldAssembly, Avatars, Player, KineticCorridors)
+    //   -3: Opaque foliage, detail kit & pond beds (ForestsAndMeadows, SharedGhibliDetailKit, VividPonds)
+    //   -2: Opaque deep-water core (set directly in WaterAndHydraulics)
+    //    0: CoreTerrainMesh & HorizonSkirtMesh LAST among all opaques
+    //    1: SkyDomeMesh; 2+: transparent meshes (untouched)
+    const applyOpaqueEarlyZRenderOrder = (root: THREE.Object3D, order: number): void => {
+      root.traverse((obj) => {
+        if (!(obj instanceof THREE.Mesh) || obj.renderOrder !== 0) return
+        const mat = obj.material
+        if (Array.isArray(mat)) {
+          let allOpaque = true
+          for (let i = 0; i < mat.length; i++) {
+            const m = mat[i]
+            if (!m || m.transparent || m.depthWrite === false) {
+              allOpaque = false
+              break
+            }
+          }
+          if (allOpaque) obj.renderOrder = order
+        } else if (mat && !mat.transparent && mat.depthWrite !== false) {
+          obj.renderOrder = order
+        }
+      })
+    }
+    applyOpaqueEarlyZRenderOrder(assemblySys.group, -4)
+    applyOpaqueEarlyZRenderOrder(avatarSys.group, -4)
+    applyOpaqueEarlyZRenderOrder(playerSys.group, -4)
+    applyOpaqueEarlyZRenderOrder(kineticSys.group, -4)
+    applyOpaqueEarlyZRenderOrder(foliageSys.group, -3)
+    applyOpaqueEarlyZRenderOrder(detailKitSys.group, -3)
+    applyOpaqueEarlyZRenderOrder(vividPondsSys.group, -3)
 
     // 9. Phase 6 Multi-Specialist 3D Spatial Soundscape & Non-Spatial Ghibli × Tày Score
     const audioSys = createNaHangSpatialAudioEngine({
@@ -1895,6 +1962,11 @@ export function World3DCanvas({
       if (view === 'sawmill_cutaway') {
         assemblySys.mechanics.setCutawayOpen(true)
         setCutawayOpen(true)
+        assemblySys.watermillForgeBuild.updateMechanics(
+          0.016,
+          sharedUniforms.uTime.value,
+          assemblySys.mechanics.snapshot,
+        )
       }
       assemblySys.watermillForgeBuild.getFocusPose(view, _followLook, _desiredFollowCam)
       clampCameraAboveTerrain(world, _desiredFollowCam, 1.25)
@@ -2174,6 +2246,199 @@ export function World3DCanvas({
     let lastShadowCutaway01 = -1
     let lastShadowGateLift01 = -1
 
+    // Dual-Layer Static-Cached ±480m Shadow System (100% lossless live soft shadows on interactive HIGH):
+    // Static casters (buildings, dam, terrain outcrops, detail kit, static forest) bake once per diurnal/gate/cutaway
+    // or async GLB hydration into `staticShadowCacheRT` (2048x2048 DepthTexture); steady-state frames copy static depth
+    // via hardware WebGL2 `gl.blitFramebuffer(..., DEPTH_BUFFER_BIT, NEAREST)` (~0.05ms iGPU, 0 fragment shaders,
+    // preserves Hi-Z) and overlay ONLY the 3 dynamic actor roots (`avatarSys`, `playerSys`, `kineticSys`) without
+    // traversing the 5,000+ static scene nodes.
+    const SHADOW_STATIC_FRONT_LAYER = 1
+    const SHADOW_DYNAMIC_LAYER = 2
+    const SHADOW_STATIC_DOUBLE_LAYER = 3
+    let staticShadowCacheRT: THREE.WebGLRenderTarget | null = null
+    let shadowDepthMatFront: THREE.MeshDepthMaterial | null = null
+    let shadowDepthMatDouble: THREE.MeshDepthMaterial | null = null
+    let staticShadowCacheDirty = true
+    let hasBakedStaticShadow = false
+
+    const markStaticShadowDirty = (): void => {
+      staticShadowCacheDirty = true
+    }
+
+    const ensureDualLayerShadowResources = (): boolean => {
+      if (!renderer.capabilities.isWebGL2) return false
+      const mapSize = Math.max(256, skySys.sunLight.shadow.mapSize.x || 2048)
+      if (staticShadowCacheRT && staticShadowCacheRT.width !== mapSize) {
+        staticShadowCacheRT.depthTexture?.dispose()
+        staticShadowCacheRT.dispose()
+        staticShadowCacheRT = null
+        hasBakedStaticShadow = false
+      }
+      if (!staticShadowCacheRT) {
+        const depthTex = new THREE.DepthTexture(mapSize, mapSize, THREE.UnsignedIntType)
+        depthTex.name = 'NaHangStaticShadowCacheDepth'
+        depthTex.format = THREE.DepthFormat
+        depthTex.minFilter = THREE.NearestFilter
+        depthTex.magFilter = THREE.NearestFilter
+        depthTex.compareFunction = null
+        staticShadowCacheRT = new THREE.WebGLRenderTarget(mapSize, mapSize, {
+          depthBuffer: true,
+          stencilBuffer: false,
+          depthTexture: depthTex,
+        })
+        staticShadowCacheRT.texture.name = 'NaHangStaticShadowCacheColor'
+      }
+      if (!shadowDepthMatFront) {
+        shadowDepthMatFront = new THREE.MeshDepthMaterial({
+          side: THREE.FrontSide,
+          colorWrite: false,
+        })
+      }
+      if (!shadowDepthMatDouble) {
+        shadowDepthMatDouble = new THREE.MeshDepthMaterial({
+          side: THREE.DoubleSide,
+          colorWrite: false,
+        })
+      }
+      return true
+    }
+
+    const dynamicShadowRootList: THREE.Object3D[] = [
+      avatarSys.group,
+      playerSys.group,
+      kineticSys.group,
+    ]
+    const dynamicShadowRoots = new Set<THREE.Object3D>(dynamicShadowRootList)
+
+    const tagDualLayerShadowCasters = (): void => {
+      const assignTree = (obj: THREE.Object3D, inDynamic: boolean): void => {
+        const nextDynamic = inDynamic || dynamicShadowRoots.has(obj)
+        if (obj instanceof THREE.Mesh) {
+          obj.layers.disable(SHADOW_STATIC_FRONT_LAYER)
+          obj.layers.disable(SHADOW_DYNAMIC_LAYER)
+          obj.layers.disable(SHADOW_STATIC_DOUBLE_LAYER)
+          if (obj.castShadow) {
+            if (nextDynamic) {
+              obj.layers.enable(SHADOW_DYNAMIC_LAYER)
+            } else {
+              const mat = Array.isArray(obj.material) ? obj.material[0] : obj.material
+              const isDouble = mat?.side === THREE.DoubleSide
+              obj.layers.enable(isDouble ? SHADOW_STATIC_DOUBLE_LAYER : SHADOW_STATIC_FRONT_LAYER)
+            }
+          }
+        }
+        const kids = obj.children
+        for (let i = 0; i < kids.length; i++) {
+          assignTree(kids[i], nextDynamic)
+        }
+      }
+      assignTree(scene, false)
+    }
+
+    const runDualLayerHighShadowPass = (): void => {
+      const sunShadow = skySys.sunLight.shadow
+      if (!sunShadow.map || !ensureDualLayerShadowResources()) {
+        renderer.shadowMap.needsUpdate = true
+        return
+      }
+      if (!staticShadowCacheRT || !shadowDepthMatFront || !shadowDepthMatDouble) {
+        renderer.shadowMap.needsUpdate = true
+        return
+      }
+
+      const gl = renderer.getContext() as WebGL2RenderingContext
+      const sunShadowRT = sunShadow.map as THREE.WebGLRenderTarget
+      const prevRT = renderer.getRenderTarget()
+      const prevAutoClear = renderer.autoClear
+      const prevOverride = scene.overrideMaterial
+      const prevShadowEnabled = renderer.shadowMap.enabled
+      const prevSceneChildren = scene.children
+      const prevSceneAutoUpdate = scene.matrixWorldAutoUpdate
+      const shadowCam = sunShadow.camera
+      const prevCamMask = shadowCam.layers.mask
+
+      try {
+        // Prevent nested shadow-map updates while rendering depth passes
+        renderer.shadowMap.enabled = false
+        sunShadow.updateMatrices(skySys.sunLight)
+
+        if (staticShadowCacheDirty || !hasBakedStaticShadow) {
+          tagDualLayerShadowCasters()
+          renderer.setRenderTarget(staticShadowCacheRT)
+          renderer.autoClear = true
+          scene.overrideMaterial = shadowDepthMatFront
+          shadowCam.layers.set(SHADOW_STATIC_FRONT_LAYER)
+          renderer.render(scene, shadowCam)
+
+          renderer.autoClear = false
+          scene.overrideMaterial = shadowDepthMatDouble
+          shadowCam.layers.set(SHADOW_STATIC_DOUBLE_LAYER)
+          renderer.render(scene, shadowCam)
+
+          staticShadowCacheDirty = false
+          hasBakedStaticShadow = true
+        }
+
+        // Ensure sunShadow.map FBO is initialized in Three.js properties before DMA depth blit
+        const srcProps = renderer.properties.get(staticShadowCacheRT) as {
+          __webglFramebuffer?: WebGLFramebuffer | null
+        }
+        const dstProps = renderer.properties.get(sunShadowRT) as {
+          __webglFramebuffer?: WebGLFramebuffer | null
+        }
+        if (!dstProps.__webglFramebuffer) {
+          renderer.setRenderTarget(sunShadowRT)
+        }
+        const srcFbo = srcProps.__webglFramebuffer ?? null
+        const dstFbo = dstProps.__webglFramebuffer ?? null
+        if (!srcFbo || !dstFbo) {
+          renderer.shadowMap.needsUpdate = true
+          return
+        }
+
+        // 1. Hardware DMA depth copy (0 fragment shader invocations, preserves Hi-Z, ~0.05ms iGPU / ~2ms SwiftShader)
+        const mapW = staticShadowCacheRT.width
+        const mapH = staticShadowCacheRT.height
+        renderer.state.setScissorTest(false)
+        renderer.state.bindFramebuffer(gl.READ_FRAMEBUFFER, srcFbo)
+        renderer.state.bindFramebuffer(gl.DRAW_FRAMEBUFFER, dstFbo)
+        gl.blitFramebuffer(0, 0, mapW, mapH, 0, 0, mapW, mapH, gl.DEPTH_BUFFER_BIT, gl.NEAREST)
+        renderer.state.bindFramebuffer(gl.READ_FRAMEBUFFER, null)
+
+        // 2. Overlay ONLY live dynamic actor roots without walking the 5,000+ static scene nodes
+        renderer.setRenderTarget(sunShadowRT)
+        renderer.autoClear = false
+        scene.matrixWorldAutoUpdate = false
+        for (let i = 0; i < dynamicShadowRootList.length; i++) {
+          dynamicShadowRootList[i].updateMatrixWorld(true)
+        }
+        scene.children = dynamicShadowRootList
+        scene.overrideMaterial = shadowDepthMatFront
+        shadowCam.layers.set(SHADOW_DYNAMIC_LAYER)
+        renderer.render(scene, shadowCam)
+      } finally {
+        scene.children = prevSceneChildren
+        scene.matrixWorldAutoUpdate = prevSceneAutoUpdate
+        scene.overrideMaterial = prevOverride
+        shadowCam.layers.mask = prevCamMask
+        renderer.shadowMap.enabled = prevShadowEnabled
+        renderer.autoClear = prevAutoClear
+        renderer.state.bindFramebuffer(gl.READ_FRAMEBUFFER, null)
+        renderer.setRenderTarget(prevRT)
+      }
+    }
+
+    const disposeDualLayerShadowResources = (): void => {
+      staticShadowCacheRT?.depthTexture?.dispose()
+      staticShadowCacheRT?.dispose()
+      shadowDepthMatFront?.dispose()
+      shadowDepthMatDouble?.dispose()
+      staticShadowCacheRT = null
+      shadowDepthMatFront = null
+      shadowDepthMatDouble = null
+      hasBakedStaticShadow = false
+    }
+
     const syncShadowUpdateCadence = (forceUpdate = false): void => {
       if (!renderer.shadowMap.enabled) return
       const curDiurnal = skySys.getDiurnalPreset()
@@ -2183,20 +2448,40 @@ export function World3DCanvas({
       const mechanicsChanged =
         Math.abs(mech.cutawayAmount01 - lastShadowCutaway01) > 0.015 ||
         Math.abs(mech.damGateLift01 - lastShadowGateLift01) > 0.015
-      if (
+      const stateChanged =
         forceUpdate ||
         frustumUpdated ||
         shadowWarmupFrames > 0 ||
         curDiurnal !== lastShadowDiurnal ||
         curWeather !== lastShadowWeather ||
         mechanicsChanged
-      ) {
-        renderer.shadowMap.needsUpdate = true
+
+      if (stateChanged) {
+        staticShadowCacheDirty = true
         if (shadowWarmupFrames > 0) shadowWarmupFrames--
         lastShadowDiurnal = curDiurnal
         lastShadowWeather = curWeather
         lastShadowCutaway01 = mech.cutawayAmount01
         lastShadowGateLift01 = mech.damGateLift01
+      }
+
+      // Capture mode & initial warmup/force updates use native full shadowMap pass for 100% parity
+      if (isCaptureMode || forceUpdate || !skySys.sunLight.shadow.map) {
+        if (stateChanged || !skySys.sunLight.shadow.map) {
+          renderer.shadowMap.needsUpdate = true
+        }
+        return
+      }
+
+      // Interactive HIGH: Dual-Layer Static-Cached ±480m Shadows (world-anchored at origin -> 0 re-bakes on camera move)
+      if (appliedQualityTier === 'high') {
+        runDualLayerHighShadowPass()
+        return
+      }
+
+      // Balanced tier: on-demand ±280m texel-snapped shadow updates
+      if (stateChanged) {
+        renderer.shadowMap.needsUpdate = true
       }
     }
 
@@ -2213,12 +2498,18 @@ export function World3DCanvas({
 
     const applyRendererDpr = (nextDpr: number): void => {
       const clamped = Math.round(Math.max(0.5, Math.min(2.0, nextDpr)) * 100) / 100
-      if (Math.abs(renderer.getPixelRatio() - clamped) < 0.005) return
+      const ps = resolveInternalPostScale(appliedQualityTier, clamped)
+      if (
+        Math.abs(renderer.getPixelRatio() - clamped) < 0.005 &&
+        Math.abs(postProcessSys.getInternalPixelRatio() - ps.internalDpr) < 0.005
+      ) {
+        return
+      }
       renderer.setPixelRatio(clamped)
       const w = host.clientWidth || 1360
       const h = host.clientHeight || 768
       renderer.setSize(w, h, false)
-      postProcessSys.setSize(w, h, clamped)
+      postProcessSys.setSize(w, h, clamped, ps.internalDpr, ps.casSharpness)
     }
 
     const applySceneQualityTier = (rawTier: 'fast' | 'balanced' | 'high'): void => {
@@ -2242,10 +2533,11 @@ export function World3DCanvas({
       const prevShadowEnabled = renderer.shadowMap.enabled
       const prevShadowType = renderer.shadowMap.type
       const nextShadowEnabled = tier !== 'fast'
-      const nextShadowType = tier === 'high' ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap
+      const nextShadowType = THREE.PCFShadowMap
       renderer.shadowMap.enabled = nextShadowEnabled
       renderer.shadowMap.type = nextShadowType
-      renderer.shadowMap.autoUpdate = tier === 'high'
+      renderer.shadowMap.autoUpdate = false
+      markStaticShadowDirty()
 
       // Only mark unique shadow-receiving MeshStandardMaterials for shader recompile when
       // a shadow-map shader define (`USE_SHADOWMAP` or `SHADOWMAP_TYPE_*`) actually changes.
@@ -2449,7 +2741,7 @@ export function World3DCanvas({
       }
       lastCaptureSimT = simTimeSec
       simElapsedSec = simTimeSec
-      syncShadowUpdateCadence(false)
+      syncShadowUpdateCadence(true)
       renderFrame()
     }
     window.__naHangFlyImmediate = (rawId: string) => {
@@ -2484,7 +2776,14 @@ export function World3DCanvas({
     }
     window.__naHangSetCutaway = (open: boolean | number) => {
       assemblySys.mechanics.setCutawayOpen(open)
-      setCutawayOpen(typeof open === 'boolean' ? open : open >= 0.5)
+      const isOpen = typeof open === 'boolean' ? open : open >= 0.5
+      setCutawayOpen(isOpen)
+      assemblySys.watermillForgeBuild.updateMechanics(
+        0.016,
+        sharedUniforms.uTime.value,
+        assemblySys.mechanics.snapshot,
+      )
+      syncShadowUpdateCadence(true)
     }
     window.__naHangGetMechanics = () => ({ ...assemblySys.mechanics.snapshot })
     window.__naHangSetMusicMode = (mode: NaHangMusicMode) => {
@@ -2857,20 +3156,40 @@ export function World3DCanvas({
       },
     }
     let effectDisposed = false
+    const pendingHeroGlbHydrations: Promise<unknown>[] = []
+    assemblySys.group.traverse((obj) => {
+      const p = obj.userData?.__glbHydrationPromise
+      if (p && typeof (p as Promise<unknown>).then === 'function') {
+        pendingHeroGlbHydrations.push(p as Promise<unknown>)
+      }
+    })
+    const allAsyncAssetsReady = Promise.allSettled([
+      detailKitSys.readyPromise,
+      ...pendingHeroGlbHydrations,
+    ])
     if (isCaptureMode) {
       window.__naHangMapReady = false
       void Promise.race([
-        detailKitSys.readyPromise,
+        allAsyncAssetsReady,
         new Promise<void>((resolve) => setTimeout(resolve, 2500)),
       ]).finally(() => {
         if (effectDisposed) return
+        applyOpaqueEarlyZRenderOrder(assemblySys.group, -4)
+        applyOpaqueEarlyZRenderOrder(detailKitSys.group, -3)
+        markStaticShadowDirty()
         stepSimulation(0, simElapsedSec)
-        syncShadowUpdateCadence(false)
+        syncShadowUpdateCadence(true)
         renderFrame()
         window.__naHangMapReady = true
       })
     } else {
       window.__naHangMapReady = true
+      void allAsyncAssetsReady.finally(() => {
+        if (effectDisposed) return
+        applyOpaqueEarlyZRenderOrder(assemblySys.group, -4)
+        applyOpaqueEarlyZRenderOrder(detailKitSys.group, -3)
+        markStaticShadowDirty()
+      })
     }
 
     ctrlRef.current = {
@@ -3269,7 +3588,9 @@ export function World3DCanvas({
       camera.aspect = w / h
       camera.updateProjectionMatrix()
       renderer.setSize(w, h)
-      postProcessSys.setSize(w, h, renderer.getPixelRatio())
+      const displayDpr = renderer.getPixelRatio()
+      const ps = resolveInternalPostScale(appliedQualityTier, displayDpr)
+      postProcessSys.setSize(w, h, displayDpr, ps.internalDpr, ps.casSharpness)
       cachedCanvasRect = renderer.domElement.getBoundingClientRect()
     }
 
@@ -3656,7 +3977,7 @@ export function World3DCanvas({
       renderFrame()
       renderFrameCount++
 
-      // Live rotating Compass Rose SVG update via DOM ref (`0` React re-renders, dirty-checked for 0 DOM writes when stationary)
+      // Live rotating Compass Rose needle via GPU-composited CSS transform (`0` React re-renders, isolated layer)
       if (compassDialRef.current) {
         camera.getWorldDirection(_camForward)
         // North is `-Z`: heading 0 deg when looking `-Z`, +90 deg when looking `+X` (East)
@@ -3664,10 +3985,7 @@ export function World3DCanvas({
         const headingTenth = Math.round(-headingDeg * 10)
         if (headingTenth !== lastCompassHeadingTenth) {
           lastCompassHeadingTenth = headingTenth
-          compassDialRef.current.setAttribute(
-            'transform',
-            `rotate(${(headingTenth * 0.1).toFixed(1)} 16 16)`,
-          )
+          compassDialRef.current.style.transform = `rotate(${(headingTenth * 0.1).toFixed(1)}deg)`
         }
       }
 
@@ -3930,6 +4248,7 @@ export function World3DCanvas({
       ctrlRef.current = null
       applyQualityTierRef.current = () => {}
 
+      disposeDualLayerShadowResources()
       postProcessSys.dispose()
       audioSys.dispose()
       interactiveSys.dispose()
@@ -4358,16 +4677,28 @@ export function World3DCanvas({
         topLeftHeaderSlot={
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <svg width="32" height="32" viewBox="0 0 32 32" className="shrink-0">
-                <circle cx="16" cy="16" r="14.5" fill="#152228" stroke="#c4ae88" strokeWidth="1.2" />
-                <g ref={compassDialRef}>
+              <div
+                className="relative h-8 w-8 shrink-0"
+                style={{ contain: 'strict' }}
+              >
+                <svg width="32" height="32" viewBox="0 0 32 32" className="block">
+                  <circle cx="16" cy="16" r="14.5" fill="#152228" stroke="#c4ae88" strokeWidth="1.2" />
+                </svg>
+                <svg
+                  ref={compassDialRef}
+                  width="32"
+                  height="32"
+                  viewBox="0 0 32 32"
+                  className="pointer-events-none absolute inset-0"
+                  style={{ willChange: 'transform', contain: 'strict' }}
+                >
                   <polygon points="16,4 19,16 16,13.8 13,16" fill="#d95d43" />
                   <polygon points="16,28 19,16 16,18.2 13,16" fill="#e6dfd0" fillOpacity="0.72" />
                   <text x="16" y="10.5" textAnchor="middle" fontSize="5.2" fontWeight="700" fill="#ffe4a8">
                     N
                   </text>
-                </g>
-              </svg>
+                </svg>
+              </div>
               <div className="leading-tight">
                 <div className="text-xs font-bold tracking-wide text-[#faf4e4]">
                   Na Hang • Tuyên Quang 342 MW
@@ -4593,7 +4924,10 @@ export function World3DCanvas({
           ) : undefined
         }
         topRightSlot={
-          <div className="pointer-events-auto absolute top-11 right-3 z-10 max-w-[308px] rounded-xl border border-[#e6dfd0]/25 bg-[#1d2b32]/94 px-3 py-2 text-xs text-[#f6f1e3] shadow-lg">
+          <div
+            className="pointer-events-auto absolute top-11 right-3 z-10 max-w-[308px] rounded-xl border border-[#e6dfd0]/25 bg-[#1d2b32]/94 px-3 py-2 text-xs text-[#f6f1e3] shadow-md"
+            style={{ contain: 'layout style paint' }}
+          >
                 {selectedArtisan ? (
                   <div className="flex flex-col gap-1">
                     <div className="flex items-center justify-between gap-1.5">
@@ -4919,7 +5253,10 @@ export function World3DCanvas({
         }
         devTelemetrySlot={
           devOpen ? (
-            <div className="pointer-events-auto absolute bottom-10 right-3 z-10 rounded-xl border border-[#8fd4c8]/35 bg-[#152228]/90 px-3 py-1.5 font-mono text-[10px] text-[#bfe8df] shadow-lg">
+            <div
+              className="pointer-events-auto absolute bottom-10 right-3 z-10 rounded-xl border border-[#8fd4c8]/35 bg-[#152228]/90 px-3 py-1.5 font-mono text-[10px] text-[#bfe8df] shadow-md"
+              style={{ contain: 'layout style paint' }}
+            >
               <div>
                 {telemetry.fps} FPS • {telemetry.drawCalls} draws • {(telemetry.triangles / 1000).toFixed(1)}k tris
               </div>

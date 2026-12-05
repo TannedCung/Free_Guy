@@ -1304,18 +1304,16 @@ namespace FreeGuy.Mechanics
 
             if (count > 0)
             {
-                Graphics.DrawMeshInstanced(
-                    _wheelSplashMesh,
-                    0,
-                    _wheelSplashMaterial,
-                    _wheelSplashMatrices,
-                    count,
-                    null,
-                    ShadowCastingMode.Off,
-                    false,
-                    0,
-                    null,
-                    LightProbeUsage.Off);
+                RenderParams rp = new RenderParams(_wheelSplashMaterial)
+                {
+                    shadowCastingMode = ShadowCastingMode.Off,
+                    receiveShadows = false,
+                    layer = 0,
+                    lightProbeUsage = LightProbeUsage.Off,
+                    reflectionProbeUsage = ReflectionProbeUsage.Off,
+                    worldBounds = new Bounds(rootLocalToWorld.GetPosition(), new Vector3(16f, 14f, 16f))
+                };
+                Graphics.RenderMeshInstanced(in rp, _wheelSplashMesh, 0, _wheelSplashMatrices, count);
             }
         }
 

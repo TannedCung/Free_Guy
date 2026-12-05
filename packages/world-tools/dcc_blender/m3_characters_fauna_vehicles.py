@@ -579,16 +579,20 @@ def _build_villager_base_asset(
     SWATCH_UV_HALF_EXTENT: dict[str, tuple[float, float]],
     TILE_UV_RECTS: dict[str, tuple[float, float, float, float]],
 ) -> tuple[str, str, list[Any]]:
-    """Polish `character_ghibli_villager_base.glb`: 41 exact nodes, y=0.000m sole flush, tail sway, Oga atlas UVs."""
+    """Overhauled `character_ghibli_villager_base.glb`: 41 exact nodes, 5.5-head Ghibli proportions, separate HeadHair node,
+    smooth rounded deltoid shoulders, unified sculpted head+chin, vertical Z-axis wire glasses, neutral tintable Row 3 UVs,
+    and y=0.000m sole flush."""
+    uv_l, uv_h = SWATCH_UV_LOOKUP, SWATCH_UV_HALF_EXTENT
 
     def _build_upturned_slipper_foot() -> tuple[Any, Any]:
         foot_m = MeshPart()
-        foot_m.add_box(0.0, -0.052, 0.018, 0.092, 0.016, 0.146, "dark_teak_timber", vcol=(0.66, 0.0, 0.0, 0.0))
+        # Flat sole flush at local y = -0.060m -> world y = 0.80 - 0.37 - 0.37 - 0.060 = 0.000m
+        foot_m.add_box(0.0, -0.052, 0.018, 0.088, 0.016, 0.144, "dark_teak_timber", vcol=(0.68, 0.0, 0.0, 0.0))
         foot_m.add_lathe_y(
             0.0, 0.012,
-            [(0.045, -0.046), (0.048, -0.022), (0.041, 0.004), (0.036, 0.016)],
-            10, "dao_crimson_trim", scale_x=0.96, scale_z=1.55, cap_top=True,
-            vcol=(0.88, 0.0, 0.0, 0.0),
+            [(0.043, -0.046), (0.046, -0.022), (0.040, 0.004), (0.034, 0.018)],
+            12, "tint_trim_weave", scale_x=0.94, scale_z=1.52, cap_top=True,
+            vcol=(0.90, 0.0, 0.0, 0.0),
         )
         toe_m = MeshPart()
         segs_z = 4
@@ -596,15 +600,15 @@ def _build_villager_base_asset(
             t0, t1 = iz / segs_z, (iz + 1) / segs_z
 
             def _ring(t: float) -> tuple[float, float, float, float]:
-                z = t * 0.062
-                hw = 0.044 * (1.0 - 0.72 * (t**1.25))
-                y_bot = -0.015 + (t**1.7) * 0.028
-                y_top = 0.014 + (t**1.35) * 0.018 * (1.0 - 0.25 * t)
+                z = t * 0.060
+                hw = 0.042 * (1.0 - 0.70 * (t**1.25))
+                y_bot = -0.015 + (t**1.7) * 0.026
+                y_top = 0.013 + (t**1.35) * 0.016 * (1.0 - 0.25 * t)
                 return hw, y_bot, y_top, z
 
             hw0, yb0, yt0, z0 = _ring(t0)
             hw1, yb1, yt1, z1 = _ring(t1)
-            sw_top = "dao_crimson_trim" if iz < 2 else "industrial_ochre"
+            sw_top = "tint_trim_weave"
             vc_top = (0.92, 0.0, 0.0, 0.0)
             vc_sole = (0.64, 0.0, 0.0, 0.0)
             toe_m.add_quad((-hw0, yt0, z0), (-hw1, yt1, z1), (hw1, yt1, z1), (hw0, yt0, z0), sw_top, vcol=vc_top)
@@ -616,18 +620,18 @@ def _build_villager_base_asset(
     def _build_sculpted_hand(side_sign: float) -> Any:
         hm = MeshPart()
         hm.add_sculpted_ellipsoid(
-            0.0, -0.042, 0.004, 0.030, 0.044, 0.022, 6, 8, "warm_skin_tone", vcol=(0.94, 0.0, 0.0, 0.0)
+            0.0, -0.040, 0.004, 0.028, 0.042, 0.021, 6, 10, "tint_skin_warm", vcol=(0.95, 0.0, 0.0, 0.0)
         )
         hm.add_sculpted_ellipsoid(
-            -side_sign * 0.024, -0.028, 0.018, 0.013, 0.022, 0.013, 5, 6, "warm_skin_tone", vcol=(0.94, 0.0, 0.0, 0.0)
+            -side_sign * 0.022, -0.026, 0.016, 0.012, 0.020, 0.012, 5, 6, "tint_skin_warm", vcol=(0.95, 0.0, 0.0, 0.0)
         )
         return hm
 
     hat_non_la = MeshPart()
     # Radial bamboo weave conical Nón Lá using nong_tre_radial tile
     hat_rings: list[list[tuple[float, float, float]]] = []
-    for r_val, y_val in ((0.31, -0.01), (0.22, 0.055), (0.11, 0.12), (0.012, 0.175)):
-        hat_rings.append([(math.cos(math.tau * s / 16) * r_val, y_val, math.sin(math.tau * s / 16) * r_val) for s in range(16)])
+    for r_val, y_val in ((0.32, -0.018), (0.23, 0.048), (0.115, 0.116), (0.012, 0.172)):
+        hat_rings.append([(math.cos(math.tau * s / 18) * r_val, y_val, math.sin(math.tau * s / 18) * r_val) for s in range(18)])
     _add_smooth_loft(
         hat_non_la,
         rings=hat_rings,
@@ -636,17 +640,33 @@ def _build_villager_base_asset(
         cap_start=False,
         cap_end=True,
     )
-    hat_non_la.add_lathe_y(0.0, 0.0, [(0.312, -0.016), (0.315, -0.004)], 16, "warm_bamboo", vcol=(0.85, 0.0, 0.0, 0.0))
+    hat_non_la.add_lathe_y(0.0, 0.0, [(0.322, -0.022), (0.324, -0.012)], 18, "warm_bamboo", vcol=(0.86, 0.0, 0.0, 0.0))
 
+    # Crisp thin vertical Z-axis round wire-rim glasses (replaces broken horizontal opaque steel discs!)
     glasses = MeshPart()
-    for gx in (-0.040, 0.040):
-        glasses.add_lathe_y(gx, 0.0, [(0.024, -0.006), (0.026, 0.006)], 10, "oxide_steel", vcol=(0.90, 0.0, 0.0, 0.0))
-    glasses.add_box(0.0, 0.0, 0.0, 0.032, 0.008, 0.008, "oxide_steel", vcol=(0.90, 0.0, 0.0, 0.0))
+    for gx in (-0.044, 0.044):
+        _add_torus(
+            glasses, (gx, 0.0, 0.0), 0.024, 0.0026, 16, 6,
+            "oxide_steel", uv_l, uv_h, axis="z", vcol=(0.88, 0.0, 0.0, 0.0),
+        )
+        # Delicate temple arm extending back toward ear
+        side_s = -1.0 if gx < 0.0 else 1.0
+        glasses.add_tube_along_polyline(
+            [(gx + side_s * 0.024, 0.002, -0.002), (gx + side_s * 0.036, 0.003, -0.055), (gx + side_s * 0.034, -0.010, -0.105)],
+            0.0022, 0.0018, 5, "oxide_steel", vcol=(0.86, 0.0, 0.0, 0.0),
+        )
+    # Delicate brass arched nose-bridge
+    _add_torus(
+        glasses, (0.0, 0.002, -0.001), 0.019, 0.0022, 10, 5,
+        "turmeric_gold", uv_l, uv_h, axis="z", arc_rad=math.pi, vcol=(0.94, 0.0, 0.0, 0.0),
+    )
 
+    # Compact DefaultTeaBasketProp offset cleanly clear of hip/apron with soft sage-jade tea buds & woven bamboo handle
     prop_basket = MeshPart()
+    bx_off, by_off, bz_off = 0.072, -0.055, 0.042
     basket_rings = [
-        [(math.cos(math.tau * s / 12) * r_val, y_val, math.sin(math.tau * s / 12) * r_val) for s in range(12)]
-        for r_val, y_val in ((0.075, -0.17), (0.105, -0.10), (0.128, -0.01), (0.138, 0.06))
+        [(bx_off + math.cos(math.tau * s / 14) * r_val, by_off + y_val, bz_off + math.sin(math.tau * s / 14) * r_val) for s in range(14)]
+        for r_val, y_val in ((0.058, -0.125), (0.082, -0.065), (0.098, 0.002), (0.104, 0.048))
     ]
     _add_smooth_loft(
         prop_basket,
@@ -656,90 +676,171 @@ def _build_villager_base_asset(
         cap_start=True,
         cap_end=False,
     )
-    prop_basket.add_sculpted_ellipsoid(
-        0.0, 0.055, 0.0, 0.115, 0.038, 0.115, 5, 8, "spring_meadow", vcol=(0.94, 0.0, 0.0, 0.0)
+    _add_torus(prop_basket, (bx_off, by_off + 0.048, bz_off), 0.104, 0.008, 14, 5, "dark_teak_timber", uv_l, uv_h)
+    # Curved rattan handle reaching up toward hand grip
+    prop_basket.add_tube_along_polyline(
+        [(bx_off - 0.092, by_off + 0.046, bz_off), (bx_off - 0.055, by_off + 0.115, bz_off), (bx_off * 0.35, 0.015, bz_off * 0.45), (bx_off + 0.068, by_off + 0.105, bz_off), (bx_off + 0.092, by_off + 0.046, bz_off)],
+        0.007, 0.007, 6, "warm_bamboo", vcol=(0.88, 0.0, 0.0, 0.0),
     )
+    # Soft organic mound of sage-jade Shan Tuyết tea leaves (replaces neon-lime dome)
+    for tx_b, ty_b, tz_b, rx_b, ry_b, rz_b, sw_b in (
+        (0.0, 0.042, 0.0, 0.088, 0.032, 0.088, "deep_viridian"),
+        (-0.032, 0.060, 0.022, 0.046, 0.024, 0.044, "emerald_rice_blade"),
+        (0.034, 0.058, -0.018, 0.044, 0.022, 0.042, "emerald_rice_blade"),
+        (0.006, 0.066, 0.008, 0.038, 0.020, 0.036, "spring_meadow"),
+    ):
+        prop_basket.add_sculpted_ellipsoid(
+            bx_off + tx_b, by_off + ty_b, bz_off + tz_b, rx_b, ry_b, rz_b, 4, 7, sw_b, vcol=(0.90, 0.0, 0.0, 0.0)
+        )
 
-    # Sculpted Ghibli Head + Rosy Cheeks + Button Nose + Ears + Hair Chignon
+    # Unified Sculpted 5.5-Head Ghibli Head + Tapered Chin + Soft Smile + Rosy Cheeks + Button Nose + Ears (NO detached dummy Jaw!)
     head_mesh = MeshPart()
     head_mesh.add_sculpted_ellipsoid(
-        0.0, 0.112, 0.0, 0.106, 0.120, 0.110, 8, 12, "warm_skin_tone",
-        cheek_fullness=0.09, vcol=(0.96, 0.0, 0.0, 0.0),
+        0.0, 0.132, 0.0, 0.124, 0.136, 0.124, 10, 16, "tint_skin_warm",
+        cheek_fullness=0.11, vcol=(0.97, 0.0, 0.0, 0.0),
     )
-    head_mesh.add_sculpted_ellipsoid(
-        0.0, 0.098, 0.110, 0.015, 0.022, 0.022, 4, 6, "warm_skin_tone", vcol=(0.98, 0.0, 0.0, 0.0)
+    # Gentle rounded chin seamlessly blended into lower face
+    _add_ellipsoid_rot(
+        head_mesh, (0.0, 0.044, 0.036), (0.062, 0.044, 0.058), 6, 10, "tint_skin_warm",
+        uv_l, uv_h, quat=_quat_from_euler_xyz(8.0, 0.0, 0.0), ao_bot=0.92, ao_top=0.98,
+    )
+    # Delicate small Ghibli button nose
+    _add_ellipsoid_rot(
+        head_mesh, (0.0, 0.112, 0.122), (0.013, 0.016, 0.016), 5, 8, "tint_skin_warm",
+        uv_l, uv_h, quat=_quat_from_euler_xyz(-10.0, 0.0, 0.0), ao_bot=0.94, ao_top=1.0,
+    )
+    # Subtle warm flush Miyazaki smile curve (replaces boxy red ventriloquist lip!)
+    head_mesh.add_tube_along_polyline(
+        [(-0.022, 0.076, 0.110), (-0.010, 0.070, 0.118), (0.0, 0.068, 0.120), (0.010, 0.070, 0.118), (0.022, 0.076, 0.110)],
+        0.0040, 0.0034, 6, "cosmos_coral_pink", vcol=(0.94, 0.0, 0.0, 0.0), cap_ends=True,
     )
     for s_ear in (-1.0, 1.0):
-        # Rosy Kazuo Oga cheek blush ovals flush on outer cheek apples
+        # Soft rosy Kazuo Oga cheek blush ovals flush on cheek apples
         _add_ellipsoid_rot(
             head_mesh,
-            (s_ear * 0.064, 0.088, 0.082),
-            (0.022, 0.012, 0.008),
-            4, 6, "cosmos_coral_pink",
-            SWATCH_UV_LOOKUP, SWATCH_UV_HALF_EXTENT,
-            quat=_quat_from_euler_xyz(0.0, s_ear * 26.0, -s_ear * 5.0),
+            (s_ear * 0.074, 0.098, 0.094),
+            (0.024, 0.013, 0.006),
+            4, 8, "cosmos_coral_pink",
+            uv_l, uv_h,
+            quat=_quat_from_euler_xyz(0.0, s_ear * 30.0, -s_ear * 6.0),
             ao_bot=0.95, ao_top=1.0,
         )
+        # Soft rounded ears + small silver Tày earring hoop
         head_mesh.add_sculpted_ellipsoid(
-            s_ear * 0.104, 0.102, -0.006, 0.015, 0.028, 0.020, 4, 6, "warm_skin_tone", vcol=(0.90, 0.0, 0.0, 0.0)
+            s_ear * 0.120, 0.118, -0.008, 0.016, 0.028, 0.020, 5, 8, "tint_skin_warm", vcol=(0.90, 0.0, 0.0, 0.0)
         )
-        head_mesh.add_box(s_ear * 0.108, 0.074, -0.006, 0.006, 0.020, 0.020, "weathered_concrete", vcol=(0.94, 0.0, 0.0, 0.0))
-        head_mesh.add_box(s_ear * 0.038, 0.146, 0.098, 0.030, 0.007, 0.008, "dark_teak_timber", vcol=(0.88, 0.0, 0.0, 0.0))
-    head_mesh.add_sculpted_ellipsoid(
-        0.0, 0.138, -0.014, 0.111, 0.106, 0.114, 7, 10, "tay_indigo_cloth", vcol=(0.86, 0.0, 0.0, 0.0)
-    )
-    head_mesh.add_sculpted_ellipsoid(
-        0.0, 0.118, -0.122, 0.048, 0.046, 0.046, 5, 7, "dark_teak_timber", vcol=(0.82, 0.0, 0.0, 0.0)
-    )
+        _add_torus(
+            head_mesh, (s_ear * 0.124, 0.088, -0.008), 0.010, 0.0025, 8, 4,
+            "aluminum_bus", uv_l, uv_h, axis="x", vcol=(0.94, 0.0, 0.0, 0.0),
+        )
+        # Warm, friendly gently-arched Ghibli eyebrows (lifted inner arch so expression is gentle & welcoming)
+        head_mesh.add_tube_along_polyline(
+            [(s_ear * 0.024, 0.174, 0.114), (s_ear * 0.044, 0.178, 0.110), (s_ear * 0.064, 0.171, 0.098)],
+            0.0042, 0.0028, 5, "soot_charcoal", vcol=(0.88, 0.0, 0.0, 0.0), cap_ends=True,
+        )
 
-    jaw_mesh = MeshPart()
-    jaw_mesh.add_sculpted_ellipsoid(0.0, -0.008, 0.032, 0.048, 0.026, 0.042, 4, 7, "warm_skin_tone", vcol=(0.90, 0.0, 0.0, 0.0))
-    jaw_mesh.add_box(0.0, 0.012, 0.064, 0.028, 0.006, 0.008, "dao_crimson_trim", vcol=(0.95, 0.0, 0.0, 0.0))
+    # Separate `HeadHair` node (uses neutral `tint_hair_strand` so Unity can tint jet-black, chestnut, OR elder silver!)
+    hair_mesh = MeshPart()
+    # Full smooth outer hair crown volume well clear of forehead (ZERO jagged forehead triangles!)
+    _add_ellipsoid_rot(
+        hair_mesh, (0.0, 0.158, -0.016), (0.133, 0.128, 0.134), 9, 14, "tint_hair_strand",
+        uv_l, uv_h, quat=_quat_from_euler_xyz(-12.0, 0.0, 0.0), ao_bot=0.80, ao_top=0.98,
+    )
+    # Lower back hair wrap hugging nape cleanly
+    _add_ellipsoid_rot(
+        hair_mesh, (0.0, 0.105, -0.056), (0.112, 0.082, 0.092), 6, 10, "tint_hair_strand",
+        uv_l, uv_h, ao_bot=0.74, ao_top=0.92,
+    )
+    # Layered swept asymmetric Miyazaki forehead bangs (5 smooth tapered lock sweeps, well proud of brow z)
+    bang_specs = [
+        ((-0.025, 0.252, 0.072), (-0.062, 0.214, 0.116), (-0.094, 0.158, 0.102), 0.026, 0.010),
+        ((-0.010, 0.258, 0.078), (-0.026, 0.222, 0.124), (-0.048, 0.174, 0.122), 0.028, 0.010),
+        ((0.006, 0.260, 0.080), (0.014, 0.224, 0.126), (0.002, 0.178, 0.126), 0.027, 0.009),
+        ((0.022, 0.256, 0.076), (0.054, 0.218, 0.120), (0.062, 0.170, 0.116), 0.026, 0.010),
+        ((0.036, 0.248, 0.068), (0.082, 0.206, 0.106), (0.104, 0.152, 0.092), 0.025, 0.010),
+    ]
+    for p0, p1, p2, r0, r1 in bang_specs:
+        hair_mesh.add_curved_tube(
+            pts=[p0, p1, p2],
+            radii=[r0, (r0 + r1) * 0.62, r1],
+            sides=7, swatch="tint_hair_strand", ao_start=0.92, ao_end=0.84, cap_start=True, cap_end=True,
+        )
+    # Soft curved face-framing side-locks framing both temples/cheeks
+    for s_lk in (-1.0, 1.0):
+        hair_mesh.add_curved_tube(
+            pts=[
+                (s_lk * 0.098, 0.205, 0.042),
+                (s_lk * 0.124, 0.146, 0.044),
+                (s_lk * 0.118, 0.082, 0.038),
+                (s_lk * 0.102, 0.042, 0.028),
+            ],
+            radii=[0.026, 0.024, 0.018, 0.008],
+            sides=7, swatch="tint_hair_strand", ao_start=0.88, ao_end=0.80, cap_start=True, cap_end=True,
+        )
+    # Sculpted back chignon bun + subtle cord band
+    _add_ellipsoid_rot(
+        hair_mesh, (0.0, 0.132, -0.146), (0.054, 0.050, 0.048), 6, 10, "tint_hair_strand",
+        uv_l, uv_h, ao_bot=0.78, ao_top=0.94,
+    )
+    _add_torus(
+        hair_mesh, (0.0, 0.134, -0.122), 0.042, 0.007, 10, 5,
+        "tint_trim_weave", uv_l, uv_h, axis="z", vcol=(0.90, 0.0, 0.0, 0.0),
+    )
 
     def _build_eye_mesh(side_sign: float) -> Any:
         em = MeshPart()
-        em.add_sculpted_ellipsoid(0.0, 0.0, 0.0, 0.016, 0.019, 0.010, 4, 6, "blossom_ivory", vcol=(1.0, 0.0, 0.0, 0.0))
-        em.add_sculpted_ellipsoid(0.0, 0.0, 0.006, 0.011, 0.014, 0.007, 4, 6, "sunflower_umber", vcol=(1.0, 0.0, 0.0, 0.0))
+        # Larger expressive Studio Ghibli eyes with crisp dark upper lash arc & dual catchlights
+        em.add_sculpted_ellipsoid(0.0, 0.0, 0.0, 0.020, 0.023, 0.011, 5, 8, "blossom_ivory", vcol=(1.0, 0.0, 0.0, 0.0))
+        em.add_sculpted_ellipsoid(0.0, -0.001, 0.006, 0.014, 0.017, 0.008, 5, 8, "sunflower_umber", vcol=(1.0, 0.0, 0.0, 0.0))
+        em.add_sculpted_ellipsoid(0.0, -0.001, 0.010, 0.008, 0.010, 0.005, 4, 6, "soot_charcoal", vcol=(1.0, 0.0, 0.0, 0.0))
         em.add_sculpted_ellipsoid(
-            side_sign * 0.004, 0.005, 0.011, 0.004, 0.004, 0.003, 3, 5, "blossom_ivory", vcol=(1.0, 0.0, 0.0, 0.0)
+            side_sign * 0.005, 0.007, 0.013, 0.005, 0.005, 0.003, 3, 6, "blossom_ivory", vcol=(1.0, 0.0, 0.0, 0.0)
+        )
+        em.add_sculpted_ellipsoid(
+            -side_sign * 0.004, -0.006, 0.012, 0.0028, 0.0028, 0.002, 3, 5, "blossom_ivory", vcol=(1.0, 0.0, 0.0, 0.0)
+        )
+        # Crisp dark upper lash rim
+        em.add_tube_along_polyline(
+            [(-0.020, 0.011, 0.006), (-0.010, 0.021, 0.009), (0.0, 0.023, 0.010), (0.010, 0.021, 0.009), (0.020, 0.011, 0.006)],
+            0.0036, 0.0028, 5, "soot_charcoal", vcol=(0.90, 0.0, 0.0, 0.0), cap_ends=True,
         )
         return em
 
     scarf_tail_0_mesh = MeshPart()
     _add_cloth_panel_vcol(
-        scarf_tail_0_mesh, 0.12, 0.14, 0.13, -0.006, -0.012, 0.016, 3, 2,
-        "dao_crimson_trim", SWATCH_UV_LOOKUP, SWATCH_UV_HALF_EXTENT,
+        scarf_tail_0_mesh, 0.11, 0.13, 0.13, -0.006, -0.012, 0.014, 3, 2,
+        "tint_linen_cloth", uv_l, uv_h,
         wind_phase=0.18, wind_top=0.0, wind_bottom=0.14,
     )
     scarf_tail_1_mesh = MeshPart()
     _add_cloth_panel_vcol(
-        scarf_tail_1_mesh, 0.14, 0.11, 0.12, -0.004, -0.016, 0.014, 3, 2,
-        "dao_crimson_trim", SWATCH_UV_LOOKUP, SWATCH_UV_HALF_EXTENT,
-        trim_swatch="industrial_ochre", trim_tile_rect=TILE_UV_RECTS["tay_dao_brocade_star"],
+        scarf_tail_1_mesh, 0.13, 0.10, 0.12, -0.004, -0.016, 0.012, 3, 2,
+        "tint_linen_cloth", uv_l, uv_h,
+        trim_swatch="tint_trim_weave",
         wind_phase=0.18, wind_top=0.14, wind_bottom=0.28,
     )
 
     head_node = GlbNodeSpec(
         name="Head",
-        translation=(0.0, 0.08, 0.0),
+        translation=(0.0, 0.068, 0.0),
         mesh=head_mesh,
         children=[
-            GlbNodeSpec(name="Jaw", translation=(0.0, 0.042, 0.036), mesh=jaw_mesh),
-            GlbNodeSpec(name="EyeL", translation=(-0.038, 0.116, 0.098), mesh=_build_eye_mesh(-1.0)),
-            GlbNodeSpec(name="EyeR", translation=(0.038, 0.116, 0.098), mesh=_build_eye_mesh(1.0)),
+            GlbNodeSpec(name="HeadHair", translation=(0.0, 0.0, 0.0), mesh=hair_mesh),
+            GlbNodeSpec(name="EyeL", translation=(-0.044, 0.132, 0.114), mesh=_build_eye_mesh(-1.0)),
+            GlbNodeSpec(name="EyeR", translation=(0.044, 0.132, 0.114), mesh=_build_eye_mesh(1.0)),
             GlbNodeSpec(
                 name="HeadHatSocket",
-                translation=(0.0, 0.215, 0.0),
+                translation=(0.0, 0.252, -0.006),
                 children=[GlbNodeSpec(name="ConicalNonLaMesh", mesh=hat_non_la)],
             ),
             GlbNodeSpec(
                 name="FaceGlassesSocket",
-                translation=(0.0, 0.116, 0.112),
+                translation=(0.0, 0.132, 0.130),
                 children=[GlbNodeSpec(name="GlassesMesh", mesh=glasses)],
             ),
             GlbNodeSpec(
                 name="HeadscarfTail_0",
-                translation=(0.0, 0.135, -0.112),
+                translation=(0.0, 0.138, -0.136),
                 mesh=scarf_tail_0_mesh,
                 children=[
                     GlbNodeSpec(name="HeadscarfTail_1", translation=(0.0, -0.13, -0.012), mesh=scarf_tail_1_mesh)
@@ -750,124 +851,134 @@ def _build_villager_base_asset(
 
     neck_mesh = MeshPart()
     neck_mesh.add_lathe_y(
-        0.0, 0.0, [(0.044, -0.01), (0.038, 0.045), (0.036, 0.09)], 10, "warm_skin_tone", vcol=(0.86, 0.0, 0.0, 0.0)
+        0.0, 0.0, [(0.044, -0.012), (0.036, 0.038), (0.035, 0.078)], 12, "tint_skin_warm", vcol=(0.88, 0.0, 0.0, 0.0)
     )
-    neck_node = GlbNodeSpec(name="Neck", translation=(0.0, 0.26, 0.0), mesh=neck_mesh, children=[head_node])
+    neck_node = GlbNodeSpec(name="Neck", translation=(0.0, 0.24, 0.0), mesh=neck_mesh, children=[head_node])
 
     def _build_clavicle_mesh(side_sign: float) -> Any:
+        # Smooth downward-sloped organic shoulder/deltoid blend (zero boxy Playmobil shoulders!)
         cm = MeshPart()
-        cm.add_sculpted_ellipsoid(
-            side_sign * 0.055, -0.005, 0.0, 0.068, 0.042, 0.056, 5, 8,
-            "tay_indigo_cloth", vcol=(0.92, 0.0, 0.0, 0.0),
+        _add_ellipsoid_rot(
+            cm, (side_sign * 0.052, -0.008, 0.0), (0.068, 0.042, 0.056), 7, 10,
+            "tint_linen_cloth", uv_l, uv_h,
+            quat=_quat_from_euler_xyz(0.0, 0.0, -side_sign * 18.0),
+            ao_bot=0.84, ao_top=0.96,
         )
         return cm
 
+    # Smooth rounded-hemisphere deltoid upper arm tapering naturally down the sleeve (zero flat square top cap!)
     upper_arm_mesh = MeshPart()
+    upper_arm_mesh.add_sculpted_ellipsoid(
+        0.0, -0.004, 0.0, 0.046, 0.046, 0.046, 6, 12, "tint_linen_cloth", vcol=(0.92, 0.0, 0.0, 0.0)
+    )
     upper_arm_mesh.add_lathe_y(
-        0.0, 0.0, [(0.042, -0.23), (0.046, -0.12), (0.052, 0.0), (0.044, 0.02)], 10,
-        "tay_indigo_cloth", cap_top=True, vcol=(0.88, 0.0, 0.0, 0.0),
+        0.0, 0.0, [(0.039, -0.22), (0.042, -0.11), (0.045, -0.01), (0.038, 0.022), (0.012, 0.038)], 12,
+        "tint_linen_cloth", cap_top=False, vcol=(0.90, 0.0, 0.0, 0.0),
     )
 
     lower_arm_mesh = MeshPart()
     lower_arm_mesh.add_lathe_y(
-        0.0, 0.0, [(0.050, -0.185), (0.046, -0.09), (0.041, 0.01)], 10,
-        "tay_indigo_cloth", vcol=(0.88, 0.0, 0.0, 0.0),
+        0.0, 0.0, [(0.046, -0.178), (0.042, -0.088), (0.038, 0.012)], 12,
+        "tint_linen_cloth", vcol=(0.90, 0.0, 0.0, 0.0),
     )
     lower_arm_mesh.add_lathe_y(
-        0.0, 0.0, [(0.052, -0.21), (0.051, -0.185)], 10,
-        "weathered_concrete", cap_bottom=True, vcol=(0.94, 0.0, 0.0, 0.0),
+        0.0, 0.0, [(0.048, -0.200), (0.047, -0.178)], 12,
+        "tint_trim_weave", cap_bottom=True, vcol=(0.94, 0.0, 0.0, 0.0),
     )
 
     l_hand = GlbNodeSpec(
         name="LeftHand",
-        translation=(0.0, -0.21, 0.0),
+        translation=(0.0, -0.20, 0.0),
         mesh=_build_sculpted_hand(-1.0),
-        children=[GlbNodeSpec(name="LeftHandPropSocket", translation=(0.0, -0.05, 0.055))],
+        children=[GlbNodeSpec(name="LeftHandPropSocket", translation=(0.0, -0.048, 0.052))],
     )
-    l_low_arm = GlbNodeSpec(name="LeftLowerArm", translation=(0.0, -0.23, 0.0), mesh=lower_arm_mesh, children=[l_hand])
-    l_up_arm = GlbNodeSpec(name="LeftUpperArm", translation=(-0.115, -0.01, 0.0), mesh=upper_arm_mesh, children=[l_low_arm])
-    l_shoulder = GlbNodeSpec(name="LeftShoulder", translation=(-0.065, 0.22, 0.0), mesh=_build_clavicle_mesh(-1.0), children=[l_up_arm])
+    l_low_arm = GlbNodeSpec(name="LeftLowerArm", translation=(0.0, -0.22, 0.0), mesh=lower_arm_mesh, children=[l_hand])
+    l_up_arm = GlbNodeSpec(name="LeftUpperArm", translation=(-0.094, -0.016, 0.0), mesh=upper_arm_mesh, children=[l_low_arm])
+    l_shoulder = GlbNodeSpec(name="LeftShoulder", translation=(-0.056, 0.205, 0.0), mesh=_build_clavicle_mesh(-1.0), children=[l_up_arm])
 
     r_hand = GlbNodeSpec(
         name="RightHand",
-        translation=(0.0, -0.21, 0.0),
+        translation=(0.0, -0.20, 0.0),
         mesh=_build_sculpted_hand(1.0),
         children=[
             GlbNodeSpec(
                 name="RightHandPropSocket",
-                translation=(0.0, -0.05, 0.055),
+                translation=(0.0, -0.048, 0.052),
                 children=[GlbNodeSpec(name="DefaultTeaBasketProp", mesh=prop_basket)],
             )
         ],
     )
-    r_low_arm = GlbNodeSpec(name="RightLowerArm", translation=(0.0, -0.23, 0.0), mesh=lower_arm_mesh, children=[r_hand])
-    r_up_arm = GlbNodeSpec(name="RightUpperArm", translation=(0.115, -0.01, 0.0), mesh=upper_arm_mesh, children=[r_low_arm])
-    r_shoulder = GlbNodeSpec(name="RightShoulder", translation=(0.065, 0.22, 0.0), mesh=_build_clavicle_mesh(1.0), children=[r_up_arm])
+    r_low_arm = GlbNodeSpec(name="RightLowerArm", translation=(0.0, -0.22, 0.0), mesh=lower_arm_mesh, children=[r_hand])
+    r_up_arm = GlbNodeSpec(name="RightUpperArm", translation=(0.094, -0.016, 0.0), mesh=upper_arm_mesh, children=[r_low_arm])
+    r_shoulder = GlbNodeSpec(name="RightShoulder", translation=(0.056, 0.205, 0.0), mesh=_build_clavicle_mesh(1.0), children=[r_up_arm])
 
     chest_mesh = MeshPart()
+    # Sleek tapered Ghibli torso curving smoothly into neck collar and rounded shoulder slope
     chest_mesh.add_lathe_y(
         0.0, 0.0,
-        [(0.136, -0.01), (0.152, 0.09), (0.162, 0.19), (0.128, 0.25), (0.068, 0.268)],
-        14, "tay_indigo_cloth", scale_x=1.06, scale_z=0.72, cap_top=True, vcol=(0.92, 0.0, 0.0, 0.0),
+        [(0.122, -0.01), (0.136, 0.085), (0.142, 0.170), (0.114, 0.222), (0.064, 0.246)],
+        16, "tint_linen_cloth", scale_x=1.02, scale_z=0.72, cap_top=True, vcol=(0.93, 0.0, 0.0, 0.0),
     )
+    # Crisp Tày mandarin collar band
     chest_mesh.add_lathe_y(
-        0.0, 0.008, [(0.078, 0.246), (0.084, 0.254), (0.076, 0.262)], 14,
-        "weathered_concrete", vcol=(0.96, 0.0, 0.0, 0.0),
+        0.0, 0.006, [(0.070, 0.228), (0.075, 0.238), (0.068, 0.248)], 16,
+        "tint_trim_weave", vcol=(0.96, 0.0, 0.0, 0.0),
     )
+    # Subtle traditional diagonal side-fastening tunic frog buttons
     for b_idx in range(4):
         bt = b_idx / 3.0
-        bx = 0.015 + bt * 0.115
-        by = 0.24 - bt * 0.19
-        bz = 0.088 + math.sin(bt * math.pi) * 0.024
-        chest_mesh.add_box(bx, by, bz, 0.014, 0.014, 0.012, "industrial_ochre", vcol=(0.98, 0.0, 0.0, 0.0))
+        bx = 0.016 + bt * 0.098
+        by = 0.220 - bt * 0.172
+        bz = 0.080 + math.sin(bt * math.pi) * 0.022
+        chest_mesh.add_sculpted_ellipsoid(bx, by, bz, 0.008, 0.006, 0.006, 3, 5, "turmeric_gold", vcol=(0.98, 0.0, 0.0, 0.0))
 
     chest_node = GlbNodeSpec(
         name="Chest",
-        translation=(0.0, 0.18, 0.0),
+        translation=(0.0, 0.17, 0.0),
         mesh=chest_mesh,
         children=[
             neck_node,
             l_shoulder,
             r_shoulder,
-            GlbNodeSpec(name="BackPackSocket", translation=(0.0, 0.13, -0.118)),
+            GlbNodeSpec(name="BackPackSocket", translation=(0.0, 0.125, -0.106)),
         ],
     )
 
     spine_mesh = MeshPart()
     spine_mesh.add_lathe_y(
-        0.0, 0.0, [(0.144, -0.01), (0.132, 0.07), (0.138, 0.185)],
-        14, "tay_indigo_cloth", scale_x=1.04, scale_z=0.72, vcol=(0.90, 0.0, 0.0, 0.0),
+        0.0, 0.0, [(0.130, -0.01), (0.118, 0.068), (0.124, 0.175)],
+        16, "tint_linen_cloth", scale_x=1.02, scale_z=0.72, vcol=(0.91, 0.0, 0.0, 0.0),
     )
     spine_mesh.add_lathe_y(
-        0.0, 0.0, [(0.148, 0.005), (0.145, 0.078)],
-        14, "dark_teak_timber", scale_x=1.05, scale_z=0.75, vcol=(0.82, 0.0, 0.0, 0.0),
+        0.0, 0.0, [(0.132, 0.004), (0.129, 0.072)],
+        16, "tint_trim_weave", scale_x=1.04, scale_z=0.75, vcol=(0.82, 0.0, 0.0, 0.0),
     )
 
     apron_0_mesh = MeshPart()
     _add_cloth_panel_vcol(
-        apron_0_mesh, 0.19, 0.21, 0.14, 0.012, 0.008, 0.014, 4, 2,
-        "dao_crimson_trim", SWATCH_UV_LOOKUP, SWATCH_UV_HALF_EXTENT,
+        apron_0_mesh, 0.17, 0.19, 0.135, 0.012, 0.008, 0.012, 4, 2,
+        "tint_linen_cloth", uv_l, uv_h,
         wind_phase=0.67, wind_top=0.0, wind_bottom=0.10,
     )
     apron_1_mesh = MeshPart()
     _add_cloth_panel_vcol(
-        apron_1_mesh, 0.21, 0.23, 0.14, 0.010, 0.012, 0.014, 4, 2,
-        "dao_crimson_trim", SWATCH_UV_LOOKUP, SWATCH_UV_HALF_EXTENT,
-        trim_swatch="industrial_ochre", trim_tile_rect=TILE_UV_RECTS["tay_dao_brocade_star"],
+        apron_1_mesh, 0.19, 0.21, 0.135, 0.010, 0.012, 0.012, 4, 2,
+        "tint_linen_cloth", uv_l, uv_h,
+        trim_swatch="tint_trim_weave",
         wind_phase=0.67, wind_top=0.10, wind_bottom=0.22,
     )
 
     sash_0_mesh = MeshPart()
     _add_cloth_panel_vcol(
-        sash_0_mesh, 0.065, 0.075, 0.14, -0.004, -0.010, 0.012, 2, 2,
-        "dao_crimson_trim", SWATCH_UV_LOOKUP, SWATCH_UV_HALF_EXTENT,
+        sash_0_mesh, 0.060, 0.070, 0.135, -0.004, -0.010, 0.011, 2, 2,
+        "tint_linen_cloth", uv_l, uv_h,
         wind_phase=0.44, wind_top=0.0, wind_bottom=0.12,
     )
     sash_1_mesh = MeshPart()
     _add_cloth_panel_vcol(
-        sash_1_mesh, 0.075, 0.060, 0.14, -0.004, -0.014, 0.012, 2, 2,
-        "dao_crimson_trim", SWATCH_UV_LOOKUP, SWATCH_UV_HALF_EXTENT,
-        trim_swatch="lantern_amber", trim_tile_rect=TILE_UV_RECTS["tay_dao_brocade_star"],
+        sash_1_mesh, 0.070, 0.056, 0.135, -0.004, -0.014, 0.011, 2, 2,
+        "tint_linen_cloth", uv_l, uv_h,
+        trim_swatch="tint_trim_weave",
         wind_phase=0.44, wind_top=0.12, wind_bottom=0.25,
     )
 
@@ -879,73 +990,74 @@ def _build_villager_base_asset(
             chest_node,
             GlbNodeSpec(
                 name="ApronHem_0",
-                translation=(0.0, 0.02, 0.106),
+                translation=(0.0, 0.02, 0.098),
                 mesh=apron_0_mesh,
-                children=[GlbNodeSpec(name="ApronHem_1", translation=(0.0, -0.14, 0.008), mesh=apron_1_mesh)],
+                children=[GlbNodeSpec(name="ApronHem_1", translation=(0.0, -0.135, 0.008), mesh=apron_1_mesh)],
             ),
             GlbNodeSpec(
                 name="SashTail_0",
-                translation=(0.115, 0.03, -0.088),
+                translation=(0.105, 0.03, -0.080),
                 mesh=sash_0_mesh,
-                children=[GlbNodeSpec(name="SashTail_1", translation=(0.0, -0.14, -0.010), mesh=sash_1_mesh)],
+                children=[GlbNodeSpec(name="SashTail_1", translation=(0.0, -0.135, -0.010), mesh=sash_1_mesh)],
             ),
         ],
     )
 
     thigh_mesh = MeshPart()
     thigh_mesh.add_lathe_y(
-        0.0, 0.0, [(0.064, -0.39), (0.072, -0.19), (0.078, 0.01)], 10,
-        "tay_indigo_cloth", cap_top=True, vcol=(0.82, 0.0, 0.0, 0.0),
+        0.0, 0.0, [(0.058, -0.37), (0.066, -0.18), (0.072, 0.01)], 12,
+        "tint_linen_cloth", cap_top=True, vcol=(0.86, 0.0, 0.0, 0.0),
     )
     calf_mesh = MeshPart()
     calf_mesh.add_lathe_y(
-        0.0, 0.0, [(0.082, -0.388), (0.084, -0.35), (0.076, -0.18), (0.064, 0.01)], 10,
-        "tay_indigo_cloth", cap_bottom=True, vcol=(0.80, 0.0, 0.0, 0.0),
+        0.0, 0.0, [(0.074, -0.368), (0.076, -0.33), (0.069, -0.17), (0.058, 0.01)], 12,
+        "tint_linen_cloth", cap_bottom=True, vcol=(0.84, 0.0, 0.0, 0.0),
     )
 
     l_foot_mesh, l_toe_mesh = _build_upturned_slipper_foot()
     r_foot_mesh, r_toe_mesh = _build_upturned_slipper_foot()
 
-    l_toes = GlbNodeSpec(name="LeftToes", translation=(0.0, -0.045, 0.090), mesh=l_toe_mesh)
-    l_foot = GlbNodeSpec(name="LeftFoot", translation=(0.0, -0.39, 0.0), mesh=l_foot_mesh, children=[l_toes])
-    l_low_leg = GlbNodeSpec(name="LeftLowerLeg", translation=(0.0, -0.39, 0.0), mesh=calf_mesh, children=[l_foot])
-    l_up_leg = GlbNodeSpec(name="LeftUpperLeg", translation=(-0.095, 0.0, 0.0), mesh=thigh_mesh, children=[l_low_leg])
+    l_toes = GlbNodeSpec(name="LeftToes", translation=(0.0, -0.045, 0.088), mesh=l_toe_mesh)
+    l_foot = GlbNodeSpec(name="LeftFoot", translation=(0.0, -0.37, 0.0), mesh=l_foot_mesh, children=[l_toes])
+    l_low_leg = GlbNodeSpec(name="LeftLowerLeg", translation=(0.0, -0.37, 0.0), mesh=calf_mesh, children=[l_foot])
+    l_up_leg = GlbNodeSpec(name="LeftUpperLeg", translation=(-0.086, 0.0, 0.0), mesh=thigh_mesh, children=[l_low_leg])
 
-    r_toes = GlbNodeSpec(name="RightToes", translation=(0.0, -0.045, 0.090), mesh=r_toe_mesh)
-    r_foot = GlbNodeSpec(name="RightFoot", translation=(0.0, -0.39, 0.0), mesh=r_foot_mesh, children=[r_toes])
-    r_low_leg = GlbNodeSpec(name="RightLowerLeg", translation=(0.0, -0.39, 0.0), mesh=calf_mesh, children=[r_foot])
-    r_up_leg = GlbNodeSpec(name="RightUpperLeg", translation=(0.095, 0.0, 0.0), mesh=thigh_mesh, children=[r_low_leg])
+    r_toes = GlbNodeSpec(name="RightToes", translation=(0.0, -0.045, 0.088), mesh=r_toe_mesh)
+    r_foot = GlbNodeSpec(name="RightFoot", translation=(0.0, -0.37, 0.0), mesh=r_foot_mesh, children=[r_toes])
+    r_low_leg = GlbNodeSpec(name="RightLowerLeg", translation=(0.0, -0.37, 0.0), mesh=calf_mesh, children=[r_foot])
+    r_up_leg = GlbNodeSpec(name="RightUpperLeg", translation=(0.086, 0.0, 0.0), mesh=thigh_mesh, children=[r_low_leg])
 
+    # Neutral tintable cloth hem panels (replaces bamboo wall weave `phen_nua_herringbone`!)
     hem_front_mesh = MeshPart()
     _add_cloth_panel_vcol(
-        hem_front_mesh, 0.28, 0.34, 0.34, 0.022, 0.014, 0.014, 5, 3,
-        "tay_indigo_cloth", SWATCH_UV_LOOKUP, SWATCH_UV_HALF_EXTENT,
-        trim_tile_rect=TILE_UV_RECTS["phen_nua_herringbone"],
+        hem_front_mesh, 0.25, 0.31, 0.32, 0.020, 0.014, 0.012, 5, 3,
+        "tint_linen_cloth", uv_l, uv_h,
+        trim_swatch="tint_trim_weave",
         wind_phase=0.81, wind_top=0.0, wind_bottom=0.20,
     )
     hem_back_mesh = MeshPart()
     _add_cloth_panel_vcol(
-        hem_back_mesh, 0.28, 0.35, 0.35, -0.022, -0.014, 0.014, 5, 3,
-        "tay_indigo_cloth", SWATCH_UV_LOOKUP, SWATCH_UV_HALF_EXTENT,
-        trim_tile_rect=TILE_UV_RECTS["phen_nua_herringbone"],
+        hem_back_mesh, 0.25, 0.32, 0.33, -0.020, -0.014, 0.012, 5, 3,
+        "tint_linen_cloth", uv_l, uv_h,
+        trim_swatch="tint_trim_weave",
         wind_phase=0.93, wind_top=0.0, wind_bottom=0.20,
     )
 
     hips_mesh = MeshPart()
     hips_mesh.add_sculpted_ellipsoid(
-        0.0, 0.015, 0.0, 0.152, 0.068, 0.108, 5, 9, "tay_indigo_cloth", vcol=(0.86, 0.0, 0.0, 0.0)
+        0.0, 0.015, 0.0, 0.138, 0.064, 0.098, 6, 12, "tint_linen_cloth", vcol=(0.88, 0.0, 0.0, 0.0)
     )
 
     hips_node = GlbNodeSpec(
         name="Hips",
-        translation=(0.0, 0.84, 0.0),
+        translation=(0.0, 0.80, 0.0),
         mesh=hips_mesh,
         children=[
             spine_node,
             l_up_leg,
             r_up_leg,
-            GlbNodeSpec(name="TunicHemFront", translation=(0.0, 0.04, 0.088), mesh=hem_front_mesh),
-            GlbNodeSpec(name="TunicHemBack", translation=(0.0, 0.04, -0.088), mesh=hem_back_mesh),
+            GlbNodeSpec(name="TunicHemFront", translation=(0.0, 0.04, 0.082), mesh=hem_front_mesh),
+            GlbNodeSpec(name="TunicHemBack", translation=(0.0, 0.04, -0.082), mesh=hem_back_mesh),
         ],
     )
     return (
@@ -1053,9 +1165,9 @@ def _build_headgear_props_pack(
     )
     _add_torus(gui_basket, (0.0, -0.150, -0.074), 0.088, 0.012, 10, 4, "dark_teak_timber", uv_l, uv_h, quat=gui_tilt)
     _add_torus(gui_basket, (0.0, 0.175, -0.118), 0.142, 0.013, 12, 5, "dark_teak_timber", uv_l, uv_h, quat=gui_tilt)
-    _add_ellipsoid_rot(gui_basket, (0.0, 0.182, -0.118), (0.122, 0.052, 0.108), 5, 8, "spring_meadow", uv_l, uv_h)
-    _add_ellipsoid_rot(gui_basket, (-0.04, 0.212, -0.108), (0.052, 0.032, 0.048), 4, 6, "backlit_foliage", uv_l, uv_h)
-    _add_ellipsoid_rot(gui_basket, (0.045, 0.208, -0.128), (0.048, 0.030, 0.046), 4, 6, "emerald_rice_blade", uv_l, uv_h)
+    _add_ellipsoid_rot(gui_basket, (0.0, 0.178, -0.118), (0.120, 0.048, 0.106), 5, 8, "deep_viridian", uv_l, uv_h)
+    _add_ellipsoid_rot(gui_basket, (-0.04, 0.206, -0.108), (0.052, 0.030, 0.048), 4, 6, "emerald_rice_blade", uv_l, uv_h)
+    _add_ellipsoid_rot(gui_basket, (0.045, 0.202, -0.128), (0.048, 0.028, 0.046), 4, 6, "spring_meadow", uv_l, uv_h)
     for sx in (-1.0, 1.0):
         gui_basket.add_tube_along_polyline(
             [(sx * 0.086, 0.14, -0.05), (sx * 0.088, 0.18, 0.04), (sx * 0.088, 0.08, 0.11), (sx * 0.088, -0.10, 0.08)],
@@ -1182,26 +1294,33 @@ def _build_grounded_quadruped_leg(
     coat_swatch: str,
     hoof_swatch: str,
     sock_swatch: str | None = None,
-    sides: int = 5,
+    sides: int = 7,
+    inward_hip_x: float = 0.0,
+    hip_tuck_y: float = 0.0,
 ) -> Any:
-    """Articulated quadruped limb with smooth upper thigh/shoulder down to flat foot flush at y = -pivot_y."""
+    """Smooth organic quadruped limb with blended flared haunch/shoulder tucked seamlessly into torso and foot flush at y = -pivot_y."""
     leg = MeshPart()
-    ankle_y = -pivot_y + hoof_h * 0.85
-    pts = [(0.0, r_hip * 0.45, 0.0), (0.0, -pivot_y * 0.48, knee_z), (0.0, ankle_y, 0.005)]
+    ankle_y = -pivot_y + hoof_h * 0.88
+    top_y = hip_tuck_y if hip_tuck_y > 0.0 else (r_hip * 1.15)
+    pts = [
+        (inward_hip_x, top_y, 0.0),
+        (0.0, -pivot_y * 0.45, knee_z),
+        (0.0, ankle_y, 0.005),
+    ]
     leg.add_curved_tube(
-        pts=pts, radii=[r_hip, r_knee, r_hoof * 0.82],
-        sides=sides, swatch=coat_swatch, ao_start=0.86, ao_end=0.74, cap_start=True, cap_end=False,
+        pts=pts, radii=[r_hip * 1.16, r_knee, r_hoof * 0.82],
+        sides=sides, swatch=coat_swatch, ao_start=0.88, ao_end=0.74, cap_start=True, cap_end=False,
     )
     if sock_swatch is not None:
         leg.add_curved_tube(
-            pts=[(0.0, -pivot_y * 0.65, knee_z * 0.6), (0.0, ankle_y, 0.006)],
-            radii=[r_knee * 0.96, r_hoof * 0.90],
-            sides=sides, swatch=sock_swatch, ao_start=0.82, ao_end=0.88, cap_start=False, cap_end=False,
+            pts=[(0.0, -pivot_y * 0.62, knee_z * 0.55), (0.0, ankle_y, 0.006)],
+            radii=[r_knee * 0.96, r_hoof * 0.88],
+            sides=sides, swatch=sock_swatch, ao_start=0.84, ao_end=0.90, cap_start=False, cap_end=False,
         )
     # Grounded hoof/paw pad flush at local y = -pivot_y -> world y = 0.000m
     leg.add_lathe_y(
         0.0, 0.008,
-        [(r_hoof * 1.06, -pivot_y), (r_hoof * 0.92, -pivot_y + hoof_h)],
+        [(r_hoof * 1.05, -pivot_y), (r_hoof * 0.90, -pivot_y + hoof_h)],
         sides, hoof_swatch, cap_bottom=True, cap_top=True, vcol=(0.68, 0.0, 0.0, 0.0),
     )
     return leg
@@ -1217,8 +1336,8 @@ def _add_creature_eyes(
     r_eye: float,
 ) -> None:
     for sx in (-1.0, 1.0):
-        _add_ellipsoid_rot(part, (sx * half_x, ey, ez), (r_eye, r_eye * 1.05, r_eye * 0.92), 3, 4, "soot_charcoal", uv_l, uv_h, ao_bot=0.95, ao_top=1.0)
-        _add_ellipsoid_rot(part, (sx * (half_x + r_eye * 0.25), ey + r_eye * 0.32, ez + r_eye * 0.58), (r_eye * 0.34, r_eye * 0.34, r_eye * 0.26), 2, 4, "blossom_ivory", uv_l, uv_h, ao_bot=1.0, ao_top=1.0)
+        _add_ellipsoid_rot(part, (sx * half_x, ey, ez), (r_eye, r_eye * 1.05, r_eye * 0.92), 2, 4, "soot_charcoal", uv_l, uv_h, ao_bot=0.95, ao_top=1.0)
+        _add_ellipsoid_rot(part, (sx * (half_x + r_eye * 0.25), ey + r_eye * 0.32, ez + r_eye * 0.58), (r_eye * 0.34, r_eye * 0.34, r_eye * 0.26), 2, 3, "blossom_ivory", uv_l, uv_h, ao_bot=1.0, ao_top=1.0)
 
 
 def _build_fauna_water_buffalo(
@@ -1227,71 +1346,76 @@ def _build_fauna_water_buffalo(
     uv_l: dict[str, tuple[float, float]],
     uv_h: dict[str, tuple[float, float]],
 ) -> tuple[str, str, list[Any]]:
-    """Upgrade `fauna_water_buffalo.glb` (~650-950 tris): smooth barrel torso, swept crescent horns, brass nose-ring, 6 pivots + EgretPerchSocket."""
+    """Overhauled `fauna_water_buffalo.glb` (650-950 tris): smooth 10-sided barrel torso, seamless tucked haunches/shoulders,
+    larger expressive Ghibli head, sweeping crescent horns, brass nose-ring, 6 pivots + EgretPerchSocket."""
     buf_body = MeshPart()
     _add_spine_torse(
         buf_body,
         stations=[
             (-0.88, 1.04, 0.14, 0.14, 0.12),
-            (-0.68, 1.06, 0.35, 0.35, 0.33),
-            (-0.22, 1.09, 0.42, 0.41, 0.44),
-            (0.24, 1.13, 0.41, 0.43, 0.43),
-            (0.62, 1.10, 0.30, 0.33, 0.32),
-            (0.78, 1.06, 0.16, 0.18, 0.17),
+            (-0.68, 1.06, 0.35, 0.36, 0.34),
+            (-0.22, 1.08, 0.43, 0.41, 0.44),
+            (0.26, 1.14, 0.42, 0.45, 0.44),
+            (0.62, 1.11, 0.33, 0.35, 0.34),
+            (0.78, 1.07, 0.20, 0.21, 0.20),
         ],
-        radial_segs=8,
+        radial_segs=10,
         swatch="forged_charcoal_iron",
         swatch_uv_lookup=uv_l,
         swatch_uv_half=uv_h,
         ao_bot=0.66,
         ao_top=0.98,
     )
-    _add_ellipsoid_rot(buf_body, (0.0, 1.24, 0.36), (0.24, 0.18, 0.24), 4, 6, "oxide_steel", uv_l, uv_h, ao_bot=0.82, ao_top=0.98)
-    _add_torus(buf_body, (0.0, 0.94, 0.56), 0.24, 0.022, 6, 3, "terrazzo_cream_check", uv_l, uv_h, axis="y", quat=_quat_from_euler_xyz(-55.0, 0.0, 0.0), arc_rad=math.pi)
+    # Muscular wither crest & white throat chevron
+    _add_ellipsoid_rot(buf_body, (0.0, 1.26, 0.34), (0.26, 0.19, 0.26), 4, 6, "oxide_steel", uv_l, uv_h, ao_bot=0.82, ao_top=0.98)
+    _add_torus(buf_body, (0.0, 0.94, 0.56), 0.25, 0.022, 6, 3, "terrazzo_cream_check", uv_l, uv_h, axis="y", quat=_quat_from_euler_xyz(-55.0, 0.0, 0.0), arc_rad=math.pi)
 
     buf_head = MeshPart()
+    # Thick muscular neck blending seamlessly into shoulders + larger expressive head & broad muzzle
     buf_head.add_curved_tube(
-        pts=[(0.0, -0.02, -0.06), (0.0, 0.04, 0.14), (0.0, 0.08, 0.34)],
-        radii=[0.26, 0.22, 0.18], sides=6, swatch="forged_charcoal_iron", ao_start=0.80, ao_end=0.90, cap_start=True, cap_end=True,
+        pts=[(0.0, -0.02, -0.10), (0.0, 0.04, 0.14), (0.0, 0.07, 0.36)],
+        radii=[0.29, 0.25, 0.20], sides=7, swatch="forged_charcoal_iron", ao_start=0.80, ao_end=0.90, cap_start=True, cap_end=True,
     )
     _add_ellipsoid_rot(
-        buf_head, (0.0, 0.06, 0.48), (0.18, 0.17, 0.22), 4, 6, "oxide_steel", uv_l, uv_h,
-        quat=_quat_from_euler_xyz(22.0, 0.0, 0.0), ao_bot=0.78, ao_top=0.98,
+        buf_head, (0.0, 0.06, 0.50), (0.21, 0.20, 0.25), 4, 7, "oxide_steel", uv_l, uv_h,
+        quat=_quat_from_euler_xyz(20.0, 0.0, 0.0), ao_bot=0.78, ao_top=0.98,
     )
     _add_ellipsoid_rot(
-        buf_head, (0.0, -0.06, 0.66), (0.13, 0.09, 0.11), 4, 5, "soot_charcoal", uv_l, uv_h,
-        quat=_quat_from_euler_xyz(18.0, 0.0, 0.0), ao_bot=0.74, ao_top=0.90,
+        buf_head, (0.0, -0.06, 0.70), (0.15, 0.11, 0.13), 4, 5, "soot_charcoal", uv_l, uv_h,
+        quat=_quat_from_euler_xyz(16.0, 0.0, 0.0), ao_bot=0.74, ao_top=0.92,
     )
-    _add_torus(buf_head, (0.0, -0.10, 0.74), 0.052, 0.011, 7, 3, "turmeric_gold", uv_l, uv_h, axis="z", uv1=(0.0, 0.50))
-    _add_creature_eyes(buf_head, uv_l, uv_h, 0.155, 0.11, 0.50, 0.026)
+    _add_torus(buf_head, (0.0, -0.11, 0.79), 0.056, 0.012, 7, 3, "turmeric_gold", uv_l, uv_h, axis="z", uv1=(0.0, 0.50))
+    _add_creature_eyes(buf_head, uv_l, uv_h, 0.175, 0.12, 0.54, 0.028)
 
     for sx in (-1.0, 1.0):
         _add_ellipsoid_rot(
-            buf_head, (sx * 0.21, 0.08, 0.36), (0.095, 0.036, 0.048), 3, 5, "forged_charcoal_iron", uv_l, uv_h,
+            buf_head, (sx * 0.23, 0.08, 0.38), (0.105, 0.038, 0.052), 3, 5, "forged_charcoal_iron", uv_l, uv_h,
             quat=_quat_from_euler_xyz(0.0, -sx * 18.0, -sx * 16.0),
         )
+        # Wide sweeping crescent water-buffalo horns (smooth 6-sided curve)
         buf_head.add_curved_tube(
             pts=[
-                (sx * 0.13, 0.17, 0.38),
-                (sx * 0.38, 0.19, 0.28),
-                (sx * 0.58, 0.30, 0.10),
-                (sx * 0.48, 0.46, -0.06),
+                (sx * 0.15, 0.19, 0.40),
+                (sx * 0.42, 0.22, 0.28),
+                (sx * 0.62, 0.34, 0.08),
+                (sx * 0.50, 0.50, -0.10),
             ],
-            radii=[0.062, 0.046, 0.028, 0.008],
-            sides=5, swatch="sandstone_linen", ao_start=0.78, ao_end=0.98, cap_start=True, cap_end=True,
+            radii=[0.068, 0.050, 0.030, 0.008],
+            sides=6, swatch="sandstone_linen", ao_start=0.78, ao_end=0.98, cap_start=True, cap_end=True,
         )
 
     buf_tail = MeshPart()
     buf_tail.add_curved_tube(
-        pts=[(0.0, 0.02, 0.0), (0.0, -0.26, -0.07), (0.0, -0.54, -0.10)],
-        radii=[0.036, 0.024, 0.014], sides=4, swatch="forged_charcoal_iron", ao_start=0.86, ao_end=0.74, cap_start=True,
+        pts=[(0.0, 0.02, 0.02), (0.0, -0.26, -0.06), (0.0, -0.54, -0.09)],
+        radii=[0.038, 0.025, 0.014], sides=4, swatch="forged_charcoal_iron", ao_start=0.86, ao_end=0.74, cap_start=True,
     )
-    _add_ellipsoid_rot(buf_tail, (0.0, -0.60, -0.11), (0.038, 0.078, 0.038), 3, 4, "soot_charcoal", uv_l, uv_h)
+    _add_ellipsoid_rot(buf_tail, (0.0, -0.60, -0.10), (0.040, 0.078, 0.040), 3, 4, "soot_charcoal", uv_l, uv_h)
 
-    leg_fl = _build_grounded_quadruped_leg(MeshPart, uv_l, uv_h, 0.78, 0.115, 0.078, 0.082, -0.015, 0.085, "forged_charcoal_iron", "soot_charcoal", sides=6)
-    leg_fr = _build_grounded_quadruped_leg(MeshPart, uv_l, uv_h, 0.78, 0.115, 0.078, 0.082, -0.015, 0.085, "forged_charcoal_iron", "soot_charcoal", sides=6)
-    leg_bl = _build_grounded_quadruped_leg(MeshPart, uv_l, uv_h, 0.78, 0.128, 0.080, 0.082, -0.045, 0.085, "forged_charcoal_iron", "soot_charcoal", sides=6)
-    leg_br = _build_grounded_quadruped_leg(MeshPart, uv_l, uv_h, 0.78, 0.128, 0.080, 0.082, -0.045, 0.085, "forged_charcoal_iron", "soot_charcoal", sides=6)
+    # Legs tucked seamlessly inward into torso flanks (x=±0.215, flared shoulder/haunch reaching +0.18m inside belly!)
+    leg_fl = _build_grounded_quadruped_leg(MeshPart, uv_l, uv_h, 0.78, 0.126, 0.082, 0.084, -0.015, 0.085, "forged_charcoal_iron", "soot_charcoal", sides=7, inward_hip_x=0.055, hip_tuck_y=0.18)
+    leg_fr = _build_grounded_quadruped_leg(MeshPart, uv_l, uv_h, 0.78, 0.126, 0.082, 0.084, -0.015, 0.085, "forged_charcoal_iron", "soot_charcoal", sides=7, inward_hip_x=-0.055, hip_tuck_y=0.18)
+    leg_bl = _build_grounded_quadruped_leg(MeshPart, uv_l, uv_h, 0.78, 0.138, 0.084, 0.084, -0.050, 0.085, "forged_charcoal_iron", "soot_charcoal", sides=7, inward_hip_x=0.055, hip_tuck_y=0.18)
+    leg_br = _build_grounded_quadruped_leg(MeshPart, uv_l, uv_h, 0.78, 0.138, 0.084, 0.084, -0.050, 0.085, "forged_charcoal_iron", "soot_charcoal", sides=7, inward_hip_x=-0.055, hip_tuck_y=0.18)
 
     return (
         "fauna_water_buffalo.glb",
@@ -1301,12 +1425,12 @@ def _build_fauna_water_buffalo(
                 name="WaterBuffaloRoot",
                 mesh=buf_body,
                 children=[
-                    GlbNodeSpec(name="HeadPivot", translation=(0.0, 1.06, 0.58), mesh=buf_head),
-                    GlbNodeSpec(name="TailPivot", translation=(0.0, 1.10, -0.84), mesh=buf_tail),
-                    GlbNodeSpec(name="FrontLegL", translation=(-0.27, 0.78, 0.48), mesh=leg_fl),
-                    GlbNodeSpec(name="FrontLegR", translation=(0.27, 0.78, 0.48), mesh=leg_fr),
-                    GlbNodeSpec(name="BackLegL", translation=(-0.27, 0.78, -0.58), mesh=leg_bl),
-                    GlbNodeSpec(name="BackLegR", translation=(0.27, 0.78, -0.58), mesh=leg_br),
+                    GlbNodeSpec(name="HeadPivot", translation=(0.0, 1.07, 0.56), mesh=buf_head),
+                    GlbNodeSpec(name="TailPivot", translation=(0.0, 1.10, -0.82), mesh=buf_tail),
+                    GlbNodeSpec(name="FrontLegL", translation=(-0.215, 0.78, 0.44), mesh=leg_fl),
+                    GlbNodeSpec(name="FrontLegR", translation=(0.215, 0.78, 0.44), mesh=leg_fr),
+                    GlbNodeSpec(name="BackLegL", translation=(-0.215, 0.78, -0.54), mesh=leg_bl),
+                    GlbNodeSpec(name="BackLegR", translation=(0.215, 0.78, -0.54), mesh=leg_br),
                     GlbNodeSpec(name="EgretPerchSocket", translation=(0.0, 1.44, 0.12)),
                 ],
             )
@@ -1320,53 +1444,55 @@ def _build_fauna_bac_ha_dog(
     uv_l: dict[str, tuple[float, float]],
     uv_h: dict[str, tuple[float, float]],
 ) -> tuple[str, str, list[Any]]:
-    """Build `fauna_bac_ha_dog.glb` (~400-650 tris): spiky fox-ears, curled TailPivot, HeadPivot, LegFL..LegBR, warm golden/ivory coat."""
+    """Overhauled `fauna_bac_ha_dog.glb` (400-650 tris): warm natural golden-cream fur (palm_thatch + sandstone_linen, ZERO neon orange!),
+    smooth 8-sided fluffy torso, blended legs, perked fox-ears, curled plumed tail."""
     dog_body = MeshPart()
     _add_spine_torse(
         dog_body,
         stations=[
-            (-0.28, 0.36, 0.06, 0.06, 0.06),
-            (-0.16, 0.37, 0.125, 0.125, 0.115),
-            (0.02, 0.39, 0.140, 0.140, 0.135),
-            (0.18, 0.41, 0.135, 0.135, 0.145),
-            (0.25, 0.41, 0.085, 0.095, 0.085),
+            (-0.28, 0.36, 0.068, 0.068, 0.064),
+            (-0.16, 0.37, 0.132, 0.132, 0.122),
+            (0.02, 0.39, 0.146, 0.145, 0.140),
+            (0.18, 0.41, 0.140, 0.142, 0.148),
+            (0.25, 0.41, 0.095, 0.102, 0.092),
         ],
-        radial_segs=6, swatch="daylily_orange", swatch_uv_lookup=uv_l, swatch_uv_half=uv_h, ao_bot=0.70, ao_top=0.98,
+        radial_segs=8, swatch="palm_thatch", swatch_uv_lookup=uv_l, swatch_uv_half=uv_h, ao_bot=0.72, ao_top=0.98,
     )
+    # Fluffy golden-cream Bắc Hà chest ruff blending softly into coat
     _add_ellipsoid_rot(
-        dog_body, (0.0, 0.41, 0.19), (0.145, 0.135, 0.115), 4, 6, "sandstone_linen", uv_l, uv_h,
-        quat=_quat_from_euler_xyz(-24.0, 0.0, 0.0), ao_bot=0.82, ao_top=0.98,
+        dog_body, (0.0, 0.41, 0.19), (0.148, 0.138, 0.122), 4, 6, "sandstone_linen", uv_l, uv_h,
+        quat=_quat_from_euler_xyz(-22.0, 0.0, 0.0), ao_bot=0.84, ao_top=0.98,
     )
 
     dog_head = MeshPart()
     dog_head.add_curved_tube(
-        pts=[(0.0, -0.01, -0.02), (0.0, 0.08, 0.06)],
-        radii=[0.10, 0.08], sides=5, swatch="sandstone_linen", ao_start=0.82, ao_end=0.92, cap_start=True,
+        pts=[(0.0, -0.02, -0.04), (0.0, 0.08, 0.06)],
+        radii=[0.108, 0.086], sides=5, swatch="sandstone_linen", ao_start=0.84, ao_end=0.94, cap_start=True,
     )
-    _add_ellipsoid_rot(dog_head, (0.0, 0.12, 0.09), (0.105, 0.098, 0.108), 4, 6, "daylily_orange", uv_l, uv_h, ao_bot=0.80, ao_top=0.98)
+    _add_ellipsoid_rot(dog_head, (0.0, 0.12, 0.09), (0.110, 0.102, 0.112), 4, 6, "palm_thatch", uv_l, uv_h, ao_bot=0.82, ao_top=0.98)
     dog_head.add_curved_tube(
-        pts=[(0.0, 0.10, 0.15), (0.0, 0.095, 0.21), (0.0, 0.090, 0.25)],
-        radii=[0.054, 0.036, 0.020], sides=5, swatch="sandstone_linen", ao_start=0.86, ao_end=0.96, cap_start=True, cap_end=True,
+        pts=[(0.0, 0.102, 0.145), (0.0, 0.096, 0.21), (0.0, 0.092, 0.255)],
+        radii=[0.056, 0.038, 0.022], sides=5, swatch="sandstone_linen", ao_start=0.88, ao_end=0.97, cap_start=True, cap_end=True,
     )
-    _add_ellipsoid_rot(dog_head, (0.0, 0.096, 0.262), (0.020, 0.016, 0.016), 3, 4, "soot_charcoal", uv_l, uv_h)
-    _add_ellipsoid_rot(dog_head, (0.0, 0.068, 0.215), (0.018, 0.008, 0.030), 2, 4, "cosmos_coral_pink", uv_l, uv_h, quat=_quat_from_euler_xyz(24.0, 0.0, 0.0))
-    _add_creature_eyes(dog_head, uv_l, uv_h, 0.056, 0.135, 0.175, 0.018)
+    _add_ellipsoid_rot(dog_head, (0.0, 0.098, 0.266), (0.021, 0.017, 0.017), 2, 4, "soot_charcoal", uv_l, uv_h)
+    _add_ellipsoid_rot(dog_head, (0.0, 0.070, 0.215), (0.018, 0.008, 0.030), 2, 3, "cosmos_coral_pink", uv_l, uv_h, quat=_quat_from_euler_xyz(24.0, 0.0, 0.0))
+    _add_creature_eyes(dog_head, uv_l, uv_h, 0.058, 0.136, 0.178, 0.019)
     for sx in (-1.0, 1.0):
         _add_cyl_quat(
-            dog_head, (sx * 0.065, 0.225, 0.075), 0.092, 0.034, 0.006, 4, "daylily_orange", uv_l, uv_h,
-            quat=_quat_from_euler_xyz(12.0, 0.0, -sx * 16.0),
+            dog_head, (sx * 0.066, 0.225, 0.074), 0.092, 0.036, 0.007, 5, "warm_bamboo", uv_l, uv_h,
+            quat=_quat_from_euler_xyz(10.0, 0.0, -sx * 16.0),
         )
 
     dog_tail = MeshPart()
     dog_tail.add_curved_tube(
-        pts=[(0.0, 0.0, 0.0), (0.0, 0.08, -0.08), (0.0, 0.16, -0.05), (0.0, 0.15, 0.04)],
-        radii=[0.036, 0.052, 0.048, 0.026], sides=5, swatch="sandstone_linen", ao_start=0.80, ao_end=0.98, cap_start=True, cap_end=True,
+        pts=[(0.0, -0.01, 0.02), (0.0, 0.08, -0.08), (0.0, 0.165, -0.055), (0.0, 0.155, 0.04)],
+        radii=[0.042, 0.058, 0.054, 0.028], sides=5, swatch="sandstone_linen", ao_start=0.82, ao_end=0.98, cap_start=True, cap_end=True,
     )
 
-    leg_fl = _build_grounded_quadruped_leg(MeshPart, uv_l, uv_h, 0.34, 0.042, 0.028, 0.030, 0.0, 0.035, "daylily_orange", "sandstone_linen", "sandstone_linen", sides=5)
-    leg_fr = _build_grounded_quadruped_leg(MeshPart, uv_l, uv_h, 0.34, 0.042, 0.028, 0.030, 0.0, 0.035, "daylily_orange", "sandstone_linen", "sandstone_linen", sides=5)
-    leg_bl = _build_grounded_quadruped_leg(MeshPart, uv_l, uv_h, 0.34, 0.048, 0.029, 0.030, -0.025, 0.035, "daylily_orange", "sandstone_linen", "sandstone_linen", sides=5)
-    leg_br = _build_grounded_quadruped_leg(MeshPart, uv_l, uv_h, 0.34, 0.048, 0.029, 0.030, -0.025, 0.035, "daylily_orange", "sandstone_linen", "sandstone_linen", sides=5)
+    leg_fl = _build_grounded_quadruped_leg(MeshPart, uv_l, uv_h, 0.34, 0.046, 0.030, 0.031, 0.0, 0.035, "palm_thatch", "sandstone_linen", "sandstone_linen", sides=6, inward_hip_x=0.024, hip_tuck_y=0.075)
+    leg_fr = _build_grounded_quadruped_leg(MeshPart, uv_l, uv_h, 0.34, 0.046, 0.030, 0.031, 0.0, 0.035, "palm_thatch", "sandstone_linen", "sandstone_linen", sides=6, inward_hip_x=-0.024, hip_tuck_y=0.075)
+    leg_bl = _build_grounded_quadruped_leg(MeshPart, uv_l, uv_h, 0.34, 0.052, 0.031, 0.031, -0.026, 0.035, "palm_thatch", "sandstone_linen", "sandstone_linen", sides=6, inward_hip_x=0.024, hip_tuck_y=0.075)
+    leg_br = _build_grounded_quadruped_leg(MeshPart, uv_l, uv_h, 0.34, 0.052, 0.031, 0.031, -0.026, 0.035, "palm_thatch", "sandstone_linen", "sandstone_linen", sides=6, inward_hip_x=-0.024, hip_tuck_y=0.075)
 
     return (
         "fauna_bac_ha_dog.glb",
@@ -1377,11 +1503,11 @@ def _build_fauna_bac_ha_dog(
                 mesh=dog_body,
                 children=[
                     GlbNodeSpec(name="HeadPivot", translation=(0.0, 0.41, 0.21), mesh=dog_head),
-                    GlbNodeSpec(name="TailPivot", translation=(0.0, 0.40, -0.25), mesh=dog_tail),
-                    GlbNodeSpec(name="LegFL", translation=(-0.09, 0.34, 0.16), mesh=leg_fl),
-                    GlbNodeSpec(name="LegFR", translation=(0.09, 0.34, 0.16), mesh=leg_fr),
-                    GlbNodeSpec(name="LegBL", translation=(-0.09, 0.34, -0.18), mesh=leg_bl),
-                    GlbNodeSpec(name="LegBR", translation=(0.09, 0.34, -0.18), mesh=leg_br),
+                    GlbNodeSpec(name="TailPivot", translation=(0.0, 0.40, -0.24), mesh=dog_tail),
+                    GlbNodeSpec(name="LegFL", translation=(-0.076, 0.34, 0.15), mesh=leg_fl),
+                    GlbNodeSpec(name="LegFR", translation=(0.076, 0.34, 0.15), mesh=leg_fr),
+                    GlbNodeSpec(name="LegBL", translation=(-0.076, 0.34, -0.17), mesh=leg_bl),
+                    GlbNodeSpec(name="LegBR", translation=(0.076, 0.34, -0.17), mesh=leg_br),
                 ],
             )
         ],
@@ -1394,43 +1520,53 @@ def _build_fauna_tonkin_monkey(
     uv_l: dict[str, tuple[float, float]],
     uv_h: dict[str, tuple[float, float]],
 ) -> tuple[str, str, list[Any]]:
-    """Build `fauna_tonkin_monkey.glb` (`Voọc Mũi Hếch`, ~420-680 tris): jet-black/cream bib, upturned pale nose, peach mask, TailPivot, HeadPivot, ArmL/R, LegL/R."""
+    """Overhauled `fauna_tonkin_monkey.glb` (`Voọc Mũi Hếch`, 420-680 tris): rounded organic torso & 6-sided curved limbs
+    (zero Minecraft prism sticks!), graceful 5-point S-curved langur tail, expressive cream ruff & upturned snub nose."""
     mk_body = MeshPart()
     mk_body.add_curved_tube(
-        pts=[(0.0, 0.20, -0.06), (0.0, 0.36, -0.01), (0.0, 0.54, 0.05)],
-        radii=[0.095, 0.116, 0.072], sides=6, swatch="soot_charcoal", ao_start=0.72, ao_end=0.92, cap_start=True, cap_end=True,
+        pts=[(0.0, 0.19, -0.06), (0.0, 0.36, -0.01), (0.0, 0.54, 0.05)],
+        radii=[0.102, 0.120, 0.080], sides=7, swatch="soot_charcoal", ao_start=0.74, ao_end=0.92, cap_start=True, cap_end=True,
     )
     _add_ellipsoid_rot(
-        mk_body, (0.0, 0.46, 0.065), (0.118, 0.112, 0.082), 4, 6, "blossom_ivory", uv_l, uv_h,
+        mk_body, (0.0, 0.45, 0.064), (0.118, 0.114, 0.086), 4, 6, "blossom_ivory", uv_l, uv_h,
         quat=_quat_from_euler_xyz(-16.0, 0.0, 0.0), ao_bot=0.86, ao_top=0.98,
     )
-    _add_ellipsoid_rot(mk_body, (0.0, 0.53, 0.092), (0.056, 0.042, 0.046), 3, 4, "daylily_orange", uv_l, uv_h)
+    _add_ellipsoid_rot(mk_body, (0.0, 0.53, 0.088), (0.058, 0.038, 0.048), 2, 4, "warm_bamboo", uv_l, uv_h)
 
     mk_head = MeshPart()
-    _add_ellipsoid_rot(mk_head, (0.0, 0.06, 0.02), (0.092, 0.092, 0.088), 4, 6, "blossom_ivory", uv_l, uv_h, ao_bot=0.84, ao_top=0.98)
-    _add_cyl_quat(mk_head, (0.0, 0.155, 0.01), 0.045, 0.032, 0.008, 5, "blossom_ivory", uv_l, uv_h)
-    _add_ellipsoid_rot(mk_head, (0.0, 0.065, -0.022), (0.084, 0.078, 0.074), 3, 5, "soot_charcoal", uv_l, uv_h)
-    _add_ellipsoid_rot(mk_head, (0.0, 0.055, 0.086), (0.064, 0.052, 0.028), 3, 5, "warm_skin_tone", uv_l, uv_h)
+    _add_ellipsoid_rot(mk_head, (0.0, 0.064, 0.018), (0.096, 0.094, 0.090), 4, 6, "blossom_ivory", uv_l, uv_h, ao_bot=0.86, ao_top=0.98)
+    _add_ellipsoid_rot(mk_head, (0.0, 0.145, 0.008), (0.040, 0.028, 0.038), 2, 4, "blossom_ivory", uv_l, uv_h)
+    _add_ellipsoid_rot(mk_head, (0.0, 0.072, -0.022), (0.088, 0.080, 0.076), 3, 4, "soot_charcoal", uv_l, uv_h)
+    _add_ellipsoid_rot(mk_head, (0.0, 0.058, 0.086), (0.066, 0.054, 0.030), 3, 5, "warm_skin_tone", uv_l, uv_h)
     _add_ellipsoid_rot(
-        mk_head, (0.0, 0.062, 0.106), (0.022, 0.024, 0.022), 3, 4, "blossom_ivory", uv_l, uv_h,
+        mk_head, (0.0, 0.065, 0.108), (0.022, 0.024, 0.022), 2, 4, "blossom_ivory", uv_l, uv_h,
         quat=_quat_from_euler_xyz(-32.0, 0.0, 0.0),
     )
-    _add_ellipsoid_rot(mk_head, (0.0, 0.028, 0.098), (0.032, 0.018, 0.020), 3, 4, "cosmos_coral_pink", uv_l, uv_h)
-    _add_creature_eyes(mk_head, uv_l, uv_h, 0.034, 0.072, 0.095, 0.015)
+    _add_ellipsoid_rot(mk_head, (0.0, 0.030, 0.098), (0.030, 0.016, 0.018), 2, 4, "cosmos_coral_pink", uv_l, uv_h)
+    _add_creature_eyes(mk_head, uv_l, uv_h, 0.035, 0.074, 0.098, 0.015)
     for sx in (-1.0, 1.0):
-        _add_ellipsoid_rot(mk_head, (sx * 0.088, 0.065, 0.01), (0.014, 0.024, 0.022), 3, 4, "soot_charcoal", uv_l, uv_h)
+        _add_ellipsoid_rot(mk_head, (sx * 0.092, 0.068, 0.008), (0.015, 0.024, 0.022), 2, 4, "soot_charcoal", uv_l, uv_h)
 
+    # Graceful smooth S-curved langur tail (5 spline stations, 5 sides — silky arch, zero sharp kink!)
     mk_tail = MeshPart()
     mk_tail.add_curved_tube(
-        pts=[(0.0, 0.0, 0.0), (0.0, 0.16, -0.22), (0.0, 0.34, -0.44), (0.0, 0.24, -0.68)],
-        radii=[0.034, 0.028, 0.022, 0.014], sides=4, swatch="soot_charcoal", ao_start=0.80, ao_end=0.92, cap_start=True, cap_end=True,
+        pts=[
+            (0.0, 0.0, 0.02),
+            (0.0, 0.08, -0.18),
+            (0.0, 0.22, -0.34),
+            (0.0, 0.30, -0.50),
+            (0.0, 0.28, -0.64),
+        ],
+        radii=[0.034, 0.028, 0.023, 0.017, 0.013],
+        sides=5, swatch="soot_charcoal", ao_start=0.80, ao_end=0.92, cap_start=True, cap_end=True,
     )
-    _add_ellipsoid_rot(mk_tail, (0.0, 0.23, -0.70), (0.018, 0.018, 0.026), 2, 4, "blossom_ivory", uv_l, uv_h)
+    _add_ellipsoid_rot(mk_tail, (0.0, 0.275, -0.66), (0.018, 0.018, 0.024), 2, 4, "blossom_ivory", uv_l, uv_h)
 
-    arm_l = _build_grounded_quadruped_leg(MeshPart, uv_l, uv_h, 0.50, 0.040, 0.032, 0.034, 0.03, 0.035, "soot_charcoal", "blossom_ivory", "blossom_ivory", sides=4)
-    arm_r = _build_grounded_quadruped_leg(MeshPart, uv_l, uv_h, 0.50, 0.040, 0.032, 0.034, 0.03, 0.035, "soot_charcoal", "blossom_ivory", "blossom_ivory", sides=4)
-    leg_l = _build_grounded_quadruped_leg(MeshPart, uv_l, uv_h, 0.24, 0.046, 0.034, 0.038, -0.02, 0.035, "soot_charcoal", "blossom_ivory", "blossom_ivory", sides=4)
-    leg_r = _build_grounded_quadruped_leg(MeshPart, uv_l, uv_h, 0.24, 0.046, 0.034, 0.038, -0.02, 0.035, "soot_charcoal", "blossom_ivory", "blossom_ivory", sides=4)
+    # Organic curved 6-sided arms & legs tucked seamlessly inside shoulders/hips (zero straight boxy sticks!)
+    arm_l = _build_grounded_quadruped_leg(MeshPart, uv_l, uv_h, 0.49, 0.044, 0.032, 0.034, 0.055, 0.035, "soot_charcoal", "blossom_ivory", "blossom_ivory", sides=6, inward_hip_x=0.048, hip_tuck_y=0.052)
+    arm_r = _build_grounded_quadruped_leg(MeshPart, uv_l, uv_h, 0.49, 0.044, 0.032, 0.034, 0.055, 0.035, "soot_charcoal", "blossom_ivory", "blossom_ivory", sides=6, inward_hip_x=-0.048, hip_tuck_y=0.052)
+    leg_l = _build_grounded_quadruped_leg(MeshPart, uv_l, uv_h, 0.24, 0.048, 0.035, 0.038, 0.038, 0.035, "soot_charcoal", "blossom_ivory", "blossom_ivory", sides=6, inward_hip_x=0.032, hip_tuck_y=0.055)
+    leg_r = _build_grounded_quadruped_leg(MeshPart, uv_l, uv_h, 0.24, 0.048, 0.035, 0.038, 0.038, 0.035, "soot_charcoal", "blossom_ivory", "blossom_ivory", sides=6, inward_hip_x=-0.032, hip_tuck_y=0.055)
 
     return (
         "fauna_tonkin_monkey.glb",
@@ -1440,12 +1576,12 @@ def _build_fauna_tonkin_monkey(
                 name="TonkinMonkeyRoot",
                 mesh=mk_body,
                 children=[
-                    GlbNodeSpec(name="HeadPivot", translation=(0.0, 0.57, 0.07), mesh=mk_head),
-                    GlbNodeSpec(name="TailPivot", translation=(0.0, 0.22, -0.09), mesh=mk_tail),
-                    GlbNodeSpec(name="ArmL", translation=(-0.105, 0.50, 0.06), mesh=arm_l),
-                    GlbNodeSpec(name="ArmR", translation=(0.105, 0.50, 0.06), mesh=arm_r),
-                    GlbNodeSpec(name="LegL", translation=(-0.085, 0.24, -0.03), mesh=leg_l),
-                    GlbNodeSpec(name="LegR", translation=(0.085, 0.24, -0.03), mesh=leg_r),
+                    GlbNodeSpec(name="HeadPivot", translation=(0.0, 0.56, 0.068), mesh=mk_head),
+                    GlbNodeSpec(name="TailPivot", translation=(0.0, 0.22, -0.08), mesh=mk_tail),
+                    GlbNodeSpec(name="ArmL", translation=(-0.082, 0.49, 0.050), mesh=arm_l),
+                    GlbNodeSpec(name="ArmR", translation=(0.082, 0.49, 0.050), mesh=arm_r),
+                    GlbNodeSpec(name="LegL", translation=(-0.068, 0.24, -0.025), mesh=leg_l),
+                    GlbNodeSpec(name="LegR", translation=(0.068, 0.24, -0.025), mesh=leg_r),
                 ],
             )
         ],
@@ -1465,12 +1601,15 @@ def _add_cambered_bird_wing(
     uv_h: dict[str, tuple[float, float]],
     ao_val: float = 0.94,
     sss: float = 0.0,
+    arch_y: float = 0.022,
+    tip_droop_y: float = -0.012,
 ) -> None:
-    """Smooth cambered airfoil wing loft extending cleanly from -0.015*side (inside flank) out to side*span."""
+    """Graceful 4-station cambered heron/swallow airfoil wing with organic elbow arch and clean flank seating."""
     stations = [
-        (-0.015 * side_sign, 0.005, 0.0, root_chord, 0.024, swatch_upper),
-        (0.45 * side_sign * span, 0.014, -sweep_back * 0.35, root_chord * 0.84, 0.016, swatch_upper),
-        (1.00 * side_sign * span, -0.004, -sweep_back, tip_chord, 0.005, swatch_tip or swatch_upper),
+        (0.002 * side_sign, 0.004, 0.0, root_chord, 0.024, swatch_upper),
+        (0.36 * side_sign * span, arch_y, -sweep_back * 0.24, root_chord * 0.90, 0.018, swatch_upper),
+        (0.72 * side_sign * span, arch_y * 0.55, -sweep_back * 0.62, root_chord * 0.62, 0.011, swatch_upper),
+        (1.00 * side_sign * span, tip_droop_y, -sweep_back, tip_chord, 0.005, swatch_tip or swatch_upper),
     ]
     rings: list[list[tuple[float, float, float]]] = []
     cols: list[tuple[float, float, float, float]] = []
@@ -1478,7 +1617,7 @@ def _add_cambered_bird_wing(
         hc, ht = chord * 0.5, thick * 0.5
         rings.append([
             (x, cy, cz + hc),
-            (x, cy + ht, cz),
+            (x, cy + ht, cz + hc * 0.15),
             (x, cy, cz - hc),
             (x, cy - ht * 0.55, cz),
         ])
@@ -1496,46 +1635,48 @@ def _build_fauna_mountain_egret(
     uv_l: dict[str, tuple[float, float]],
     uv_h: dict[str, tuple[float, float]],
 ) -> tuple[str, str, list[Any]]:
-    """Upgrade `fauna_mountain_egret.glb` (~320-520 tris): S-curved NeckPivot, slender beak, yellow-black legs, WingLeft/WingRight."""
+    """Overhauled `fauna_mountain_egret.glb` (320-520 tris): sleek 10-sided body, graceful S-neck, arched gull-wings that fold
+    cleanly without body clipping under Unity's ±82° wading/perched rotation, and slender wading legs."""
     eg_body = MeshPart()
     _add_spine_torse(
         eg_body,
         stations=[
-            (-0.26, 0.40, 0.03, 0.025, 0.02),
-            (-0.12, 0.43, 0.10, 0.09, 0.095),
-            (0.06, 0.45, 0.11, 0.10, 0.11),
-            (0.24, 0.48, 0.045, 0.048, 0.048),
+            (-0.28, 0.39, 0.022, 0.018, 0.016),
+            (-0.14, 0.43, 0.088, 0.082, 0.084),
+            (0.05, 0.45, 0.096, 0.094, 0.098),
+            (0.22, 0.48, 0.044, 0.046, 0.046),
         ],
-        radial_segs=6, swatch="blossom_ivory", swatch_uv_lookup=uv_l, swatch_uv_half=uv_h, ao_bot=0.78, ao_top=1.0,
+        radial_segs=10, swatch="blossom_ivory", swatch_uv_lookup=uv_l, swatch_uv_half=uv_h, ao_bot=0.78, ao_top=1.0,
     )
     for sx in (-1.0, 1.0):
         eg_body.add_curved_tube(
-            pts=[(sx * 0.052, 0.38, -0.01), (sx * 0.052, 0.20, -0.035), (sx * 0.052, 0.015, 0.0)],
-            radii=[0.018, 0.012, 0.010], sides=4, swatch="forged_charcoal_iron", ao_start=0.82, ao_end=0.72,
+            pts=[(sx * 0.048, 0.39, -0.01), (sx * 0.048, 0.20, -0.032), (sx * 0.048, 0.014, 0.0)],
+            radii=[0.017, 0.011, 0.009], sides=6, swatch="forged_charcoal_iron", ao_start=0.82, ao_end=0.72,
         )
-        eg_body.add_box(sx * 0.052, 0.007, 0.032, 0.016, 0.014, 0.076, "turmeric_gold", vcol=(0.88, 0.0, 0.0, 0.0))
-        eg_body.add_oriented_box((sx * 0.068, 0.007, 0.024), (0.012, 0.014, 0.058), "turmeric_gold", quat=_quat_from_euler_xyz(0.0, sx * 24.0, 0.0), vcol=(0.88, 0.0, 0.0, 0.0))
+        eg_body.add_box(sx * 0.048, 0.007, 0.032, 0.015, 0.014, 0.074, "turmeric_gold", vcol=(0.88, 0.0, 0.0, 0.0))
+        eg_body.add_oriented_box((sx * 0.064, 0.007, 0.024), (0.011, 0.014, 0.056), "turmeric_gold", quat=_quat_from_euler_xyz(0.0, sx * 24.0, 0.0), vcol=(0.88, 0.0, 0.0, 0.0))
 
     eg_neck = MeshPart()
     eg_neck.add_curved_tube(
-        pts=[(0.0, -0.02, -0.02), (0.0, 0.08, 0.05), (0.0, 0.18, -0.02), (0.0, 0.34, 0.04)],
-        radii=[0.044, 0.030, 0.024, 0.026], sides=5, swatch="blossom_ivory", ao_start=0.86, ao_end=0.98, cap_start=True,
+        pts=[(0.0, -0.02, -0.02), (0.0, 0.08, 0.05), (0.0, 0.19, -0.02), (0.0, 0.34, 0.04)],
+        radii=[0.042, 0.029, 0.023, 0.025], sides=7, swatch="blossom_ivory", ao_start=0.86, ao_end=0.98, cap_start=True,
     )
-    _add_ellipsoid_rot(eg_neck, (0.0, 0.35, 0.055), (0.026, 0.025, 0.042), 3, 5, "blossom_ivory", uv_l, uv_h)
+    _add_ellipsoid_rot(eg_neck, (0.0, 0.35, 0.058), (0.027, 0.025, 0.044), 4, 7, "blossom_ivory", uv_l, uv_h)
     eg_neck.add_curved_tube(
-        pts=[(0.0, 0.365, 0.03), (0.0, 0.33, -0.09)],
-        radii=[0.007, 0.002], sides=3, swatch="blossom_ivory",
+        pts=[(0.0, 0.365, 0.03), (0.0, 0.33, -0.10)],
+        radii=[0.007, 0.002], sides=4, swatch="blossom_ivory",
     )
     eg_neck.add_curved_tube(
-        pts=[(0.0, 0.348, 0.085), (0.0, 0.342, 0.16), (0.0, 0.335, 0.235)],
-        radii=[0.013, 0.008, 0.002], sides=4, swatch="industrial_ochre", ao_start=0.90, ao_end=0.98, cap_end=True,
+        pts=[(0.0, 0.348, 0.086), (0.0, 0.342, 0.165), (0.0, 0.335, 0.240)],
+        radii=[0.013, 0.008, 0.002], sides=5, swatch="industrial_ochre", ao_start=0.90, ao_end=0.98, cap_end=True,
     )
-    _add_creature_eyes(eg_neck, uv_l, uv_h, 0.022, 0.356, 0.072, 0.008)
+    _add_creature_eyes(eg_neck, uv_l, uv_h, 0.023, 0.356, 0.074, 0.008)
 
+    # Graceful arched cambered wings positioned outside flank (x=±0.096, modest sweep_back=0.065) so Unity's ±82° fold hugs flanks with ZERO clipping!
     wing_l = MeshPart()
-    _add_cambered_bird_wing(wing_l, -1.0, 0.62, 0.26, 0.08, 0.14, "blossom_ivory", "terrazzo_cream_check", uv_l, uv_h)
+    _add_cambered_bird_wing(wing_l, -1.0, 0.48, 0.21, 0.055, 0.065, "blossom_ivory", "terrazzo_cream_check", uv_l, uv_h, arch_y=0.042, tip_droop_y=-0.028)
     wing_r = MeshPart()
-    _add_cambered_bird_wing(wing_r, 1.0, 0.62, 0.26, 0.08, 0.14, "blossom_ivory", "terrazzo_cream_check", uv_l, uv_h)
+    _add_cambered_bird_wing(wing_r, 1.0, 0.48, 0.21, 0.055, 0.065, "blossom_ivory", "terrazzo_cream_check", uv_l, uv_h, arch_y=0.042, tip_droop_y=-0.028)
 
     return (
         "fauna_mountain_egret.glb",
@@ -1545,9 +1686,9 @@ def _build_fauna_mountain_egret(
                 name="MountainEgretRoot",
                 mesh=eg_body,
                 children=[
-                    GlbNodeSpec(name="NeckPivot", translation=(0.0, 0.47, 0.21), mesh=eg_neck),
-                    GlbNodeSpec(name="WingLeft", translation=(-0.085, 0.46, 0.02), mesh=wing_l),
-                    GlbNodeSpec(name="WingRight", translation=(0.085, 0.46, 0.02), mesh=wing_r),
+                    GlbNodeSpec(name="NeckPivot", translation=(0.0, 0.47, 0.20), mesh=eg_neck),
+                    GlbNodeSpec(name="WingLeft", translation=(-0.096, 0.47, 0.045), mesh=wing_l),
+                    GlbNodeSpec(name="WingRight", translation=(0.096, 0.47, 0.045), mesh=wing_r),
                 ],
             )
         ],
@@ -1560,32 +1701,32 @@ def _build_fauna_river_swallow(
     uv_l: dict[str, tuple[float, float]],
     uv_h: dict[str, tuple[float, float]],
 ) -> tuple[str, str, list[Any]]:
-    """Build `fauna_river_swallow.glb` (~160-280 tris): indigo-black forked tail, russet throat, WingLeft, WingRight, TailFork."""
+    """Overhauled `fauna_river_swallow.glb` (160-280 tris): smooth 10-sided streamlined body, swept sickle wings, delicate forked tail."""
     sw_body = MeshPart()
     _add_spine_torse(
         sw_body,
         stations=[
             (-0.14, 0.0, 0.016, 0.015, 0.014),
-            (-0.04, 0.005, 0.046, 0.039, 0.038),
-            (0.08, 0.015, 0.042, 0.038, 0.038),
-            (0.16, 0.025, 0.016, 0.016, 0.015),
+            (-0.04, 0.005, 0.048, 0.040, 0.040),
+            (0.08, 0.015, 0.044, 0.039, 0.039),
+            (0.16, 0.025, 0.018, 0.018, 0.016),
         ],
-        radial_segs=6, swatch="tay_indigo_cloth", swatch_uv_lookup=uv_l, swatch_uv_half=uv_h, ao_bot=0.76, ao_top=0.98,
+        radial_segs=8, swatch="tay_indigo_cloth", swatch_uv_lookup=uv_l, swatch_uv_half=uv_h, ao_bot=0.76, ao_top=0.98,
     )
-    _add_ellipsoid_rot(sw_body, (0.0, -0.016, 0.01), (0.038, 0.022, 0.085), 3, 4, "blossom_ivory", uv_l, uv_h)
-    _add_ellipsoid_rot(sw_body, (0.0, 0.008, 0.115), (0.028, 0.024, 0.032), 3, 4, "rotor_orange", uv_l, uv_h)
-    _add_cyl_quat(sw_body, (0.0, 0.022, 0.165), 0.036, 0.010, 0.002, 4, "soot_charcoal", uv_l, uv_h, quat=_quat_from_euler_xyz(90.0, 0.0, 0.0))
+    _add_ellipsoid_rot(sw_body, (0.0, -0.018, 0.01), (0.040, 0.024, 0.088), 3, 5, "blossom_ivory", uv_l, uv_h)
+    _add_ellipsoid_rot(sw_body, (0.0, 0.008, 0.118), (0.029, 0.024, 0.032), 3, 5, "rotor_orange", uv_l, uv_h)
+    _add_cyl_quat(sw_body, (0.0, 0.022, 0.168), 0.036, 0.010, 0.002, 4, "soot_charcoal", uv_l, uv_h, quat=_quat_from_euler_xyz(90.0, 0.0, 0.0))
 
     wing_l = MeshPart()
-    _add_cambered_bird_wing(wing_l, -1.0, 0.34, 0.11, 0.028, 0.14, "tay_indigo_cloth", "soot_charcoal", uv_l, uv_h)
+    _add_cambered_bird_wing(wing_l, -1.0, 0.35, 0.11, 0.026, 0.15, "tay_indigo_cloth", "soot_charcoal", uv_l, uv_h, arch_y=0.016, tip_droop_y=-0.010)
     wing_r = MeshPart()
-    _add_cambered_bird_wing(wing_r, 1.0, 0.34, 0.11, 0.028, 0.14, "tay_indigo_cloth", "soot_charcoal", uv_l, uv_h)
+    _add_cambered_bird_wing(wing_r, 1.0, 0.35, 0.11, 0.026, 0.15, "tay_indigo_cloth", "soot_charcoal", uv_l, uv_h, arch_y=0.016, tip_droop_y=-0.010)
 
     tail_fork = MeshPart()
     for sx in (-1.0, 1.0):
         tail_fork.add_curved_tube(
-            pts=[(sx * 0.010, 0.0, 0.0), (sx * 0.034, 0.004, -0.09), (sx * 0.068, 0.008, -0.18)],
-            radii=[0.014, 0.010, 0.003], sides=4, swatch="tay_indigo_cloth", ao_start=0.86, ao_end=0.94, cap_start=True, cap_end=True,
+            pts=[(sx * 0.010, 0.0, 0.0), (sx * 0.036, 0.004, -0.095), (sx * 0.072, 0.008, -0.19)],
+            radii=[0.014, 0.009, 0.003], sides=4, swatch="tay_indigo_cloth", ao_start=0.86, ao_end=0.94, cap_start=True, cap_end=True,
         )
 
     return (
@@ -1596,8 +1737,8 @@ def _build_fauna_river_swallow(
                 name="RiverSwallowRoot",
                 mesh=sw_body,
                 children=[
-                    GlbNodeSpec(name="WingLeft", translation=(-0.038, 0.018, 0.02), mesh=wing_l),
-                    GlbNodeSpec(name="WingRight", translation=(0.038, 0.018, 0.02), mesh=wing_r),
+                    GlbNodeSpec(name="WingLeft", translation=(-0.036, 0.018, 0.02), mesh=wing_l),
+                    GlbNodeSpec(name="WingRight", translation=(0.036, 0.018, 0.02), mesh=wing_r),
                     GlbNodeSpec(name="TailFork", translation=(0.0, 0.005, -0.13), mesh=tail_fork),
                 ],
             )
@@ -1611,36 +1752,46 @@ def _build_fauna_stream_duck(
     uv_l: dict[str, tuple[float, float]],
     uv_h: dict[str, tuple[float, float]],
 ) -> tuple[str, str, list[Any]]:
-    """Build `fauna_stream_duck.glb` (~220-380 tris): plump waterfowl hull on y=0.000m waterline, HeadPivot, WingLeft, WingRight."""
+    """Overhauled `fauna_stream_duck.glb` (220-380 tris): smooth 8-sided buoyant hull on y=0.000m waterline,
+    ZERO chest triangle clipping, sleek sculpted folded wings, emerald drake head & ivory collar."""
+    # Seamless two-zone waterfowl hull: rear sandstone body -> continuous chestnut front breast (ZERO overlapping clipping triangles!)
     dk_body = MeshPart()
     _add_spine_torse(
         dk_body,
         stations=[
-            (-0.24, 0.11, 0.025, 0.022, 0.020),
-            (-0.12, 0.095, 0.105, 0.092, 0.095),
-            (0.06, 0.102, 0.122, 0.104, 0.102),
-            (0.22, 0.15, 0.055, 0.055, 0.055),
+            (-0.26, 0.135, 0.022, 0.018, 0.018),
+            (-0.14, 0.098, 0.105, 0.092, 0.098),
+            (0.03, 0.102, 0.124, 0.104, 0.102),
+            (0.12, 0.108, 0.108, 0.096, 0.094),
         ],
         radial_segs=8, swatch="sandstone_linen", swatch_uv_lookup=uv_l, swatch_uv_half=uv_h, ao_bot=0.72, ao_top=0.96,
     )
-    _add_ellipsoid_rot(dk_body, (0.0, 0.13, 0.13), (0.095, 0.085, 0.075), 3, 5, "copper_winding", uv_l, uv_h)
+    _add_spine_torse(
+        dk_body,
+        stations=[
+            (0.11, 0.108, 0.110, 0.098, 0.095),
+            (0.18, 0.126, 0.088, 0.082, 0.076),
+            (0.24, 0.148, 0.048, 0.046, 0.044),
+        ],
+        radial_segs=8, swatch="porcelain_brown", swatch_uv_lookup=uv_l, swatch_uv_half=uv_h, ao_bot=0.78, ao_top=0.96,
+    )
 
     dk_head = MeshPart()
     dk_head.add_curved_tube(
         pts=[(0.0, -0.02, -0.01), (0.0, 0.09, 0.02)],
-        radii=[0.048, 0.034], sides=5, swatch="deep_viridian", ao_start=0.84, ao_end=0.96, cap_start=True,
+        radii=[0.048, 0.034], sides=6, swatch="deep_viridian", ao_start=0.84, ao_end=0.96, cap_start=True,
     )
-    _add_torus(dk_head, (0.0, 0.03, 0.005), 0.041, 0.007, 6, 3, "blossom_ivory", uv_l, uv_h)
-    _add_ellipsoid_rot(dk_head, (0.0, 0.13, 0.025), (0.044, 0.042, 0.054), 3, 5, "deep_viridian", uv_l, uv_h)
-    _add_ellipsoid_rot(dk_head, (0.0, 0.118, 0.092), (0.024, 0.012, 0.042), 3, 4, "sunflower_gold", uv_l, uv_h)
-    _add_creature_eyes(dk_head, uv_l, uv_h, 0.035, 0.140, 0.045, 0.008)
+    _add_torus(dk_head, (0.0, 0.028, 0.005), 0.042, 0.007, 6, 3, "blossom_ivory", uv_l, uv_h)
+    _add_ellipsoid_rot(dk_head, (0.0, 0.132, 0.025), (0.045, 0.043, 0.056), 3, 5, "deep_viridian", uv_l, uv_h)
+    _add_ellipsoid_rot(dk_head, (0.0, 0.118, 0.094), (0.025, 0.012, 0.044), 2, 4, "sunflower_gold", uv_l, uv_h)
+    _add_creature_eyes(dk_head, uv_l, uv_h, 0.036, 0.142, 0.046, 0.008)
 
     wing_l = MeshPart()
-    _add_ellipsoid_rot(wing_l, (-0.01, -0.01, -0.03), (0.028, 0.055, 0.145), 3, 4, "sandstone_linen", uv_l, uv_h)
-    _add_ellipsoid_rot(wing_l, (-0.022, -0.01, -0.05), (0.012, 0.026, 0.068), 2, 4, "scenic_bridge_teal", uv_l, uv_h)
+    _add_ellipsoid_rot(wing_l, (-0.014, -0.008, -0.035), (0.026, 0.054, 0.148), 3, 5, "warm_bamboo", uv_l, uv_h, quat=_quat_from_euler_xyz(4.0, -6.0, 0.0))
+    _add_ellipsoid_rot(wing_l, (-0.030, -0.010, -0.055), (0.010, 0.024, 0.068), 2, 4, "scenic_bridge_teal", uv_l, uv_h)
     wing_r = MeshPart()
-    _add_ellipsoid_rot(wing_r, (0.01, -0.01, -0.03), (0.028, 0.055, 0.145), 3, 4, "sandstone_linen", uv_l, uv_h)
-    _add_ellipsoid_rot(wing_r, (0.022, -0.01, -0.05), (0.012, 0.026, 0.068), 2, 4, "scenic_bridge_teal", uv_l, uv_h)
+    _add_ellipsoid_rot(wing_r, (0.014, -0.008, -0.035), (0.026, 0.054, 0.148), 3, 5, "warm_bamboo", uv_l, uv_h, quat=_quat_from_euler_xyz(4.0, 6.0, 0.0))
+    _add_ellipsoid_rot(wing_r, (0.030, -0.010, -0.055), (0.010, 0.024, 0.068), 2, 4, "scenic_bridge_teal", uv_l, uv_h)
 
     return (
         "fauna_stream_duck.glb",
@@ -1650,9 +1801,9 @@ def _build_fauna_stream_duck(
                 name="StreamDuckRoot",
                 mesh=dk_body,
                 children=[
-                    GlbNodeSpec(name="HeadPivot", translation=(0.0, 0.17, 0.15), mesh=dk_head),
-                    GlbNodeSpec(name="WingLeft", translation=(-0.105, 0.135, 0.0), mesh=wing_l),
-                    GlbNodeSpec(name="WingRight", translation=(0.105, 0.135, 0.0), mesh=wing_r),
+                    GlbNodeSpec(name="HeadPivot", translation=(0.0, 0.17, 0.155), mesh=dk_head),
+                    GlbNodeSpec(name="WingLeft", translation=(-0.108, 0.132, 0.0), mesh=wing_l),
+                    GlbNodeSpec(name="WingRight", translation=(0.108, 0.132, 0.0), mesh=wing_r),
                 ],
             )
         ],
@@ -1665,25 +1816,46 @@ def _build_fauna_papilio_butterfly(
     uv_l: dict[str, tuple[float, float]],
     uv_h: dict[str, tuple[float, float]],
 ) -> tuple[str, str, list[Any]]:
-    """Build `fauna_papilio_butterfly.glb` (~60-120 tris): emerald-gold wings hinged at (0,0,0) with COLOR_0.b = 0.65 translucency."""
+    """Overhauled `fauna_papilio_butterfly.glb` (60-120 tris): graceful curved scalloped emerald swallowtail wings
+    hinged at (0,0,0) with COLOR_0.b = 0.65 translucency."""
     bf_body = MeshPart()
     bf_body.add_curved_tube(
-        pts=[(0.0, 0.0, -0.055), (0.0, 0.002, -0.01), (0.0, 0.004, 0.028), (0.0, 0.005, 0.048)],
+        pts=[(0.0, 0.0, -0.052), (0.0, 0.002, -0.008), (0.0, 0.004, 0.028), (0.0, 0.005, 0.048)],
         radii=[0.004, 0.008, 0.010, 0.007], sides=5, swatch="cypress_viridian", ao_start=0.84, ao_end=0.94, cap_start=True, cap_end=True,
     )
     for sx in (-1.0, 1.0):
         bf_body.add_curved_tube(
-            pts=[(sx * 0.004, 0.006, 0.046), (sx * 0.016, 0.022, 0.072), (sx * 0.026, 0.030, 0.090)],
-            radii=[0.002, 0.0015, 0.003], sides=3, swatch="soot_charcoal",
+            pts=[(sx * 0.004, 0.006, 0.046), (sx * 0.016, 0.022, 0.072), (sx * 0.028, 0.030, 0.092)],
+            radii=[0.0018, 0.0014, 0.0028], sides=3, swatch="soot_charcoal",
         )
 
     def _build_wing(side_sign: float) -> Any:
         wm = MeshPart()
-        # Hinged right at (0, 0, 0) with COLOR_0.b = 0.65 translucency!
-        # Two-sided watertight scalloped forewing + spooned-swallowtail hindwing (~30 tris per wing)
-        v_emerald = (0.94, 0.0, 0.65, 0.0)
+        v_emerald = (0.95, 0.0, 0.65, 0.0)
         v_dark = (0.86, 0.0, 0.65, 0.0)
         v_gold = (0.98, 0.0, 0.65, 0.0)
+
+        def _add_thin_tri(
+            p0: tuple[float, float, float],
+            p1: tuple[float, float, float],
+            p2: tuple[float, float, float],
+            swatch: str,
+            vcol: tuple[float, float, float, float],
+        ) -> None:
+            t_off = 0.0012
+            ux, uy = uv_l[swatch]
+            for dy in (t_off, -t_off):
+                q0 = (p0[0], p0[1] + dy, p0[2])
+                q1 = (p1[0], p1[1] + dy, p1[2])
+                q2 = (p2[0], p2[1] + dy, p2[2])
+                b = len(wm.positions)
+                n_y = 1.0 if dy > 0.0 else -1.0
+                wm.positions.extend([q0, q1, q2])
+                wm.normals.extend([(0.0, n_y, 0.0)] * 3)
+                wm.uvs.extend([(ux, uy)] * 3)
+                wm.colors.extend([vcol] * 3)
+                wm.uv1s.extend([(0.0, 0.0)] * 3)
+                wm._emit_tri_outward(b, b + 1, b + 2, (0.0, n_y, 0.0))
 
         def _add_thin_quad(
             p0: tuple[float, float, float],
@@ -1693,48 +1865,31 @@ def _build_fauna_papilio_butterfly(
             swatch: str,
             vcol: tuple[float, float, float, float],
         ) -> None:
-            t_off = 0.0015
-            for dy in (t_off, -t_off):
-                q = ((p0[0], p0[1] + dy, p0[2]), (p1[0], p1[1] + dy, p1[2]), (p2[0], p2[1] + dy, p2[2]), (p3[0], p3[1] + dy, p3[2]))
-                if (dy > 0.0) == (side_sign > 0.0):
-                    wm.add_quad(q[0], q[3], q[2], q[1], swatch, vcol=vcol)
-                else:
-                    wm.add_quad(q[0], q[1], q[2], q[3], swatch, vcol=vcol)
+            _add_thin_tri(p0, p1, p2, swatch, vcol)
+            _add_thin_tri(p0, p2, p3, swatch, vcol)
 
-        # Forewing inner emerald panel + outer scalloped border
-        _add_thin_quad(
-            (0.0, 0.0, 0.024),
-            (side_sign * 0.078, 0.012, 0.056),
-            (side_sign * 0.088, 0.008, 0.004),
-            (0.0, 0.0, -0.004),
-            "jade_water",
-            v_emerald,
-        )
-        _add_thin_quad(
-            (side_sign * 0.078, 0.012, 0.056),
-            (side_sign * 0.130, 0.020, 0.068),
-            (side_sign * 0.122, 0.014, 0.006),
-            (side_sign * 0.088, 0.008, 0.004),
-            "cypress_viridian",
-            v_dark,
-        )
-        # Hindwing turquoise-emerald patch + swallowtail tip + gold lunule
-        _add_thin_quad(
-            (0.0, 0.0, -0.004),
-            (side_sign * 0.082, 0.006, -0.002),
-            (side_sign * 0.072, 0.002, -0.056),
-            (0.0, 0.0, -0.044),
-            "jade_water",
-            v_emerald,
-        )
-        _add_thin_quad(
-            (side_sign * 0.045, 0.002, -0.048),
-            (side_sign * 0.072, 0.002, -0.056),
-            (side_sign * 0.084, 0.000, -0.098),
-            (side_sign * 0.058, 0.000, -0.094),
-            "sunflower_gold",
-            v_gold,
-        )
+        s = side_sign
+        # Curved arched forewing: inner luminous emerald sweep + rounded scalloped dark-viridian tip
+        root_f = (0.0, 0.0, 0.028)
+        root_m = (0.0, 0.0, -0.004)
+        mid_le = (s * 0.076, 0.018, 0.068)
+        mid_te = (s * 0.088, 0.014, 0.008)
+        tip_hi = (s * 0.132, 0.024, 0.078)
+        tip_mid = (s * 0.144, 0.020, 0.044)
+        tip_lo = (s * 0.122, 0.014, 0.010)
+        _add_thin_quad(root_f, mid_le, mid_te, root_m, "jade_water", v_emerald)
+        _add_thin_quad(mid_le, tip_hi, tip_mid, mid_te, "cypress_viridian", v_dark)
+        _add_thin_tri(mid_te, tip_mid, tip_lo, "cypress_viridian", v_dark)
+
+        # Curved scalloped hindwing + warm golden lunule + slender swept swallowtail streamer
+        root_b = (0.0, 0.0, -0.046)
+        hw_out = (s * 0.094, 0.010, -0.008)
+        hw_mid = (s * 0.084, 0.006, -0.052)
+        hw_in = (s * 0.048, 0.003, -0.066)
+        tail_tip = (s * 0.064, -0.002, -0.106)
+        _add_thin_quad(root_m, hw_out, hw_mid, root_b, "jade_water", v_emerald)
+        _add_thin_tri(root_b, hw_mid, hw_in, "cypress_viridian", v_dark)
+        _add_thin_tri(hw_in, hw_mid, tail_tip, "sunflower_gold", v_gold)
         return wm
 
     return (

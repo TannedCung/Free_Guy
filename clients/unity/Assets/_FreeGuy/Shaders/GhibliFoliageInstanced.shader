@@ -261,6 +261,7 @@ Shader "FreeGuy/GhibliFoliageInstanced"
             #pragma fragment frag
             #pragma multi_compile_instancing
             #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
+            #pragma multi_compile _ _ADDITIONAL_LIGHTS_VERTEX _ADDITIONAL_LIGHTS
             #pragma multi_compile_fragment _ _SHADOWS_SOFT
             #pragma shader_feature_local _ _GHIBLI_FOLIAGE_TREE _GHIBLI_FOLIAGE_GRASS _GHIBLI_FOLIAGE_WILDFLOWER _GHIBLI_FOLIAGE_FIREFLY _SHADOWS_SOFT_LOW _SHADOWS_SOFT_MEDIUM _SHADOWS_SOFT_HIGH
 
@@ -415,9 +416,9 @@ Shader "FreeGuy/GhibliFoliageInstanced"
                     float core = exp(-r * r * 24.0);
                     float halo = pow(max(1.0 - r, 0.0001), 2.35);
 
-                    half3 hotCore  = half3(1.0000h, 0.9825h, 0.6462h);
-                    half3 moteAura = (half3)instTint.rgb;
-                    half3 glowRgb  = (hotCore * (half)(core * 2.55) + moteAura * (half)(halo * 1.25)) * (half)(0.55 + 0.65 * pulse);
+                    half3 hotCore  = half3(0.9900h, 0.8800h, 0.2200h); // #FEEE6A Spirited Away lantern/firefly core
+                    half3 moteAura = lerp((half3)instTint.rgb, half3(0.9050h, 0.5330h, 0.2750h), 0.35h); // warm #F4C18F halation aura
+                    half3 glowRgb  = (hotCore * (half)(core * 2.65) + moteAura * (half)(halo * 1.35)) * (half)(0.58 + 0.65 * pulse);
                     half glowAlpha = (half)saturate((core + halo * 0.86) * vis);
                     return half4(glowRgb, glowAlpha);
                 }
@@ -469,11 +470,14 @@ Shader "FreeGuy/GhibliFoliageInstanced"
                         lerp(sunCol, half3(1.0h, 0.98h, 0.94h), 0.30h) * (half)(petalSun * lerp(0.18, 0.92, dayF) * lerp(1.0, 0.55, overcast))
                         + skyWrap * (half)lerp(0.32, 0.48, dayF));
 
-                    // Soft translucent petal rim glow in afternoon / sunset light + gentle wind-crest shimmer
+                    // Soft jewel-like translucent petal rim glow in afternoon / sunset light (kisses 1.05-1.18 HDR!)
                     float sunVisPetal = dayF * smoothstep(0.12, 0.35, dayF) * (1.0 - overcast * 0.6);
                     float3 viewDir = normalize(_WorldSpaceCameraPos.xyz - IN.positionWS);
                     float backGlow = pow(max(saturate(dot(viewDir, -sunDir)), 0.0001), 2.0) * sunVisPetal;
-                    litPetal += petalAlbedo * sunCol * (half)((backGlow * 0.34) + gustCrest01 * 0.12 * sunVisPetal * effShadow);
+                    float petalEdge = pow(max(1.0 - abs(dot(nWS, viewDir)), 0.0001), 2.2) * sunVisPetal;
+                    litPetal += petalAlbedo * lerp(sunCol, half3(0.982h, 0.847h, 0.503h), 0.35h)
+                        * (half)((backGlow * 0.44 + petalEdge * 0.16) + gustCrest01 * 0.14 * sunVisPetal * effShadow);
+                    litPetal += EvaluateGhibliAdditionalLights(petalAlbedo, nWS, IN.positionWS);
 
                     litPetal = SoftGouacheHighlightRollOff(litPetal);
                     litPetal = ApplyGhibliAerialPerspective(litPetal, IN.positionWS);
@@ -481,12 +485,36 @@ Shader "FreeGuy/GhibliFoliageInstanced"
                 }
             #endif
 
-                // Rigid bark trunks & mossy karst boulders (metaUV.x == 0, non-grass) use standard gouache shading
+                // Rigid bark trunks & mossy karst boulders (metaUV.x == 0, non-grass):
+                // Close-up (< 18m) vertical ochre bark furrows (#584823) + mossy sage lichen streaks (#83B67C / #4A6A47)!
             #if defined(_GHIBLI_FOLIAGE_TREE)
                 if (rimWeight <= 0.015)
                 {
-                    half3 barkCol = vcolLinear * (half)lerp(0.62, 1.04, contactAO);
+                    half3 barkCol = vcolLinear * (half)lerp(0.64, 1.04, contactAO);
+                    float barkCamDist = length(_WorldSpaceCameraPos.xyz - IN.positionWS);
+                    float barkCloseFade = 1.0 - smoothstep(6.0, 18.0, barkCamDist);
+                    if (barkCloseFade > 0.004 && GhibliEffectiveQuality() >= 0.5)
+                    {
+                        float trunkAz = atan2(nWS.z, nWS.x) * 2.2 + (IN.positionWS.x + IN.positionWS.z) * 1.45;
+                        float barkWarp = GhibliFbm4(float2(trunkAz * 0.65, IN.positionWS.y * 0.45 + 3.1));
+                        float furrow   = GhibliBrushGrain(float2(trunkAz * 2.8 + barkWarp * 1.6, IN.positionWS.y * 0.85));
+                        float deepBarkCrack = 1.0 - smoothstep(0.22, 0.54, furrow * 0.65 + barkWarp * 0.35);
+                        half3 warmOchreBark = half3(0.098h, 0.065h, 0.017h); // #584823 warm ochre bark crevice
+                        half3 barkRidge     = barkCol * half3(1.16h, 1.10h, 0.98h);
+                        half3 craftedBark   = lerp(barkRidge, lerp(barkCol * 0.52h, warmOchreBark, 0.55h), (half)(deepBarkCrack * 0.72));
+
+                        // Upward & north/shaded painterly moss & pale sage lichen streaks (#83B67C / #4A6A47)
+                        float lichenNoise = GhibliFbm4(float2(trunkAz * 1.35 + 4.7, IN.positionWS.y * 0.72 - 2.3));
+                        float mossMask = smoothstep(0.54, 0.80, lichenNoise) * (0.45 + 0.55 * saturate(-nWS.z * 0.5 + 0.5 + nWS.y * 0.4)) * (1.0 - deepBarkCrack * 0.5);
+                        half3 mossStreakCol = lerp(half3(0.068h, 0.144h, 0.063h), half3(0.227h, 0.468h, 0.202h), (half)furrow);
+                        craftedBark = lerp(craftedBark, mossStreakCol, (half)(mossMask * 0.56));
+
+                        barkCol = lerp(barkCol, craftedBark, (half)barkCloseFade);
+                        float barkRelief = (furrow - 0.5) * 0.09 * barkCloseFade;
+                        nWS = normalize(nWS + float3(-nWS.z * barkRelief, 0.0, nWS.x * barkRelief));
+                    }
                     half3 litBark = EvaluateGhibliGouacheLighting(barkCol, nWS, IN.positionWS, shadowAtten, 0.52h, 0.09h);
+                    litBark += EvaluateGhibliAdditionalLights(barkCol, nWS, IN.positionWS);
                     litBark = ApplyGhibliAerialPerspective(litBark, IN.positionWS);
                     return half4(litBark, 1.0h);
                 }
@@ -494,16 +522,38 @@ Shader "FreeGuy/GhibliFoliageInstanced"
                 bool isGroundFoliage = (_IsGroundFoliage > 0.5) || (_IsWildflower > 0.5);
                 if (rimWeight <= 0.015 && !isGroundFoliage)
                 {
-                    half3 barkCol = vcolLinear * (half)lerp(0.62, 1.04, contactAO);
+                    half3 barkCol = vcolLinear * (half)lerp(0.64, 1.04, contactAO);
+                    float barkCamDist = length(_WorldSpaceCameraPos.xyz - IN.positionWS);
+                    float barkCloseFade = 1.0 - smoothstep(6.0, 18.0, barkCamDist);
+                    if (barkCloseFade > 0.004 && GhibliEffectiveQuality() >= 0.5)
+                    {
+                        float trunkAz = atan2(nWS.z, nWS.x) * 2.2 + (IN.positionWS.x + IN.positionWS.z) * 1.45;
+                        float barkWarp = GhibliFbm4(float2(trunkAz * 0.65, IN.positionWS.y * 0.45 + 3.1));
+                        float furrow   = GhibliBrushGrain(float2(trunkAz * 2.8 + barkWarp * 1.6, IN.positionWS.y * 0.85));
+                        float deepBarkCrack = 1.0 - smoothstep(0.22, 0.54, furrow * 0.65 + barkWarp * 0.35);
+                        half3 warmOchreBark = half3(0.098h, 0.065h, 0.017h);
+                        half3 barkRidge     = barkCol * half3(1.16h, 1.10h, 0.98h);
+                        half3 craftedBark   = lerp(barkRidge, lerp(barkCol * 0.52h, warmOchreBark, 0.55h), (half)(deepBarkCrack * 0.72));
+
+                        float lichenNoise = GhibliFbm4(float2(trunkAz * 1.35 + 4.7, IN.positionWS.y * 0.72 - 2.3));
+                        float mossMask = smoothstep(0.54, 0.80, lichenNoise) * (0.45 + 0.55 * saturate(-nWS.z * 0.5 + 0.5 + nWS.y * 0.4)) * (1.0 - deepBarkCrack * 0.5);
+                        half3 mossStreakCol = lerp(half3(0.068h, 0.144h, 0.063h), half3(0.227h, 0.468h, 0.202h), (half)furrow);
+                        craftedBark = lerp(craftedBark, mossStreakCol, (half)(mossMask * 0.56));
+
+                        barkCol = lerp(barkCol, craftedBark, (half)barkCloseFade);
+                        float barkRelief = (furrow - 0.5) * 0.09 * barkCloseFade;
+                        nWS = normalize(nWS + float3(-nWS.z * barkRelief, 0.0, nWS.x * barkRelief));
+                    }
                     half3 litBark = EvaluateGhibliGouacheLighting(barkCol, nWS, IN.positionWS, shadowAtten, 0.52h, 0.09h);
+                    litBark += EvaluateGhibliAdditionalLights(barkCol, nWS, IN.positionWS);
                     litBark = ApplyGhibliAerialPerspective(litBark, IN.positionWS);
                     return half4(litBark, 1.0h);
                 }
             #endif
 
-                // Kazuo Oga "The Wind Rises" Ground-Normal-Transferred Meadow Grass, Stems & Ferns:
-                // Shades with transferred terrain/upward normal (zero flat polygon faceting!) and exact
-                // #356f30 -> #68b041 -> #b4e362 / #ace05e / #c6eb75 gradient matched 1:1 to GhibliTerrain.shader!
+                // Kazuo Oga "The Wind Rises" Ground-Normal-Transferred Fibrous Meadow Grass, Stems & Ferns:
+                // Shades with transferred terrain/upward normal (zero flat polygon faceting, zero plastic specular!)
+                // and exact #74 Table 1C root-to-tip gradient (#436D47 -> #74BD52/#84C763 -> #B9DE84/#E9E090)!
             #if defined(_GHIBLI_FOLIAGE_GRASS) || defined(_GHIBLI_FOLIAGE_WILDFLOWER)
                 {
             #elif !defined(_GHIBLI_FOLIAGE_TREE)
@@ -515,25 +565,35 @@ Shader "FreeGuy/GhibliFoliageInstanced"
                     float macroPatch = GhibliFbm2D(IN.positionWS.xz * 0.0105);
                     float brushDab   = GhibliBrushGrain(IN.positionWS.xz * 0.42 + float2(IN.positionWS.y * 0.18, -IN.positionWS.y * 0.14));
 
-                    // Root-to-tip Kazuo Oga gouache blade pigment harmonized with hillside turf below
-                    half3 rootViridian  = GhibliWindRisesRootViridian();  // #356f30
-                    half3 troughEmerald = GhibliWindRisesTroughEmerald(); // #448537
+                    // Root-to-tip fibrous Kazuo Oga gouache blade pigment harmonized 1:1 with GhibliTerrain.shader
+                    half3 deepRootTeal  = half3(0.0060h, 0.0170h, 0.0160h); // #122322 cool deep root shadow
+                    half3 rootViridian  = GhibliWindRisesRootViridian();    // #436D47
+                    half3 troughEmerald = GhibliWindRisesTroughEmerald();   // #538B4C
                     half3 springBody    = lerp(GhibliWindRisesMidMeadow(), GhibliWindRisesLushMeadow(), (half)saturate(0.35 + macroPatch * 0.65));
-                    half3 sunlitTipCol  = lerp(GhibliWindRisesGustCrest(), GhibliWindRisesRimTip(), 0.42h); // #b4e362
+                    half3 sunlitTipCol  = lerp(GhibliWindRisesGustCrest(), GhibliWindRisesRimTip(), 0.36h); // #B9DE84 -> #E9E090
 
                     float rootT = smoothstep(0.0, 0.34, bladeSpan01);
                     float tipT  = smoothstep(0.42, 0.98, bladeSpan01);
-                    half3 gradCol = lerp(rootViridian, lerp(troughEmerald, springBody, (half)rootT), (half)smoothstep(0.0, 0.55, bladeSpan01));
+                    half3 gradCol = lerp(lerp(deepRootTeal, rootViridian, 0.68h), lerp(troughEmerald, springBody, (half)rootT), (half)smoothstep(0.0, 0.52, bladeSpan01));
                     gradCol = lerp(gradCol, sunlitTipCol, (half)(tipT * 0.72));
 
+                    // Close-up (< 14m) longitudinal grass-blade fiber striation & subtle dry-brush gouache tooth
+                    float grassCamDist = length(_WorldSpaceCameraPos.xyz - IN.positionWS);
+                    float fiberFade = 1.0 - smoothstep(4.0, 14.0, grassCamDist);
+                    float bladeFiber = 0.5;
+                    if (fiberFade > 0.005)
+                    {
+                        bladeFiber = GhibliBrushGrain(float2(IN.metaUV.y * 14.0 + IN.positionWS.x * 2.4, bladeSpan01 * 5.2 + IN.positionWS.z * 1.8));
+                    }
+
                     // Blend baked vertex stroke variation & per-instance meadow tint seamlessly
-                    half3 grassAlbedo = lerp(vcolLinear, gradCol * (half3)instTint.rgb, 0.56h);
-                    grassAlbedo *= (half)(0.94 + 0.12 * brushDab) * (half)lerp(0.80, 1.04, contactAO);
+                    half3 grassAlbedo = lerp(vcolLinear, gradCol * (half3)instTint.rgb, 0.58h);
+                    grassAlbedo *= (half)(0.92 + 0.16 * lerp(brushDab, bladeFiber, fiberFade * 0.55)) * (half)lerp(0.76, 1.04, contactAO);
 
                     // Evaluate exact same gouache hillside lighting as GhibliTerrain.shader for zero color seam!
-                    // Reuse cloudAttenG returned by EvaluateGhibliGouacheLightingEx to avoid duplicate SampleTravelingCloudShadow call!
                     float cloudAttenG;
                     half3 litGrass = EvaluateGhibliGouacheLightingEx(grassAlbedo, terrainUpN, IN.positionWS, shadowAtten, 0.22h, 0.05h, cloudAttenG);
+                    litGrass += EvaluateGhibliAdditionalLights(grassAlbedo, terrainUpN, IN.positionWS);
 
                     float3 sunDirG = GhibliResolveSunDir();
                     float dayFG = GhibliSafeDayFactor();
@@ -541,18 +601,19 @@ Shader "FreeGuy/GhibliFoliageInstanced"
                     float effShadowG = saturate((float)shadowAtten) * cloudAttenG;
                     float goldenMaskG = saturate(1.0 - abs(dayFG - 0.63) * 3.0) * (1.0 - overcastG * 0.72);
 
-                    // Sweeping Kazuo Oga Wind-Crest Sheen (#ace05e -> #c6eb75) + backlit grazing rim translucency
+                    // Sweeping Kazuo Oga Wind-Crest Sheen (#B9DE84 -> #E9E090) + backlit golden blade tips
                     float sunVisGrass = dayFG * smoothstep(0.12, 0.35, dayFG) * (1.0 - overcastG * 0.65);
-                    half3 crestPigment = lerp(GhibliWindRisesGustCrest(), GhibliWindRisesRimTip(), (half)(0.35 + 0.55 * gustCrest01));
-                    crestPigment = lerp(crestPigment, half3(0.9673h, 0.7268h, 0.1684h), (half)(goldenMaskG * 0.38));
+                    half3 crestPigment = lerp(GhibliWindRisesGustCrest(), GhibliWindRisesRimTip(), (half)(0.38 + 0.52 * gustCrest01));
+                    crestPigment = lerp(crestPigment, half3(0.982h, 0.760h, 0.240h), (half)(goldenMaskG * 0.42));
 
-                    float tipWeight = smoothstep(0.14, 0.92, bladeSpan01);
-                    float crestSheen = max(gustCrest01 * 0.44, partAmount01 * 0.28) * tipWeight * sunVisGrass * lerp(0.36, 1.0, effShadowG);
-                    litGrass = lerp(litGrass, max(litGrass, crestPigment * (half)lerp(0.58, 1.04, dayFG)), (half)crestSheen);
+                    float tipWeight = smoothstep(0.16, 0.94, bladeSpan01);
+                    float crestSheen = max(gustCrest01 * 0.42, partAmount01 * 0.26) * tipWeight * sunVisGrass * lerp(0.36, 1.0, effShadowG);
+                    litGrass = lerp(litGrass, max(litGrass, crestPigment * (half)lerp(0.58, 1.06, dayFG)), (half)crestSheen);
 
+                    // Luminous golden backlit blade tips (kisses 1.04-1.16 HDR when looking toward sun, zero plastic spec!)
                     float3 viewDirG = normalize(_WorldSpaceCameraPos.xyz - IN.positionWS);
                     float backRim = pow(max(saturate(dot(viewDirG, -sunDirG)), 0.0001), 2.1) * tipWeight * sunVisGrass * lerp(0.35, 1.0, effShadowG);
-                    litGrass += crestPigment * (half)(backRim * 0.30);
+                    litGrass += crestPigment * (half)(backRim * (0.38 + 0.16 * fiberFade));
 
                     litGrass = SoftGouacheHighlightRollOff(litGrass);
                     litGrass = ApplyGhibliAerialPerspective(litGrass, IN.positionWS);
@@ -561,74 +622,98 @@ Shader "FreeGuy/GhibliFoliageInstanced"
             #endif
 
             #if !defined(_GHIBLI_FOLIAGE_GRASS) && !defined(_GHIBLI_FOLIAGE_WILDFLOWER)
-                // Painterly Kazuo Oga Normal-Transferred Canopy Shading:
-                // 1. Bristle-dab leaf cluster breakup so spherical puffs read as hand-painted leaf dabs
-                float leafCluster = GhibliFbm2D(IN.positionWS.xz * 0.56 + float2(IN.positionWS.y * 0.62, -IN.positionWS.y * 0.34));
+                // Painterly Kazuo Oga Normal-Transferred Canopy Shading (Zero Plastic Specular!):
+                // 1. Multi-scale bristle-dab leaf cluster breakup (< 18m close-up painted leaf clusters!)
+                float treeCamDist = length(_WorldSpaceCameraPos.xyz - IN.positionWS);
+                float leafCloseFade = 1.0 - smoothstep(6.0, 18.0, treeCamDist);
+                float leafCluster = GhibliFbm4(IN.positionWS.xz * 0.56 + float2(IN.positionWS.y * 0.62, -IN.positionWS.y * 0.34));
                 float leafBrush   = GhibliBrushGrain(IN.positionWS.xz * 0.94 + float2(-IN.positionWS.y * 0.52, IN.positionWS.y * 0.38));
-                float dabStep     = smoothstep(0.32, 0.68, leafCluster + (leafBrush - 0.5) * 0.28);
+                float closeLeafDab = lerp(0.5, GhibliCloseUpPaperTooth(IN.positionWS.xz * 1.4, IN.positionWS.y * 1.4, treeCamDist), leafCloseFade);
+                float dabStep     = smoothstep(0.28, 0.72, leafCluster * 0.58 + leafBrush * 0.24 + closeLeafDab * 0.18);
 
                 // Detect flowering Hoa Ban blossom material (pink/warm _BacklitColor where R > G)
                 bool isBlossom = (_BacklitColor.r > _BacklitColor.g * 1.04);
-                half3 colSunlitRim     = isBlossom ? half3(1.0000h, 0.8830h, 0.9352h) : half3(0.4884h, 0.7231h, 0.0962h); // #b8dc58
-                half3 colUndersideTeal = isBlossom ? half3(0.2273h, 0.1602h, 0.3942h) : half3(0.0211h, 0.1635h, 0.1769h); // #2c7074
-                half3 colInteriorAO    = isBlossom ? half3(0.2804h, 0.1115h, 0.2352h) : half3(0.0161h, 0.1303h, 0.1246h); // cool viridian AO
+                // Exact #74 Table 1C Studio Ghibli Canopy Palette:
+                //   Sunlit Leaf Tip #B9DE84, Backlit SSS #E9E090, Mid Viridian #436D47, Deep Teal Shadow #122322
+                half3 colSunlitRim     = isBlossom ? half3(1.0000h, 0.8830h, 0.9352h) : half3(0.4850h, 0.7300h, 0.2310h); // #B9DE84
+                half3 colMidViridian   = isBlossom ? half3(0.6800h, 0.4400h, 0.5600h) : half3(0.0560h, 0.1530h, 0.0630h); // #436D47
+                half3 colUndersideTeal = isBlossom ? half3(0.2273h, 0.1602h, 0.3942h) : half3(0.0140h, 0.0700h, 0.0670h); // #204B49
+                half3 colInteriorAO    = isBlossom ? half3(0.2400h, 0.0950h, 0.2100h) : half3(0.0060h, 0.0170h, 0.0160h); // #122322 deep teal
 
                 float3 sunDir = GhibliResolveSunDir();
                 half3 sunCol = GhibliResolveSunColor();
                 float dayF = GhibliSafeDayFactor();
                 float overcast = saturate(_FreeGuyAtmosphereExtra.z);
                 float goldenHourMask = saturate(1.0 - abs(dayF - 0.63) * 3.0) * (1.0 - overcast * 0.72);
-                float sunlitDayCurve = lerp(dayF, pow(max(dayF, 0.0001), 0.66), 0.72);
+                float sunlitDayCurve = lerp(dayF, pow(max(dayF, 0.0001), 0.62), 0.74);
 
-                half3 canopyAlbedo = vcolLinear * (half)(0.90 + 0.22 * dabStep);
+                half3 canopyAlbedo = lerp(vcolLinear, lerp(vcolLinear, colMidViridian, 0.36h), (half)(1.0 - dabStep * 0.65));
+                canopyAlbedo *= (half)(0.86 + 0.28 * dabStep);
 
-                // Sunlit #b8dc58 golden-chartreuse crown tips + cool viridian-teal undersides
-                half3 warmTipTarget = lerp(colSunlitRim, half3(0.9246h, 0.6904h, 0.1483h), (half)(goldenHourMask * 0.42));
+                // Sunlit #B9DE84 crown leaf tips + cool viridian-teal undersides (#204B49 / #122322)
+                half3 warmTipTarget = lerp(colSunlitRim, half3(0.9246h, 0.7100h, 0.2200h), (half)(goldenHourMask * 0.45));
                 float topSun = smoothstep(-0.08, 0.72, nWS.y);
                 canopyAlbedo = lerp(
                     canopyAlbedo,
-                    lerp(canopyAlbedo, warmTipTarget, 0.48h),
+                    lerp(canopyAlbedo, warmTipTarget, 0.52h),
                     (half)(topSun * contactAO * (0.55 + 0.35 * dabStep)));
 
                 float underBelly = smoothstep(0.22, -0.56, nWS.y);
-                canopyAlbedo = lerp(canopyAlbedo, lerp(canopyAlbedo, colUndersideTeal, 0.54h), (half)(underBelly * 0.62));
-                canopyAlbedo = lerp(colInteriorAO, canopyAlbedo, (half)smoothstep(0.18, 0.92, contactAO));
+                canopyAlbedo = lerp(canopyAlbedo, lerp(canopyAlbedo, colUndersideTeal, 0.58h), (half)(underBelly * 0.64));
+                canopyAlbedo = lerp(colInteriorAO, canopyAlbedo, (half)smoothstep(0.16, 0.92, contactAO));
 
                 float wetness = saturate(_FreeGuyWetness);
                 canopyAlbedo *= (half)lerp(1.0, 0.84, wetness * 0.65);
 
-                // 2. Crisp Kazuo Oga crown cel-gouache golden sun + cobalt-teal shadow wrap harmony
+                // 2. Kazuo Oga Crown Cel-Gouache Golden Sun + Missing Warm Peach-Apricot Shadow Terminator + Cool Teal Shadow Wrap
                 float cloudAtten = SampleTravelingCloudShadow(IN.positionWS.xz, _FreeGuyTime);
-                float effShadow = saturate((float)shadowAtten) * cloudAtten;
+                float staticSh = SampleGhibliStaticShadow(IN.positionWS, nWS);
+                float combinedSh = min(saturate((float)shadowAtten), staticSh);
+                float effShadow = combinedSh * cloudAtten;
 
                 float ndl = dot(nWS, sunDir);
                 float rustleSunMod = sin(_FreeGuyTime * 4.6 + IN.metaUV.y * 19.0 + dot(IN.positionWS.xz, float2(1.28, -1.04))) * 0.05 * gustCrest01;
-                float crownSunBand = smoothstep(-0.06, 0.52, ndl + (dabStep - 0.5) * 0.14 + rustleSunMod) * effShadow;
-                half sunScale = (half)(lerp(0.16, 0.98, sunlitDayCurve) * lerp(1.0, 0.48, overcast));
+                float crownSunBand = smoothstep(-0.06, 0.52, ndl + (dabStep - 0.5) * 0.16 + rustleSunMod) * effShadow;
+                half sunScale = (half)(lerp(0.18, 1.04, sunlitDayCurve) * (1.0 + 0.20 * goldenHourMask) * lerp(1.0, 0.48, overcast));
                 half3 directSun = canopyAlbedo * lerp(sunCol, warmTipTarget, 0.26h) * (half)crownSunBand * sunScale;
 
-                // Generous cerulean-cobalt & viridian-teal sky hemisphere + warm sunlit meadow ground-bounce
-                half3 skyFill = lerp(colUndersideTeal, lerp(GhibliResolveSkyZenith(), GhibliResolveSkyHorizon(), 0.40h), 0.50h);
-                half3 warmMeadowBounce = lerp(half3(0.1089h, 0.3432h, 0.1024h), half3(0.8424h, 0.5233h, 0.1483h), (half)(0.35 + 0.45 * goldenHourMask));
+                // Warm Peach-Apricot / Gold Halftone Shadow Terminator along crown form & cast-shadow penumbra!
+                float crownFormTerm = smoothstep(-0.20, 0.04, ndl) * (1.0 - smoothstep(0.06, 0.36, ndl)) * effShadow;
+                float crownCastPen  = smoothstep(0.08, 0.45, combinedSh) * (1.0 - smoothstep(0.50, 0.92, combinedSh)) * saturate(ndl + 0.18);
+                float crownTermMask = saturate(crownFormTerm + crownCastPen * 0.65) * (0.72 + 0.48 * dabStep) * sunlitDayCurve * (1.0 - overcast * 0.70);
+                half3 crownPeachPigment = isBlossom
+                    ? half3(0.980h, 0.560h, 0.420h)
+                    : lerp(half3(0.940h, 0.480h, 0.165h), half3(0.985h, 0.580h, 0.205h), (half)goldenHourMask);
+                half3 crownWarmTerminator = crownPeachPigment * (half3(0.035h, 0.030h, 0.015h) + canopyAlbedo * 0.88h)
+                    * (half)(crownTermMask * (0.34 + 0.16 * goldenHourMask));
+
+                // Crisp cerulean-cobalt & deep forest-teal sky hemisphere + warm sunlit meadow ground-bounce (rich contrast, zero milky lift!)
+                half3 skyFill = lerp(colUndersideTeal, lerp(GhibliResolveSkyZenith(), GhibliResolveSkyHorizon(), 0.42h), 0.52h);
+                half3 warmMeadowBounce = lerp(half3(0.095h, 0.310h, 0.090h), half3(0.842h, 0.523h, 0.165h), (half)(0.35 + 0.45 * goldenHourMask));
                 float upHemisphere = saturate(nWS.y * 0.5 + 0.5);
-                half3 ambFill = canopyAlbedo * lerp(warmMeadowBounce * 0.78h, skyFill, (half)upHemisphere) * (half)lerp(0.32, 0.54, sunlitDayCurve);
+                half3 ambFill = canopyAlbedo * lerp(warmMeadowBounce * 0.72h, skyFill, (half)upHemisphere) * (half)lerp(0.24, 0.42, sunlitDayCurve);
 
                 float shadeMask = saturate(1.0 - crownSunBand);
-                half3 coolShadowWrap = skyFill * (half3(0.032h, 0.050h, 0.058h) + canopyAlbedo * 0.86h) * (half)(shadeMask * lerp(0.14, 0.28, sunlitDayCurve));
+                half3 coolShadowWrap = lerp(colInteriorAO, skyFill, 0.58h) * (half3(0.008h, 0.018h, 0.024h) + canopyAlbedo * 0.86h) * (half)(shadeMask * lerp(0.12, 0.22, sunlitDayCurve));
 
-                half3 lit = directSun + ambFill + coolShadowWrap;
+                half3 lit = directSun + crownWarmTerminator + ambFill + coolShadowWrap;
+                lit += EvaluateGhibliAdditionalLights(canopyAlbedo, nWS, IN.positionWS);
 
-                // 3. Backlit warm Kazuo Oga chartreuse-gold subsurface scattering (#c2eb63) + overhead breeze leaf shimmer
+                // 3. Luminous Backlit Leaf SSS Glow (#E9E090 / #B9DE84 when looking toward sun — kisses 1.05-1.20 HDR!)
                 float3 viewDir = normalize(_WorldSpaceCameraPos.xyz - IN.positionWS);
-                float backScatter = pow(max(saturate(dot(viewDir, -sunDir)), 0.0001), 2.1);
-                float grazRim = pow(max(1.0 - abs(dot(nWS, viewDir)), 0.0001), 2.0) * saturate(ndl * 0.5 + 0.5);
-                float sssMask = (backScatter * (0.38 + 0.62 * rimWeight) + grazRim * 0.28 * rimWeight)
+                float backScatter = pow(max(saturate(dot(viewDir, -sunDir)), 0.0001), 1.9);
+                float grazRim = pow(max(1.0 - abs(dot(nWS, viewDir)), 0.0001), 2.1) * saturate(ndl * 0.55 + 0.45);
+                float closeVeinBoost = 1.0 + 0.28 * leafCloseFade * dabStep;
+                float sssMask = (backScatter * (0.44 + 0.56 * rimWeight) + grazRim * 0.30 * rimWeight)
                     * sunlitDayCurve * (1.0 - overcast * 0.65) * (0.42 + 0.58 * contactAO) * lerp(0.38, 1.0, effShadow);
 
                 float leafWave = 0.5 + 0.5 * sin(_FreeGuyTime * 4.9 + IN.metaUV.y * 23.0 + dot(IN.positionWS.xz, float2(1.42, -1.18)));
                 float sssShimmer = 0.84 + (0.28 + 0.26 * gustCrest01) * leafWave;
-                half3 sssPigment = lerp((half3)_BacklitColor.rgb, half3(0.9673h, 0.7085h, 0.1522h), (half)(goldenHourMask * 0.35));
-                lit += sssPigment * (half)(sssMask * sssShimmer * (isBlossom ? 0.30 : 0.48));
+                half3 ghibliBacklitGold = isBlossom
+                    ? half3(1.0000h, 0.8900h, 0.9200h)
+                    : lerp(half3(0.4850h, 0.7300h, 0.2310h), half3(0.8150h, 0.7450h, 0.2790h), (half)saturate(backScatter * 1.1 + 0.35)); // #B9DE84 -> #E9E090
+                half3 sssPigment = lerp(ghibliBacklitGold, half3(0.9820h, 0.7800h, 0.2800h), (half)(goldenHourMask * 0.42));
+                lit += sssPigment * (half)(sssMask * sssShimmer * closeVeinBoost * (isBlossom ? 0.36 : 0.58));
 
                 float lightning = saturate(_FreeGuyAtmosphereExtra.y);
                 lit += canopyAlbedo * half3(0.4281h, 0.5789h, 0.9141h) * (half)(lightning * 0.32 * upHemisphere);

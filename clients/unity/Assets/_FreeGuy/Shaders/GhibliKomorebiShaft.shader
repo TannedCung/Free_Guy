@@ -3,10 +3,10 @@ Shader "FreeGuy/GhibliKomorebiShaft"
     Properties
     {
         [MainColor] _BaseColor ("Shaft Instance Tint & Intensity", Color) = (1, 1, 1, 1)
-        _ShaftOpacity ("Shaft Master Opacity", Range(0.0, 1.0)) = 0.145
-        _FresnelPower ("View-Normal Edge Feather Power", Range(0.5, 4.0)) = 1.65
+        _ShaftOpacity ("Shaft Master Opacity", Range(0.0, 1.0)) = 0.25
+        _FresnelPower ("View-Normal Edge Feather Power", Range(0.5, 4.0)) = 1.55
         _LeafShutterSpeed ("Leaf-Gap Shutter Scroll Speed", Range(0.05, 2.5)) = 0.48
-        _TyndallMistBoost ("Morning Valley Mist Tyndall Boost", Range(0.0, 1.5)) = 0.42
+        _TyndallMistBoost ("Morning Valley Mist Tyndall Boost", Range(0.0, 1.5)) = 0.52
         _RainSuppressionScale ("Wetness Rain Suppression Scale", Range(0.5, 2.5)) = 1.25
         _NearFadeStart ("Camera Near Fade Start (m)", Float) = 1.5
         _NearFadeEnd ("Camera Near Fade End (m)", Float) = 6.0
@@ -217,14 +217,17 @@ Shader "FreeGuy/GhibliKomorebiShaft"
                     float core = exp(-r * r * 18.0);
                     float softHalo = pow(max(1.0 - r, 0.0001), 2.25);
 
-                    half3 dayCoreCol    = GhibliSRGB(1.000, 0.976, 0.855); // #fff9da warm sunlit cream
-                    half3 sunsetCoreCol = GhibliSRGB(1.000, 0.847, 0.545); // #ffd88b golden-apricot pollen
+                    half3 dayCoreCol    = GhibliSRGB(0.996, 0.933, 0.416); // #FEEE6A warm sunlit golden core
+                    half3 sunsetCoreCol = GhibliSRGB(0.957, 0.757, 0.561); // #F4C18F golden-apricot pollen
+                    half3 creamHaloCol  = GhibliSRGB(0.992, 0.929, 0.737); // #FDEDBC dreamy cream halo
                     half3 pollenTint    = lerp(dayCoreCol, sunsetCoreCol, (half)lowSunBlend) * (half3)instTint.rgb;
-                    pollenTint = lerp(pollenTint, sunCol, 0.28h);
+                    pollenTint = lerp(creamHaloCol, pollenTint, (half)saturate(core * 1.2 + 0.25));
+                    pollenTint = lerp(pollenTint, sunCol, 0.22h);
 
-                    half3 moteRgb = pollenTint * (half)((core * 1.15 + softHalo * 0.62) * (0.55 + 0.55 * twinkle));
+                    // Warm HDR core (1.28..1.68) catches soft dreamy URP Bloom like Princess Mononoke forest spores!
+                    half3 moteRgb = pollenTint * (half)((core * 1.52 + softHalo * 0.76) * (0.62 + 0.52 * twinkle));
                     moteRgb = ApplyGhibliAerialPerspective(moteRgb, IN.positionWS);
-                    half moteAlpha = (half)clamp((core * 0.72 + softHalo * 0.42) * moteVis * instTint.a, 0.0, 0.62);
+                    half moteAlpha = (half)clamp((core * 0.80 + softHalo * 0.46) * moteVis * instTint.a, 0.0, 0.72);
                     return half4(moteRgb, moteAlpha);
                 }
 
@@ -269,28 +272,36 @@ Shader "FreeGuy/GhibliKomorebiShaft"
                 float planeOffset = IN.vcol.r * 5.7 + instSeed * 13.3;
 
                 float rayCoord = u * 3.4 + dot(IN.crownMeta.xy, windDir) * 0.09 - scroll + planeOffset;
-                float gapMacro = GhibliFbm2D(float2(rayCoord, v * 0.58 - scroll * 0.20));
-                float gapFine  = GhibliNoise2D(float2(rayCoord * 2.15 + 4.3, v * 1.10 + scroll * 0.15));
-                float shutterStreaks = smoothstep(0.24, 0.78, gapMacro * 0.62 + gapFine * 0.38);
-                float leafShutter = 0.30 + 0.86 * shutterStreaks;
+                float2 gapMacroUV = float2(rayCoord, v * 0.58 - scroll * 0.20);
+                float2 gapFineUV  = float2(rayCoord * 2.15 + 4.3, v * 1.10 + scroll * 0.15);
+                float gapMacro = (_FreeGuyNoiseLutReady > 0.5)
+                    ? SAMPLE_TEXTURE2D_LOD(_FreeGuyNoiseLUT, sampler_FreeGuyNoiseLUT, gapMacroUV * 0.03125, 0).g
+                    : GhibliFbm2D(gapMacroUV);
+                float gapFine  = (_FreeGuyNoiseLutReady > 0.5)
+                    ? SAMPLE_TEXTURE2D_LOD(_FreeGuyNoiseLUT, sampler_FreeGuyNoiseLUT, gapFineUV * 0.03125, 0).r
+                    : GhibliNoise2D(gapFineUV);
+                float shutterStreaks = smoothstep(0.22, 0.76, gapMacro * 0.62 + gapFine * 0.38);
+                float leafShutter = 0.36 + 0.88 * shutterStreaks;
 
-                // 4. Studio Ghibli / Kazuo Oga Diurnal Shaft Palette:
-                //    Midday: warm sunlit ivory-cream (#fff6cf) -> leaf-filtered chartreuse-gold (#d8eb8a)
-                //    Dawn / Golden Sunset: warm golden-apricot (#ffd089) -> amber-peach (#ffb35c)
-                half3 dayCrownTint    = GhibliSRGB(1.000, 0.965, 0.812); // #fff6cf
-                half3 dayLeafTint     = GhibliSRGB(0.847, 0.922, 0.541); // #d8eb8a
-                half3 goldenCrownTint = GhibliSRGB(1.000, 0.816, 0.537); // #ffd089
-                half3 goldenBaseTint  = GhibliSRGB(1.000, 0.702, 0.361); // #ffb35c
+                // 4. Studio Ghibli Diurnal Komorebi Palette (Princess Mononoke #10 / Marnie #21):
+                //    Midday: sunlit ivory-cream (#FFF8DA) -> backlit leaf SSS gold (#E9E090) -> sunlit leaf tip (#B9DE84)
+                //    Dawn / Golden Sunset: glowing sun halo (#FDEDBC) -> warm apricot-gold (#F4C18F)
+                half3 dayCrownTint    = GhibliSRGB(1.000, 0.973, 0.855); // #FFF8DA
+                half3 dayMidTint      = GhibliSRGB(0.914, 0.878, 0.565); // #E9E090 (mononoke010 backlit SSS glow!)
+                half3 dayLeafTint     = GhibliSRGB(0.725, 0.871, 0.518); // #B9DE84
+                half3 goldenCrownTint = GhibliSRGB(0.992, 0.929, 0.737); // #FDEDBC (marnie021 sun halo!)
+                half3 goldenBaseTint  = GhibliSRGB(0.957, 0.757, 0.561); // #F4C18F (marnie021 horizon apricot!)
 
-                half3 dayGrad = lerp(dayLeafTint, dayCrownTint, (half)smoothstep(0.15, 0.88, v));
+                half3 dayGrad = lerp(dayLeafTint, dayMidTint, (half)smoothstep(0.08, 0.52, v));
+                dayGrad = lerp(dayGrad, dayCrownTint, (half)smoothstep(0.48, 0.92, v));
                 half3 goldenGrad = lerp(goldenBaseTint, goldenCrownTint, (half)smoothstep(0.15, 0.88, v));
                 half3 shaftCol = lerp(dayGrad, goldenGrad, (half)lowSunBlend);
-                shaftCol = lerp(shaftCol, sunCol, 0.30h) * (half3)instTint.rgb;
+                shaftCol = lerp(shaftCol, sunCol, 0.28h) * (half3)instTint.rgb;
 
-                // Gentle forward solar Mie scatter lift when viewing toward the sun
-                float forwardMie = pow(max(saturate(dot(-viewDir, sunDir)), 0.0001), 2.6);
-                shaftCol *= (half)(1.0 + 0.34 * forwardMie);
-                shaftCol = SoftGouacheHighlightRollOff(shaftCol);
+                // Dreamy HDR lift (no highlight compression ceiling!) so golden shafts glow gently in URP Bloom
+                float forwardMie = pow(max(saturate(dot(-viewDir, sunDir)), 0.0001), 2.4);
+                float crownHdrLift = lerp(1.08, 1.32, smoothstep(0.25, 0.90, v)) * (1.0 + 0.42 * forwardMie);
+                shaftCol *= (half)crownHdrLift;
 
                 float rawAlpha = _ShaftOpacity
                     * instTint.a
@@ -301,7 +312,7 @@ Shader "FreeGuy/GhibliKomorebiShaft"
                     * verticalTaper
                     * leafShutter;
 
-                half finalAlpha = (half)clamp(rawAlpha, 0.0, 0.24);
+                half finalAlpha = (half)clamp(rawAlpha, 0.0, 0.36);
                 return half4(shaftCol, finalAlpha);
             }
             ENDHLSL

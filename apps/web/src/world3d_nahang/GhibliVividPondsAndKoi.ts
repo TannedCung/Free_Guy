@@ -27,6 +27,8 @@ import {
   type NaHangTerrainAccess,
 } from './GhibliMaterials'
 import { coalesceBelowJoints } from './GhibliMeshCoalescer'
+import { assembleCharacterInStudio, applyInitialHandGripPose } from './character_studio/SkeletonRigStudio'
+import type { GhibliCharacterSpec } from './character_studio/CharacterStudioContracts'
 
 export type VividPondPaletteType = 'vivid_turquoise_koi_pond' | 'clear_aqua_weir_stream'
 export type VividFishSpecies = 'kohaku_koi' | 'kohaku_gold_koi' | 'dappled_stream_fish'
@@ -570,6 +572,90 @@ function buildPondBasinGeometry(
 }
 
 /**
+ * Builds an angular, stratified Na Hang mossy limestone karst ledge geometry with stepped
+ * horizontal bedding shelves, fractured cliff facets, and lush moss-draped flat upper ledges
+ * (replacing smooth rounded icosahedron boulders).
+ */
+function createSteppedKarstLedgeGeo(
+  baseRad: number,
+  seed: number,
+  colRockWarm: THREE.Color,
+  colRockLight: THREE.Color,
+  colMossCap: THREE.Color,
+  colDeepTint?: THREE.Color,
+  deepMix = 0
+): THREE.BufferGeometry {
+  const rawGeo = new THREE.IcosahedronGeometry(baseRad, 1)
+  const nonIdx = rawGeo.index ? rawGeo.toNonIndexed() : rawGeo
+  if (nonIdx !== rawGeo) rawGeo.dispose()
+
+  const pAttr = nonIdx.attributes.position
+  const cArr = new Float32Array(pAttr.count * 3)
+  const colTmp = new THREE.Color()
+  const colCrevice = colRockWarm.clone().multiplyScalar(0.68)
+
+  // Deform into terraced, stepped limestone strata with crisp angular facets
+  const strataCount = 3.0
+  const phaseA = hash11(seed * 1.7 + 0.3) * Math.PI * 2.0
+  const phaseB = hash11(seed * 3.1 + 1.9) * Math.PI * 2.0
+  for (let vi = 0; vi < pAttr.count; vi++) {
+    let x = pAttr.getX(vi)
+    let y = pAttr.getY(vi)
+    let z = pAttr.getZ(vi)
+    const rXZ = Math.hypot(x, z)
+    const ang = Math.atan2(z, x)
+    const yn = y / Math.max(0.001, baseRad) // -1..+1
+
+    // Angular karst facet modulation (3- and 5-lobe fracture planes)
+    const facet =
+      0.86 +
+      0.16 * Math.cos(ang * 3.0 + phaseA) +
+      0.1 * Math.sin(ang * 5.0 + phaseB)
+    // Stepped sedimentary limestone shelves along Y
+    const stepT = (yn + 1.0) * 0.5 * strataCount
+    const shelfIdx = Math.floor(stepT)
+    const shelfFrac = stepT - shelfIdx
+    const shelfRetract = 1.0 - shelfIdx * 0.085 - (shelfFrac > 0.72 ? 0.045 : 0.0)
+    // Broad flat-topped upper mossy table + slightly tucked lower waterline undercut
+    if (yn > 0.52) {
+      y = baseRad * (0.52 + (yn - 0.52) * 0.38)
+    } else if (yn < -0.25) {
+      y = baseRad * (-0.25 + (yn + 0.25) * 0.55)
+    }
+    const radialScale = facet * shelfRetract * (yn < -0.1 ? 0.92 : 1.0)
+    if (rXZ > 1e-4) {
+      x *= radialScale
+      z *= radialScale
+    }
+    pAttr.setXYZ(vi, x, y, z)
+  }
+
+  nonIdx.computeVertexNormals()
+  const nAttr = nonIdx.attributes.normal
+  for (let vi = 0; vi < pAttr.count; vi++) {
+    const ny = nAttr.getY(vi)
+    const py = pAttr.getY(vi) / Math.max(0.001, baseRad)
+    const strataDarken = Math.abs(Math.sin((py + 1.0) * Math.PI * strataCount)) < 0.2 ? 0.32 : 0.0
+    if (ny > 0.48 && py > 0.1) {
+      colTmp.copy(colRockLight).lerp(colMossCap, clamp01((ny - 0.42) * 1.65))
+    } else {
+      colTmp.copy(colRockWarm).lerp(colRockLight, clamp01(ny * 0.5 + 0.5) * 0.52)
+      if (strataDarken > 0) {
+        colTmp.lerp(colCrevice, strataDarken)
+      }
+    }
+    if (colDeepTint && deepMix > 0) {
+      colTmp.lerp(colDeepTint, clamp01(deepMix))
+    }
+    cArr[vi * 3] = colTmp.r
+    cArr[vi * 3 + 1] = colTmp.g
+    cArr[vi * 3 + 2] = colTmp.b
+  }
+  nonIdx.setAttribute('color', new THREE.BufferAttribute(cArr, 3))
+  return nonIdx
+}
+
+/**
  * Builds submerged weathered driftwood logs (`#9b8c82`), mossy rim boulders (`#8d7258` + `#5f9648`),
  * submerged aqua river pebbles, and overhanging bright-chartreuse bank fern rosettes (`#9cd654`).
  */
@@ -676,65 +762,79 @@ function buildPondCraftPropsGeometry(
       parts.push(stubGeo)
     }
 
-    // 2. Mossy Rim Boulders & Submerged Aqua River Stones (Ref 8 & Ref 9!)
+    // 2. Asymmetric Nested Mossy Karst Ledges & Outcrops (breaks circular polyhedron ring!)
     const boulderCount = pond.mossyBoulderCount
+    const clusterCount = pond.isCoveShoal ? 3 : Math.max(3, Math.min(5, Math.round(boulderCount / 3)))
+    // Asymmetric cluster angles — on Hào Nam cove shoals, group ledges along the shoreward arc
+    // leaving open sandy/emerald coves between outcrops instead of a uniform perimeter bead ring
+    const clusterAngles: number[] = []
+    for (let c = 0; c < clusterCount; c++) {
+      if (pond.isCoveShoal) {
+        const arcSpan = Math.PI * 1.15
+        const t = clusterCount > 1 ? c / (clusterCount - 1) - 0.5 : 0
+        const jitter = (hash11(pIdx * 19.3 + c * 7.1) - 0.5) * 0.24
+        clusterAngles.push(pond.celShadowAngleRad + t * arcSpan + jitter)
+      } else {
+        const base = (c / clusterCount) * Math.PI * 2.0 + hash11(pIdx * 23.7 + c * 9.1) * 0.65
+        clusterAngles.push(base)
+      }
+    }
+
     for (let bIdx = 0; bIdx < boulderCount; bIdx++) {
-      const frac = bIdx / Math.max(1, boulderCount)
-      const theta = frac * Math.PI * 2.0 + hash11(pIdx * 31.7 + bIdx * 5.3) * 0.26
+      const cIdx = bIdx % clusterAngles.length
+      const subIdx = Math.floor(bIdx / clusterAngles.length)
+      const anchorTheta = clusterAngles[cIdx]
+      // Nest subsidiary ledge slabs asymmetrically beside each primary karst anchor
+      const angularSpread =
+        subIdx === 0
+          ? 0.0
+          : (subIdx % 2 === 1 ? 1 : -1) *
+            (0.14 + Math.floor((subIdx + 1) / 2) * 0.13 + hash11(pIdx * 31.7 + bIdx * 5.3) * 0.09)
+      const theta = anchorTheta + angularSpread
+
       // Leave clean opening along the weir crest when weir is enabled
       if (pond.weir.enabled) {
         const dAng = Math.atan2(
           Math.sin(theta - pond.weir.upstreamAngleRad),
           Math.cos(theta - pond.weir.upstreamAngleRad)
         )
-        if (Math.abs(dAng) < pond.weir.arcSpanRad * 0.44) continue
-      }
-      // On cove shoals, cluster boulders along the shoreward arc + scattered emergent shoal rocks
-      if (pond.isCoveShoal && bIdx % 3 === 1 && Math.cos(theta - pond.celShadowAngleRad) < -0.25) {
-        continue
+        if (Math.abs(dAng) < pond.weir.arcSpanRad * 0.48) continue
       }
 
       const contour = samplePondContourRadius(theta, pond.shapeLobeAmp, seedPhase)
-      const uRing = 0.95 + hash11(pIdx * 17.3 + bIdx * 11.9) * 0.20
-      const lx = Math.cos(theta) * rx * contour * uRing
-      const lz = Math.sin(theta) * rz * contour * uRing
+      // Stagger radial depth: main back ledge sits on bank, lower nested shelf steps into shallow water
+      const radialOffset =
+        subIdx === 0
+          ? 1.02 + hash11(pIdx * 17.3 + bIdx * 11.9) * 0.14
+          : 0.84 + hash11(pIdx * 17.3 + bIdx * 11.9) * 0.28
+      const lx = Math.cos(theta) * rx * contour * radialOffset
+      const lz = Math.sin(theta) * rz * contour * radialOffset
       const wx = pond.centerXZ[0] + lx * cosY + lz * sinY
       const wz = pond.centerXZ[1] - lx * sinY + lz * cosY
 
-      const bRad = 0.36 + hash11(pIdx * 43.1 + bIdx * 7.7) * 0.44
-      const rockGeo = new THREE.IcosahedronGeometry(bRad, 1)
-      const nonIdx = rockGeo.index ? rockGeo.toNonIndexed() : rockGeo
-      if (nonIdx !== rockGeo) {
-        rockGeo.dispose()
-      }
-      const pAttr = nonIdx.attributes.position
-      const nAttr = nonIdx.attributes.normal
-      const cArr = new Float32Array(pAttr.count * 3)
-      for (let vi = 0; vi < pAttr.count; vi++) {
-        const ny = nAttr.getY(vi)
-        if (ny > 0.36) {
-          colTmp.copy(colRockLight).lerp(colMossCap, clamp01((ny - 0.36) * 1.45))
-        } else {
-          colTmp.copy(colRockWarm).lerp(colRockLight, clamp01(ny * 0.5 + 0.5) * 0.55)
-        }
-        cArr[vi * 3] = colTmp.r
-        cArr[vi * 3 + 1] = colTmp.g
-        cArr[vi * 3 + 2] = colTmp.b
-      }
-      nonIdx.setAttribute('color', new THREE.BufferAttribute(cArr, 3))
+      const tierScale = subIdx === 0 ? 1.12 : subIdx === 1 ? 0.78 : 0.56
+      const bRad = (0.38 + hash11(pIdx * 43.1 + bIdx * 7.7) * 0.42) * tierScale
+      const nonIdx = createSteppedKarstLedgeGeo(
+        bRad,
+        pIdx * 101 + bIdx * 17 + cIdx * 7,
+        colRockWarm,
+        colRockLight,
+        colMossCap
+      )
 
       eulerTmp.set(
-        hash11(bIdx * 3.1 + pIdx) * 0.35,
-        theta + hash11(bIdx * 9.2) * 1.4,
-        hash11(bIdx * 5.7) * 0.35
+        (hash11(bIdx * 3.1 + pIdx) - 0.5) * 0.16,
+        theta + hash11(bIdx * 9.2) * 1.9,
+        (hash11(bIdx * 5.7) - 0.5) * 0.16
       )
       quatTmp.setFromEuler(eulerTmp)
-      const baseRockY = pond.waterSurfaceY - 0.08 + hash11(bIdx * 13.7 + pIdx) * 0.18
+      const tierYOffset = subIdx === 0 ? 0.1 : subIdx === 1 ? -0.02 : -0.1
+      const baseRockY = pond.waterSurfaceY + tierYOffset + hash11(bIdx * 13.7 + pIdx) * 0.14
       posTmp.set(wx, baseRockY, wz)
       scaleTmp.set(
-        1.15 + hash11(bIdx * 2.3) * 0.45,
-        0.66 + hash11(bIdx * 4.1) * 0.30,
-        0.95 + hash11(bIdx * 6.7) * 0.40
+        1.35 + hash11(bIdx * 2.3) * 0.55,
+        (subIdx === 0 ? 0.58 : 0.42) + hash11(bIdx * 4.1) * 0.22,
+        0.92 + hash11(bIdx * 6.7) * 0.45
       )
       matTmp.compose(posTmp, quatTmp, scaleTmp)
       nonIdx.applyMatrix4(matTmp)
@@ -2184,6 +2284,7 @@ interface MooredSampanAnglerRuntime {
   bobberLocalX: number
   bobberLocalZ: number
   phaseSeed: number
+  disposeAnglerRig: () => void
 }
 
 function buildMooredSampanAnglerRig(
@@ -2242,39 +2343,6 @@ function buildMooredSampanAnglerRig(
     createGhibliGouacheMaterial({
       color: '#bfa36f',
       roughness: 0.82,
-      metalness: 0.02,
-      sharedUniforms,
-    })
-  )
-  const nonLaMat = trackMat(
-    createGhibliGouacheMaterial({
-      color: '#dbc48c',
-      roughness: 0.85,
-      metalness: 0.02,
-      side: THREE.DoubleSide,
-      sharedUniforms,
-    })
-  )
-  const shirtMat = trackMat(
-    createGhibliGouacheMaterial({
-      color: spec.shirtHex,
-      roughness: 0.84,
-      metalness: 0.02,
-      sharedUniforms,
-    })
-  )
-  const trouserMat = trackMat(
-    createGhibliGouacheMaterial({
-      color: '#253549',
-      roughness: 0.86,
-      metalness: 0.02,
-      sharedUniforms,
-    })
-  )
-  const skinMat = trackMat(
-    createGhibliGouacheMaterial({
-      color: '#dfb28c',
-      roughness: 0.80,
       metalness: 0.02,
       sharedUniforms,
     })
@@ -2421,56 +2489,71 @@ function buildMooredSampanAnglerRig(
   const dzFromAngler = bobberLocalZ - anglerSeatZ
   const aimYaw = Math.atan2(dxFromAngler, dzFromAngler)
 
-  // 2. Seated Nón lá Straw-Hat Angler on center thwart facing the bobber
+  // 2. Seated Studio Ghibli Character Angler (`assembleCharacterInStudio`) on center thwart facing bobber
   const anglerGroup = new THREE.Group()
+  anglerGroup.name = `${spec.id}_StudioAngler`
   anglerGroup.position.set(0, 0.18, anglerSeatZ)
   anglerGroup.rotation.y = aimYaw
   hullPivot.add(anglerGroup)
 
-  // Seated pelvis & folded legs
-  const pelvis = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.26, 0.12, 0.22)), trouserMat)
-  pelvis.position.set(0, 0.06, 0)
-  anglerGroup.add(pelvis)
-  for (const side of [-1, 1]) {
-    const thigh = new THREE.Mesh(trackGeo(new THREE.CapsuleGeometry(0.055, 0.22, 4, 6)), trouserMat)
-    thigh.rotation.x = Math.PI * 0.48
-    thigh.position.set(side * 0.09, 0.06, 0.16)
-    const shin = new THREE.Mesh(trackGeo(new THREE.CapsuleGeometry(0.048, 0.22, 4, 6)), trouserMat)
-    shin.position.set(side * 0.09, -0.08, 0.27)
-    anglerGroup.add(thigh, shin)
+  const anglerSeed = Math.floor(hash11(spec.posXZ[0] * 0.91 + spec.posXZ[1] * 1.37) * 997) + 17
+  const isElderAngler = anglerSeed % 3 === 0
+  const anglerSpec: GhibliCharacterSpec = {
+    stature: 'average',
+    heightM: 1.64,
+    bodyBuild: isElderAngler ? 'slender' : 'athletic',
+    widthScale: 1.0,
+    face: {
+      skinTone: isElderAngler ? '#dfb08a' : '#e6bc99',
+      irisColor: '#2d2018',
+      blushColor: '#de8e7a',
+      expression: isElderAngler ? 'serene' : 'warm_smile',
+      eyeShape: isElderAngler ? 'wise_narrow' : 'round_warm',
+      browArch: isElderAngler ? 'kind_droop' : 'soft_arch',
+      noseProfile: 'broad_warm',
+      ageCharacter: isElderAngler ? 'elder' : 'adult',
+      earrings: 'none',
+      glasses: 'none',
+      facialHair: isElderAngler ? 'wispy_beard' : 'none',
+    },
+    hairStyle: isElderAngler ? 'elder_silver_bun' : 'cropped_neat',
+    hairColor: isElderAngler ? '#b8bcc4' : '#1f1d24',
+    headgear: 'non_la_conical',
+    headgearColor: '#dbc48c',
+    attire: {
+      style: anglerSeed % 2 === 0 ? 'river_fisher_shirt' : 'tay_cham_indigo_tunic',
+      primaryColor: spec.shirtHex || '#324d74',
+      secondaryColor: '#b84b36',
+      accentColor: '#d9ad54',
+      trouserColor: '#293a54',
+      shoeColor: '#4a3629',
+    },
+    heldProp: 'none',
   }
 
-  // Torso, arms gripping rod, head & conical Nón lá straw hat
-  const torso = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.13, 0.145, 0.42, 8)), shirtMat)
-  torso.position.set(0, 0.30, -0.02)
-  torso.rotation.x = 0.12
-  anglerGroup.add(torso)
-
-  for (const side of [-1, 1]) {
-    const arm = new THREE.Mesh(trackGeo(new THREE.CapsuleGeometry(0.042, 0.26, 4, 6)), shirtMat)
-    arm.rotation.x = Math.PI * 0.36
-    arm.rotation.z = side * -0.25
-    arm.position.set(side * 0.14, 0.34, 0.14)
-    const hand = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.036, 6, 5)), skinMat)
-    hand.position.set(side * 0.04, 0.28, 0.26)
-    anglerGroup.add(arm, hand)
-  }
-
-  const head = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.115, 8, 7)), skinMat)
-  head.position.set(0, 0.61, 0.02)
-  anglerGroup.add(head)
-
-  const nonLaHat = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.32, 0.19, 16, 1, true)), nonLaMat)
-  nonLaHat.position.set(0, 0.72, 0.02)
-  nonLaHat.rotation.x = 0.08
-  const nonLaRim = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.315, 0.012, 6, 16)), cedarDarkMat)
-  nonLaRim.rotation.x = Math.PI * 0.5 + 0.08
-  nonLaRim.position.set(0, 0.635, 0.027)
-  anglerGroup.add(nonLaHat, nonLaRim)
+  const anglerRig = assembleCharacterInStudio(anglerSpec, {
+    id: `sampan_angler_${spec.id}`,
+    dioramaScale: 0.74,
+    seatedPose: true,
+    seed: anglerSeed,
+    sharedUniforms,
+  })
+  // Seat pelvis flush onto wooden center thwart while knees & feet rest naturally inside the hull
+  const seatedPelvisWorldY = anglerRig.pelvisGroup.position.y * anglerRig.dioramaScale
+  anglerRig.root.position.set(0, -seatedPelvisWorldY + 0.055, -0.04)
+  // Attentive forward fishing posture gripping the live bamboo rod in both hands
+  anglerRig.thoracicGroup.rotation.x = 0.14
+  anglerRig.headPivot.rotation.x = 0.06
+  anglerRig.shoulderL.rotation.set(-0.92, 0.18, 0.26)
+  anglerRig.elbowL.rotation.x = -0.66
+  anglerRig.shoulderR.rotation.set(-0.88, -0.16, -0.24)
+  anglerRig.elbowR.rotation.x = -0.62
+  applyInitialHandGripPose(anglerRig, 'cylindrical_grip', 'cylindrical_grip')
+  anglerGroup.add(anglerRig.root)
 
   // 3. Tapered Bamboo Rod + Catenary Fishing Line (3D TubeGeometry, zero THREE.Line!) -> Red/Ivory Bobber
   const rodPivot = new THREE.Group()
-  rodPivot.position.set(0.0, 0.29, 0.24)
+  rodPivot.position.set(0.0, 0.34, 0.27)
   anglerGroup.add(rodPivot)
 
   const bobberLocalDist = Math.max(1.8, Math.hypot(dxFromAngler, dzFromAngler))
@@ -2536,6 +2619,7 @@ function buildMooredSampanAnglerRig(
     bobberLocalX,
     bobberLocalZ,
     phaseSeed: hash11(spec.posXZ[0] * 0.37 + spec.posXZ[1] * 0.71) * Math.PI * 2.0,
+    disposeAnglerRig: anglerRig.dispose,
   }
 }
 
@@ -3156,7 +3240,6 @@ export function createGhibliVividPondsAndKoi(
   const colRockWarm = new THREE.Color(palette.mossyBoulderWarmHex)
   const colRockMoss = new THREE.Color(palette.mossyBoulderCapHex)
   const colRockDeepJade = new THREE.Color('#346664')
-  const rockTmpCol = new THREE.Color()
   const rockTmpMat = new THREE.Matrix4()
   const rockTmpQuat = new THREE.Quaternion()
   const rockTmpEuler = new THREE.Euler()
@@ -3191,32 +3274,16 @@ export function createGhibliVividPondsAndKoi(
         ? (depth + 0.22 + hash11(bi * 9.3 + sIdx) * 0.16) / Math.max(0.2, baseRad)
         : 0.48 + hash11(bi * 8.1 + sIdx) * 0.28
 
-      const rockGeo = new THREE.IcosahedronGeometry(baseRad, 1)
-      const nonIdx = rockGeo.index ? rockGeo.toNonIndexed() : rockGeo
-      if (nonIdx !== rockGeo) rockGeo.dispose()
-      const rp = nonIdx.attributes.position
-      const rn = nonIdx.attributes.normal
-      const rc = new Float32Array(rp.count * 3)
       const depthMix = clamp01(depth / Math.max(0.5, slackwaterCfg.crystalShallowDepthM))
-      for (let vi = 0; vi < rp.count; vi++) {
-        const vx = rp.getX(vi)
-        const vy = rp.getY(vi)
-        const vz = rp.getZ(vi)
-        const crag = 0.86 + 0.28 * hash11(vi * 0.73 + bi * 5.1 + sIdx * 11.7)
-        rp.setXYZ(vi, vx * crag, vy < 0 ? vy * 0.65 : vy * crag, vz * crag)
-        const ny = rn.getY(vi)
-        rockTmpCol.copy(colRockShallow).lerp(colRockWarm, clamp01(ny * 0.5 + 0.5) * 0.55)
-        if (ny > 0.32) {
-          rockTmpCol.lerp(colRockMoss, clamp01((ny - 0.32) * 1.4))
-        }
-        if (!isProtruding) {
-          rockTmpCol.lerp(colRockDeepJade, depthMix * 0.48)
-        }
-        rc[vi * 3] = rockTmpCol.r
-        rc[vi * 3 + 1] = rockTmpCol.g
-        rc[vi * 3 + 2] = rockTmpCol.b
-      }
-      nonIdx.setAttribute('color', new THREE.BufferAttribute(rc, 3))
+      const nonIdx = createSteppedKarstLedgeGeo(
+        baseRad,
+        sIdx * 131 + bi * 19 + 5,
+        colRockShallow,
+        colRockWarm,
+        colRockMoss,
+        isProtruding ? undefined : colRockDeepJade,
+        isProtruding ? 0 : depthMix * 0.48
+      )
 
       const centerY = isProtruding ? bedY + baseRad * syScale * 0.36 : bedY + baseRad * syScale * 0.28
       rockTmpEuler.set(
@@ -4709,6 +4776,9 @@ export function createGhibliVividPondsAndKoi(
   }
 
   function dispose(): void {
+    for (let i = 0; i < mooredSampanRigs.length; i++) {
+      mooredSampanRigs[i].disposeAnglerRig()
+    }
     for (let i = 0; i < disposableGeometries.length; i++) {
       disposableGeometries[i].dispose()
     }

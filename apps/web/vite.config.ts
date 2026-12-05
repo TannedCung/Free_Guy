@@ -81,7 +81,7 @@ function extractContentType(
 }
 
 function applyUnityBrotliHeadersMiddleware(
-  req: { url?: string },
+  req: { url?: string; headers?: Record<string, string | string[] | undefined> },
   res: ServerResponse,
   next: () => void,
 ): void {
@@ -89,6 +89,13 @@ function applyUnityBrotliHeadersMiddleware(
   if (!matched) {
     next()
     return
+  }
+
+  // .unityweb / .br payloads are already Brotli-compressed on disk. Strip Accept-Encoding
+  // before Vite preview's built-in `compression` middleware runs so it never double-gzips
+  // the Brotli stream (which otherwise causes Chrome ERR_CONTENT_DECODING_FAILED).
+  if (req.headers) {
+    delete req.headers['accept-encoding']
   }
 
   // Intercept writeHead so static middleware (sirv in vite dev/preview) cannot

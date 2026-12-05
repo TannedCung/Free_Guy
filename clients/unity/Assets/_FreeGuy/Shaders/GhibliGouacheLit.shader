@@ -10,6 +10,7 @@ Shader "FreeGuy/GhibliGouacheLit"
         _BrushStrength ("Brush Grain Strength", Range(0.0, 0.25)) = 0.07
         _UseVertexColorAlbedo ("1 = Vertex Color RGB is Albedo, 0 = Vertex Color R is AO", Float) = 1.0
         _EmissiveWindowWarmth ("Nocturnal Window Glow", Range(0.0, 5.0)) = 2.2
+        _CraftMatIdOverride ("Craft Mat ID Override (<0=UV2.y, 0.85=Skin, 0.90=CharCloth/Fauna, 0.94=Hair)", Float) = -1.0
     }
     SubShader
     {
@@ -38,6 +39,7 @@ Shader "FreeGuy/GhibliGouacheLit"
             float _BrushStrength;
             float _UseVertexColorAlbedo;
             float _EmissiveWindowWarmth;
+            float _CraftMatIdOverride;
         CBUFFER_END
 
         #if !defined(UNITY_INSTANCING_ENABLED) && !defined(UNITY_PROCEDURAL_INSTANCING_ENABLED) && !defined(UNITY_STEREO_INSTANCING_ENABLED)
@@ -329,6 +331,7 @@ Shader "FreeGuy/GhibliGouacheLit"
             #pragma fragment frag
             #pragma multi_compile_instancing
             #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
+            #pragma multi_compile _ _ADDITIONAL_LIGHTS_VERTEX _ADDITIONAL_LIGHTS
             #pragma multi_compile_fragment _ _SHADOWS_SOFT _SHADOWS_SOFT_LOW _SHADOWS_SOFT_MEDIUM _SHADOWS_SOFT_HIGH
 
             struct Attributes
@@ -395,31 +398,32 @@ Shader "FreeGuy/GhibliGouacheLit"
 
                     half3 cloudCol = lerp(cloudBelly, cloudTop, (half)billowStep);
 
-                    // Golden solar rim lining on towering cumulus crowns
+                    // Golden solar rim lining on towering cumulus crowns (kisses 1.08-1.18 HDR for dreamy bloom!)
                     float3 viewDir = normalize(IN.positionWS - _WorldSpaceCameraPos.xyz);
-                    float sunRim = pow(max(saturate(dot(viewDir, sunDir)), 0.0001), 3.6) * (0.25 + 0.75 * dayF);
-                    cloudCol += sunCol * (half)(sunRim * (0.08 + 0.18 * billowStep));
+                    float sunRim = pow(max(saturate(dot(viewDir, sunDir)), 0.0001), 3.4) * (0.28 + 0.72 * dayF);
+                    cloudCol += sunCol * (half)(sunRim * (0.12 + 0.24 * billowStep));
 
                     float lightning = saturate(_FreeGuyAtmosphereExtra.y);
                     cloudCol += GhibliSRGB(0.75, 0.84, 1.0) * (half)(lightning * billowStep * 0.48);
 
-                    // Gentle distant horizon blend while keeping cumulonimbus crowns crisp ivory
+                    // Gentle distant horizon blend while keeping cumulonimbus crowns crisp warm ivory
                     float horizDist = length(IN.positionWS.xz - _WorldSpaceCameraPos.xz);
                     float horizBlend = smoothstep(1750.0, 3100.0, horizDist) * 0.24 * (1.0 - billowStep * 0.5);
                     cloudCol = SoftGouacheHighlightRollOff(lerp(cloudCol, GhibliResolveSkyHorizon(), (half)horizBlend));
                     return half4(cloudCol, 1.0h);
                 }
 
-                // 2. Linear-accurate sRGB vertex-color albedos + nocturnal window/lantern glow decoding
+                // 2. Linear-accurate sRGB vertex-color albedos + hardened nocturnal window/lantern glow decoding
+                //    (Prevents unbound/default-white (1,1,1,1) or zero-alpha wooden river boats from glowing yellow at night!)
                 half3 baseAlbedo;
                 float nightGlowMask = 0.0;
                 half subsurfaceWeight = 0.0h;
-                half craftMatId = 0.0h;
+                half craftMatId = (_CraftMatIdOverride >= 0.0) ? (half)_CraftMatIdOverride : 0.0h;
                 if (_UseVertexColorAlbedo > 0.5)
                 {
                     // GhibliMeshBuilder.Hex() stores sRGB Color32 bytes in vertex COLOR -> convert sRGB to Linear!
-                    // Note: AddOrganicFoliagePuff (mist puffs) stores AO [0.55..1.0] in alpha, whereas
-                    // nocturnal windows/lanterns use nightGlow >= 140 (alpha < 0.48).
+                    // Genuine nocturnal windows/lanterns/embers use nightGlow in [140..254] => IN.vcol.a in [0.0039..0.45].
+                    // Strictly ignore IN.vcol.a <= 0.0015 (uninitialized alpha=0 or GLB color) so hulls NEVER glow at night!
                     half3 vcolLinear = GhibliSRGB3(IN.vcol.rgb);
                     if (IN.vcol.a >= 0.50)
                     {
@@ -427,18 +431,26 @@ Shader "FreeGuy/GhibliGouacheLit"
                         baseAlbedo = vcolLinear * puffAO * texCol * (half3)instTint.rgb;
                         nightGlowMask = 0.0;
                     }
+                    else if (IN.vcol.a > 0.0015)
+                    {
+                        baseAlbedo = vcolLinear * texCol * (half3)instTint.rgb;
+                        nightGlowMask = saturate(1.0 - IN.vcol.a);
+                    }
                     else
                     {
                         baseAlbedo = vcolLinear * texCol * (half3)instTint.rgb;
-                        nightGlowMask = saturate(1.0 - IN.vcol.a); // alpha < 0.5 encodes nocturnal window/lantern glow!
+                        nightGlowMask = 0.0;
                     }
                 }
                 else
                 {
                     half bakedAO = max(0.38h, (half)IN.vcol.r);
-                    subsurfaceWeight = (half)saturate(IN.vcol.b);
-                    nightGlowMask = saturate(IN.vcol.a);
-                    craftMatId = (half)IN.uv2.y;
+                    // Detect missing/default-white (1,1,1,1) vertex color on non-emissive GLB boats/props!
+                    bool isDefaultWhiteVcol = (IN.vcol.r > 0.98 && IN.vcol.g > 0.98 && IN.vcol.b > 0.98 && IN.vcol.a > 0.98);
+                    bool isSuspectFullAlpha = (IN.vcol.a > 0.985 && (IN.vcol.g > 0.05 || IN.vcol.b > 0.05));
+                    subsurfaceWeight = isDefaultWhiteVcol ? 0.0h : (half)saturate(IN.vcol.b);
+                    nightGlowMask    = (isDefaultWhiteVcol || isSuspectFullAlpha) ? 0.0 : saturate(IN.vcol.a);
+                    craftMatId = (_CraftMatIdOverride >= 0.0) ? (half)_CraftMatIdOverride : (half)IN.uv2.y;
                     baseAlbedo = texCol * (half3)instTint.rgb * bakedAO;
                 }
 
@@ -454,16 +466,23 @@ Shader "FreeGuy/GhibliGouacheLit"
                     baseAlbedo = lerp(dayGlassSlate, baseAlbedo, (half)saturate(nocturnalGlow * 1.35 + 0.12));
                 }
 
-                // Hand-painted gouache wood-grain (< 25m), bamboo herringbone weave (< 29m), and interlocking
-                // quarry-granite riprap / masonry stone blocks (0..110m fine blocks + 0..260m hero boulder relief).
-                // Humanoid characters & sockets encode IN.uv.x >= 2.0 so portraits, skin & eyes remain 100% velvety smooth!
-                if (IN.uv.x < 1.5)
+                // Hand-painted 1-6m Kazuo Oga close-up surface craft (< 28m on Balanced & High):
+                // timber plank seams/pegs, terracotta tile scallops + moss, palm thatch straw, ochre plaster wash,
+                // concrete water-stains + moss collars, forged iron hammer-dimples, bamboo weave & quarry riprap.
+                // Characters & fauna tag craftMatId >= 0.80 (0.85=skin, 0.90=cloth/fauna, 0.94=hair) OR IN.uv.x >= 1.5
+                // so architectural micro-detail NEVER bleeds onto skin, tunics, hair, or fauna!
+                bool isCharacterOrFauna = (craftMatId >= 0.80h);
+                bool isCharacterSkin    = (abs((float)craftMatId - 0.85) < 0.035);
+                bool isCharacterCloth   = (abs((float)craftMatId - 0.90) < 0.035);
+                bool isCharacterHair    = (abs((float)craftMatId - 0.94) < 0.035);
+
+                if (IN.uv.x < 1.5 && !isCharacterOrFauna)
                 {
                     float archCamDist = length(_WorldSpaceCameraPos.xyz - IN.positionWS);
                     float effQuality = GhibliEffectiveQuality();
-                    if ((effQuality >= 1.5 || archCamDist < 20.0) && archCamDist < 26.0)
+                    if (effQuality >= 0.5 && archCamDist < 28.0)
                     {
-                        ApplyGhibliCloseUpArchMicroDetail(baseAlbedo, nWS, IN.positionWS, nightGlowMask, instTint);
+                        ApplyGhibliCloseUpArchMicroDetailEx(baseAlbedo, nWS, IN.positionWS, nightGlowMask, instTint, (float)craftMatId);
                     }
                     if (effQuality >= 0.5 && archCamDist < 720.0)
                     {
@@ -471,19 +490,62 @@ Shader "FreeGuy/GhibliGouacheLit"
                     }
                 }
 
-                // 3. Soft 4-cascade realtime shadows + Kazuo Oga matte gouache lighting
+                // 3. Soft 4-cascade realtime shadows + Kazuo Oga matte gouache lighting + URP Additional Point Lights
                 float4 shadowCoord = TransformWorldToShadowCoord(IN.positionWS);
                 half shadowAtten = MainLightRealtimeShadow(shadowCoord);
 
-                half3 lit = EvaluateGhibliGouacheLighting(
+                float unusedCloudAtten;
+                half3 lit = EvaluateGhibliGouacheLightingRole(
                     baseAlbedo,
                     nWS,
                     IN.positionWS,
                     shadowAtten,
                     (half)_BrushScale,
-                    (half)_BrushStrength);
+                    (half)_BrushStrength,
+                    isCharacterSkin ? 1.0h : 0.0h,
+                    unusedCloudAtten);
 
-                if (_UseVertexColorAlbedo <= 0.5)
+                // Warm local point lights (forge hearth embers & patrol lanterns cast #FEEE6A -> #F87671 pools!)
+                lit += EvaluateGhibliAdditionalLights(baseAlbedo, nWS, IN.positionWS);
+
+                if (isCharacterOrFauna)
+                {
+                    float3 sunDir = GhibliResolveSunDir();
+                    half3 sunCol = GhibliResolveSunColor();
+                    float3 viewDir = normalize(_WorldSpaceCameraPos.xyz - IN.positionWS);
+                    float ndv = saturate(dot(nWS, viewDir));
+                    float omNdv = 1.0 - ndv;
+                    float sunSide = saturate(dot(nWS, sunDir) * 0.55 + 0.45);
+
+                    if (isCharacterSkin)
+                    {
+                        // Soft warm peach-sun subsurface rim around cheeks, jawline & hands
+                        float skinRim = pow(max(omNdv, 0.0001), 2.8) * (0.35 + 0.65 * sunSide);
+                        half3 warmSkinRim = lerp(half3(0.92h, 0.56h, 0.36h), sunCol, 0.52h);
+                        lit += warmSkinRim * (half)(skinRim * lerp(0.08, 0.18, dayF));
+                    }
+                    else if (isCharacterHair)
+                    {
+                        // Subtle Miyazaki crown halo & sunlit hair-strand sheen
+                        float3 halfVec = normalize(sunDir + viewDir);
+                        float crownMask = saturate(nWS.y * 0.75 + 0.35);
+                        float hairHalo = pow(max(saturate(dot(nWS, halfVec)), 0.0001), 16.0) * crownMask;
+                        float hairRim = pow(max(omNdv, 0.0001), 2.6) * (0.40 + 0.60 * sunSide);
+                        half3 haloCol = lerp(GhibliResolveSkyHorizon(), sunCol, 0.62h);
+                        lit += haloCol * (half)((hairHalo * 0.20 + hairRim * 0.16) * lerp(0.30, 1.0, dayF));
+                    }
+                    else if (isCharacterCloth)
+                    {
+                        // Subtle cool teal-indigo floor lift keeps dark water buffalo legible without washing out rich Tày indigo tunics!
+                        half3 coolFloorLift = half3(0.004h, 0.012h, 0.022h) * (half)lerp(0.45, 0.90, dayF);
+                        lit += coolFloorLift * (half)(1.0 - sunSide * 0.65);
+                        float clothRim = pow(max(omNdv, 0.0001), 2.5) * (0.42 + 0.58 * sunSide);
+                        half3 rimCol = lerp(GhibliResolveSkyHorizon(), sunCol, 0.68h);
+                        lit += rimCol * (half)(clothRim * lerp(0.09, 0.22, dayF));
+                    }
+                    lit = SoftGouacheHighlightRollOff(lit);
+                }
+                else if (_UseVertexColorAlbedo <= 0.5)
                 {
                     float3 sunDir = GhibliResolveSunDir();
                     half3 sunCol = GhibliResolveSunColor();
@@ -492,8 +554,8 @@ Shader "FreeGuy/GhibliGouacheLit"
                     {
                         float backLight = pow(max(saturate(dot(-viewDir, sunDir)), 0.0001), 3.0) * 0.72
                             + saturate(dot(-nWS, sunDir) * 0.5 + 0.5) * 0.28;
-                        half3 sssTint = lerp(half3(0.5468h, 0.8324h, 0.1056h), sunCol, 0.35h);
-                        lit += baseAlbedo * sssTint * (half)(subsurfaceWeight * backLight * (0.28 + 0.52 * dayF));
+                        half3 sssTint = lerp(half3(0.815h, 0.745h, 0.279h), sunCol, 0.35h); // #E9E090 backlit SSS
+                        lit += baseAlbedo * sssTint * (half)(subsurfaceWeight * backLight * (0.30 + 0.56 * dayF));
                     }
                     if (abs((float)craftMatId - 0.25) < 0.08)
                     {
@@ -505,23 +567,39 @@ Shader "FreeGuy/GhibliGouacheLit"
                     {
                         float3 halfVec = normalize(sunDir + viewDir);
                         float ironSpec = pow(max(saturate(dot(nWS, halfVec)), 0.0001), 22.0) * (0.30 + 0.70 * dayF);
-                        float rim = pow(1.0 - saturate(dot(nWS, viewDir)), 3.0) * 0.14;
-                        lit += lerp(GhibliSRGB(0.62, 0.70, 0.80), sunCol, 0.45h) * (half)(ironSpec * 0.24 + rim);
+                        float rim = pow(1.0 - saturate(dot(nWS, viewDir)), 3.0) * 0.16;
+                        lit += lerp(GhibliSRGB(0.62, 0.70, 0.80), sunCol, 0.45h) * (half)(ironSpec * 0.28 + rim);
                     }
                     lit = SoftGouacheHighlightRollOff(lit);
                 }
 
-                // 4. Warm Miyazaki amber hearthlight / powerhouse turbine hall / bridge streetlamp glow (HDR -> Bloom!)
+                // 4. Warm Spirited Away HDR Lantern / Window / Hearth Emissive (#FEEE6A core -> #F87671 halation, 1.4-2.2 HDR -> URP Bloom!)
                 if (nightGlowMask > 0.01)
                 {
-                    float flicker = 0.96 + 0.04 * sin(_FreeGuyTime * 3.1 + IN.positionWS.x * 0.7 + IN.positionWS.z * 0.5);
-                    half3 windowAmber = GhibliSRGB(1.000, 0.745, 0.325); // rich warm amber-gold
-                    half3 bulbCore    = GhibliSRGB(1.000, 0.865, 0.560); // warm ivory-gold filament
-                    half3 glowPigment = lerp(windowAmber, bulbCore, (half)smoothstep(0.84, 0.96, nightGlowMask));
+                    float flicker = 0.95 + 0.05 * sin(_FreeGuyTime * 3.1 + IN.positionWS.x * 0.7 + IN.positionWS.z * 0.5);
+                    half3 halationCoral = half3(0.940h, 0.180h, 0.170h); // #F87671 Spirited Away lantern halation falloff
+                    half3 windowAmber   = half3(0.960h, 0.540h, 0.165h); // rich warm amber-apricot window glow
+                    half3 lanternCore   = half3(0.990h, 0.850h, 0.140h); // #FEEE6A luminous golden-ivory filament core
+                    half3 glowPigment   = lerp(
+                        lerp(halationCoral, windowAmber, (half)smoothstep(0.35, 0.78, nightGlowMask)),
+                        lanternCore,
+                        (half)smoothstep(0.84, 0.97, nightGlowMask));
 
-                    float dayPilot = (nightGlowMask >= 0.92) ? 0.22 : 0.04;
-                    float glowIntensity = nightGlowMask * (dayPilot + nocturnalGlow * _EmissiveWindowWarmth * 0.78) * flicker;
-                    lit += glowPigment * (half)glowIntensity;
+                    // Preserve colored port-red / starboard-green boat navigation lamps cleanly
+                    float greenDom = (float)baseAlbedo.g - max((float)baseAlbedo.r, (float)baseAlbedo.b);
+                    float redDom   = (float)baseAlbedo.r - max((float)baseAlbedo.g * 1.4, (float)baseAlbedo.b * 1.4);
+                    if (greenDom > 0.12)
+                    {
+                        glowPigment = lerp(glowPigment, half3(0.08h, 0.92h, 0.34h), 0.85h);
+                    }
+                    else if (redDom > 0.18 && nightGlowMask > 0.94 && (float)baseAlbedo.g < 0.12)
+                    {
+                        glowPigment = lerp(glowPigment, half3(0.98h, 0.12h, 0.08h), 0.78h);
+                    }
+
+                    float dayPilot = (nightGlowMask >= 0.92) ? 0.32 : 0.05;
+                    float glowIntensity = nightGlowMask * (dayPilot + nocturnalGlow * max(1.45, _EmissiveWindowWarmth * 0.92)) * flicker;
+                    lit += glowPigment * (half)clamp(glowIntensity, 0.0, 2.35);
                 }
 
                 lit = ApplyGhibliAerialPerspective(lit, IN.positionWS);

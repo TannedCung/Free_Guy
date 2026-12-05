@@ -1063,6 +1063,16 @@ namespace FreeGuy.World
                     }
 
                     int subMeshes = _slotSubMeshCounts[s];
+                    RenderParams rp = new RenderParams(mat)
+                    {
+                        matProps = _sharedPropertyBlock,
+                        shadowCastingMode = shadowMode,
+                        receiveShadows = true,
+                        layer = 0,
+                        lightProbeUsage = LightProbeUsage.Off,
+                        reflectionProbeUsage = ReflectionProbeUsage.Off,
+                        worldBounds = chunk.BoundsWS
+                    };
                     for (int b = 0; b < batches.Length; b++)
                     {
                         DetailMatrixBatch batch = batches[b];
@@ -1073,15 +1083,7 @@ namespace FreeGuy.World
 
                         for (int sub = 0; sub < subMeshes; sub++)
                         {
-                            Graphics.DrawMeshInstanced(
-                                mesh,
-                                sub,
-                                mat,
-                                batch.Matrices,
-                                drawCount,
-                                _sharedPropertyBlock,
-                                shadowMode,
-                                true);
+                            Graphics.RenderMeshInstanced(in rp, mesh, sub, batch.Matrices, drawCount);
                         }
                     }
                 }

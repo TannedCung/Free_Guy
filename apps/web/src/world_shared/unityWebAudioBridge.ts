@@ -522,6 +522,9 @@ export function installUnityWebAudioBridge(
 
   const isAudioActive = (): boolean => {
     if (disposed || isCaptureMode || !engine) return false
+    if (typeof engine.isRunningAndUnmuted === 'function') {
+      return engine.isRunningAndUnmuted(unlockedFlag)
+    }
     const mixer = engine.getMixerState()
     return Boolean(mixer.unlocked || unlockedFlag) && !mixer.muted
   }

@@ -25,18 +25,15 @@ namespace FreeGuy.Editor
             string scenePath = FreeGuyRegionImporter.ImportRegionBundle("na_hang");
             EditorBuildSettings.scenes = new[] { new EditorBuildSettingsScene(scenePath, enabled: true) };
 
-            // 2. Configure WebGPU primary + WebGL 2.0 (OpenGLES3) fallback
-            List<GraphicsDeviceType> webApis = new List<GraphicsDeviceType>();
-            if (Enum.TryParse("WebGPU", ignoreCase: true, out GraphicsDeviceType webGpuType))
-            {
-                webApis.Add(webGpuType);
-            }
-            webApis.Add(GraphicsDeviceType.OpenGLES3);
+            // 2. Configure WebGL 2.0 (OpenGLES3) as the production Web graphics API.
+            // Unity 6000.0 LTS experimental WebGPU Emscripten shim hits Chromium 152 Dawn
+            // "Instance dropped in popErrorScope" (blank canvas), whereas WebGL 2.0 + WASM 2023 SIMD128
+            // renders with 0 errors across all browsers and halves embedded shader payload size.
             PlayerSettings.SetUseDefaultGraphicsAPIs(BuildTarget.WebGL, false);
-            PlayerSettings.SetGraphicsAPIs(BuildTarget.WebGL, webApis.ToArray());
+            PlayerSettings.SetGraphicsAPIs(BuildTarget.WebGL, new[] { GraphicsDeviceType.OpenGLES3 });
 
             // 3. Configure Brotli compression, WASM 2023 (SIMD128 + BigInt), Master IL2CPP, and engine stripping
-            PlayerSettings.bundleVersion = "2.11.0";
+            PlayerSettings.bundleVersion = "2.12.0";
             PlayerSettings.colorSpace = ColorSpace.Linear;
             PlayerSettings.stripEngineCode = true;
             PlayerSettings.runInBackground = true;

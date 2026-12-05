@@ -10,9 +10,9 @@ namespace FreeGuy.World
 {
     /// <summary>
     /// GPU-instanced Studio Ghibli / Kazuo Oga botanical, karst &amp; nocturnal firefly scatter system:
-    /// - Broadleaf multi-puff canopy trees (~3,200 instances, distance-tiered ShadowCastingMode)
-    /// - Blush-pink Hoa Ban flowering accent trees (~95–110 delicate highland accents, ~3% of canopy)
-    /// - Clustered bamboo &amp; ancient Shan Tuyết tea groves (~1,550 instances, riverbanks &amp; hillsides)
+    /// - Broadleaf grand overlapping billowing canopy trees (~1,650–1,700 Poisson-spaced instances, distance-tiered ShadowCastingMode)
+    /// - Blush-pink Hoa Ban flowering accent trees (~55–62 delicate highland accents, ~3.5% of canopy)
+    /// - Clustered bamboo &amp; ancient Shan Tuyết tea groves (~850–920 instances, riverbanks &amp; hillsides)
     /// - Mossy shoreline &amp; gorge karst boulders (~780 instances, steep cliffs &amp; rocky ledges)
     /// - Wind-rippling Kazuo Oga meadow grass tufts (~15,000 instances, ShadowCastingMode.Off)
     /// - Ghibli wildflower clusters (~2,400 instances: warm-ivory daisies, golden buttercups &amp; soft lavender blossoms)
@@ -301,6 +301,13 @@ namespace FreeGuy.World
         private Material _fernBakedMat;
 
         public int TotalInstanceCount { get; private set; }
+        public int BroadleafInstanceCount { get; private set; }
+        public int HoaBanInstanceCount { get; private set; }
+        public int BambooInstanceCount { get; private set; }
+        public int KarstInstanceCount { get; private set; }
+        public int TreeLod0VertexCount { get; private set; }
+        public int TreeLod0TriangleCount { get; private set; }
+        public int TreeLod0DrawCallCount { get; private set; }
         public int GrassInstanceCount { get; private set; }
         public int WildflowerInstanceCount { get; private set; }
         public int BananaFernInstanceCount { get; private set; }
@@ -941,6 +948,13 @@ namespace FreeGuy.World
         {
             DestroyChunkHierarchy();
             TotalInstanceCount = 0;
+            BroadleafInstanceCount = 0;
+            HoaBanInstanceCount = 0;
+            BambooInstanceCount = 0;
+            KarstInstanceCount = 0;
+            TreeLod0VertexCount = 0;
+            TreeLod0TriangleCount = 0;
+            TreeLod0DrawCallCount = 0;
             GrassInstanceCount = 0;
             WildflowerInstanceCount = 0;
             BananaFernInstanceCount = 0;
@@ -1039,14 +1053,15 @@ namespace FreeGuy.World
             float spanZ = marginZ * 2.0f;
 
             // =========================================================================
-            // Pass 1: Quasi-Random Halton(2, 3) Multi-Species Forest, Hoa Ban, Bamboo
-            //   + Vietnamese Tropical Banana Grove Replacement (~32% of y < 82m canopy)
-            //   + 100% Flooded Nà Paddy-Interior & Bund Clearance
+            // Pass 1: Quasi-Random Halton(2, 3) + O(1) Spatial-Hash Poisson Forest Scatter
+            //   Fewer trees (~45% fewer instances & shadow casters) with grand ~1.75-1.95x wider
+            //   overlapping Studio Ghibli billowing canopies forming a continuous forest blanket,
+            //   plus 100% flooded Nà paddy, courtyard, road, river, pond & landmark clearance!
             // =========================================================================
-            const int treeCandidates = 20500;
-            const int maxBroadleafCount = 3150;
-            const int maxHoaBanCount = 110;
-            const int maxBambooCount = 2050;
+            const int treeCandidates = 22000;
+            const int maxBroadleafCount = 1700;
+            const int maxHoaBanCount = 62;
+            const int maxBambooCount = 920;
             const int targetBananaCount = 1200;
 
             int placedBroadleaf = 0;
@@ -1057,6 +1072,62 @@ namespace FreeGuy.World
             Vector2[] activeHeroGroves = (_customHeroGrovesXZ != null && _customHeroGrovesXZ.Length > 0)
                 ? _customHeroGrovesXZ
                 : HeroKomorebiGrovesXZ;
+
+            // O(1) startup-only spatial hash grid for Poisson minimum trunk spacing across the valley
+            const float poissonCellM = 12.0f;
+            int pCols = Mathf.Max(1, Mathf.CeilToInt(worldW / poissonCellM));
+            int pRows = Mathf.Max(1, Mathf.CeilToInt(worldD / poissonCellM));
+            int[] pGridHead = new int[pCols * pRows];
+            for (int gi = 0; gi < pGridHead.Length; gi++) pGridHead[gi] = -1;
+            List<Vector2> pTreePos = new List<Vector2>(maxBroadleafCount + maxHoaBanCount + maxBambooCount + 64);
+            List<byte> pTreeKind = new List<byte>(maxBroadleafCount + maxHoaBanCount + maxBambooCount + 64);
+            List<int> pGridNext = new List<int>(maxBroadleafCount + maxHoaBanCount + maxBambooCount + 64);
+
+            bool IsTooCloseToPlacedTree(float x, float z, float minCanopyDist, float minBambooDist, byte candKind)
+            {
+                int cx = Mathf.Clamp(Mathf.FloorToInt((x + halfW) / poissonCellM), 0, pCols - 1);
+                int cz = Mathf.Clamp(Mathf.FloorToInt((z + halfD) / poissonCellM), 0, pRows - 1);
+                float canopySq = minCanopyDist * minCanopyDist;
+                float bambooSq = minBambooDist * minBambooDist;
+                for (int dz = -1; dz <= 1; dz++)
+                {
+                    int rz = cz + dz;
+                    if (rz < 0 || rz >= pRows) continue;
+                    int rowOff = rz * pCols;
+                    for (int dx = -1; dx <= 1; dx++)
+                    {
+                        int rx = cx + dx;
+                        if (rx < 0 || rx >= pCols) continue;
+                        int node = pGridHead[rowOff + rx];
+                        while (node >= 0)
+                        {
+                            Vector2 other = pTreePos[node];
+                            float ddx = x - other.x;
+                            float ddz = z - other.y;
+                            byte otherKind = pTreeKind[node];
+                            float reqSq = (candKind == 2 || otherKind == 2) ? bambooSq : canopySq;
+                            if (ddx * ddx + ddz * ddz < reqSq)
+                            {
+                                return true;
+                            }
+                            node = pGridNext[node];
+                        }
+                    }
+                }
+                return false;
+            }
+
+            void RecordPlacedTree(float x, float z, byte kind)
+            {
+                int cx = Mathf.Clamp(Mathf.FloorToInt((x + halfW) / poissonCellM), 0, pCols - 1);
+                int cz = Mathf.Clamp(Mathf.FloorToInt((z + halfD) / poissonCellM), 0, pRows - 1);
+                int cell = cz * pCols + cx;
+                int newIdx = pTreePos.Count;
+                pTreePos.Add(new Vector2(x, z));
+                pTreeKind.Add(kind);
+                pGridNext.Add(pGridHead[cell]);
+                pGridHead[cell] = newIdx;
+            }
 
             for (int idx = 1; idx <= treeCandidates; idx++)
             {
@@ -1088,12 +1159,12 @@ namespace FreeGuy.World
                     continue;
                 }
 
-                // 8-directional water & scatterMap road/pad perimeter check so tree crowns never overhang roads or water
-                if (!IsDryAround(heightSampler, px, pz, 4.6f, 0.75f))
+                // 8-directional water & scatterMap road/pad perimeter check (strictly widened below for grand broadleaf crowns!)
+                if (!IsDryAround(heightSampler, px, pz, 4.2f, 0.75f))
                 {
                     continue;
                 }
-                if (!SampleScatterClearance(scatterMap, worldW, worldD, halfW, halfD, px, pz, 4.8f, out Color density))
+                if (!SampleScatterClearance(scatterMap, worldW, worldD, halfW, halfD, px, pz, 4.2f, out Color density))
                 {
                     continue;
                 }
@@ -1120,8 +1191,8 @@ namespace FreeGuy.World
 
                 float groveMacro = SampleCpuFbm(px * 0.012f + 2.5f, pz * 0.012f - 6.2f);
                 float yawDeg = h1 * 360.0f;
-                float tiltXDeg = (h2 - 0.5f) * 5.0f + n.z * 4.5f;
-                float tiltZDeg = (h3 - 0.5f) * 5.0f - n.x * 4.5f;
+                float tiltXDeg = (h2 - 0.5f) * 4.5f + n.z * 4.0f;
+                float tiltZDeg = (h3 - 0.5f) * 4.5f - n.x * 4.0f;
                 Quaternion rot = Quaternion.Euler(tiltXDeg, yawDeg, tiltZDeg);
 
                 bool nearTailraceBank = !heightSampler.IsUpstreamOfDam(px, pz) && (y < waterY + 14.5f);
@@ -1135,24 +1206,26 @@ namespace FreeGuy.World
                     + marginBand * 0.22f;
                 if (placedBamboo < maxBambooCount &&
                     n.y >= 0.58f &&
-                    bambooAffinity > 0.30f &&
-                    h3 > 0.54f &&
-                    h1 < bambooAffinity * 1.06f)
+                    bambooAffinity > 0.34f &&
+                    h3 > 0.58f &&
+                    h1 < bambooAffinity * 1.02f &&
+                    !IsTooCloseToPlacedTree(px, pz, minCanopyDist: 6.2f, minBambooDist: 8.8f, candKind: 2))
                 {
-                    float sc = 0.94f + h2 * 0.56f;
-                    Vector3 scaleVec = new Vector3(sc, sc * (0.92f + h1 * 0.18f), sc);
+                    float sc = 1.10f + h2 * 0.62f;
+                    Vector3 scaleVec = new Vector3(sc, sc * (0.90f + h1 * 0.18f), sc);
                     ChunkAccumulator chunk = GetChunkAt(px, pz);
                     chunk.BambooMatrices.Add(Matrix4x4.TRS(new Vector3(px, y, pz), rot, scaleVec));
                     chunk.BambooColors.Add(ComputeBambooTintLinear(h1, h2));
-                    chunk.ExpandY(y - 0.8f, y + 8.5f * scaleVec.y);
+                    chunk.ExpandY(y - 0.9f, y + 9.4f * scaleVec.y);
                     placedBamboo++;
+                    RecordPlacedTree(px, pz, 2);
                     canopyCrowns.Add(new CanopyCrownCandidate
                     {
                         X = px,
                         GroundY = y,
-                        CrownY = y + 5.4f * scaleVec.y,
+                        CrownY = y + 5.8f * scaleVec.y,
                         Z = pz,
-                        CrownRadiusM = 2.35f * sc,
+                        CrownRadiusM = 2.65f * sc,
                         Kind = 2,
                         PriorityScore = ComputeKomorebiCrownPriority(px, pz, marginBand, 2, h2, activeHeroGroves),
                         Seed = h1
@@ -1160,28 +1233,36 @@ namespace FreeGuy.World
                     continue;
                 }
 
-                // (b) Restrained blush-pink Hoa Ban highland accents (~3% of canopy on hillside margins & overlooks)
+                // (b) Restrained blush-pink Hoa Ban highland accents (~3.5% of grand canopy on hillside margins & overlooks)
                 float forestSignal = density.r * (0.76f + groveMacro * 0.52f) - clearingOpenness * 0.65f;
+                float minCanopySpacingM = Mathf.Lerp(12.2f, 9.8f, Mathf.Clamp01((forestSignal - 0.25f) * 1.35f));
                 bool uplandSlope = (y - waterY) > 10.5f;
-                bool marginBlossom = uplandSlope && paddySignedInset <= -3.25f && (
+                bool marginBlossom = uplandSlope && paddySignedInset <= -5.80f && (
                     (marginBand > 0.38f && density.r > 0.22f && h2 > 0.91f && h3 < 0.42f) ||
                     (forestSignal > 0.42f && h2 > 0.968f && h3 < 0.48f));
-                if (placedHoaBan < maxHoaBanCount && n.y >= 0.58f && marginBlossom)
+                if (placedHoaBan < maxHoaBanCount &&
+                    n.y >= 0.58f &&
+                    marginBlossom &&
+                    IsDryAround(heightSampler, px, pz, 6.2f, 0.75f) &&
+                    SampleScatterClearance(scatterMap, worldW, worldD, halfW, halfD, px, pz, 6.4f, out _) &&
+                    !IsTooCloseToPlacedTree(px, pz, minCanopySpacingM, 6.4f, candKind: 1))
                 {
-                    float sc = 0.96f + h1 * 0.44f;
-                    Vector3 scaleVec = new Vector3(sc, sc * (0.94f + h3 * 0.14f), sc);
+                    float scXZ = 1.18f + h1 * 0.48f;
+                    float scY = scXZ * (0.86f + h3 * 0.18f);
+                    Vector3 scaleVec = new Vector3(scXZ, scY, scXZ);
                     ChunkAccumulator chunk = GetChunkAt(px, pz);
                     chunk.HoaBanMatrices.Add(Matrix4x4.TRS(new Vector3(px, y, pz), rot, scaleVec));
                     chunk.HoaBanColors.Add(ComputeHoaBanTintLinear(h1, h3));
-                    chunk.ExpandY(y - 0.8f, y + 10.5f * scaleVec.y);
+                    chunk.ExpandY(y - 1.2f, y + 12.8f * scY);
                     placedHoaBan++;
+                    RecordPlacedTree(px, pz, 1);
                     canopyCrowns.Add(new CanopyCrownCandidate
                     {
                         X = px,
                         GroundY = y,
-                        CrownY = y + 6.7f * scaleVec.y,
+                        CrownY = y + 7.2f * scY,
                         Z = pz,
-                        CrownRadiusM = 3.05f * sc,
+                        CrownRadiusM = 4.40f * scXZ,
                         Kind = 1,
                         PriorityScore = ComputeKomorebiCrownPriority(px, pz, marginBand, 1, h3, activeHeroGroves),
                         Seed = h1
@@ -1190,11 +1271,11 @@ namespace FreeGuy.World
                 }
 
                 // (c) Lush Interlocking Tropical Canopy Groves:
-                //     On warm humid valley floors & village/stream/field margins (y < 82m), replace ~32% of generic
+                //     On warm humid valley floors & village/stream/field margins (y < 82m), replace ~30% of
                 //     broadleaf slots with authentic clumping 3-stem Vietnamese Banana Groves & Bamboo!
                 if (density.r > 0.20f &&
                     forestSignal > 0.24f &&
-                    h1 < Mathf.Min(0.96f, forestSignal * 1.38f))
+                    h1 < Mathf.Min(0.96f, forestSignal * 1.42f))
                 {
                     if (y < 82.0f && (placedBananas < targetBananaCount || placedBamboo < maxBambooCount))
                     {
@@ -1206,7 +1287,7 @@ namespace FreeGuy.World
                         float hTrop = Hash11(idx * 89 + 617);
                         if (hTrop < Mathf.Min(0.68f, replaceProb))
                         {
-                            bool chooseBanana = placedBananas < targetBananaCount && (h2 < 0.76f || placedBamboo >= maxBambooCount);
+                            bool chooseBanana = placedBananas < targetBananaCount && (h2 < 0.78f || placedBamboo >= maxBambooCount);
                             if (chooseBanana && n.y >= 0.54f)
                             {
                                 float bSc = 0.90f + h2 * 0.48f;
@@ -1219,51 +1300,62 @@ namespace FreeGuy.World
                                 placedBananas++;
                                 continue;
                             }
-                            if (placedBamboo < maxBambooCount && n.y >= 0.56f)
+                            if (placedBamboo < maxBambooCount &&
+                                n.y >= 0.56f &&
+                                !IsTooCloseToPlacedTree(px, pz, minCanopyDist: 6.2f, minBambooDist: 8.8f, candKind: 2))
                             {
-                                float bmSc = 0.94f + h2 * 0.54f;
-                                Vector3 bmScaleVec = new Vector3(bmSc, bmSc * (0.92f + h1 * 0.18f), bmSc);
+                                float bmSc = 1.10f + h2 * 0.60f;
+                                Vector3 bmScaleVec = new Vector3(bmSc, bmSc * (0.90f + h1 * 0.18f), bmSc);
                                 ChunkAccumulator bmChunk = GetChunkAt(px, pz);
                                 bmChunk.BambooMatrices.Add(Matrix4x4.TRS(new Vector3(px, y, pz), rot, bmScaleVec));
                                 bmChunk.BambooColors.Add(ComputeBambooTintLinear(h1, h2));
-                                bmChunk.ExpandY(y - 0.8f, y + 8.5f * bmScaleVec.y);
+                                bmChunk.ExpandY(y - 0.9f, y + 9.4f * bmScaleVec.y);
                                 placedBamboo++;
+                                RecordPlacedTree(px, pz, 2);
                                 continue;
                             }
                         }
                     }
 
-                    if (placedBroadleaf < maxBroadleafCount && paddySignedInset <= -3.25f)
+                    if (placedBroadleaf < maxBroadleafCount &&
+                        paddySignedInset <= -5.80f &&
+                        IsDryAround(heightSampler, px, pz, 6.2f, 0.75f) &&
+                        SampleScatterClearance(scatterMap, worldW, worldD, halfW, halfD, px, pz, 6.4f, out _) &&
+                        !IsTooCloseToPlacedTree(px, pz, minCanopySpacingM, 6.4f, candKind: 0))
                     {
                         byte treeVariant;
-                        if (h3 > 0.88f || (marginBand > 0.28f && (idx % 3 == 1)))
+                        if (h3 > 0.84f || (marginBand > 0.28f && (idx % 3 == 1)))
                         {
-                            treeVariant = 1; // 3-tiered Sau sau highland silhouette
+                            treeVariant = 1; // Grand 3-tiered Sau sau highland silhouette
                         }
-                        else if (groveMacro > 0.52f ? (h2 < 0.56f) : (idx % 3 == 0))
+                        else if (groveMacro > 0.50f ? (h2 < 0.58f) : (idx % 3 == 0))
                         {
-                            treeVariant = 0; // Wide spreading Chò chỉ umbrella canopy
+                            treeVariant = 0; // Grand wide-spreading Chò chỉ billowing umbrella canopy
                         }
                         else
                         {
-                            treeVariant = 2; // Plush rounded highland botanical dome
+                            treeVariant = 2; // Lush ancient Totoro/Nghiến billowing cauliflower dome
                         }
 
-                        float scXZ = 1.02f + Mathf.Min(0.82f, (forestSignal - 0.20f) * 0.55f + h2 * 0.48f);
-                        float scY = scXZ * ((treeVariant == 1) ? (0.96f + h3 * 0.22f) : (0.90f + h3 * 0.20f));
+                        // ~1.75-1.95x wider overlapping billowing crowns with organic height/width undulation!
+                        float scXZ = 1.24f + Mathf.Min(0.68f, (forestSignal - 0.20f) * 0.45f + h2 * 0.44f);
+                        float scY = scXZ * ((treeVariant == 1)
+                            ? (0.88f + h3 * 0.24f)
+                            : ((treeVariant == 0) ? (0.76f + h3 * 0.20f) : (0.82f + h3 * 0.22f)));
                         ChunkAccumulator chunk = GetChunkAt(px, pz);
                         chunk.BroadleafMatrices.Add(Matrix4x4.TRS(new Vector3(px, y, pz), rot, new Vector3(scXZ, scY, scXZ)));
-                        chunk.BroadleafColors.Add(ComputeBroadleafTintLinear(h1, h2, h3, marginBand, y - waterY));
+                        chunk.BroadleafColors.Add(ComputeBroadleafTintLinear(h1, h2, h3, groveMacro, marginBand, y - waterY));
                         chunk.BroadleafVariants.Add(treeVariant);
-                        chunk.ExpandY(y - 1.1f, y + 11.4f * scY);
+                        chunk.ExpandY(y - 1.4f, y + 13.8f * scY);
                         placedBroadleaf++;
+                        RecordPlacedTree(px, pz, 0);
                         canopyCrowns.Add(new CanopyCrownCandidate
                         {
                             X = px,
                             GroundY = y,
-                            CrownY = y + ((treeVariant == 1) ? 7.5f : 7.0f) * scY,
+                            CrownY = y + ((treeVariant == 1) ? 8.2f : 7.6f) * scY,
                             Z = pz,
-                            CrownRadiusM = ((treeVariant == 0) ? 3.45f : 3.10f) * scXZ,
+                            CrownRadiusM = ((treeVariant == 0) ? 5.20f : 4.65f) * scXZ,
                             Kind = 0,
                             PriorityScore = ComputeKomorebiCrownPriority(px, pz, marginBand, 0, h2, activeHeroGroves),
                             Seed = h3
@@ -1272,12 +1364,16 @@ namespace FreeGuy.World
                 }
             }
 
+            BroadleafInstanceCount = placedBroadleaf;
+            HoaBanInstanceCount = placedHoaBan;
+            BambooInstanceCount = placedBamboo;
+
             // =========================================================================
             // Pass 2: Stepped Angular Karst Cliff Stratum & Cliff-Toe Talus Outcrops
             //         Yaw-aligned to slope contours (Atan2(-n.z, n.x)) & tucked into cliffs!
             // =========================================================================
             const int karstCandidates = 11500;
-            const int maxKarstCount = 760;
+            const int maxKarstCount = 480;
             int placedKarst = 0;
 
             for (int idx = 1; idx <= karstCandidates && placedKarst < maxKarstCount; idx++)
@@ -1303,7 +1399,7 @@ namespace FreeGuy.World
                 float u = Mathf.Clamp01((px + halfW) / worldW);
                 float v = Mathf.Clamp01((pz + halfD) / worldD);
                 Color centerScatter = scatterMap.GetPixelBilinear(u, v);
-                bool isRockyShore = aboveWater >= -0.10f && aboveWater <= 2.35f;
+                bool isRockyShore = aboveWater >= -0.10f && aboveWater <= 2.25f;
 
                 // Keep roads, dam embankment, spillway, sightlines & landmark courtyards 100% clear of outcrops
                 if (IsBlockedByExclusions(px, pz, isTree: true, y >= heightSampler.ReservoirWaterY + 2.0f, roadSegments, landmarkCircles, exclusionBoxes))
@@ -1317,24 +1413,25 @@ namespace FreeGuy.World
 
                 Vector3 n = heightSampler.SampleTerrainNormal(px, pz);
                 float horizSlopeLen = Mathf.Sqrt(n.x * n.x + n.z * n.z);
-                if (horizSlopeLen < 0.24f)
+                if (horizSlopeLen < 0.36f)
                 {
-                    // Reject flat meadows & gentle rolling lawns (prevents floating meadow pebbles!)
+                    // Reject flat meadows & gentle open tan hillsides (prevents polka-dotted boulders on bare slopes!)
                     continue;
                 }
 
-                bool steepKarstCliff = n.y >= 0.18f && n.y < 0.62f && aboveWater > 0.45f;
+                // Strictly gate karst outcrops to genuine steep limestone cliff ledges, true upslope cliff-toe talus, or steep rocky gorge banks!
+                bool steepKarstCliff = n.y >= 0.18f && n.y < 0.54f && aboveWater > 0.55f && (centerScatter.a > 0.25f || n.y < 0.44f);
                 bool cliffToeTalus = false;
-                if (!steepKarstCliff && n.y >= 0.54f && n.y < 0.78f && aboveWater > 0.45f)
+                if (!steepKarstCliff && n.y >= 0.50f && n.y < 0.72f && aboveWater > 0.55f)
                 {
-                    // Only place talus blocks directly at the geological toe of an upslope cliff face
+                    // Require an actual towering steep cliff face directly upslope (never scatter on bare open hillsides!)
                     float upX = Mathf.Clamp(px - (n.x / horizSlopeLen) * 13.5f, -marginX, marginX);
                     float upZ = Mathf.Clamp(pz - (n.z / horizSlopeLen) * 13.5f, -marginZ, marginZ);
                     Vector3 upN = heightSampler.SampleTerrainNormal(upX, upZ);
                     float upY = heightSampler.SampleTerrainHeight(upX, upZ);
-                    cliffToeTalus = (upN.y < 0.58f && (upY - y) > 6.5f) || (centerScatter.a > 0.34f && n.y < 0.68f);
+                    cliffToeTalus = upN.y < 0.50f && (upY - y) > 8.5f;
                 }
-                bool rockyBankLedge = isRockyShore && n.y >= 0.30f && n.y < 0.72f;
+                bool rockyBankLedge = isRockyShore && n.y >= 0.26f && n.y < 0.58f;
 
                 if (!steepKarstCliff && !cliffToeTalus && !rockyBankLedge)
                 {
@@ -1343,7 +1440,7 @@ namespace FreeGuy.World
 
                 float h1 = Hash11(idx * 29 + 701);
                 float h2 = Hash11(idx * 43 + 211);
-                float keepProb = steepKarstCliff ? 0.52f : (cliffToeTalus ? 0.44f : 0.30f);
+                float keepProb = steepKarstCliff ? 0.42f : (cliffToeTalus ? 0.36f : 0.26f);
                 if (h1 > keepProb)
                 {
                     continue;
@@ -1380,6 +1477,7 @@ namespace FreeGuy.World
                 chunk.ExpandY(y - 4.9f * scY, y + 3.4f * scY);
                 placedKarst++;
             }
+            KarstInstanceCount = placedKarst;
 
             // =========================================================================
             // Pass 3: "The Wind Rises" Velvety Meadow Grass Sea (~50,000 15-blade tufts)
@@ -1941,6 +2039,9 @@ namespace FreeGuy.World
                 }
 
                 _chunks.Add(biomeChunk);
+                AccumulateTreeLod0Stats(biomeChunk.BroadleafLod0);
+                AccumulateTreeLod0Stats(biomeChunk.HoaBanLod0);
+                AccumulateTreeLod0Stats(biomeChunk.BambooLod0);
                 TotalInstanceCount += chunkTotal;
                 chunkIdx++;
             }
@@ -1987,6 +2088,16 @@ namespace FreeGuy.World
                 TotalInstanceCount += gTotal;
                 grassChunkIdx++;
             }
+        }
+
+        private void AccumulateTreeLod0Stats(MeshRenderer mr)
+        {
+            if (mr == null) return;
+            MeshFilter mf = mr.GetComponent<MeshFilter>();
+            if (mf == null || mf.sharedMesh == null) return;
+            TreeLod0DrawCallCount++;
+            TreeLod0VertexCount += mf.sharedMesh.vertexCount;
+            TreeLod0TriangleCount += (int)(mf.sharedMesh.GetIndexCount(0) / 3);
         }
 
         private struct MeshBakeSourceData
@@ -2986,22 +3097,22 @@ namespace FreeGuy.World
 
                 if (wantGrassLod0)
                 {
-                    DrawBatchArray(grassTuftMesh, grassTuftMaterial, chunk.GrassLod0Batches, ShadowCastingMode.Off);
+                    DrawBatchArray(grassTuftMesh, grassTuftMaterial, chunk.GrassLod0Batches, ShadowCastingMode.Off, chunk.BoundsWS);
                 }
 
                 if (drawKomorebi && distSq <= maxKomorebiSq)
                 {
-                    DrawBatchArray(komorebiShaftMesh, komorebiShaftMaterial, chunk.KomorebiShaftBatches, ShadowCastingMode.Off);
+                    DrawBatchArray(komorebiShaftMesh, komorebiShaftMaterial, chunk.KomorebiShaftBatches, ShadowCastingMode.Off, chunk.BoundsWS);
                 }
 
                 if (drawPollen && distSq <= maxPollenSq)
                 {
-                    DrawBatchArray(sunlitPollenMesh, sunlitPollenMaterial, chunk.SunlitPollenBatches, ShadowCastingMode.Off);
+                    DrawBatchArray(sunlitPollenMesh, sunlitPollenMaterial, chunk.SunlitPollenBatches, ShadowCastingMode.Off, chunk.BoundsWS);
                 }
 
                 if (drawFireflies && distSq <= maxFireflySq)
                 {
-                    DrawBatchArray(fireflyMesh, fireflyMaterial, chunk.FireflyBatches, ShadowCastingMode.Off);
+                    DrawBatchArray(fireflyMesh, fireflyMaterial, chunk.FireflyBatches, ShadowCastingMode.Off, chunk.BoundsWS);
                 }
             }
 
@@ -3037,7 +3148,7 @@ namespace FreeGuy.World
 
                 if (wantGrassLod0)
                 {
-                    DrawBatchArray(grassTuftMesh, grassTuftMaterial, gChunk.GrassLod0Batches, ShadowCastingMode.Off);
+                    DrawBatchArray(grassTuftMesh, grassTuftMaterial, gChunk.GrassLod0Batches, ShadowCastingMode.Off, gChunk.BoundsWS);
                 }
             }
         }
@@ -3046,27 +3157,31 @@ namespace FreeGuy.World
             Mesh mesh,
             Material material,
             InstancedSubBatch[] batches,
-            ShadowCastingMode shadowMode)
+            ShadowCastingMode shadowMode,
+            in Bounds worldBounds)
         {
             if (mesh == null || material == null || batches.Length == 0)
             {
                 return;
             }
 
+            RenderParams rp = new RenderParams(material)
+            {
+                shadowCastingMode = shadowMode,
+                receiveShadows = true,
+                layer = 0,
+                lightProbeUsage = LightProbeUsage.Off,
+                reflectionProbeUsage = ReflectionProbeUsage.Off,
+                worldBounds = worldBounds
+            };
+
             for (int b = 0; b < batches.Length; b++)
             {
                 Matrix4x4[] mats = batches[b].Matrices;
                 if (mats.Length > 0)
                 {
-                    Graphics.DrawMeshInstanced(
-                        mesh,
-                        0,
-                        material,
-                        mats,
-                        mats.Length,
-                        batches[b].PropertyBlock,
-                        shadowMode,
-                        true);
+                    rp.matProps = batches[b].PropertyBlock;
+                    Graphics.RenderMeshInstanced(in rp, mesh, 0, mats, mats.Length);
                 }
             }
         }
@@ -3095,10 +3210,12 @@ namespace FreeGuy.World
         }
 
         /// <summary>
-        /// Synthesizes 3 distinct 9x14 crown-normal-baked Studio Ghibli broadleaf canopy silhouettes:
-        /// - variant 0: Wide-spreading Chò chỉ umbrella canopy (flared buttress roots + broad horizontal crown)
-        /// - variant 1: 3-tiered Sau sau highland canopy (tall slender trunk + 3 distinct sunlit Kazuo Oga shelves)
-        /// - variant 2: Plush rounded highland Nghiến / botanical cauliflower dome (forked trunk + billowing dome)
+        /// Synthesizes 3 distinct crown-normal-baked Studio Ghibli grand overlapping broadleaf canopy silhouettes:
+        /// - variant 0: Grand wide-spreading Chò chỉ umbrella canopy (flared buttress roots + broad billowing 9-lobe crown)
+        /// - variant 1: Grand 3-tiered Sau sau highland canopy (tall sculpted trunk + 3 wide billowing Kazuo Oga shelves)
+        /// - variant 2: Lush ancient Totoro/Nghiến billowing cauliflower dome (forked trunk + thick overlapping cloud dome)
+        /// Uses lean 7x12 smooth spherical-normal puffs so GPU vertex/shadow cost drops sharply while crowns read
+        /// ~1.4x fuller &amp; wider locally (~1.75-1.95x wider in world space when combined with forest scale).
         /// </summary>
         public static Mesh BuildBroadleafTreeVariantMesh(int variant)
         {
@@ -3107,134 +3224,135 @@ namespace FreeGuy.World
 
             Color32 barkDark  = GhibliMeshBuilder.Hex("#473528");
             Color32 barkWarm  = GhibliMeshBuilder.Hex("#654c39");
-            Color32 colShadow = GhibliMeshBuilder.Hex("#2b723a");
-            Color32 colDeep   = GhibliMeshBuilder.Hex("#36863a");
-            Color32 colMid    = GhibliMeshBuilder.Hex("#469a3d");
-            Color32 colLush   = GhibliMeshBuilder.Hex("#56ac41");
-            Color32 colSunlit = GhibliMeshBuilder.Hex("#6bc046");
+            Color32 colShadow = GhibliMeshBuilder.Hex("#256936");
+            Color32 colDeep   = GhibliMeshBuilder.Hex("#317f3a");
+            Color32 colMid    = GhibliMeshBuilder.Hex("#449a3d");
+            Color32 colLush   = GhibliMeshBuilder.Hex("#58b042");
+            Color32 colSunlit = GhibliMeshBuilder.Hex("#74c94b");
 
-            const int rings = 9;
-            const int sectors = 14;
+            const int rings = 7;
+            const int sectors = 12;
 
             if (v == 0)
             {
-                // Variant 0: Wide-spreading Chò chỉ umbrella tree
+                // Variant 0: Grand wide-spreading Chò chỉ billowing umbrella tree (local spread ~5.0m radius)
                 Vector2[] trunkProfile =
                 {
-                    new Vector2(0.58f, -1.10f),
-                    new Vector2(0.46f, -0.15f),
-                    new Vector2(0.35f,  0.85f),
-                    new Vector2(0.28f,  2.55f),
-                    new Vector2(0.22f,  4.45f),
-                    new Vector2(0.11f,  5.35f)
+                    new Vector2(0.68f, -1.45f),
+                    new Vector2(0.52f, -0.15f),
+                    new Vector2(0.39f,  0.90f),
+                    new Vector2(0.31f,  2.55f),
+                    new Vector2(0.24f,  4.45f),
+                    new Vector2(0.12f,  5.40f)
                 };
-                b.AddLatheY(Vector3.zero, trunkProfile, 8, barkDark, barkWarm, null, Vector2.zero);
+                b.AddLatheY(Vector3.zero, trunkProfile, 7, barkDark, barkWarm, null, Vector2.zero);
 
-                // 4 tropical buttress root fins anchoring into mountain slopes
+                // 4 tropical buttress root fins anchoring deeply into steep mountain slopes
                 for (int rf = 0; rf < 4; rf++)
                 {
                     float az = rf * Mathf.PI * 0.5f + 0.38f;
                     Vector3 dir = new Vector3(Mathf.Cos(az), 0f, Mathf.Sin(az));
                     AppendTaperedTreeLimb(
                         b,
-                        dir * 0.62f + new Vector3(0f, -1.05f, 0f),
-                        dir * 0.18f + new Vector3(0f, 1.05f, 0f),
-                        0.18f,
-                        0.09f,
+                        dir * 0.72f + new Vector3(0f, -1.35f, 0f),
+                        dir * 0.20f + new Vector3(0f, 1.15f, 0f),
+                        0.20f,
+                        0.10f,
                         5,
                         barkDark);
                 }
 
-                // 4 wide-reaching boughs supporting the horizontal umbrella canopy
-                AppendTaperedTreeLimb(b, new Vector3(0f, 4.10f, 0f), new Vector3( 1.95f, 5.95f,  0.55f), 0.18f, 0.08f, 6, barkWarm);
-                AppendTaperedTreeLimb(b, new Vector3(0f, 4.15f, 0f), new Vector3(-1.88f, 5.85f,  0.72f), 0.17f, 0.08f, 6, barkWarm);
-                AppendTaperedTreeLimb(b, new Vector3(0f, 4.25f, 0f), new Vector3( 0.62f, 6.05f, -1.85f), 0.16f, 0.08f, 6, barkWarm);
-                AppendTaperedTreeLimb(b, new Vector3(0f, 4.05f, 0f), new Vector3(-0.78f, 5.75f, -1.72f), 0.16f, 0.08f, 6, barkWarm);
+                // 4 wide-reaching boughs supporting the broad billowing umbrella canopy
+                AppendTaperedTreeLimb(b, new Vector3(0f, 3.85f, 0f), new Vector3( 2.65f, 5.75f,  0.78f), 0.20f, 0.09f, 5, barkWarm);
+                AppendTaperedTreeLimb(b, new Vector3(0f, 3.95f, 0f), new Vector3(-2.58f, 5.65f,  0.92f), 0.19f, 0.09f, 5, barkWarm);
+                AppendTaperedTreeLimb(b, new Vector3(0f, 4.05f, 0f), new Vector3( 0.88f, 5.85f, -2.55f), 0.18f, 0.09f, 5, barkWarm);
+                AppendTaperedTreeLimb(b, new Vector3(0f, 3.80f, 0f), new Vector3(-1.05f, 5.55f, -2.42f), 0.18f, 0.09f, 5, barkWarm);
 
-                Vector3 crownOrigin = new Vector3(0f, 6.35f, 0f);
-                b.AddOrganicFoliagePuff(new Vector3( 0.00f, 7.28f,  0.00f), crownOrigin, new Vector3(2.42f, 1.82f, 2.34f), rings, sectors, colLush,   0.12f, 1.1f);
-                b.AddOrganicFoliagePuff(new Vector3( 2.02f, 6.36f,  0.58f), crownOrigin, new Vector3(1.88f, 1.38f, 1.76f), rings, sectors, colMid,    0.29f, 2.3f);
-                b.AddOrganicFoliagePuff(new Vector3(-1.96f, 6.26f,  0.76f), crownOrigin, new Vector3(1.84f, 1.36f, 1.74f), rings, sectors, colMid,    0.46f, 3.7f);
-                b.AddOrganicFoliagePuff(new Vector3( 0.68f, 6.44f, -1.92f), crownOrigin, new Vector3(1.80f, 1.35f, 1.76f), rings, sectors, colDeep,   0.61f, 5.1f);
-                b.AddOrganicFoliagePuff(new Vector3(-0.88f, 6.14f, -1.78f), crownOrigin, new Vector3(1.76f, 1.30f, 1.68f), rings, sectors, colDeep,   0.75f, 6.4f);
-                b.AddOrganicFoliagePuff(new Vector3( 0.22f, 6.52f,  1.88f), crownOrigin, new Vector3(1.78f, 1.34f, 1.72f), rings, sectors, colLush,   0.88f, 7.9f);
-                b.AddOrganicFoliagePuff(new Vector3( 0.34f, 8.16f, -0.20f), crownOrigin, new Vector3(1.72f, 1.30f, 1.64f), rings, sectors, colSunlit, 0.34f, 9.2f);
-                b.AddOrganicFoliagePuff(new Vector3(-0.16f, 5.42f,  0.18f), crownOrigin, new Vector3(2.10f, 1.12f, 2.04f), rings, sectors, colShadow, 0.53f, 4.4f);
+                Vector3 crownOrigin = new Vector3(0f, 6.25f, 0f);
+                b.AddOrganicFoliagePuff(new Vector3( 0.00f, 7.25f,  0.00f), crownOrigin, new Vector3(3.35f, 2.32f, 3.25f), rings, sectors, colLush,   0.12f, 1.1f);
+                b.AddOrganicFoliagePuff(new Vector3( 2.88f, 5.95f,  0.86f), crownOrigin, new Vector3(2.68f, 1.88f, 2.52f), rings, sectors, colMid,    0.29f, 2.3f);
+                b.AddOrganicFoliagePuff(new Vector3(-2.82f, 5.85f,  1.05f), crownOrigin, new Vector3(2.62f, 1.86f, 2.48f), rings, sectors, colMid,    0.46f, 3.7f);
+                b.AddOrganicFoliagePuff(new Vector3( 1.02f, 6.08f, -2.74f), crownOrigin, new Vector3(2.58f, 1.84f, 2.52f), rings, sectors, colDeep,   0.61f, 5.1f);
+                b.AddOrganicFoliagePuff(new Vector3(-1.26f, 5.78f, -2.56f), crownOrigin, new Vector3(2.52f, 1.78f, 2.42f), rings, sectors, colDeep,   0.75f, 6.4f);
+                b.AddOrganicFoliagePuff(new Vector3( 0.34f, 6.18f,  2.68f), crownOrigin, new Vector3(2.56f, 1.84f, 2.48f), rings, sectors, colLush,   0.88f, 7.9f);
+                b.AddOrganicFoliagePuff(new Vector3( 0.42f, 8.65f, -0.26f), crownOrigin, new Vector3(2.38f, 1.72f, 2.28f), rings, sectors, colSunlit, 0.34f, 9.2f);
+                b.AddOrganicFoliagePuff(new Vector3(-1.55f, 7.75f,  0.82f), crownOrigin, new Vector3(2.10f, 1.56f, 2.04f), rings, sectors, colSunlit, 0.67f, 4.9f);
+                b.AddOrganicFoliagePuff(new Vector3(-0.18f, 4.88f,  0.22f), crownOrigin, new Vector3(2.96f, 1.52f, 2.88f), rings, sectors, colShadow, 0.53f, 4.4f);
 
                 return b.ToMesh("GhibliBroadleaf9x14_ChoChi_Mesh");
             }
 
             if (v == 1)
             {
-                // Variant 1: Tall 3-tiered Sau sau highland canopy
+                // Variant 1: Grand 3-tiered Sau sau highland billowing canopy (local spread ~4.3m, height ~11.4m)
                 Vector2[] trunkProfile =
                 {
-                    new Vector2(0.48f, -1.10f),
-                    new Vector2(0.36f, -0.10f),
-                    new Vector2(0.28f,  1.20f),
-                    new Vector2(0.22f,  3.60f),
-                    new Vector2(0.16f,  6.20f),
-                    new Vector2(0.08f,  8.15f)
+                    new Vector2(0.56f, -1.45f),
+                    new Vector2(0.42f, -0.10f),
+                    new Vector2(0.32f,  1.25f),
+                    new Vector2(0.25f,  3.75f),
+                    new Vector2(0.18f,  6.50f),
+                    new Vector2(0.09f,  8.65f)
                 };
-                b.AddLatheY(Vector3.zero, trunkProfile, 8, barkDark, barkWarm, Quaternion.Euler(1.5f, 0f, -1.2f), Vector2.zero);
+                b.AddLatheY(Vector3.zero, trunkProfile, 7, barkDark, barkWarm, Quaternion.Euler(1.5f, 0f, -1.2f), Vector2.zero);
 
-                // Ascending lateral branches for lower & middle tiers
-                AppendTaperedTreeLimb(b, new Vector3(0f, 3.65f, 0f), new Vector3( 1.48f, 4.65f,  0.42f), 0.14f, 0.06f, 5, barkWarm);
-                AppendTaperedTreeLimb(b, new Vector3(0f, 3.75f, 0f), new Vector3(-1.38f, 4.72f,  0.65f), 0.14f, 0.06f, 5, barkWarm);
-                AppendTaperedTreeLimb(b, new Vector3(0f, 3.80f, 0f), new Vector3(-0.12f, 4.78f, -1.45f), 0.13f, 0.06f, 5, barkWarm);
-                AppendTaperedTreeLimb(b, new Vector3(0f, 5.85f, 0f), new Vector3( 1.05f, 6.78f, -0.45f), 0.11f, 0.05f, 5, barkWarm);
-                AppendTaperedTreeLimb(b, new Vector3(0f, 5.95f, 0f), new Vector3(-0.98f, 6.85f,  0.52f), 0.11f, 0.05f, 5, barkWarm);
+                // Ascending lateral branches for lower & middle billowing shelves
+                AppendTaperedTreeLimb(b, new Vector3(0f, 3.55f, 0f), new Vector3( 2.05f, 4.65f,  0.58f), 0.16f, 0.07f, 5, barkWarm);
+                AppendTaperedTreeLimb(b, new Vector3(0f, 3.65f, 0f), new Vector3(-1.92f, 4.72f,  0.88f), 0.16f, 0.07f, 5, barkWarm);
+                AppendTaperedTreeLimb(b, new Vector3(0f, 3.70f, 0f), new Vector3(-0.18f, 4.78f, -1.98f), 0.15f, 0.07f, 5, barkWarm);
+                AppendTaperedTreeLimb(b, new Vector3(0f, 5.95f, 0f), new Vector3( 1.48f, 6.95f, -0.62f), 0.13f, 0.06f, 5, barkWarm);
+                AppendTaperedTreeLimb(b, new Vector3(0f, 6.05f, 0f), new Vector3(-1.38f, 7.05f,  0.72f), 0.13f, 0.06f, 5, barkWarm);
 
-                // Tier 1: Wide lower skirt shelf
-                Vector3 tier1Origin = new Vector3(0f, 4.55f, 0f);
-                b.AddOrganicFoliagePuff(new Vector3( 1.24f, 4.86f,  0.38f), tier1Origin, new Vector3(1.86f, 1.14f, 1.76f), rings, sectors, colDeep,   0.18f, 1.7f);
-                b.AddOrganicFoliagePuff(new Vector3(-1.18f, 4.92f,  0.58f), tier1Origin, new Vector3(1.82f, 1.12f, 1.74f), rings, sectors, colMid,    0.37f, 3.1f);
-                b.AddOrganicFoliagePuff(new Vector3(-0.08f, 4.96f, -1.22f), tier1Origin, new Vector3(1.80f, 1.12f, 1.72f), rings, sectors, colShadow, 0.54f, 4.8f);
+                // Tier 1: Broad lower billowing skirt shelf knitting into neighboring trees
+                Vector3 tier1Origin = new Vector3(0f, 4.60f, 0f);
+                b.AddOrganicFoliagePuff(new Vector3( 1.82f, 4.88f,  0.54f), tier1Origin, new Vector3(2.65f, 1.56f, 2.52f), rings, sectors, colDeep,   0.18f, 1.7f);
+                b.AddOrganicFoliagePuff(new Vector3(-1.74f, 4.94f,  0.82f), tier1Origin, new Vector3(2.58f, 1.54f, 2.48f), rings, sectors, colMid,    0.37f, 3.1f);
+                b.AddOrganicFoliagePuff(new Vector3(-0.14f, 4.96f, -1.78f), tier1Origin, new Vector3(2.56f, 1.52f, 2.46f), rings, sectors, colShadow, 0.54f, 4.8f);
 
-                // Tier 2: Mid-elevation highland shelf
-                Vector3 tier2Origin = new Vector3(0f, 6.72f, 0f);
-                b.AddOrganicFoliagePuff(new Vector3( 0.86f, 7.02f, -0.36f), tier2Origin, new Vector3(1.58f, 1.10f, 1.52f), rings, sectors, colMid,    0.26f, 6.2f);
-                b.AddOrganicFoliagePuff(new Vector3(-0.84f, 7.08f,  0.46f), tier2Origin, new Vector3(1.54f, 1.08f, 1.48f), rings, sectors, colLush,   0.63f, 7.5f);
-                b.AddOrganicFoliagePuff(new Vector3( 0.06f, 7.18f,  0.68f), tier2Origin, new Vector3(1.46f, 1.06f, 1.42f), rings, sectors, colLush,   0.79f, 8.9f);
+                // Tier 2: Lush mid-elevation highland billowing shelf
+                Vector3 tier2Origin = new Vector3(0f, 7.05f, 0f);
+                b.AddOrganicFoliagePuff(new Vector3( 1.24f, 7.30f, -0.52f), tier2Origin, new Vector3(2.26f, 1.52f, 2.18f), rings, sectors, colMid,    0.26f, 6.2f);
+                b.AddOrganicFoliagePuff(new Vector3(-1.20f, 7.36f,  0.64f), tier2Origin, new Vector3(2.22f, 1.48f, 2.14f), rings, sectors, colLush,   0.63f, 7.5f);
+                b.AddOrganicFoliagePuff(new Vector3( 0.12f, 7.42f,  1.05f), tier2Origin, new Vector3(2.12f, 1.44f, 2.06f), rings, sectors, colLush,   0.79f, 8.9f);
 
-                // Tier 3: Sunlit apical crown turret
-                Vector3 tier3Origin = new Vector3(0f, 8.65f, 0f);
-                b.AddOrganicFoliagePuff(new Vector3( 0.10f, 8.85f, -0.08f), tier3Origin, new Vector3(1.38f, 1.18f, 1.34f), rings, sectors, colLush,   0.42f, 2.6f);
-                b.AddOrganicFoliagePuff(new Vector3(-0.06f, 9.58f,  0.06f), tier3Origin, new Vector3(1.02f, 1.02f, 0.98f), rings, sectors, colSunlit, 0.88f, 5.9f);
+                // Tier 3: Sunlit apical crown turret creating organic highland skyline variation
+                Vector3 tier3Origin = new Vector3(0f, 9.25f, 0f);
+                b.AddOrganicFoliagePuff(new Vector3( 0.14f, 9.45f, -0.12f), tier3Origin, new Vector3(1.98f, 1.62f, 1.92f), rings, sectors, colLush,   0.42f, 2.6f);
+                b.AddOrganicFoliagePuff(new Vector3(-0.08f, 10.45f, 0.08f), tier3Origin, new Vector3(1.48f, 1.38f, 1.44f), rings, sectors, colSunlit, 0.88f, 5.9f);
 
                 return b.ToMesh("GhibliBroadleaf9x14_SauSau_Mesh");
             }
 
-            // Variant 2: Plush rounded highland Nghiến / botanical cauliflower dome
+            // Variant 2: Lush ancient Totoro/Nghiến billowing cauliflower dome (local spread ~4.5m radius)
             Vector2[] roundedTrunk =
             {
-                new Vector2(0.52f, -1.10f),
-                new Vector2(0.40f, -0.10f),
-                new Vector2(0.31f,  1.15f),
-                new Vector2(0.25f,  3.15f),
-                new Vector2(0.16f,  4.35f)
+                new Vector2(0.62f, -1.45f),
+                new Vector2(0.46f, -0.10f),
+                new Vector2(0.35f,  1.15f),
+                new Vector2(0.28f,  3.15f),
+                new Vector2(0.18f,  4.40f)
             };
-            b.AddLatheY(Vector3.zero, roundedTrunk, 8, barkDark, barkWarm, null, Vector2.zero);
-            AppendTaperedTreeLimb(b, new Vector3(0f, 3.05f, 0f), new Vector3(-0.96f, 5.55f,  0.44f), 0.20f, 0.09f, 6, barkWarm);
-            AppendTaperedTreeLimb(b, new Vector3(0f, 3.15f, 0f), new Vector3( 0.94f, 5.75f, -0.38f), 0.19f, 0.09f, 6, barkWarm);
-            AppendTaperedTreeLimb(b, new Vector3(0f, 3.45f, 0f), new Vector3( 0.18f, 5.65f,  0.98f), 0.16f, 0.08f, 6, barkWarm);
+            b.AddLatheY(Vector3.zero, roundedTrunk, 7, barkDark, barkWarm, null, Vector2.zero);
+            AppendTaperedTreeLimb(b, new Vector3(0f, 2.95f, 0f), new Vector3(-1.38f, 5.45f,  0.64f), 0.22f, 0.10f, 5, barkWarm);
+            AppendTaperedTreeLimb(b, new Vector3(0f, 3.05f, 0f), new Vector3( 1.34f, 5.65f, -0.56f), 0.21f, 0.10f, 5, barkWarm);
+            AppendTaperedTreeLimb(b, new Vector3(0f, 3.35f, 0f), new Vector3( 0.28f, 5.55f,  1.42f), 0.18f, 0.09f, 5, barkWarm);
 
-            Vector3 domeOrigin = new Vector3(0f, 6.25f, 0f);
-            b.AddOrganicFoliagePuff(new Vector3( 0.00f, 6.95f,  0.00f), domeOrigin, new Vector3(2.12f, 2.05f, 2.08f), rings, sectors, colLush,   0.15f, 1.4f);
-            b.AddOrganicFoliagePuff(new Vector3(-1.26f, 6.18f,  0.54f), domeOrigin, new Vector3(1.68f, 1.62f, 1.64f), rings, sectors, colMid,    0.33f, 2.9f);
-            b.AddOrganicFoliagePuff(new Vector3( 1.24f, 6.32f, -0.46f), domeOrigin, new Vector3(1.70f, 1.64f, 1.66f), rings, sectors, colMid,    0.51f, 4.3f);
-            b.AddOrganicFoliagePuff(new Vector3( 0.24f, 6.24f,  1.28f), domeOrigin, new Vector3(1.64f, 1.56f, 1.62f), rings, sectors, colLush,   0.67f, 5.8f);
-            b.AddOrganicFoliagePuff(new Vector3(-0.22f, 6.08f, -1.26f), domeOrigin, new Vector3(1.62f, 1.52f, 1.58f), rings, sectors, colDeep,   0.82f, 7.1f);
-            b.AddOrganicFoliagePuff(new Vector3( 0.18f, 8.08f,  0.12f), domeOrigin, new Vector3(1.52f, 1.44f, 1.48f), rings, sectors, colSunlit, 0.44f, 8.6f);
-            b.AddOrganicFoliagePuff(new Vector3( 0.00f, 5.18f,  0.04f), domeOrigin, new Vector3(1.84f, 1.18f, 1.80f), domeOrigin.y > 0f ? rings : 9, sectors, colShadow, 0.91f, 3.5f);
+            Vector3 domeOrigin = new Vector3(0f, 6.20f, 0f);
+            b.AddOrganicFoliagePuff(new Vector3( 0.00f, 7.05f,  0.00f), domeOrigin, new Vector3(3.05f, 2.65f, 2.98f), rings, sectors, colLush,   0.15f, 1.4f);
+            b.AddOrganicFoliagePuff(new Vector3(-1.92f, 5.95f,  0.84f), domeOrigin, new Vector3(2.44f, 2.12f, 2.38f), rings, sectors, colMid,    0.33f, 2.9f);
+            b.AddOrganicFoliagePuff(new Vector3( 1.88f, 6.12f, -0.72f), domeOrigin, new Vector3(2.46f, 2.14f, 2.40f), rings, sectors, colMid,    0.51f, 4.3f);
+            b.AddOrganicFoliagePuff(new Vector3( 0.36f, 6.02f,  1.92f), domeOrigin, new Vector3(2.38f, 2.04f, 2.34f), rings, sectors, colLush,   0.67f, 5.8f);
+            b.AddOrganicFoliagePuff(new Vector3(-0.34f, 5.85f, -1.88f), domeOrigin, new Vector3(2.34f, 1.98f, 2.28f), rings, sectors, colDeep,   0.82f, 7.1f);
+            b.AddOrganicFoliagePuff(new Vector3( 0.26f, 8.65f,  0.18f), domeOrigin, new Vector3(2.18f, 1.88f, 2.12f), rings, sectors, colSunlit, 0.44f, 8.6f);
+            b.AddOrganicFoliagePuff(new Vector3(-1.12f, 7.65f, -0.68f), domeOrigin, new Vector3(1.96f, 1.68f, 1.92f), rings, sectors, colSunlit, 0.59f, 6.2f);
+            b.AddOrganicFoliagePuff(new Vector3( 0.00f, 4.78f,  0.06f), domeOrigin, new Vector3(2.68f, 1.56f, 2.62f), rings, sectors, colShadow, 0.91f, 3.5f);
 
             return b.ToMesh("GhibliBroadleaf9x14_Rounded_Mesh");
         }
 
         /// <summary>
-        /// Synthesizes a smooth 9x14 crown-normal-baked Northwest Vietnam Hoa Ban (Bauhinia variegata)
-        /// rounded flowering highland tree with pale warm bark, forked boughs, blush-ivory &amp; orchid-pink
-        /// blossom puffs, and fresh spring leaf accents.
+        /// Synthesizes a smooth 7x12 crown-normal-baked Northwest Vietnam Hoa Ban (Bauhinia variegata)
+        /// lush flowering highland tree scaled to weave organically into the grand overlapping forest blanket.
         /// </summary>
         public static Mesh BuildHoaBanSmoothTreeMesh()
         {
@@ -3244,40 +3362,40 @@ namespace FreeGuy.World
             Color32 petalIvory = GhibliMeshBuilder.Hex("#fdeff5");
             Color32 petalBlush = GhibliMeshBuilder.Hex("#f5d4e2");
             Color32 petalMauve = GhibliMeshBuilder.Hex("#e5b8cf");
-            Color32 springLeaf = GhibliMeshBuilder.Hex("#74b649");
+            Color32 springLeaf = GhibliMeshBuilder.Hex("#6bb245");
 
-            const int rings = 9;
-            const int sectors = 14;
+            const int rings = 7;
+            const int sectors = 12;
 
             Vector2[] trunkProfile =
             {
-                new Vector2(0.46f, -1.05f),
-                new Vector2(0.35f, -0.10f),
-                new Vector2(0.27f,  1.10f),
-                new Vector2(0.21f,  2.95f),
-                new Vector2(0.14f,  4.25f)
+                new Vector2(0.54f, -1.35f),
+                new Vector2(0.40f, -0.10f),
+                new Vector2(0.31f,  1.10f),
+                new Vector2(0.24f,  2.95f),
+                new Vector2(0.16f,  4.30f)
             };
-            b.AddLatheY(Vector3.zero, trunkProfile, 8, barkBase, barkLight, Quaternion.Euler(2.0f, 0f, 1.5f), Vector2.zero);
+            b.AddLatheY(Vector3.zero, trunkProfile, 7, barkBase, barkLight, Quaternion.Euler(2.0f, 0f, 1.5f), Vector2.zero);
 
-            AppendTaperedTreeLimb(b, new Vector3(0f, 2.85f, 0f), new Vector3( 1.38f, 5.35f,  0.48f), 0.16f, 0.07f, 6, barkLight);
-            AppendTaperedTreeLimb(b, new Vector3(0f, 2.95f, 0f), new Vector3(-1.32f, 5.25f,  0.56f), 0.16f, 0.07f, 6, barkLight);
-            AppendTaperedTreeLimb(b, new Vector3(0f, 3.15f, 0f), new Vector3( 0.12f, 5.45f, -1.34f), 0.15f, 0.07f, 6, barkLight);
+            AppendTaperedTreeLimb(b, new Vector3(0f, 2.85f, 0f), new Vector3( 1.92f, 5.45f,  0.68f), 0.18f, 0.08f, 5, barkLight);
+            AppendTaperedTreeLimb(b, new Vector3(0f, 2.95f, 0f), new Vector3(-1.84f, 5.35f,  0.78f), 0.18f, 0.08f, 5, barkLight);
+            AppendTaperedTreeLimb(b, new Vector3(0f, 3.15f, 0f), new Vector3( 0.18f, 5.55f, -1.88f), 0.17f, 0.08f, 5, barkLight);
 
-            Vector3 crownOrigin = new Vector3(0f, 6.15f, 0f);
-            b.AddOrganicFoliagePuff(new Vector3( 0.00f, 6.86f,  0.00f), crownOrigin, new Vector3(2.08f, 1.88f, 2.02f), rings, sectors, petalBlush, 0.14f, 1.9f);
-            b.AddOrganicFoliagePuff(new Vector3( 1.44f, 6.08f,  0.52f), crownOrigin, new Vector3(1.62f, 1.44f, 1.56f), rings, sectors, petalIvory, 0.31f, 3.4f);
-            b.AddOrganicFoliagePuff(new Vector3(-1.38f, 5.98f,  0.60f), crownOrigin, new Vector3(1.60f, 1.42f, 1.54f), rings, sectors, petalBlush, 0.48f, 4.9f);
-            b.AddOrganicFoliagePuff(new Vector3( 0.16f, 6.12f, -1.42f), crownOrigin, new Vector3(1.58f, 1.40f, 1.54f), rings, sectors, petalMauve, 0.64f, 6.3f);
-            b.AddOrganicFoliagePuff(new Vector3(-0.18f, 6.18f,  1.36f), crownOrigin, new Vector3(1.56f, 1.38f, 1.50f), rings, sectors, petalBlush, 0.78f, 7.8f);
-            b.AddOrganicFoliagePuff(new Vector3( 0.20f, 7.88f, -0.12f), crownOrigin, new Vector3(1.48f, 1.32f, 1.44f), rings, sectors, petalIvory, 0.39f, 9.1f);
-            b.AddOrganicFoliagePuff(new Vector3(-0.56f, 5.18f, -0.34f), crownOrigin, new Vector3(1.42f, 1.06f, 1.38f), rings, sectors, springLeaf, 0.86f, 2.7f);
-            b.AddOrganicFoliagePuff(new Vector3( 0.64f, 5.22f,  0.42f), crownOrigin, new Vector3(1.38f, 1.04f, 1.34f), rings, sectors, petalMauve, 0.93f, 5.2f);
+            Vector3 crownOrigin = new Vector3(0f, 6.25f, 0f);
+            b.AddOrganicFoliagePuff(new Vector3( 0.00f, 7.05f,  0.00f), crownOrigin, new Vector3(2.92f, 2.48f, 2.84f), rings, sectors, petalBlush, 0.14f, 1.9f);
+            b.AddOrganicFoliagePuff(new Vector3( 2.04f, 6.08f,  0.74f), crownOrigin, new Vector3(2.28f, 1.92f, 2.20f), rings, sectors, petalIvory, 0.31f, 3.4f);
+            b.AddOrganicFoliagePuff(new Vector3(-1.96f, 5.98f,  0.86f), crownOrigin, new Vector3(2.24f, 1.88f, 2.16f), rings, sectors, petalBlush, 0.48f, 4.9f);
+            b.AddOrganicFoliagePuff(new Vector3( 0.24f, 6.12f, -2.02f), crownOrigin, new Vector3(2.22f, 1.86f, 2.16f), rings, sectors, petalMauve, 0.64f, 6.3f);
+            b.AddOrganicFoliagePuff(new Vector3(-0.26f, 6.18f,  1.94f), crownOrigin, new Vector3(2.20f, 1.84f, 2.12f), rings, sectors, petalBlush, 0.78f, 7.8f);
+            b.AddOrganicFoliagePuff(new Vector3( 0.28f, 8.42f, -0.18f), crownOrigin, new Vector3(2.08f, 1.78f, 2.02f), rings, sectors, petalIvory, 0.39f, 9.1f);
+            b.AddOrganicFoliagePuff(new Vector3(-0.80f, 5.05f, -0.48f), crownOrigin, new Vector3(2.02f, 1.44f, 1.96f), rings, sectors, springLeaf, 0.86f, 2.7f);
+            b.AddOrganicFoliagePuff(new Vector3( 0.90f, 5.10f,  0.60f), crownOrigin, new Vector3(1.96f, 1.40f, 1.90f), rings, sectors, petalMauve, 0.93f, 5.2f);
 
             return b.ToMesh("GhibliHoaBan9x14_Mesh");
         }
 
         /// <summary>
-        /// Compact 6x10 crown-normal-baked LOD1 silhouettes matched 1:1 to the 3 LOD0 broadleaf variants &amp; Hoa Ban.
+        /// Compact 5x9 crown-normal-baked LOD1 silhouettes matched 1:1 to the 3 grand LOD0 broadleaf variants &amp; Hoa Ban.
         /// </summary>
         public static Mesh BuildBroadleafTreeLod1SmoothMesh(int variant, bool floweringHoaBan = false)
         {
@@ -3285,48 +3403,48 @@ namespace FreeGuy.World
             GhibliMeshBuilder b = new GhibliMeshBuilder();
 
             Color32 barkCol = floweringHoaBan ? GhibliMeshBuilder.Hex("#6d5a4e") : GhibliMeshBuilder.Hex("#564030");
-            Color32 colLow  = floweringHoaBan ? GhibliMeshBuilder.Hex("#e5b8cf") : GhibliMeshBuilder.Hex("#327e3a");
-            Color32 colMid  = floweringHoaBan ? GhibliMeshBuilder.Hex("#f5d4e2") : GhibliMeshBuilder.Hex("#499d3e");
-            Color32 colTop  = floweringHoaBan ? GhibliMeshBuilder.Hex("#fdeff5") : GhibliMeshBuilder.Hex("#68bd45");
+            Color32 colLow  = floweringHoaBan ? GhibliMeshBuilder.Hex("#e5b8cf") : GhibliMeshBuilder.Hex("#2e7939");
+            Color32 colMid  = floweringHoaBan ? GhibliMeshBuilder.Hex("#f5d4e2") : GhibliMeshBuilder.Hex("#479d3e");
+            Color32 colTop  = floweringHoaBan ? GhibliMeshBuilder.Hex("#fdeff5") : GhibliMeshBuilder.Hex("#6fc549");
 
-            const int rings = 6;
-            const int sectors = 10;
+            const int rings = 5;
+            const int sectors = 9;
 
-            b.AddCylinderY(new Vector3(0f, -0.95f, 0f), (v == 1 && !floweringHoaBan) ? 7.6f : 5.8f, 0.42f, 0.14f, 6, barkCol);
+            b.AddCylinderY(new Vector3(0f, -1.25f, 0f), (v == 1 && !floweringHoaBan) ? 8.2f : 6.0f, 0.48f, 0.16f, 6, barkCol);
 
             if (floweringHoaBan)
             {
-                Vector3 c = new Vector3(0f, 6.15f, 0f);
-                b.AddOrganicFoliagePuff(new Vector3( 0.00f, 6.65f,  0.00f), c, new Vector3(2.38f, 1.95f, 2.32f), rings, sectors, colMid, 0.22f, 1.9f);
-                b.AddOrganicFoliagePuff(new Vector3( 1.15f, 6.05f,  0.42f), c, new Vector3(1.72f, 1.45f, 1.66f), rings, sectors, colLow, 0.54f, 4.1f);
-                b.AddOrganicFoliagePuff(new Vector3(-1.08f, 6.10f, -0.38f), c, new Vector3(1.70f, 1.44f, 1.64f), rings, sectors, colMid, 0.76f, 6.3f);
-                b.AddOrganicFoliagePuff(new Vector3( 0.14f, 7.75f, -0.08f), c, new Vector3(1.56f, 1.32f, 1.52f), rings, sectors, colTop, 0.38f, 8.5f);
+                Vector3 c = new Vector3(0f, 6.25f, 0f);
+                b.AddOrganicFoliagePuff(new Vector3( 0.00f, 6.85f,  0.00f), c, new Vector3(3.38f, 2.60f, 3.30f), rings, sectors, colMid, 0.22f, 1.9f);
+                b.AddOrganicFoliagePuff(new Vector3( 1.68f, 6.05f,  0.62f), c, new Vector3(2.42f, 1.96f, 2.34f), rings, sectors, colLow, 0.54f, 4.1f);
+                b.AddOrganicFoliagePuff(new Vector3(-1.58f, 6.10f, -0.54f), c, new Vector3(2.38f, 1.94f, 2.30f), rings, sectors, colMid, 0.76f, 6.3f);
+                b.AddOrganicFoliagePuff(new Vector3( 0.20f, 8.35f, -0.12f), c, new Vector3(2.18f, 1.78f, 2.12f), rings, sectors, colTop, 0.38f, 8.5f);
                 return b.ToMesh("GhibliHoaBanLod1_Mesh");
             }
 
             if (v == 0)
             {
-                Vector3 c = new Vector3(0f, 6.35f, 0f);
-                b.AddOrganicFoliagePuff(new Vector3( 0.00f, 6.95f,  0.00f), c, new Vector3(2.85f, 1.88f, 2.75f), rings, sectors, colMid, 0.20f, 1.2f);
-                b.AddOrganicFoliagePuff(new Vector3( 1.55f, 6.28f,  0.48f), c, new Vector3(1.92f, 1.38f, 1.82f), rings, sectors, colLow, 0.52f, 3.6f);
-                b.AddOrganicFoliagePuff(new Vector3(-1.52f, 6.24f, -0.44f), c, new Vector3(1.90f, 1.36f, 1.80f), rings, sectors, colLow, 0.74f, 5.9f);
-                b.AddOrganicFoliagePuff(new Vector3( 0.24f, 8.05f, -0.15f), c, new Vector3(1.78f, 1.32f, 1.72f), rings, sectors, colTop, 0.38f, 8.1f);
+                Vector3 c = new Vector3(0f, 6.25f, 0f);
+                b.AddOrganicFoliagePuff(new Vector3( 0.00f, 7.00f,  0.00f), c, new Vector3(4.05f, 2.48f, 3.92f), rings, sectors, colMid, 0.20f, 1.2f);
+                b.AddOrganicFoliagePuff(new Vector3( 2.25f, 5.95f,  0.70f), c, new Vector3(2.74f, 1.88f, 2.60f), rings, sectors, colLow, 0.52f, 3.6f);
+                b.AddOrganicFoliagePuff(new Vector3(-2.18f, 5.90f, -0.64f), c, new Vector3(2.70f, 1.86f, 2.56f), rings, sectors, colLow, 0.74f, 5.9f);
+                b.AddOrganicFoliagePuff(new Vector3( 0.32f, 8.55f, -0.22f), c, new Vector3(2.48f, 1.76f, 2.40f), rings, sectors, colTop, 0.38f, 8.1f);
                 return b.ToMesh("GhibliBroadleafLod1_ChoChi_Mesh");
             }
 
             if (v == 1)
             {
-                b.AddOrganicFoliagePuff(new Vector3(0.00f, 4.88f, 0.00f), new Vector3(0f, 4.55f, 0f), new Vector3(2.48f, 1.22f, 2.40f), rings, sectors, colLow, 0.24f, 2.1f);
-                b.AddOrganicFoliagePuff(new Vector3(0.04f, 7.05f, 0.02f), new Vector3(0f, 6.72f, 0f), new Vector3(1.98f, 1.16f, 1.92f), rings, sectors, colMid, 0.58f, 5.4f);
-                b.AddOrganicFoliagePuff(new Vector3(0.00f, 9.05f, 0.00f), new Vector3(0f, 8.65f, 0f), new Vector3(1.42f, 1.26f, 1.38f), rings, sectors, colTop, 0.84f, 7.9f);
+                b.AddOrganicFoliagePuff(new Vector3(0.00f, 4.90f, 0.00f), new Vector3(0f, 4.60f, 0f), new Vector3(3.52f, 1.66f, 3.42f), rings, sectors, colLow, 0.24f, 2.1f);
+                b.AddOrganicFoliagePuff(new Vector3(0.06f, 7.35f, 0.04f), new Vector3(0f, 7.05f, 0f), new Vector3(2.82f, 1.58f, 2.74f), rings, sectors, colMid, 0.58f, 5.4f);
+                b.AddOrganicFoliagePuff(new Vector3(0.00f, 9.75f, 0.00f), new Vector3(0f, 9.25f, 0f), new Vector3(2.04f, 1.70f, 1.98f), rings, sectors, colTop, 0.84f, 7.9f);
                 return b.ToMesh("GhibliBroadleafLod1_SauSau_Mesh");
             }
 
-            Vector3 dc = new Vector3(0f, 6.25f, 0f);
-            b.AddOrganicFoliagePuff(new Vector3( 0.00f, 6.75f,  0.00f), dc, new Vector3(2.42f, 2.12f, 2.38f), rings, sectors, colMid, 0.25f, 1.8f);
-            b.AddOrganicFoliagePuff(new Vector3(-0.98f, 6.08f,  0.44f), dc, new Vector3(1.72f, 1.56f, 1.68f), rings, sectors, colLow, 0.58f, 4.7f);
-            b.AddOrganicFoliagePuff(new Vector3( 0.96f, 6.22f, -0.38f), dc, new Vector3(1.74f, 1.58f, 1.70f), rings, sectors, colMid, 0.77f, 6.9f);
-            b.AddOrganicFoliagePuff(new Vector3( 0.14f, 7.96f,  0.08f), dc, new Vector3(1.56f, 1.42f, 1.52f), rings, sectors, colTop, 0.42f, 8.8f);
+            Vector3 dc = new Vector3(0f, 6.20f, 0f);
+            b.AddOrganicFoliagePuff(new Vector3( 0.00f, 6.95f,  0.00f), dc, new Vector3(3.48f, 2.76f, 3.42f), rings, sectors, colMid, 0.25f, 1.8f);
+            b.AddOrganicFoliagePuff(new Vector3(-1.46f, 5.95f,  0.66f), dc, new Vector3(2.48f, 2.08f, 2.42f), rings, sectors, colLow, 0.58f, 4.7f);
+            b.AddOrganicFoliagePuff(new Vector3( 1.42f, 6.10f, -0.56f), dc, new Vector3(2.50f, 2.10f, 2.44f), rings, sectors, colMid, 0.77f, 6.9f);
+            b.AddOrganicFoliagePuff(new Vector3( 0.20f, 8.55f,  0.12f), dc, new Vector3(2.24f, 1.88f, 2.18f), rings, sectors, colTop, 0.42f, 8.8f);
             return b.ToMesh("GhibliBroadleafLod1_Rounded_Mesh");
         }
 
@@ -4422,25 +4540,26 @@ namespace FreeGuy.World
             return new Vector4(lin.r, lin.g, lin.b, 0.85f + h2 * 0.25f);
         }
 
-        private static Vector4 ComputeBroadleafTintLinear(float h1, float h2, float h3, float marginBand, float heightAboveWater)
+        private static Vector4 ComputeBroadleafTintLinear(float h1, float h2, float h3, float groveMacro, float marginBand, float heightAboveWater)
         {
             // Occasional warm golden-amber Northern Vietnam Sau sau (Liquidambar) autumn-gold crown accent
-            if (h3 > 0.92f && (marginBand > 0.16f || heightAboveWater > 18.0f))
+            if (h3 > 0.93f && (marginBand > 0.16f || heightAboveWater > 18.0f))
             {
                 return Vector4.Lerp(new Vector4(1.22f, 0.98f, 0.62f, 1f), new Vector4(1.16f, 0.84f, 0.54f, 1f), h2 * 0.55f);
             }
-            // Sunlit lime-gold Kazuo Oga crown tops
-            if (h1 > 0.70f)
+            float canopyHue = Mathf.Clamp01(groveMacro * 0.56f + h1 * 0.44f);
+            // Sunlit chartreuse-emerald Kazuo Oga canopy crowns
+            if (canopyHue > 0.66f)
             {
-                return Vector4.Lerp(new Vector4(1.02f, 1.06f, 0.88f, 1f), new Vector4(1.12f, 1.12f, 0.82f, 1f), h2);
+                return Vector4.Lerp(new Vector4(1.00f, 1.08f, 0.84f, 1f), new Vector4(1.14f, 1.14f, 0.78f, 1f), h2);
             }
-            // Lush mid-emerald canopy
-            if (h1 > 0.32f)
+            // Lush vibrant emerald mid-canopy blanket
+            if (canopyHue > 0.34f)
             {
-                return Vector4.Lerp(new Vector4(0.92f, 1.00f, 0.92f, 1f), new Vector4(1.02f, 1.05f, 0.92f, 1f), h2);
+                return Vector4.Lerp(new Vector4(0.88f, 1.00f, 0.88f, 1f), new Vector4(1.02f, 1.06f, 0.88f, 1f), h2);
             }
-            // Cool viridian valley depth
-            return Vector4.Lerp(new Vector4(0.82f, 0.94f, 0.95f, 1f), new Vector4(0.90f, 0.98f, 0.92f, 1f), h2);
+            // Deep cool viridian valley depth (creates rich painterly Totoro/Mononoke canopy tonal layering!)
+            return Vector4.Lerp(new Vector4(0.76f, 0.92f, 0.92f, 1f), new Vector4(0.88f, 0.98f, 0.90f, 1f), h2);
         }
 
         private static Vector4 ComputeHoaBanTintLinear(float h1, float h3)
@@ -4814,7 +4933,7 @@ namespace FreeGuy.World
                     bool isDamCrest = road.id != null && road.id.Contains("dam_crest");
                     bool isRuralAccess = road.width_m <= 6.2f;
                     float halfW = Mathf.Max(3.0f, road.width_m * 0.5f);
-                    float clearTree = isDamCrest ? 54.0f : (halfW + 6.4f);
+                    float clearTree = isDamCrest ? 54.0f : (halfW + 9.2f);
                     float clearGrass = isDamCrest ? 44.0f : (isRuralAccess ? 2.15f : (halfW + 1.35f));
 
                     for (int i = 0; i < road.knots.Length - 1; i++)
@@ -4826,7 +4945,7 @@ namespace FreeGuy.World
                             list,
                             a,
                             b,
-                            onDamSpan ? clearTree : (halfW + 6.4f),
+                            onDamSpan ? clearTree : (halfW + 9.2f),
                             onDamSpan ? clearGrass : (isRuralAccess ? 2.15f : (halfW + 1.35f)));
                     }
                 }
@@ -4838,11 +4957,12 @@ namespace FreeGuy.World
                 Vector2[] poly = CountryLanePolylinesXZ[lp];
                 for (int i = 0; i < poly.Length - 1; i++)
                 {
-                    AppendSegment2D(list, poly[i], poly[i + 1], 7.5f, 1.95f);
+                    AppendSegment2D(list, poly[i], poly[i + 1], 9.8f, 1.95f);
                 }
             }
 
             // 2. NW 4-Bay Spillway Headworks -> Inclined Chute -> Ski-Jump Plunge Pool -> Tailrace Channel
+            //    Narrowed cleanly to the chute, modest rock-cut shoulder & low shoreline revetment so natural forest frames the NW hillside!
             Vector2 weirXZ = new Vector2(-103.02f, 154.59f);
             Vector2 chuteEndXZ = new Vector2(-176.94f, 36.22f);
             Vector2 plungeXZ = new Vector2(-219.63f, -63.18f);
@@ -4858,8 +4978,8 @@ namespace FreeGuy.World
                 if (manifest.spillway.tailrace_merge_xz != null && manifest.spillway.tailrace_merge_xz.Length >= 2)
                     mergeXZ = new Vector2(manifest.spillway.tailrace_merge_xz[0], manifest.spillway.tailrace_merge_xz[1]);
             }
-            AppendSegment2D(list, weirXZ, chuteEndXZ, 56.0f, 56.0f);
-            AppendSegment2D(list, chuteEndXZ, plungeXZ, 56.0f, 56.0f);
+            AppendSegment2D(list, weirXZ, chuteEndXZ, 50.0f, 50.0f);
+            AppendSegment2D(list, chuteEndXZ, plungeXZ, 54.0f, 54.0f);
             AppendSegment2D(list, plungeXZ, mergeXZ, 36.0f, 32.0f);
 
             // 3. Camera Preset Foreground Sightline Corridors (18.5m tree/banana/boulder clearance; keeps meadow grass & wildflowers!)
@@ -4905,7 +5025,7 @@ namespace FreeGuy.World
 
                     float fpX = (lm.footprint_m != null && lm.footprint_m.Length > 0) ? lm.footprint_m[0] : 16f;
                     float fpZ = (lm.footprint_m != null && lm.footprint_m.Length > 1) ? lm.footprint_m[1] : 16f;
-                    float rTree = Mathf.Clamp(Mathf.Max(fpX, fpZ) * 0.52f + 4.5f, 12f, 44f);
+                    float rTree = Mathf.Clamp(Mathf.Max(fpX, fpZ) * 0.56f + 7.5f, 15.5f, 48.0f);
                     float rGrass = Mathf.Clamp(Mathf.Min(fpX, fpZ) * 0.46f + 1.5f, 8f, 28f);
 
                     // Keep grass & wildflowers closer around Tày stilt houses so sunlit meadow lawn reaches up to the stilts
@@ -4923,11 +5043,11 @@ namespace FreeGuy.World
                 }
             }
 
-            // Open Sunlit Tày Foothill Craft Courtyard (42m tree/banana-free lawn covering all 5 craft stations!)
+            // Open Sunlit Tày Foothill Craft Courtyard (45m tree/banana-free lawn covering all 5 craft stations!)
             list.Add(new ExclusionCircle2D
             {
                 Center = new Vector2(-596.0f, -254.0f),
-                RadiusTreeSq = 42.0f * 42.0f,
+                RadiusTreeSq = 45.0f * 45.0f,
                 RadiusGrassSq = 0.0f
             });
 
@@ -4946,7 +5066,7 @@ namespace FreeGuy.World
                 list.Add(new ExclusionCircle2D
                 {
                     Center = craftPavilions[i],
-                    RadiusTreeSq = 18.0f * 18.0f,
+                    RadiusTreeSq = 21.0f * 21.0f,
                     RadiusGrassSq = padGrassR * padGrassR
                 });
             }
@@ -4955,7 +5075,7 @@ namespace FreeGuy.World
             list.Add(new ExclusionCircle2D
             {
                 Center = new Vector2(-491.63f, -380.42f),
-                RadiusTreeSq = 22.0f * 22.0f,
+                RadiusTreeSq = 25.0f * 25.0f,
                 RadiusGrassSq = 11.8f * 11.8f
             });
             list.Add(new ExclusionCircle2D
@@ -4971,6 +5091,24 @@ namespace FreeGuy.World
                 RadiusGrassSq = 0.0f
             });
 
+            // 4 Vivid Koi & Clear Spring Ponds (keep oversized overlapping canopies framing the ponds without swallowing them!)
+            Vector2[] vividPondSpots =
+            {
+                new Vector2(-529.5f, -399.5f),
+                new Vector2(-620.5f, -214.0f),
+                new Vector2(-614.4f, -288.9f),
+                new Vector2(-592.0f, -488.5f)
+            };
+            for (int i = 0; i < vividPondSpots.Length; i++)
+            {
+                list.Add(new ExclusionCircle2D
+                {
+                    Center = vividPondSpots[i],
+                    RadiusTreeSq = 18.5f * 18.5f,
+                    RadiusGrassSq = 0.0f
+                });
+            }
+
             // 3 Cọn Nước Bamboo Waterwheel stations (synced to GetSongGamWaterwheelPlacements + riverside Cọn Nước pair)
             Vector2[] waterwheelSpots =
             {
@@ -4985,7 +5123,7 @@ namespace FreeGuy.World
                 list.Add(new ExclusionCircle2D
                 {
                     Center = waterwheelSpots[i],
-                    RadiusTreeSq = 12.5f * 12.5f,
+                    RadiusTreeSq = 14.5f * 14.5f,
                     RadiusGrassSq = 5.5f * 5.5f
                 });
             }
