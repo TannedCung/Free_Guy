@@ -202,9 +202,53 @@ describe('GhibliPostProcessing — Selective HDR Bloom & Kazuo Oga Filmic Grade'
     expect(toggleMock.setRenderTargetSpy).not.toHaveBeenCalled()
     togglePost.setQualityTier('high', false)
     expect(togglePost.isComposerActive()).toBe(true)
+    toggleMock.renderSpy.mockClear()
+    toggleMock.setRenderTargetSpy.mockClear()
     togglePost.render()
+    // Fused pipeline: 1 scene + 7 quarter-res Dual-Kawase bloom + 1 fused Grade/ACES/sRGB output = 9 renders
+    expect(toggleMock.renderSpy).toHaveBeenCalledTimes(9)
     expect(toggleMock.setRenderTargetSpy).toHaveBeenCalled()
     togglePost.dispose()
+
+    // 6. Decoupled internalPixelRatio & AMD CAS sharpening (strictly disabled on capture mode)
+    const casMock = createMockWebGLRenderer()
+    const casPost = createGhibliPostProcessing({
+      renderer: casMock.renderer,
+      scene,
+      camera,
+      width: 1920,
+      height: 1200,
+      pixelRatio: 1.5,
+      internalPixelRatio: 1.1,
+      casSharpness: 0.55,
+      initialTier: 'high',
+      isConstrainedGpu: false,
+      isCaptureMode: false,
+      useMsaa: false,
+    })
+    expect(casPost.isComposerActive()).toBe(true)
+    expect(casPost.getInternalPixelRatio()).toBeCloseTo(1.1, 4)
+    expect(casPost.getCasSharpness()).toBeCloseTo(0.55, 4)
+    casPost.setSize(1920, 1200, 1.5, 1.0, 0.4)
+    expect(casPost.getInternalPixelRatio()).toBeCloseTo(1.0, 4)
+    expect(casPost.getCasSharpness()).toBeCloseTo(0.4, 4)
+    casPost.dispose()
+
+    const capCasMock = createMockWebGLRenderer()
+    const capCasPost = createGhibliPostProcessing({
+      renderer: capCasMock.renderer,
+      scene,
+      camera,
+      width: 1280,
+      height: 720,
+      pixelRatio: 1.0,
+      internalPixelRatio: 1.0,
+      casSharpness: 0.75,
+      initialTier: 'high',
+      isCaptureMode: true,
+    })
+    expect(capCasPost.getCasSharpness()).toBe(0)
+    capCasPost.dispose()
   })
 
   it('modulates selective HDR bloom, cool-indigo vignette, and lightning boost across diurnal presets', () => {

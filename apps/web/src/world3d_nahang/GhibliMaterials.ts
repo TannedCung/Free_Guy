@@ -500,20 +500,24 @@ vec3 computeGhibliTerminatorAndShadowLift(
     warmBand = vec3(1.0, 0.68, 0.38) * halftoneTerm * (terminatorStrength * 0.65) * (0.35 + 0.65 * baseAlbedo);
   }
 
-  // 3. Generous cool sky-cerulean / periwinkle gouache fill lift on shaded vertical walls & hillsides
-  //    Prevents shaded Powerhouse concrete & stilt timber walls from turning muddy dark brown!
-  float shadowMask = smoothstep(0.22, -0.26, ndl);
-  vec3 skyCerulean = mix(vec3(0.22, 0.52, 0.72), mix(uSkyZenithColor, uSkyHorizonColor, 0.38), 0.58);
-  float lowSunContrast = 1.0 + 0.36 * clamp(1.0 - abs(uDayFactor - 0.60) * 2.2, 0.0, 1.0);
-  // Daytime fill 0.24-0.30 scaled cleanly by uDayFactor, with soft moonlit cobalt lift at night
-  float fillAmount = mix(0.08, 0.24 + shadowLiftStrength * 0.28, uDayFactor) * lowSunContrast;
-  vec3 liftedAlbedo = mix(vec3(0.46, 0.58, 0.68), baseAlbedo * vec3(0.84, 1.06, 1.24), 0.66);
-  vec3 coolShadow = skyCerulean * liftedAlbedo * shadowMask * fillAmount;
+  // 3. Refined Kazuo Oga slate-indigo shadow lift on shaded vertical walls & hillsides
+  //    Preserves warm umber/terracotta shadow richness on timber, thatch & stone without cyan tinting!
+  float shadowMask = smoothstep(0.20, -0.28, ndl);
+  vec3 ogaSlateIndigo = mix(
+    vec3(0.18, 0.30, 0.52),
+    mix(uSkyZenithColor, uSkyHorizonColor, 0.25) * vec3(0.76, 0.84, 1.02),
+    0.34
+  );
+  float lowSunContrast = 1.0 + 0.28 * clamp(1.0 - abs(uDayFactor - 0.60) * 2.2, 0.0, 1.0);
+  // Daytime fill scaled cleanly by uDayFactor, with calm deep moonlit indigo lift at night
+  float fillAmount = mix(0.055, 0.155 + shadowLiftStrength * 0.22, uDayFactor) * lowSunContrast;
+  vec3 liftedAlbedo = mix(vec3(0.30, 0.34, 0.42), baseAlbedo * vec3(0.97, 0.98, 1.03), 0.78);
+  vec3 coolShadow = ogaSlateIndigo * liftedAlbedo * shadowMask * fillAmount;
 
   return celHighlight + warmBand + coolShadow;
 }
 
-// Lifts cast tree/cliff/building shadows toward luminous Ghibli cerulean-cobalt / viridian-teal (#2a6c72 / #357482)
+// Lifts cast tree/cliff/building shadows toward refined Kazuo Oga slate-indigo (preserving warm wood/thatch)
 vec3 applyGhibliCastShadowCoolTint(
   vec3 outgoingRadiance,
   vec3 directDiffuse,
@@ -524,12 +528,12 @@ vec3 applyGhibliCastShadowCoolTint(
   float castShadowMask = (1.0 - smoothstep(0.008, 0.14, directLum)) * uDayFactor;
   if (castShadowMask <= 0.001) return outgoingRadiance;
 
-  // Cool cerulean-teal gouache shadow wash (#2a6c72 -> #357482)
-  vec3 coolTealWash = mix(vec3(0.038, 0.165, 0.195), vec3(0.058, 0.205, 0.265), 0.52);
-  vec3 skyLift = mix(coolTealWash, uSkyZenithColor * 0.28, 0.32);
-  vec3 targetShadow = skyLift * (0.42 + 0.88 * baseAlbedo) + outgoingRadiance * vec3(0.72, 0.96, 1.14);
+  // Refined Kazuo Oga slate-indigo wash (replaces overly aqua-cyan cast shadows)
+  vec3 slateIndigoWash = vec3(0.055, 0.095, 0.175);
+  vec3 skyLift = mix(slateIndigoWash, uSkyZenithColor * vec3(0.18, 0.22, 0.30), 0.28);
+  vec3 targetShadow = skyLift * (0.34 + 0.82 * baseAlbedo) + outgoingRadiance * vec3(0.88, 0.93, 1.05);
 
-  return mix(outgoingRadiance, max(outgoingRadiance * vec3(0.78, 0.98, 1.12), targetShadow), castShadowMask * strength);
+  return mix(outgoingRadiance, max(outgoingRadiance * vec3(0.90, 0.94, 1.04), targetShadow), castShadowMask * strength);
 }
 
 vec3 applyGhibliAerialPerspective(vec3 litRadiance, vec3 worldPos, float mistScale) {
@@ -553,20 +557,27 @@ vec3 applyGhibliAerialPerspective(vec3 litRadiance, vec3 worldPos, float mistSca
   float totalMist = clamp(farAerial + valleyMist * (1.0 - farAerial), 0.0, 0.92);
   if (totalMist <= 0.001) return litRadiance;
 
-  // Warm golden solar Mie scatter focused toward the sun on distant ridges
+  // Warm golden solar Mie scatter ONLY during daytime/twilight (clamped off at night so distant peaks never glow white)
+  float dayAerialGate = smoothstep(0.10, 0.58, uDayFactor);
   float sunAlign = max(dot(viewDir, normalize(uSunDirection)), 0.0);
-  float mieScatter = pow(sunAlign, 4.5) * (0.25 + 0.75 * uDayFactor) * smoothstep(360.0, 1200.0, distToCam);
+  float mieScatter = pow(sunAlign, 4.5) * dayAerialGate * smoothstep(360.0, 1200.0, distToCam);
 
-  // Layered azure-teal distant karst tint (#3d8fa8 -> #74c2db -> uSkyHorizonColor)
+  // Layered azure-teal distant karst tint by day, clamped dark midnight-indigo by night
   vec3 azureKarstTint = mix(vec3(0.08, 0.30, 0.42), uSkyHorizonColor, smoothstep(480.0, 1650.0, distToCam));
-  vec3 dayAerialTint = mix(uSkyHorizonColor * 0.55, azureKarstTint, uDayFactor);
-  vec3 jadeMistTint = mix(dayAerialTint, vec3(0.76, 0.92, 0.90), 0.34 * gorgeMistEnable * uDayFactor);
+  vec3 nightIndigoTint = min(uSkyHorizonColor * 0.40, vec3(0.028, 0.056, 0.118));
+  vec3 dayAerialTint = mix(nightIndigoTint, azureKarstTint, dayAerialGate);
+  vec3 jadeMistTint = mix(dayAerialTint, vec3(0.76, 0.92, 0.90), 0.34 * gorgeMistEnable * dayAerialGate);
   vec3 solarMieTint = mix(uSunColor, vec3(1.0, 0.80, 0.52), 0.36);
-  vec3 mistColor = mix(jadeMistTint, solarMieTint, clamp(mieScatter * 0.68, 0.0, 0.78));
+  vec3 mistColor = mix(jadeMistTint, solarMieTint, clamp(mieScatter * 0.65, 0.0, 0.74));
+  // Hard midnight-indigo ceiling at night so distant skirt peaks never glow snowy white
+  vec3 nightCap = mix(vec3(0.038, 0.075, 0.155), vec3(10.0), dayAerialGate);
+  mistColor = min(mistColor, nightCap);
 
   return mix(litRadiance, mistColor, totalMist);
 }
 `
+
+export type GhibliMaterialRole = 'default' | 'skin' | 'cloth' | 'hair'
 
 export interface GhibliGouacheMaterialParams {
   color: THREE.ColorRepresentation
@@ -597,6 +608,8 @@ export interface GhibliGouacheMaterialParams {
   allowSmoothSpecular?: boolean
   /** Enables v2.0 `.glb` packed attributes (`aGhibliColor0` + `aGhibliMeta1`) */
   usePackedAttrs?: boolean
+  /** Semantic character/surface role: 'skin' (apricot-peach SSS), 'cloth' (warm Fresnel rim), 'hair' (Miyazaki halo sheen) */
+  materialRole?: GhibliMaterialRole
   name?: string
 }
 
@@ -656,8 +669,10 @@ export function createGhibliGouacheMaterial(
   const terminatorWarmth = params.terminatorWarmth ?? 0.18
   const shadowCoolTint = params.shadowCoolTint ?? 0.24
   const aerialScale = params.aerialPerspectiveScale ?? 1.0
+  const materialRole: GhibliMaterialRole = params.materialRole ?? 'default'
 
   material.userData.__ghibliUniforms = resolvedSharedUniforms
+  material.userData.__ghibliMaterialRole = materialRole
   if (params.usePackedAttrs) {
     material.defines = { ...(material.defines ?? {}), USE_GHIBLI_PACKED_ATTRS: 1 }
   }
@@ -671,9 +686,17 @@ export function createGhibliGouacheMaterial(
     flatShading: Boolean(params.flatShading),
     alphaTest: Boolean(params.alphaTest),
     usePackedAttrs: Boolean(params.usePackedAttrs),
+    materialRole,
   })
 
   return material
+}
+
+function encodeMaterialRole(role?: GhibliMaterialRole): number {
+  if (role === 'skin') return 1.0
+  if (role === 'cloth') return 2.0
+  if (role === 'hair') return 3.0
+  return 0.0
 }
 
 function attachGhibliGouacheShader(
@@ -688,6 +711,7 @@ function attachGhibliGouacheShader(
     flatShading: boolean
     alphaTest: boolean
     usePackedAttrs?: boolean
+    materialRole?: GhibliMaterialRole
   }
 ): void {
   const usePackedAttrs = Boolean(opts.usePackedAttrs || material.defines?.USE_GHIBLI_PACKED_ATTRS)
@@ -703,8 +727,13 @@ function attachGhibliGouacheShader(
   const hasMap = material.map ? 1 : 0
   const hasEmissive = material.emissiveIntensity > 0 ? 1 : 0
   const isMatteGouache = material.roughness >= 0.72 && material.metalness <= 0.09
+  const effectiveRole: GhibliMaterialRole =
+    opts.materialRole ??
+    (material.userData.__ghibliMaterialRole as GhibliMaterialRole | undefined) ??
+    'default'
+  const roleCode = encodeMaterialRole(effectiveRole)
   material.customProgramCacheKey = () =>
-    `ghibli_gouache_v6_${opts.vertexColors ? 1 : 0}_${opts.flatShading ? 1 : 0}_${opts.alphaTest ? 1 : 0}_${hasMap}_${hasEmissive}_${isMatteGouache ? 1 : 0}_${usePackedAttrs ? 1 : 0}`
+    `ghibli_gouache_v6_${opts.vertexColors ? 1 : 0}_${opts.flatShading ? 1 : 0}_${opts.alphaTest ? 1 : 0}_${hasMap}_${hasEmissive}_${isMatteGouache ? 1 : 0}_${roleCode}_${usePackedAttrs ? 1 : 0}`
 
   material.onBeforeCompile = (shader: THREE.WebGLProgramParametersWithUniforms) => {
     const activeUniforms =
@@ -815,14 +844,26 @@ function attachGhibliGouacheShader(
         {
           #ifdef USE_GHIBLI_PACKED_ATTRS
             diffuseColor.rgb *= vBakedAO;
+            // Daytime sky-slate glass override (matches Unity GhibliGouacheLit 0.45 < vNightGlow < 0.92)
+            // so Powerhouse & stilt-house windows reflect sky in midday and glow warm amber at dusk/night!
+            if (vNightGlow > 0.45 && vNightGlow < 0.92) {
+              float ghibliGlassNight = max(uNightFactor, 1.0 - smoothstep(0.18, 0.58, uDayFactor));
+              vec3 dayGlassSlate = mix(vec3(0.0433, 0.0932, 0.1643), uSkyHorizonColor * 0.55, 0.35);
+              diffuseColor.rgb = mix(dayGlassSlate, diffuseColor.rgb, clamp(ghibliGlassNight * 1.35 + 0.12, 0.0, 1.0));
+            }
           #endif
           vec3 ghibliToCam = vGhibliWorldPos - cameraPosition;
           if (uQualityLevel > 0.5 && dot(ghibliToCam, ghibliToCam) < 34225.0) {
             vec2 canvasCoord = vGhibliWorldPos.xz * uBrushScale + vec2(vGhibliWorldPos.y * 0.37, -vGhibliWorldPos.y * 0.29);
             float grain = ghibliBrushGrain(canvasCoord);
             float warmCoolShift = ghibliNoise2D(canvasCoord * 0.35 + vec2(7.1, 3.9)) - 0.5;
-            vec3 strokeShift = vec3(1.0 + warmCoolShift * 0.05, 1.0 + warmCoolShift * 0.02, 1.0 - warmCoolShift * 0.04);
-            diffuseColor.rgb *= strokeShift * (1.0 + (grain - 0.5) * 2.0 * uBrushStrength);
+            ${
+              effectiveRole === 'skin'
+                ? `vec3 strokeShift = vec3(1.0 + warmCoolShift * 0.0075, 1.0 + warmCoolShift * 0.003, 1.0 - warmCoolShift * 0.006);
+            diffuseColor.rgb *= strokeShift * (1.0 + (grain - 0.5) * 0.30 * uBrushStrength);`
+                : `vec3 strokeShift = vec3(1.0 + warmCoolShift * 0.05, 1.0 + warmCoolShift * 0.02, 1.0 - warmCoolShift * 0.04);
+            diffuseColor.rgb *= strokeShift * (1.0 + (grain - 0.5) * 2.0 * uBrushStrength);`
+            }
           }
           // Rain wetness gently deepens matte gouache pigment value
           diffuseColor.rgb *= mix(1.0, 0.82, uWetness * 0.75);
@@ -836,7 +877,16 @@ function attachGhibliGouacheShader(
         #ifdef USE_GHIBLI_PACKED_ATTRS
           {
             float ghibliNight = max(uNightFactor, 1.0 - smoothstep(0.18, 0.58, uDayFactor));
-            vec3 ghibliGlowTint = mix(diffuseColor.rgb, vec3(1.0, 0.76, 0.34), 0.65);
+            // Keep midday windows reflective sky-slate (no mustard glow in daylight) and ignite warm amber at dusk/night
+            if (vNightGlow > 0.45 && vNightGlow < 0.92) {
+              vec3 viewW = normalize(cameraPosition - vGhibliWorldPos);
+              vec3 nGlass = normalize(vGhibliWorldNormal);
+              float fresnelBase = 1.0 - max(dot(nGlass, viewW), 0.0);
+              float fresnelSky = fresnelBase * fresnelBase * fresnelBase;
+              vec3 skyReflect = mix(uSkyZenithColor * 0.38, uSkyHorizonColor * 0.62, clamp(0.35 + nGlass.y * 0.45 + fresnelSky * 0.5, 0.0, 1.0));
+              totalEmissiveRadiance += skyReflect * (0.20 + 0.32 * fresnelSky) * uDayFactor * (1.0 - ghibliNight * 0.85);
+            }
+            vec3 ghibliGlowTint = mix(diffuseColor.rgb, vec3(1.0, 0.76, 0.34), 0.72);
             totalEmissiveRadiance += ghibliGlowTint * (vNightGlow * ghibliNight * 1.45);
           }
         #endif
@@ -889,17 +939,56 @@ function attachGhibliGouacheShader(
             if (vSubsurfaceWeight > 0.001) {
               vec3 sunDirW = normalize(uSunDirection);
               vec3 viewToCamW = normalize(cameraPosition - vGhibliWorldPos);
-              float backLight = pow(clamp(dot(viewToCamW, -sunDirW), 0.0, 1.0), 3.0);
+              float backBase = clamp(dot(viewToCamW, -sunDirW), 0.0, 1.0);
+              float backLight = backBase * backBase * backBase;
               float grazingSss = 0.28 + 0.72 * backLight;
               vec3 sssTint = mix(diffuseColor.rgb, vec3(0.86, 1.0, 0.48) * uSunColor, 0.42);
               outgoingLight += sssTint * (vSubsurfaceWeight * grazingSss * 0.42 * uDayFactor);
             }
           #endif
+          ${
+            effectiveRole === 'skin'
+              ? /* glsl */ `
+          // Warm apricot-peach subsurface shadow lift for Studio Ghibli skin (never grey-blue chins!)
+          float ndlRole = dot(normalW, normalize(uSunDirection));
+          float skinShadow = smoothstep(0.24, -0.30, ndlRole);
+          float skinDay = mix(0.28, 1.0, uDayFactor);
+          vec3 skinSssTint = vec3(0.86, 0.56, 0.44);
+          vec3 skinWarmShadow = skinSssTint * mix(vec3(0.42, 0.28, 0.22), diffuseColor.rgb, 0.72) * skinShadow * (0.20 + uShadowCoolTint * 0.28) * skinDay;
+          float skinSunStep = smoothstep(0.16, 0.58, ndlRole) * uDayFactor;
+          vec3 skinHighlight = mix(uSunColor, vec3(1.0, 0.95, 0.84), 0.52) * diffuseColor.rgb * skinSunStep * (0.10 + 0.18 * uTerminatorWarmth);
+          float skinTerm = smoothstep(-0.18, 0.08, ndlRole) * (1.0 - smoothstep(0.08, 0.36, ndlRole)) * uDayFactor;
+          vec3 skinBlush = skinSssTint * diffuseColor.rgb * skinTerm * 0.24;
+          outgoingLight += skinHighlight + skinBlush + skinWarmShadow;`
+              : effectiveRole === 'cloth'
+                ? /* glsl */ `
           outgoingLight = applyGhibliCastShadowCoolTint(
             outgoingLight,
             reflectedLight.directDiffuse,
             diffuseColor.rgb,
-            0.58
+            0.36
+          );
+          outgoingLight += computeGhibliTerminatorAndShadowLift(
+            normalW,
+            vGhibliWorldPos,
+            diffuseColor.rgb,
+            uTerminatorWarmth,
+            uShadowCoolTint * 0.78
+          );
+          // Subtle warm sunlit Fresnel rim to separate dark Tày indigo tunics from shadow
+          vec3 viewToCamRole = normalize(cameraPosition - vGhibliWorldPos);
+          float ndlRole = dot(normalW, normalize(uSunDirection));
+          float clothFresnel = pow(1.0 - max(dot(normalW, viewToCamRole), 0.0), 2.5);
+          float clothSunWrap = 0.32 + 0.68 * smoothstep(-0.25, 0.60, ndlRole);
+          vec3 clothRimTint = mix(uSkyHorizonColor * 0.42, mix(uSunColor, vec3(1.0, 0.92, 0.76), 0.45), uDayFactor);
+          outgoingLight += clothRimTint * (0.35 + 0.65 * diffuseColor.rgb) * clothFresnel * clothSunWrap * mix(0.14, 0.26, uDayFactor);`
+                : effectiveRole === 'hair'
+                  ? /* glsl */ `
+          outgoingLight = applyGhibliCastShadowCoolTint(
+            outgoingLight,
+            reflectedLight.directDiffuse,
+            diffuseColor.rgb,
+            0.48
           );
           outgoingLight += computeGhibliTerminatorAndShadowLift(
             normalW,
@@ -908,6 +997,32 @@ function attachGhibliGouacheShader(
             uTerminatorWarmth,
             uShadowCoolTint
           );
+          // Soft anisotropic Miyazaki halo sheen across hair crown & grazing silhouette
+          vec3 viewToCamRole = normalize(cameraPosition - vGhibliWorldPos);
+          vec3 sunDirRole = normalize(uSunDirection);
+          float ndlRole = dot(normalW, sunDirRole);
+          vec3 halfVec = normalize(sunDirRole + viewToCamRole);
+          float crownDelta = (normalW.y - 0.52) * 3.2;
+          float crownBand = exp(-(crownDelta * crownDelta));
+          float anisoSpec = pow(max(dot(normalW, halfVec), 0.0), 14.0) * (0.45 + 0.55 * crownBand);
+          float hairRim = pow(1.0 - max(dot(normalW, viewToCamRole), 0.0), 2.8) * smoothstep(-0.15, 0.55, ndlRole);
+          vec3 haloTint = mix(vec3(0.55, 0.68, 0.88), mix(uSunColor, vec3(1.0, 0.94, 0.82), 0.55), uDayFactor);
+          outgoingLight += haloTint * (anisoSpec * 0.26 + hairRim * 0.16) * mix(0.35, 1.0, uDayFactor);`
+                  : /* glsl */ `
+          outgoingLight = applyGhibliCastShadowCoolTint(
+            outgoingLight,
+            reflectedLight.directDiffuse,
+            diffuseColor.rgb,
+            0.48
+          );
+          outgoingLight += computeGhibliTerminatorAndShadowLift(
+            normalW,
+            vGhibliWorldPos,
+            diffuseColor.rgb,
+            uTerminatorWarmth,
+            uShadowCoolTint
+          );`
+          }
           outgoingLight += computeGhibliNocturnalLanternLight(
             normalW,
             vGhibliWorldPos,
