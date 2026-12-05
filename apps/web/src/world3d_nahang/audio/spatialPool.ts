@@ -578,6 +578,15 @@ interface ManagedContinuousVoice {
   cutoffHz: number
   lastCutoffHz: number
   paramEventCount: number
+  occValid: boolean
+  lastOccLx: number
+  lastOccLy: number
+  lastOccLz: number
+  lastOccSx: number
+  lastOccSy: number
+  lastOccSz: number
+  cachedOccGainScale: number
+  cachedOccCutoffScale: number
   occluded: boolean
   released: boolean
 }
@@ -737,6 +746,15 @@ export function createSpatialVoicePool(
       cutoffHz: 15000,
       lastCutoffHz: 15000,
       paramEventCount: 0,
+      occValid: false,
+      lastOccLx: 1e9,
+      lastOccLy: 1e9,
+      lastOccLz: 1e9,
+      lastOccSx: 1e9,
+      lastOccSy: 1e9,
+      lastOccSz: 1e9,
+      cachedOccGainScale: 1.0,
+      cachedOccCutoffScale: 1.0,
       occluded: false,
       released: false,
     }
@@ -800,19 +818,38 @@ export function createSpatialVoicePool(
     let occScale = 1.0
     let occluded = false
     if (v.enableOcclusion && v.baseGain > 0.002) {
-      const occ = computeTerrainRidgeOcclusion(
-        cachedListener.x,
-        cachedListener.y,
-        cachedListener.z,
-        x,
-        y,
-        z,
-        world.getTerrainHeight,
-        _occPoolScratch,
-      )
-      occluded = occ.occluded
-      occScale = occ.gainScale
-      cutoff *= occ.cutoffScale
+      const movedM =
+        Math.abs(cachedListener.x - v.lastOccLx) +
+        Math.abs(cachedListener.y - v.lastOccLy) +
+        Math.abs(cachedListener.z - v.lastOccLz) +
+        Math.abs(x - v.lastOccSx) +
+        Math.abs(y - v.lastOccSy) +
+        Math.abs(z - v.lastOccSz)
+      if (!v.occValid || movedM >= 0.75) {
+        const occ = computeTerrainRidgeOcclusion(
+          cachedListener.x,
+          cachedListener.y,
+          cachedListener.z,
+          x,
+          y,
+          z,
+          world.getTerrainHeight,
+          _occPoolScratch,
+        )
+        v.occValid = true
+        v.lastOccLx = cachedListener.x
+        v.lastOccLy = cachedListener.y
+        v.lastOccLz = cachedListener.z
+        v.lastOccSx = x
+        v.lastOccSy = y
+        v.lastOccSz = z
+        v.occluded = occ.occluded
+        v.cachedOccGainScale = occ.gainScale
+        v.cachedOccCutoffScale = occ.cutoffScale
+      }
+      occluded = v.occluded
+      occScale = v.cachedOccGainScale
+      cutoff *= v.cachedOccCutoffScale
     }
 
     const finalCutoff = clamp(cutoff, 280, 18500)
@@ -861,8 +898,15 @@ export function createSpatialVoicePool(
       v.pannerConnected = true
     }
 
-    // Prune accumulated AudioParam timeline events periodically to keep AudioRenderThread O(1)
-    const shouldPrune = ++v.paramEventCount >= 48
+    const posDirty =
+      justConnected ||
+      Math.abs(x - v.lastPosX) + Math.abs(y - v.lastPosY) + Math.abs(z - v.lastPosZ) > 0.14
+    const cutoffDirty = justConnected || Math.abs(finalCutoff - v.lastCutoffHz) > 18
+    const gainDirty = justConnected || Math.abs(finalGain - v.lastAppliedGain) > 0.0025
+
+    // Prune accumulated AudioParam timeline events periodically ONLY when params are actually written
+    const anyParamWrite = posDirty || cutoffDirty || gainDirty
+    const shouldPrune = anyParamWrite && ++v.paramEventCount >= 48
     if (shouldPrune) {
       v.paramEventCount = 0
       v.panner.positionX?.cancelScheduledValues?.(audioTime)
@@ -872,23 +916,19 @@ export function createSpatialVoicePool(
       v.occGain.gain.cancelScheduledValues?.(audioTime)
     }
 
-    if (
-      justConnected ||
-      shouldPrune ||
-      Math.abs(x - v.lastPosX) + Math.abs(y - v.lastPosY) + Math.abs(z - v.lastPosZ) > 0.14
-    ) {
+    if (posDirty || shouldPrune) {
       v.lastPosX = x
       v.lastPosY = y
       v.lastPosZ = z
       setPannerPositionSmooth(v.panner, x, y, z, audioTime)
     }
 
-    if (justConnected || shouldPrune || Math.abs(finalCutoff - v.lastCutoffHz) > 18) {
+    if (cutoffDirty || shouldPrune) {
       v.lastCutoffHz = finalCutoff
       v.airFilter.frequency.setTargetAtTime(finalCutoff, audioTime, 0.045)
     }
 
-    if (justConnected || shouldPrune || Math.abs(finalGain - v.lastAppliedGain) > 0.0025) {
+    if (gainDirty || shouldPrune) {
       v.lastAppliedGain = finalGain
       v.occGain.gain.setTargetAtTime(finalGain, audioTime, 0.035)
     }
@@ -984,6 +1024,7 @@ export function createSpatialVoicePool(
         y,
         z,
         world.getTerrainHeight,
+        _occPoolScratch,
       )
       occluded = occ.occluded
       occScale = occ.gainScale

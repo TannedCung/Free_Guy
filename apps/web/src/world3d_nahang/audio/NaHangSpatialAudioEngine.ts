@@ -101,6 +101,8 @@ export interface NaHangSpatialAudioEngine {
   setMusicVolume(volume01: number): void
   setMusicMode(mode: NaHangMusicMode): void
   getMusicMode(): NaHangMusicMode
+  /** Zero-allocation hot-path check for 60 Hz host rAF bridges. */
+  isRunningAndUnmuted(assumeUnlocked?: boolean): boolean
   getMixerState(): NaHangAudioMixerState
   getDiagnostics(): NaHangAudioDiagnostics
   getDebugEmittersSnapshot(): ReadonlyArray<SpatialEmitterDebugPoint>
@@ -428,6 +430,9 @@ export function createNaHangSpatialAudioEngine(
 
   const getMusicMode = (): NaHangMusicMode => musicMode
 
+  const isRunningAndUnmuted = (assumeUnlocked = false): boolean =>
+    !muted && (assumeUnlocked || Boolean(ctx && ctx.state === 'running'))
+
   const getMixerState = (): NaHangAudioMixerState => ({
     unlocked: Boolean(ctx && ctx.state === 'running'),
     muted,
@@ -714,6 +719,7 @@ export function createNaHangSpatialAudioEngine(
     setMusicVolume,
     setMusicMode,
     getMusicMode,
+    isRunningAndUnmuted,
     getMixerState,
     getDiagnostics,
     getDebugEmittersSnapshot,
