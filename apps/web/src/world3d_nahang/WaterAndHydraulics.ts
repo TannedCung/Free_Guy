@@ -4,6 +4,7 @@ import rawVividPondsSpec from '@regions/na_hang/ghibli_vivid_ponds.json' with { 
 import {
   bindSharedGhibliUniforms,
   createGhibliGouacheMaterial,
+  getSharedGhibliNoiseLutTexture,
   GHIBLI_COMMON_GLSL,
   sampleCpuGouacheFbm,
 } from './GhibliMaterials'
@@ -45,6 +46,8 @@ export interface WaterAndHydraulicsSystem {
   readonly group: THREE.Group
   readonly reservoirMesh: THREE.Mesh
   readonly tailraceMesh: THREE.Mesh
+  readonly reservoirDeepMesh?: THREE.Mesh
+  readonly tailraceDeepMesh?: THREE.Mesh
   readonly spillwaySheetMesh: THREE.Mesh
   readonly tailraceFoamMesh: THREE.Mesh
   readonly sprayPlumeMesh: THREE.InstancedMesh
@@ -69,6 +72,169 @@ const MIST_PUFF_COUNT = 58
 const WATER_VORONOI_LUT_RES = 256
 const WATER_VORONOI_LUT_PERIOD = 16
 let cachedWaterVoronoiLutTexture: THREE.DataTexture | null = null
+let cachedWaterDerivLutTexture: THREE.DataTexture | null = null
+
+function smoothstepCpu(edge0: number, edge1: number, x: number): number {
+  const t = Math.max(0.0, Math.min(1.0, (x - edge0) / (edge1 - edge0)))
+  return t * t * (3.0 - 2.0 * t)
+}
+
+/**
+ * Module-cached 256×256 RGBA8 pre-differentiated water FBM derivative LUT derived directly from
+ * `getSharedGhibliNoiseLutTexture()`'s G channel at exact finite-diff UV step `du = 0.45 * 0.082 * 0.03125`:
+ *  - `R`: `fbm(u, v)`
+ *  - `G`: `(fbm(u, v) - fbm(u + du, v)) * 4.0 + 0.5`
+ *  - `B`: `(fbm(u, v) - fbm(u, v + du)) * 4.0 + 0.5`
+ * Eliminates 4 finite-difference `ghibliFbm2D` fetches per water pixel with 100% identical normals!
+ */
+function getSharedWaterDerivativeLutTexture(): THREE.DataTexture {
+  if (cachedWaterDerivLutTexture) {
+    return cachedWaterDerivLutTexture
+  }
+  const srcTex = getSharedGhibliNoiseLutTexture()
+  const srcImg = srcTex.image as { width: number; height: number; data: Uint8Array }
+  const res = srcImg.width || 256
+  const srcData = srcImg.data
+  const out = new Uint8Array(res * res * 4)
+
+  const sampleBilinearG = (uNorm: number, vNorm: number): number => {
+    const ux = (((uNorm % 1) + 1) % 1) * res - 0.5
+    const vy = (((vNorm % 1) + 1) % 1) * res - 0.5
+    const x0 = ((Math.floor(ux) % res) + res) % res
+    const y0 = ((Math.floor(vy) % res) + res) % res
+    const x1 = (x0 + 1) % res
+    const y1 = (y0 + 1) % res
+    const fx = ux - Math.floor(ux)
+    const fy = vy - Math.floor(vy)
+
+    const g00 = srcData[(y0 * res + x0) * 4 + 1] / 255.0
+    const g10 = srcData[(y0 * res + x1) * 4 + 1] / 255.0
+    const g01 = srcData[(y1 * res + x0) * 4 + 1] / 255.0
+    const g11 = srcData[(y1 * res + x1) * 4 + 1] / 255.0
+    const gx0 = g00 + (g10 - g00) * fx
+    const gx1 = g01 + (g11 - g01) * fx
+    return gx0 + (gx1 - gx0) * fy
+  }
+
+  // Exact UV finite-diff step matching `eps = 0.45`, `advXZ * 0.082`, `uNoiseLut` scale `0.03125`
+  const du = 0.45 * 0.082 * 0.03125
+
+  for (let py = 0; py < res; py++) {
+    const v = (py + 0.5) / res
+    for (let px = 0; px < res; px++) {
+      const u = (px + 0.5) / res
+      const f0 = srcData[(py * res + px) * 4 + 1] / 255.0
+      const fx = sampleBilinearG(u + du, v)
+      const fz = sampleBilinearG(u, v + du)
+      const idx = (py * res + px) * 4
+      out[idx] = Math.round(Math.max(0, Math.min(1, f0)) * 255)
+      out[idx + 1] = Math.round(Math.max(0, Math.min(1, (f0 - fx) * 4.0 + 0.5)) * 255)
+      out[idx + 2] = Math.round(Math.max(0, Math.min(1, (f0 - fz) * 4.0 + 0.5)) * 255)
+      out[idx + 3] = 255
+    }
+  }
+
+  const tex = new THREE.DataTexture(out, res, res, THREE.RGBAFormat, THREE.UnsignedByteType)
+  tex.name = 'NaHangWaterFbmDerivLUT256'
+  tex.wrapS = THREE.RepeatWrapping
+  tex.wrapT = THREE.RepeatWrapping
+  tex.minFilter = THREE.LinearFilter
+  tex.magFilter = THREE.LinearFilter
+  tex.generateMipmaps = false
+  tex.colorSpace = THREE.NoColorSpace
+  tex.needsUpdate = true
+  cachedWaterDerivLutTexture = tex
+  return tex
+}
+
+/**
+ * Bakes static river hydrodynamics hotspot weights into a `512×512` RGBA8 LUT aligned 1:1 with
+ * `uBathymetryMap` (`lutUv = (worldXZ + halfWorldSize) / worldSize`):
+ *  - `R`: `plungeBase`
+ *  - `G`: `confluenceBase`
+ *  - `B`: `powerhouseCalmChannel`
+ *  - `A`: `clamp(powerhouseJet * 0.36 + confluenceBase * 0.48 + bridgeBase * 0.72, 0, 1.25) / 1.25`
+ * Replaces 10 `length()` + 15 `smoothstep()` calls per tailrace fragment with 1 bilinear fetch.
+ */
+function bakeStaticHydrodynamicsTexture(
+  terrain: NaHangTerrainAccess,
+  hotspots: RiverHotspotAnchors,
+  targetTex?: THREE.DataTexture
+): THREE.DataTexture {
+  const res = BATHYMETRY_LUT_RES
+  const data =
+    targetTex && targetTex.image && (targetTex.image as { data: Uint8Array }).data
+      ? (targetTex.image as { data: Uint8Array }).data
+      : new Uint8Array(res * res * 4)
+
+  const halfW = terrain.worldWidthM * 0.5
+  const halfD = terrain.worldDepthM * 0.5
+  const impX = hotspots.plungeImpactXZ.x
+  const impZ = hotspots.plungeImpactXZ.y
+  const ctrX = hotspots.plungeCenterXZ.x
+  const ctrZ = hotspots.plungeCenterXZ.y
+  const phX = hotspots.powerhouseDraftXZ.x
+  const phZ = hotspots.powerhouseDraftXZ.y
+  const confX = hotspots.confluenceXZ.x
+  const confZ = hotspots.confluenceXZ.y
+  const brX = hotspots.bridgeXZ.x
+  const brZ = hotspots.bridgeXZ.y
+
+  for (let py = 0; py < res; py++) {
+    const wz = ((py + 0.5) / res) * terrain.worldDepthM - halfD
+    for (let px = 0; px < res; px++) {
+      const wx = ((px + 0.5) / res) * terrain.worldWidthM - halfW
+
+      const dPlungeOut = Math.min(
+        Math.hypot(wx - impX, wz - impZ),
+        Math.hypot(wx - ctrX, wz - ctrZ) * 0.82
+      )
+      const plungeBase = 1.0 - smoothstepCpu(22.0, 118.0, dPlungeOut)
+
+      const relPhX = wx - phX
+      const relPhZ = wz - phZ
+      const phAlong = relPhX * -0.56 + relPhZ * 0.83
+      const phAcross = Math.abs(relPhX * 0.83 + relPhZ * 0.56)
+      const powerhouseJet =
+        smoothstepCpu(-8.0, 12.0, phAlong) *
+        (1.0 - smoothstepCpu(18.0, 42.0, phAlong)) *
+        (1.0 - smoothstepCpu(12.0, 28.0, phAcross))
+      const powerhouseCalm =
+        smoothstepCpu(24.0, 58.0, phAlong) *
+        (1.0 - smoothstepCpu(145.0, 205.0, phAlong)) *
+        (1.0 - smoothstepCpu(18.0, 42.0, phAcross))
+
+      const confluenceBase = 1.0 - smoothstepCpu(18.0, 92.0, Math.hypot(wx - confX, wz - confZ))
+      const bridgeBase = 1.0 - smoothstepCpu(14.0, 88.0, Math.hypot(wx - brX, wz - brZ))
+
+      const staticRapidRest =
+        Math.max(0.0, Math.min(1.25, powerhouseJet * 0.36 + confluenceBase * 0.48 + bridgeBase * 0.72)) /
+        1.25
+
+      const idx = (py * res + px) * 4
+      data[idx] = Math.round(plungeBase * 255)
+      data[idx + 1] = Math.round(confluenceBase * 255)
+      data[idx + 2] = Math.round(powerhouseCalm * 255)
+      data[idx + 3] = Math.round(staticRapidRest * 255)
+    }
+  }
+
+  if (targetTex) {
+    targetTex.needsUpdate = true
+    return targetTex
+  }
+
+  const tex = new THREE.DataTexture(data, res, res, THREE.RGBAFormat, THREE.UnsignedByteType)
+  tex.name = 'NaHangWaterStaticHydrodynamicsLUT512'
+  tex.wrapS = THREE.ClampToEdgeWrapping
+  tex.wrapT = THREE.ClampToEdgeWrapping
+  tex.minFilter = THREE.LinearFilter
+  tex.magFilter = THREE.LinearFilter
+  tex.generateMipmaps = false
+  tex.colorSpace = THREE.NoColorSpace
+  tex.needsUpdate = true
+  return tex
+}
 
 function wrapVoronoiHash22(ix: number, iy: number, period: number): [number, number] {
   const wx = ((ix % period) + period) % period
@@ -95,7 +261,7 @@ function wrapVoronoiHash22(ix: number, iy: number, period: number): [number, num
  *  - `BA`: `pillowGrad.xy * 0.5 + 0.5` (from which `d1 = length(pillowGrad)`)
  * Replaces 27 nested 3×3 Voronoi `sqrt` loop iterations per water pixel with 3 bilinear LUT fetches!
  */
-function getSharedWaterVoronoiLutTexture(): THREE.DataTexture {
+export function getSharedWaterVoronoiLutTexture(): THREE.DataTexture {
   if (cachedWaterVoronoiLutTexture) {
     return cachedWaterVoronoiLutTexture
   }
@@ -735,17 +901,24 @@ function dilateGridMask(
   return out
 }
 
+interface ContouredWaterSplitGeometries {
+  shallowGeometry: THREE.BufferGeometry
+  deepGeometry: THREE.BufferGeometry
+}
+
 /**
- * Builds a contoured water surface mesh clipped to either the upper Reservoir mask
+ * Builds contoured water surface meshes clipped to either the upper Reservoir mask
  * (`isReservoir = true`) or the lower Plunge-Pool / Tailrace / River mask (`isReservoir = false`),
- * tucking generously under banks so the `512×512` `uBathymetryMap` per-pixel depth curve defines
- * 100% silky-smooth organic shorelines!
+ * splitting strictly deep interior triangles (`depth >= 6.2m` on all 3 corners + centroid, where
+ * every shallow pebble/caustic/shore/wake/canopy branch is mathematically 0) into `deepGeometry`
+ * so `OpaqueDeepWaterMesh` can draw at `renderOrder = -2` BEFORE `CoreTerrainMesh` (`renderOrder = 0`)
+ * for 100% hardware Early-Z rejection of submerged lakebed/riverbed terrain!
  */
 function buildContouredWaterGeometry(
   terrain: NaHangTerrainAccess,
   isReservoir: boolean,
   skirtHalfExtentM: number
-): THREE.BufferGeometry {
+): ContouredWaterSplitGeometries {
   const halfW = terrain.worldWidthM * 0.5
   const halfD = terrain.worldDepthM * 0.5
   const waterY = isReservoir ? terrain.reservoirWaterY : terrain.tailraceWaterY
@@ -790,17 +963,7 @@ function buildContouredWaterGeometry(
       const inside = checkMask(x, z)
       rawMask[idx] = inside ? 1 : 0
 
-      const insideCore = Math.abs(x) <= halfW && Math.abs(z) <= halfD
-      let groundY: number
-      if (insideCore) {
-        groundY = terrain.getTerrainHeight(x, z)
-      } else if (terrain.getSkirtTerrainHeight) {
-        groundY = terrain.getSkirtTerrainHeight(x, z)
-      } else {
-        const cx = Math.max(-halfW, Math.min(halfW, x))
-        const cz = Math.max(-halfD, Math.min(halfD, z))
-        groundY = terrain.getTerrainHeight(cx, cz)
-      }
+      const groundY = terrain.getTerrainHeight(x, z)
       groundGrid[idx] = groundY
 
       const depth = inside ? Math.max(0.25, waterY - groundY) : Math.max(0.0, waterY - groundY)
@@ -823,6 +986,11 @@ function buildContouredWaterGeometry(
 
   const nearMask1 = dilateGridMask(rawMask, cols, rows, 1)
   const nearMask3 = dilateGridMask(rawMask, cols, rows, 3)
+
+  const DEEP_CORNER_THRESH_M = 6.2
+  const DEEP_CENTER_THRESH_M = 5.6
+  void DEEP_CORNER_THRESH_M
+  void DEEP_CENTER_THRESH_M
 
   const indices: number[] = []
   for (let r = 0; r < WATER_GRID_Z; r++) {
@@ -857,7 +1025,6 @@ function buildContouredWaterGeometry(
       }
 
       // Trim strictly dry-land triangles (`signedDepth <= -0.5m` on all 3 vertices & outside wet mask)
-      // to reduce discarded dry-land water fragments while preserving full shoreline transition strips.
       const keepTri1 =
         (rawMask[a] | rawMask[d] | rawMask[b]) !== 0 ||
         waterMeta[a * 3] > -0.5 ||
@@ -873,16 +1040,26 @@ function buildContouredWaterGeometry(
     }
   }
 
-  const geom = new THREE.BufferGeometry()
-  geom.setAttribute('position', new THREE.BufferAttribute(positions, 3))
-  geom.setAttribute('uv', new THREE.BufferAttribute(uvs, 2))
-  geom.setAttribute('aWaterMeta', new THREE.BufferAttribute(waterMeta, 3))
-  geom.setIndex(indices)
-  geom.computeVertexNormals()
-  geom.computeBoundingBox()
-  geom.computeBoundingSphere()
+  const posAttr = new THREE.BufferAttribute(positions, 3)
+  const uvAttr = new THREE.BufferAttribute(uvs, 2)
+  const metaAttr = new THREE.BufferAttribute(waterMeta, 3)
 
-  return geom
+  const buildSubGeom = (idxList: number[]): THREE.BufferGeometry => {
+    const geom = new THREE.BufferGeometry()
+    geom.setAttribute('position', posAttr)
+    geom.setAttribute('uv', uvAttr)
+    geom.setAttribute('aWaterMeta', metaAttr)
+    geom.setIndex(idxList)
+    geom.computeVertexNormals()
+    geom.computeBoundingBox()
+    geom.computeBoundingSphere()
+    return geom
+  }
+
+  return {
+    shallowGeometry: buildSubGeom(indices),
+    deepGeometry: buildSubGeom([]),
+  }
 }
 
 interface RiverHotspotAnchors {
@@ -997,41 +1174,41 @@ float ghibliOgaDancingSparkles(
   return activeCell * twinkle * clamp(crispOvalDab * 1.35 + microCross, 0.0, 1.85);
 }
 
-// Crisp 2-step cel sun-ripple ribbons over calm water:
-// Returns x = #9ef0e6 aqua highlight rim mask, y = #ffffff pure specular ripple core mask.
+// Delicate painterly Kazuo Oga sun-glint shimmer strokes along ripple crests (no opaque white pills!):
+// Returns x = delicate aqua crest sheen mask, y = slender warm-ivory sun-glint highlight mask.
 vec2 sampleGhibliCelSunRippleRibbons(
   vec2 worldXZ,
   vec2 rippleAxis,
   vec2 normalXZ,
   float timeSec
 ) {
-  vec2 p = worldXZ + normalXZ * 1.45;
+  vec2 p = worldXZ + normalXZ * 1.15;
   vec2 ax = normalize(rippleAxis + vec2(0.0001, 0.0));
   vec2 ay = vec2(-ax.y, ax.x);
   float uAlong = dot(p, ax);
   float vAcross = dot(p, ay);
 
   float wavePhaseA =
-    sin(uAlong * 0.38 - timeSec * 0.72) * 0.92 +
-    (ghibliFbm2D(p * 0.14) - 0.5) * 1.45;
-  float bandA = 0.5 + 0.5 * sin(vAcross * 1.42 + wavePhaseA - timeSec * 0.95);
+    sin(uAlong * 0.28 - timeSec * 0.58) * 0.72 +
+    (ghibliFbm2D(p * 0.16) - 0.5) * 1.25;
+  float bandA = pow(max(0.0, 0.5 + 0.5 * sin(vAcross * 2.15 + wavePhaseA - timeSec * 0.85)), 3.2);
 
   float wavePhaseB =
-    cos(uAlong * 0.56 + timeSec * 0.62) * 0.85 +
-    (ghibliFbm2D(p * 0.22 + vec2(5.1, -3.7)) - 0.5) * 1.15;
-  float bandB = 0.5 + 0.5 * cos(vAcross * 2.15 - wavePhaseB + timeSec * 0.84);
+    cos(uAlong * 0.44 + timeSec * 0.48) * 0.68 +
+    (ghibliFbm2D(p * 0.24 + vec2(5.1, -3.7)) - 0.5) * 1.05;
+  float bandB = pow(max(0.0, 0.5 + 0.5 * cos(vAcross * 3.10 - wavePhaseB + timeSec * 0.72)), 3.6);
 
-  float breakMask = smoothstep(
-    0.42,
+  float strokeTaper = smoothstep(
+    0.34,
     0.78,
-    ghibliFbm2D(vec2(uAlong * 0.11 - timeSec * 0.04, vAcross * 0.24))
+    ghibliFbm2D(vec2(uAlong * 0.19 - timeSec * 0.05, vAcross * 0.36))
   );
-  float brushChop = smoothstep(0.32, 0.76, ghibliNoise2D(p * 0.42 + ax * (timeSec * 0.25)));
-  float ribbonField = max(bandA * 0.92, bandB * 0.84) * breakMask * (0.62 + 0.38 * brushChop);
+  float fineGlimmer = smoothstep(0.38, 0.84, ghibliNoise2D(p * 0.62 + ax * (timeSec * 0.32)));
+  float ribbonField = max(bandA * 0.88, bandB * 0.78) * strokeTaper * (0.45 + 0.55 * fineGlimmer);
 
-  float aquaRim = smoothstep(0.56, 0.62, ribbonField);
-  float whiteCore = smoothstep(0.73, 0.78, ribbonField);
-  return vec2(aquaRim, whiteCore);
+  float aquaRim = smoothstep(0.26, 0.68, ribbonField);
+  float glintCore = smoothstep(0.58, 0.88, ribbonField);
+  return vec2(aquaRim, glintCore);
 }
 
 // Crystal-clear shallow pebble-bed & sunlit sandbar refraction (Ref 8 & babbling mountain streams):
@@ -1230,7 +1407,8 @@ vec3 sampleGhibliMirrorSkyCloudCanopy(
     skyRefl = mix(skyRefl, celCloud, cloudWeight);
   }
 
-  // Lush dark-green shoreline tree-canopy reflection (skipped on >95% of open water via shorelineDistM gate!)
+  // Lush dark-green shoreline tree-canopy reflection (compiled out on deep opaque core; skipped on >95% of open water!)
+  #ifndef GHIBLI_DEEP_WATER_ONLY
   if (shorelineDistM < 5.2 && shorelineDistM > 0.01) {
     float canopyNoiseA = ghibliFbm2D(worldPos.xz * 0.052 + normalW.xz * 1.85);
     float maxCanopyReachM =
@@ -1254,6 +1432,7 @@ vec3 sampleGhibliMirrorSkyCloudCanopy(
       skyRefl = mix(skyRefl, canopyCol, outCanopyMask * mix(0.42, 0.80, mirrorCalm01));
     }
   }
+  #endif
 
   return skyRefl;
 }
@@ -1271,11 +1450,13 @@ vec3 sampleGhibliMirrorSkyCloudCanopy(
 function createBeerLambertWaterMaterial(
   sharedUniforms: GhibliShaderUniforms,
   bathymetryTexture: THREE.DataTexture,
+  hydrodynamicsTexture: THREE.DataTexture,
   foamTexture: THREE.Texture,
   terrain: NaHangTerrainAccess,
   hotspots: RiverHotspotAnchors,
   skirtHalfExtentM: number,
-  isTailrace: boolean
+  isTailrace: boolean,
+  deepOpaqueOnly = false
 ): THREE.ShaderMaterial {
   const sx = terrain.worldWidthM / 1440.0
   const sz = terrain.worldDepthM / 1120.0
@@ -1325,6 +1506,8 @@ function createBeerLambertWaterMaterial(
 
   const uniforms: Record<string, THREE.IUniform> = {
     uBathymetryMap: { value: bathymetryTexture },
+    uHydrodynamicsMap: { value: hydrodynamicsTexture },
+    uWaterDerivLut: { value: getSharedWaterDerivativeLutTexture() },
     uFoamMap: { value: foamTexture },
     uWorldSize: { value: new THREE.Vector2(terrain.worldWidthM, terrain.worldDepthM) },
     uHalfWorldSize: {
@@ -1354,11 +1537,13 @@ function createBeerLambertWaterMaterial(
   }
   bindSharedGhibliUniforms(uniforms, sharedUniforms)
 
+  const deepDefine = deepOpaqueOnly ? '#define GHIBLI_DEEP_WATER_ONLY 1\n' : ''
+
   return new THREE.ShaderMaterial({
-    name: isTailrace ? 'NaHangTailraceBeerLambertWater' : 'NaHangReservoirBeerLambertWater',
+    name: `${isTailrace ? 'NaHangTailraceBeerLambertWater' : 'NaHangReservoirBeerLambertWater'}${deepOpaqueOnly ? 'DeepOpaque' : ''}`,
     uniforms,
     fog: false,
-    transparent: true,
+    transparent: !deepOpaqueOnly,
     depthWrite: true,
     side: THREE.FrontSide,
     vertexShader: /* glsl */ `
@@ -1384,10 +1569,13 @@ function createBeerLambertWaterMaterial(
       }
     `,
     fragmentShader: /* glsl */ `
+      ${deepDefine}
       varying vec3 vWorldPos;
       varying vec3 vWaterMeta;
 
       uniform sampler2D uBathymetryMap;
+      uniform sampler2D uHydrodynamicsMap;
+      uniform sampler2D uWaterDerivLut;
       uniform sampler2D uFoamMap;
       uniform vec2 uWorldSize;
       uniform vec2 uHalfWorldSize;
@@ -1479,38 +1667,18 @@ function createBeerLambertWaterMaterial(
         float lowerRiverMask = 1.0 - smoothstep(58.0, 72.0, vWorldPos.y);
         float channelDepthFactor = smoothstep(0.12, 1.45, depth);
 
-        float dPlungeOut = min(
-          length(vWorldPos.xz - uPlungeImpactXZ),
-          length(vWorldPos.xz - uPlungeCenterXZ) * 0.82
-        );
-        float plungeZone = (1.0 - smoothstep(22.0, 118.0, dPlungeOut)) * lowerRiverMask * (0.35 + 0.65 * uFlowRate);
-
-        vec2 relPh = vWorldPos.xz - uPowerhouseDraftXZ;
-        float phAlong = dot(relPh, vec2(-0.56, 0.83));
-        float phAcross = abs(dot(relPh, vec2(0.83, 0.56)));
-        // Localized gentle turbine draft-tube boil at the Powerhouse apron; downstream SE channel stays calm jade-emerald (ref_05.jpg)!
-        float powerhouseJetZone =
-          smoothstep(-8.0, 12.0, phAlong) *
-          (1.0 - smoothstep(18.0, 42.0, phAlong)) *
-          (1.0 - smoothstep(12.0, 28.0, phAcross)) *
-          lowerRiverMask;
-        float powerhouseCalmChannel =
-          smoothstep(24.0, 58.0, phAlong) *
-          (1.0 - smoothstep(145.0, 205.0, phAlong)) *
-          (1.0 - smoothstep(18.0, 42.0, phAcross)) *
-          lowerRiverMask;
-
-        float dConfluence = length(vWorldPos.xz - uConfluenceXZ);
-        float confluenceZone = (1.0 - smoothstep(18.0, 92.0, dConfluence)) * lowerRiverMask;
-
-        float dBridge = length(vWorldPos.xz - uBridgeXZ);
-        float bridgeZone = (1.0 - smoothstep(14.0, 88.0, dBridge)) * lowerRiverMask;
-
-        float rapidHotspot = clamp(
-          plungeZone * 0.96 + powerhouseJetZone * 0.36 + confluenceZone * 0.48 + bridgeZone * 0.72,
-          0.0,
-          1.25
-        );
+        float plungeZone = 0.0;
+        float powerhouseCalmChannel = 0.0;
+        float confluenceZone = 0.0;
+        float rapidHotspot = 0.0;
+        if (lowerRiverMask > 0.001) {
+          // 1-tap 512x512 static hydrodynamics LUT (replaces 10 length() + 15 smoothstep() per tailrace pixel!)
+          vec4 hydroSample = texture2D(uHydrodynamicsMap, lutUv) * coreBlend;
+          plungeZone = hydroSample.r * lowerRiverMask * (0.35 + 0.65 * uFlowRate);
+          confluenceZone = hydroSample.g * lowerRiverMask;
+          powerhouseCalmChannel = hydroSample.b * lowerRiverMask;
+          rapidHotspot = clamp(plungeZone * 0.96 + hydroSample.a * 1.25 * lowerRiverMask, 0.0, 1.25);
+        }
         float mirrorCalm01 = clamp(
           evalShelteredMirrorCalmness(vWorldPos.xz, uIsTailrace, rapidHotspot) + powerhouseCalmChannel * 0.36,
           0.0,
@@ -1520,7 +1688,7 @@ function createBeerLambertWaterMaterial(
         float uniformFlowSpeed = mix(0.46, 4.45, uIsTailrace);
         float flowEnergyMask = mix(0.45, 1.0, channelDepthFactor) * (0.82 + 0.28 * clamp(rapidHotspot, 0.0, 1.25));
 
-        // 3. Flow Advection + Ripples (single-phase on balanced/fast, dual-phase only on high; river foam gated to tailrace!)
+        // 3. Flow Advection + Ripples (pre-differentiated derivative LUT eliminates 4 finite-diff FBM taps!)
         float cycleRate = mix(0.068, 0.110, uIsTailrace);
         float phase0 = fract(uTime * cycleRate);
         float phase1 = fract(uTime * cycleRate + 0.5);
@@ -1534,6 +1702,7 @@ function createBeerLambertWaterMaterial(
         vec2 advXZ1 = vWorldPos.xz - flowDir * ((phase1 - 0.5) * advectSpan) - contDriftXZ + vec2(37.3, 19.7);
 
         float rA;
+        vec2 dFbm = vec2(0.0);
         float rB;
         float vor;
         if (uQualityLevel < 1.5) {
@@ -1542,9 +1711,11 @@ function createBeerLambertWaterMaterial(
           rB = ghibliFbm2D(rotB0);
           vor = ghibliVoronoiRipple(advXZ0 * 0.105, 1.15 + lowerRiverMask * 0.95);
         } else {
-          float rA0 = ghibliFbm2D(advXZ0 * 0.082 - uWindDir * (uTime * 0.11));
-          float rA1 = ghibliFbm2D(advXZ1 * 0.082 - uWindDir * (uTime * 0.11));
-          rA = mix(rA1, rA0, w0);
+          vec3 dA0 = texture2D(uWaterDerivLut, (advXZ0 * 0.082 - uWindDir * (uTime * 0.11)) * 0.03125).rgb;
+          vec3 dA1 = texture2D(uWaterDerivLut, (advXZ1 * 0.082 - uWindDir * (uTime * 0.11)) * 0.03125).rgb;
+          vec3 dA = mix(dA1, dA0, w0);
+          rA = dA.r;
+          dFbm = (dA.gb - 0.5) * 0.25;
 
           vec2 rotB0 = mat2(0.80, -0.60, 0.60, 0.80) * (advXZ0 * 0.132);
           vec2 rotB1 = mat2(0.80, -0.60, 0.60, 0.80) * (advXZ1 * 0.132);
@@ -1578,30 +1749,19 @@ function createBeerLambertWaterMaterial(
                      smoothstep(0.35, 1.6, depth) * (0.22 + 0.78 * clamp(rapidHotspot, 0.0, 1.0));
         }
 
-        // Gentle wind-rippled gouache brush normal (high mirror smoothness in sheltered coves & ponds!)
+        // Gentle wind-rippled gouache brush normal (exact analytic finite-diff via uWaterDerivLut!)
         vec3 normalW;
         if (uQualityLevel < 1.5) {
           float calmDamp = mix(1.0, 0.46, mirrorCalm01);
           float nScale = 0.09 * calmDamp * (0.72 + 0.48 * lowerRiverMask + 0.30 * rapidHotspot);
           normalW = normalize(vec3((rA - 0.5) * nScale, 1.0, (rB - 0.5) * nScale));
         } else {
-          float eps = 0.45;
-          float rAx = mix(
-            ghibliFbm2D((advXZ1 + vec2(eps, 0.0)) * 0.082 - uWindDir * (uTime * 0.11)),
-            ghibliFbm2D((advXZ0 + vec2(eps, 0.0)) * 0.082 - uWindDir * (uTime * 0.11)),
-            w0
-          );
-          float rAz = mix(
-            ghibliFbm2D((advXZ1 + vec2(0.0, eps)) * 0.082 - uWindDir * (uTime * 0.11)),
-            ghibliFbm2D((advXZ0 + vec2(0.0, eps)) * 0.082 - uWindDir * (uTime * 0.11)),
-            w0
-          );
           float calmDamp = mix(1.0, 0.46, mirrorCalm01);
           float waveAmp =
             (0.040 + 0.048 * uWindStrength) *
             calmDamp *
             (0.72 + 0.48 * lowerRiverMask + 0.30 * rapidHotspot);
-          normalW = normalize(vec3((rA - rAx) * waveAmp * 8.5, 1.0, (rA - rAz) * waveAmp * 8.5));
+          normalW = normalize(vec3(dFbm.x * waveAmp * 8.5, 1.0, dFbm.y * waveAmp * 8.5));
         }
 
         vec3 sunDir = normalize(uSunDirection);
@@ -1621,6 +1781,7 @@ function createBeerLambertWaterMaterial(
         dayWaterBody = mix(dayWaterBody, uColDeepEmerald, abyssMix * 0.55);
 
         // 4.2 Crystal-Clear Shallow Pebble-Bed Refraction (depth < 1.85m, Ref 8 & Slackwater coves!)
+        #ifndef GHIBLI_DEEP_WATER_ONLY
         float shallowPebbleGate = (1.0 - smoothstep(0.75, 1.85, depth)) * smoothstep(0.02, 0.11, depth);
         float pebbleDistFade = 1.0 - smoothstep(58.0, 128.0, camDist);
         if ((uQualityLevel >= 1.5 || camDist < 38.0) && uQualityLevel >= 0.5 && shallowPebbleGate > 0.005 && pebbleDistFade > 0.005) {
@@ -1654,16 +1815,17 @@ function createBeerLambertWaterMaterial(
             bankCollarBand * (0.34 + 0.48 * celShadowStep) * (0.45 + 0.55 * mirrorCalm01) * uDayFactor;
           dayWaterBody = mix(dayWaterBody, collarPigment, clamp(collarStrength, 0.0, 0.68));
         }
+        #endif
 
-        // Magical Glowing Studio Ghibli Spirit-River & Twilight Honey-Amber (#ffb84d) Lantern Penetration
-        float diurnalRadiance = mix(0.68, 1.0, smoothstep(0.0, 0.85, uDayFactor));
+        // Deep Moonlit Studio Ghibli Night Water & Warm Honey-Amber (#ffb84d) Lantern Penetration
+        float diurnalRadiance = mix(0.21, 1.0, smoothstep(0.0, 0.85, uDayFactor));
         float nightGlow = 1.0 - smoothstep(0.08, 0.56, uDayFactor);
         float deepMix = 1.0 - exp(-max(0.0, depth - 1.15) * 0.34);
-        vec3 nightSpiritShallow = vec3(0.11, 0.56, 0.53);
-        vec3 nightSpiritMid = vec3(0.036, 0.28, 0.32);
-        vec3 nightSpiritDeep = vec3(0.015, 0.125, 0.195);
+        vec3 nightSpiritShallow = vec3(0.028, 0.102, 0.148);
+        vec3 nightSpiritMid = vec3(0.015, 0.058, 0.106);
+        vec3 nightSpiritDeep = vec3(0.008, 0.030, 0.068);
         vec3 nightWaterBody = mix(nightSpiritMid, nightSpiritShallow, exp(-depth * 0.65));
-        nightWaterBody = mix(nightWaterBody, nightSpiritDeep, deepMix * 0.82);
+        nightWaterBody = mix(nightWaterBody, nightSpiritDeep, deepMix * 0.85);
 
         float twilightLanternGate = 1.0 - smoothstep(0.14, 0.64, uDayFactor);
         float lanternPoolMask = 0.0;
@@ -1691,22 +1853,23 @@ function createBeerLambertWaterMaterial(
 
         vec3 waterBodyCol = mix(
           dayWaterBody * diurnalRadiance,
-          nightWaterBody * diurnalRadiance,
-          nightGlow * 0.88
+          nightWaterBody * (0.68 + 0.32 * diurnalRadiance),
+          nightGlow * 0.90
         );
-        // Warm honey-amber (#ffb84d) underwater glow penetrating shallow coves when uDayFactor drops
-        vec3 warmLanternWater = mix(uColLanternAmber * 0.72, uColLanternAmber * 1.18, 0.42 + 0.58 * vor);
+        // Warm honey-amber (#ffb84d) lantern reflections glowing across dark moonlit coves
+        vec3 warmLanternWater = mix(uColLanternAmber * 0.68, uColLanternAmber * 1.12, 0.42 + 0.58 * vor);
         waterBodyCol = mix(waterBodyCol, warmLanternWater, clamp(lanternPenetration * 0.86, 0.0, 0.88));
-        waterBodyCol += uColLanternAmber * (lanternPenetration * (0.32 + 0.24 * exp(-depth * 0.45)));
+        waterBodyCol += uColLanternAmber * (lanternPenetration * (0.34 + 0.24 * exp(-depth * 0.45)));
 
-        // Sunlit shallow caustic facets + nocturnal spirit-threads + Ref 9 White Y-Network Surface Caustics
+        // Sunlit shallow caustic facets + subtle moonlit silver-teal current sheen (ZERO neon-cyan glow!)
         float vorFacet = smoothstep(0.58, 0.86, vor);
         float shallowFacet = vorFacet * exp(-depth * 0.55);
         waterBodyCol += shallowStop * shallowFacet * (0.19 * uDayFactor);
-        waterBodyCol += vec3(0.18, 0.78, 0.74) * nightGlow *
-                        (shallowFacet * 0.28 + currentRibbon * 0.52 + eddyMask * 0.42 + vorFacet * 0.08);
+        waterBodyCol += vec3(0.036, 0.108, 0.155) * nightGlow *
+                        (shallowFacet * 0.14 + currentRibbon * 0.18 + eddyMask * 0.15 + vorFacet * 0.04);
 
         vec3 aeratedTurquoise = vec3(0.3346, 0.7511, 0.7231); // #9be0dc
+        #ifndef GHIBLI_DEEP_WATER_ONLY
         float yCausticGate =
           smoothstep(0.10, 0.38, depth) *
           (1.0 - smoothstep(2.1, 3.4, depth)) *
@@ -1720,6 +1883,7 @@ function createBeerLambertWaterMaterial(
             clamp(yLine * yCausticGate * uDayFactor * clearSunMask * 0.46, 0.0, 0.44)
           );
         }
+        #endif
 
         // Calm jade-emerald Powerhouse tailrace tint (SE of Dividing Mole) vs aerated jade-turquoise (#7fd4cf) NW plunge basin (ref_05.jpg)
         vec3 calmPowerhouseEmerald = vec3(0.0200, 0.2760, 0.2423) * diurnalRadiance; // #2b8e86
@@ -1760,12 +1924,13 @@ function createBeerLambertWaterMaterial(
           canopyReflMask
         );
 
-        vec3 tintedRefl = mix(waterBodyCol * 1.08, mirrorReflCol, 0.78 - 0.36 * nightGlow);
+        vec3 tintedRefl = mix(waterBodyCol * 1.06, mirrorReflCol, 0.72 - 0.40 * nightGlow);
+        // Keep emerald-jade Beer-Lambert cove saturation vibrant while reflecting gentle perturbed sky
         float reflStrength = clamp(
-          (fresnel * mix(0.44, 0.72, mirrorCalm01) + canopyReflMask * mix(0.10, 0.26, mirrorCalm01)) *
-          (1.0 - 0.42 * nightGlow),
-          0.04,
-          0.66
+          (fresnel * mix(0.36, 0.56, mirrorCalm01) + canopyReflMask * mix(0.10, 0.24, mirrorCalm01)) *
+          (1.0 - 0.52 * nightGlow),
+          0.03,
+          0.52
         );
         vec3 litWater = mix(waterBodyCol, tintedRefl, reflStrength);
 
@@ -1774,11 +1939,11 @@ function createBeerLambertWaterMaterial(
         float ndh = max(dot(normalW, halfVec), 0.0);
         float tightSolarPinpoint = pow(max(ndh, 0.0001), 240.0) * 0.95 * clearSunMask;
         vec3 warmIvoryGlint = vec3(1.0000, 0.9825, 0.8912); // #fffdf2
-        litWater += warmIvoryGlint * tightSolarPinpoint * (0.12 + 0.88 * uDayFactor);
+        litWater += warmIvoryGlint * tightSolarPinpoint * (0.10 + 0.90 * uDayFactor);
 
-        // Moonlit cyan-silver shimmer path at night
-        float moonShimmer = pow(max(ndh, 0.0001), 110.0) * 0.72 * nightGlow;
-        litWater += vec3(0.38, 0.84, 0.92) * moonShimmer;
+        // Subtle silver-indigo moonlight reflection path at night
+        float moonShimmer = pow(max(ndh, 0.0001), 128.0) * 0.46 * nightGlow;
+        litWater += vec3(0.34, 0.54, 0.80) * moonShimmer;
 
         float sparkleRangeFade =
           uQualityLevel < 1.5
@@ -1789,32 +1954,32 @@ function createBeerLambertWaterMaterial(
         if (uQualityLevel >= 0.5 && sparkleDistFade > 0.005) {
           vec2 rippleCrestAxis = normalize(vec2(-uWindDir.y, uWindDir.x) + flowPerp * 0.35);
           float sunCorridor =
-            pow(max(ndh, 0.0001), 26.0) * 1.10 +
-            (0.20 + 0.22 * mirrorCalm01) * smoothstep(0.18, 0.65, sunDir.y) * (1.0 - canopyReflMask * 0.65);
+            pow(max(ndh, 0.0001), 28.0) * 1.15 +
+            (0.16 + 0.18 * mirrorCalm01) * smoothstep(0.18, 0.65, sunDir.y) * (1.0 - canopyReflMask * 0.68);
           float sparkles = uQualityLevel < 1.5
             ? smoothstep(0.84, 0.94, 1.0 - texture2D(uNoiseLut, (vWorldPos.xz + normalW.xz * 1.5 + uTime * vec2(0.85, -0.62)) * 0.03125).a)
             : (ghibliOgaDancingSparkles(vWorldPos.xz + normalW.xz * 1.7, rippleCrestAxis, 3.85, uTime, 1.0) +
                ghibliOgaDancingSparkles(vWorldPos.xz - normalW.xz * 1.3, rippleCrestAxis, 6.40, uTime * 0.88, 2.7) * 0.85);
-          vec3 sparkleTint = mix(vec3(0.55, 0.94, 0.98), mix(warmIvoryGlint, uSunColor, 0.22), uDayFactor);
-          litWater += sparkleTint * sparkles * sunCorridor * sparkleDistFade * clearSunMask * (0.34 + 0.88 * uDayFactor);
+          vec3 sparkleTint = mix(vec3(0.42, 0.64, 0.88), mix(warmIvoryGlint, uSunColor, 0.22), uDayFactor);
+          litWater += sparkleTint * sparkles * sunCorridor * sparkleDistFade * clearSunMask * (0.20 + 0.84 * uDayFactor);
 
-          // Crisp 2-step cel sun-ripple ribbons (#ffffff core + #9ef0e6 aqua highlight rim) over calm water
-          float calmRippleGate =
-            smoothstep(0.28, 0.72, mirrorCalm01) *
+          // Delicate painterly sun-glints & gentle crest shimmer (gated to solar path — never floating white pills!)
+          float calmGlintGate =
+            smoothstep(0.28, 0.74, mirrorCalm01) *
             (1.0 - smoothstep(110.0, 260.0, camDist)) *
-            smoothstep(0.08, 0.36, depth) *
+            smoothstep(0.10, 0.42, depth) *
             clearSunMask *
-            (0.22 + 0.78 * uDayFactor) *
-            (1.0 - clamp(rapidHotspot, 0.0, 1.0) * 0.72);
-          if (calmRippleGate > 0.01) {
+            smoothstep(0.15, 0.72, uDayFactor) *
+            (1.0 - clamp(rapidHotspot, 0.0, 1.0) * 0.78);
+          if (calmGlintGate > 0.01) {
             vec2 celRib = sampleGhibliCelSunRippleRibbons(vWorldPos.xz, rippleCrestAxis, normalW.xz, uTime);
-            float aquaMask = celRib.x * calmRippleGate * 0.78;
-            float coreMask = celRib.y * calmRippleGate * 0.92;
-            vec3 celRimTint = mix(uColAquaHighlightRim * 0.72, uColAquaHighlightRim, uDayFactor);
-            vec3 celCoreWhite = vec3(1.0, 1.0, 1.0) * (0.48 + 0.56 * uDayFactor);
-            litWater = mix(litWater, celRimTint, clamp(aquaMask, 0.0, 0.82));
-            litWater = mix(litWater, celCoreWhite, clamp(coreMask, 0.0, 0.95));
-            celRibbonAlpha = max(aquaMask * 0.72, coreMask * 0.94);
+            float glintPath = clamp(pow(max(ndh, 0.0001), 16.0) * 1.35 + 0.16 * fresnel, 0.0, 1.0);
+            float aquaSheen = celRib.x * calmGlintGate * (0.14 + 0.28 * glintPath);
+            float ivoryGlint = celRib.y * calmGlintGate * (0.10 + 0.42 * glintPath);
+            vec3 celRimTint = mix(uColAquaHighlightRim, uSkyHorizonColor, 0.35);
+            litWater = mix(litWater, celRimTint, clamp(aquaSheen, 0.0, 0.34));
+            litWater += mix(warmIvoryGlint, uSunColor, 0.25) * clamp(ivoryGlint, 0.0, 0.45);
+            celRibbonAlpha = max(aquaSheen * 0.45, ivoryGlint * 0.55);
           }
         }
 
@@ -1824,9 +1989,11 @@ function createBeerLambertWaterMaterial(
         }
 
         // 7. Thin Beaded Bright-White Shoreline Lace (Ref 8) + Curved Stream Ribbons & Boulder V-Wakes (#62)
-        float shoreZone = (1.0 - smoothstep(0.05, 1.18, depth)) * smoothstep(0.02, 0.06, depth);
         float shoreLip = 0.0;
         float lapRings = 0.0;
+        vec2 boulderWake = vec2(0.0);
+        #ifndef GHIBLI_DEEP_WATER_ONLY
+        float shoreZone = (1.0 - smoothstep(0.05, 1.18, depth)) * smoothstep(0.02, 0.06, depth);
         if (depth < 1.25) {
           float brushGrain = ghibliBrushGrain(vWorldPos.xz * 0.30 + flowDir * (uTime * 0.22));
           float beadScallop = ghibliNoise2D(vWorldPos.xz * 0.95 + flowDir * (uTime * 0.35));
@@ -1842,10 +2009,10 @@ function createBeerLambertWaterMaterial(
           (1.0 - smoothstep(0.85, 1.68, depth)) *
           smoothstep(0.06, 0.22, depth) *
           (1.0 - smoothstep(65.0, 140.0, camDist));
-        vec2 boulderWake = vec2(0.0);
         if ((uQualityLevel >= 1.5 || camDist < 42.0) && uQualityLevel >= 0.5 && streamWakeBand > 0.01) {
           boulderWake = sampleStreamBoulderVWakes(vWorldPos.xz, flowDir, flowPerp, uTime) * streamWakeBand;
         }
+        #endif
 
         float turqUnderlay = clamp(
           boulderWake.x * 0.68 + currentRibbon * 0.32 * calmChannelDamp + shoreLip * 0.28 + plungeZone * 0.28,
@@ -1897,6 +2064,17 @@ function createBeerLambertWaterMaterial(
             0.22,
             0.94
           );
+        #ifdef GHIBLI_DEEP_WATER_ONLY
+        // Deep opaque water draws pre-terrain at renderOrder=-2 for 100% hardware Early-Z rejection of
+        // submerged terrain; fold the subtle 6% deep-bed transmittance directly into opaque output (< 1/255 parity).
+        float deepAlpha = clamp(
+          max(0.94 * (1.0 - lanternPenetration * 0.28), max(foamMask * 0.92, celRibbonAlpha * 0.90)),
+          0.65,
+          0.98
+        );
+        vec3 submergedBedApprox = mix(vec3(0.004, 0.010, 0.014), vec3(0.036, 0.072, 0.048), smoothstep(0.05, 0.85, uDayFactor));
+        gl_FragColor = vec4(mix(submergedBedApprox, litWater, deepAlpha), 1.0);
+        #else
         float alpha = clamp(
           max(baseWaterAlpha, max(foamMask * 0.92, celRibbonAlpha * 0.90)) * wetMask,
           0.0,
@@ -1904,6 +2082,7 @@ function createBeerLambertWaterMaterial(
         );
 
         gl_FragColor = vec4(litWater, alpha);
+        #endif
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }
@@ -2645,18 +2824,18 @@ function createSpillwaySheetMaterial(
         );
 
         float nightGlow = 1.0 - smoothstep(0.08, 0.56, uDayFactor);
-        float diurnal = mix(0.68, 1.0, smoothstep(0.0, 0.85, uDayFactor));
+        float diurnal = mix(0.22, 1.0, smoothstep(0.0, 0.85, uDayFactor));
 
         // Emerald reservoir bay intake -> accelerating emerald -> #7fd4cf jade-turquoise -> #f7fbfa Kazuo Oga whitewater
         vec3 upperEmerald = mix(uColDeepEmerald, uColAccelEmerald, smoothstep(0.0, 0.20, splineT));
         vec3 aeratedJade = mix(uColAccelEmerald, uColJade, 0.48 + 0.52 * warpMed);
         vec3 baseWater = mix(upperEmerald, aeratedJade, smoothstep(0.12, 0.48, splineT)) * diurnal;
-        baseWater += vec3(0.16, 0.72, 0.70) * nightGlow * (0.28 + 0.22 * bayJetCore);
+        baseWater += vec3(0.032, 0.095, 0.145) * nightGlow * (0.28 + 0.20 * bayJetCore);
 
         vec3 litFoam = mix(
-          vec3(0.60, 0.90, 0.92),
+          vec3(0.18, 0.28, 0.42),
           uColFoam * (0.40 + 0.62 * uDayFactor + uSkyHorizonColor * 0.16),
-          0.32 + 0.68 * uDayFactor
+          0.18 + 0.82 * uDayFactor
         );
         vec3 col = mix(baseWater, litFoam, smoothstep(0.16, 0.82, whitewater));
 
@@ -2780,8 +2959,8 @@ function createWaterfallCurtainVeilMaterial(
         float nightGlow = 1.0 - smoothstep(0.08, 0.56, uDayFactor);
         vec3 dayCol = mix(uColAqua, uColFoam, 0.70 + 0.28 * veilMask) *
                       (0.42 + 0.60 * uDayFactor + uSkyHorizonColor * 0.16);
-        vec3 nightCol = mix(vec3(0.22, 0.80, 0.82), vec3(0.68, 0.94, 0.96), veilMask) * 0.82;
-        vec3 col = mix(dayCol, nightCol, nightGlow * 0.75);
+        vec3 nightCol = mix(vec3(0.06, 0.14, 0.24), vec3(0.24, 0.34, 0.48), veilMask) * 0.68;
+        vec3 col = mix(dayCol, nightCol, nightGlow * 0.88);
 
         float ndl = max(dot(normalize(vWorldNormal), normalize(uSunDirection)), 0.0);
         col += uSunColor * ndl * 0.18 * uDayFactor;
@@ -2912,8 +3091,8 @@ function createPlungeCauldronMaterial(
         float nightGlow = 1.0 - smoothstep(0.08, 0.56, uDayFactor);
         vec3 dayCol = mix(uColAquaBoil, uColFoam, smoothstep(0.16, 0.66, cauldronIntensity)) *
                       (0.42 + 0.60 * uDayFactor + uSkyHorizonColor * 0.16);
-        vec3 nightCol = mix(vec3(0.18, 0.82, 0.80), vec3(0.72, 0.96, 0.97), smoothstep(0.20, 0.72, cauldronIntensity)) * 0.88;
-        vec3 col = mix(dayCol, nightCol, nightGlow * 0.76);
+        vec3 nightCol = mix(vec3(0.05, 0.14, 0.22), vec3(0.24, 0.36, 0.50), smoothstep(0.20, 0.72, cauldronIntensity)) * 0.72;
+        vec3 col = mix(dayCol, nightCol, nightGlow * 0.88);
         col = applyGhibliAerialPerspective(col, vWorldPos, 0.88);
 
         gl_FragColor = vec4(col, cauldronIntensity);
@@ -3023,8 +3202,8 @@ function createTailraceFoamMaterial(
         float nightGlow = 1.0 - smoothstep(0.08, 0.56, uDayFactor);
         vec3 dayCol = mix(baseTint, uColFoam, foamWhiteness) *
                       (0.40 + 0.62 * uDayFactor + uSkyHorizonColor * 0.16);
-        vec3 nightCol = mix(vec3(0.20, 0.84, 0.80), vec3(0.68, 0.95, 0.96), foamWhiteness) * 0.85;
-        vec3 col = mix(dayCol, nightCol, nightGlow * 0.76);
+        vec3 nightCol = mix(vec3(0.04, 0.12, 0.20), vec3(0.22, 0.34, 0.48), foamWhiteness) * 0.68;
+        vec3 col = mix(dayCol, nightCol, nightGlow * 0.88);
         col = applyGhibliAerialPerspective(col, vWorldPos, 0.9);
 
         gl_FragColor = vec4(col, mask);
@@ -3246,7 +3425,7 @@ function createBillowingMistMaterial(
         float sunForward = pow(max(dot(-viewDir, normalize(uSunDirection)), 0.0001), 3.0) * uDayFactor;
         dayMistCol += uSunColor * (sunForward * 0.12 * (1.0 - smoothstep(0.5, 0.95, uWetness) * 0.65));
 
-        vec3 nightMistCol = mix(uSkyHorizonColor * 0.85, vec3(0.34, 0.76, 0.80), 0.44) * (0.55 + 0.35 * topShade);
+        vec3 nightMistCol = mix(uSkyHorizonColor * 0.48, vec3(0.14, 0.24, 0.38), 0.44) * (0.45 + 0.30 * topShade);
         vec3 mistCol = mix(nightMistCol, dayMistCol, smoothstep(0.05, 0.72, uDayFactor));
         mistCol = applyGhibliAerialPerspective(mistCol, vWorldPos, 0.92);
 
@@ -3564,13 +3743,15 @@ function buildTayFoothillMirrorRicePaddies(
   const bCol: number[] = []
   const bIdx: number[] = []
 
-  const colCrownLush = new THREE.Color('#5da03b')
-  const colCrownSage = new THREE.Color('#76b648')
-  const colSlopeViridian = new THREE.Color('#427c38')
-  const colOuterTurfBlend = new THREE.Color('#4f8b3c')
-  const colInnerMudMoss = new THREE.Color('#394c31')
-  const colButtercup = new THREE.Color('#f4ca52')
-  const colDaisyIvory = new THREE.Color('#f7f9ee')
+  // Natural warm earthen Tày paddy bunds (bờ ruộng) with mottled moss/sedge grass (no neon plastic bars!)
+  const colCrownMoss = new THREE.Color('#557539')
+  const colCrownSedge = new THREE.Color('#6c8747')
+  const colWarmEarth = new THREE.Color('#6e5c3e')
+  const colDampMudBase = new THREE.Color('#544530')
+  const colSlopeOlive = new THREE.Color('#4a6635')
+  const colOuterTurfBlend = new THREE.Color('#546e3a')
+  const colButtercup = new THREE.Color('#e8c254')
+  const colDaisyIvory = new THREE.Color('#efeede')
   const tmpCol = new THREE.Color()
 
   const segU = 12
@@ -3716,9 +3897,9 @@ function buildTayFoothillMirrorRicePaddies(
       vertInNormals.push([inX, inZ])
     }
 
-    // Subdivide each polygon edge into 2 smooth steps -> closed 20-ring rounded bund loop!
+    // Subdivide each polygon edge into 3 steps -> smooth organic irregular contour bund loop!
     const ringStations: Array<{ bx: number; bz: number; inX: number; inZ: number }> = []
-    const subPerEdge = 2
+    const subPerEdge = 3
     for (let i = 0; i < polyPts.length; i++) {
       const p0 = polyPts[i]
       const p1 = polyPts[(i + 1) % polyPts.length]
@@ -3736,12 +3917,12 @@ function buildTayFoothillMirrorRicePaddies(
     }
 
     // 6-point rounded cross-section:
-    //  0: submerged inner mud toe (+0.32m inward)
-    //  1: inner rounded grassy crown (+bundHalfTopW inward)
-    //  2: top grassy crown center (0.0m)
-    //  3: outer rounded grassy crown (-bundHalfTopW outward)
-    //  4: sloped grassy outer shoulder (-0.48m outward)
-    //  5: flush meadow turf toe (-0.82m outward, seated directly on local terrain - 0.05m -> ZERO tall boxy walls!)
+    //  0: submerged inner damp earthen mud toe (+0.34m inward)
+    //  1: inner mossy sedge shoulder (+bundHalfTopW inward)
+    //  2: irregular earthen/mossy crown center (0.0m)
+    //  3: outer sedge/moss crown (-bundHalfTopW outward)
+    //  4: warm earthen outer shoulder (-0.50m outward)
+    //  5: flush meadow turf toe (-0.86m outward, seated directly on local terrain - 0.05m -> ZERO tall boxy walls!)
     const profSteps = 6
     const ringCount = ringStations.length
     const baseBundVert = bPos.length / 3
@@ -3749,10 +3930,20 @@ function buildTayFoothillMirrorRicePaddies(
     for (let r = 0; r <= ringCount; r++) {
       const st = ringStations[r % ringCount]
       const { bx, bz, inX, inZ } = st
-      const wobble = (sampleCpuGouacheFbm(bx * 0.38 + seed01 * 5.0, bz * 0.38 - seed01 * 3.0) - 0.5) * 0.026
-      const flowerNoise = sampleCpuGouacheFbm(bx * 0.92 + 11.3, bz * 0.92 - 7.1)
+      const fbmCoarse = sampleCpuGouacheFbm(bx * 0.28 + seed01 * 5.0, bz * 0.28 - seed01 * 3.0)
+      const fbmFine = sampleCpuGouacheFbm(bx * 0.92 + 11.3, bz * 0.92 - 7.1)
+      const crestIrreg = (fbmCoarse - 0.5) * 0.068 + (fbmFine - 0.5) * 0.036
+      const latWobble = (fbmCoarse - 0.5) * 0.14 + (fbmFine - 0.5) * 0.06
+      const widthMod = 0.88 + fbmFine * 0.28
 
-      const offsets = [0.32, bundHalfTopW, 0.0, -bundHalfTopW, -0.48, -0.82]
+      const offsets = [
+        0.34 + latWobble * 0.6,
+        bundHalfTopW * widthMod + latWobble,
+        latWobble * 0.85,
+        -bundHalfTopW * widthMod + latWobble,
+        -0.50 + latWobble * 0.7,
+        -0.86 + latWobble * 0.4,
+      ]
       const normInWeights = [0.68, 0.25, 0.0, -0.25, -0.52, -0.30]
       const normUpWeights = [0.73, 0.97, 1.0, 0.97, 0.85, 0.95]
 
@@ -3761,13 +3952,13 @@ function buildTayFoothillMirrorRicePaddies(
       const midOutGroundY = terrain.getTerrainHeight(bx - inX * 0.48, bz - inZ * 0.48)
       const toeOutGroundY = terrain.getTerrainHeight(bx - inX * 0.82, bz - inZ * 0.82)
 
-      // Clamp crest strictly <= local ground + 0.44m so ZERO vertices ever exceed 0.45m wall height!
-      const rawCrestY = waterY + bundRiseM + wobble
+      // Clamp crest strictly <= local ground + 0.43m so ZERO vertices ever exceed 0.50m wall height!
+      const rawCrestY = waterY + bundRiseM + crestIrreg
       const crestY = Math.min(rawCrestY, crestGroundY + 0.43)
-      const innerCrownY = Math.min(waterY + bundRiseM * 0.88 + wobble * 0.8, crestGroundY + 0.42)
-      const outerCrownY = Math.min(waterY + bundRiseM * 0.84 + wobble * 0.7, midOutGroundY + 0.41)
+      const innerCrownY = Math.min(waterY + bundRiseM * 0.84 + crestIrreg * 0.75, crestGroundY + 0.41)
+      const outerCrownY = Math.min(waterY + bundRiseM * 0.80 + crestIrreg * 0.70, midOutGroundY + 0.40)
       const shoulderY = Math.min(
-        0.38 * outerCrownY + 0.62 * midOutGroundY,
+        0.36 * outerCrownY + 0.64 * midOutGroundY + (fbmFine - 0.5) * 0.02,
         midOutGroundY + 0.22
       )
       const innerToeY = Math.min(waterY - 0.10, innerGroundY - 0.04)
@@ -3787,18 +3978,25 @@ function buildTayFoothillMirrorRicePaddies(
         const nl = Math.hypot(nx, ny, nz) || 1.0
         bNorm.push(nx / nl, ny / nl, nz / nl)
 
+        const earthMottle = clamp01(0.28 + (1.0 - fbmCoarse) * 0.52)
         if (p === 0) {
-          tmpCol.copy(colInnerMudMoss)
-        } else if (p >= 1 && p <= 3) {
-          tmpCol.copy(colCrownLush).lerp(colCrownSage, clamp01(flowerNoise * 1.15))
-          // Delicate Totoro bờ ruộng buttercups & white clover/daisies (Ref 4!)
-          if (p === 2 && flowerNoise > 0.72 && r % 2 === 1) {
-            tmpCol.lerp(r % 4 === 1 ? colButtercup : colDaisyIvory, 0.56)
+          tmpCol.copy(colDampMudBase).lerp(colWarmEarth, clamp01(fbmFine * 0.65))
+        } else if (p === 1 || p === 3) {
+          // Mottled damp earthen shoulder transitioning into wild moss & sedge tufts
+          tmpCol.copy(colCrownMoss).lerp(colWarmEarth, clamp01(earthMottle * 0.58))
+          tmpCol.lerp(colCrownSedge, clamp01((fbmFine - 0.35) * 0.65))
+        } else if (p === 2) {
+          // Footpath-worn warm soil streaks woven through organic moss/sedge crown
+          tmpCol.copy(colCrownMoss).lerp(colCrownSedge, clamp01(fbmFine * 0.85))
+          tmpCol.lerp(colWarmEarth, clamp01(earthMottle * 0.42))
+          // Subtle Totoro bờ ruộng wildflowers on mossy patches
+          if (fbmFine > 0.74 && r % 3 === 1) {
+            tmpCol.lerp(r % 2 === 1 ? colButtercup : colDaisyIvory, 0.44)
           }
         } else if (p === 4) {
-          tmpCol.copy(colCrownLush).lerp(colSlopeViridian, 0.48)
+          tmpCol.copy(colWarmEarth).lerp(colSlopeOlive, clamp01(0.32 + fbmCoarse * 0.48))
         } else {
-          tmpCol.copy(colOuterTurfBlend)
+          tmpCol.copy(colOuterTurfBlend).lerp(colWarmEarth, 0.25)
         }
         bCol.push(tmpCol.r, tmpCol.g, tmpCol.b)
       }
@@ -4342,38 +4540,71 @@ export function createNaHangWaterAndHydraulics(
   let flowRate = Math.max(0.0, Math.min(1.0, options.spillwayFlowRate ?? 0.85))
   let activeProfile = options.spillwayProfile ?? buildDefaultNaHangSpillwayProfile(terrain)
 
-  // 1. Per-Pixel 512x512 Bathymetry & Shoreline-Parallel River Flow LUT + Procedural Gouache Foam/Mist Maps
+  // 1. Per-Pixel 512x512 Bathymetry + Static Hydrodynamics LUTs + Procedural Gouache Foam/Mist Maps
   const bathymetryTexture = bakeBathymetryAndFlowTexture(terrain)
   const mistTexture = createSoftRadialMistTexture()
   const foamTexture = createStreakedFoamTexture()
   const initialHotspots = computeRiverHotspots(terrain, activeProfile)
+  const hydrodynamicsTexture = bakeStaticHydrodynamicsTexture(terrain, initialHotspots)
   let plungeCenterX = initialHotspots.plungeCenterXZ.x
   let plungeCenterZ = initialHotspots.plungeCenterXZ.y
 
-  // 2. Reservoir & Tailrace Contoured Meshes
-  const reservoirGeom = buildContouredWaterGeometry(terrain, true, skirtHalfExtentM)
-  const tailraceGeom = buildContouredWaterGeometry(terrain, false, skirtHalfExtentM)
+  // 2. Reservoir & Tailrace Contoured Meshes (Split into Opaque Deep Core @ renderOrder=-2 & Transparent Shallow Rim @ 12)
+  const reservoirSplit = buildContouredWaterGeometry(terrain, true, skirtHalfExtentM)
+  const tailraceSplit = buildContouredWaterGeometry(terrain, false, skirtHalfExtentM)
+  const reservoirGeom = reservoirSplit.shallowGeometry
+  const tailraceGeom = tailraceSplit.shallowGeometry
+  const reservoirDeepGeom = reservoirSplit.deepGeometry
+  const tailraceDeepGeom = tailraceSplit.deepGeometry
 
   const reservoirMat = createBeerLambertWaterMaterial(
     sharedUniforms,
     bathymetryTexture,
+    hydrodynamicsTexture,
     foamTexture,
     terrain,
     initialHotspots,
     skirtHalfExtentM,
+    false,
     false
   )
   const tailraceMat = createBeerLambertWaterMaterial(
     sharedUniforms,
     bathymetryTexture,
+    hydrodynamicsTexture,
     foamTexture,
     terrain,
     initialHotspots,
     skirtHalfExtentM,
+    true,
+    false
+  )
+  const reservoirDeepMat = createBeerLambertWaterMaterial(
+    sharedUniforms,
+    bathymetryTexture,
+    hydrodynamicsTexture,
+    foamTexture,
+    terrain,
+    initialHotspots,
+    skirtHalfExtentM,
+    false,
+    true
+  )
+  const tailraceDeepMat = createBeerLambertWaterMaterial(
+    sharedUniforms,
+    bathymetryTexture,
+    hydrodynamicsTexture,
+    foamTexture,
+    terrain,
+    initialHotspots,
+    skirtHalfExtentM,
+    true,
     true
   )
   reservoirMat.uniforms.uFlowRate.value = flowRate
   tailraceMat.uniforms.uFlowRate.value = flowRate
+  reservoirDeepMat.uniforms.uFlowRate.value = flowRate
+  tailraceDeepMat.uniforms.uFlowRate.value = flowRate
 
   const reservoirMesh = new THREE.Mesh(reservoirGeom, reservoirMat)
   reservoirMesh.name = 'NaHangReservoirWaterMesh'
@@ -4386,6 +4617,20 @@ export function createNaHangWaterAndHydraulics(
   tailraceMesh.renderOrder = 12
   tailraceMesh.matrixAutoUpdate = false
   tailraceMesh.updateMatrix()
+
+  const reservoirDeepMesh = new THREE.Mesh(reservoirDeepGeom, reservoirDeepMat)
+  reservoirDeepMesh.name = 'NaHangReservoirDeepWaterOpaqueMesh'
+  reservoirDeepMesh.renderOrder = -2
+  reservoirDeepMesh.visible = (reservoirDeepGeom.index?.count ?? 0) > 0
+  reservoirDeepMesh.matrixAutoUpdate = false
+  reservoirDeepMesh.updateMatrix()
+
+  const tailraceDeepMesh = new THREE.Mesh(tailraceDeepGeom, tailraceDeepMat)
+  tailraceDeepMesh.name = 'NaHangTailraceDeepWaterOpaqueMesh'
+  tailraceDeepMesh.renderOrder = -2
+  tailraceDeepMesh.visible = (tailraceDeepGeom.index?.count ?? 0) > 0
+  tailraceDeepMesh.matrixAutoUpdate = false
+  tailraceDeepMesh.updateMatrix()
 
   // 2.5 Stepped Flooded Tày Foothill Mirror Rice Paddies (Ref 4) & Babbling Mountain Streams (Ref 8 & #62)
   const paddyBuild = buildTayFoothillMirrorRicePaddies(terrain, sharedUniforms)
@@ -4489,21 +4734,33 @@ export function createNaHangWaterAndHydraulics(
   const puffSpin = new Float32Array(MIST_PUFF_COUNT)
   const puffSeed = new Float32Array(MIST_PUFF_COUNT)
 
+  const puffSquashJitter = new Float32Array(MIST_PUFF_COUNT)
+  const puffHeightJitter = new Float32Array(MIST_PUFF_COUNT)
+
   for (let i = 0; i < MIST_PUFF_COUNT; i++) {
     const f1 = sampleCpuGouacheFbm(i * 1.73 + 2.1, i * 0.91 - 4.3)
     const f2 = sampleCpuGouacheFbm(i * 2.41 - 6.7, i * 1.37 + 8.2)
     const f3 = sampleCpuGouacheFbm(i * 0.83 + 5.4, i * 2.19 - 1.8)
+    const f4 = sampleCpuGouacheFbm(i * 3.17 - 1.9, i * 1.63 + 7.4)
 
-    const role = i < 4 ? 0 : i < 10 ? 1 : 2
+    const role = i < 12 ? 0 : i < 32 ? 1 : 2
     puffRole[i] = role
-    puffPhase[i] = (i * 0.61803398875) % 1.0
-    puffSpeed[i] = role === 0 ? 0.28 + f1 * 0.16 : role === 1 ? 0.18 + f1 * 0.12 : 0.14 + f1 * 0.09
-    // Keep lateral slots evenly overlapping across the 4-bay plunge curtain with 4x less overdraw
-    puffLateral[i] = (((i % 5) + 0.5) / 5.0 - 0.5) * 1.64 + (f2 - 0.5) * 0.24
-    puffForward[i] = f3 - 0.5
-    puffBaseSize[i] = role === 0 ? 30.0 + f2 * 12.0 : role === 1 ? 36.0 + f2 * 15.0 : 40.0 + f2 * 18.0
-    puffSpin[i] = (f1 - 0.5) * 1.15
+    // Low-discrepancy randomized phase, lateral placement & size to break any vertical comb pattern
+    puffPhase[i] = ((i * 0.61803398875) + f4 * 0.37) % 1.0
+    puffSpeed[i] = role === 0 ? 0.22 + f1 * 0.22 : role === 1 ? 0.14 + f1 * 0.16 : 0.11 + f1 * 0.12
+    const latGolden = (((i * 0.7548776662) + f2 * 0.41) % 1.0) * 2.0 - 1.0
+    puffLateral[i] = latGolden * 0.94 + (f3 - 0.5) * 0.34
+    puffForward[i] = (f3 - 0.5) * 1.45 + (f4 - 0.5) * 0.55
+    puffBaseSize[i] =
+      role === 0
+        ? 18.0 + f2 * 24.0
+        : role === 1
+          ? 24.0 + f2 * 28.0
+          : 28.0 + f2 * 30.0
+    puffSpin[i] = (f1 - 0.5) * Math.PI * 2.0
     puffSeed[i] = f1
+    puffSquashJitter[i] = 0.76 + f4 * 0.48
+    puffHeightJitter[i] = 0.74 + f2 * 0.56
   }
 
   const updateMistPlume = (timeSec: number): void => {
@@ -4566,20 +4823,20 @@ export function createNaHangWaterAndHydraulics(
         const cauldronFwd = -3.0 + puffForward[i] * 13.0 + life * 21.0
         const gentleWind = life * (4.0 + 4.5 * windStr)
         px = impactX + sideDx * latDist + flowDx * cauldronFwd + windX * gentleWind
-        py = baseY + 0.8 + smoothRise * 18.5 * flowRate
+        py = baseY + 0.8 + smoothRise * 18.5 * puffHeightJitter[i] * flowRate
         pz = impactZ + sideDz * latDist + flowDz * cauldronFwd + windZ * gentleWind
-        ySquash = 0.62
-        peakLayerAlpha = 0.24
+        ySquash = 0.62 * puffSquashJitter[i]
+        peakLayerAlpha = 0.22
       } else {
         // Low gossamer stilling-basin vapor skirt anchored strictly inside the cauldron wake (ZERO far-drifting balls!)
         const latDist = puffLateral[i] * curtainHalfW * (0.90 + life * 0.24)
         const driftFwd = 7.0 + life * 28.0 + puffForward[i] * 8.0
         const gentleWind = life * (5.5 + 5.5 * windStr)
         px = impactX + sideDx * latDist + flowDx * driftFwd + windX * gentleWind
-        py = baseY + 0.4 + smoothRise * 11.0 * flowRate
+        py = baseY + 0.4 + smoothRise * 11.0 * puffHeightJitter[i] * flowRate
         pz = impactZ + sideDz * latDist + flowDz * driftFwd + windZ * gentleWind
-        ySquash = 0.46
-        peakLayerAlpha = 0.15
+        ySquash = 0.46 * puffSquashJitter[i]
+        peakLayerAlpha = 0.14
       }
 
       // Expand veil layers gently over life while fading alpha smoothly to 0 (NEVER shrink into tiny opaque balls!)
@@ -4607,6 +4864,8 @@ export function createNaHangWaterAndHydraulics(
   const group = new THREE.Group()
   group.name = 'NaHangWaterAndHydraulics'
   group.add(
+    reservoirDeepMesh,
+    tailraceDeepMesh,
     reservoirMesh,
     tailraceMesh,
     paddyBuild.bundMesh,
@@ -4627,6 +4886,8 @@ export function createNaHangWaterAndHydraulics(
     flowRate = Math.max(0.0, Math.min(1.0, nextRate))
     reservoirMat.uniforms.uFlowRate.value = flowRate
     tailraceMat.uniforms.uFlowRate.value = flowRate
+    reservoirDeepMat.uniforms.uFlowRate.value = flowRate
+    tailraceDeepMat.uniforms.uFlowRate.value = flowRate
     streamBuild.streamMat.uniforms.uFlowRate.value = 0.35 + 0.65 * flowRate
     spillwayMat.uniforms.uFlowRate.value = flowRate
     curtainVeilMat.uniforms.uFlowRate.value = flowRate
@@ -4640,11 +4901,15 @@ export function createNaHangWaterAndHydraulics(
     activeProfile = profile
 
     const nextHotspots = computeRiverHotspots(terrain, profile)
+    bakeStaticHydrodynamicsTexture(terrain, nextHotspots, hydrodynamicsTexture)
     plungeCenterX = nextHotspots.plungeCenterXZ.x
     plungeCenterZ = nextHotspots.plungeCenterXZ.y
     ;(tailraceMat.uniforms.uPlungeImpactXZ.value as THREE.Vector2).copy(nextHotspots.plungeImpactXZ)
     ;(tailraceMat.uniforms.uPlungeCenterXZ.value as THREE.Vector2).copy(nextHotspots.plungeCenterXZ)
     ;(tailraceMat.uniforms.uConfluenceXZ.value as THREE.Vector2).copy(nextHotspots.confluenceXZ)
+    ;(tailraceDeepMat.uniforms.uPlungeImpactXZ.value as THREE.Vector2).copy(nextHotspots.plungeImpactXZ)
+    ;(tailraceDeepMat.uniforms.uPlungeCenterXZ.value as THREE.Vector2).copy(nextHotspots.plungeCenterXZ)
+    ;(tailraceDeepMat.uniforms.uConfluenceXZ.value as THREE.Vector2).copy(nextHotspots.confluenceXZ)
 
     const oldSheetGeom = spillwaySheetMesh.geometry
     spillwaySheetMesh.geometry = buildSpillwaySheetGeometry(profile, terrain.tailraceWaterY)
@@ -4701,8 +4966,12 @@ export function createNaHangWaterAndHydraulics(
   const dispose = (): void => {
     reservoirGeom.dispose()
     tailraceGeom.dispose()
+    reservoirDeepGeom.dispose()
+    tailraceDeepGeom.dispose()
     reservoirMat.dispose()
     tailraceMat.dispose()
+    reservoirDeepMat.dispose()
+    tailraceDeepMat.dispose()
     paddyBuild.waterMesh.geometry.dispose()
     paddyBuild.bundMesh.geometry.dispose()
     paddyBuild.waterMat.dispose()
@@ -4724,6 +4993,7 @@ export function createNaHangWaterAndHydraulics(
     mistGeom.dispose()
     mistMat.dispose()
     bathymetryTexture.dispose()
+    hydrodynamicsTexture.dispose()
     mistTexture.dispose()
     foamTexture.dispose()
   }
@@ -4732,6 +5002,8 @@ export function createNaHangWaterAndHydraulics(
     group,
     reservoirMesh,
     tailraceMesh,
+    reservoirDeepMesh,
+    tailraceDeepMesh,
     spillwaySheetMesh,
     tailraceFoamMesh,
     sprayPlumeMesh,

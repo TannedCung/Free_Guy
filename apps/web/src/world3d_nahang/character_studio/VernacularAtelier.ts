@@ -35,6 +35,7 @@ import {
   type StudioCharacterRig,
   type StudioResourceTracker,
 } from './CharacterStudioContracts'
+import { makeStudioRoleGouacheMat } from './StudioRoleMaterials'
 
 // ============================================================================
 // 1. SSR-Safe Cached Hand-Painted Gouache `CanvasTexture` Generators
@@ -108,7 +109,7 @@ function finalizeAtelierCanvasTexture(canvas: HTMLCanvasElement): THREE.CanvasTe
 export function getTayIndigoWeaveTexture(): THREE.Texture {
   if (_tayIndigoWeaveTex) return _tayIndigoWeaveTex
   if (typeof document === 'undefined') {
-    _tayIndigoWeaveTex = createProceduralSsrTexture(['#243654', '#2f466b', '#7590b2'], 'weave')
+    _tayIndigoWeaveTex = createProceduralSsrTexture(['#304970', '#3d5a84', '#8aa5c7'], 'weave')
     return _tayIndigoWeaveTex
   }
   const S = 512
@@ -117,16 +118,16 @@ export function getTayIndigoWeaveTexture(): THREE.Texture {
   canvas.height = S
   const ctx = canvas.getContext('2d')
   if (!ctx) {
-    _tayIndigoWeaveTex = createProceduralSsrTexture(['#243654', '#2f466b', '#7590b2'], 'weave')
+    _tayIndigoWeaveTex = createProceduralSsrTexture(['#304970', '#3d5a84', '#8aa5c7'], 'weave')
     return _tayIndigoWeaveTex
   }
 
-  // Organic vat-dyed chàm indigo wash (deep collar/shoulder -> softly sun-aged hem)
+  // Organic vat-dyed chàm indigo wash (lifted luminous Tày indigo so folds & embroidery stay vivid)
   const grad = ctx.createLinearGradient(0, 0, 0, S)
-  grad.addColorStop(0.0, '#21324e')
-  grad.addColorStop(0.52, '#2b4062')
-  grad.addColorStop(0.88, '#354e75')
-  grad.addColorStop(1.0, '#3c5780')
+  grad.addColorStop(0.0, '#304970')
+  grad.addColorStop(0.52, '#39557d')
+  grad.addColorStop(0.88, '#41608a')
+  grad.addColorStop(1.0, '#476691')
   ctx.fillStyle = grad
   ctx.fillRect(0, 0, S, S)
 
@@ -137,8 +138,8 @@ export function getTayIndigoWeaveTexture(): THREE.Texture {
     const pr = 28 + seededUnit(i, 8.3) * 68
     const g2 = ctx.createRadialGradient(px, py, 2, px, py, pr)
     const warm = i % 3 === 0
-    g2.addColorStop(0, warm ? 'rgba(182, 196, 218, 0.055)' : 'rgba(15, 24, 42, 0.075)')
-    g2.addColorStop(1, 'rgba(30, 46, 72, 0.0)')
+    g2.addColorStop(0, warm ? 'rgba(198, 214, 236, 0.075)' : 'rgba(22, 36, 62, 0.06)')
+    g2.addColorStop(1, 'rgba(48, 73, 112, 0.0)')
     ctx.fillStyle = g2
     ctx.fillRect(px - pr, py - pr, pr * 2, pr * 2)
   }
@@ -146,29 +147,29 @@ export function getTayIndigoWeaveTexture(): THREE.Texture {
   // Hand-spun cotton warp & weft slub threads
   for (let y = 0; y < S; y += 3) {
     const light = y % 6 === 0
-    ctx.fillStyle = light ? 'rgba(205, 222, 246, 0.055)' : 'rgba(12, 19, 34, 0.085)'
+    ctx.fillStyle = light ? 'rgba(214, 229, 250, 0.07)' : 'rgba(18, 30, 52, 0.07)'
     ctx.fillRect(0, y, S, 1.5)
     if (y % 15 === 0) {
       const slubX = seededUnit(y, 12.1) * (S - 90)
       const slubW = 36 + seededUnit(y, 19.4) * 64
-      ctx.fillStyle = 'rgba(222, 232, 248, 0.09)'
+      ctx.fillStyle = 'rgba(228, 238, 252, 0.11)'
       ctx.fillRect(slubX, y, slubW, 1.5)
     }
   }
   for (let x = 0; x < S; x += 3) {
-    ctx.fillStyle = x % 9 === 0 ? 'rgba(196, 215, 242, 0.05)' : 'rgba(14, 22, 38, 0.065)'
+    ctx.fillStyle = x % 9 === 0 ? 'rgba(208, 225, 248, 0.065)' : 'rgba(20, 32, 54, 0.055)'
     ctx.fillRect(x, 0, 1.5, S)
   }
 
   // Authentic pale-indigo selvedge border & hand-basted running stitch (`ref_01.jpg` cuff & hem)
-  ctx.fillStyle = '#5e799c'
+  ctx.fillStyle = '#708eb3'
   ctx.fillRect(0, S - 38, S, 5)
-  ctx.fillStyle = '#7e99ba'
+  ctx.fillStyle = '#92aecf'
   ctx.fillRect(0, S - 24, S, 7)
-  ctx.fillStyle = '#1d2c45'
+  ctx.fillStyle = '#263b5c'
   ctx.fillRect(0, S - 15, S, 3)
 
-  ctx.fillStyle = '#b9cbe0'
+  ctx.fillStyle = '#cadcf0'
   for (let x = 6; x < S; x += 14) {
     ctx.fillRect(x, S - 46, 7, 2.5)
     ctx.fillRect(x + 4, S - 10, 6, 2)
@@ -1914,8 +1915,12 @@ function sculptCharacterHairstyle(
     hairStyle === 'elder_silver_bun' && spec.hairColor === '#201e24'
       ? '#b8bcc4'
       : spec.hairColor
-  const hairMat = makeStudioGouacheMat(tracker, baseHairColor, 0.87)
-  const tieMat = makeStudioGouacheMat(tracker, spec.attire.accentColor || '#c83830', 0.82)
+  const hairMat = makeStudioRoleGouacheMat(tracker, baseHairColor, 0.87, {
+    materialRole: 'hair',
+  })
+  const tieMat = makeStudioRoleGouacheMat(tracker, spec.attire.accentColor || '#c83830', 0.82, {
+    materialRole: 'cloth',
+  })
   const silverPinMat = makeStudioGouacheMat(tracker, '#dce2ea', 0.76, { metalness: 0.06 })
   const woodPinMat = makeStudioGouacheMat(tracker, '#6d4428', 0.83)
 
@@ -2004,8 +2009,13 @@ function sculptCharacterHairstyle(
   crownCap.castShadow = true
   hairGroup.add(crownCap)
 
-  // Soft Ghibli temple sideburn locks framing the ears cleanly outside the orbital window,
-  // sharing the exact cranial centroid normal transfer so they melt seamlessly into `crownCap`
+  // Layered Studio Ghibli face-framing side-locks & sweeping temple wisps (breaks helmet silhouette!)
+  const isLongFramingStyle =
+    hairStyle === 'tay_chignon_bun' ||
+    hairStyle === 'elder_silver_bun' ||
+    hairStyle === 'long_indigo_braid' ||
+    hairStyle === 'braided_pigtails' ||
+    hairStyle === 'wavy_bob'
   for (const s of [-1, 1] as const) {
     const tx = s * headR * 0.88
     const ty = headR * 0.1
@@ -2029,6 +2039,76 @@ function sculptCharacterHairstyle(
     templeLock.position.set(tx, ty, tz)
     templeLock.rotation.z = s * 0.1
     hairGroup.add(templeLock)
+
+    // Tapered Studio Ghibli cheek-framing side-lock sweeping gently forward beside ears & temples
+    const lockLenMul = isLongFramingStyle ? 1.0 : 0.62
+    const sideLockCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(s * headR * 0.78, headR * (snugCrown ? 0.32 : 0.44), headR * 0.44),
+      new THREE.Vector3(s * headR * 0.89, headR * 0.08, headR * 0.48),
+      new THREE.Vector3(
+        s * headR * (isLongFramingStyle ? 0.84 : 0.86),
+        -headR * (0.26 * lockLenMul),
+        headR * (isLongFramingStyle ? 0.44 : 0.34),
+      ),
+      new THREE.Vector3(
+        s * headR * (isLongFramingStyle ? 0.72 : 0.82),
+        -headR * (0.56 * lockLenMul),
+        headR * (isLongFramingStyle ? 0.34 : 0.24),
+      ),
+    ])
+    const sideLock = new THREE.Mesh(
+      createSmoothTaperedTubeGeo(tracker, sideLockCurve, 18, headR * (isLongFramingStyle ? 0.108 : 0.086), 14, {
+        taperStart: 0.24,
+        taperEnd: 0.78,
+        scaleX: 0.68,
+        scaleZ: 0.92,
+      }),
+      hairMat,
+    )
+    hairGroup.add(sideLock)
+  }
+
+  // Layered Miyazaki parted curtain bangs for bun & long-braid styles so foreheads feel softly framed
+  if (
+    hairStyle === 'tay_chignon_bun' ||
+    hairStyle === 'elder_silver_bun' ||
+    hairStyle === 'long_indigo_braid'
+  ) {
+    const bangTopY = headR * (snugCrown ? 0.48 : 0.62)
+    for (const s of [-1, 1] as const) {
+      const curtainCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(s * headR * 0.06, bangTopY + headR * 0.06, headR * 0.72),
+        new THREE.Vector3(s * headR * 0.34, bangTopY - headR * 0.03, headR * 0.82),
+        new THREE.Vector3(s * headR * 0.64, headR * (snugCrown ? 0.24 : 0.3), headR * 0.72),
+        new THREE.Vector3(s * headR * 0.82, headR * 0.04, headR * 0.52),
+      ])
+      const curtainWisp = new THREE.Mesh(
+        createSmoothTaperedTubeGeo(tracker, curtainCurve, 16, headR * (snugCrown ? 0.088 : 0.112), 14, {
+          taperStart: 0.28,
+          taperEnd: 0.68,
+          scaleY: 0.68,
+          scaleZ: 0.72,
+        }),
+        hairMat,
+      )
+      hairGroup.add(curtainWisp)
+
+      // Delicate inner brow-skimming forehead wisp for layered Studio Ghibli softness
+      const innerWispCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(s * headR * 0.14, bangTopY + headR * 0.01, headR * 0.78),
+        new THREE.Vector3(s * headR * 0.26, headR * (snugCrown ? 0.35 : 0.43), headR * 0.87),
+        new THREE.Vector3(s * headR * 0.42, headR * (snugCrown ? 0.28 : 0.33), headR * 0.84),
+      ])
+      const innerWisp = new THREE.Mesh(
+        createSmoothTaperedTubeGeo(tracker, innerWispCurve, 12, headR * 0.062, 10, {
+          taperStart: 0.3,
+          taperEnd: 0.75,
+          scaleZ: 0.65,
+        }),
+        hairMat,
+      )
+      hairGroup.add(innerWisp)
+    }
   }
 
   if (hairStyle === 'tay_chignon_bun' || hairStyle === 'elder_silver_bun') {
@@ -2205,6 +2285,24 @@ function sculptCharacterHairstyle(
       hairGroup.add(bang)
     }
 
+    // Swept tapered Studio Ghibli fringe tips layering naturally over the soft bangs
+    for (let w = -1; w <= 1; w++) {
+      const wispCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(w * headR * 0.22, bangY + headR * 0.05, headR * 0.76),
+        new THREE.Vector3(w * headR * 0.26 + headR * 0.05, bangY - headR * 0.09, headR * 0.87),
+        new THREE.Vector3(w * headR * 0.29 + headR * 0.08, bangY - headR * 0.2, headR * 0.88),
+      ])
+      const wisp = new THREE.Mesh(
+        createSmoothTaperedTubeGeo(tracker, wispCurve, 12, headR * 0.068, 10, {
+          taperStart: 0.22,
+          taperEnd: 0.78,
+          scaleZ: 0.62,
+        }),
+        hairMat,
+      )
+      hairGroup.add(wisp)
+    }
+
     for (const s of [-1, 1] as const) {
       const tailPivot = new THREE.Group()
       tailPivot.name = s < 0 ? 'hairTailL' : 'hairTailR'
@@ -2315,6 +2413,27 @@ function sculptCharacterHairstyle(
               : -0.14
             : frac * -0.09
       hairGroup.add(tuft)
+    }
+    // Layered tapered Miyazaki forehead fringe strands breaking up smooth hairline
+    const strandCount = hairStyle === 'windswept_fringe' ? 4 : 3
+    for (let st = 0; st < strandCount; st++) {
+      const u = strandCount > 1 ? (st / (strandCount - 1)) * 2 - 1 : 0
+      const sx = u * headR * 0.34
+      const sweepDir = hairStyle === 'windswept_fringe' ? 0.11 : u >= 0 ? 0.06 : -0.06
+      const strandCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(sx, baseY + headR * 0.04, baseZ + headR * 0.06),
+        new THREE.Vector3(sx + sweepDir * headR * 0.5, baseY - headR * 0.09, headR * 0.87 - u * u * headR * 0.05),
+        new THREE.Vector3(sx + sweepDir * headR, baseY - headR * 0.21, headR * 0.86 - u * u * headR * 0.06),
+      ])
+      const strand = new THREE.Mesh(
+        createSmoothTaperedTubeGeo(tracker, strandCurve, 12, headR * 0.064, 10, {
+          taperStart: 0.25,
+          taperEnd: 0.8,
+          scaleZ: 0.6,
+        }),
+        hairMat,
+      )
+      hairGroup.add(strand)
     }
     if (hairStyle === 'windswept_fringe') {
       const napePivot = new THREE.Group()
@@ -2686,42 +2805,64 @@ function sculptCharacterHeadgear(
     }
   } else if (headgear === 'khan_cham_tay') {
     // Authentic folded Tày indigo `Khăn chàm` (`ref_01.jpg` high crown wrap + soft folded ear tab)
-    const chamMat = makeStudioGouacheMat(
+    const chamMat = makeStudioRoleGouacheMat(
       tracker,
       spec.headgearColor || KAZUO_OGA_PALETTE.tayIndigo,
       0.86,
-      { map: getTayIndigoWeaveTexture(), side: THREE.DoubleSide },
+      { map: getTayIndigoWeaveTexture(), side: THREE.DoubleSide, materialRole: 'cloth' },
     )
-    const innerFoldMat = makeStudioGouacheMat(tracker, '#1f2e48', 0.88)
+    const innerFoldMat = makeStudioRoleGouacheMat(tracker, '#2c4166', 0.88, {
+      materialRole: 'cloth',
+    })
 
+    // Forward-seated outer crown wrap completely covering the upper forehead with zero skin poke-through
     const outerWrap = new THREE.Mesh(
       createCranialHairShellGeo(
         tracker,
-        headR * 1.12,
+        headR * 1.15,
         1.07,
         0.96,
-        1.06,
-        headR * 0.02,
-        -headR * 0.28,
-        headR * 0.14,
+        1.09,
+        headR * 0.01,
+        -headR * 0.24,
+        headR * 0.08,
         0.52,
       ),
       chamMat,
     )
-    outerWrap.position.set(-headR * 0.02, headR * 0.38, -headR * 0.2)
-    outerWrap.rotation.x = -0.18
+    outerWrap.position.set(-headR * 0.01, headR * 0.34, -headR * 0.03)
+    outerWrap.rotation.x = -0.07
     outerWrap.castShadow = true
     gearGroup.add(outerWrap)
 
-    // Smooth 38-segment diagonal forehead cloth fold band seated cleanly above eyebrows (`ref_01.jpg`)
+    // Sealed inner forehead linen under-cap bridging seamlessly behind the diagonal brow fold
+    const innerCrownCap = new THREE.Mesh(
+      createCranialHairShellGeo(
+        tracker,
+        headR * 1.1,
+        1.05,
+        0.82,
+        1.07,
+        0,
+        -headR * 0.22,
+        0,
+        0.52,
+      ),
+      innerFoldMat,
+    )
+    innerCrownCap.position.set(0, headR * 0.34, headR * 0.04)
+    innerCrownCap.rotation.x = -0.04
+    gearGroup.add(innerCrownCap)
+
+    // Smooth 36-segment diagonal forehead cloth fold band seated cleanly above eyebrows (`ref_01.jpg`)
     const browFoldCurvePts: THREE.Vector3[] = []
     for (let k = 0; k <= 16; k++) {
-      const ang = -Math.PI * 0.54 + (k / 16) * Math.PI * 1.08
+      const ang = -Math.PI * 0.56 + (k / 16) * Math.PI * 1.12
       browFoldCurvePts.push(
         new THREE.Vector3(
-          Math.sin(ang) * headR * 1.01,
-          headR * (0.54 - 0.04 * Math.sin(ang)) - Math.pow(Math.sin(ang), 2) * headR * 0.12,
-          Math.cos(ang) * headR * 0.98 - headR * 0.06,
+          Math.sin(ang) * headR * 1.04,
+          headR * (0.48 - 0.04 * Math.sin(ang)) - Math.pow(Math.sin(ang), 2) * headR * 0.11,
+          Math.cos(ang) * headR * 1.05 + headR * 0.01,
         ),
       )
     }
@@ -2730,9 +2871,9 @@ function sculptCharacterHeadgear(
         tracker,
         new THREE.CatmullRomCurve3(browFoldCurvePts),
         36,
-        headR * 0.095,
+        headR * 0.115,
         18,
-        { taperStart: 0.18, taperEnd: 0.18, scaleZ: 0.78 },
+        { taperStart: 0.16, taperEnd: 0.16, scaleZ: 0.84 },
       ),
       innerFoldMat,
     )
@@ -3172,7 +3313,7 @@ function sculptFacialAccessoriesAndBeard(
     }
   }
 
-  // 2. Eyewear (`round_wire`, `safety_clear` — zero BoxGeometry!)
+  // 2. Eyewear (`round_wire`, `safety_clear` — crisp thin wire rims + subtle specular edge gleam, ZERO opaque lens discs!)
   const glasses: GhibliGlassesStyle = spec.face.glasses ?? 'none'
   if (glasses !== 'none') {
     const isSafety = glasses === 'safety_clear'
@@ -3182,43 +3323,52 @@ function sculptFacialAccessoriesAndBeard(
       0.77,
       { metalness: 0.06 },
     )
-    const lensTintMat = makeStudioGouacheMat(tracker, '#dceaf2', 0.75, {
-      transparent: true,
-      opacity: isSafety ? 0.34 : 0.22,
+    const rimGleamMat = makeStudioGouacheMat(tracker, '#f4f8fc', 0.75, {
+      emissive: '#ffffff',
+      emissiveIntensity: 0.16,
     })
 
+    const rimRadius = headR * (isSafety ? 0.195 : 0.178)
     const rimGeo = trackSmoothAtelierGeo(
       tracker,
       new THREE.TorusGeometry(
-        headR * (isSafety ? 0.185 : 0.168),
-        headR * (isSafety ? 0.023 : 0.017),
+        rimRadius,
+        headR * (isSafety ? 0.018 : 0.0135),
         12,
         28,
       ),
     )
-    const lensGeo = trackSmoothAtelierGeo(
+    const gleamArcGeo = trackSmoothAtelierGeo(
       tracker,
-      new THREE.CircleGeometry(headR * 0.158, 28),
+      new THREE.TorusGeometry(
+        rimRadius * 0.84,
+        headR * 0.0055,
+        6,
+        12,
+        Math.PI * 0.24,
+      ),
     )
 
     for (const s of [-1, 1] as const) {
       const eyePos = s < 0 ? rig.eyeGroupL.position : rig.eyeGroupR.position
       const ex = eyePos.x
       const ey = eyePos.y + headR * 0.01
-      const ez = Math.max(eyePos.z + headR * 0.055, headR * 0.96)
+      const ez = Math.max(eyePos.z + headR * 0.06, headR * 0.965)
 
       const rim = new THREE.Mesh(rimGeo, frameMat)
-      rim.scale.set(isSafety ? 1.14 : 1.0, isSafety ? 0.88 : 1.0, 1.0)
+      rim.scale.set(isSafety ? 1.12 : 1.0, isSafety ? 0.88 : 1.0, 1.0)
       rim.position.set(ex, ey, ez)
       accGroup.add(rim)
 
-      const lens = new THREE.Mesh(lensGeo, lensTintMat)
-      lens.scale.set(isSafety ? 1.12 : 1.0, isSafety ? 0.86 : 1.0, 1.0)
-      lens.position.set(ex, ey, ez + headR * 0.004)
-      accGroup.add(lens)
+      // Delicate upper-corner Miyazaki specular edge gleam keeping eyes 100% unobstructed
+      const gleam = new THREE.Mesh(gleamArcGeo, rimGleamMat)
+      gleam.scale.set(isSafety ? 1.1 : 1.0, isSafety ? 0.86 : 1.0, 1.0)
+      gleam.rotation.z = Math.PI * 0.18
+      gleam.position.set(ex, ey, ez + headR * 0.006)
+      accGroup.add(gleam)
 
       // Smooth curved ear temple arms extending back over the ears
-      const templeX = ex + s * headR * (isSafety ? 0.21 : 0.175)
+      const templeX = ex + s * headR * (isSafety ? 0.215 : 0.18)
       const templeCurve = new THREE.CatmullRomCurve3([
         new THREE.Vector3(templeX, ey + headR * 0.015, ez - headR * 0.01),
         new THREE.Vector3(templeX + s * headR * 0.02, ey + headR * 0.02, headR * 0.42),
@@ -3275,7 +3425,9 @@ function sculptFacialAccessoriesAndBeard(
   // 3. Facial Hair (`mustache`, `wispy_beard`)
   const facialHair = spec.face.facialHair ?? 'none'
   if (facialHair !== 'none') {
-    const beardMat = makeStudioGouacheMat(tracker, spec.hairColor, 0.88)
+    const beardMat = makeStudioRoleGouacheMat(tracker, spec.hairColor, 0.88, {
+      materialRole: 'hair',
+    })
 
     // Upper-lip sculpted twin-wing mustache on `headPivot` with smooth tapered tips
     for (const s of [-1, 1] as const) {
@@ -3463,31 +3615,37 @@ export function dressCharacterInAtelier(
       ? getLinenApronAndPlaidTexture()
       : null
 
-  const primMat = makeStudioGouacheMat(tracker, spec.attire.primaryColor, 0.85, {
+  const primMat = makeStudioRoleGouacheMat(tracker, spec.attire.primaryColor, 0.85, {
     map: primTex,
+    materialRole: 'cloth',
   })
-  const secMat = makeStudioGouacheMat(tracker, spec.attire.secondaryColor, 0.84, {
+  const secMat = makeStudioRoleGouacheMat(tracker, spec.attire.secondaryColor, 0.84, {
     map: style === 'barista_linen_apron' ? getLinenApronAndPlaidTexture() : null,
     side: THREE.DoubleSide,
+    materialRole: 'cloth',
   })
-  const accMat = makeStudioGouacheMat(tracker, spec.attire.accentColor, 0.8, {
+  const accMat = makeStudioRoleGouacheMat(tracker, spec.attire.accentColor, 0.8, {
     side: THREE.DoubleSide,
+    materialRole: 'cloth',
   })
-  const trouserMat = makeStudioGouacheMat(tracker, spec.attire.trouserColor, 0.86, {
+  const trouserMat = makeStudioRoleGouacheMat(tracker, spec.attire.trouserColor, 0.86, {
     map: isIndigoVernacular ? getTayIndigoWeaveTexture() : null,
+    materialRole: 'cloth',
   })
-  const skinBridgeMat = makeStudioGouacheMat(tracker, spec.face.skinTone, 0.82)
-  const innerSleeveLinerMat = makeStudioGouacheMat(
+  const skinBridgeMat = makeStudioRoleGouacheMat(tracker, spec.face.skinTone, 0.82, {
+    materialRole: 'skin',
+  })
+  const innerSleeveLinerMat = makeStudioRoleGouacheMat(
     tracker,
     darkenAtelierHex(spec.attire.primaryColor, -0.34, -0.06),
     0.9,
-    { side: THREE.DoubleSide },
+    { side: THREE.DoubleSide, materialRole: 'cloth' },
   )
-  const innerTrouserLinerMat = makeStudioGouacheMat(
+  const innerTrouserLinerMat = makeStudioRoleGouacheMat(
     tracker,
     darkenAtelierHex(spec.attire.trouserColor, -0.32, -0.05),
     0.9,
-    { side: THREE.DoubleSide },
+    { side: THREE.DoubleSide, materialRole: 'cloth' },
   )
   const silverMat = makeStudioGouacheMat(tracker, '#dde3eb', 0.75, { metalness: 0.07 })
   const brassMat = makeStudioGouacheMat(tracker, '#d8aa49', 0.76, { metalness: 0.07 })
@@ -3561,8 +3719,8 @@ export function dressCharacterInAtelier(
   thoracicBodice.add(thoracicMesh)
 
   // Sculpted sloped raglan / trapezius shoulder-yoke mantle smoothly embracing collarbone-to-deltoid
-  // so shoulder transitions read as soft Studio Ghibli cloth rather than vertical cylinder caps
-  const yokeSpanX = rig.shoulderSpanHalfX + 0.032 * H * limbScale
+  // aligned with the slimmed Ghibli shoulder canon so silhouettes stay graceful and light
+  const yokeSpanX = rig.shoulderSpanHalfX + 0.022 * H * limbScale
   const yokeGeo = new THREE.SphereGeometry(1.0, 16, 11)
   const yPos = yokeGeo.attributes.position as THREE.BufferAttribute
   for (let i = 0; i < yPos.count; i++) {
@@ -3590,7 +3748,10 @@ export function dressCharacterInAtelier(
     style === 'skipper_life_vest'
       ? accMat
       : style === 'dao_do_ceremonial_tunic'
-        ? makeStudioGouacheMat(tracker, '#1e2c46', 0.86, { side: THREE.DoubleSide })
+        ? makeStudioRoleGouacheMat(tracker, '#293c5e', 0.86, {
+            side: THREE.DoubleSide,
+            materialRole: 'cloth',
+          })
         : primMat
   const standCollar = new THREE.Mesh(
     trackSmoothAtelierGeo(
@@ -3633,11 +3794,11 @@ export function dressCharacterInAtelier(
       style === 'dao_shaman_ritual_robe'
         ? getRitualRobeTapestryTexture()
         : getTayIndigoWeaveTexture()
-    const panelMat = makeStudioGouacheMat(
+    const panelMat = makeStudioRoleGouacheMat(
       tracker,
       style === 'dao_shaman_ritual_robe' ? '#e5d6b6' : spec.attire.primaryColor,
       0.85,
-      { map: panelTex, side: THREE.DoubleSide },
+      { map: panelTex, side: THREE.DoubleSide, materialRole: 'cloth' },
     )
 
     const waistAnchorY = lumbarLen * 0.2
@@ -3800,7 +3961,10 @@ export function dressCharacterInAtelier(
         const sx = (st - 2.5) * 0.036 * H
         const streamer = new THREE.Mesh(
           streamerGeo,
-          makeStudioGouacheMat(tracker, streamerCols[st], 0.84, { side: THREE.DoubleSide }),
+          makeStudioRoleGouacheMat(tracker, streamerCols[st], 0.84, {
+            side: THREE.DoubleSide,
+            materialRole: 'cloth',
+          }),
         )
         streamer.position.set(sx, -0.135 * H, 0.008 * H)
         sashTailPivot.add(streamer)
@@ -3950,12 +4114,13 @@ export function dressCharacterInAtelier(
   } else if (style === 'dao_do_ceremonial_tunic') {
     // Red Dao cross-stitch lapels + 18 plush crimson wool pom-poms (`>= 20x16` segs) +
     // 7 thin beveled embossed silver `nẹp bạc` medallions seated flush on chest (`ZERO BoxGeometry`!)
-    const brocadeMat = makeStudioGouacheMat(tracker, '#f4ecdc', 0.82, {
+    const brocadeMat = makeStudioRoleGouacheMat(tracker, '#f4ecdc', 0.82, {
       map: getRedDaoBrocadeTexture(),
       side: THREE.DoubleSide,
+      materialRole: 'cloth',
     })
     cuffMatOverride = brocadeMat
-    const pomMat = makeStudioGouacheMat(tracker, '#d12222', 0.91)
+    const pomMat = makeStudioRoleGouacheMat(tracker, '#d12222', 0.91, { materialRole: 'cloth' })
     const zFront = halfTorsoW * chestMul * depthScale
     const pomGeo = createPlushWoolPomGeo(tracker, 0.0162 * H, 20, 16)
     const silverBeadGeo = trackSmoothAtelierGeo(
@@ -4506,6 +4671,27 @@ export function dressCharacterInAtelier(
     lumbarBodice.add(apronSkirt, apronPocket, padNotes)
   } else if (style === 'river_fisher_shirt') {
     shortRolledSleeves = true
+    // Extend traditional `Áo bà ba` / river-fisher shirt hem cleanly below the belt & pelvis line
+    // to close any bare-belly/waistline gap across stride, casting, and seated postures
+    const fisherHemH = 0.115 * H
+    const fisherHemMesh = new THREE.Mesh(
+      createAxialGarmentBodiceGeo(
+        tracker,
+        fisherHemH,
+        halfTorsoW * 1.03 * waistMul,
+        halfTorsoW * 0.99 * waistMul,
+        halfTorsoW * 0.95 * waistMul,
+        depthScale * 1.04,
+        false,
+        36,
+      ),
+      primMat,
+    )
+    fisherHemMesh.name = 'atelier_riverFisherShirtHem'
+    fisherHemMesh.position.y = -0.072 * H
+    fisherHemMesh.castShadow = true
+    lumbarBodice.add(fisherHemMesh)
+
     // Traditional knotted cloth `cúc vải` frog-toggle closures flush on front chest (`ZERO BoxGeometry`!)
     const knotGeo = trackSmoothAtelierGeo(
       tracker,

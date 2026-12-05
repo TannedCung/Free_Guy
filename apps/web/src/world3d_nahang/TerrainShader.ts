@@ -59,13 +59,19 @@ export interface TerrainSystem {
     roads: ReadonlyArray<RoadOverlayPolyline>,
     courtyards?: ReadonlyArray<CourtyardOverlayPatch>
   ): void
+  /**
+   * 1-shot GPU boot bake of static Kazuo Oga terrain albedo (`coreBakedRT` up to 4096² +
+   * `skirtBakedRT` 2048²). Collapses 14–22 per-pixel biome/road/strata/bank taps into 1 bilinear
+   * fetch at runtime while preserving crisp triplanar steep-cliff relief & all dynamic effects.
+   */
+  bakeStaticAlbedo?: (renderer: THREE.WebGLRenderer) => void
   dispose(): void
 }
 
 const CORE_SEGMENTS_X = 256
 const CORE_SEGMENTS_Z = 224
-const SKIRT_SEGMENTS_PERIMETER = 128
-const SKIRT_SEGMENTS_RADIAL = 128
+const SKIRT_SEGMENTS_PERIMETER = 256
+const SKIRT_SEGMENTS_RADIAL = 80
 const ROAD_CANVAS_RES = 4096
 
 const _tmpNormal = new THREE.Vector3()
@@ -76,6 +82,18 @@ const _tmpQuat = new THREE.Quaternion()
 const _tmpEuler = new THREE.Euler()
 const _tmpScale = new THREE.Vector3()
 const _tmpColor = new THREE.Color()
+const _savedBakeClearColor = new THREE.Color()
+
+let cachedFallbackBakedAlbedoTex: THREE.DataTexture | null = null
+function getFallbackBakedAlbedoTexture(): THREE.DataTexture {
+  if (cachedFallbackBakedAlbedoTex) return cachedFallbackBakedAlbedoTex
+  const tex = new THREE.DataTexture(new Uint8Array([255, 255, 255, 0]), 1, 1, THREE.RGBAFormat)
+  tex.name = 'NaHangTerrainBakedAlbedoFallback1x1'
+  tex.colorSpace = THREE.NoColorSpace
+  tex.needsUpdate = true
+  cachedFallbackBakedAlbedoTex = tex
+  return tex
+}
 
 /**
  * Default Na Hang road & courtyard network matching the real ROI topology (`user_roi_map.jpg`):
@@ -764,8 +782,10 @@ function createRoadOverlayTexture(
  * limestone mountain ridges into directional Mie horizon mist (ZERO synthetic vertical walls!).
  */
 function sampleHorizonSkirtHeight(terrain: NaHangTerrainAccess, x: number, z: number): number {
+  // Always call blended `terrain.getTerrainHeight(x, z)` when a real skirt DEM is wired in,
+  // preserving the 0..90m quintic collar blend (0.00m perimeter seam!) instead of raw unblended skirt heights.
   if (terrain.getSkirtTerrainHeight) {
-    return terrain.getSkirtTerrainHeight(x, z)
+    return terrain.getTerrainHeight(x, z)
   }
 
   const halfW = terrain.worldWidthM * 0.5
@@ -796,6 +816,30 @@ function sampleHorizonSkirtHeight(terrain: NaHangTerrainAccess, x: number, z: nu
   const farSettle = Math.max(0.25, 1.0 - Math.max(0.0, outDist - 850.0) / 1400.0)
 
   return Math.max(terrain.tailraceWaterY - 6.0, edgeY + quintic * ridgeLift * farSettle)
+}
+
+/**
+ * Smooths sharp low-poly pyramid teeth on distant outer skirt ridges while keeping the inner
+ * core-to-skirt collar 100% exact (`0.00m` seam jump).
+ */
+function sampleSmoothedHorizonSkirtHeight(
+  terrain: NaHangTerrainAccess,
+  x: number,
+  z: number,
+  radialT: number
+): number {
+  const centerY = sampleHorizonSkirtHeight(terrain, x, z)
+  if (radialT <= 0.06) return centerY
+  const smoothWeight = Math.min(1.0, (radialT - 0.06) / 0.24)
+  const span = 14.0 + radialT * 26.0
+  const avgY =
+    (centerY * 2.0 +
+      sampleHorizonSkirtHeight(terrain, x - span, z) +
+      sampleHorizonSkirtHeight(terrain, x + span, z) +
+      sampleHorizonSkirtHeight(terrain, x, z - span) +
+      sampleHorizonSkirtHeight(terrain, x, z + span)) /
+    6.0
+  return centerY + (avgY - centerY) * smoothWeight * 0.72
 }
 
 function computeHeightRange(terrain: NaHangTerrainAccess): { minH: number; spanH: number } {
@@ -927,27 +971,28 @@ function buildHorizonSkirtGeometry(
 
       const insideCore = Math.abs(x) <= halfW && Math.abs(z) <= halfD
       const y =
-        (insideCore ? terrain.getTerrainHeight(x, z) : sampleHorizonSkirtHeight(terrain, x, z)) +
-        seamTuck
+        (insideCore
+          ? terrain.getTerrainHeight(x, z)
+          : sampleSmoothedHorizonSkirtHeight(terrain, x, z, radialT)) + seamTuck
 
-      // Finite-difference normal on skirt surface
-      const eps = 6.0
+      // Finite-difference normal on blended skirt surface
+      const eps = 6.0 + radialT * 8.0
       const hL =
         Math.abs(x - eps) <= halfW && Math.abs(z) <= halfD
           ? terrain.getTerrainHeight(x - eps, z)
-          : sampleHorizonSkirtHeight(terrain, x - eps, z)
+          : sampleSmoothedHorizonSkirtHeight(terrain, x - eps, z, radialT)
       const hR =
         Math.abs(x + eps) <= halfW && Math.abs(z) <= halfD
           ? terrain.getTerrainHeight(x + eps, z)
-          : sampleHorizonSkirtHeight(terrain, x + eps, z)
+          : sampleSmoothedHorizonSkirtHeight(terrain, x + eps, z, radialT)
       const hD =
         Math.abs(x) <= halfW && Math.abs(z - eps) <= halfD
           ? terrain.getTerrainHeight(x, z - eps)
-          : sampleHorizonSkirtHeight(terrain, x, z - eps)
+          : sampleSmoothedHorizonSkirtHeight(terrain, x, z - eps, radialT)
       const hU =
         Math.abs(x) <= halfW && Math.abs(z + eps) <= halfD
           ? terrain.getTerrainHeight(x, z + eps)
-          : sampleHorizonSkirtHeight(terrain, x, z + eps)
+          : sampleSmoothedHorizonSkirtHeight(terrain, x, z + eps, radialT)
 
       _tmpNormal2.set(hL - hR, 2.0 * eps, hD - hU).normalize()
 
@@ -1016,12 +1061,130 @@ function buildHorizonSkirtGeometry(
   return geom
 }
 
+const TERRAIN_SHARED_HELPERS_GLSL = /* glsl */ `
+        // Exact derivative-free 3x3 cellular Voronoi for triplanar jointed karst cliff pillars & fissures
+        // (1:1 parity with Unity GhibliTerrain.shader; baked once at boot for skirt/far terrain!)
+        void ghibliCliffVoronoi(
+          vec2 p,
+          float jitter,
+          out float outEdgeDist,
+          out float outCellHash,
+          out vec2 outGrad
+        ) {
+          vec2 ip = floor(p);
+          vec2 fp = fract(p);
+          float d1 = 8.0;
+          float d2 = 8.0;
+          float bestHash = 0.5;
+          vec2 bestVec = vec2(0.0);
+          for (int j = -1; j <= 1; j++) {
+            for (int i = -1; i <= 1; i++) {
+              vec2 nb = vec2(float(i), float(j));
+              vec2 cid = ip + nb;
+              float hx = ghibliHash21(cid + vec2(3.7, 11.3));
+              float hy = ghibliHash21(cid + vec2(17.9, 5.1));
+              vec2 pt = nb + vec2(0.5) + (vec2(hx, hy) - 0.5) * jitter;
+              vec2 diff = pt - fp;
+              float d = length(diff);
+              if (d < d1) {
+                d2 = d1;
+                d1 = d;
+                bestHash = hx;
+                bestVec = diff;
+              } else if (d < d2) {
+                d2 = d;
+              }
+            }
+          }
+          outEdgeDist = d2 - d1;
+          outCellHash = bestHash;
+          outGrad = bestVec / max(d1, 0.05);
+        }
+
+        float sampleTriplanarKarstStrata(vec3 worldPos, vec3 absN, float macroBrush) {
+          vec3 wTri = pow(max(absN, vec3(0.001)), vec3(4.0));
+          wTri /= max(wTri.x + wTri.y + wTri.z, 0.0001);
+          float sx = ghibliFbm2D(vec2(worldPos.z * 0.055 + macroBrush * 1.4, worldPos.y * 0.14));
+          float sy = ghibliFbm2D(worldPos.xz * 0.065 + vec2(macroBrush * 1.2, -macroBrush * 0.9));
+          float sz = ghibliFbm2D(vec2(worldPos.x * 0.055 - macroBrush * 1.4 + 4.3, worldPos.y * 0.14));
+          return sx * wTri.x + sy * wTri.y + sz * wTri.z;
+        }
+
+        // Perceptual sRGB-space saturation ceiling so Kazuo Oga greens (#a6cf52 / #479c4f)
+        // stay radiant and lush without ever hitting synthetic #00ff00 neon!
+        vec3 clampTerrainGouacheSaturation(vec3 linearRgb, float maxPerceptualSat) {
+          vec3 srgbApprox = sqrt(max(linearRgb, vec3(0.0)));
+          float maxC = max(srgbApprox.r, max(srgbApprox.g, srgbApprox.b));
+          float minC = min(srgbApprox.r, min(srgbApprox.g, srgbApprox.b));
+          float sat = (maxC - minC) / max(maxC, 0.0001);
+          if (sat <= maxPerceptualSat) return linearRgb;
+          float luma = dot(srgbApprox, vec3(0.299, 0.587, 0.114));
+          vec3 clampedSrgb = mix(vec3(luma), srgbApprox, maxPerceptualSat / sat);
+          return clampedSrgb * clampedSrgb;
+        }
+`
+
+function buildTerrainPaletteUniforms(
+  terrain: NaHangTerrainAccess,
+  roadOverlayTexture: THREE.Texture,
+  isSkirt: boolean,
+  skirtHalfExtentM: number
+): Record<string, THREE.IUniform> {
+  return {
+    uWorldSize: { value: new THREE.Vector2(terrain.worldWidthM, terrain.worldDepthM) },
+    uSkirtHalfExtent: { value: skirtHalfExtentM },
+    uSkirtFactor: { value: isSkirt ? 1.0 : 0.0 },
+    uReservoirY: { value: terrain.reservoirWaterY },
+    uTailraceY: { value: terrain.tailraceWaterY },
+    uRoadOverlayMap: { value: roadOverlayTexture },
+    uBakeSpan: {
+      value: isSkirt
+        ? new THREE.Vector2(skirtHalfExtentM * 2.0, skirtHalfExtentM * 2.0)
+        : new THREE.Vector2(terrain.worldWidthM, terrain.worldDepthM),
+    },
+    // Authentic vibrant Kazuo Oga gouache pigments (*Totoro* / *Mononoke* / *The Wind Rises*)
+    uColGoldenChartreuse: { value: new THREE.Color('#a6cf52') },
+    uColSpringMeadow: { value: new THREE.Color('#8bc44a') },
+    uColRichMoss: { value: new THREE.Color('#479c4f') },
+    uColDeepViridian: { value: new THREE.Color('#348552') },
+    uColStrawOchre: { value: new THREE.Color('#e2ca68') },
+    uColWildflowerButter: { value: new THREE.Color('#fae478') },
+    uColBuffLimestone: { value: new THREE.Color('#ead2a8') },
+    uColWarmOchreCliff: { value: new THREE.Color('#dfa96c') },
+    uColSiennaStrata: { value: new THREE.Color('#c98852') },
+    uColSlateIndigo: { value: new THREE.Color('#48798a') },
+    uColOchreBank: { value: new THREE.Color('#d8aa72') },
+    uColGustCrestSheen: { value: new THREE.Color('#dcefa0') },
+    uGustCrestSheenStrength: { value: 0.34 },
+    uKomorebiDappleScale: { value: 0.14 },
+    uColKomorebiSunlit: { value: new THREE.Color('#e8f28d') },
+    uColKomorebiShade: { value: new THREE.Color('#2a5d78') },
+    // Ref 6 (Howl's Moving Castle) drifting viridian-cobalt cloud shadows + Ref 7 (Kiki) country lanes
+    uColCloudShadowViridian: { value: new THREE.Color('#2c6358') },
+    uColCloudShadowCobalt: { value: new THREE.Color('#2d5f8a') },
+    uCloudShadowAtten: { value: 0.22 },
+    uColCountryTrackSand: { value: new THREE.Color('#dfcf9e') },
+    uColCountryTrackOchre: { value: new THREE.Color('#c8b482') },
+    uColCountryCloverCrown: { value: new THREE.Color('#5aa438') },
+    // Ref 4 (My Neighbor Totoro) irrigated Tày valley-loam & lush spring-crop alluvial benches
+    uColAlluvialValleyLoam: { value: new THREE.Color('#9e8458') },
+    uColAlluvialSpringCrop: { value: new THREE.Color('#78ba46') },
+  }
+}
+
+interface KazuoOgaTerrainMaterialHandle {
+  material: THREE.MeshStandardMaterial
+  uUseBakedAlbedo: { value: number }
+  uBakedAlbedoMap: { value: THREE.Texture }
+}
+
 /**
  * Multi-band Kazuo Oga gouache terrain shader (`onBeforeCompile`):
  *  - Blends sunlit sage (`#7fa650`), rich moss (`#4f7942`), deep viridian (`#2b5339`),
  *    golden straw-ochre (`#b8a45c`), warm buff limestone (`#b9ae98`), and slate-indigo (`#6c7682`)
  *  - Enforces controlled natural terrain saturation (`S <= 0.52`) and matte finish (`roughness >= 0.84`)
  *  - Injects true-color `uRoadOverlayMap` AFTER `#include <color_fragment>` so roads keep exact pigments
+ *  - Supports 1-shot GPU baked static albedo (`uUseBakedAlbedo > 0.5`) with steep-cliff triplanar relief
  *  - Zero `sin(y)` contour zebra stripes; zero neon greens!
  */
 function createKazuoOgaTerrainMaterial(
@@ -1030,7 +1193,7 @@ function createKazuoOgaTerrainMaterial(
   roadOverlayTexture: THREE.Texture,
   isSkirt: boolean,
   skirtHalfExtentM: number
-): THREE.MeshStandardMaterial {
+): KazuoOgaTerrainMaterialHandle {
   const mat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
     roughness: 0.88,
@@ -1039,46 +1202,19 @@ function createKazuoOgaTerrainMaterial(
     name: isSkirt ? 'NaHangHorizonSkirtGouache' : 'NaHangCoreTerrainGouache',
   })
 
-  mat.customProgramCacheKey = () => `nahang_terrain_kazuo_oga_v7_${isSkirt ? 'skirt' : 'core'}`
+  const uUseBakedAlbedo = { value: 0.0 }
+  const uBakedAlbedoMap = { value: getFallbackBakedAlbedoTexture() as THREE.Texture }
+
+  mat.customProgramCacheKey = () => `nahang_terrain_kazuo_oga_v8_${isSkirt ? 'skirt' : 'core'}`
 
   mat.onBeforeCompile = (shader: THREE.WebGLProgramParametersWithUniforms) => {
     bindSharedGhibliUniforms(shader.uniforms, sharedUniforms)
-    shader.uniforms.uWorldSize = {
-      value: new THREE.Vector2(terrain.worldWidthM, terrain.worldDepthM),
-    }
-    shader.uniforms.uSkirtHalfExtent = { value: skirtHalfExtentM }
-    shader.uniforms.uSkirtFactor = { value: isSkirt ? 1.0 : 0.0 }
-    shader.uniforms.uReservoirY = { value: terrain.reservoirWaterY }
-    shader.uniforms.uTailraceY = { value: terrain.tailraceWaterY }
-    shader.uniforms.uRoadOverlayMap = { value: roadOverlayTexture }
-
-    // Authentic vibrant Kazuo Oga gouache pigments (*Totoro* / *Mononoke* / *The Wind Rises*)
-    shader.uniforms.uColGoldenChartreuse = { value: new THREE.Color('#a6cf52') }
-    shader.uniforms.uColSpringMeadow = { value: new THREE.Color('#8bc44a') }
-    shader.uniforms.uColRichMoss = { value: new THREE.Color('#479c4f') }
-    shader.uniforms.uColDeepViridian = { value: new THREE.Color('#348552') }
-    shader.uniforms.uColStrawOchre = { value: new THREE.Color('#e2ca68') }
-    shader.uniforms.uColWildflowerButter = { value: new THREE.Color('#fae478') }
-    shader.uniforms.uColBuffLimestone = { value: new THREE.Color('#ead2a8') }
-    shader.uniforms.uColWarmOchreCliff = { value: new THREE.Color('#dfa96c') }
-    shader.uniforms.uColSiennaStrata = { value: new THREE.Color('#c98852') }
-    shader.uniforms.uColSlateIndigo = { value: new THREE.Color('#48798a') }
-    shader.uniforms.uColOchreBank = { value: new THREE.Color('#d8aa72') }
-    shader.uniforms.uColGustCrestSheen = { value: new THREE.Color('#dcefa0') }
-    shader.uniforms.uGustCrestSheenStrength = { value: 0.34 }
-    shader.uniforms.uKomorebiDappleScale = { value: 0.14 }
-    shader.uniforms.uColKomorebiSunlit = { value: new THREE.Color('#e8f28d') }
-    shader.uniforms.uColKomorebiShade = { value: new THREE.Color('#2a5d78') }
-    // Ref 6 (Howl's Moving Castle) drifting viridian-cobalt cloud shadows + Ref 7 (Kiki) country lanes
-    shader.uniforms.uColCloudShadowViridian = { value: new THREE.Color('#2c6358') }
-    shader.uniforms.uColCloudShadowCobalt = { value: new THREE.Color('#2d5f8a') }
-    shader.uniforms.uCloudShadowAtten = { value: 0.22 }
-    shader.uniforms.uColCountryTrackSand = { value: new THREE.Color('#dfcf9e') }
-    shader.uniforms.uColCountryTrackOchre = { value: new THREE.Color('#c8b482') }
-    shader.uniforms.uColCountryCloverCrown = { value: new THREE.Color('#5aa438') }
-    // Ref 4 (My Neighbor Totoro) irrigated Tày valley-loam & lush spring-crop alluvial benches
-    shader.uniforms.uColAlluvialValleyLoam = { value: new THREE.Color('#9e8458') }
-    shader.uniforms.uColAlluvialSpringCrop = { value: new THREE.Color('#78ba46') }
+    Object.assign(
+      shader.uniforms,
+      buildTerrainPaletteUniforms(terrain, roadOverlayTexture, isSkirt, skirtHalfExtentM)
+    )
+    shader.uniforms.uUseBakedAlbedo = uUseBakedAlbedo
+    shader.uniforms.uBakedAlbedoMap = uBakedAlbedoMap
 
     shader.vertexShader = shader.vertexShader
       .replace(
@@ -1120,6 +1256,9 @@ function createKazuoOgaTerrainMaterial(
         uniform float uReservoirY;
         uniform float uTailraceY;
         uniform sampler2D uRoadOverlayMap;
+        uniform float uUseBakedAlbedo;
+        uniform sampler2D uBakedAlbedoMap;
+        uniform vec2 uBakeSpan;
 
         uniform vec3 uColGoldenChartreuse;
         uniform vec3 uColSpringMeadow;
@@ -1148,19 +1287,7 @@ function createKazuoOgaTerrainMaterial(
 
         ${GHIBLI_COMMON_GLSL}
         ${GHIBLI_WIND_GLSL}
-
-        // Perceptual sRGB-space saturation ceiling so Kazuo Oga greens (#a6cf52 / #479c4f)
-        // stay radiant and lush without ever hitting synthetic #00ff00 neon!
-        vec3 clampTerrainGouacheSaturation(vec3 linearRgb, float maxPerceptualSat) {
-          vec3 srgbApprox = sqrt(max(linearRgb, vec3(0.0)));
-          float maxC = max(srgbApprox.r, max(srgbApprox.g, srgbApprox.b));
-          float minC = min(srgbApprox.r, min(srgbApprox.g, srgbApprox.b));
-          float sat = (maxC - minC) / max(maxC, 0.0001);
-          if (sat <= maxPerceptualSat) return linearRgb;
-          float luma = dot(srgbApprox, vec3(0.299, 0.587, 0.114));
-          vec3 clampedSrgb = mix(vec3(luma), srgbApprox, maxPerceptualSat / sat);
-          return clampedSrgb * clampedSrgb;
-        }
+        ${TERRAIN_SHARED_HELPERS_GLSL}
         `
       )
       .replace(
@@ -1170,6 +1297,7 @@ function createKazuoOgaTerrainMaterial(
         float ghibliKomorebiSunPool = 0.0;
         float ghibliKomorebiShadePool = 0.0;
         float ghibliCloudShadowMask = 0.0;
+        vec3 ghibliCliffPerturbedNormal = normalize(vGhibliWorldNormal);
         #include <color_fragment>
         {
           vec3 nW = normalize(vGhibliWorldNormal);
@@ -1184,183 +1312,280 @@ function createKazuoOgaTerrainMaterial(
           float curvature = clamp(vBiomeB.z, -1.0, 1.0);
           float elevNorm = clamp(vBiomeB.w, 0.0, 1.5);
 
-          // Multi-scale Kazuo Oga flat-brush & bristle gouache strokes (ZERO periodic sin(y) stripes!)
-          float macroBrush = ghibliFbm2D(vGhibliWorldPos.xz * 0.011);
-          float midBrush = ghibliFbm2D(vGhibliWorldPos.xz * 0.045 + vec2(7.3, -4.1));
-          float dabPatch = ghibliFbm2D(vec2(vGhibliWorldPos.x * 0.13 + vGhibliWorldPos.z * 0.05, vGhibliWorldPos.z * 0.11 - vGhibliWorldPos.x * 0.04));
-          float fineCanvas = ghibliBrushGrain(vGhibliWorldPos.xz * 0.34 + vec2(vGhibliWorldPos.y * 0.16));
-
-          // 1. Vibrant Spring Meadow (#8bc44a) -> Golden-Chartreuse (#a6cf52) -> Emerald-Viridian (#479c4f / #348552)
-          float sunlitMeadowMix = clamp(
-            0.52 + bMeadow * 0.38 + (macroBrush - 0.5) * 0.68 + curvature * 0.24 - bForest * 0.26,
-            0.0,
-            1.0
-          );
-          // Visible hand-painted gouache brush-patch stepping across hillsides
-          float gouacheDab = smoothstep(0.36, 0.66, dabPatch + (fineCanvas - 0.5) * 0.22);
-          vec3 turfAlbedo = mix(uColRichMoss, uColSpringMeadow, clamp(sunlitMeadowMix * 1.15, 0.0, 1.0));
-          turfAlbedo = mix(turfAlbedo, uColGoldenChartreuse, clamp((sunlitMeadowMix - 0.22) * 0.95 * (0.62 + 0.55 * gouacheDab), 0.0, 0.92));
-
-          float viridianWeight = clamp(
-            bForest * 0.52 + max(0.0, bNdvi - 0.68) * 0.32 + max(0.0, -curvature) * 0.24,
-            0.0,
-            0.72
-          );
-          turfAlbedo = mix(turfAlbedo, uColDeepViridian, viridianWeight * (0.52 - 0.18 * gouacheDab));
-
-          // Sunlit golden straw & butter-yellow wildflower speckles in flat sunlit clearings!
-          float strawWeight = clamp(
-            (1.0 - bForest) * 0.22 * max(0.0, midBrush - 0.48) * 2.1 + max(0.0, curvature) * 0.12 + bBuilt * 0.18,
-            0.0,
-            0.34
-          );
-          turfAlbedo = mix(turfAlbedo, uColStrawOchre, strawWeight);
-
-          if (slope < 0.28 && bForest < 0.62) {
-            float wildflowerCluster = ghibliFbm2D(vGhibliWorldPos.xz * 0.24 + vec2(-11.2, 6.7));
-            float wildflowerSpeck = ghibliNoise2D(vGhibliWorldPos.xz * 1.65 + vec2(3.1, -8.4));
-            float wildflowerMask =
-              (1.0 - smoothstep(0.14, 0.28, slope)) *
-              (1.0 - smoothstep(0.28, 0.62, bForest)) *
-              smoothstep(0.56, 0.76, wildflowerCluster) *
-              smoothstep(0.70, 0.88, wildflowerSpeck);
-            turfAlbedo = mix(turfAlbedo, uColWildflowerButter, wildflowerMask * 0.68);
-          }
-
-          // 1B. Fertile Alluvial Valley-Floor Undertones (46m–66m gentle Tày *Nà* cropland benches):
-          // Gently enriches low-slope valley meadows/cropland outside roads & rivers with warm irrigated
-          // Tày valley-loam (#9e8458) & lush spring-crop (#78ba46) gouache tones so flooded contour rice
-          // paddies and bờ ruộng bunds nestle organically into the valley floor (Ref 4 Totoro).
-          if (uSkirtFactor < 0.5 && slope < 0.17) {
-            float relValleyY = vGhibliWorldPos.y - uTailraceY;
-            float alluvialElevMask =
-              smoothstep(1.8, 4.2, relValleyY) * (1.0 - smoothstep(19.5, 25.5, relValleyY));
-            float alluvialSlopeMask = 1.0 - smoothstep(0.055, 0.165, slope);
-            float alluvialBiomeMask =
-              smoothstep(0.30, 0.66, bMeadow) *
-              (1.0 - smoothstep(0.38, 0.68, bForest)) *
-              (1.0 - smoothstep(0.06, 0.24, bBuilt)) *
-              (1.0 - smoothstep(0.08, 0.26, bRock));
-            float alluvialMask = alluvialElevMask * alluvialSlopeMask * alluvialBiomeMask;
-            if (alluvialMask > 0.005) {
-              float loamPatch = ghibliFbm2D(vGhibliWorldPos.xz * 0.062 + vec2(-5.4, 8.9));
-              float furrowBrush = ghibliBrushGrain(
-                vec2(
-                  vGhibliWorldPos.x * 0.48 + vGhibliWorldPos.z * 0.18,
-                  vGhibliWorldPos.z * 0.44 - vGhibliWorldPos.x * 0.18
-                )
-              );
-              float hollowMoisture = clamp(
-                0.42 - curvature * 0.45 + (0.5 - midBrush) * 0.28,
-                0.0,
-                1.0
-              );
-              float loamDab =
-                smoothstep(0.44, 0.76, loamPatch + (furrowBrush - 0.5) * 0.20) *
-                (0.48 + 0.52 * hollowMoisture);
-              vec3 fertileCropBase = mix(
-                uColAlluvialSpringCrop,
-                mix(uColSpringMeadow, uColGoldenChartreuse, 0.34),
-                gouacheDab * 0.46
-              );
-              vec3 irrigatedAlluvial = mix(
-                fertileCropBase,
-                uColAlluvialValleyLoam,
-                loamDab * 0.44
-              );
-              irrigatedAlluvial *= 0.96 + 0.07 * furrowBrush - 0.04 * hollowMoisture;
-              turfAlbedo = mix(turfAlbedo, irrigatedAlluvial, alluvialMask * 0.58);
-            }
-          }
-
-          // 2. Warm Sunlit Ochre-Sienna & Buff Limestone Karst Cliffs with Vertical Rock-Stratum Brush Strokes!
           float cliffBlend = 0.0;
-          vec3 terrainCol = turfAlbedo;
-          if (slope > 0.16 || bRock > 0.04) {
-            float horizArc = vGhibliWorldPos.x * 0.078 - vGhibliWorldPos.z * 0.068;
-            float vertStrata = ghibliFbm2D(vec2(horizArc * 1.35 + midBrush * 0.85, vGhibliWorldPos.y * 0.032));
-            float tiltedBedding = ghibliFbm2D(vec2(dot(vGhibliWorldPos, vec3(0.16, 0.86, 0.22)) * 0.068 + macroBrush * 2.6, horizArc * 0.35));
+          float bankMask = 0.0;
+          float dabPatch = 0.5;
+          float fineCanvas = 0.5;
+          vec3 terrainCol = vec3(0.0);
 
-            vec3 rockAlbedo = mix(uColSiennaStrata, uColWarmOchreCliff, smoothstep(0.24, 0.68, vertStrata));
-            rockAlbedo = mix(rockAlbedo, uColBuffLimestone, smoothstep(0.42, 0.80, tiltedBedding + elevNorm * 0.14));
-            // Cool cerulean-slate vertical cliff fissures (#48798a) for rich warm-cool Kazuo Oga rock contrast
-            float coolFissure = (1.0 - smoothstep(0.18, 0.46, vertStrata)) * smoothstep(0.42, 0.72, slope);
-            rockAlbedo = mix(rockAlbedo, uColSlateIndigo, coolFissure * 0.48);
+          bool useBakedFastPath =
+            uUseBakedAlbedo > 0.5 &&
+            slope <= 0.16 &&
+            bRock <= 0.04 &&
+            (uSkirtFactor > 0.5 || camDist > 120.0);
 
-            // Lush emerald moss clinging to upper cliff shelves & crevices
-            float creviceMoss = smoothstep(0.66, 0.26, slope) * smoothstep(0.38, 0.72, midBrush) * (0.42 + 0.58 * bForest);
-            rockAlbedo = mix(rockAlbedo, uColRichMoss, creviceMoss * 0.68);
+          if (useBakedFastPath) {
+            // 1-TAP GPU-BAKED STATIC ALBEDO FAST PATH (100% of HorizonSkirtMesh + mid/far non-cliff valley floor!)
+            // Foreground (<120m roads/wildflowers) & core steep karst cliffs stay 100% live for exact pixel parity.
+            vec2 bakedUv = vec2(
+              (vGhibliWorldPos.x / uBakeSpan.x) + 0.5,
+              0.5 - (vGhibliWorldPos.z / uBakeSpan.y)
+            );
+            vec4 bakedSample = texture2D(uBakedAlbedoMap, clamp(bakedUv, vec2(0.0002), vec2(0.9998)));
+            terrainCol = bakedSample.rgb * bakedSample.rgb;
+            ghibliRoadAlpha = bakedSample.a;
 
-            cliffBlend = clamp(
-              smoothstep(0.28, 0.56, slope + (midBrush - 0.5) * 0.14) + bRock * 0.62,
+            // Keep exact fineCanvas & dabPatch modulation for drifting cloud shadows & meadow gust sheen waves
+            dabPatch = ghibliFbm2D(vec2(vGhibliWorldPos.x * 0.13 + vGhibliWorldPos.z * 0.05, vGhibliWorldPos.z * 0.11 - vGhibliWorldPos.x * 0.04));
+            fineCanvas = ghibliBrushGrain(vGhibliWorldPos.xz * 0.34 + vec2(vGhibliWorldPos.y * 0.16));
+
+            // Lightweight analytical bankMask for meadow breeze exclusion (0 extra texture taps)
+            float nearShore = clamp(vBiomeB.x, 0.0, 1.0);
+            if (nearShore > 0.01) {
+              float distResShore = abs(vGhibliWorldPos.y - uReservoirY);
+              float distTailShore = abs(vGhibliWorldPos.y - uTailraceY);
+              float resBankBand = (1.0 - smoothstep(0.2, 2.8, distResShore)) * step(uTailraceY + 8.0, vGhibliWorldPos.y);
+              float tailBankBand = 1.0 - smoothstep(0.2, 2.2, distTailShore);
+              bankMask = clamp(nearShore * max(resBankBand, tailBankBand) * (1.0 - slope * 0.48) * 0.76, 0.0, 0.72);
+            }
+
+            if (uSkirtFactor > 0.5) {
+              cliffBlend = clamp(smoothstep(0.24, 0.46, slope) + bRock * 0.62, 0.0, 1.0);
+            }
+          } else {
+            // LIVE PROCEDURAL FALLBACK (used before bakeStaticAlbedo() runs or in headless tests)
+            float macroBrush = ghibliFbm2D(vGhibliWorldPos.xz * 0.011);
+            float midBrush = ghibliFbm2D(vGhibliWorldPos.xz * 0.045 + vec2(7.3, -4.1));
+            dabPatch = ghibliFbm2D(vec2(vGhibliWorldPos.x * 0.13 + vGhibliWorldPos.z * 0.05, vGhibliWorldPos.z * 0.11 - vGhibliWorldPos.x * 0.04));
+            fineCanvas = ghibliBrushGrain(vGhibliWorldPos.xz * 0.34 + vec2(vGhibliWorldPos.y * 0.16));
+
+            float sunlitMeadowMix = clamp(
+              0.52 + bMeadow * 0.38 + (macroBrush - 0.5) * 0.68 + curvature * 0.24 - bForest * 0.26,
               0.0,
               1.0
             );
-            terrainCol = mix(turfAlbedo, rockAlbedo, cliffBlend);
-          }
+            float gouacheDab = smoothstep(0.36, 0.66, dabPatch + (fineCanvas - 0.5) * 0.22);
+            vec3 turfAlbedo = mix(uColRichMoss, uColSpringMeadow, clamp(sunlitMeadowMix * 1.15, 0.0, 1.0));
+            turfAlbedo = mix(turfAlbedo, uColGoldenChartreuse, clamp((sunlitMeadowMix - 0.22) * 0.95 * (0.62 + 0.55 * gouacheDab), 0.0, 0.92));
 
-          // 3. Warm Lakeside & Riverbank Sunlit Ochre-Buff Margin (gated strictly to actual water shorelines!)
-          float nearShore = clamp(vBiomeB.x, 0.0, 1.0);
-          float distResShore = abs(vGhibliWorldPos.y - uReservoirY);
-          float distTailShore = abs(vGhibliWorldPos.y - uTailraceY);
-          float resBankBand = (1.0 - smoothstep(0.2, 2.8, distResShore)) * step(uTailraceY + 8.0, vGhibliWorldPos.y);
-          float tailBankBand = 1.0 - smoothstep(0.2, 2.2, distTailShore);
-          float bankMask = clamp(nearShore * max(resBankBand, tailBankBand) * (1.0 - slope * 0.48) * (0.52 + 0.48 * midBrush), 0.0, 0.72);
-          terrainCol = mix(terrainCol, mix(uColOchreBank, uColBuffLimestone, 0.45), bankMask);
-
-          // Painterly gouache dry-brush tooth & perceptual saturation discipline
-          terrainCol *= 0.93 + 0.15 * fineCanvas;
-          terrainCol = clampTerrainGouacheSaturation(terrainCol, 0.62);
-
-          // 4. TRUE-COLOR SEAMLESS TERRAIN-ROAD, KIKI TWO-TRACK COUNTRY LANES & COURTYARDS (0.0m):
-          // Sampled AFTER #include <color_fragment> so QL279 keeps exact slate-asphalt (#4a5058) & cream markings,
-          // while secondary/village country lanes display two warm sandy-ochre wheel tracks (#dfcf9e / #c8b482)
-          // separated by a lush central clover/grass crown (#5aa438) and feathered gouache edges!
-          if (uSkirtFactor < 0.5) {
-            vec2 roadUv = vec2(
-              (vGhibliWorldPos.x / uWorldSize.x) + 0.5,
-              0.5 - (vGhibliWorldPos.z / uWorldSize.y)
+            float viridianWeight = clamp(
+              bForest * 0.52 + max(0.0, bNdvi - 0.68) * 0.32 + max(0.0, -curvature) * 0.24,
+              0.0,
+              0.72
             );
-            if (roadUv.x >= 0.0 && roadUv.x <= 1.0 && roadUv.y >= 0.0 && roadUv.y <= 1.0) {
-              vec4 roadSample = texture2D(uRoadOverlayMap, roadUv);
-              if (roadSample.a > 0.01) {
-                float roadGrain = (ghibliBrushGrain(vGhibliWorldPos.xz * 0.95) - 0.5) * 0.09;
-                vec3 trueRoadCol = clamp(roadSample.rgb * (1.0 + roadGrain), 0.0, 1.0);
+            turfAlbedo = mix(turfAlbedo, uColDeepViridian, viridianWeight * (0.52 - 0.18 * gouacheDab));
 
-                float cloverCrownMask =
-                  smoothstep(1.12, 1.42, roadSample.g / max(roadSample.r, 0.01)) *
-                  smoothstep(1.45, 1.95, roadSample.g / max(roadSample.b, 0.01));
+            float strawWeight = clamp(
+              (1.0 - bForest) * 0.22 * max(0.0, midBrush - 0.48) * 2.1 + max(0.0, curvature) * 0.12 + bBuilt * 0.18,
+              0.0,
+              0.34
+            );
+            turfAlbedo = mix(turfAlbedo, uColStrawOchre, strawWeight);
 
-                if (uQualityLevel >= 1.5 || camDist < 95.0) {
-                  // World-space gouache brushwork on Ref 7 sandy-ochre tracks & clover crown (0.0 on QL279 asphalt/dashes!)
-                  float warmSandRatio = roadSample.r / max(roadSample.b, 0.01);
-                  float sandyTrackMask = smoothstep(1.68, 2.12, warmSandRatio) * smoothstep(0.18, 0.42, roadSample.r);
-                  if (sandyTrackMask > 0.01) {
-                    float sandPatch = ghibliFbm2D(vGhibliWorldPos.xz * 1.45 + vec2(3.1, -6.4));
-                    float pebbleTooth = ghibliNoise2D(vGhibliWorldPos.xz * 3.8 + vec2(-5.2, 2.9));
-                    vec3 gouacheRutCol = mix(uColCountryTrackOchre, uColCountryTrackSand, smoothstep(0.30, 0.72, sandPatch));
-                    gouacheRutCol *= 0.94 + 0.13 * pebbleTooth;
-                    trueRoadCol = mix(trueRoadCol, gouacheRutCol, sandyTrackMask * 0.62);
+            if (slope < 0.28 && bForest < 0.62) {
+              float wildflowerCluster = ghibliFbm2D(vGhibliWorldPos.xz * 0.24 + vec2(-11.2, 6.7));
+              float wildflowerSpeck = ghibliNoise2D(vGhibliWorldPos.xz * 1.65 + vec2(3.1, -8.4));
+              float wildflowerMask =
+                (1.0 - smoothstep(0.14, 0.28, slope)) *
+                (1.0 - smoothstep(0.28, 0.62, bForest)) *
+                smoothstep(0.56, 0.76, wildflowerCluster) *
+                smoothstep(0.70, 0.88, wildflowerSpeck);
+              turfAlbedo = mix(turfAlbedo, uColWildflowerButter, wildflowerMask * 0.68);
+            }
+
+            if (uSkirtFactor < 0.5 && slope < 0.17) {
+              float relValleyY = vGhibliWorldPos.y - uTailraceY;
+              float alluvialElevMask =
+                smoothstep(1.8, 4.2, relValleyY) * (1.0 - smoothstep(19.5, 25.5, relValleyY));
+              float alluvialSlopeMask = 1.0 - smoothstep(0.055, 0.165, slope);
+              float alluvialBiomeMask =
+                smoothstep(0.30, 0.66, bMeadow) *
+                (1.0 - smoothstep(0.38, 0.68, bForest)) *
+                (1.0 - smoothstep(0.06, 0.24, bBuilt)) *
+                (1.0 - smoothstep(0.08, 0.26, bRock));
+              float alluvialMask = alluvialElevMask * alluvialSlopeMask * alluvialBiomeMask;
+              if (alluvialMask > 0.005) {
+                float loamPatch = ghibliFbm2D(vGhibliWorldPos.xz * 0.062 + vec2(-5.4, 8.9));
+                float furrowBrush = ghibliBrushGrain(
+                  vec2(
+                    vGhibliWorldPos.x * 0.48 + vGhibliWorldPos.z * 0.18,
+                    vGhibliWorldPos.z * 0.44 - vGhibliWorldPos.x * 0.18
+                  )
+                );
+                float hollowMoisture = clamp(
+                  0.42 - curvature * 0.45 + (0.5 - midBrush) * 0.28,
+                  0.0,
+                  1.0
+                );
+                float loamDab =
+                  smoothstep(0.44, 0.76, loamPatch + (furrowBrush - 0.5) * 0.20) *
+                  (0.48 + 0.52 * hollowMoisture);
+                vec3 fertileCropBase = mix(
+                  uColAlluvialSpringCrop,
+                  mix(uColSpringMeadow, uColGoldenChartreuse, 0.34),
+                  gouacheDab * 0.46
+                );
+                vec3 irrigatedAlluvial = mix(
+                  fertileCropBase,
+                  uColAlluvialValleyLoam,
+                  loamDab * 0.44
+                );
+                irrigatedAlluvial *= 0.96 + 0.07 * furrowBrush - 0.04 * hollowMoisture;
+                turfAlbedo = mix(turfAlbedo, irrigatedAlluvial, alluvialMask * 0.58);
+              }
+            }
+
+            terrainCol = turfAlbedo;
+            if (slope > 0.16 || bRock > 0.04) {
+              vec3 absN = abs(nW);
+              float medCliffFade = 1.0 - smoothstep(180.0, 340.0, camDist);
+              float fineCliffFade = 1.0 - smoothstep(55.0, 145.0, camDist);
+              float strata = sampleTriplanarKarstStrata(vGhibliWorldPos, absN, macroBrush);
+
+              vec2 horizPow = pow(max(absN.xz, vec2(0.001)), vec2(4.0));
+              float horizNorm = max(0.0001, horizPow.x + horizPow.y);
+              float wxCliff = horizPow.x / horizNorm;
+              float wzCliff = horizPow.y / horizNorm;
+
+              float bedTilt = vGhibliWorldPos.x * 0.036 - vGhibliWorldPos.z * 0.031 + (macroBrush - 0.5) * 2.75;
+              float bedCoord = vGhibliWorldPos.y * 0.30 + bedTilt + (strata - 0.5) * 1.08;
+              float bedIdx = floor(bedCoord);
+              float bedFrac = fract(bedCoord);
+              float bedHash = ghibliHash21(vec2(bedIdx, 17.3));
+
+              float subCoord = bedCoord * 2.65 + (dabPatch - 0.5) * 0.58;
+              float subFrac = fract(subCoord);
+
+              float majorUnderhang = 1.0 - smoothstep(0.015, 0.175, bedFrac);
+              float minorUnderhang = (1.0 - smoothstep(0.020, 0.195, subFrac)) * medCliffFade;
+              float ledgeUnderhang = clamp(majorUnderhang + minorUnderhang * 0.48, 0.0, 1.0);
+
+              float majorTopLip = smoothstep(0.73, 0.89, bedFrac) * (1.0 - smoothstep(0.93, 0.995, bedFrac));
+              float minorTopLip = smoothstep(0.71, 0.89, subFrac) * (1.0 - smoothstep(0.93, 0.995, subFrac)) * medCliffFade;
+              float ledgeTopLip = clamp(majorTopLip + minorTopLip * 0.45, 0.0, 1.0);
+
+              float vEdgeX, vHashX, vEdgeZ, vHashZ;
+              vec2 vGradX, vGradZ;
+              ghibliCliffVoronoi(
+                vec2(vGhibliWorldPos.z * 0.21 + (strata - 0.5) * 0.52, vGhibliWorldPos.y * 0.072 + bedIdx * 0.11),
+                0.82, vEdgeX, vHashX, vGradX
+              );
+              ghibliCliffVoronoi(
+                vec2(vGhibliWorldPos.x * 0.21 - (strata - 0.5) * 0.52 + 7.3, vGhibliWorldPos.y * 0.072 + bedIdx * 0.11),
+                0.82, vEdgeZ, vHashZ, vGradZ
+              );
+
+              float vEdgeCoarse = vEdgeX * wxCliff + vEdgeZ * wzCliff;
+              float pillarHash = vHashX * wxCliff + vHashZ * wzCliff;
+              float pillarBevelX = vGradX.x * wxCliff + vGradZ.x * wzCliff;
+
+              float fineFissure = 0.0;
+              if (medCliffFade > 0.005 && uQualityLevel >= 0.5) {
+                float fEdgeX, fHashX, fEdgeZ, fHashZ;
+                vec2 fGradX, fGradZ;
+                ghibliCliffVoronoi(
+                  vec2(vGhibliWorldPos.z * 0.58 - (strata - 0.5) * 0.60 + 3.9, vGhibliWorldPos.y * 0.185),
+                  0.78, fEdgeX, fHashX, fGradX
+                );
+                ghibliCliffVoronoi(
+                  vec2(vGhibliWorldPos.x * 0.58 + (strata - 0.5) * 0.60 - 5.1, vGhibliWorldPos.y * 0.185),
+                  0.78, fEdgeZ, fHashZ, fGradZ
+                );
+                float fEdge = fEdgeX * wxCliff + fEdgeZ * wzCliff;
+                fineFissure = (1.0 - smoothstep(0.018, 0.095, fEdge)) * medCliffFade;
+                pillarBevelX += (fGradX.x * wxCliff + fGradZ.x * wzCliff) * (0.45 * fineCliffFade);
+              }
+
+              float coarseFissure = 1.0 - smoothstep(0.016, 0.102, vEdgeCoarse);
+              float verticalCrevice = clamp(coarseFissure + fineFissure * 0.62, 0.0, 1.0) * smoothstep(0.24, 0.50, slope);
+
+              vec3 colChalkLimestone = vec3(0.8205, 0.7511, 0.6054);
+              vec3 colKarstSilver = vec3(0.3494, 0.3889, 0.3733);
+              vec3 colDeepCrevice = vec3(0.042, 0.082, 0.145);
+              vec3 colMossLipBright = vec3(0.1944, 0.5357, 0.0584);
+
+              vec3 rockStratum = mix(colKarstSilver, uColBuffLimestone, smoothstep(0.20, 0.75, bedHash));
+              rockStratum = mix(rockStratum, uColWarmOchreCliff, smoothstep(0.48, 0.88, strata) * 0.46);
+              rockStratum = mix(rockStratum, uColSiennaStrata, smoothstep(0.62, 0.94, elevNorm * 0.4 + bedHash * 0.6) * 0.28);
+              rockStratum *= mix(0.90, 1.09, pillarHash);
+
+              vec3 rockAlbedo = mix(rockStratum, colChalkLimestone, ledgeTopLip * 0.58);
+              float totalCrevice = clamp(verticalCrevice * 0.85 + ledgeUnderhang * 0.70, 0.0, 1.0);
+              rockAlbedo = mix(rockAlbedo, colDeepCrevice, totalCrevice * 0.72);
+
+              float browZone = (1.0 - smoothstep(0.56, 0.82, slope)) * (0.45 + 0.55 * bForest);
+              float mossPatch = smoothstep(0.36, 0.68, dabPatch * 0.65 + fineCanvas * 0.35);
+              float mossCushion = clamp((ledgeTopLip * 0.84 + browZone * 0.54) * mossPatch * (1.0 - verticalCrevice * 0.85), 0.0, 1.0);
+              vec3 mossLipPigment = mix(uColRichMoss, colMossLipBright, clamp(ledgeTopLip * 0.78 + gouacheDab * 0.28, 0.0, 1.0));
+              rockAlbedo = mix(rockAlbedo, mossLipPigment, mossCushion * 0.74);
+
+              cliffBlend = clamp(
+                smoothstep(0.24, 0.46, slope + (midBrush - 0.5) * 0.10) + bRock * 0.62,
+                0.0,
+                1.0
+              );
+              terrainCol = mix(turfAlbedo, rockAlbedo, cliffBlend);
+
+              float reliefWeight = cliffBlend * (1.0 - uSkirtFactor * 0.55);
+              float vertTiltY = (ledgeTopLip * 0.28 - ledgeUnderhang * 0.26) * reliefWeight;
+              vec3 horizBevel = vec3(pillarBevelX * wzCliff, 0.0, pillarBevelX * wxCliff) * (0.16 * reliefWeight);
+              ghibliCliffPerturbedNormal = normalize(nW + vec3(horizBevel.x, vertTiltY, horizBevel.z));
+            }
+
+            float nearShore = clamp(vBiomeB.x, 0.0, 1.0);
+            float distResShore = abs(vGhibliWorldPos.y - uReservoirY);
+            float distTailShore = abs(vGhibliWorldPos.y - uTailraceY);
+            float resBankBand = (1.0 - smoothstep(0.2, 2.8, distResShore)) * step(uTailraceY + 8.0, vGhibliWorldPos.y);
+            float tailBankBand = 1.0 - smoothstep(0.2, 2.2, distTailShore);
+            bankMask = clamp(nearShore * max(resBankBand, tailBankBand) * (1.0 - slope * 0.48) * (0.52 + 0.48 * midBrush), 0.0, 0.72);
+            terrainCol = mix(terrainCol, mix(uColOchreBank, uColBuffLimestone, 0.45), bankMask);
+
+            terrainCol *= 0.93 + 0.15 * fineCanvas;
+            terrainCol = clampTerrainGouacheSaturation(terrainCol, 0.62);
+
+            if (uSkirtFactor < 0.5) {
+              vec2 roadUv = vec2(
+                (vGhibliWorldPos.x / uWorldSize.x) + 0.5,
+                0.5 - (vGhibliWorldPos.z / uWorldSize.y)
+              );
+              if (roadUv.x >= 0.0 && roadUv.x <= 1.0 && roadUv.y >= 0.0 && roadUv.y <= 1.0) {
+                vec4 roadSample = texture2D(uRoadOverlayMap, roadUv);
+                if (roadSample.a > 0.01) {
+                  float roadGrain = (ghibliBrushGrain(vGhibliWorldPos.xz * 0.95) - 0.5) * 0.09;
+                  vec3 trueRoadCol = clamp(roadSample.rgb * (1.0 + roadGrain), 0.0, 1.0);
+
+                  float cloverCrownMask =
+                    smoothstep(1.12, 1.42, roadSample.g / max(roadSample.r, 0.01)) *
+                    smoothstep(1.45, 1.95, roadSample.g / max(roadSample.b, 0.01));
+
+                  if (uQualityLevel >= 1.5 || camDist < 95.0) {
+                    float warmSandRatio = roadSample.r / max(roadSample.b, 0.01);
+                    float sandyTrackMask = smoothstep(1.68, 2.12, warmSandRatio) * smoothstep(0.18, 0.42, roadSample.r);
+                    if (sandyTrackMask > 0.01) {
+                      float sandPatch = ghibliFbm2D(vGhibliWorldPos.xz * 1.45 + vec2(3.1, -6.4));
+                      float pebbleTooth = ghibliNoise2D(vGhibliWorldPos.xz * 3.8 + vec2(-5.2, 2.9));
+                      vec3 gouacheRutCol = mix(uColCountryTrackOchre, uColCountryTrackSand, smoothstep(0.30, 0.72, sandPatch));
+                      gouacheRutCol *= 0.94 + 0.13 * pebbleTooth;
+                      trueRoadCol = mix(trueRoadCol, gouacheRutCol, sandyTrackMask * 0.62);
+                    }
+
+                    if (cloverCrownMask > 0.01) {
+                      float cloverTuft = ghibliFbm2D(vGhibliWorldPos.xz * 1.95 + vec2(-8.3, 4.2));
+                      vec3 cloverCol = mix(uColCountryCloverCrown * 0.84, uColCountryCloverCrown * 1.18, smoothstep(0.28, 0.74, cloverTuft));
+                      trueRoadCol = mix(trueRoadCol, cloverCol, cloverCrownMask * 0.68);
+                    }
                   }
 
-                  if (cloverCrownMask > 0.01) {
-                    float cloverTuft = ghibliFbm2D(vGhibliWorldPos.xz * 1.95 + vec2(-8.3, 4.2));
-                    vec3 cloverCol = mix(uColCountryCloverCrown * 0.84, uColCountryCloverCrown * 1.18, smoothstep(0.28, 0.74, cloverTuft));
-                    trueRoadCol = mix(trueRoadCol, cloverCol, cloverCrownMask * 0.68);
+                  float organicAlpha = roadSample.a;
+                  if (roadSample.a <= 0.88) {
+                    float edgeTuftNoise =
+                      ghibliFbm2D(vGhibliWorldPos.xz * 0.38 + vec2(4.7, -9.1)) * 0.60 +
+                      ghibliNoise2D(vGhibliWorldPos.xz * 1.75) * 0.40;
+                    organicAlpha = smoothstep(0.15, 0.85, roadSample.a + (edgeTuftNoise - 0.50) * 0.50) * 0.84;
                   }
+                  terrainCol = mix(terrainCol, trueRoadCol, organicAlpha);
+                  ghibliRoadAlpha = organicAlpha * (1.0 - cloverCrownMask * 0.45);
                 }
-
-                // Crisp full-alpha roadbeds (>= 0.88) skip shoulder edge noise completely; partial-alpha shoulders
-                // dissolve into irregular world-space gouache grass-blade tufts!
-                float organicAlpha = roadSample.a;
-                if (roadSample.a <= 0.88) {
-                  float edgeTuftNoise =
-                    ghibliFbm2D(vGhibliWorldPos.xz * 0.38 + vec2(4.7, -9.1)) * 0.60 +
-                    ghibliNoise2D(vGhibliWorldPos.xz * 1.75) * 0.40;
-                  organicAlpha = smoothstep(0.15, 0.85, roadSample.a + (edgeTuftNoise - 0.50) * 0.50) * 0.84;
-                }
-                terrainCol = mix(terrainCol, trueRoadCol, organicAlpha);
-                ghibliRoadAlpha = organicAlpha * (1.0 - cloverCrownMask * 0.45);
               }
             }
           }
@@ -1483,20 +1708,20 @@ function createKazuoOgaTerrainMaterial(
         '#include <opaque_fragment>',
         /* glsl */ `
         {
-          vec3 normalW = normalize(vGhibliWorldNormal);
-          // Lift cast tree/cliff shadows toward luminous cool cerulean-cobalt / teal (#2a6c72 / #357482)
+          vec3 normalW = normalize(mix(ghibliCliffPerturbedNormal, vGhibliWorldNormal, clamp(ghibliRoadAlpha * 1.6, 0.0, 1.0)));
+          // Lift cast tree/cliff shadows toward refined Kazuo Oga slate-indigo
           outgoingLight = applyGhibliCastShadowCoolTint(
             outgoingLight,
             reflectedLight.directDiffuse,
             diffuseColor.rgb,
-            0.74
+            0.56
           );
           outgoingLight += computeGhibliTerminatorAndShadowLift(
             normalW,
             vGhibliWorldPos,
             diffuseColor.rgb,
             0.18,
-            0.28
+            0.24
           );
           // Drifting Howl's Moving Castle cloud shadows (~22% sun attenuation + cool #2c6358 viridian-cobalt lift)
           if (ghibliCloudShadowMask > 0.002) {
@@ -1521,13 +1746,16 @@ function createKazuoOgaTerrainMaterial(
           }
           outgoingLight = applyGhibliAerialPerspective(outgoingLight, vGhibliWorldPos, 1.0);
 
-          // Seamless outer DEM skirt horizon fade into layered azure-teal & creamy-aqua sky horizon
+          // Seamless outer DEM skirt horizon fade (daytime azure-teal -> dark midnight-indigo at night!)
           if (uSkirtFactor > 0.5) {
             float maxEdgeDist = max(abs(vGhibliWorldPos.x), abs(vGhibliWorldPos.z));
             float rimFade = smoothstep(uSkirtHalfExtent * 0.56, uSkirtHalfExtent * 0.98, maxEdgeDist);
+            float dayGate = smoothstep(0.10, 0.58, uDayFactor);
             vec3 viewRay = normalize(vGhibliWorldPos - cameraPosition);
-            float sunGlow = pow(max(dot(viewRay, normalize(uSunDirection)), 0.0), 4.0) * uDayFactor;
-            vec3 azureHorizon = mix(vec3(0.42, 0.72, 0.84), uSkyHorizonColor, smoothstep(0.25, 0.92, rimFade));
+            float sunGlow = pow(max(dot(viewRay, normalize(uSunDirection)), 0.0), 4.0) * dayGate;
+            vec3 dayHorizon = mix(vec3(0.42, 0.72, 0.84), uSkyHorizonColor, smoothstep(0.25, 0.92, rimFade));
+            vec3 nightHorizon = min(uSkyHorizonColor * 0.42, vec3(0.032, 0.064, 0.130));
+            vec3 azureHorizon = mix(nightHorizon, dayHorizon, dayGate);
             vec3 horizonSkyCol = mix(azureHorizon, mix(uSunColor, vec3(1.0, 0.82, 0.56), 0.38), sunGlow * 0.65);
             outgoingLight = mix(outgoingLight, horizonSkyCol, rimFade * 0.92);
           }
@@ -1603,7 +1831,333 @@ function createKazuoOgaTerrainMaterial(
       )
   }
 
-  return mat
+  return { material: mat, uUseBakedAlbedo, uBakedAlbedoMap }
+}
+
+/**
+ * 1-shot GPU static albedo bake material (renders `coreGeometry` / `skirtGeometry` in ortho top-down
+ * UV space matching `roadUv = (x/spanX + 0.5, 0.5 - z/spanZ)`). Encodes `sqrt(clamp(terrainCol, 0, 1))`
+ * in RGB (WebGL1/2 portable, zero dark-shadow banding, 1-multiply decode) and `ghibliRoadAlpha` in A.
+ */
+function createTerrainStaticBakeMaterial(
+  terrain: NaHangTerrainAccess,
+  sharedUniforms: GhibliShaderUniforms,
+  roadOverlayTexture: THREE.Texture,
+  isSkirt: boolean,
+  skirtHalfExtentM: number,
+  overrideBakeSpan?: THREE.Vector2
+): THREE.ShaderMaterial {
+  const uniforms: Record<string, THREE.IUniform> = {}
+  bindSharedGhibliUniforms(uniforms, sharedUniforms)
+  Object.assign(
+    uniforms,
+    buildTerrainPaletteUniforms(terrain, roadOverlayTexture, isSkirt, skirtHalfExtentM)
+  )
+  if (overrideBakeSpan) {
+    uniforms.uBakeSpan = { value: overrideBakeSpan.clone() }
+  }
+
+  return new THREE.ShaderMaterial({
+    name: isSkirt ? 'NaHangHorizonSkirtStaticBake' : 'NaHangCoreTerrainStaticBake',
+    uniforms,
+    depthTest: false,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    toneMapped: false,
+    vertexShader: /* glsl */ `
+      attribute vec4 aBiomeA;
+      attribute vec4 aBiomeB;
+      uniform vec2 uBakeSpan;
+      varying vec3 vGhibliWorldPos;
+      varying vec3 vGhibliWorldNormal;
+      varying vec4 vBiomeA;
+      varying vec4 vBiomeB;
+      void main() {
+        vGhibliWorldPos = position;
+        vGhibliWorldNormal = normalize(normal);
+        vBiomeA = aBiomeA;
+        vBiomeB = aBiomeB;
+        float ndcX = position.x / (uBakeSpan.x * 0.5);
+        float ndcY = -position.z / (uBakeSpan.y * 0.5);
+        gl_Position = vec4(ndcX, ndcY, 0.0, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      precision highp float;
+      varying vec3 vGhibliWorldPos;
+      varying vec3 vGhibliWorldNormal;
+      varying vec4 vBiomeA;
+      varying vec4 vBiomeB;
+
+      uniform vec2 uWorldSize;
+      uniform float uSkirtHalfExtent;
+      uniform float uSkirtFactor;
+      uniform float uReservoirY;
+      uniform float uTailraceY;
+      uniform sampler2D uRoadOverlayMap;
+
+      uniform vec3 uColGoldenChartreuse;
+      uniform vec3 uColSpringMeadow;
+      uniform vec3 uColRichMoss;
+      uniform vec3 uColDeepViridian;
+      uniform vec3 uColStrawOchre;
+      uniform vec3 uColWildflowerButter;
+      uniform vec3 uColBuffLimestone;
+      uniform vec3 uColWarmOchreCliff;
+      uniform vec3 uColSiennaStrata;
+      uniform vec3 uColSlateIndigo;
+      uniform vec3 uColOchreBank;
+      uniform vec3 uColCountryTrackSand;
+      uniform vec3 uColCountryTrackOchre;
+      uniform vec3 uColCountryCloverCrown;
+      uniform vec3 uColAlluvialValleyLoam;
+      uniform vec3 uColAlluvialSpringCrop;
+
+      ${GHIBLI_COMMON_GLSL}
+      ${TERRAIN_SHARED_HELPERS_GLSL}
+
+      void main() {
+        vec3 nW = normalize(vGhibliWorldNormal);
+        float slope = 1.0 - clamp(nW.y, 0.0, 1.0);
+        float camDist = 400.0;
+
+        float bForest = clamp(vBiomeA.x, 0.0, 1.0);
+        float bMeadow = clamp(vBiomeA.y, 0.0, 1.0);
+        float bRock = clamp(vBiomeA.z, 0.0, 1.0);
+        float bBuilt = clamp(vBiomeA.w, 0.0, 1.0);
+        float bNdvi = clamp(vBiomeB.y, 0.0, 1.0);
+        float curvature = clamp(vBiomeB.z, -1.0, 1.0);
+        float elevNorm = clamp(vBiomeB.w, 0.0, 1.5);
+
+        float macroBrush = ghibliFbm2D(vGhibliWorldPos.xz * 0.011);
+        float midBrush = ghibliFbm2D(vGhibliWorldPos.xz * 0.045 + vec2(7.3, -4.1));
+        float dabPatch = ghibliFbm2D(vec2(vGhibliWorldPos.x * 0.13 + vGhibliWorldPos.z * 0.05, vGhibliWorldPos.z * 0.11 - vGhibliWorldPos.x * 0.04));
+        float fineCanvas = ghibliBrushGrain(vGhibliWorldPos.xz * 0.34 + vec2(vGhibliWorldPos.y * 0.16));
+
+        float sunlitMeadowMix = clamp(
+          0.52 + bMeadow * 0.38 + (macroBrush - 0.5) * 0.68 + curvature * 0.24 - bForest * 0.26,
+          0.0,
+          1.0
+        );
+        float gouacheDab = smoothstep(0.36, 0.66, dabPatch + (fineCanvas - 0.5) * 0.22);
+        vec3 turfAlbedo = mix(uColRichMoss, uColSpringMeadow, clamp(sunlitMeadowMix * 1.15, 0.0, 1.0));
+        turfAlbedo = mix(turfAlbedo, uColGoldenChartreuse, clamp((sunlitMeadowMix - 0.22) * 0.95 * (0.62 + 0.55 * gouacheDab), 0.0, 0.92));
+
+        float viridianWeight = clamp(
+          bForest * 0.52 + max(0.0, bNdvi - 0.68) * 0.32 + max(0.0, -curvature) * 0.24,
+          0.0,
+          0.72
+        );
+        turfAlbedo = mix(turfAlbedo, uColDeepViridian, viridianWeight * (0.52 - 0.18 * gouacheDab));
+
+        float strawWeight = clamp(
+          (1.0 - bForest) * 0.22 * max(0.0, midBrush - 0.48) * 2.1 + max(0.0, curvature) * 0.12 + bBuilt * 0.18,
+          0.0,
+          0.34
+        );
+        turfAlbedo = mix(turfAlbedo, uColStrawOchre, strawWeight);
+
+        if (slope < 0.28 && bForest < 0.62) {
+          float wildflowerCluster = ghibliFbm2D(vGhibliWorldPos.xz * 0.24 + vec2(-11.2, 6.7));
+          float wildflowerSpeck = ghibliNoise2D(vGhibliWorldPos.xz * 1.65 + vec2(3.1, -8.4));
+          float wildflowerMask =
+            (1.0 - smoothstep(0.14, 0.28, slope)) *
+            (1.0 - smoothstep(0.28, 0.62, bForest)) *
+            smoothstep(0.56, 0.76, wildflowerCluster) *
+            smoothstep(0.70, 0.88, wildflowerSpeck);
+          turfAlbedo = mix(turfAlbedo, uColWildflowerButter, wildflowerMask * 0.68);
+        }
+
+        if (uSkirtFactor < 0.5 && slope < 0.17) {
+          float relValleyY = vGhibliWorldPos.y - uTailraceY;
+          float alluvialElevMask =
+            smoothstep(1.8, 4.2, relValleyY) * (1.0 - smoothstep(19.5, 25.5, relValleyY));
+          float alluvialSlopeMask = 1.0 - smoothstep(0.055, 0.165, slope);
+          float alluvialBiomeMask =
+            smoothstep(0.30, 0.66, bMeadow) *
+            (1.0 - smoothstep(0.38, 0.68, bForest)) *
+            (1.0 - smoothstep(0.06, 0.24, bBuilt)) *
+            (1.0 - smoothstep(0.08, 0.26, bRock));
+          float alluvialMask = alluvialElevMask * alluvialSlopeMask * alluvialBiomeMask;
+          if (alluvialMask > 0.005) {
+            float loamPatch = ghibliFbm2D(vGhibliWorldPos.xz * 0.062 + vec2(-5.4, 8.9));
+            float furrowBrush = ghibliBrushGrain(
+              vec2(
+                vGhibliWorldPos.x * 0.48 + vGhibliWorldPos.z * 0.18,
+                vGhibliWorldPos.z * 0.44 - vGhibliWorldPos.x * 0.18
+              )
+            );
+            float hollowMoisture = clamp(
+              0.42 - curvature * 0.45 + (0.5 - midBrush) * 0.28,
+              0.0,
+              1.0
+            );
+            float loamDab =
+              smoothstep(0.44, 0.76, loamPatch + (furrowBrush - 0.5) * 0.20) *
+              (0.48 + 0.52 * hollowMoisture);
+            vec3 fertileCropBase = mix(
+              uColAlluvialSpringCrop,
+              mix(uColSpringMeadow, uColGoldenChartreuse, 0.34),
+              gouacheDab * 0.46
+            );
+            vec3 irrigatedAlluvial = mix(
+              fertileCropBase,
+              uColAlluvialValleyLoam,
+              loamDab * 0.44
+            );
+            irrigatedAlluvial *= 0.96 + 0.07 * furrowBrush - 0.04 * hollowMoisture;
+            turfAlbedo = mix(turfAlbedo, irrigatedAlluvial, alluvialMask * 0.58);
+          }
+        }
+
+        vec3 terrainCol = turfAlbedo;
+        if (slope > 0.16 || bRock > 0.04) {
+          vec3 absN = abs(nW);
+          float medCliffFade = 1.0 - smoothstep(180.0, 340.0, camDist);
+          float strata = sampleTriplanarKarstStrata(vGhibliWorldPos, absN, macroBrush);
+
+          vec2 horizPow = pow(max(absN.xz, vec2(0.001)), vec2(4.0));
+          float horizNorm = max(0.0001, horizPow.x + horizPow.y);
+          float wxCliff = horizPow.x / horizNorm;
+          float wzCliff = horizPow.y / horizNorm;
+
+          float bedTilt = vGhibliWorldPos.x * 0.036 - vGhibliWorldPos.z * 0.031 + (macroBrush - 0.5) * 2.75;
+          float bedCoord = vGhibliWorldPos.y * 0.30 + bedTilt + (strata - 0.5) * 1.08;
+          float bedIdx = floor(bedCoord);
+          float bedFrac = fract(bedCoord);
+          float bedHash = ghibliHash21(vec2(bedIdx, 17.3));
+
+          float subCoord = bedCoord * 2.65 + (dabPatch - 0.5) * 0.58;
+          float subFrac = fract(subCoord);
+
+          float majorUnderhang = 1.0 - smoothstep(0.015, 0.175, bedFrac);
+          float minorUnderhang = (1.0 - smoothstep(0.020, 0.195, subFrac)) * medCliffFade;
+          float ledgeUnderhang = clamp(majorUnderhang + minorUnderhang * 0.48, 0.0, 1.0);
+
+          float majorTopLip = smoothstep(0.73, 0.89, bedFrac) * (1.0 - smoothstep(0.93, 0.995, bedFrac));
+          float minorTopLip = smoothstep(0.71, 0.89, subFrac) * (1.0 - smoothstep(0.93, 0.995, subFrac)) * medCliffFade;
+          float ledgeTopLip = clamp(majorTopLip + minorTopLip * 0.45, 0.0, 1.0);
+
+          float vEdgeX, vHashX, vEdgeZ, vHashZ;
+          vec2 vGradX, vGradZ;
+          ghibliCliffVoronoi(
+            vec2(vGhibliWorldPos.z * 0.21 + (strata - 0.5) * 0.52, vGhibliWorldPos.y * 0.072 + bedIdx * 0.11),
+            0.82, vEdgeX, vHashX, vGradX
+          );
+          ghibliCliffVoronoi(
+            vec2(vGhibliWorldPos.x * 0.21 - (strata - 0.5) * 0.52 + 7.3, vGhibliWorldPos.y * 0.072 + bedIdx * 0.11),
+            0.82, vEdgeZ, vHashZ, vGradZ
+          );
+          float vEdgeCoarse = vEdgeX * wxCliff + vEdgeZ * wzCliff;
+          float pillarHash = vHashX * wxCliff + vHashZ * wzCliff;
+
+          float fineFissure = 0.0;
+          if (uSkirtFactor < 0.5) {
+            float fEdgeX, fHashX, fEdgeZ, fHashZ;
+            vec2 fGradX, fGradZ;
+            ghibliCliffVoronoi(
+              vec2(vGhibliWorldPos.z * 0.58 - (strata - 0.5) * 0.60 + 3.9, vGhibliWorldPos.y * 0.185),
+              0.78, fEdgeX, fHashX, fGradX
+            );
+            ghibliCliffVoronoi(
+              vec2(vGhibliWorldPos.x * 0.58 + (strata - 0.5) * 0.60 - 5.1, vGhibliWorldPos.y * 0.185),
+              0.78, fEdgeZ, fHashZ, fGradZ
+            );
+            float fEdge = fEdgeX * wxCliff + fEdgeZ * wzCliff;
+            fineFissure = (1.0 - smoothstep(0.018, 0.095, fEdge)) * medCliffFade;
+          }
+
+          float coarseFissure = 1.0 - smoothstep(0.016, 0.102, vEdgeCoarse);
+          float verticalCrevice = clamp(coarseFissure + fineFissure * 0.62, 0.0, 1.0) * smoothstep(0.24, 0.50, slope);
+
+          vec3 colChalkLimestone = vec3(0.8205, 0.7511, 0.6054);
+          vec3 colKarstSilver = vec3(0.3494, 0.3889, 0.3733);
+          vec3 colDeepCrevice = vec3(0.042, 0.082, 0.145);
+          vec3 colMossLipBright = vec3(0.1944, 0.5357, 0.0584);
+
+          vec3 rockStratum = mix(colKarstSilver, uColBuffLimestone, smoothstep(0.20, 0.75, bedHash));
+          rockStratum = mix(rockStratum, uColWarmOchreCliff, smoothstep(0.48, 0.88, strata) * 0.46);
+          rockStratum = mix(rockStratum, uColSiennaStrata, smoothstep(0.62, 0.94, elevNorm * 0.4 + bedHash * 0.6) * 0.28);
+          rockStratum *= mix(0.90, 1.09, pillarHash);
+
+          vec3 rockAlbedo = mix(rockStratum, colChalkLimestone, ledgeTopLip * 0.58);
+          float totalCrevice = clamp(verticalCrevice * 0.85 + ledgeUnderhang * 0.70, 0.0, 1.0);
+          rockAlbedo = mix(rockAlbedo, colDeepCrevice, totalCrevice * 0.72);
+
+          float browZone = (1.0 - smoothstep(0.56, 0.82, slope)) * (0.45 + 0.55 * bForest);
+          float mossPatch = smoothstep(0.36, 0.68, dabPatch * 0.65 + fineCanvas * 0.35);
+          float mossCushion = clamp((ledgeTopLip * 0.84 + browZone * 0.54) * mossPatch * (1.0 - verticalCrevice * 0.85), 0.0, 1.0);
+          vec3 mossLipPigment = mix(uColRichMoss, colMossLipBright, clamp(ledgeTopLip * 0.78 + gouacheDab * 0.28, 0.0, 1.0));
+          rockAlbedo = mix(rockAlbedo, mossLipPigment, mossCushion * 0.74);
+
+          float cliffBlend = clamp(
+            smoothstep(0.24, 0.46, slope + (midBrush - 0.5) * 0.10) + bRock * 0.62,
+            0.0,
+            1.0
+          );
+          terrainCol = mix(turfAlbedo, rockAlbedo, cliffBlend);
+        }
+
+        float nearShore = clamp(vBiomeB.x, 0.0, 1.0);
+        float distResShore = abs(vGhibliWorldPos.y - uReservoirY);
+        float distTailShore = abs(vGhibliWorldPos.y - uTailraceY);
+        float resBankBand = (1.0 - smoothstep(0.2, 2.8, distResShore)) * step(uTailraceY + 8.0, vGhibliWorldPos.y);
+        float tailBankBand = 1.0 - smoothstep(0.2, 2.2, distTailShore);
+        float bankMask = clamp(nearShore * max(resBankBand, tailBankBand) * (1.0 - slope * 0.48) * (0.52 + 0.48 * midBrush), 0.0, 0.72);
+        terrainCol = mix(terrainCol, mix(uColOchreBank, uColBuffLimestone, 0.45), bankMask);
+
+        terrainCol *= 0.93 + 0.15 * fineCanvas;
+        terrainCol = clampTerrainGouacheSaturation(terrainCol, 0.62);
+
+        float ghibliRoadAlpha = 0.0;
+        if (uSkirtFactor < 0.5) {
+          vec2 roadUv = vec2(
+            (vGhibliWorldPos.x / uWorldSize.x) + 0.5,
+            0.5 - (vGhibliWorldPos.z / uWorldSize.y)
+          );
+          if (roadUv.x >= 0.0 && roadUv.x <= 1.0 && roadUv.y >= 0.0 && roadUv.y <= 1.0) {
+            vec4 roadSample = texture2D(uRoadOverlayMap, roadUv);
+            if (roadSample.a > 0.01) {
+              float roadGrain = (ghibliBrushGrain(vGhibliWorldPos.xz * 0.95) - 0.5) * 0.09;
+              vec3 trueRoadCol = clamp(roadSample.rgb * (1.0 + roadGrain), 0.0, 1.0);
+
+              float cloverCrownMask =
+                smoothstep(1.12, 1.42, roadSample.g / max(roadSample.r, 0.01)) *
+                smoothstep(1.45, 1.95, roadSample.g / max(roadSample.b, 0.01));
+
+              float warmSandRatio = roadSample.r / max(roadSample.b, 0.01);
+              float sandyTrackMask = smoothstep(1.68, 2.12, warmSandRatio) * smoothstep(0.18, 0.42, roadSample.r);
+              if (sandyTrackMask > 0.01) {
+                float sandPatch = ghibliFbm2D(vGhibliWorldPos.xz * 1.45 + vec2(3.1, -6.4));
+                float pebbleTooth = ghibliNoise2D(vGhibliWorldPos.xz * 3.8 + vec2(-5.2, 2.9));
+                vec3 gouacheRutCol = mix(uColCountryTrackOchre, uColCountryTrackSand, smoothstep(0.30, 0.72, sandPatch));
+                gouacheRutCol *= 0.94 + 0.13 * pebbleTooth;
+                trueRoadCol = mix(trueRoadCol, gouacheRutCol, sandyTrackMask * 0.62);
+              }
+
+              if (cloverCrownMask > 0.01) {
+                float cloverTuft = ghibliFbm2D(vGhibliWorldPos.xz * 1.95 + vec2(-8.3, 4.2));
+                vec3 cloverCol = mix(uColCountryCloverCrown * 0.84, uColCountryCloverCrown * 1.18, smoothstep(0.28, 0.74, cloverTuft));
+                trueRoadCol = mix(trueRoadCol, cloverCol, cloverCrownMask * 0.68);
+              }
+
+              float organicAlpha = roadSample.a;
+              if (roadSample.a <= 0.88) {
+                float edgeTuftNoise =
+                  ghibliFbm2D(vGhibliWorldPos.xz * 0.38 + vec2(4.7, -9.1)) * 0.60 +
+                  ghibliNoise2D(vGhibliWorldPos.xz * 1.75) * 0.40;
+                organicAlpha = smoothstep(0.15, 0.85, roadSample.a + (edgeTuftNoise - 0.50) * 0.50) * 0.84;
+              }
+              terrainCol = mix(terrainCol, trueRoadCol, organicAlpha);
+              ghibliRoadAlpha = organicAlpha * (1.0 - cloverCrownMask * 0.45);
+            }
+          }
+        }
+
+        gl_FragColor = vec4(sqrt(clamp(terrainCol, 0.0, 1.0)), clamp(ghibliRoadAlpha, 0.0, 1.0));
+      }
+    `,
+  })
 }
 
 /**
@@ -1875,20 +2429,22 @@ export function createNaHangTerrainSystem(options: TerrainBuildOptions): Terrain
   const coreGeometry = buildCoreTerrainGeometry(terrain)
   const skirtGeometry = buildHorizonSkirtGeometry(terrain, skirtHalfExtentM)
 
-  const coreMaterial = createKazuoOgaTerrainMaterial(
+  const coreHandle = createKazuoOgaTerrainMaterial(
     terrain,
     sharedUniforms,
     roadOverlayTexture,
     false,
     skirtHalfExtentM
   )
-  const skirtMaterial = createKazuoOgaTerrainMaterial(
+  const skirtHandle = createKazuoOgaTerrainMaterial(
     terrain,
     sharedUniforms,
     roadOverlayTexture,
     true,
     skirtHalfExtentM
   )
+  const coreMaterial = coreHandle.material
+  const skirtMaterial = skirtHandle.material
 
   const coreMesh = new THREE.Mesh(coreGeometry, coreMaterial)
   coreMesh.name = 'NaHangCoreTerrainMesh'
@@ -1946,6 +2502,125 @@ export function createNaHangTerrainSystem(options: TerrainBuildOptions): Terrain
     return y11 + (1.0 - fx) * (y01 - y11) + (1.0 - fz) * (y10 - y11)
   }
 
+  let coreBakedRT: THREE.WebGLRenderTarget | null = null
+  let skirtBakedRT: THREE.WebGLRenderTarget | null = null
+  let coreBakeMat: THREE.ShaderMaterial | null = null
+  let coreIntoSkirtBakeMat: THREE.ShaderMaterial | null = null
+  let skirtBakeMat: THREE.ShaderMaterial | null = null
+  let lastBakeRenderer: THREE.WebGLRenderer | null = null
+
+  const bakeStaticAlbedo = (renderer: THREE.WebGLRenderer): void => {
+    if (!renderer || !renderer.capabilities) return
+    lastBakeRenderer = renderer
+    const maxTex = renderer.capabilities.maxTextureSize || 2048
+    const maxAniso = Math.min(8, renderer.capabilities.getMaxAnisotropy?.() ?? 1)
+    const coreRes = maxTex >= 4096 ? 4096 : 2048
+    const skirtRes = Math.min(2048, maxTex)
+
+    if (!coreBakedRT) {
+      coreBakedRT = new THREE.WebGLRenderTarget(coreRes, coreRes, {
+        minFilter: THREE.LinearMipmapLinearFilter,
+        magFilter: THREE.LinearFilter,
+        format: THREE.RGBAFormat,
+        type: THREE.UnsignedByteType,
+        depthBuffer: false,
+        stencilBuffer: false,
+        generateMipmaps: true,
+        anisotropy: maxAniso,
+        colorSpace: THREE.NoColorSpace,
+      })
+      coreBakedRT.texture.name = 'NaHangCoreTerrainBakedAlbedo'
+      coreBakedRT.texture.wrapS = THREE.ClampToEdgeWrapping
+      coreBakedRT.texture.wrapT = THREE.ClampToEdgeWrapping
+    }
+
+    if (!skirtBakedRT) {
+      skirtBakedRT = new THREE.WebGLRenderTarget(skirtRes, skirtRes, {
+        minFilter: THREE.LinearMipmapLinearFilter,
+        magFilter: THREE.LinearFilter,
+        format: THREE.RGBAFormat,
+        type: THREE.UnsignedByteType,
+        depthBuffer: false,
+        stencilBuffer: false,
+        generateMipmaps: true,
+        anisotropy: maxAniso,
+        colorSpace: THREE.NoColorSpace,
+      })
+      skirtBakedRT.texture.name = 'NaHangHorizonSkirtBakedAlbedo'
+      skirtBakedRT.texture.wrapS = THREE.ClampToEdgeWrapping
+      skirtBakedRT.texture.wrapT = THREE.ClampToEdgeWrapping
+    }
+
+    if (!coreBakeMat) {
+      coreBakeMat = createTerrainStaticBakeMaterial(
+        terrain,
+        sharedUniforms,
+        roadOverlayTexture,
+        false,
+        skirtHalfExtentM
+      )
+    }
+    if (!skirtBakeMat) {
+      skirtBakeMat = createTerrainStaticBakeMaterial(
+        terrain,
+        sharedUniforms,
+        roadOverlayTexture,
+        true,
+        skirtHalfExtentM
+      )
+    }
+    if (!coreIntoSkirtBakeMat) {
+      coreIntoSkirtBakeMat = createTerrainStaticBakeMaterial(
+        terrain,
+        sharedUniforms,
+        roadOverlayTexture,
+        false,
+        skirtHalfExtentM,
+        new THREE.Vector2(skirtHalfExtentM * 2.0, skirtHalfExtentM * 2.0)
+      )
+    }
+
+    const prevRT = renderer.getRenderTarget()
+    const prevAutoClear = renderer.autoClear
+    const prevClearAlpha = renderer.getClearAlpha()
+    renderer.getClearColor(_savedBakeClearColor)
+
+    const dummyCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1)
+
+    const coreBakeScene = new THREE.Scene()
+    const coreBakeMesh = new THREE.Mesh(coreGeometry, coreBakeMat)
+    coreBakeMesh.frustumCulled = false
+    coreBakeScene.add(coreBakeMesh)
+
+    const skirtBakeScene = new THREE.Scene()
+    // Render core terrain inside the skirt hole first so inner perimeter mipmaps bleed seamlessly!
+    const coreUnderSkirtMesh = new THREE.Mesh(coreGeometry, coreIntoSkirtBakeMat)
+    coreUnderSkirtMesh.frustumCulled = false
+    coreUnderSkirtMesh.renderOrder = 0
+    const skirtBakeMesh = new THREE.Mesh(skirtGeometry, skirtBakeMat)
+    skirtBakeMesh.frustumCulled = false
+    skirtBakeMesh.renderOrder = 1
+    skirtBakeScene.add(coreUnderSkirtMesh, skirtBakeMesh)
+
+    renderer.autoClear = true
+    renderer.setClearColor(0x557744, 0)
+
+    renderer.setRenderTarget(coreBakedRT)
+    renderer.render(coreBakeScene, dummyCam)
+
+    renderer.setRenderTarget(skirtBakedRT)
+    renderer.render(skirtBakeScene, dummyCam)
+
+    renderer.setRenderTarget(prevRT)
+    renderer.setClearColor(_savedBakeClearColor, prevClearAlpha)
+    renderer.autoClear = prevAutoClear
+
+    coreHandle.uBakedAlbedoMap.value = coreBakedRT.texture
+    coreHandle.uUseBakedAlbedo.value = 1.0
+    skirtHandle.uBakedAlbedoMap.value = skirtBakedRT.texture
+    skirtHandle.uUseBakedAlbedo.value = 1.0
+  }
+
   const repaintRoadOverlay = (
     roads: ReadonlyArray<RoadOverlayPolyline>,
     courtyards: ReadonlyArray<CourtyardOverlayPatch> = initialCourtyards
@@ -1962,6 +2637,10 @@ export function createNaHangTerrainSystem(options: TerrainBuildOptions): Terrain
       courtyards
     )
     roadOverlayTexture.needsUpdate = true
+    // Re-bake static core albedo whenever roads are updated post-init
+    if (lastBakeRenderer && coreBakedRT) {
+      bakeStaticAlbedo(lastBakeRenderer)
+    }
   }
 
   const dispose = (): void => {
@@ -1973,6 +2652,17 @@ export function createNaHangTerrainSystem(options: TerrainBuildOptions): Terrain
     talusLedgesMesh.geometry.dispose()
     rockMaterial.dispose()
     roadOverlayTexture.dispose()
+    coreBakedRT?.dispose()
+    skirtBakedRT?.dispose()
+    coreBakeMat?.dispose()
+    coreIntoSkirtBakeMat?.dispose()
+    skirtBakeMat?.dispose()
+    coreBakedRT = null
+    skirtBakedRT = null
+    coreBakeMat = null
+    coreIntoSkirtBakeMat = null
+    skirtBakeMat = null
+    lastBakeRenderer = null
   }
 
   return {
@@ -1984,6 +2674,7 @@ export function createNaHangTerrainSystem(options: TerrainBuildOptions): Terrain
     roadOverlayTexture,
     sampleRenderedHeight,
     repaintRoadOverlay,
+    bakeStaticAlbedo,
     dispose,
   }
 }

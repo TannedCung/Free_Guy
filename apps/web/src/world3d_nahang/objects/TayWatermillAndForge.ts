@@ -377,17 +377,72 @@ export function createTayWatermillAndForgeGroup(
   const camHelveTripHammerAndAnvil = registerShell('camHelveTripHammerAndAnvil')
   registerShell('blacksmithQuenchAndToolBench')
 
-  // Tier-3 tailrace whitewater boil puffs
+  const extraDisposeMats: THREE.Material[] = []
+  root.userData.__extraDisposeMats = extraDisposeMats
+
+  // Tier-3 tailrace soft-feathered radial foam sprites (replaces flat white coin-disc puffs)
   const boilPuffs: THREE.Mesh[] = []
-  const boilGeo = new THREE.IcosahedronGeometry(0.18, 1)
-  for (let i = 0; i < 6; i++) {
-    const puff = new THREE.Mesh(boilGeo, mats.waterFoamCream)
+  const boilFoamMat = new THREE.ShaderMaterial({
+    name: 'tayMillTailraceFeatheredFoamMat',
+    uniforms: {
+      uTime: options.sharedUniforms ? options.sharedUniforms.uTime : { value: 0 },
+      uDayFactor: options.sharedUniforms ? options.sharedUniforms.uDayFactor : { value: 1.0 },
+      uFlow: { value: 0.8 },
+    },
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      varying float vPhase;
+      attribute float aFoamSeed;
+      void main() {
+        vUv = uv;
+        vPhase = aFoamSeed;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTime;
+      uniform float uDayFactor;
+      uniform float uFlow;
+      varying vec2 vUv;
+      varying float vPhase;
+      void main() {
+        vec2 p = vUv * 2.0 - 1.0;
+        float r = length(p);
+        if (r > 1.0) discard;
+        float ang = atan(p.y, p.x);
+        float wisp =
+          0.5 + 0.28 * sin(ang * 3.0 + uTime * 2.8 + vPhase * 6.28) +
+          0.22 * cos(ang * 5.0 - uTime * 3.6 + r * 6.0 + vPhase * 4.1);
+        float radialFeather = pow(clamp(1.0 - r + (wisp - 0.5) * 0.24, 0.0, 1.0), 1.85);
+        float ringLace = smoothstep(0.18, 0.72, 0.5 + 0.5 * sin(r * 11.0 - uTime * 4.5 + vPhase * 6.28));
+        float alpha = radialFeather * (0.48 + 0.42 * ringLace) * (0.35 + 0.65 * uFlow) * 0.74;
+        if (alpha < 0.015) discard;
+        vec3 jadeFoam = mix(vec3(0.12, 0.26, 0.34), vec3(0.62, 0.88, 0.86), uDayFactor);
+        vec3 creamFoam = mix(vec3(0.32, 0.46, 0.58), vec3(0.96, 0.98, 0.96), uDayFactor);
+        vec3 col = mix(jadeFoam, creamFoam, clamp(radialFeather * 0.85 + ringLace * 0.35, 0.0, 1.0));
+        gl_FragColor = vec4(col, alpha);
+      }
+    `,
+  })
+  extraDisposeMats.push(boilFoamMat)
+
+  for (let i = 0; i < 8; i++) {
+    const puffGeo = new THREE.PlaneGeometry(0.62 + (i % 3) * 0.14, 0.62 + ((i + 1) % 3) * 0.14)
+    puffGeo.rotateX(-Math.PI * 0.5)
+    const vCount = puffGeo.attributes.position.count
+    const seeds = new Float32Array(vCount).fill((i * 0.37 + rng() * 0.23) % 1.0)
+    puffGeo.setAttribute('aFoamSeed', new THREE.BufferAttribute(seeds, 1))
+    const puff = new THREE.Mesh(puffGeo, boilFoamMat)
     puff.position.set(
-      WHEEL_CENTER_X + (i % 2 === 0 ? -0.24 : 0.24) + (rng() - 0.5) * 0.14,
-      0.2,
-      -0.35 + i * 0.32,
+      WHEEL_CENTER_X + (i % 2 === 0 ? -0.26 : 0.26) + (rng() - 0.5) * 0.22,
+      0.21 + (i % 3) * 0.012,
+      -0.42 + i * 0.28,
     )
-    puff.scale.set(1.25, 0.42, 1.15)
+    puff.rotation.y = rng() * Math.PI * 2
+    puff.renderOrder = 14
     batteredStonePlinthAndTailrace.add(puff)
     boilPuffs.push(puff)
   }
@@ -663,8 +718,22 @@ export function createTayWatermillAndForgeGroup(
   // GLB runtime handles for live blackbody pulse + aligned mechanical anchor coords
   let liveEmberMat: THREE.MeshStandardMaterial | null = null
   let liveBilletMat: THREE.MeshStandardMaterial | null = null
-  const extraDisposeMats: THREE.Material[] = []
-  root.userData.__extraDisposeMats = extraDisposeMats
+  let lastCutawayAmount01 = 0
+  let lastCutawayTarget01 = 0
+  const applyCutawayVisibility = (cutAmount: number, cutTarget: number): void => {
+    const cut = clamp01(cutAmount)
+    const targetOpen = clamp01(cutTarget) >= 0.5
+    const hideShell = targetOpen || cut >= 0.32
+    cutawayRoofFrontGroup.rotation.x = -1.42 * (targetOpen ? 1.0 : cut)
+    cutawayRoofFrontGroup.visible = !hideShell && cut < 0.65
+    shutterLeftGroup.rotation.y = -2.0 * (targetOpen ? 1.0 : cut)
+    shutterLeftGroup.visible = !hideShell
+    shutterRightGroup.rotation.y = 2.0 * (targetOpen ? 1.0 : cut)
+    shutterRightGroup.visible = !hideShell
+    shutterWestGroup.rotation.y = 2.0 * (targetOpen ? 1.0 : cut)
+    shutterWestGroup.visible = !hideShell
+    frontPostsGroup.visible = !hideShell && cut < 0.5
+  }
   let bellowsPitmanRestLen = 1.0
   let liveWheelX = WHEEL_CENTER_X
   let liveMainShaftZ = MAIN_SHAFT_Z
@@ -789,6 +858,7 @@ export function createTayWatermillAndForgeGroup(
       mountSynced('Cutaway_ShutterWest', shutterLeftGroup, true)
       mountSynced('Cutaway_ShutterEast', shutterRightGroup, true)
       mountSynced('Cutaway_FrontPostsFade', frontPostsGroup, true)
+      applyCutawayVisibility(lastCutawayAmount01, lastCutawayTarget01)
 
       const glbBlacksmith = findGlbNodeByName(glbRoot, 'BlacksmithStandSocket')
       if (glbBlacksmith) {
@@ -961,10 +1031,14 @@ export function createTayWatermillAndForgeGroup(
     }
     splashDropInst.instanceMatrix.needsUpdate = true
 
+    boilFoamMat.uniforms.uFlow.value = flow
+    if (!options.sharedUniforms) {
+      boilFoamMat.uniforms.uTime.value = elapsed
+    }
     for (let i = 0; i < boilPuffs.length; i++) {
-      const pulse = 1.0 + 0.16 * Math.sin(elapsed * 4.2 + i * 1.1)
-      const boilScale = (0.35 + 0.72 * flow) * pulse
-      boilPuffs[i].scale.set(1.25 * boilScale, 0.42 * boilScale, 1.15 * boilScale)
+      const pulse = 1.0 + 0.14 * Math.sin(elapsed * 3.8 + i * 1.15)
+      const boilScale = (0.45 + 0.68 * flow) * pulse
+      boilPuffs[i].scale.set(boilScale, 1.0, boilScale * (0.9 + (i % 3) * 0.12))
     }
 
     wheelRotor.rotation.x = snap.wheelAngleRad
@@ -1235,12 +1309,9 @@ export function createTayWatermillAndForgeGroup(
       sparkInst.instanceColor.needsUpdate = true
     }
 
-    const cut = clamp01(snap.cutawayAmount01)
-    cutawayRoofFrontGroup.rotation.x = -1.38 * cut
-    shutterLeftGroup.rotation.y = -2.0 * cut
-    shutterRightGroup.rotation.y = 2.0 * cut
-    shutterWestGroup.rotation.y = 2.0 * cut
-    frontPostsGroup.visible = cut < 0.85
+    lastCutawayAmount01 = clamp01(snap.cutawayAmount01)
+    lastCutawayTarget01 = clamp01(snap.cutawayTarget01)
+    applyCutawayVisibility(lastCutawayAmount01, lastCutawayTarget01)
 
     const gust = sampleTravelingWindGust(worldX, worldZ, elapsed)
     const damp = 1.0 - Math.exp(-7.0 * Math.max(0.001, dt || 0.016))

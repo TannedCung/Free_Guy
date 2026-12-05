@@ -638,7 +638,69 @@ function populateAncientShanTeaTrees(
   ]
 
   const tuftUnitGeo = new THREE.IcosahedronGeometry(1, 2)
-  const budUnitGeo = new THREE.ConeGeometry(0.065, 0.19, 5)
+  // Soft elliptical tea blossom petal & warm golden stamen cluster (replaces spiky white cones!)
+  const blossomPetalGeo = new THREE.SphereGeometry(0.052, 6, 5)
+  blossomPetalGeo.scale(1.0, 0.32, 1.38)
+  const blossomCenterGeo = new THREE.SphereGeometry(0.034, 6, 5)
+  const blossomCenterMat = createGhibliGouacheMaterial({
+    color: '#e8c456',
+    roughness: 0.82,
+    metalness: 0.01,
+    sharedUniforms: mats.snowBudSilver.userData.__ghibliUniforms as GhibliShaderUniforms | undefined,
+    name: 'shanTeaBlossomStamen',
+  })
+
+  const buildScallopedTeaTuftGeo = (
+    rx: number,
+    ry: number,
+    rz: number,
+    seed: number
+  ): THREE.BufferGeometry => {
+    const geo = tuftUnitGeo.clone()
+    const pos = geo.attributes.position as THREE.BufferAttribute
+    for (let i = 0; i < pos.count; i++) {
+      const ux = pos.getX(i)
+      const uy = pos.getY(i)
+      const uz = pos.getZ(i)
+      const az = Math.atan2(uz, ux)
+      const el = Math.asin(Math.max(-1, Math.min(1, uy)))
+      // Painterly scalloped leaf-cluster silhouette instead of smooth hamburger buns
+      const scallop =
+        1.0 +
+        0.16 * Math.sin(az * 5.0 + seed * 2.3 + el * 2.0) +
+        0.09 * Math.cos(az * 7.0 - seed * 3.7 - el * 2.8)
+      const underFlatten = uy < -0.15 ? 0.72 : 1.04
+      pos.setXYZ(i, ux * rx * scallop, uy * ry * scallop * underFlatten, uz * rz * scallop)
+    }
+    pos.needsUpdate = true
+    geo.computeVertexNormals()
+    applyCanopyNormalTransfer(geo, new THREE.Vector3(0, -0.16, 0), 0.38)
+    return geo
+  }
+
+  const addTeaBlossomCluster = (
+    parent: THREE.Group,
+    cx: number,
+    cy: number,
+    cz: number,
+    rotY: number
+  ): void => {
+    const cluster = new THREE.Group()
+    cluster.position.set(cx, cy, cz)
+    cluster.rotation.set((rng() - 0.5) * 0.42, rotY, (rng() - 0.5) * 0.42)
+    // 5-petal cupped white Shan Tuyết tea blossom rosette + golden stamen heart
+    for (let pi = 0; pi < 5; pi++) {
+      const pa = (pi / 5) * Math.PI * 2
+      const petal = new THREE.Mesh(blossomPetalGeo, mats.snowBudSilver)
+      petal.position.set(Math.cos(pa) * 0.048, 0.012, Math.sin(pa) * 0.048)
+      petal.rotation.set(-0.24, -pa + Math.PI * 0.5, 0)
+      cluster.add(petal)
+    }
+    const heart = new THREE.Mesh(blossomCenterGeo, blossomCenterMat)
+    heart.position.y = 0.022
+    cluster.add(heart)
+    parent.add(cluster)
+  }
 
   for (let ti = 0; ti < treeSpecs.length; ti++) {
     const spec = treeSpecs[ti]
@@ -717,55 +779,64 @@ function populateAncientShanTeaTrees(
         epiphytesGroup.add(petal)
       }
 
-      // Normal-transferred Kazuo Oga emerald tea-leaf crown cluster + silvery-white búp chè tuyết
+      // Soft layered scalloped emerald tea-leaf foliage tiers + delicate white Shan Tuyết blossom sprays
       const clusterGroup = new THREE.Group()
       clusterGroup.position.copy(tipPt)
       treeCrownPivot.add(clusterGroup)
 
-      for (let li = 0; li < 4; li++) {
-        const la = (li / 4) * Math.PI * 2 + bi
-        const puffGeo = tuftUnitGeo.clone()
-        const rx = 0.72 + rng() * 0.26
-        const ry = 0.46 + rng() * 0.14
-        const rz = 0.68 + rng() * 0.24
-        puffGeo.scale(rx, ry, rz)
-        applyCanopyNormalTransfer(puffGeo, new THREE.Vector3(0, -0.15, 0), 0.38)
+      for (let li = 0; li < 6; li++) {
+        const la = (li / 6) * Math.PI * 2 + bi * 0.75
+        const isLower = li < 2
+        const rx = (isLower ? 0.66 : 0.48) + rng() * 0.18
+        const ry = (isLower ? 0.38 : 0.30) + rng() * 0.10
+        const rz = (isLower ? 0.62 : 0.46) + rng() * 0.18
+        const puffGeo = buildScallopedTeaTuftGeo(rx, ry, rz, ti * 11.3 + bi * 4.7 + li * 1.9)
         const puff = new THREE.Mesh(
           puffGeo,
-          li === 0 ? mats.teaCrownDeep : mats.teaCrownEmerald
+          isLower ? mats.teaCrownDeep : mats.teaCrownEmerald
         )
+        const radialDist = isLower ? 0.34 : 0.44
         puff.position.set(
-          Math.cos(la) * 0.36,
-          li === 0 ? -0.12 : 0.08 + (li % 2) * 0.14,
-          Math.sin(la) * 0.36
+          Math.cos(la) * radialDist,
+          isLower ? -0.14 + li * 0.06 : 0.10 + (li % 3) * 0.12,
+          Math.sin(la) * radialDist
         )
         puff.castShadow = true
         puff.receiveShadow = true
         clusterGroup.add(puff)
 
-        // Sunlit silvery-white downy búp chè tuyết shoot tips on top of emerald crown
-        for (let sb = 0; sb < 3; sb++) {
-          const ba = la + sb * 2.05
-          const bud = new THREE.Mesh(budUnitGeo, mats.snowBudSilver)
-          bud.position.set(
-            puff.position.x + Math.cos(ba) * rx * 0.48,
-            puff.position.y + ry * 0.88,
-            puff.position.z + Math.sin(ba) * rz * 0.48
-          )
-          bud.rotation.set((rng() - 0.5) * 0.35, ba, (rng() - 0.5) * 0.35)
-          clusterGroup.add(bud)
+        // Delicate white Shan Tuyết tea blossoms nestled on sunlit upper foliage clusters
+        if (!isLower && li % 2 === 0) {
+          for (let sb = 0; sb < 2; sb++) {
+            const ba = la + sb * 2.4 + 0.5
+            addTeaBlossomCluster(
+              clusterGroup,
+              puff.position.x + Math.cos(ba) * rx * 0.46,
+              puff.position.y + ry * 0.76,
+              puff.position.z + Math.sin(ba) * rz * 0.46,
+              ba
+            )
+          }
         }
       }
     }
 
-    // Central upper crown dome reaching exact target height spec.h
-    const apexGeo = tuftUnitGeo.clone()
-    apexGeo.scale(1.05, 0.62, 0.98)
-    applyCanopyNormalTransfer(apexGeo, new THREE.Vector3(0, -0.2, 0), 0.42)
-    const apexMesh = new THREE.Mesh(apexGeo, mats.teaCrownEmerald)
-    apexMesh.position.set(0, spec.h - 0.78, 0)
-    apexMesh.castShadow = true
-    treeCrownPivot.add(apexMesh)
+    // Layered scalloped upper crown clusters reaching exact target height spec.h
+    const apexSpecs: ReadonlyArray<[number, number, number, number, number, number]> = [
+      [0.0, spec.h - 0.76, 0.0, 0.88, 0.52, 0.84],
+      [-0.48, spec.h - 0.94, 0.32, 0.62, 0.38, 0.58],
+      [0.46, spec.h - 0.92, -0.28, 0.60, 0.36, 0.56],
+    ]
+    for (let ai = 0; ai < apexSpecs.length; ai++) {
+      const [ax, ay, az, arx, ary, arz] = apexSpecs[ai]
+      const apexGeo = buildScallopedTeaTuftGeo(arx, ary, arz, ti * 7.1 + ai * 3.3)
+      const apexMesh = new THREE.Mesh(apexGeo, ai === 0 ? mats.teaCrownEmerald : mats.teaCrownDeep)
+      apexMesh.position.set(ax, ay, az)
+      apexMesh.castShadow = true
+      treeCrownPivot.add(apexMesh)
+    }
+    addTeaBlossomCluster(treeCrownPivot, 0.22, spec.h - 0.36, 0.18, 0.6)
+    addTeaBlossomCluster(treeCrownPivot, -0.26, spec.h - 0.44, -0.15, 2.4)
   }
 
   return crownPivotRefs

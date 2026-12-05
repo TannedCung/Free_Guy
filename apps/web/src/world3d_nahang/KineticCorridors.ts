@@ -27,6 +27,7 @@ import {
 } from './GhibliMaterials'
 import {
   coalesceBelowJoints,
+  coalesceRigToSkinnedMeshes,
   coalesceStaticGouacheLeafMeshes,
   collectCharacterJointRoots,
 } from './GhibliMeshCoalescer'
@@ -746,13 +747,13 @@ function resolveForestedHillsidePerchSpot(
 }
 
 /**
- * Builds painterly Studio Ghibli curved C-arc gouache surface wake ribbons hugging bow-to-beam
- * and trailing in concentric crescents aft (-Z) behind a cruising vessel.
+ * Builds soft-feathered Studio Ghibli painterly curved water-ribbon wakes hugging bow-to-beam
+ * and dissolving smoothly aft (-Z) behind a cruising vessel (zero rigid white V-line whiskers!).
  */
 function createBoatWakeChevronMesh(
   lengthM: number,
   spreadWidthM: number,
-  wakeMat: THREE.MeshStandardMaterial,
+  wakeMat: THREE.Material,
   variant: 'hao_nam_cruiser' | 'wooden_sampan' = 'wooden_sampan',
 ): THREE.Mesh {
   const isCruiser = variant === 'hao_nam_cruiser'
@@ -761,16 +762,12 @@ function createBoatWakeChevronMesh(
   const halfBeamM = isCruiser ? 1.88 : 0.85
 
   const posArr: number[] = []
-  const colArr: number[] = []
+  const uvArr: number[] = []
   const idxArr: number[] = []
-  const colCore = new THREE.Color('#ffffff')
-  const colRim = new THREE.Color('#9ef0e6')
-  const tmpCol = new THREE.Color()
 
   const pushCurvedRibbon = (
     pts: ReadonlyArray<readonly [number, number]>,
     peakHalfW: number,
-    aquaTint: number,
   ): void => {
     const segs = pts.length - 1
     if (segs < 1) return
@@ -788,14 +785,13 @@ function createBoatWakeChevronMesh(
       const nx = -tz
       const nz = tx
 
-      const taper = Math.pow(Math.sin(t * Math.PI), 0.72)
-      const hw = Math.max(0.004, peakHalfW * taper)
-      tmpCol.copy(colCore).lerp(colRim, aquaTint * (0.35 + 0.65 * Math.abs(t - 0.35)))
+      const taper = Math.pow(Math.sin(t * Math.PI), 0.65) * (0.65 + 0.55 * t)
+      const hw = Math.max(0.04, peakHalfW * taper)
 
       posArr.push(px - nx * hw, 0.0, pz - nz * hw)
-      colArr.push(tmpCol.r, tmpCol.g, tmpCol.b)
+      uvArr.push(0.0, t)
       posArr.push(px + nx * hw, 0.0, pz + nz * hw)
-      colArr.push(tmpCol.r, tmpCol.g, tmpCol.b)
+      uvArr.push(1.0, t)
 
       if (i < segs) {
         const b = baseV + i * 2
@@ -804,62 +800,64 @@ function createBoatWakeChevronMesh(
     }
   }
 
-  const arcSteps = 14
+  const arcSteps = 16
   for (const side of [-1, 1]) {
-    // 1. Inner hull-hugging curved C-arc wake (kissing bow cutwater -> sweeping past beam -> flaring aft)
+    // 1. Soft feathered bow-to-quarter water ribbon with gentle organic wave curvature
     const innerPts: Array<readonly [number, number]> = []
     for (let i = 0; i <= arcSteps; i++) {
       const t = i / arcSteps
-      const z = zBow + 0.14 - t * (zBow - zStern + lengthM * 0.36)
+      const z = zBow + 0.12 - t * (zBow - zStern + lengthM * 0.42)
       const bowBulge = Math.sin(Math.min(1.0, t * 1.45) * Math.PI * 0.5)
+      const waveUndulate = Math.sin(t * Math.PI * 2.2) * (isCruiser ? 0.24 : 0.11) * t
       const xMag =
         0.04 +
-        bowBulge * (halfBeamM + (isCruiser ? 0.28 : 0.20)) +
-        Math.pow(Math.max(0.0, t - 0.18), 1.32) * (spreadWidthM * 0.62)
+        bowBulge * (halfBeamM + (isCruiser ? 0.34 : 0.22)) +
+        Math.pow(Math.max(0.0, t - 0.16), 1.45) * (spreadWidthM * 0.58) +
+        waveUndulate
       innerPts.push([side * xMag, z])
     }
-    pushCurvedRibbon(innerPts, isCruiser ? 0.22 : 0.12, 0.18)
+    pushCurvedRibbon(innerPts, isCruiser ? 0.68 : 0.38)
 
-    // 2. Outer concentric curved C-arc gouache ripple ribbon
+    // 2. Outer painterly diffusing ripple arc
     const outerPts: Array<readonly [number, number]> = []
     for (let i = 0; i <= arcSteps; i++) {
       const t = i / arcSteps
-      const z = zBow - lengthM * 0.14 - t * (zBow - zStern + lengthM * 0.44)
+      const z = zBow - lengthM * 0.16 - t * (zBow - zStern + lengthM * 0.48)
       const bowBulge = Math.sin(Math.min(1.0, t * 1.35) * Math.PI * 0.5)
+      const waveUndulate = Math.cos(t * Math.PI * 2.0) * (isCruiser ? 0.30 : 0.14) * t
       const xMag =
-        halfBeamM * 0.42 +
-        bowBulge * (halfBeamM + (isCruiser ? 0.92 : 0.54)) +
-        Math.pow(t, 1.35) * (spreadWidthM * 0.84)
+        halfBeamM * 0.46 +
+        bowBulge * (halfBeamM + (isCruiser ? 0.96 : 0.56)) +
+        Math.pow(t, 1.48) * (spreadWidthM * 0.78) +
+        waveUndulate
       outerPts.push([side * xMag, z])
     }
-    pushCurvedRibbon(outerPts, isCruiser ? 0.15 : 0.085, 0.55)
+    pushCurvedRibbon(outerPts, isCruiser ? 0.56 : 0.32)
   }
 
-  // 3. Twin curved transverse stern C-arc ripple crests trailing aft of transom
-  for (let arcIdx = 0; arcIdx < 2; arcIdx++) {
-    const sternPts: Array<readonly [number, number]> = []
-    const arcHalfW = (halfBeamM + 0.45) * (1.0 + arcIdx * 0.48)
-    const zBase = zStern - (isCruiser ? 0.65 : 0.38) - arcIdx * (isCruiser ? 1.45 : 0.82)
-    const curveBack = isCruiser ? 1.15 + arcIdx * 0.45 : 0.62 + arcIdx * 0.26
-    const sternSteps = 10
-    for (let i = 0; i <= sternSteps; i++) {
-      const u = (i / sternSteps) * 2.0 - 1.0
-      const x = u * arcHalfW
-      const z = zBase - (1.0 - u * u) * curveBack
-      sternPts.push([x, z])
-    }
-    pushCurvedRibbon(sternPts, isCruiser ? 0.13 : 0.075, 0.35 + arcIdx * 0.30)
+  // 3. Soft crescent stern ripple arc trailing aft of transom
+  const sternPts: Array<readonly [number, number]> = []
+  const arcHalfW = halfBeamM + 0.65
+  const zBase = zStern - (isCruiser ? 0.85 : 0.48)
+  const curveBack = isCruiser ? 1.35 : 0.72
+  const sternSteps = 12
+  for (let i = 0; i <= sternSteps; i++) {
+    const u = (i / sternSteps) * 2.0 - 1.0
+    const x = u * arcHalfW
+    const z = zBase - (1.0 - u * u) * curveBack
+    sternPts.push([x, z])
   }
+  pushCurvedRibbon(sternPts, isCruiser ? 0.46 : 0.26)
 
   const geo = new THREE.BufferGeometry()
   geo.setAttribute('position', new THREE.Float32BufferAttribute(posArr, 3))
-  geo.setAttribute('color', new THREE.Float32BufferAttribute(colArr, 3))
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvArr, 2))
   geo.setIndex(idxArr)
   geo.computeVertexNormals()
   geo.computeBoundingSphere()
 
   const mesh = new THREE.Mesh(geo, wakeMat)
-  mesh.position.y = 0.055
+  mesh.position.y = 0.052
   mesh.renderOrder = 14
   mesh.receiveShadow = false
   mesh.castShadow = false
@@ -867,7 +865,7 @@ function createBoatWakeChevronMesh(
 }
 
 /**
- * Custom zero-GC Kazuo Oga scrolling lacy-foam shader for trailing V-wake ribbons fading aft of stern.
+ * Custom zero-GC Kazuo Oga scrolling lacy-foam shader for soft feathered painterly boat wakes.
  */
 function createBoatTrailingWakeShaderMaterial(
   sharedUniforms?: GhibliShaderUniforms,
@@ -909,24 +907,28 @@ function createBoatTrailingWakeShaderMaterial(
       varying vec2 vUv;
 
       void main() {
-        // Scroll lacy gouache foam backward along vUv.y (0 = stern/bow, 1 = distant aft tail)
-        vec2 scrollA = vec2(vUv.x * 1.8, vUv.y * 2.6 - uTime * 0.44);
-        vec2 scrollB = vec2(vUv.x * 3.1 + 0.37, vUv.y * 4.2 - uTime * 0.68);
+        // Organic scrolling watercolor foam breakup along feathered ribbon UVs (zero rigid lines!)
+        vec2 scrollA = vec2(vUv.x * 1.45, vUv.y * 2.4 - uTime * 0.40);
+        vec2 scrollB = vec2(vUv.x * 2.8 + 0.37, vUv.y * 4.0 - uTime * 0.62);
         float fbm = texture2D(uNoiseLut, scrollA).g;
         float vor = texture2D(uNoiseLut, scrollB).a;
 
-        float lacyPattern = smoothstep(0.26, 0.78, fbm * 0.62 + (1.0 - vor) * 0.38);
-        float acrossFade = pow(sin(clamp(vUv.x, 0.0, 1.0) * 3.14159265), 0.85);
-        float aftFade = smoothstep(0.0, 0.12, vUv.y) * pow(1.0 - clamp(vUv.y, 0.0, 1.0), 1.45);
-        float foamEdge = smoothstep(0.22 + vUv.y * 0.32, 0.82, fbm + acrossFade * 0.36);
+        // Warp transverse profile with FBM so edges dissolve organically into turquoise water
+        float uWarp = clamp(vUv.x + (fbm - 0.5) * 0.28, 0.0, 1.0);
+        float acrossFade = pow(sin(uWarp * 3.14159265), 1.85);
+        float aftFade = smoothstep(0.0, 0.16, vUv.y) * pow(1.0 - clamp(vUv.y, 0.0, 1.0), 1.65);
+        float lacyPattern = smoothstep(0.28, 0.80, fbm * 0.60 + (1.0 - vor) * 0.40);
+        float foamDissolve = smoothstep(0.20 + vUv.y * 0.36, 0.84, fbm * 0.72 + acrossFade * 0.48);
 
-        float alpha = acrossFade * aftFade * (0.45 + 0.55 * lacyPattern) * foamEdge * 0.78;
-        if (alpha <= 0.01) discard;
+        float alpha = acrossFade * aftFade * (0.38 + 0.62 * lacyPattern) * foamDissolve * 0.54;
+        if (alpha <= 0.008) discard;
 
-        vec3 creamFoam = vec3(0.97, 0.99, 0.98);
-        vec3 aquaRim = vec3(0.60, 0.92, 0.88);
-        vec3 col = mix(aquaRim, creamFoam, clamp(lacyPattern * 0.8 + (1.0 - vUv.y) * 0.25, 0.0, 1.0));
-        vec3 lit = col * mix(vec3(0.46, 0.56, 0.70), mix(vec3(0.95, 0.98, 0.99), uSunColor, 0.26), clamp(uDayFactor, 0.0, 1.0));
+        vec3 creamFoam = vec3(0.95, 0.98, 0.96);
+        vec3 aquaRim = vec3(0.44, 0.80, 0.78);
+        vec3 col = mix(aquaRim, creamFoam, clamp(lacyPattern * 0.65 + (1.0 - vUv.y) * 0.22, 0.0, 1.0));
+        vec3 nightTint = vec3(0.18, 0.28, 0.40);
+        vec3 dayTint = mix(vec3(0.92, 0.96, 0.98), uSunColor, 0.24);
+        vec3 lit = col * mix(nightTint, dayTint, clamp(uDayFactor, 0.0, 1.0));
         gl_FragColor = vec4(lit, alpha);
       }
     `,
@@ -935,7 +937,7 @@ function createBoatTrailingWakeShaderMaterial(
 }
 
 /**
- * Builds paired port/starboard Kelvin V-wake foam ribbons + central stern wash extending aft (`-Z`).
+ * Builds soft curving feathered wake ribbons + central stern wash extending aft (-Z).
  */
 function createBoatTrailingVWakeMesh(
   lengthM: number,
@@ -961,7 +963,7 @@ function createBoatTrailingVWakeMesh(
     for (let i = 0; i <= steps; i++) {
       const t = i / steps
       const [cx, cz] = evalCenter(t)
-      const hw = Math.max(0.05, evalHalfWidth(t))
+      const hw = Math.max(0.08, evalHalfWidth(t))
       posArr.push(cx - hw, 0.0, cz)
       uvArr.push(0.0, t)
       posArr.push(cx + hw, 0.0, cz)
@@ -973,24 +975,27 @@ function createBoatTrailingVWakeMesh(
     }
   }
 
-  const segs = 14
-  // Port & Starboard flaring Kelvin V-wake arms
+  const segs = 16
+  // Port & Starboard gently curving feathered watercolor wake ribbons (no rigid straight V-lines)
   for (const side of [-1, 1]) {
     pushUvRibbon(
       segs,
       (t) => [
-        side * (halfBeamM * 0.78 + Math.pow(t, 1.08) * spreadWidthM * 1.45),
-        zStern + (isCruiser ? 2.2 : 1.0) - t * trailLen,
+        side *
+          (halfBeamM * 0.72 +
+            Math.pow(t, 0.82) * spreadWidthM * 1.18 +
+            Math.sin(t * Math.PI * 1.8) * (isCruiser ? 0.36 : 0.16)),
+        zStern + (isCruiser ? 2.0 : 0.9) - t * trailLen,
       ],
-      (t) => (isCruiser ? 0.52 : 0.28) * (0.42 + 1.35 * t),
+      (t) => (isCruiser ? 0.88 : 0.48) * (0.48 + 1.45 * t),
     )
   }
 
   // Central churning stern-wash ribbon fading smoothly behind transom
   pushUvRibbon(
-    10,
-    (t) => [0.0, zStern - t * trailLen * 0.78],
-    (t) => halfBeamM * (0.46 + 0.52 * t),
+    12,
+    (t) => [Math.sin(t * Math.PI * 2.0) * (isCruiser ? 0.18 : 0.08), zStern - t * trailLen * 0.82],
+    (t) => halfBeamM * (0.52 + 0.65 * t),
   )
 
   const geo = new THREE.BufferGeometry()
@@ -1191,22 +1196,9 @@ export function createNaHangKineticCorridors(
   // ==========================================================================
   // 1. Cruising `Hào Nam` Tour Boats & Wooden Sampans (6 Vessels + Curved C-Arc Wakes)
   // ==========================================================================
-  const wakeMat = createGhibliGouacheMaterial({
-    color: '#ffffff',
-    vertexColors: true,
-    roughness: 0.88,
-    metalness: 0.01,
-    transparent: true,
-    opacity: 0.72,
-    side: THREE.DoubleSide,
-    sharedUniforms,
-  })
-  wakeMat.depthWrite = false
-  wakeMat.polygonOffset = true
-  wakeMat.polygonOffsetFactor = -4
-  wakeMat.polygonOffsetUnits = -4
-
   const trailingWakeMat = createBoatTrailingWakeShaderMaterial(sharedUniforms)
+  // Share soft-feathered painterly water-ribbon shader across bow & trailing wakes (no sharp rigid whiskers!)
+  const wakeMat = trailingWakeMat
   const bowSprayGeo = new THREE.IcosahedronGeometry(0.16, 1)
   const bowSprayMat = createGhibliGouacheMaterial({
     color: '#f6fbfa',
@@ -1297,7 +1289,7 @@ export function createNaHangKineticCorridors(
     speedMps: number,
     phaseOffset: number,
   ): void => {
-    const built = createNaHangTourBoatGroup({ variant })
+    const built = createNaHangTourBoatGroup({ variant, sharedUniforms })
     for (const m of built.nocturnalMaterials) nocturnalMaterials.push(m)
     const isCruiser = variant === 'hao_nam_cruiser'
     const wakeMesh = createBoatWakeChevronMesh(
@@ -2617,6 +2609,7 @@ export function createNaHangKineticCorridors(
   }
 
   const sharedFaunaCoalesceMats = new Map<string, THREE.MeshStandardMaterial>()
+  const coalescedSkeletons: THREE.Skeleton[] = []
 
   for (let i = 0; i < boatStates.length; i++) {
     const b = boatStates[i]
@@ -2628,145 +2621,118 @@ export function createNaHangKineticCorridors(
       excludeObjects: kineticExcludedMeshes,
       protectedMaterials: protectedKineticMats,
       sharedUniforms,
+      sharedMaterialCache: sharedFaunaCoalesceMats,
       extraGeometries: coalescedGeos,
       extraMaterials: coalescedMats,
     })
   }
   for (let i = 0; i < scooterStates.length; i++) {
     const sc = scooterStates[i]
-    kineticExcludedMeshes.add(sc.wheelFront)
-    kineticExcludedMeshes.add(sc.wheelRear)
-    const scooterJoints = useMacroFaunaJoints
-      ? [sc.bankGroup, sc.wheelFront, sc.wheelRear, sc.rider.rig.headPivot]
-      : [
-          sc.bankGroup,
-          sc.wheelFront,
-          sc.wheelRear,
-          sc.rider.group,
-          ...collectCharacterJointRoots(sc.rider.rig),
-        ]
-    coalesceBelowJoints(sc.root, scooterJoints, {
+    const scooterJoints: THREE.Object3D[] = [
+      sc.bankGroup,
+      sc.wheelFront,
+      sc.wheelRear,
+      sc.rider.group,
+      ...collectCharacterJointRoots(sc.rider.rig),
+    ]
+    coalesceRigToSkinnedMeshes(sc.root, scooterJoints, {
       excludeObjects: kineticExcludedMeshes,
       protectedMaterials: protectedKineticMats,
       sharedUniforms,
+      sharedMaterialCache: sharedFaunaCoalesceMats,
       extraGeometries: coalescedGeos,
       extraMaterials: coalescedMats,
-      bakeProceduralMapsAndLowEmissive: useMacroFaunaJoints,
-      mergeFrontWithDoubleSide: useMacroFaunaJoints,
-      pruneEmptyGroups: true,
+      extraSkeletons: coalescedSkeletons,
+      bakeProceduralMapsAndLowEmissive: false,
+      mergeFrontWithDoubleSide: true,
+      boundingSpherePadM: 1.2,
     })
   }
   for (let i = 0; i < egretStates.length; i++) {
     const er = egretStates[i].rig
-    const egretJoints = useMacroFaunaJoints
-      ? [
-          er.pelvisPivot,
-          er.neckBase,
-          er.headNode,
-          er.wingL,
-          er.wingR,
-          er.legL.hipPivot,
-          er.legR.hipPivot,
-          er.strikeRippleRing,
-        ]
-      : collectAvianJointRoots(er.studioRig, [
-          er.pelvisPivot,
-          er.headNode,
-          er.lowerMandible,
-          er.wingL,
-          er.wingR,
-          er.strikeRippleRing,
-        ])
-    coalesceBelowJoints(er.group, egretJoints, {
+    const egretJoints = collectAvianJointRoots(er.studioRig, [
+      er.pelvisPivot,
+      er.headNode,
+      er.lowerMandible,
+      er.wingL,
+      er.wingR,
+      er.strikeRippleRing,
+    ])
+    coalesceRigToSkinnedMeshes(er.group, egretJoints, {
       excludeObjects: kineticExcludedMeshes,
       protectedMaterials: protectedKineticMats,
       sharedUniforms,
       sharedMaterialCache: sharedFaunaCoalesceMats,
       extraGeometries: coalescedGeos,
       extraMaterials: coalescedMats,
-      bakeProceduralMapsAndLowEmissive: useMacroFaunaJoints,
-      mergeFrontWithDoubleSide: useMacroFaunaJoints,
-      pruneEmptyGroups: true,
+      extraSkeletons: coalescedSkeletons,
+      bakeProceduralMapsAndLowEmissive: false,
+      mergeFrontWithDoubleSide: true,
+      boundingSpherePadM: 0.9,
     })
   }
   for (let i = 0; i < birdStates.length; i++) {
     const er = birdStates[i].egretRig
-    const birdJoints = useMacroFaunaJoints
-      ? [er.fuselagePivot, er.shoulderL, er.handWingL, er.shoulderR, er.handWingR]
-      : collectAvianJointRoots(er.studioRig, [
-          er.fuselagePivot,
-          er.shoulderL,
-          er.ulnaL,
-          er.handWingL,
-          er.shoulderR,
-          er.ulnaR,
-          er.handWingR,
-          er.tailPivot,
-          er.trailingLegsPivot,
-        ])
-    coalesceBelowJoints(er.group, birdJoints, {
+    const birdJoints = collectAvianJointRoots(er.studioRig, [
+      er.fuselagePivot,
+      er.shoulderL,
+      er.ulnaL,
+      er.handWingL,
+      er.shoulderR,
+      er.ulnaR,
+      er.handWingR,
+      er.tailPivot,
+      er.trailingLegsPivot,
+    ])
+    coalesceRigToSkinnedMeshes(er.group, birdJoints, {
       excludeObjects: kineticExcludedMeshes,
       protectedMaterials: protectedKineticMats,
       sharedUniforms,
       sharedMaterialCache: sharedFaunaCoalesceMats,
       extraGeometries: coalescedGeos,
       extraMaterials: coalescedMats,
-      bakeProceduralMapsAndLowEmissive: useMacroFaunaJoints,
-      mergeFrontWithDoubleSide: useMacroFaunaJoints,
-      pruneEmptyGroups: true,
+      extraSkeletons: coalescedSkeletons,
+      bakeProceduralMapsAndLowEmissive: false,
+      mergeFrontWithDoubleSide: true,
+      boundingSpherePadM: 1.4,
     })
   }
   for (let i = 0; i < mammalPacks.length; i++) {
     const pack = mammalPacks[i].pack
-    const collectMacroQuad = (
-      sr: QuadrupedStudioRig,
-      extra: ReadonlyArray<THREE.Object3D | null | undefined> = [],
-    ): THREE.Object3D[] => {
-      const out: THREE.Object3D[] = []
-      pushDefined(out, [
-        sr.bodyGroup,
-        sr.headPivot,
-        sr.legs.frontL.upperPivot,
-        sr.legs.frontR.upperPivot,
-        sr.legs.hindL.upperPivot,
-        sr.legs.hindR.upperPivot,
-        sr.cattleEgretNode,
-        ...extra,
-      ])
-      return out
-    }
     for (let b = 0; b < pack.buffaloes.length; b++) {
       const bf = pack.buffaloes[b]
-      const joints = useMacroFaunaJoints
-        ? collectMacroQuad(bf.studioRig, [bf.bodyGroup])
-        : collectQuadrupedJointRoots(bf.studioRig, [bf.bodyGroup])
-      coalesceBelowJoints(bf.group, joints, {
+      const joints = collectQuadrupedJointRoots(bf.studioRig, [bf.bodyGroup])
+      coalesceRigToSkinnedMeshes(bf.group, joints, {
         excludeObjects: kineticExcludedMeshes,
         protectedMaterials: protectedKineticMats,
         sharedUniforms,
         sharedMaterialCache: sharedFaunaCoalesceMats,
         extraGeometries: coalescedGeos,
         extraMaterials: coalescedMats,
-        bakeProceduralMapsAndLowEmissive: useMacroFaunaJoints,
-        mergeFrontWithDoubleSide: useMacroFaunaJoints,
-        pruneEmptyGroups: true,
+        extraSkeletons: coalescedSkeletons,
+        bakeProceduralMapsAndLowEmissive: false,
+        mergeFrontWithDoubleSide: true,
+        boundingSpherePadM: 1.5,
       })
     }
     for (let d = 0; d < pack.dogs.length; d++) {
       const dg = pack.dogs[d]
-      const joints = useMacroFaunaJoints
-        ? collectMacroQuad(dg.studioRig, [dg.bodyGroup])
-        : collectQuadrupedJointRoots(dg.studioRig, [dg.bodyGroup, dg.neckRuffGroup, dg.tailPivot])
-      coalesceBelowJoints(dg.group, joints, {
+      const joints = collectQuadrupedJointRoots(dg.studioRig, [
+        dg.bodyGroup,
+        dg.neckRuffGroup,
+        dg.tailPivot,
+      ])
+      coalesceRigToSkinnedMeshes(dg.group, joints, {
         excludeObjects: kineticExcludedMeshes,
         protectedMaterials: protectedKineticMats,
         sharedUniforms,
         sharedMaterialCache: sharedFaunaCoalesceMats,
         extraGeometries: coalescedGeos,
         extraMaterials: coalescedMats,
-        bakeProceduralMapsAndLowEmissive: useMacroFaunaJoints,
-        mergeFrontWithDoubleSide: useMacroFaunaJoints,
-        pruneEmptyGroups: true,
+        extraSkeletons: coalescedSkeletons,
+        bakeProceduralMapsAndLowEmissive: false,
+        mergeFrontWithDoubleSide: true,
+        boundingSpherePadM: 0.9,
       })
     }
   }
@@ -2775,40 +2741,29 @@ export function createNaHangKineticCorridors(
     const monkeys = troop.monkeys
     for (let m = 0; m < monkeys.length; m++) {
       const mk = monkeys[m]
-      const joints = useMacroFaunaJoints
-        ? (() => {
-            const out: THREE.Object3D[] = []
-            pushDefined(out, [
-              mk.bodyGroup,
-              mk.headPivot,
-              mk.tailBase,
-              mk.armL.shoulderPivot,
-              mk.armR.shoulderPivot,
-            ])
-            return out
-          })()
-        : collectQuadrupedJointRoots(mk.studioRig, [
-            mk.bodyGroup,
-            mk.armL.shoulderPivot,
-            mk.armL.elbowPivot,
-            mk.armL.wristHandPivot,
-            mk.armL.heldLeafMesh,
-            mk.armR.shoulderPivot,
-            mk.armR.elbowPivot,
-            mk.armR.wristHandPivot,
-            mk.armR.heldLeafMesh,
-            mk.infantNode,
-          ])
-      coalesceBelowJoints(mk.group, joints, {
+      const joints = collectQuadrupedJointRoots(mk.studioRig, [
+        mk.bodyGroup,
+        mk.armL.shoulderPivot,
+        mk.armL.elbowPivot,
+        mk.armL.wristHandPivot,
+        mk.armL.heldLeafMesh,
+        mk.armR.shoulderPivot,
+        mk.armR.elbowPivot,
+        mk.armR.wristHandPivot,
+        mk.armR.heldLeafMesh,
+        mk.infantNode,
+      ])
+      coalesceRigToSkinnedMeshes(mk.group, joints, {
         excludeObjects: kineticExcludedMeshes,
         protectedMaterials: protectedKineticMats,
         sharedUniforms,
         sharedMaterialCache: sharedFaunaCoalesceMats,
         extraGeometries: coalescedGeos,
         extraMaterials: coalescedMats,
-        bakeProceduralMapsAndLowEmissive: useMacroFaunaJoints,
-        mergeFrontWithDoubleSide: useMacroFaunaJoints,
-        pruneEmptyGroups: true,
+        extraSkeletons: coalescedSkeletons,
+        bakeProceduralMapsAndLowEmissive: false,
+        mergeFrontWithDoubleSide: true,
+        boundingSpherePadM: 0.9,
       })
     }
     // Also flatten static karst rocks & canopy perch branches inside the troop container (`mossyKarstAndCanopyPerchCluster`)
@@ -2828,19 +2783,23 @@ export function createNaHangKineticCorridors(
     const birds = chickenFlocks[i].flock.birds
     for (let b = 0; b < birds.length; b++) {
       const ch = birds[b]
-      const joints = useMacroFaunaJoints
-        ? [ch.bodyPivot, ch.headPivot, ch.legL.hipPivot, ch.legR.hipPivot]
-        : collectAvianJointRoots(ch.studioRig, [ch.bodyPivot, ch.wingL, ch.wingR, ch.tailPivot])
-      coalesceBelowJoints(ch.group, joints, {
+      const joints = collectAvianJointRoots(ch.studioRig, [
+        ch.bodyPivot,
+        ch.wingL,
+        ch.wingR,
+        ch.tailPivot,
+      ])
+      coalesceRigToSkinnedMeshes(ch.group, joints, {
         excludeObjects: kineticExcludedMeshes,
         protectedMaterials: protectedKineticMats,
         sharedUniforms,
         sharedMaterialCache: sharedFaunaCoalesceMats,
         extraGeometries: coalescedGeos,
         extraMaterials: coalescedMats,
-        bakeProceduralMapsAndLowEmissive: useMacroFaunaJoints,
-        mergeFrontWithDoubleSide: useMacroFaunaJoints,
-        pruneEmptyGroups: true,
+        extraSkeletons: coalescedSkeletons,
+        bakeProceduralMapsAndLowEmissive: false,
+        mergeFrontWithDoubleSide: true,
+        boundingSpherePadM: 0.5,
       })
     }
   }
@@ -2848,30 +2807,29 @@ export function createNaHangKineticCorridors(
     const ducks = duckFlocks[i].flock.ducks
     for (let d = 0; d < ducks.length; d++) {
       const dk = ducks[d]
-      const joints = useMacroFaunaJoints
-        ? [dk.bodyPivot, dk.headPivot, dk.wakeRipple]
-        : collectAvianJointRoots(dk.studioRig, [
-            dk.bodyPivot,
-            dk.neckPivot,
-            dk.headPivot,
-            dk.tailPivot,
-            dk.wingL,
-            dk.wingR,
-            dk.paddleL,
-            dk.paddleR,
-            dk.wakeRipple,
-            dk.wakeRippleOuter,
-          ])
-      coalesceBelowJoints(dk.group, joints, {
+      const joints = collectAvianJointRoots(dk.studioRig, [
+        dk.bodyPivot,
+        dk.neckPivot,
+        dk.headPivot,
+        dk.tailPivot,
+        dk.wingL,
+        dk.wingR,
+        dk.paddleL,
+        dk.paddleR,
+        dk.wakeRipple,
+        dk.wakeRippleOuter,
+      ])
+      coalesceRigToSkinnedMeshes(dk.group, joints, {
         excludeObjects: kineticExcludedMeshes,
         protectedMaterials: protectedKineticMats,
         sharedUniforms,
         sharedMaterialCache: sharedFaunaCoalesceMats,
         extraGeometries: coalescedGeos,
         extraMaterials: coalescedMats,
-        bakeProceduralMapsAndLowEmissive: useMacroFaunaJoints,
-        mergeFrontWithDoubleSide: useMacroFaunaJoints,
-        pruneEmptyGroups: true,
+        extraSkeletons: coalescedSkeletons,
+        bakeProceduralMapsAndLowEmissive: false,
+        mergeFrontWithDoubleSide: true,
+        boundingSpherePadM: 0.55,
       })
     }
   }
@@ -2879,24 +2837,18 @@ export function createNaHangKineticCorridors(
     const fishes = sinuousFishSchools[i].school.fish
     for (let f = 0; f < fishes.length; f++) {
       const sf = fishes[f]
-      const joints = useMacroFaunaJoints
-        ? [
-            sf.studioRig.headOperculum,
-            sf.studioRig.trunkAnt,
-            sf.studioRig.trunkMid,
-            sf.studioRig.caudalFin,
-          ]
-        : collectFishJointRoots(sf.studioRig)
-      coalesceBelowJoints(sf.group, joints, {
+      const joints = collectFishJointRoots(sf.studioRig)
+      coalesceRigToSkinnedMeshes(sf.group, joints, {
         excludeObjects: kineticExcludedMeshes,
         protectedMaterials: protectedKineticMats,
         sharedUniforms,
         sharedMaterialCache: sharedFaunaCoalesceMats,
         extraGeometries: coalescedGeos,
         extraMaterials: coalescedMats,
-        bakeProceduralMapsAndLowEmissive: useMacroFaunaJoints,
-        mergeFrontWithDoubleSide: useMacroFaunaJoints,
-        pruneEmptyGroups: true,
+        extraSkeletons: coalescedSkeletons,
+        bakeProceduralMapsAndLowEmissive: false,
+        mergeFrontWithDoubleSide: true,
+        boundingSpherePadM: 0.5,
       })
     }
   }
@@ -2904,19 +2856,18 @@ export function createNaHangKineticCorridors(
     const bfs = butterflySwarms[i].swarm.butterflies
     for (let b = 0; b < bfs.length; b++) {
       const bf = bfs[b]
-      const joints = useMacroFaunaJoints
-        ? [bf.studioRig.thoraxPivot, bf.wingPivotL, bf.wingPivotR]
-        : collectButterflyJointRoots(bf.studioRig, [bf.wingPivotL, bf.wingPivotR])
-      coalesceBelowJoints(bf.group, joints, {
+      const joints = collectButterflyJointRoots(bf.studioRig, [bf.wingPivotL, bf.wingPivotR])
+      coalesceRigToSkinnedMeshes(bf.group, joints, {
         excludeObjects: kineticExcludedMeshes,
         protectedMaterials: protectedKineticMats,
         sharedUniforms,
         sharedMaterialCache: sharedFaunaCoalesceMats,
         extraGeometries: coalescedGeos,
         extraMaterials: coalescedMats,
-        bakeProceduralMapsAndLowEmissive: useMacroFaunaJoints,
-        mergeFrontWithDoubleSide: useMacroFaunaJoints,
-        pruneEmptyGroups: true,
+        extraSkeletons: coalescedSkeletons,
+        bakeProceduralMapsAndLowEmissive: false,
+        mergeFrontWithDoubleSide: true,
+        boundingSpherePadM: 0.35,
       })
     }
   }
@@ -3881,6 +3832,8 @@ export function createNaHangKineticCorridors(
     for (let i = 0; i < egretStates.length; i++) egretStates[i].rig.dispose()
     for (let i = 0; i < birdStates.length; i++) birdStates[i].egretRig.dispose()
 
+    for (let i = 0; i < coalescedSkeletons.length; i++) coalescedSkeletons[i].dispose()
+    coalescedSkeletons.length = 0
     for (let i = 0; i < coalescedGeos.length; i++) geos.add(coalescedGeos[i])
     for (let i = 0; i < coalescedMats.length; i++) mats.add(coalescedMats[i])
     for (const g of geos) g.dispose()

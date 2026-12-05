@@ -103,9 +103,9 @@ export const DAM_SPILLWAY_SCULPT_SPEC: ObjectSculptSpec = {
     spillwayHoistBridgeAndGantry:
       'Elevated concrete T-girder crest bridge over the 4 spillway bays carrying steel crane rails, yellow articulated A-frame gantry crane with oxide-red hoist house cabin, plus secondary intake gantry crane',
     skiJumpChuteAndFlipBucket:
-      'Swept concrete ogee crest, steeply inclined spillway chute (dốc nước) with longitudinal joints, tall battered side training walls, concave bucket invert, and upturned ski-jump flip-bucket lip (mũi phun)',
+      'Swept concrete ogee crest, steeply inclined spillway chute (dốc nước) with longitudinal joints, tall battered side training walls, concave bucket invert, upturned ski-jump flip-bucket lip (mũi phun), and authentic low sloped concrete/riprap NW plunge-pool shoreline revetment apron curving smoothly around the plunge-pool head into the NW training wall',
     dividingMoleAndPlungeRevetment:
-      '152m concrete-and-riprap armored downstream dividing mole with grassy maintenance crown separating the NW stepped-concrete rectangular plunge pool from the SE powerhouse tailrace channel',
+      '152m concrete-and-riprap armored downstream dividing mole with grassy maintenance crown separating the NW plunge pool from the SE powerhouse tailrace channel',
     toeCollectorRoadAndSkirts:
       'Two-lane paved downstream toe access road (DL 279) with curbed green shrub-planter medians and continuous -8m bedrock foundation skirts preventing slope gaps',
   },
@@ -1130,26 +1130,8 @@ function buildPass1Blockout(
   mainRockfillMesh.name = 'cfrdMainRockfillBody'
   embankmentGroup.add(mainRockfillMesh)
 
-  // NW hillside rockfill abutment shoulder behind the NW concrete non-overflow wing (`ref_02.jpg` left side)
-  const nwShoulderProfile: Array<[number, number]> = [
-    [6.0, dims.crestHeightM * 0.76],
-    [28.0, dims.crestHeightM * 0.46],
-    [32.5, dims.crestHeightM * 0.46],
-    [58.0, 9.5],
-    [63.0, 9.5],
-    [82.0, 0.5],
-    [88.0, dims.skirtBottomY],
-    [4.0, dims.skirtBottomY],
-  ]
-  if (dims.segmentMode === 'all') {
-    const nwShoulderMesh = new THREE.Mesh(
-      buildProfileExtrudedAlongX(nwShoulderProfile, dims.nwWingX0, dims.nwWingX1 - 2.0, 14),
-      mats.riprapRockfill
-    )
-    nwShoulderMesh.name = 'nwAbutmentRockfillTerrace'
-    embankmentGroup.add(nwShoulderMesh)
-  }
-
+  // Natural DEM hillside & weathered rock-cut collar show directly behind the NW non-overflow wing
+  // (no synthetic stepped rockfill terraces on the NW abutment).
   namedNodes.cfrdRockfillEmbankment = embankmentGroup
 
   // 2. `upstreamConcreteFaceSlab` (`sloped-prism`)
@@ -1325,6 +1307,69 @@ function buildPass1Blockout(
     chuteGroup.add(jointStrip)
   }
 
+  // Authentic low sloped concrete & riprap NW plunge-pool shoreline revetment apron
+  // hugging the NW plunge-pool shoreline and curving smoothly around the plunge-pool head
+  // into the NW spillway training wall, letting the real DEM hillside & rock-cut collar show above.
+  const nwRevetCurve: ReadonlyArray<{ z: number; waterEdgeX: number; crestY: number }> = [
+    { z: 86, waterEdgeX: dims.spillwayX0 + 0.4, crestY: 5.2 },
+    { z: 96, waterEdgeX: dims.spillwayX0 - 0.5, crestY: 4.6 },
+    { z: 110, waterEdgeX: dims.spillwayX0 - 1.9, crestY: 4.2 },
+    { z: 128, waterEdgeX: dims.spillwayX0 - 4.5, crestY: 3.9 },
+    { z: 154, waterEdgeX: dims.spillwayX0 - 8.6, crestY: 3.7 },
+    { z: 184, waterEdgeX: dims.spillwayX0 - 12.2, crestY: 3.5 },
+    { z: 212, waterEdgeX: dims.spillwayX0 - 14.4, crestY: 3.3 },
+    { z: 236, waterEdgeX: dims.spillwayX0 - 15.8, crestY: 3.0 },
+  ]
+  const nwRevetStations: LoftStation[] = nwRevetCurve.map((st) => ({
+    points: [
+      new THREE.Vector3(st.waterEdgeX - 14.0, dims.skirtBottomY, st.z),
+      new THREE.Vector3(st.waterEdgeX + 3.6, dims.skirtBottomY, st.z),
+      new THREE.Vector3(st.waterEdgeX + 2.4, -1.4, st.z),
+      new THREE.Vector3(st.waterEdgeX + 0.2, 0.3, st.z),
+      new THREE.Vector3(st.waterEdgeX - 5.8, st.crestY, st.z),
+      new THREE.Vector3(st.waterEdgeX - 8.2, st.crestY, st.z),
+      new THREE.Vector3(st.waterEdgeX - 13.0, st.crestY - 1.1, st.z),
+    ],
+  }))
+  const nwPlungeRevetment = new THREE.Mesh(
+    buildLoftedPrismGeometry(nwRevetStations, 10),
+    mats.concreteWeatheredPier
+  )
+  nwPlungeRevetment.name = 'nwPlungePoolConcreteRevetment'
+  chuteGroup.add(nwPlungeRevetment)
+
+  // Low weathered concrete coping curb along the top edge of the NW plunge-pool revetment apron
+  const nwCurbStations: LoftStation[] = nwRevetCurve.map((st) => ({
+    points: [
+      new THREE.Vector3(st.waterEdgeX - 8.1, st.crestY - 0.1, st.z),
+      new THREE.Vector3(st.waterEdgeX - 5.9, st.crestY - 0.1, st.z),
+      new THREE.Vector3(st.waterEdgeX - 6.0, st.crestY + 0.26, st.z),
+      new THREE.Vector3(st.waterEdgeX - 8.0, st.crestY + 0.26, st.z),
+    ],
+  }))
+  const nwRevetmentCurb = new THREE.Mesh(
+    buildLoftedPrismGeometry(nwCurbStations, 8),
+    mats.concreteSunlitSlab
+  )
+  nwRevetmentCurb.name = 'nwPlungePoolRevetmentCurb'
+  chuteGroup.add(nwRevetmentCurb)
+
+  // Modest stone-riprap toe collar tucking the landward edge of the revetment smoothly into the DEM slope
+  const nwRiprapStations: LoftStation[] = nwRevetCurve.map((st) => ({
+    points: [
+      new THREE.Vector3(st.waterEdgeX - 14.2, dims.skirtBottomY, st.z),
+      new THREE.Vector3(st.waterEdgeX - 7.8, dims.skirtBottomY, st.z),
+      new THREE.Vector3(st.waterEdgeX - 7.9, st.crestY + 0.08, st.z),
+      new THREE.Vector3(st.waterEdgeX - 12.6, st.crestY - 0.85, st.z),
+    ],
+  }))
+  const nwRevetmentRiprap = new THREE.Mesh(
+    buildLoftedPrismGeometry(nwRiprapStations, 12),
+    mats.riprapRockfill
+  )
+  nwRevetmentRiprap.name = 'nwPlungePoolRiprapCollar'
+  chuteGroup.add(nwRevetmentRiprap)
+
   namedNodes.skiJumpChuteAndFlipBucket = chuteGroup
 
   // 4. `dividingMoleAndPlungeRevetment` (`lofted-embankment`)
@@ -1394,29 +1439,6 @@ function buildPass1Blockout(
   moleGrassCrown.name = 'dividingMoleGrassCrown'
   moleGroup.add(moleGrassCrown)
 
-  // NW Plunge Pool Stepped Concrete Revetment Wall (`kè bê tông bờ tả hố xói`, left edge of `ref_05.jpg`)
-  const nwRevetStations: LoftStation[] = [86, 130, 180, 232].map((z, idx) => {
-    const crestBankY = 12.0 - idx * 1.1
-    const baseEdgeX = dims.spillwayX0 + 1.5
-    return {
-      points: [
-        new THREE.Vector3(baseEdgeX - 18, crestBankY, z),
-        new THREE.Vector3(baseEdgeX - 18, dims.skirtBottomY, z),
-        new THREE.Vector3(baseEdgeX + 5, dims.skirtBottomY, z),
-        new THREE.Vector3(baseEdgeX + 1.5, 1.2, z),
-        new THREE.Vector3(baseEdgeX - 4.5, 5.8, z),
-        new THREE.Vector3(baseEdgeX - 6.8, 5.8, z),
-        new THREE.Vector3(baseEdgeX - 12.5, crestBankY, z),
-      ],
-    }
-  })
-  const nwPlungeRevetment = new THREE.Mesh(
-    buildLoftedPrismGeometry(nwRevetStations, 12),
-    mats.concreteWeatheredPier
-  )
-  nwPlungeRevetment.name = 'nwPlungePoolConcreteRevetment'
-  moleGroup.add(nwPlungeRevetment)
-
   // Submerged concrete plunge pool floor slab at y = -7.2m .. -8.0m so water depth optical absorption reads cleanly
   const plungeFloor = new THREE.Mesh(
     new THREE.BoxGeometry(dims.chuteClearWidthM + 18, 0.9, 152),
@@ -1460,25 +1482,6 @@ function buildPass2Structural(
   )
   nwGravityWing.name = 'nwNonOverflowGravityWing'
   piersGroup.add(nwGravityWing)
-
-  if (dims.segmentMode === 'nw_headworks') {
-    const nwShoulderProfile: Array<[number, number]> = [
-      [6.0, H * 0.76],
-      [28.0, H * 0.46],
-      [32.5, H * 0.46],
-      [58.0, 9.5],
-      [63.0, 9.5],
-      [82.0, 0.5],
-      [88.0, dims.skirtBottomY],
-      [4.0, dims.skirtBottomY],
-    ]
-    const nwShoulderMesh = new THREE.Mesh(
-      buildProfileExtrudedAlongX(nwShoulderProfile, dims.nwWingX0, dims.nwWingX1 - 2.0, 14),
-      mats.riprapRockfill
-    )
-    nwShoulderMesh.name = 'nwAbutmentRockfillTerrace'
-    piersGroup.add(nwShoulderMesh)
-  }
 
   // 3-Bay Concrete Powerhouse Intake Headwall Monolith (`x = intakeX0 .. intakeX1`)
   // Leaves downstream `z > +16.5m` cleanly recessed for `PowerhouseAndSwitchyard.ts`!

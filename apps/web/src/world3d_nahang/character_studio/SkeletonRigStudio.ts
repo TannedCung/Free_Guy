@@ -40,6 +40,7 @@ import {
   type StudioMotionState,
   type StudioResourceTracker,
 } from './CharacterStudioContracts'
+import { makeStudioRoleGouacheMat } from './StudioRoleMaterials'
 import { attachHeldPropFromAtelier } from './HeldPropAtelier'
 import { dressCharacterInAtelier } from './VernacularAtelier'
 
@@ -100,8 +101,8 @@ function solveAnatomicalProportions(spec: GhibliCharacterSpec): SolvedAnatomical
   let restThoracicKyphosisRad = 0
 
   if (ageCharacter === 'child') {
-    // 5.2-head Studio Ghibli child canon (Mei / Sosuke / highland flute child)
-    headR = 0.094 * H
+    // Expressive Studio Ghibli child canon (Mei / Sosuke / highland flute child)
+    headR = 0.108 * H
     legLen = 0.444 * H
     ankleHeight = 0.05 * H
     lumbarLen = 0.132 * H
@@ -111,8 +112,8 @@ function solveAnatomicalProportions(spec: GhibliCharacterSpec): SolvedAnatomical
     forearmLen = 0.138 * H
     baseTorsoFactor = 0.144
   } else if (ageCharacter === 'youth') {
-    // 6.0-head juvenile/teen canon (Chihiro / Pazu / highland student)
-    headR = 0.082 * H
+    // Expressive Studio Ghibli juvenile/teen canon (Chihiro / Pazu / highland student)
+    headR = 0.095 * H
     legLen = 0.462 * H
     ankleHeight = 0.051 * H
     lumbarLen = 0.136 * H
@@ -122,8 +123,8 @@ function solveAnatomicalProportions(spec: GhibliCharacterSpec): SolvedAnatomical
     forearmLen = 0.146 * H
     baseTorsoFactor = 0.139
   } else if (ageCharacter === 'elder') {
-    // 6.5-head elder canon with gentle warm upper-thoracic kyphosis
-    headR = 0.077 * H
+    // Expressive Studio Ghibli elder canon with gentle warm upper-thoracic kyphosis
+    headR = 0.088 * H
     legLen = 0.464 * H
     ankleHeight = 0.052 * H
     lumbarLen = 0.134 * H
@@ -134,8 +135,8 @@ function solveAnatomicalProportions(spec: GhibliCharacterSpec): SolvedAnatomical
     baseTorsoFactor = 0.14
     restThoracicKyphosisRad = 0.078
   } else {
-    // 6.8-head Miyazaki adult canon (Ashitaka / San / Poppy Hill villagers)
-    headR = 0.074 * H
+    // Expressive Studio Ghibli adult canon (Ashitaka / San / Poppy Hill villagers)
+    headR = 0.088 * H
     legLen = 0.476 * H
     ankleHeight = 0.052 * H
     lumbarLen = 0.138 * H
@@ -161,8 +162,8 @@ function solveAnatomicalProportions(spec: GhibliCharacterSpec): SolvedAnatomical
           ? 1.12
           : 0.95
   const halfTorsoW = baseTorsoFactor * H * ws * buildWidthBoost
-  const clavicleHalfX = halfTorsoW * 0.34
-  const shoulderSpanHalfX = halfTorsoW * 0.94
+  const clavicleHalfX = halfTorsoW * 0.3
+  const shoulderSpanHalfX = halfTorsoW * 0.94 * 0.84
   const hipHalfX = halfTorsoW * 0.48
   const footHalfW = 0.041 * H * Math.max(0.9, Math.min(1.12, limbScale))
 
@@ -1167,42 +1168,48 @@ function buildExpressiveGhibliHeadAndFace(
 
   const scleraMat = makeStudioGouacheMat(tracker, '#f8f4eb', 0.8)
   const irisMat = makeStudioGouacheMat(tracker, face.irisColor, 0.78)
-  const pupilMat = makeStudioGouacheMat(tracker, '#201a1c', 0.78)
-  const lashMat = makeStudioGouacheMat(tracker, '#2a201e', 0.86)
+  const pupilMat = makeStudioGouacheMat(tracker, '#1b1517', 0.78)
+  const lashMat = makeStudioRoleGouacheMat(tracker, '#1a1212', 0.86, {
+    materialRole: 'hair',
+  })
   const catchMat = makeStudioGouacheMat(tracker, KAZUO_OGA_PALETTE.cumulusIvory, 0.76, {
     emissive: KAZUO_OGA_PALETTE.cumulusIvory,
-    emissiveIntensity: 0.16,
+    emissiveIntensity: 0.18,
   })
-  const blushMat = makeStudioGouacheMat(tracker, face.blushColor, 0.9)
+  const blushMat = makeStudioRoleGouacheMat(tracker, face.blushColor, 0.9, {
+    materialRole: 'skin',
+  })
 
-  const scleraR = headR * 0.126
+  // +18% Miyazaki expressive eye enlargement with crisp upper lash framing
+  const eyeBoost = 1.18
+  const scleraR = headR * 0.126 * eyeBoost
   const scleraGeo = createConcaveScleraGeo(tracker, scleraR, eyeScaleX, eyeScaleY)
   const irisGeo = trackStudioGeo(
     tracker,
-    computeSeamlessSmoothNormals(new THREE.SphereGeometry(headR * 0.088, 10, 8)),
+    computeSeamlessSmoothNormals(new THREE.SphereGeometry(headR * 0.088 * eyeBoost, 10, 8)),
   )
   const pupilGeo = trackStudioGeo(
     tracker,
-    computeSeamlessSmoothNormals(new THREE.SphereGeometry(headR * 0.045, 8, 6)),
+    computeSeamlessSmoothNormals(new THREE.SphereGeometry(headR * 0.045 * eyeBoost, 8, 6)),
   )
   const catchPrimaryGeo = trackStudioGeo(
     tracker,
-    computeSeamlessSmoothNormals(new THREE.SphereGeometry(headR * 0.03, 6, 5)),
+    computeSeamlessSmoothNormals(new THREE.SphereGeometry(headR * 0.03 * eyeBoost, 6, 5)),
   )
   const catchSecondaryGeo = trackStudioGeo(
     tracker,
-    computeSeamlessSmoothNormals(new THREE.SphereGeometry(headR * 0.016, 6, 5)),
+    computeSeamlessSmoothNormals(new THREE.SphereGeometry(headR * 0.016 * eyeBoost, 6, 5)),
   )
   const eyelidCapGeo = trackStudioGeo(
     tracker,
     computeSeamlessSmoothNormals(
-      new THREE.SphereGeometry(headR * 0.144, 10, 8, 0, Math.PI, 0, Math.PI * 0.62),
+      new THREE.SphereGeometry(headR * 0.144 * eyeBoost, 10, 8, 0, Math.PI, 0, Math.PI * 0.62),
     ),
   )
   const lashArcGeo = trackStudioGeo(
     tracker,
     computeSeamlessSmoothNormals(
-      new THREE.TorusGeometry(scleraR * 0.98, headR * 0.017, 6, 12, Math.PI * 0.88),
+      new THREE.TorusGeometry(scleraR * 0.99, headR * 0.023, 7, 14, Math.PI * 0.94),
     ),
   )
   const cheekBlushGeo = trackStudioGeo(
@@ -1227,12 +1234,12 @@ function buildExpressiveGhibliHeadAndFace(
   let eyebrowL!: THREE.Group
   let eyebrowR!: THREE.Group
 
-  const eyeCenterAbsX = ageCharacter === 'child' ? 0.375 : 0.365
+  const eyeCenterAbsX = ageCharacter === 'child' ? 0.395 : 0.382
 
   for (const s of [-1, 1] as const) {
     const ex = s * headR * eyeCenterAbsX
-    const ey = headR * 0.065
-    const ez = headR * 0.888
+    const ey = headR * 0.068
+    const ez = headR * 0.884
 
     const eyeGroup = new THREE.Group()
     eyeGroup.name = s < 0 ? 'eyeGroupL' : 'eyeGroupR'
@@ -1245,9 +1252,9 @@ function buildExpressiveGhibliHeadAndFace(
     eyeGroup.add(scleraMesh)
 
     const upperLash = new THREE.Mesh(lashArcGeo, lashMat)
-    upperLash.scale.set(eyeScaleX, eyeScaleY, 0.72)
-    upperLash.rotation.z = Math.PI * 0.06
-    upperLash.position.set(0, headR * 0.01, scleraR * 0.38)
+    upperLash.scale.set(eyeScaleX * 1.03, eyeScaleY * 1.02, 0.78)
+    upperLash.rotation.z = Math.PI * 0.03
+    upperLash.position.set(0, headR * 0.015, scleraR * 0.39)
     eyeGroup.add(upperLash)
 
     // Saccade-ready iris + pupil + twin Miyazaki catchlight group (with micro outward focus so gaze is never cross-eyed)
@@ -1264,26 +1271,34 @@ function buildExpressiveGhibliHeadAndFace(
 
     const pupilCore = new THREE.Mesh(pupilGeo, pupilMat)
     pupilCore.scale.set(0.92, 1.04 * eyeScaleY, 0.32)
-    pupilCore.position.set(gazeOutX, 0, headR * 0.016)
+    pupilCore.position.set(gazeOutX, 0, headR * 0.018)
     pupilGroup.add(pupilCore)
 
     const catchMain = new THREE.Mesh(catchPrimaryGeo, catchMat)
     catchMain.scale.set(1.0, 1.0, 0.48)
-    catchMain.position.set(gazeOutX + headR * 0.029, headR * 0.031 * eyeScaleY, headR * 0.027)
+    catchMain.position.set(
+      gazeOutX + headR * 0.033,
+      headR * 0.035 * eyeScaleY,
+      headR * 0.03,
+    )
     pupilGroup.add(catchMain)
 
     const catchSub = new THREE.Mesh(catchSecondaryGeo, catchMat)
     catchSub.scale.set(1.0, 1.0, 0.48)
-    catchSub.position.set(gazeOutX - headR * 0.024, -headR * 0.028 * eyeScaleY, headR * 0.026)
+    catchSub.position.set(
+      gazeOutX - headR * 0.027,
+      -headR * 0.031 * eyeScaleY,
+      headR * 0.029,
+    )
     pupilGroup.add(catchSub)
 
     // Crescent upper eyelid (`eyelidL` / `eyelidR`) tucked cleanly above iris & catchlights when open
     const lidPivot = new THREE.Group()
     lidPivot.name = s < 0 ? 'eyelidL' : 'eyelidR'
-    lidPivot.position.set(0, headR * 0.118 * eyeScaleY, -headR * 0.018)
+    lidPivot.position.set(0, headR * 0.118 * eyeBoost * eyeScaleY, -headR * 0.016)
     const lidMesh = new THREE.Mesh(eyelidCapGeo, skinMat)
     lidMesh.scale.set(eyeScaleX * 1.04, eyeScaleY, 0.86)
-    lidMesh.position.y = -headR * 0.078 * eyeScaleY
+    lidMesh.position.y = -headR * 0.078 * eyeBoost * eyeScaleY
     lidPivot.add(lidMesh)
     lidPivot.scale.set(1.0, 0.18, 1.0)
     eyeGroup.add(lidPivot)
@@ -1291,8 +1306,8 @@ function buildExpressiveGhibliHeadAndFace(
     // Sculpted 3D curved eyebrow arc (`eyebrowL` / `eyebrowR`) aligned over wide-set eyes
     const browPivot = new THREE.Group()
     browPivot.name = s < 0 ? 'eyebrowL' : 'eyebrowR'
-    const browBaseY = ey + headR * (0.185 * eyeScaleY + 0.042)
-    browPivot.position.set(ex, browBaseY, ez + headR * 0.028)
+    const browBaseY = ey + headR * (0.212 * eyeScaleY + 0.044)
+    browPivot.position.set(ex, browBaseY, ez + headR * 0.032)
 
     const innerY = browArch === 'determined' ? -headR * 0.026 : browArch === 'kind_droop' ? headR * 0.016 : -headR * 0.006
     const peakY = browArch === 'determined' ? headR * 0.016 : headR * 0.028
@@ -1347,11 +1362,12 @@ function buildExpressiveGhibliHeadAndFace(
 
   // 5. Upper & Lower Gouache Lips + Articulated `jawGroup`
   const lipColor = shiftColorHsl(face.skinTone, -0.022, 0.12, -0.14)
-  const upperLipMat = makeStudioGouacheMat(tracker, lipColor, 0.85)
-  const lowerLipMat = makeStudioGouacheMat(
+  const upperLipMat = makeStudioRoleGouacheMat(tracker, lipColor, 0.85, { materialRole: 'skin' })
+  const lowerLipMat = makeStudioRoleGouacheMat(
     tracker,
     shiftColorHsl(face.skinTone, -0.018, 0.1, -0.1),
     0.84,
+    { materialRole: 'skin' },
   )
   const oralShadowMat = makeStudioGouacheMat(tracker, '#5c2f2b', 0.9)
 
@@ -1532,25 +1548,34 @@ export function assembleCharacterInStudio(
   bodyGroup.scale.setScalar(dioramaScale)
   root.add(bodyGroup)
 
-  // Core Kazuo Oga gouache base materials
-  const skinMat = makeStudioGouacheMat(tracker, effectiveSpec.face.skinTone, 0.82, {
+  // Core Kazuo Oga gouache base materials with Ghibli character shader roles
+  const skinMat = makeStudioRoleGouacheMat(tracker, effectiveSpec.face.skinTone, 0.82, {
     name: 'studioSkinMat',
+    materialRole: 'skin',
   })
-  const shadedSkinMat = makeStudioGouacheMat(
+  const shadedSkinMat = makeStudioRoleGouacheMat(
     tracker,
     shiftColorHsl(effectiveSpec.face.skinTone, -0.014, 0.08, -0.12),
     0.86,
-    { name: 'studioShadedSkinMat' },
+    { name: 'studioShadedSkinMat', materialRole: 'skin' },
   )
-  const hairMat = makeStudioGouacheMat(tracker, effectiveSpec.hairColor, 0.88, {
+  const hairMat = makeStudioRoleGouacheMat(tracker, effectiveSpec.hairColor, 0.88, {
     name: 'studioHairMat',
+    materialRole: 'hair',
   })
-  const baseTopMat = makeStudioGouacheMat(tracker, effectiveSpec.attire.primaryColor, 0.85, {
+  const baseTopMat = makeStudioRoleGouacheMat(tracker, effectiveSpec.attire.primaryColor, 0.85, {
     name: 'studioBaseTopMat',
+    materialRole: 'cloth',
   })
-  const baseTrouserMat = makeStudioGouacheMat(tracker, effectiveSpec.attire.trouserColor, 0.86, {
-    name: 'studioBaseTrouserMat',
-  })
+  const baseTrouserMat = makeStudioRoleGouacheMat(
+    tracker,
+    effectiveSpec.attire.trouserColor,
+    0.86,
+    {
+      name: 'studioBaseTrouserMat',
+      materialRole: 'cloth',
+    },
+  )
   const baseShoeMat = makeStudioGouacheMat(tracker, effectiveSpec.attire.shoeColor, 0.84, {
     name: 'studioBaseShoeMat',
   })
@@ -1802,22 +1827,22 @@ export function assembleCharacterInStudio(
   const upperArmGeo = createOrganicLimbLatheGeo(
     tracker,
     upperArmLen,
-    0.042 * H * limbScale,
-    0.039 * H * limbScale,
+    0.036 * H * limbScale,
+    0.0345 * H * limbScale,
     0.44,
-    0.034 * H * limbScale,
+    0.031 * H * limbScale,
     0.94,
     30,
   )
-  // Continuous anatomical bare upper-arm skin column (`0.033 -> 0.0305 * H * limbScale`) tucked cleanly
+  // Continuous anatomical bare upper-arm skin column (`0.030 -> 0.028 * H * limbScale`) tucked cleanly
   // inside sleeves so short/rolled sleeves transition smoothly across the elbow with zero gap!
   const bareUpperArmGeo = createOrganicLimbLatheGeo(
     tracker,
     upperArmLen,
-    0.033 * H * limbScale,
-    0.032 * H * limbScale,
+    0.03 * H * limbScale,
+    0.029 * H * limbScale,
     0.44,
-    0.0305 * H * limbScale,
+    0.028 * H * limbScale,
     0.9,
     30,
   )
@@ -1877,11 +1902,11 @@ export function assembleCharacterInStudio(
     0.54,
     30,
   )
-  // Shoulder joint dome sits at `0.98x` of upper-arm proximal radius (`0.041 * H * limbScale`),
-  // tucked inside the shoulder/sleeve taper so shoulders slope organically with zero robot ball bump!
+  // Softened Studio Ghibli deltoid joint dome (`0.0345 * H * limbScale`), tucked inside the
+  // slimmed shoulder/sleeve taper so shoulders slope lightly with zero football-pad bulk!
   const shoulderCapGeo = trackStudioGeo(
     tracker,
-    computeSeamlessSmoothNormals(new THREE.SphereGeometry(0.041 * H * limbScale, 12, 9)),
+    computeSeamlessSmoothNormals(new THREE.SphereGeometry(0.0345 * H * limbScale, 12, 9)),
   )
 
   const buildArmAndHandChain = (sideSign: -1 | 1) => {
@@ -1910,8 +1935,8 @@ export function assembleCharacterInStudio(
     shoulder.name = `shoulder${suffix}`
     shoulder.position.set(sideSign * shoulderOffsetFromClavicle, 0, 0)
     const deltoidCap = new THREE.Mesh(shoulderCapGeo, baseTopMat)
-    deltoidCap.scale.set(0.98, 0.88, 0.92)
-    deltoidCap.position.y = -0.006 * H * limbScale
+    deltoidCap.scale.set(0.9, 0.82, 0.86)
+    deltoidCap.position.y = -0.008 * H * limbScale
     shoulder.add(deltoidCap)
 
     const skinUpperArm = new THREE.Mesh(bareUpperArmGeo, skinMat)

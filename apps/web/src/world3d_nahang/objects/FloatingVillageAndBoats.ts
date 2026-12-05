@@ -4,6 +4,13 @@ import {
   type HeroObjectBuildResult,
   type ObjectSculptSpec,
 } from '../contracts'
+import {
+  assembleCharacterInStudio,
+  applyInitialHandGripPose,
+} from '../character_studio/SkeletonRigStudio'
+import type { GhibliCharacterSpec } from '../character_studio/CharacterStudioContracts'
+import type { GhibliShaderUniforms } from '../GhibliMaterials'
+import { coalesceStaticGouacheLeafMeshes } from '../GhibliMeshCoalescer'
 
 // ============================================================================
 // ObjectSculptSpec Exports (1:1 mapped to sculpt_spec.json & named child groups)
@@ -1095,10 +1102,182 @@ function createFivePointStarGeometry(outerR: number, innerR: number, depth: numb
   return new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: false })
 }
 
+const _boatCoalesceMatCacheByUniforms = new WeakMap<
+  GhibliShaderUniforms,
+  Map<string, THREE.MeshStandardMaterial>
+>()
+const _boatFallbackCoalesceMatCache = new Map<string, THREE.MeshStandardMaterial>()
+
+function getBoatCoalesceMatCache(
+  sharedUniforms?: GhibliShaderUniforms,
+): Map<string, THREE.MeshStandardMaterial> {
+  if (!sharedUniforms) return _boatFallbackCoalesceMatCache
+  let cache = _boatCoalesceMatCacheByUniforms.get(sharedUniforms)
+  if (!cache) {
+    cache = new Map()
+    _boatCoalesceMatCacheByUniforms.set(sharedUniforms, cache)
+  }
+  return cache
+}
+
+function createSeatedBoatCrewRig(
+  role: 'sampan_boatman' | 'cruiser_skipper' | 'cruiser_guest',
+  seed: number,
+  sharedUniforms?: GhibliShaderUniforms,
+) {
+  const spec: GhibliCharacterSpec =
+    role === 'cruiser_skipper'
+      ? {
+          stature: 'average',
+          heightM: 1.68,
+          bodyBuild: 'athletic',
+          widthScale: 1.0,
+          face: {
+            skinTone: '#e2b793',
+            irisColor: '#2c2019',
+            blushColor: '#dc8d7b',
+            expression: 'warm_smile',
+            eyeShape: 'round_warm',
+            browArch: 'soft_arch',
+            noseProfile: 'broad_warm',
+            ageCharacter: 'adult',
+            earrings: 'none',
+            glasses: 'none',
+            facialHair: 'none',
+          },
+          hairStyle: 'cropped_neat',
+          hairColor: '#1e1c22',
+          headgear: 'non_la_conical',
+          headgearColor: '#dcc48b',
+          attire: {
+            style: 'skipper_life_vest',
+            primaryColor: '#36557e',
+            secondaryColor: '#d96230',
+            accentColor: '#f0b842',
+            trouserColor: '#283850',
+            shoeColor: '#3d2d24',
+          },
+          heldProp: 'none',
+        }
+      : role === 'sampan_boatman'
+        ? {
+            stature: 'average',
+            heightM: 1.65,
+            bodyBuild: 'slender',
+            widthScale: 1.0,
+            face: {
+              skinTone: '#dfb38e',
+              irisColor: '#2c2019',
+              blushColor: '#dd8e7c',
+              expression: 'serene',
+              eyeShape: 'wise_narrow',
+              browArch: 'kind_droop',
+              noseProfile: 'broad_warm',
+              ageCharacter: 'elder',
+              earrings: 'none',
+              glasses: 'none',
+              facialHair: 'wispy_beard',
+            },
+            hairStyle: 'elder_silver_bun',
+            hairColor: '#b8bcc4',
+            headgear: 'non_la_conical',
+            headgearColor: '#d9c088',
+            attire: {
+              style: 'river_fisher_shirt',
+              primaryColor: '#344f76',
+              secondaryColor: '#b84b36',
+              accentColor: '#d9ad54',
+              trouserColor: '#25354c',
+              shoeColor: '#483428',
+            },
+            heldProp: 'none',
+          }
+        : {
+            stature: 'average',
+            heightM: 1.6,
+            bodyBuild: 'slender',
+            widthScale: 0.96,
+            face: {
+              skinTone: '#ecc5a8',
+              irisColor: '#33241c',
+              blushColor: '#e59484',
+              expression: 'cheerful',
+              eyeShape: 'almond_gentle',
+              browArch: 'soft_arch',
+              noseProfile: 'straight_bridge',
+              ageCharacter: 'adult',
+              earrings: 'silver_hoop',
+              glasses: 'none',
+              facialHair: 'none',
+            },
+            hairStyle: 'tay_chignon_bun',
+            hairColor: '#1f1d24',
+            headgear: 'non_la_conical',
+            headgearColor: '#dfd09c',
+            attire: {
+              style: 'tay_cham_indigo_tunic',
+              primaryColor: '#35527a',
+              secondaryColor: '#c44638',
+              accentColor: '#e2b54d',
+              trouserColor: '#263752',
+              shoeColor: '#3b2b26',
+            },
+            heldProp: 'none',
+          }
+
+  const rig = assembleCharacterInStudio(spec, {
+    id: `boat_crew_${role}_${seed}`,
+    dioramaScale: 0.94,
+    seatedPose: true,
+    seed,
+    sharedUniforms,
+  })
+  if (role === 'sampan_boatman') {
+    rig.thoracicGroup.rotation.x = 0.14
+    rig.shoulderL.rotation.set(-0.82, 0.24, 0.18)
+    rig.elbowL.rotation.x = -0.58
+    rig.shoulderR.rotation.set(-0.82, -0.24, -0.18)
+    rig.elbowR.rotation.x = -0.58
+    applyInitialHandGripPose(rig, 'cylindrical_grip', 'cylindrical_grip')
+  } else if (role === 'cruiser_skipper') {
+    rig.thoracicGroup.rotation.x = 0.08
+    rig.shoulderL.rotation.set(-0.92, 0.2, 0.14)
+    rig.elbowL.rotation.x = -0.52
+    rig.shoulderR.rotation.set(-0.92, -0.2, -0.14)
+    rig.elbowR.rotation.x = -0.52
+    applyInitialHandGripPose(rig, 'cylindrical_grip', 'cylindrical_grip')
+  } else {
+    rig.thoracicGroup.rotation.x = 0.04
+    rig.headPivot.rotation.y = 0.24
+    rig.shoulderL.rotation.set(-0.36, 0.12, -0.12)
+    rig.elbowL.rotation.x = -0.78
+    rig.shoulderR.rotation.set(-0.32, -0.12, 0.12)
+    rig.elbowR.rotation.x = -0.72
+    applyInitialHandGripPose(rig, 'relaxed_open', 'relaxed_open')
+  }
+  // Seated boat crew are static relative to the hull pivot — coalesce their ~55-75 studio meshes
+  // into ~3-5 role/weave-preserving draw calls while keeping 100% identical geometry & textiles!
+  const replacedGeos = new Set<THREE.BufferGeometry>()
+  coalesceStaticGouacheLeafMeshes(rig.root, {
+    flattenStaticSubtree: true,
+    sharedUniforms,
+    sharedMaterialCache: getBoatCoalesceMatCache(sharedUniforms),
+    protectedMaterials: new Set<THREE.Material>(rig.nocturnalMaterials),
+    bakeLowEmissive: true,
+    mergeFrontWithDoubleSide: true,
+    pruneEmptyGroups: true,
+    replacedGeometries: replacedGeos,
+  })
+  replacedGeos.forEach((g) => g.dispose())
+  return rig
+}
+
 export function createNaHangTourBoatGroup(options?: {
   variant?: 'hao_nam_cruiser' | 'wooden_sampan'
+  sharedUniforms?: GhibliShaderUniforms
 }): HeroObjectBuildResult {
   const variant = options?.variant ?? 'hao_nam_cruiser'
+  const sharedUniforms = options?.sharedUniforms
   const root = new THREE.Group()
   root.name = `na_hang_tour_boat_${variant}`
   const namedNodes: Record<string, THREE.Object3D> = {}
@@ -1240,6 +1419,15 @@ export function createNaHangTourBoatGroup(options?: {
       passengerSaloonDeck.add(oar)
     }
 
+    // Seated Nón lá sampan boatman/rower on the aft thwart so sampans are lively manned vessels
+    const sampanBoatman = createSeatedBoatCrewRig('sampan_boatman', 401, sharedUniforms)
+    const boatmanPelvisY = sampanBoatman.pelvisGroup.position.y * sampanBoatman.dioramaScale
+    sampanBoatman.root.name = 'sampanBoatmanCrew'
+    sampanBoatman.root.position.set(0, 0.37 - boatmanPelvisY + 0.05, -2.08)
+    passengerSaloonDeck.add(sampanBoatman.root)
+    namedNodes.boatCrew = sampanBoatman.root
+    nocturnalMaterials.push(...sampanBoatman.nocturnalMaterials)
+
     // Bow mooring post, bamboo fish creel & warm bow lantern
     const bowForedeckAndBollard = new THREE.Group()
     bowForedeckAndBollard.name = 'bowForedeckAndBollard'
@@ -1286,6 +1474,20 @@ export function createNaHangTourBoatGroup(options?: {
     }
 
     enableShadows(root)
+    const sampanReplaced = new Set<THREE.BufferGeometry>()
+    coalesceStaticGouacheLeafMeshes(boatHull, {
+      excludeObjects: new Set<THREE.Object3D>([flagNode, bowLantern, sampanBoatman.root]),
+      skipExcludedSubtrees: true,
+      flattenStaticSubtree: true,
+      sharedUniforms,
+      sharedMaterialCache: getBoatCoalesceMatCache(sharedUniforms),
+      protectedMaterials: new Set<THREE.Material>(nocturnalMaterials),
+      bakeLowEmissive: true,
+      mergeFrontWithDoubleSide: true,
+      pruneEmptyGroups: false,
+      replacedGeometries: sampanReplaced,
+    })
+    sampanReplaced.forEach((g) => g.dispose())
     return {
       spec: NA_HANG_BOAT_SCULPT_SPEC,
       group: root,
@@ -1482,6 +1684,15 @@ export function createNaHangTourBoatGroup(options?: {
   benchInst.instanceMatrix.needsUpdate = true
   passengerSaloonDeck.add(benchInst)
 
+  // Seated Tày Nón lá sightseer on upper promenade bench enjoying the Na Hang karst vistas
+  const cruiserGuest = createSeatedBoatCrewRig('cruiser_guest', 509, sharedUniforms)
+  const guestPelvisY = cruiserGuest.pelvisGroup.position.y * cruiserGuest.dioramaScale
+  cruiserGuest.root.name = 'cruiserSightseerPassenger'
+  cruiserGuest.root.position.set(0.85, upperDeckY + 0.5 - guestPelvisY + 0.04, -1.9)
+  cruiserGuest.root.rotation.y = -Math.PI * 0.35
+  passengerSaloonDeck.add(cruiserGuest.root)
+  nocturnalMaterials.push(...cruiserGuest.nocturnalMaterials)
+
   // 4. `wheelhouseCabin`: Raised Pilot Wheelhouse with Angled Forward Windshield (`sloped-prism`)
   const wheelhouseCabin = new THREE.Group()
   wheelhouseCabin.name = 'wheelhouseCabin'
@@ -1523,6 +1734,24 @@ export function createNaHangTourBoatGroup(options?: {
     wsGroup.add(mullion)
   }
   wheelhouseCabin.add(wsGroup)
+
+  // Seated Nón lá cruiser skipper at the open aft-helm station + wooden ship's wheel
+  const helmSeat = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.08, 0.42), warmTimberMat)
+  helmSeat.position.set(0, upperDeckY + 0.56, whCenterZ - 1.56)
+  const helmPost = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.065, 0.52, 8), darkTimberMat)
+  helmPost.position.set(0, upperDeckY + 0.3, whCenterZ - 1.56)
+  const helmWheel = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.028, 8, 16), darkTimberMat)
+  helmWheel.position.set(0, upperDeckY + 0.96, whCenterZ - 1.08)
+  helmWheel.rotation.x = 0.25
+  wheelhouseCabin.add(helmSeat, helmPost, helmWheel)
+
+  const cruiserSkipper = createSeatedBoatCrewRig('cruiser_skipper', 503, sharedUniforms)
+  const skipperPelvisY = cruiserSkipper.pelvisGroup.position.y * cruiserSkipper.dioramaScale
+  cruiserSkipper.root.name = 'cruiserSkipperCrew'
+  cruiserSkipper.root.position.set(0, upperDeckY + 0.6 - skipperPelvisY + 0.04, whCenterZ - 1.58)
+  wheelhouseCabin.add(cruiserSkipper.root)
+  namedNodes.boatCrew = cruiserSkipper.root
+  nocturnalMaterials.push(...cruiserSkipper.nocturnalMaterials)
 
   // 5. `archedSunCanopy`: Cambered Sun-Canopy Roof & 'THUYỀN DU LỊCH HÀO NAM' Signboard
   const archedSunCanopy = new THREE.Group()
@@ -1681,6 +1910,20 @@ export function createNaHangTourBoatGroup(options?: {
   namedNodes.doorwaySocket = doorwaySocket
 
   enableShadows(root)
+  const cruiserReplaced = new Set<THREE.BufferGeometry>()
+  coalesceStaticGouacheLeafMeshes(boatHull, {
+    excludeObjects: new Set<THREE.Object3D>([flagNode, sternLantern, cruiserSkipper.root, cruiserGuest.root]),
+    skipExcludedSubtrees: true,
+    flattenStaticSubtree: true,
+    sharedUniforms,
+    sharedMaterialCache: getBoatCoalesceMatCache(sharedUniforms),
+    protectedMaterials: new Set<THREE.Material>(nocturnalMaterials),
+    bakeLowEmissive: true,
+    mergeFrontWithDoubleSide: true,
+    pruneEmptyGroups: false,
+    replacedGeometries: cruiserReplaced,
+  })
+  cruiserReplaced.forEach((g) => g.dispose())
 
   return {
     spec: NA_HANG_BOAT_SCULPT_SPEC,
@@ -1771,6 +2014,7 @@ export function createTouristPierGroup(): HeroObjectBuildResult {
   }
 
   // 2. `ticketWaitingPavilion`: Tày Hipped-Roof Timber Ticket & Waiting Pavilion on Shore Plaza
+  // Enriched with warm carved timber eaves, diagonal knee-braces, balustrade railings & glowing lanterns
   const ticketWaitingPavilion = new THREE.Group()
   ticketWaitingPavilion.name = 'ticketWaitingPavilion'
   namedNodes.ticketWaitingPavilion = ticketWaitingPavilion
@@ -1778,16 +2022,111 @@ export function createTouristPierGroup(): HeroObjectBuildResult {
 
   const plazaY = 1.35
   const pavZ = -4.8
+  const warmEaveTimberMat = createGouacheMaterial({
+    color: '#9c6b42',
+    roughness: 0.83,
+  })
+  const lanternCapMat = createGouacheMaterial({
+    color: '#4a3324',
+    roughness: 0.84,
+  })
+
   for (const px of [-2.8, 0, 2.8]) {
     for (const pz of [pavZ - 1.5, pavZ + 1.5]) {
-      const col = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.14, 2.65, 8), darkTimberMat)
-      col.position.set(px, plazaY + 1.32, pz)
+      const col = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.145, 2.68, 8), darkTimberMat)
+      col.position.set(px, plazaY + 1.34, pz)
       ticketWaitingPavilion.add(col)
+
+      // Dressed stone post plinth base
+      const plinth = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.23, 0.24, 8), stoneSkirtMat)
+      plinth.position.set(px, plazaY + 0.12, pz)
+      ticketWaitingPavilion.add(plinth)
+
+      // Carved diagonal timber knee-braces supporting the overhanging eaves
+      for (const braceDir of [-1, 1]) {
+        if ((px === -2.8 && braceDir === -1) || (px === 2.8 && braceDir === 1)) continue
+        const brace = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.09, 0.09), warmEaveTimberMat)
+        brace.position.set(px + braceDir * 0.24, plazaY + 2.34, pz)
+        brace.rotation.z = braceDir * 0.62
+        ticketWaitingPavilion.add(brace)
+      }
     }
   }
+
+  // Warm timber tie-beams & exposed eave fascia boards framing the roof soffit
+  for (const pz of [pavZ - 1.5, pavZ + 1.5]) {
+    const tieBeam = new THREE.Mesh(new THREE.BoxGeometry(6.2, 0.18, 0.16), warmEaveTimberMat)
+    tieBeam.position.set(0, plazaY + 2.54, pz)
+    ticketWaitingPavilion.add(tieBeam)
+  }
+  for (const px of [-2.8, 0, 2.8]) {
+    const crossBeam = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.18, 3.4), warmEaveTimberMat)
+    crossBeam.position.set(px, plazaY + 2.54, pavZ)
+    ticketWaitingPavilion.add(crossBeam)
+  }
+  for (const ez of [pavZ - 2.34, pavZ + 2.34]) {
+    const eaveFascia = new THREE.Mesh(new THREE.BoxGeometry(7.72, 0.16, 0.09), warmEaveTimberMat)
+    eaveFascia.position.set(0, plazaY + 2.54, ez)
+    ticketWaitingPavilion.add(eaveFascia)
+  }
+  for (const ex of [-3.76, 3.76]) {
+    const sideFascia = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.16, 4.78), warmEaveTimberMat)
+    sideFascia.position.set(ex, plazaY + 2.54, pavZ)
+    ticketWaitingPavilion.add(sideFascia)
+  }
+
   const pavRoof = new THREE.Mesh(createHippedRoofGeometry(7.6, 4.8, 4.0, 1.85, 0.2), tileRoofMat)
   pavRoof.position.set(0, plazaY + 2.55, pavZ)
   ticketWaitingPavilion.add(pavRoof)
+
+  // Terracotta ridge crest beam & turned timber gable finials
+  const ridgeCrest = new THREE.Mesh(new THREE.BoxGeometry(4.15, 0.16, 0.22), darkTimberMat)
+  ridgeCrest.position.set(0, plazaY + 4.58, pavZ)
+  ticketWaitingPavilion.add(ridgeCrest)
+  for (const fx of [-2.08, 2.08]) {
+    const finial = new THREE.Mesh(new THREE.SphereGeometry(0.13, 8, 6), warmEaveTimberMat)
+    finial.position.set(fx, plazaY + 4.66, pavZ)
+    ticketWaitingPavilion.add(finial)
+  }
+
+  // 4 hanging warm amber timber-and-paper eave lanterns at the pavilion corners
+  for (const lx of [-3.32, 3.32]) {
+    for (const lz of [pavZ - 1.92, pavZ + 1.92]) {
+      const cord = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.34, 6), darkTimberMat)
+      cord.position.set(lx, plazaY + 2.36, lz)
+      const capTop = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.09, 8), lanternCapMat)
+      capTop.position.set(lx, plazaY + 2.18, lz)
+      const globe = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.11, 0.28, 10), pierLampMat)
+      globe.position.set(lx, plazaY + 2.0, lz)
+      const capBot = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.06, 0.05, 8), lanternCapMat)
+      capBot.position.set(lx, plazaY + 1.84, lz)
+      ticketWaitingPavilion.add(cord, capTop, globe, capBot)
+    }
+  }
+
+  // Timber balustrade railings along the back and side perimeter of the waiting pavilion
+  const rearTopRail = new THREE.Mesh(new THREE.BoxGeometry(5.8, 0.08, 0.1), warmEaveTimberMat)
+  rearTopRail.position.set(0, plazaY + 0.92, pavZ - 1.52)
+  const rearBotRail = new THREE.Mesh(new THREE.BoxGeometry(5.8, 0.06, 0.08), darkTimberMat)
+  rearBotRail.position.set(0, plazaY + 0.28, pavZ - 1.52)
+  ticketWaitingPavilion.add(rearTopRail, rearBotRail)
+  for (let b = -6; b <= 6; b++) {
+    const baluster = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.028, 0.66, 6), warmEaveTimberMat)
+    baluster.position.set(b * 0.44, plazaY + 0.6, pavZ - 1.52)
+    ticketWaitingPavilion.add(baluster)
+  }
+  for (const sx of [-2.82, 2.82]) {
+    const sideTop = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.08, 3.0), warmEaveTimberMat)
+    sideTop.position.set(sx, plazaY + 0.92, pavZ)
+    const sideBot = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.06, 3.0), darkTimberMat)
+    sideBot.position.set(sx, plazaY + 0.28, pavZ)
+    ticketWaitingPavilion.add(sideTop, sideBot)
+    for (let sb = -3; sb <= 3; sb++) {
+      const sBal = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.028, 0.66, 6), warmEaveTimberMat)
+      sBal.position.set(sx, plazaY + 0.6, pavZ + sb * 0.42)
+      ticketWaitingPavilion.add(sBal)
+    }
+  }
 
   const pierSignMat = createGouacheMaterial({
     color: '#ffffff',
@@ -1798,11 +2137,21 @@ export function createTouristPierGroup(): HeroObjectBuildResult {
   pierSign.position.set(0, plazaY + 2.75, pavZ + 2.15)
   ticketWaitingPavilion.add(pierSign)
 
-  // Waiting benches inside pavilion
+  // Grounded waiting benches with timber legs & slatted backrests inside pavilion
   for (const bx of [-1.4, 1.4]) {
-    const bench = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.08, 0.45), deckTimberMat)
-    bench.position.set(bx, plazaY + 0.45, pavZ)
-    ticketWaitingPavilion.add(bench)
+    const benchSeat = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.08, 0.46), deckTimberMat)
+    benchSeat.position.set(bx, plazaY + 0.45, pavZ - 0.15)
+    const benchBack = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.34, 0.06), warmEaveTimberMat)
+    benchBack.position.set(bx, plazaY + 0.72, pavZ - 0.38)
+    benchBack.rotation.x = -0.14
+    ticketWaitingPavilion.add(benchSeat, benchBack)
+    for (const lx of [-0.72, 0.72]) {
+      const legF = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.45, 0.08), darkTimberMat)
+      legF.position.set(bx + lx, plazaY + 0.225, pavZ + 0.02)
+      const legB = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.86, 0.08), darkTimberMat)
+      legB.position.set(bx + lx, plazaY + 0.43, pavZ - 0.36)
+      ticketWaitingPavilion.add(legF, legB)
+    }
   }
 
   // 3. `articulatedGangway`: Hinged Railed Wooden Gangway to Floating Dock (`z = -0.2m .. +2.9m`)
@@ -1817,10 +2166,21 @@ export function createTouristPierGroup(): HeroObjectBuildResult {
   articulatedGangway.add(gangDeck)
 
   for (const sx of [-0.96, 0.96]) {
-    const rail = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, 3.4), darkTimberMat)
+    const rail = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, 3.4), warmEaveTimberMat)
     rail.position.set(sx, 1.25, 1.35)
     rail.rotation.x = 0.05
-    articulatedGangway.add(rail)
+    const midRail = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.06, 3.4), darkTimberMat)
+    midRail.position.set(sx, 0.84, 1.35)
+    midRail.rotation.x = 0.05
+    articulatedGangway.add(rail, midRail)
+
+    for (let gp = 0; gp < 5; gp++) {
+      const gz = -0.2 + gp * 0.78
+      const gDeckY = 0.4 - (gz - 1.35) * 0.05
+      const gPost = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.04, 0.88, 6), darkTimberMat)
+      gPost.position.set(sx, gDeckY + 0.44, gz)
+      articulatedGangway.add(gPost)
+    }
   }
 
   // 4. `floatingPontoonDock`: Buoyant Blue-Drum Landing Stage at `y = 0m` (`z = +2.8m .. +7.2m`, width = `16.0m`)

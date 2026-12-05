@@ -10,6 +10,7 @@
  */
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
+import rawVividPondsManifest from '@regions/na_hang/ghibli_vivid_ponds.json' with { type: 'json' }
 import { KAZUO_OGA_PALETTE, type HeroObjectBuildResult } from './contracts'
 import type { LandmarkAnchor, LandmarkId, NaHangWorldModel, Vec2XZ } from './core/worldTypes'
 import {
@@ -18,9 +19,12 @@ import {
   type GhibliShaderUniforms,
 } from './GhibliMaterials'
 import {
+  batchStaticMeshesBySector,
   coalesceBelowJoints,
+  coalesceRigToSkinnedMeshes,
   coalesceStaticGouacheLeafMeshes,
   collectCharacterJointRoots,
+  mergeStaticInstancedMeshesAcrossRoots,
 } from './GhibliMeshCoalescer'
 import { disposeHydratedGlbClone } from './SharedGlbAssetRegistry'
 import type { RenderQualityTier } from '../utils/renderQuality'
@@ -1521,9 +1525,9 @@ function buildWaterwheelBankFlumeLanding(
     waterPoolMat,
   )
 
-  // Natural mossy riverbank boulders & cushion shrubs strictly at the riverward stone basin (never inside paddies!)
-  const rockGeo = new THREE.DodecahedronGeometry(0.62, 1)
-  const bushGeo = new THREE.DodecahedronGeometry(0.68, 1)
+  // Natural stepped mossy karst riverbank ledges & clustered leafy shrubs strictly at the riverward stone basin (never inside paddies!)
+  const rockGeo = createSteppedKarstBoulderGeo(0.62, seed + 11)
+  const bushGeo = createClusteredLeafyShrubTuftGeo(0.68, seed + 29)
   const rockOffsets: ReadonlyArray<readonly [number, number, number]> = [
     [-1.42, -0.55, 1.08],
     [1.45, -0.35, 0.96],
@@ -1642,8 +1646,8 @@ function buildVernacularCourtyardProps(
     grp.add(rack)
   }
 
-  // 2. Low dressed-limestone garden border stones (`lx = -6.4, lz = +3.2..+6.2`)
-  const stoneGeo = new THREE.DodecahedronGeometry(0.36, 0)
+  // 2. Low dressed-limestone garden border ledges (`lx = -6.4, lz = +3.2..+6.2`)
+  const stoneGeo = createSteppedKarstBoulderGeo(0.36, seed + 41)
   for (let s = 0; s < 5; s++) {
     const [sx, sz] = toWorldXZ(-6.2 + s * 0.42, 4.4 + (s % 2) * 0.22)
     if (isNearField?.(sx, sz, 1.25)) continue
@@ -1944,6 +1948,112 @@ function buildAlignedWorldSpillwayProfile(
 function hashGrounding(seed: number, idx: number): number {
   const s = Math.sin(seed * 12.9898 + idx * 78.233) * 43758.5453
   return s - Math.floor(s)
+}
+
+/**
+ * Builds an angular, stepped Na Hang limestone karst ledge boulder (stratified horizontal
+ * bedding shelves + fractured facets + flat top crown) instead of a smooth Easter-egg polyhedron.
+ */
+function createSteppedKarstBoulderGeo(radius: number, seed = 17): THREE.BufferGeometry {
+  const geo = new THREE.IcosahedronGeometry(radius, 1)
+  const pos = geo.attributes.position as THREE.BufferAttribute
+  const phaseA = hashGrounding(seed, 3) * Math.PI * 2
+  const phaseB = hashGrounding(seed, 7) * Math.PI * 2
+  const strataCount = 3.0
+
+  for (let i = 0; i < pos.count; i++) {
+    let x = pos.getX(i)
+    let y = pos.getY(i)
+    let z = pos.getZ(i)
+    const rXZ = Math.hypot(x, z)
+    const ang = Math.atan2(z, x)
+    const yn = y / Math.max(0.001, radius)
+
+    // Angular karst facet planes + stepped sedimentary limestone shelves
+    const facet =
+      0.86 +
+      0.16 * Math.cos(ang * 3.0 + phaseA) +
+      0.11 * Math.sin(ang * 5.0 + phaseB)
+    const stepT = (yn + 1.0) * 0.5 * strataCount
+    const shelfIdx = Math.floor(stepT)
+    const shelfFrac = stepT - shelfIdx
+    const shelfRetract = 1.0 - shelfIdx * 0.09 - (shelfFrac > 0.72 ? 0.045 : 0.0)
+    if (yn > 0.5) {
+      y = radius * (0.5 + (yn - 0.5) * 0.36)
+    } else if (yn < -0.25) {
+      y = radius * (-0.25 + (yn + 0.25) * 0.56)
+    }
+    const radialScale = facet * shelfRetract * (yn < -0.1 ? 0.92 : 1.0)
+    if (rXZ > 1e-4) {
+      x *= radialScale
+      z *= radialScale
+    }
+    pos.setXYZ(i, x, y, z)
+  }
+  geo.computeVertexNormals()
+  return geo
+}
+
+/**
+ * Builds a clustered, scalloped Studio Ghibli botanical shrub tuft (5 overlapping ruffled
+ * foliage lobes with upward-biased Kazuo Oga canopy normal transfer) instead of a raw polyhedron.
+ */
+function createClusteredLeafyShrubTuftGeo(radius: number, seed = 23): THREE.BufferGeometry {
+  const lobes: THREE.BufferGeometry[] = []
+  const lobeSpecs: ReadonlyArray<readonly [number, number, number, number, number, number]> = [
+    [0.0, 0.14, 0.0, 0.68, 0.58, 0.66],
+    [0.44, -0.04, 0.22, 0.54, 0.44, 0.52],
+    [-0.42, -0.02, 0.26, 0.52, 0.46, 0.5],
+    [0.14, 0.0, -0.44, 0.54, 0.44, 0.52],
+    [-0.26, 0.08, -0.32, 0.46, 0.4, 0.46],
+  ]
+
+  for (let k = 0; k < lobeSpecs.length; k++) {
+    const [ox, oy, oz, sx, sy, sz] = lobeSpecs[k]
+    const sub = new THREE.IcosahedronGeometry(radius, 1)
+    const p = sub.attributes.position as THREE.BufferAttribute
+    const pA = hashGrounding(seed + k * 5, 11) * Math.PI * 2
+    const pB = hashGrounding(seed + k * 7, 19) * Math.PI * 2
+    for (let i = 0; i < p.count; i++) {
+      const vx = p.getX(i)
+      const vy = p.getY(i)
+      const vz = p.getZ(i)
+      const ang = Math.atan2(vz, vx)
+      // Scalloped leafy tuft margin displacement
+      const ruffle =
+        0.92 +
+        0.13 * Math.sin(ang * 5.0 + pA) +
+        0.08 * Math.cos((vy / Math.max(0.001, radius)) * 4.0 + pB)
+      p.setXYZ(
+        i,
+        vx * sx * ruffle + ox * radius,
+        vy * sy * ruffle + oy * radius,
+        vz * sz * ruffle + oz * radius,
+      )
+    }
+    sub.computeVertexNormals()
+    lobes.push(sub)
+  }
+
+  const merged = mergeGeometries(lobes, false) ?? lobes[0].clone()
+  for (let i = 0; i < lobes.length; i++) lobes[i].dispose()
+
+  // Apply Kazuo Oga upward-biased canopy normal transfer so clustered foliage shades like gouache
+  const pos = merged.attributes.position as THREE.BufferAttribute
+  const norm = merged.attributes.normal as THREE.BufferAttribute
+  for (let i = 0; i < pos.count; i++) {
+    const rx = pos.getX(i)
+    const ry = pos.getY(i) + radius * 0.42
+    const rz = pos.getZ(i)
+    const rLen = Math.hypot(rx, ry, rz) || 1
+    const nx = norm.getX(i) * 0.35 + (rx / rLen) * 0.65
+    const ny = norm.getY(i) * 0.35 + (ry / rLen) * 0.65
+    const nz = norm.getZ(i) * 0.35 + (rz / rLen) * 0.65
+    const nLen = Math.hypot(nx, ny, nz) || 1
+    norm.setXYZ(i, nx / nLen, ny / nLen, nz / nLen)
+  }
+  norm.needsUpdate = true
+  return merged
 }
 
 /**
@@ -2253,8 +2363,8 @@ function buildPowerhouseCivilGroundingGroup(
     grp.add(upperRib)
   }
 
-  // Cascading Ghibli moss/sage bush clusters softening both retaining wall ledges
-  const shrubGeo = new THREE.DodecahedronGeometry(1.45, 1)
+  // Cascading Ghibli moss/sage leafy shrub tufts softening both retaining wall ledges
+  const shrubGeo = createClusteredLeafyShrubTuftGeo(1.45, 71)
   for (let si = 0; si < 14; si++) {
     const sx = -41.0 + si * 6.5 + (hashGrounding(71, si) - 0.5) * 2.2
     const onUpper = si % 2 === 1
@@ -2339,8 +2449,8 @@ function buildPowerhouseCivilGroundingGroup(
   nwUpperCivilCap.receiveShadow = true
   grp.add(nwUpperCivilCap)
 
-  // Waterline & tiered wingwall limestone boulders + cascading moss/sage shrubs on both flanks
-  const boulderGeo = new THREE.DodecahedronGeometry(1.55, 1)
+  // Waterline & tiered wingwall stepped karst limestone ledges + cascading moss/sage shrubs on both flanks
+  const boulderGeo = createSteppedKarstBoulderGeo(1.55, 83)
   for (let bi = 0; bi < 12; bi++) {
     const isRight = bi < 7
     const t = isRight ? bi / 6 : (bi - 7) / 4
@@ -2425,6 +2535,7 @@ interface GroundingSystemInputs {
   decksOut: WalkableDeckSurfaceSpec[]
   sharedUniforms?: GhibliShaderUniforms
   isNearField?: (wx: number, wz: number, marginM: number) => boolean
+  exclusionZones?: ReadonlyArray<{ x: number; z: number; radiusM: number }>
 }
 
 /**
@@ -2662,9 +2773,9 @@ function buildGhibliTerrainGroundingSystem(inp: GroundingSystemInputs): THREE.Gr
   })
 
   // Shared organic Studio Ghibli geometries (disposed automatically via `root.traverse` on unmount)
-  // Icosahedron(1, 1) has 80 equilateral facets (vs Dodecahedron(1, 1)'s 120) — smoother painterly boulders/shrubs at -33% tris
-  const lobeGeo = new THREE.IcosahedronGeometry(1.0, 1)
-  const boulderGeo = new THREE.IcosahedronGeometry(1.0, 1)
+  // Clustered scalloped leafy shrub tufts + angular stepped karst limestone ledges (zero Easter-egg balls!)
+  const lobeGeo = createClusteredLeafyShrubTuftGeo(1.0, 107)
+  const boulderGeo = createSteppedKarstBoulderGeo(1.0, 113)
   const flagstoneGeos = [
     createOrganicFlagstoneGeo(101),
     createOrganicFlagstoneGeo(211),
@@ -2720,6 +2831,19 @@ function buildGhibliTerrainGroundingSystem(inp: GroundingSystemInputs): THREE.Gr
     return [parent.position.x + lx * c + lz * s, parent.position.z - lx * s + lz * c]
   }
 
+  const isInsideExclusionZone = (wx: number, wz: number, objRadiusM: number): boolean => {
+    const zones = inp.exclusionZones
+    if (!zones) return false
+    for (let i = 0; i < zones.length; i++) {
+      const ez = zones[i]
+      const minDist = ez.radiusM + objRadiusM
+      const dx = wx - ez.x
+      const dz = wz - ez.z
+      if (dx * dx + dz * dz < minDist * minDist) return true
+    }
+    return false
+  }
+
   const addGhibliShrubCluster = (
     parent: THREE.Object3D,
     x: number,
@@ -2731,6 +2855,7 @@ function buildGhibliTerrainGroundingSystem(inp: GroundingSystemInputs): THREE.Gr
   ): void => {
     const [swx, swz] = resolveParentWorldXZ(parent, x, z)
     if (inp.isNearField?.(swx, swz, scale * 1.15 + 0.9)) return
+    if (isInsideExclusionZone(swx, swz, scale * 1.15)) return
     const cluster = new THREE.Group()
     cluster.position.set(x, y, z)
     const mats = [mossBushMat, sageBushMat, viridianBushMat]
@@ -2769,8 +2894,10 @@ function buildGhibliTerrainGroundingSystem(inp: GroundingSystemInputs): THREE.Gr
     parentStructureId = 'terrain_grounding',
   ): void => {
     const [bwx, bwz] = resolveParentWorldXZ(parent, x, z)
-    // Strictly prevent any boulder mesh or solid boulder collider inside or near *Nà* agricultural fields!
+    // Strictly prevent any boulder mesh or solid boulder collider inside or near *Nà* agricultural fields
+    // or inside artisan / weir-pool exclusion pads!
     if (inp.isNearField?.(bwx, bwz, Math.max(rx, rz) + 1.35)) return
+    if (isInsideExclusionZone(bwx, bwz, Math.max(rx, rz))) return
 
     const rock = new THREE.Mesh(boulderGeo, seed % 2 === 0 ? dressedStoneMat : warmGreyStoneMat)
     rock.position.set(x, y, z)
@@ -4434,7 +4561,7 @@ export function assembleNaHangWorld(options: WorldAssemblyOptions): WorldAssembl
   // Moor 1 `Hào Nam` tour cruiser & 1 wooden sampan alongside the floating pontoon dock
   const pierSin = Math.sin(pierPlacement.yawRad)
   const pierCos = Math.cos(pierPlacement.yawRad)
-  const mooredCruiser = createNaHangTourBoatGroup({ variant: 'hao_nam_cruiser' })
+  const mooredCruiser = createNaHangTourBoatGroup({ variant: 'hao_nam_cruiser', sharedUniforms })
   const mcX = pierPlacement.x + 9.8 * pierSin + 4.8 * pierCos
   const mcZ = pierPlacement.z + 9.8 * pierCos - 4.8 * pierSin
   if (world.isReservoirWater(mcX, mcZ)) {
@@ -4456,7 +4583,7 @@ export function assembleNaHangWorld(options: WorldAssemblyOptions): WorldAssembl
     )
   }
 
-  const mooredSampan = createNaHangTourBoatGroup({ variant: 'wooden_sampan' })
+  const mooredSampan = createNaHangTourBoatGroup({ variant: 'wooden_sampan', sharedUniforms })
   const msX = pierPlacement.x + 8.6 * pierSin - 6.2 * pierCos
   const msZ = pierPlacement.z + 8.6 * pierCos + 6.2 * pierSin
   if (world.isReservoirWater(msX, msZ)) {
@@ -5473,24 +5600,57 @@ export function assembleNaHangWorld(options: WorldAssemblyOptions): WorldAssembl
     seed: 9104,
     sharedUniforms,
   })
-  teaRoasterArtisan.group.position.set(3.25, 0.305, -0.58)
+  // Step slightly inward & scale to 0.92 so Nón lá hat clears the low roasting pavilion roof beam cleanly
+  teaRoasterArtisan.group.position.set(3.12, 0.22, -0.52)
+  teaRoasterArtisan.group.scale.setScalar(0.92)
   teaRoasterArtisan.group.rotation.y = Math.PI
   shanTeaBuild.group.add(teaRoasterArtisan.group)
+  // Offset rising cast-iron wok steam wisps clear of the roaster's face
+  const roastingSteamWisps = shanTeaBuild.namedNodes.roastingSteamWisps
+  if (roastingSteamWisps) {
+    roastingSteamWisps.position.x -= 0.24
+    roastingSteamWisps.position.y += 0.08
+    roastingSteamWisps.position.z -= 0.18
+  }
   registerArtisanUpdater(teaRoasterArtisan.group, teaRoasterArtisan.update)
   nocturnalMaterials.push(...teaRoasterArtisan.nocturnalMaterials)
   artisanDisposers.push(teaRoasterArtisan.dispose)
 
+  const fluteChildLx = 1.58
+  const fluteChildLz = 1.38
   const fluteChildArtisan = createNaHangCraftArtisanGroup({
     role: 'buffalo_flute_child',
     seed: 9105,
     sharedUniforms,
   })
-  fluteChildArtisan.group.position.set(1.58, 0.005, 1.38)
+  fluteChildArtisan.group.position.set(fluteChildLx, 0.005, fluteChildLz)
   fluteChildArtisan.group.rotation.y = 0.35
   cayNeuWest.group.add(fluteChildArtisan.group)
   registerArtisanUpdater(fluteChildArtisan.group, fluteChildArtisan.update)
   nocturnalMaterials.push(...fluteChildArtisan.nocturnalMaterials)
   artisanDisposers.push(fluteChildArtisan.dispose)
+
+  // Compute exact world-space 3.5m boulder/flora exclusion pads around Artisan #0 (Hát Then),
+  // Artisan #5 (flute child), and `tay_watermill_stream_weir_pool` so boulders/trees never clip them
+  const hatThenCenterWorldX = cayNeuWestX + hatThenLx * cosCayNeu + hatThenLz * sinCayNeu
+  const hatThenCenterWorldZ = cayNeuWestZ - hatThenLx * sinCayNeu + hatThenLz * cosCayNeu
+  const fluteChildCenterWorldX = cayNeuWestX + fluteChildLx * cosCayNeu + fluteChildLz * sinCayNeu
+  const fluteChildCenterWorldZ = cayNeuWestZ - fluteChildLx * sinCayNeu + fluteChildLz * cosCayNeu
+  const weirPoolManifestEntry = rawVividPondsManifest.ponds.find(
+    (p) => p.id === 'tay_watermill_stream_weir_pool',
+  )
+  const artisanAndWeirExclusionZones: Array<{ x: number; z: number; radiusM: number }> = [
+    { x: hatThenCenterWorldX, z: hatThenCenterWorldZ, radiusM: 3.5 },
+    { x: fluteChildCenterWorldX, z: fluteChildCenterWorldZ, radiusM: 3.5 },
+  ]
+  if (weirPoolManifestEntry) {
+    const poolMaxR = Math.max(weirPoolManifestEntry.radiusXZ[0], weirPoolManifestEntry.radiusXZ[1])
+    artisanAndWeirExclusionZones.push({
+      x: weirPoolManifestEntry.centerXZ[0],
+      z: weirPoolManifestEntry.centerXZ[1],
+      radiusM: poolMaxR + 3.5,
+    })
+  }
 
   const blacksmithArtisan = createNaHangCraftArtisanGroup({
     role: 'tay_dao_blacksmith',
@@ -5681,6 +5841,9 @@ export function assembleNaHangWorld(options: WorldAssemblyOptions): WorldAssembl
         blacksmithArtisan.group.updateWorldMatrix(true, false)
         outPos.setFromMatrixPosition(blacksmithArtisan.group.matrixWorld)
         watermillForgeBuild.getFocusPose('forge_anvil_closeup', outLookAt, outCamPos)
+        // Raise look-at & camera Y so the Blacksmith's head, face & Khăn chàm stay cleanly framed above the anvil
+        outLookAt.y = Math.max(outLookAt.y + 0.42, outPos.y + 1.38)
+        outCamPos.y = Math.max(outCamPos.y + 0.34, outPos.y + 1.92)
       },
     },
   ]
@@ -5712,6 +5875,7 @@ export function assembleNaHangWorld(options: WorldAssemblyOptions): WorldAssembl
     decksOut: walkableDecks,
     sharedUniforms,
     isNearField: isNearAgriculturalField,
+    exclusionZones: artisanAndWeirExclusionZones,
   })
   root.add(groundingCollarsGroup)
   // Split terrain grounding collars into 220m XZ spatial cells so close-up frustum culling skips distant boulders
@@ -8455,36 +8619,22 @@ export function assembleNaHangWorld(options: WorldAssemblyOptions): WorldAssembl
   ]
   const useMacroArtisanJoints = !options.isCaptureMode
   const replacedAssemblyGeos = new Set<THREE.BufferGeometry>()
+  const assemblySkeletons: THREE.Skeleton[] = []
   for (let i = 0; i < craftArtisanRigs.length; i++) {
     const ar = craftArtisanRigs[i]
-    const artisanExcludes = new Set<THREE.Object3D>()
-    if (!useMacroArtisanJoints) {
-      if (ar.rig.eyelidL) artisanExcludes.add(ar.rig.eyelidL)
-      if (ar.rig.eyelidR) artisanExcludes.add(ar.rig.eyelidR)
-    }
-    if (ar.rig.pinwheelRotor) artisanExcludes.add(ar.rig.pinwheelRotor)
-    const joints = useMacroArtisanJoints
-      ? [
-          ar.rig.pelvisGroup,
-          ar.rig.thoracicGroup,
-          ar.rig.headPivot,
-          ar.rig.shoulderL,
-          ar.rig.elbowL,
-          ar.rig.shoulderR,
-          ar.rig.elbowR,
-        ]
-      : collectCharacterJointRoots(ar.rig)
-    coalesceBelowJoints(ar.rig.root, joints, {
-      excludeObjects: artisanExcludes,
+    const joints: THREE.Object3D[] = collectCharacterJointRoots(ar.rig)
+    if (ar.rig.pinwheelRotor) joints.push(ar.rig.pinwheelRotor)
+    coalesceRigToSkinnedMeshes(ar.rig.root, joints, {
       protectedMaterials,
       sharedUniforms,
       sharedMaterialCache: sharedAssemblyCoalesceMats,
       extraGeometries: assemblyCoalescedGeos,
       extraMaterials: assemblyCoalescedMats,
-      bakeProceduralMapsAndLowEmissive: useMacroArtisanJoints,
-      mergeFrontWithDoubleSide: useMacroArtisanJoints,
-      pruneEmptyGroups: true,
+      extraSkeletons: assemblySkeletons,
+      bakeProceduralMapsAndLowEmissive: false,
+      mergeFrontWithDoubleSide: true,
       replacedGeometries: replacedAssemblyGeos,
+      boundingSpherePadM: 0.75,
     })
   }
 
@@ -8780,6 +8930,10 @@ export function assembleNaHangWorld(options: WorldAssemblyOptions): WorldAssembl
       flattenStaticSubtree: true,
     })
   }
+  // Note: async-GLB `tay_watermill_forge.glb` pivot containers (`wheelRotor`, `overshotHardwoodBambooWheel`,
+  // `meshedWoodenGearTrainAndShafts`, `verticalFrameSawAndLogCarriage`, `doubleChamberLeatherBellows`,
+  // `stoneCoalHearthAndChimney`, `camHelveTripHammerAndAnvil`, `cutawayRoofFrontGroup`) are intentionally
+  // omitted here so `pruneEmptyGroups: true` never detaches their empty child animation pivots before GLB hydration.
   for (const pivot of [
     waterwheelNw.namedNodes.wheelRotor,
     waterwheelSe.namedNodes.wheelRotor,
@@ -8791,14 +8945,6 @@ export function assembleNaHangWorld(options: WorldAssemblyOptions): WorldAssembl
     damBuild.namedNodes.radialGateLeaf_1,
     damBuild.namedNodes.radialGateLeaf_2,
     damBuild.namedNodes.radialGateLeaf_3,
-    watermillForgeBuild.namedNodes.wheelRotor,
-    watermillForgeBuild.namedNodes.overshotHardwoodBambooWheel,
-    watermillForgeBuild.namedNodes.meshedWoodenGearTrainAndShafts,
-    watermillForgeBuild.namedNodes.verticalFrameSawAndLogCarriage,
-    watermillForgeBuild.namedNodes.doubleChamberLeatherBellows,
-    watermillForgeBuild.namedNodes.stoneCoalHearthAndChimney,
-    watermillForgeBuild.namedNodes.camHelveTripHammerAndAnvil,
-    watermillForgeBuild.namedNodes.cutawayRoofFrontGroup,
   ]) {
     if (!pivot) continue
     const isWaterwheelRotor =
@@ -8810,6 +8956,76 @@ export function assembleNaHangWorld(options: WorldAssemblyOptions): WorldAssembl
       bakeProceduralMapsAndLowEmissive: useMacroArtisanJoints && isWaterwheelRotor,
     })
   }
+
+  // World-level static InstancedMesh deduplication + 320m spatial sector batching across purely
+  // synchronous procedural structures (strictly excluding async-GLB hero shells, moored boats, and
+  // all animated pivots in `assemblyCoalesceExcludes`). Preserves `setQualityTier` shadow gating!
+  const highOnlyShadowBatchGroup = new THREE.Group()
+  highOnlyShadowBatchGroup.name = 'NaHangWorldHighOnlyShadowBatches'
+  highOnlyShadowBatchGroup.matrixAutoUpdate = false
+  highOnlyShadowBatchGroup.updateMatrix()
+  root.add(highOnlyShadowBatchGroup)
+
+  const highOnlyShadowRootSet = new Set<THREE.Object3D>([
+    hvConductors,
+    courtyardPropsGroup,
+    groundingCollarsGroup,
+    flumeLandingNw,
+    flumeLandingSe,
+    jarSouth.group,
+    beeTeaBuild.group,
+    beeMeadowBuild.group,
+  ])
+  if (jarCafeBuild) highOnlyShadowRootSet.add(jarCafeBuild.group)
+  for (let i = 0; i < placedStructures.length; i++) {
+    const st = placedStructures[i]
+    if (st.category === 'grid_pylon' || Math.hypot(st.worldX, st.worldZ) > 360) {
+      highOnlyShadowRootSet.add(st.group)
+    }
+  }
+
+  const worldBatchableRoots: THREE.Object3D[] = []
+  const addBatchableRoot = (obj: THREE.Object3D | undefined | null): void => {
+    if (obj) worldBatchableRoots.push(obj)
+  }
+  for (let i = 0; i < staticStructureGroups.length; i++) {
+    addBatchableRoot(staticStructureGroups[i])
+  }
+  addBatchableRoot(hvConductors)
+  addBatchableRoot(groundingCollarsGroup)
+  addBatchableRoot(courtyardPropsGroup)
+  addBatchableRoot(flumeLandingNw)
+  addBatchableRoot(flumeLandingSe)
+  addBatchableRoot(fishVig.group)
+  addBatchableRoot(pierBuild.group)
+  addBatchableRoot(langChaiBuild.group)
+  addBatchableRoot(beCaBuild.group)
+  addBatchableRoot(waterwheelNw.group)
+  addBatchableRoot(waterwheelSe.group)
+  addBatchableRoot(jarCafeBuild?.group)
+  addBatchableRoot(jarSouth.group)
+  addBatchableRoot(cayNeuWest.group)
+  addBatchableRoot(cayNeuCamp.group)
+  addBatchableRoot(thoCamBuild.group)
+  addBatchableRoot(daoFestBuild.group)
+  addBatchableRoot(shanTeaBuild.group)
+  addBatchableRoot(beeTeaBuild.group)
+  addBatchableRoot(beeMeadowBuild.group)
+
+  const worldBatchOpts = {
+    excludeObjects: assemblyCoalesceExcludes,
+    protectedMaterials,
+    sharedUniforms,
+    sharedMaterialCache: sharedAssemblyCoalesceMats,
+    extraGeometries: assemblyCoalescedGeos,
+    extraMaterials: assemblyCoalescedMats,
+    replacedGeometries: replacedAssemblyGeos,
+    highOnlyShadowParent: highOnlyShadowBatchGroup,
+    isHighOnlyShadowRoot: (rt: THREE.Object3D) => highOnlyShadowRootSet.has(rt),
+    sectorSizeM: 320,
+  }
+  mergeStaticInstancedMeshesAcrossRoots(root, worldBatchableRoots, worldBatchOpts)
+  batchStaticMeshesBySector(root, worldBatchableRoots, worldBatchOpts)
 
   // Safely dispose pre-coalesced geometries that are no longer referenced by any live mesh in `root`
   if (replacedAssemblyGeos.size > 0) {
@@ -8936,6 +9152,17 @@ export function assembleNaHangWorld(options: WorldAssemblyOptions): WorldAssembl
       }
     }
 
+    // 6b. Explicit 3.5m flora/boulder exclusion pads around Artisan #0 (Hát Then), Artisan #5 (flute child),
+    // and `tay_watermill_stream_weir_pool` so trees/bamboo never clip artisans or grow inside the weir pool!
+    for (let i = 0; i < artisanAndWeirExclusionZones.length; i++) {
+      const ez = artisanAndWeirExclusionZones[i]
+      const dxE = x - ez.x
+      const dzE = z - ez.z
+      if (dxE * dxE + dzE * dzE <= ez.radiusM * ez.radiusM) {
+        return true
+      }
+    }
+
     // 7. Both waterwheel bamboo irrigation flume & riverbank stone basin corridors
     if (
       distSqToSegmentXZ(x, z, wwNwPlace.x, wwNwPlace.z, wwNwPlace.basinWorldX, wwNwPlace.basinWorldZ) <= 5.0 * 5.0 ||
@@ -9055,6 +9282,10 @@ export function assembleNaHangWorld(options: WorldAssemblyOptions): WorldAssembl
         }
       }
     })
+    for (let i = 0; i < assemblySkeletons.length; i++) {
+      assemblySkeletons[i].dispose()
+    }
+    assemblySkeletons.length = 0
     for (let i = 0; i < assemblyCoalescedGeos.length; i++) geometries.add(assemblyCoalescedGeos[i])
     for (let i = 0; i < assemblyCoalescedMats.length; i++) materials.add(assemblyCoalescedMats[i])
     for (const g of geometries) g.dispose()
@@ -9094,6 +9325,7 @@ export function assembleNaHangWorld(options: WorldAssemblyOptions): WorldAssembl
     applyShadowGate(jarSouth.group, allowHighShadows)
     applyShadowGate(beeTeaBuild.group, allowHighShadows)
     applyShadowGate(beeMeadowBuild.group, allowHighShadows)
+    applyShadowGate(highOnlyShadowBatchGroup, allowHighShadows)
     for (let i = 0; i < placedStructures.length; i++) {
       const st = placedStructures[i]
       if (st.category === 'grid_pylon' || Math.hypot(st.worldX, st.worldZ) > 360) {

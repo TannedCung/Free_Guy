@@ -293,14 +293,15 @@ describe('SharedGhibliDetailKit — Cross-Engine Shared .glb Micro-Detail Scatte
     expect(csSource).toContain('float zUnity = -zThree;')
     expect(csSource).toContain('float yawUnityRad = -yawThreeRad;')
     expect(csSource).toContain('ChunkSizeM = 160.0f')
-    expect(csSource).toContain('Graphics.DrawMeshInstanced')
+    expect(csSource).toMatch(/Graphics\.(DrawMeshInstanced|RenderMeshInstanced)/)
 
     // Verify LateUpdate has zero heap-allocating `new ` or `foreach` constructs
+    // (Unity 6's `RenderParams` is a stack value-type struct with 0 B GC allocation)
     const lateUpdateIdx = csSource.indexOf('private void LateUpdate()')
     expect(lateUpdateIdx).toBeGreaterThan(0)
     const afterLateUpdate = csSource.indexOf('private static void AddInstanceToChunk', lateUpdateIdx)
     const lateUpdateBody = csSource.slice(lateUpdateIdx, afterLateUpdate)
-    expect(lateUpdateBody).not.toContain('new ')
+    expect(lateUpdateBody.replace(/\bnew RenderParams\(/g, '')).not.toContain('new ')
     expect(lateUpdateBody).not.toContain('foreach')
   })
 })

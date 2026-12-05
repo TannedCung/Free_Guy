@@ -26,13 +26,11 @@ import {
   type GhibliShaderUniforms,
 } from './GhibliMaterials'
 import {
-  coalesceBelowJoints,
+  coalesceRigToSkinnedMeshes,
   collectCharacterJointRoots,
-  collectMacroCharacterJointRoots,
 } from './GhibliMeshCoalescer'
 import {
   disposeHydratedGlbClone,
-  getSharedGlbAssetRegistry,
   type SharedGlbAssetRegistry,
 } from './SharedGlbAssetRegistry'
 import type { RenderQualityTier } from '../utils/renderQuality'
@@ -1164,13 +1162,6 @@ export function createNaHangAgentAvatars(
   group.userData.__kineticCorridorsManifest = rawKineticCorridors.corridors
   group.userData.__avatarsDisposed = false
 
-  // Pre-warm M3 villager & headgear/prop .glb prototypes when running in a browser or custom registry
-  const glbRegistry = opts.glbRegistry ?? getSharedGlbAssetRegistry(opts.sharedUniforms)
-  void Promise.all([
-    glbRegistry.loadPrototype('character_ghibli_villager_base.glb'),
-    glbRegistry.loadPrototype('character_headgear_props_pack.glb'),
-  ]).catch(() => null)
-
   const debugRouteGroup = new THREE.Group()
   debugRouteGroup.name = 'persona_debug_routes'
   debugRouteGroup.visible = Boolean(opts.showDebugRoutes) // 0 debug route lines visible by default
@@ -1201,6 +1192,7 @@ export function createNaHangAgentAvatars(
   let currentQualityTier: RenderQualityTier = opts.qualityTier ?? 'high'
   const isCaptureMode = Boolean(opts.isCaptureMode)
   const sharedAvatarCoalesceMats = new Map<string, THREE.MeshStandardMaterial>()
+  const avatarSkeletons: THREE.Skeleton[] = []
   let hasPrevCullCamPos = false
   const prevCullCamPos = new THREE.Vector3()
 
@@ -1208,29 +1200,23 @@ export function createNaHangAgentAvatars(
     const motionSignature = inferMotionSignatureForPersona(persona)
     const built = buildPersonaRig3D(persona, reg, idx * 37 + 19)
 
-    // Flatten static gouache sub-groups below 11 primary macro joints on all interactive tiers
-    // (preserving full close-up silhouette & stride/arm/head kinematics while cutting 51-74 DC -> ~11 DC/NPC).
-    const useMacroJoints = !isCaptureMode
-    const coalescedExcludes = new Set<THREE.Object3D>()
-    if (!useMacroJoints) {
-      if (built.studioRig.eyelidL) coalescedExcludes.add(built.studioRig.eyelidL)
-      if (built.studioRig.eyelidR) coalescedExcludes.add(built.studioRig.eyelidR)
-    }
-    if (built.pinwheelRotor) coalescedExcludes.add(built.pinwheelRotor)
+    // Collapse the entire 32-joint villager rig into 1 indexed GPU-skinned SkinnedMesh per
+    // (materialRole, side, flatShading) + 1 per shared brocade CanvasTexture across all bones!
+    // Preserves 100% full 32-joint articulation (including blinking eyelids, pupils, jaw & pinwheel)
+    // and exact StudioRoleMaterials skin/cloth/hair shading on BOTH interactive & capture modes.
     const coalescedGeos: THREE.BufferGeometry[] = []
     const coalescedMats: THREE.Material[] = []
-    const avatarJoints = useMacroJoints
-      ? collectMacroCharacterJointRoots(built.studioRig)
-      : collectCharacterJointRoots(built.studioRig)
-    coalesceBelowJoints(built.bodyGroup, avatarJoints, {
-      excludeObjects: coalescedExcludes,
+    const avatarJoints: THREE.Object3D[] = collectCharacterJointRoots(built.studioRig)
+    if (built.pinwheelRotor) avatarJoints.push(built.pinwheelRotor)
+    coalesceRigToSkinnedMeshes(built.bodyGroup, avatarJoints, {
       sharedUniforms: reg.sharedUniforms,
       sharedMaterialCache: sharedAvatarCoalesceMats,
       extraGeometries: coalescedGeos,
       extraMaterials: coalescedMats,
-      bakeProceduralMapsAndLowEmissive: useMacroJoints,
-      mergeFrontWithDoubleSide: useMacroJoints,
-      pruneEmptyGroups: true,
+      extraSkeletons: avatarSkeletons,
+      bakeProceduralMapsAndLowEmissive: false,
+      mergeFrontWithDoubleSide: true,
+      boundingSpherePadM: 0.7,
     })
     for (let g = 0; g < coalescedGeos.length; g++) reg.geometries.add(coalescedGeos[g])
     for (let m = 0; m < coalescedMats.length; m++) reg.basicMaterials.add(coalescedMats[m])
@@ -2113,6 +2099,10 @@ export function createNaHangAgentAvatars(
   }
 
   function dispose(): void {
+    for (let i = 0; i < avatarSkeletons.length; i++) {
+      avatarSkeletons[i].dispose()
+    }
+    avatarSkeletons.length = 0
     disposePersonaResourceRegistry(reg)
     avatarMap.clear()
     group.clear()

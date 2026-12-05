@@ -395,11 +395,16 @@ function appendOrganicPuffToChunk(
     const uy = posAttr.getY(i)
     const uz = posAttr.getZ(i)
 
-    // Asymmetric Kazuo Oga cumulus-leaf silhouette breakup (flat-ish underside, billowy upper lobes)
-    const n1 = sampleCpuGouacheFbm(ux * 1.45 + puffSeed * 3.7, uz * 1.45 - puffSeed * 2.3)
-    const n2 = sampleCpuGouacheFbm(uy * 1.8 - puffSeed * 1.9, (ux + uz) * 1.2 + 5.1)
-    const lobe = 0.82 + n1 * 0.34 + (n2 - 0.5) * 0.22
-    const undersideFlatten = uy < -0.15 ? 0.74 : 1.05
+    // Scalloped Kazuo Oga foliage-tuft silhouette breakup (distinct leaf-cluster scallops, flat-ish shaded underside)
+    const n1 = sampleCpuGouacheFbm(ux * 1.65 + puffSeed * 3.7, uz * 1.65 - puffSeed * 2.3)
+    const n2 = sampleCpuGouacheFbm(uy * 2.1 - puffSeed * 1.9, (ux + uz) * 1.45 + 5.1)
+    const az = Math.atan2(uz, ux)
+    const elev = Math.asin(Math.max(-1, Math.min(1, uy)))
+    const scallop =
+      Math.sin(az * 5.0 + puffSeed * 2.7 + elev * 2.4) * 0.11 +
+      Math.cos(az * 8.0 - puffSeed * 4.1 - elev * 3.2) * 0.065
+    const lobe = 0.78 + n1 * 0.34 + (n2 - 0.5) * 0.24 + scallop * (0.55 + 0.45 * Math.cos(elev))
+    const undersideFlatten = uy < -0.12 ? 0.68 : 1.04
 
     const px = offsetX + ux * radiusX * lobe
     const py = offsetY + uy * radiusY * lobe * undersideFlatten
@@ -495,8 +500,9 @@ function finalizeNormalTransferredCrownGeometry(
 }
 
 /**
- * Archetype (a): Lush Tropical Broadleaf Canopy (`Chò chỉ / Nghiến`) — 9 to 10 asymmetric puffs.
- * Base crown width ~11.2m at scale 1.0 so scales 1.0..1.95 produce lush 11m-22m overlapping canopies!
+ * Archetype (a): Lush Tropical Broadleaf Canopy (`Chò chỉ / Nghiến`) — 14 billowing asymmetric puffs.
+ * Expanded ~1.44x wider in XZ (~17m base width at scale 1.0) so scales 1.24..2.22 produce grand
+ * 21m-38m overlapping Studio Ghibli Totoro / Mononoke canopies with ~45% fewer GPU tree instances!
  */
 function buildBroadleafCrownGeometry(
   variant: 'cho_chi_wide' | 'nghien_tall'
@@ -504,70 +510,86 @@ function buildBroadleafCrownGeometry(
   const chunk = createEmptyChunk()
 
   if (variant === 'cho_chi_wide') {
-    // 9 asymmetrically massed spreading banyan / Chò chỉ canopy puffs (~11.4m diameter at scale 1.0)
+    // 14 tiered scalloped banyan / Chò chỉ leaf-tuft clusters (grand billowing horizontal umbrella clouds)
     const puffs: ReadonlyArray<readonly [number, number, number, number, number, number, number]> =
       [
-        [0.0, 7.6, 0.0, 3.45, 2.55, 3.35, 0.08],
-        [-2.65, 6.65, 1.05, 3.05, 2.25, 2.95, -0.04],
-        [2.75, 6.8, -0.85, 3.15, 2.35, 2.9, 0.05],
-        [0.65, 6.45, 2.75, 2.95, 2.15, 2.85, -0.05],
-        [-0.95, 6.55, -2.65, 3.0, 2.2, 2.85, 0.03],
-        [-3.15, 5.65, -1.55, 2.55, 1.9, 2.5, -0.09],
-        [2.95, 5.75, 1.9, 2.65, 1.95, 2.55, -0.06],
-        [-1.15, 8.65, -0.55, 2.65, 2.05, 2.5, 0.12],
-        [1.45, 8.4, 0.95, 2.45, 1.95, 2.4, 0.1],
+        // Upper sunlit crown clusters
+        [0.0, 8.35, 0.0, 4.1, 2.25, 3.95, 0.12],
+        [-2.08, 9.05, -0.78, 3.12, 1.78, 2.98, 0.15],
+        [2.22, 8.75, 1.22, 2.98, 1.68, 2.84, 0.13],
+        // Mid-tier spreading bough canopies forming a continuous undulating canopy blanket
+        [-4.1, 7.05, 1.65, 3.68, 1.86, 3.55, -0.02],
+        [4.25, 7.22, -1.36, 3.82, 1.94, 3.54, 0.06],
+        [1.08, 6.82, 4.24, 3.54, 1.8, 3.4, -0.04],
+        [-1.5, 6.95, -4.1, 3.6, 1.82, 3.44, 0.04],
+        // Outer scalloped perimeter & lower-skirt sub-tufts (eliminate lollipop gaps between neighboring trees)
+        [-5.65, 5.95, -2.38, 2.88, 1.52, 2.76, -0.09],
+        [5.4, 6.08, 2.8, 3.0, 1.58, 2.86, -0.06],
+        [-2.65, 5.85, 4.82, 2.72, 1.44, 2.62, -0.1],
+        [3.1, 6.12, -4.52, 2.78, 1.48, 2.68, -0.05],
+        [-4.95, 7.62, 0.22, 2.62, 1.5, 2.52, 0.04],
+        [4.82, 7.72, 0.94, 2.54, 1.46, 2.46, 0.07],
+        [0.22, 9.75, 0.36, 2.42, 1.38, 2.34, 0.17],
       ]
     puffs.forEach((p, idx) => {
       appendOrganicPuffToChunk(chunk, p[0], p[1], p[2], p[3], p[4], p[5], idx + 1.3, p[6])
     })
-    return finalizeNormalTransferredCrownGeometry(chunk, new THREE.Vector3(0, 6.6, 0))
+    return finalizeNormalTransferredCrownGeometry(chunk, new THREE.Vector3(0, 7.0, 0))
   }
 
-  // 10 asymmetrically massed emergent highland Nghiến canopy puffs (~10.4m diameter at scale 1.0)
+  // 14 tiered emergent highland Nghiến canopy clusters with grand billowing outer leaf clouds
   const tallPuffs: ReadonlyArray<
     readonly [number, number, number, number, number, number, number]
   > = [
-    [0.0, 9.2, 0.0, 2.95, 2.65, 2.9, 0.1],
-    [-2.15, 8.25, 1.15, 2.7, 2.3, 2.6, 0.02],
-    [2.25, 8.4, -0.95, 2.75, 2.35, 2.65, 0.06],
-    [0.55, 7.9, 2.35, 2.55, 2.15, 2.5, -0.04],
-    [-0.8, 8.05, -2.25, 2.6, 2.2, 2.45, -0.02],
-    [-2.55, 6.65, -0.95, 2.45, 2.0, 2.3, -0.09],
-    [2.4, 6.75, 1.4, 2.45, 2.0, 2.35, -0.07],
-    [0.2, 6.35, -1.8, 2.25, 1.85, 2.2, -0.11],
-    [-0.65, 10.45, -0.3, 2.35, 1.95, 2.25, 0.14],
-    [1.05, 10.1, 0.65, 2.1, 1.8, 2.1, 0.11],
+    [0.0, 9.85, 0.0, 3.58, 2.25, 3.5, 0.12],
+    [-3.28, 8.6, 1.75, 3.34, 1.9, 3.22, 0.03],
+    [3.42, 8.78, -1.46, 3.4, 1.94, 3.25, 0.07],
+    [0.88, 8.18, 3.58, 3.16, 1.8, 3.08, -0.03],
+    [-1.24, 8.32, -3.44, 3.22, 1.84, 3.04, -0.01],
+    [-4.16, 6.82, -1.52, 3.02, 1.68, 2.86, -0.09],
+    [3.95, 6.95, 2.2, 3.02, 1.7, 2.92, -0.07],
+    [0.36, 6.52, -3.0, 2.8, 1.56, 2.7, -0.11],
+    [-1.1, 11.05, -0.5, 2.86, 1.66, 2.76, 0.15],
+    [1.68, 10.68, 1.02, 2.58, 1.54, 2.56, 0.12],
+    [-4.3, 8.02, 0.22, 2.42, 1.42, 2.32, 0.01],
+    [4.16, 8.18, 0.94, 2.36, 1.4, 2.28, 0.04],
+    [-2.04, 7.12, 3.72, 2.32, 1.36, 2.24, -0.06],
+    [0.22, 11.75, 0.15, 2.12, 1.24, 2.06, 0.18],
   ]
   tallPuffs.forEach((p, idx) => {
     appendOrganicPuffToChunk(chunk, p[0], p[1], p[2], p[3], p[4], p[5], idx + 11.7, p[6])
   })
-  return finalizeNormalTransferredCrownGeometry(chunk, new THREE.Vector3(0, 8.1, 0))
+  return finalizeNormalTransferredCrownGeometry(chunk, new THREE.Vector3(0, 8.45, 0))
 }
 
 /**
- * Archetype (b): Flowering *Hoa Ban* / *Muồng Hoàng Yến* Accent Crown — 9 airy puffs (~9.2m wide).
+ * Archetype (b): Flowering *Hoa Ban* / *Muồng Hoàng Yến* Accent Crown — 13 airy tiered blossom clusters.
  */
 function buildFloweringCrownGeometry(): THREE.BufferGeometry {
   const chunk = createEmptyChunk()
   const puffs: ReadonlyArray<readonly [number, number, number, number, number, number, number]> = [
-    [0.0, 6.1, 0.0, 2.55, 1.8, 2.45, 0.12],
-    [-2.05, 5.5, 0.8, 2.2, 1.6, 2.05, 0.04],
-    [2.15, 5.6, -0.7, 2.25, 1.65, 2.1, 0.08],
-    [0.55, 5.25, 2.05, 2.05, 1.55, 2.0, -0.03],
-    [-0.7, 5.35, -1.95, 2.1, 1.58, 2.05, 0.02],
-    [-2.25, 4.7, -1.15, 1.8, 1.38, 1.75, -0.08],
-    [2.05, 4.8, 1.4, 1.85, 1.42, 1.8, -0.06],
-    [-0.8, 6.85, -0.35, 1.95, 1.5, 1.85, 0.15],
-    [1.05, 6.65, 0.7, 1.8, 1.42, 1.75, 0.13],
+    [0.0, 6.55, 0.0, 2.72, 1.52, 2.6, 0.13],
+    [-2.72, 5.8, 1.08, 2.44, 1.34, 2.28, 0.04],
+    [2.84, 5.9, -0.95, 2.48, 1.38, 2.34, 0.08],
+    [0.76, 5.52, 2.72, 2.32, 1.28, 2.22, -0.03],
+    [-0.95, 5.65, -2.58, 2.34, 1.32, 2.26, 0.02],
+    [-3.34, 4.92, -1.58, 1.98, 1.14, 1.88, -0.08],
+    [3.1, 5.02, 1.9, 2.04, 1.18, 1.94, -0.06],
+    [-1.08, 7.3, -0.5, 2.06, 1.24, 1.96, 0.16],
+    [1.38, 7.08, 0.95, 1.94, 1.18, 1.86, 0.14],
+    [-3.6, 5.58, 0.12, 1.76, 1.04, 1.68, 0.02],
+    [3.48, 5.68, 0.7, 1.72, 1.02, 1.66, 0.06],
+    [-1.38, 5.18, 3.02, 1.68, 0.98, 1.64, -0.05],
+    [1.58, 5.3, -2.9, 1.72, 1.02, 1.66, 0.01],
   ]
   puffs.forEach((p, idx) => {
     appendOrganicPuffToChunk(chunk, p[0], p[1], p[2], p[3], p[4], p[5], idx + 24.5, p[6])
   })
-  return finalizeNormalTransferredCrownGeometry(chunk, new THREE.Vector3(0, 5.6, 0))
+  return finalizeNormalTransferredCrownGeometry(chunk, new THREE.Vector3(0, 5.9, 0))
 }
 
 /**
- * Low-poly LOD1 normal-transferred canopy builders (`IcosahedronGeometry(1.0, 0)`, 40-60 tris vs 720-800 in LOD0).
+ * Low-poly LOD1 normal-transferred canopy builders matched 1:1 in silhouette width to expanded LOD0 crowns.
  */
 function buildBroadleafCrownLod1Geometry(
   variant: 'cho_chi_wide' | 'nghien_tall'
@@ -576,38 +598,38 @@ function buildBroadleafCrownLod1Geometry(
   if (variant === 'cho_chi_wide') {
     const puffs: ReadonlyArray<readonly [number, number, number, number, number, number, number]> =
       [
-        [0.0, 7.2, 0.0, 4.9, 2.9, 4.7, 0.08],
-        [-2.1, 6.3, 0.8, 3.6, 2.3, 3.5, -0.04],
-        [2.2, 6.5, -0.6, 3.6, 2.4, 3.4, 0.05],
+        [0.0, 7.35, 0.0, 7.05, 3.55, 6.75, 0.08],
+        [-3.05, 6.35, 1.15, 5.2, 2.85, 5.05, -0.04],
+        [3.18, 6.55, -0.88, 5.2, 2.95, 4.92, 0.05],
       ]
     puffs.forEach((p, idx) => {
       appendOrganicPuffToChunk(chunk, p[0], p[1], p[2], p[3], p[4], p[5], idx + 1.3, p[6], 1)
     })
-    return finalizeNormalTransferredCrownGeometry(chunk, new THREE.Vector3(0, 6.6, 0))
+    return finalizeNormalTransferredCrownGeometry(chunk, new THREE.Vector3(0, 6.75, 0))
   }
   const tallPuffs: ReadonlyArray<
     readonly [number, number, number, number, number, number, number]
   > = [
-    [0.0, 8.7, 0.0, 4.1, 3.1, 4.0, 0.1],
-    [-1.6, 7.6, 0.9, 3.3, 2.4, 3.2, 0.02],
-    [1.7, 7.8, -0.8, 3.3, 2.5, 3.2, 0.06],
+    [0.0, 8.95, 0.0, 5.98, 3.78, 5.84, 0.1],
+    [-2.35, 7.75, 1.32, 4.82, 2.96, 4.68, 0.02],
+    [2.48, 7.95, -1.16, 4.82, 3.06, 4.68, 0.06],
   ]
   tallPuffs.forEach((p, idx) => {
     appendOrganicPuffToChunk(chunk, p[0], p[1], p[2], p[3], p[4], p[5], idx + 11.7, p[6], 1)
   })
-  return finalizeNormalTransferredCrownGeometry(chunk, new THREE.Vector3(0, 8.1, 0))
+  return finalizeNormalTransferredCrownGeometry(chunk, new THREE.Vector3(0, 8.3, 0))
 }
 
 function buildFloweringCrownLod1Geometry(): THREE.BufferGeometry {
   const chunk = createEmptyChunk()
   const puffs: ReadonlyArray<readonly [number, number, number, number, number, number, number]> = [
-    [0.0, 5.8, 0.0, 3.85, 2.15, 3.65, 0.1],
-    [1.4, 5.3, 0.6, 2.9, 1.75, 2.8, -0.02],
+    [0.0, 5.95, 0.0, 4.85, 2.52, 4.6, 0.1],
+    [1.76, 5.42, 0.76, 3.66, 2.06, 3.54, -0.02],
   ]
   puffs.forEach((p, idx) => {
     appendOrganicPuffToChunk(chunk, p[0], p[1], p[2], p[3], p[4], p[5], idx + 24.5, p[6], 1)
   })
-  return finalizeNormalTransferredCrownGeometry(chunk, new THREE.Vector3(0, 5.6, 0))
+  return finalizeNormalTransferredCrownGeometry(chunk, new THREE.Vector3(0, 5.75, 0))
 }
 
 function buildBambooLeafCrownLod1Geometry(): THREE.BufferGeometry {
@@ -695,45 +717,69 @@ function buildSculptedTreeTrunkGeometry(height: number, baseRadius: number): THR
     }
   }
 
-  // Main trunk sunk -0.65m into terrain so steep slopes never expose floating trunk bases
+  // Main trunk sunk -0.65m into terrain with buttress root fins & visible forked interior boughs
   appendCurvedBranch(
     new THREE.Vector3(0, -0.65, 0),
-    new THREE.Vector3(0.16, height * 0.45, -0.1),
-    new THREE.Vector3(-0.06, height * 0.86, 0.08),
-    baseRadius,
-    baseRadius * 0.48,
-    7,
-    6
+    new THREE.Vector3(0.22, height * 0.42, -0.14),
+    new THREE.Vector3(-0.08, height * 0.82, 0.10),
+    baseRadius * 1.12,
+    baseRadius * 0.50,
+    8,
+    7
   )
 
-  // Three forked primary limbs reaching up into the foliage puffs
-  appendCurvedBranch(
-    new THREE.Vector3(0.04, height * 0.62, -0.02),
-    new THREE.Vector3(-0.9, height * 0.82, 0.42),
-    new THREE.Vector3(-1.75, height * 0.98, 0.78),
-    baseRadius * 0.46,
-    baseRadius * 0.2,
-    5,
-    4
-  )
-  appendCurvedBranch(
-    new THREE.Vector3(0.02, height * 0.66, 0.02),
-    new THREE.Vector3(1.0, height * 0.84, -0.42),
-    new THREE.Vector3(1.85, height * 1.0, -0.65),
-    baseRadius * 0.44,
-    baseRadius * 0.19,
-    5,
-    4
-  )
-  appendCurvedBranch(
-    new THREE.Vector3(-0.02, height * 0.7, 0.04),
-    new THREE.Vector3(0.28, height * 0.88, 0.92),
-    new THREE.Vector3(0.45, height * 1.02, 1.6),
-    baseRadius * 0.4,
-    baseRadius * 0.18,
-    5,
-    4
-  )
+  // 4 flared tropical buttress roots gripping slopes naturally
+  for (let br = 0; br < 4; br++) {
+    const ba = br * (Math.PI * 0.5) + 0.38
+    const bx = Math.cos(ba)
+    const bz = Math.sin(ba)
+    appendCurvedBranch(
+      new THREE.Vector3(bx * baseRadius * 0.25, height * 0.24, bz * baseRadius * 0.25),
+      new THREE.Vector3(bx * baseRadius * 1.25, height * 0.04, bz * baseRadius * 1.25),
+      new THREE.Vector3(bx * baseRadius * 2.15, -0.65, bz * baseRadius * 2.15),
+      baseRadius * 0.34,
+      baseRadius * 0.18,
+      4,
+      3
+    )
+  }
+
+  // 4 primary spreading interior limbs + secondary sub-forks supporting grander billowing Ghibli canopies
+  const limbs: ReadonlyArray<[THREE.Vector3, THREE.Vector3, THREE.Vector3, number]> = [
+    [
+      new THREE.Vector3(0.05, height * 0.54, -0.02),
+      new THREE.Vector3(-1.42, height * 0.76, 0.64),
+      new THREE.Vector3(-2.9, height * 0.94, 1.28),
+      0.52,
+    ],
+    [
+      new THREE.Vector3(0.02, height * 0.58, 0.02),
+      new THREE.Vector3(1.52, height * 0.78, -0.64),
+      new THREE.Vector3(3.0, height * 0.96, -1.04),
+      0.5,
+    ],
+    [
+      new THREE.Vector3(-0.02, height * 0.62, 0.04),
+      new THREE.Vector3(0.42, height * 0.82, 1.42),
+      new THREE.Vector3(0.76, height * 0.98, 2.75),
+      0.46,
+    ],
+    [
+      new THREE.Vector3(-0.04, height * 0.60, -0.04),
+      new THREE.Vector3(-0.58, height * 0.80, -1.35),
+      new THREE.Vector3(-1.12, height * 0.96, -2.62),
+      0.44,
+    ],
+  ]
+  for (const [p0, p1, p2, rFrac] of limbs) {
+    appendCurvedBranch(p0, p1, p2, baseRadius * rFrac, baseRadius * 0.16, 5, 4)
+    // Secondary fork off the limb midpoint so open canopy undersides read as real branched trees
+    const forkMid = new THREE.Vector3().lerpVectors(p1, p2, 0.35)
+    const sideDir = new THREE.Vector3(-p2.z, 0, p2.x).normalize()
+    const forkCtrl = forkMid.clone().addScaledVector(sideDir, 0.72).add(new THREE.Vector3(0, 0.45, 0))
+    const forkTip = forkMid.clone().addScaledVector(sideDir, 1.38).add(new THREE.Vector3(0, 0.78, 0))
+    appendCurvedBranch(forkMid, forkCtrl, forkTip, baseRadius * (rFrac * 0.55), baseRadius * 0.11, 4, 3)
+  }
 
   const geom = new THREE.BufferGeometry()
   geom.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
@@ -746,7 +792,8 @@ function buildSculptedTreeTrunkGeometry(height: number, baseRadius: number): THR
 
 /**
  * Archetype (c): Graceful Feathered Bamboo Clumps (`Tre / Nứa`):
- *  - 8 arched segmented culms with node rings + 9 normal-transferred feathery leaf-spray puffs!
+ *  - 10 gracefully arching segmented culms with distinct node rings + drooping feathery hanging leaf sprays
+ *    distributed along the upper 55% of each arching culm (ZERO toothpick-and-pancake silhouettes!).
  */
 function buildBambooGeometries(): {
   culmGeometry: THREE.BufferGeometry
@@ -757,17 +804,59 @@ function buildBambooGeometries(): {
   const uvs: number[] = []
   const indices: number[] = []
 
-  const culmCount = 8
+  const culmCount = 10
   const radialSegs = 6
-  const heightSegs = 8
+  const heightSegs = 10
 
   const leafChunk = createEmptyChunk()
 
+  const appendFeatheryLeafSpray = (
+    originX: number,
+    originY: number,
+    originZ: number,
+    dirX: number,
+    dirZ: number,
+    lengthM: number,
+    widthM: number,
+    droopM: number,
+    toneShift: number
+  ): void => {
+    const sideX = -dirZ
+    const sideZ = dirX
+    const segs = 3
+    const baseV = leafChunk.positions.length / 3
+    for (let s = 0; s <= segs; s++) {
+      const t = s / segs
+      const reach = t * lengthM
+      const drop = t * t * droopM
+      const halfW = widthM * Math.sin(Math.max(0.08, t) * Math.PI) * (1.0 - t * 0.18)
+      const cx = originX + dirX * reach
+      const cy = originY - drop + Math.sin(t * Math.PI) * 0.14
+      const cz = originZ + dirZ * reach
+      // Left, center-spine, right vertices for delicate curved hanging leaf frond
+      leafChunk.positions.push(
+        cx - sideX * halfW, cy - halfW * 0.24, cz - sideZ * halfW,
+        cx, cy + halfW * 0.10, cz,
+        cx + sideX * halfW, cy - halfW * 0.24, cz + sideZ * halfW
+      )
+      leafChunk.normals.push(0, 1, 0, 0, 1, 0, 0, 1, 0)
+      leafChunk.uvs.push(0, t, 0.5, t, 1, t)
+      leafChunk.meta.push(1.0, 0.5, toneShift, 1.0, 0.5, toneShift + 0.04, 1.0, 0.5, toneShift)
+    }
+    for (let s = 0; s < segs; s++) {
+      const r0 = baseV + s * 3
+      const r1 = r0 + 3
+      // frondCanopyMaterial is already THREE.DoubleSide; single-sided winding avoids 2x wasted back-face tris
+      leafChunk.indices.push(r0, r1, r0 + 1, r0 + 1, r1, r1 + 1)
+      leafChunk.indices.push(r0 + 1, r1 + 1, r0 + 2, r0 + 2, r1 + 1, r1 + 2)
+    }
+  }
+
   for (let k = 0; k < culmCount; k++) {
-    const angle = (k / culmCount) * Math.PI * 2 + (k % 2) * 0.24
-    const baseDist = 0.28 + (k % 3) * 0.2
-    const culmH = 7.4 + (k % 3) * 1.15
-    const archReach = 2.05 + (k % 2) * 0.78
+    const angle = (k / culmCount) * Math.PI * 2 + (k % 3) * 0.22
+    const baseDist = 0.22 + (k % 3) * 0.22
+    const culmH = 7.6 + (k % 4) * 0.95
+    const archReach = 2.65 + (k % 3) * 0.72
 
     const dirX = Math.cos(angle)
     const dirZ = Math.sin(angle)
@@ -775,14 +864,15 @@ function buildBambooGeometries(): {
 
     for (let j = 0; j <= heightSegs; j++) {
       const t = j / heightSegs
-      const arch = t * t * archReach
+      // Graceful parabolic arch that droops gently at the slender tip
+      const arch = Math.pow(t, 1.85) * archReach
       const cx = dirX * (baseDist + arch)
-      const cy = -0.45 + t * culmH - t * t * 0.52
+      const cy = -0.5 + t * culmH - Math.pow(t, 2.7) * 1.35
       const cz = dirZ * (baseDist + arch)
 
-      // Subtle bamboo node ring bulge at each segment joint
-      const nodeBulge = j > 0 && j < heightSegs ? 1.12 : 1.0
-      const rad = 0.095 * (1.0 - t * 0.6) * nodeBulge
+      // Distinct bamboo node ring bulge at each segment joint
+      const nodeBulge = j > 0 && j < heightSegs ? 1.16 : 1.0
+      const rad = 0.112 * (1.0 - t * 0.76) * nodeBulge
 
       for (let i = 0; i <= radialSegs; i++) {
         const a = (i / radialSegs) * Math.PI * 2
@@ -805,25 +895,49 @@ function buildBambooGeometries(): {
       }
     }
 
-    // Add feathery layered bamboo leaf spray puffs along upper arched culms (8 outer + 1 crown top = 9 puffs)
-    const tipX = dirX * (baseDist + archReach * 0.88)
-    const tipY = culmH * 0.84
-    const tipZ = dirZ * (baseDist + archReach * 0.88)
-    appendOrganicPuffToChunk(
-      leafChunk,
-      tipX,
-      tipY,
-      tipZ,
-      2.05,
-      1.02,
-      1.95,
-      30.0 + k * 2.1,
-      ((k % 3) - 1) * 0.06
-    )
+    // Feathery hanging leaf sprays at 3 staggered nodes along upper 55% of each arching culm
+    const nodeFracs = [0.58, 0.78, 0.95]
+    for (let ni = 0; ni < nodeFracs.length; ni++) {
+      const nt = nodeFracs[ni]
+      const nArch = Math.pow(nt, 1.85) * archReach
+      const nx = dirX * (baseDist + nArch)
+      const ny = -0.5 + nt * culmH - Math.pow(nt, 2.7) * 1.35
+      const nz = dirZ * (baseDist + nArch)
+      const sprayCount = ni === 2 ? 4 : 3
+      for (let si = 0; si < sprayCount; si++) {
+        const fanAng = angle + (si - (sprayCount - 1) * 0.5) * 0.68 + ni * 0.35
+        const fx = Math.cos(fanAng)
+        const fz = Math.sin(fanAng)
+        const len = 1.65 + (ni === 1 ? 0.45 : 0.15) + ((k + si) % 3) * 0.22
+        const wid = 0.52 + ((k + ni) % 2) * 0.16
+        const droop = 0.95 + ni * 0.32 + (si % 2) * 0.25
+        appendFeatheryLeafSpray(
+          nx,
+          ny,
+          nz,
+          fx,
+          fz,
+          len,
+          wid,
+          droop,
+          ((k + ni + si) % 3 - 1) * 0.06
+        )
+      }
+      // Small airy scalloped leaf tuft tucked at node base for rich mid-distance silhouette density
+      appendOrganicPuffToChunk(
+        leafChunk,
+        nx + dirX * 0.45,
+        ny - 0.18,
+        nz + dirZ * 0.45,
+        0.95,
+        0.58,
+        0.92,
+        30.0 + k * 3.1 + ni * 1.7,
+        ((k + ni) % 3 - 1) * 0.05,
+        1
+      )
+    }
   }
-
-  // Central upper feathery plume puff (total = 9 puffs)
-  appendOrganicPuffToChunk(leafChunk, 0.0, 7.85, 0.0, 2.35, 1.15, 2.35, 49.3, 0.1)
 
   const culmGeometry = new THREE.BufferGeometry()
   culmGeometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
@@ -834,7 +948,7 @@ function buildBambooGeometries(): {
 
   const leafCrownGeometry = finalizeNormalTransferredCrownGeometry(
     leafChunk,
-    new THREE.Vector3(0, 6.5, 0)
+    new THREE.Vector3(0, 6.2, 0)
   )
 
   return { culmGeometry, leafCrownGeometry }
@@ -1667,6 +1781,8 @@ function createPainterlyCanopyMaterial(
     sssColorHex?: string
     sunlitRimHex?: string
     sssStrength?: number
+    /** When true, preserves unflipped upward-transferred vertex normals on DoubleSide back faces (0-diff bamboo -50% tris). */
+    keepUnflippedBackfaceNormal?: boolean
   }
 ): THREE.MeshStandardMaterial {
   const mat = new THREE.MeshStandardMaterial({
@@ -1680,12 +1796,13 @@ function createPainterlyCanopyMaterial(
 
   const swayScale = options.swayScale ?? 1.0
   const isBlossom = options.isBlossom ?? false
+  const keepUnflippedBackfaceNormal = options.keepUnflippedBackfaceNormal ?? false
   const sssHex = options.sssColorHex ?? (isBlossom ? '#ffe6f0' : '#c8eb59')
   const rimHex = options.sunlitRimHex ?? (isBlossom ? '#fff7fb' : '#b8dc56')
   const sssStrength = options.sssStrength ?? (isBlossom ? 0.30 : 0.44)
 
   mat.customProgramCacheKey = () =>
-    `nahang_painterly_canopy_v7_${isBlossom ? 'blossom' : 'leaf'}_${options.doubleSided ? '2s' : '1s'}`
+    `nahang_painterly_canopy_v7_${isBlossom ? 'blossom' : 'leaf'}_${options.doubleSided ? '2s' : '1s'}${keepUnflippedBackfaceNormal ? '_nf' : ''}`
 
   mat.onBeforeCompile = (shader: THREE.WebGLProgramParametersWithUniforms) => {
     bindSharedGhibliUniforms(shader.uniforms, sharedUniforms)
@@ -1820,6 +1937,17 @@ function createPainterlyCanopyMaterial(
         `
       )
       .replace(
+        '#include <normal_fragment_begin>',
+        keepUnflippedBackfaceNormal
+          ? /* glsl */ `
+          #include <normal_fragment_begin>
+          // Preserve upward-transferred canopy normal on DoubleSide back faces (matches explicit back-face tris 1:1!)
+          normal = normalize( vNormal );
+          nonPerturbedNormal = normal;
+          `
+          : '#include <normal_fragment_begin>'
+      )
+      .replace(
         '#include <color_fragment>',
         /* glsl */ `
         #include <color_fragment>
@@ -1854,7 +1982,11 @@ function createPainterlyCanopyMaterial(
         '#include <opaque_fragment>',
         /* glsl */ `
         {
-          vec3 normalW = normalize(vGhibliWorldNormal) * (gl_FrontFacing ? 1.0 : -1.0);
+          ${
+            keepUnflippedBackfaceNormal
+              ? 'vec3 normalW = normalize(vGhibliWorldNormal);'
+              : 'vec3 normalW = normalize(vGhibliWorldNormal) * (gl_FrontFacing ? 1.0 : -1.0);'
+          }
           float contactAO = clamp(vCrownMeta.x, 0.0, 1.0);
           float rimExposure = clamp(vCrownMeta.y, 0.0, 1.0);
           vec3 sunDir = normalize(uSunDirection);
@@ -2787,10 +2919,12 @@ function buildDefaultMeadowClearings(
       grassDensity: 1.2,
     },
     {
+      // Centered on actual `tay_homestead_west_4` ridge saddle so the forested NW slope behind
+      // the spillway chute stays clothed in continuous natural forest canopy!
       id: 'nw_foothill_homestead_clearing',
-      center: [-310 * sx, -110 * sz],
-      innerRadiusM: 42 * scaleR,
-      outerRadiusM: 74 * scaleR,
+      center: [-438 * sx, -268 * sz],
+      innerRadiusM: 28 * scaleR,
+      outerRadiusM: 52 * scaleR,
       grassDensity: 1.15,
     },
   ]
@@ -2950,8 +3084,8 @@ function buildCanopySunbeamAnchors(
   ): void => {
     for (let i = 0; i < list.length; i++) {
       const it = list[i]
-      const crownY = it.y + baseCrownY * it.scaleY
-      const crownRadiusM = baseCrownRadiusM * it.scaleXZ
+      const crownY = Math.min(it.y + 16.5, it.y + baseCrownY * it.scaleY)
+      const crownRadiusM = Math.min(12.6, baseCrownRadiusM * it.scaleXZ)
       const { marginBand } = evaluateClearingFactor(it.x, it.z, clearings)
       const roadDist = terrain.getRoadDistance?.(it.x, it.z) ?? 999.0
       const pathBonus = roadDist >= 10.0 && roadDist <= 42.0 ? 0.34 : 0.0
@@ -3725,10 +3859,11 @@ export function createNaHangForestsAndMeadows(
   const maxGrassTufts = options.maxGrassTufts ?? defaultMaxGrassTufts
 
   // Upgraded multi-hue Kazuo Oga Northern Vietnam botanical palette in linear space
-  const colLimeGold = new THREE.Color('#b8dc56')
-  const colSpringCanopy = new THREE.Color('#84c74c')
-  const colLushEmerald = new THREE.Color('#469e4d')
-  const colCoolViridian = new THREE.Color('#2b855d')
+  const colLimeGold = new THREE.Color('#a9d44e')
+  const colSpringCanopy = new THREE.Color('#6db846')
+  const colLushEmerald = new THREE.Color('#3b8f48')
+  const colCoolViridian = new THREE.Color('#247551')
+  const colDeepCanopyViridian = new THREE.Color('#1d5e43')
   const colSauSauAmber = new THREE.Color('#e8b442')
   const colSauSauCopper = new THREE.Color('#db8d3a')
   const colBambooJade = new THREE.Color('#54bd64')
@@ -3847,14 +3982,60 @@ export function createNaHangForestsAndMeadows(
   const spanZ = halfD * 2.0
 
   // 1. Halton (2, 3) Quasi-Random Multi-Tier Vietnamese Tropical Forest, Bamboo & Banana Grove Placement
-  //    Replaces ~31% of generic lower-valley broadleaf trees (< 82m, village margins, stream/river banks,
-  //    paddy outer corners, and road embankments) with ~1,450 clumping Vietnamese Banana Groves (`Chuối`)
-  //    and ~560 Bamboo Clumps (`Tre / Bương`), while keeping flooded *Nà* paddies 100% tree-free!
-  const treeCandidates = 16500
-  const maxTotalTrees = 3300
-  const maxBambooClumps = 560
+  //    Uses spatial minimum-spacing Poisson filtering + ~1.75x-1.95x wider billowing multi-lobe canopies
+  //    so ~45% fewer broadleaf GPU instances weave into a denser, continuous *Totoro*/*Mononoke* forest
+  //    blanket while keeping roads, village courtyards, stilt houses, ponds, and flooded paddies cleanly clear!
+  const treeCandidates = 22000
+  const maxBroadleafTrees = 1020
+  const maxFloweringTrees = 95
+  const maxBambooClumps = 480
   const targetBananaClumps = 1450
+  const maxTotalTrees = maxBroadleafTrees + maxFloweringTrees + maxBambooClumps + targetBananaClumps
   let totalTreesPlaced = 0
+
+  // O(1) spatial hash grid enforcing organic minimum spacing between canopy trees (fewer overlapping trunks,
+  // fuller continuous overlapping canopy blanket, ~45% fewer GPU draw/shadow instances!)
+  const canopyGridCellM = 14.0
+  const canopyGrid = new Map<number, number[]>()
+  const canopyPtsX: number[] = []
+  const canopyPtsZ: number[] = []
+  const canopyPtsR: number[] = []
+
+  const isTooCloseToCanopyTree = (x: number, z: number, reqSpacingM: number): boolean => {
+    const cx = Math.floor(x / canopyGridCellM)
+    const cz = Math.floor(z / canopyGridCellM)
+    for (let dx = -1; dx <= 1; dx++) {
+      for (let dz = -1; dz <= 1; dz++) {
+        const key = (cx + dx + 2048) * 4096 + (cz + dz + 2048)
+        const bucket = canopyGrid.get(key)
+        if (!bucket) continue
+        for (let i = 0; i < bucket.length; i++) {
+          const pIdx = bucket[i]
+          const dX = x - canopyPtsX[pIdx]
+          const dZ = z - canopyPtsZ[pIdx]
+          const minD = Math.max(reqSpacingM, canopyPtsR[pIdx])
+          if (dX * dX + dZ * dZ < minD * minD) return true
+        }
+      }
+    }
+    return false
+  }
+
+  const recordCanopyTree = (x: number, z: number, spacingM: number): void => {
+    const pIdx = canopyPtsX.length
+    canopyPtsX.push(x)
+    canopyPtsZ.push(z)
+    canopyPtsR.push(spacingM)
+    const cx = Math.floor(x / canopyGridCellM)
+    const cz = Math.floor(z / canopyGridCellM)
+    const key = (cx + 2048) * 4096 + (cz + 2048)
+    let bucket = canopyGrid.get(key)
+    if (!bucket) {
+      bucket = []
+      canopyGrid.set(key, bucket)
+    }
+    bucket.push(pIdx)
+  }
 
   for (let idx = 1; idx <= treeCandidates && totalTreesPlaced < maxTotalTrees; idx++) {
     const x = -halfW + halton(idx, 2) * spanX
@@ -3883,7 +4064,7 @@ export function createNaHangForestsAndMeadows(
     const biome = terrain.getBiomeSample(x, z)
     // Reject bare concrete spillway chute, rockfill dam slope, gravel pads, and built courtyards
     if (biome.built > 0.16 || biome.rock > 0.54) continue
-    if (biome.ndvi < 0.38 || (biome.ndvi < 0.44 && biome.forest < 0.38)) continue
+    if (biome.ndvi < 0.36 || (biome.ndvi < 0.42 && biome.forest < 0.36)) continue
 
     const { clearingOpenness, marginBand } = evaluateClearingFactor(x, z, clearings)
     if (clearingOpenness > 0.62) continue
@@ -3915,7 +4096,7 @@ export function createNaHangForestsAndMeadows(
     // (c) Graceful Feathered Bamboo Clumps (`Tre / Bương / Nứa`) along riverbanks, stream gorges, island coves & grove margins
     if (
       (nearTailraceBank || nearReservoirBank || marginBand > 0.38 || nearPaddyOuterMargin) &&
-      h1 > 0.54 &&
+      h1 > 0.56 &&
       slope < 0.48 &&
       bambooLeafList.length < maxBambooClumps
     ) {
@@ -3924,15 +4105,19 @@ export function createNaHangForestsAndMeadows(
       continue
     }
 
-    // (d) Clumping Vietnamese Banana Groves (`Bụi Chuối`) in village margins, road embankments, stream banks & paddy corners
+    // (d) Clumping Vietnamese Banana Groves (`Bụi Chuối`) — strictly sheltered riverbanks, paddy edges,
+    //     or forested grove margins (never lonely isolated palms on bare open hillsides!)
+    const shelteredBananaNiche =
+      nearTailraceBank ||
+      nearPaddyOuterMargin ||
+      (marginBand > 0.34 && biome.forest > 0.24) ||
+      (nearRoadEmbankment && biome.forest > 0.26) ||
+      (inLowerMoistValley && bananaGroveFbm > 0.56 && biome.forest > 0.28)
     if (
-      (nearTailraceBank ||
-        marginBand > 0.28 ||
-        nearRoadEmbankment ||
-        nearPaddyOuterMargin ||
-        (inLowerMoistValley && bananaGroveFbm > 0.52)) &&
+      shelteredBananaNiche &&
+      clearingOpenness < 0.42 &&
       hTrop > 0.44 &&
-      slope < 0.46 &&
+      slope < 0.38 &&
       bananaFrondList.length < targetBananaClumps
     ) {
       pushBananaClump(x, y, z, yaw, tiltX, tiltZ, h1, h2)
@@ -3945,9 +4130,13 @@ export function createNaHangForestsAndMeadows(
       (marginBand > 0.32 || (forestAffinity > 0.45 && h2 > 0.86)) &&
       h1 > 0.54 &&
       slope < 0.46 &&
-      floweringList.length < 210
+      roadDist >= 12.2 &&
+      floweringList.length < maxFloweringTrees &&
+      !isTooCloseToCanopyTree(x, z, 12.6) &&
+      isClearOfWaterAndStructures(terrain, x, z, 5.0, 12.0, courtyards)
     ) {
-      const sc = 1.02 + h2 * 0.54 // ~9.5m-14.4m wide blossom crown
+      const edgeTaper = Math.min(1.0, Math.max(0.8, (roadDist - 10.5) / 10.0))
+      const sc = (1.15 + h2 * 0.58) * edgeTaper // ~12m-19m wide blossom crown
       const isHoaBan = h2 > 0.36
       if (isHoaBan) {
         _tmpColor.copy(colHoaBan).lerp(colHoaBanIvory, Math.max(0.0, (h1 - 0.45) * 0.65))
@@ -3962,7 +4151,7 @@ export function createNaHangForestsAndMeadows(
         tiltX,
         tiltZ,
         scaleXZ: sc,
-        scaleY: sc,
+        scaleY: sc * (0.94 + h1 * 0.14),
         r: _tmpColor.r,
         g: _tmpColor.g,
         b: _tmpColor.b,
@@ -3976,18 +4165,23 @@ export function createNaHangForestsAndMeadows(
         tiltX,
         tiltZ,
         scaleXZ: sc,
-        scaleY: sc,
+        scaleY: sc * (0.94 + h1 * 0.14),
         r: _tmpColor2.r,
         g: _tmpColor2.g,
         b: _tmpColor2.b,
       })
+      recordCanopyTree(x, z, 12.6)
       totalTreesPlaced++
       continue
     }
 
-    // (a) Dense Interlocking Tropical Broadleaf Groves (`Chò chỉ / Nghiến`) — replacing ~32% of generic
-    //     temperate broadleaf placements in lower valleys (< 82m), cove/stream margins & embankments with Banana & Bamboo!
-    if (forestAffinity > 0.44 && h1 < Math.min(0.95, (forestAffinity - 0.32) * 1.45)) {
+    // (a) Dense Interlocking Tropical Broadleaf Groves (`Chò chỉ / Nghiến`) — fewer, grander overlapping canopies!
+    const currentBroadleafCount = broadleafAList.length + broadleafBList.length
+    if (
+      currentBroadleafCount < maxBroadleafTrees &&
+      forestAffinity > 0.42 &&
+      h1 < Math.min(0.95, (forestAffinity - 0.30) * 1.48)
+    ) {
       const inTropicalBananaZone =
         inLowerMoistValley || nearReservoirBank || marginBand > 0.16 || roadDist <= 30.0
       if (inTropicalBananaZone && slope < 0.48 && bananaFrondList.length < targetBananaClumps) {
@@ -4007,21 +4201,36 @@ export function createNaHangForestsAndMeadows(
         }
       }
 
-      // Generous 1.0x..1.92x scale -> 10.5m..21.8m wide overlapping multi-puff canopies!
-      const sc = 1.0 + Math.min(0.92, (forestAffinity - 0.44) * 0.82 + h2 * 0.52)
+      // Keep oversized billowing canopies cleanly off roads, courtyards, stilt houses, ponds & hero landmarks
+      if (roadDist < 13.8) continue
+      const reqSpacingM = marginBand > 0.22 ? 12.2 : 13.4
+      if (isTooCloseToCanopyTree(x, z, reqSpacingM)) continue
+      if (!isClearOfWaterAndStructures(terrain, x, z, 5.2, 13.4, courtyards)) continue
+
+      // Taper crown radius gently near road/clearing margins so grand canopies frame villages without swallowing them
+      const roadEdgeFactor = Math.min(1.0, Math.max(0.76, (roadDist - 12.0) / 12.0))
+      const clearingEdgeFactor = 1.0 - Math.max(0.0, clearingOpenness - 0.22) * 0.42
+      const edgeTaper = Math.min(roadEdgeFactor, clearingEdgeFactor)
+
+      // Grand 1.24x..2.22x scale on 1.44x expanded crown geometry (~1.75x-1.95x wider overall -> 21m..38m crowns!)
+      const rawScaleXZ = 1.24 + Math.min(0.98, (forestAffinity - 0.42) * 0.86 + h2 * 0.56)
+      const scaleXZ = rawScaleXZ * edgeTaper
+      // Organic undulating forest canopy height variation (broad umbrella silhouette, zero spiky lollipops)
+      const scaleY = (1.06 + Math.min(0.64, (forestAffinity - 0.42) * 0.48 + h1 * 0.36)) * (0.88 + 0.12 * edgeTaper)
       const tallVariant = h2 + slope * 0.3 > 0.58
 
-      // Multi-hue Kazuo Oga botanical tapestry: lime-gold tops, lush emerald midtones, cool viridian depth,
-      // plus warm golden-amber Northern Vietnam *Sau sau* (Liquidambar formosana) accent crowns!
+      // Rich Studio Ghibli *Totoro*/*Mononoke* emerald & viridian forest tapestry with sunlit crests
       const sauSauRoll = hash11(idx * 5.47 + 91.3)
-      if (sauSauRoll > 0.91 && (marginBand > 0.18 || y - terrain.tailraceWaterY > 18.0)) {
+      if (sauSauRoll > 0.93 && (marginBand > 0.18 || y - terrain.tailraceWaterY > 18.0)) {
         _tmpColor.copy(colSauSauAmber).lerp(colSauSauCopper, h2 * 0.55)
-      } else if (h1 > 0.72) {
-        _tmpColor.copy(colSpringCanopy).lerp(colLimeGold, 0.32 + h2 * 0.52)
-      } else if (h1 > 0.34) {
-        _tmpColor.copy(colLushEmerald).lerp(colSpringCanopy, 0.28 + h2 * 0.52)
+      } else if (h1 > 0.76) {
+        _tmpColor.copy(colSpringCanopy).lerp(colLimeGold, 0.25 + h2 * 0.45)
+      } else if (h1 > 0.40) {
+        _tmpColor.copy(colLushEmerald).lerp(colSpringCanopy, 0.22 + h2 * 0.46)
+      } else if (h1 > 0.16) {
+        _tmpColor.copy(colLushEmerald).lerp(colCoolViridian, 0.38 + (1.0 - h2) * 0.44)
       } else {
-        _tmpColor.copy(colLushEmerald).lerp(colCoolViridian, 0.38 + (1.0 - h2) * 0.42)
+        _tmpColor.copy(colCoolViridian).lerp(colDeepCanopyViridian, 0.35 + (1.0 - h2) * 0.45)
       }
 
       _tmpColor2.copy(colWarmTimber).lerp(colDarkTimber, h2 * 0.55)
@@ -4033,14 +4242,15 @@ export function createNaHangForestsAndMeadows(
         yaw,
         tiltX,
         tiltZ,
-        scaleXZ: sc,
-        scaleY: sc * (0.92 + h1 * 0.2),
+        scaleXZ,
+        scaleY,
         r: _tmpColor.r,
         g: _tmpColor.g,
         b: _tmpColor.b,
       }
       const trunkEntry: InstanceTransformColor = {
         ...entry,
+        scaleXZ: scaleXZ * 0.88,
         r: _tmpColor2.r,
         g: _tmpColor2.g,
         b: _tmpColor2.b,
@@ -4053,6 +4263,7 @@ export function createNaHangForestsAndMeadows(
         broadleafAList.push(entry)
         trunkAList.push(trunkEntry)
       }
+      recordCanopyTree(x, z, reqSpacingM)
       totalTreesPlaced++
     }
   }
@@ -4093,25 +4304,25 @@ export function createNaHangForestsAndMeadows(
       if (biome.built > 0.16 || biome.rock > 0.48 || biome.ndvi < 0.28) continue
 
       const { clearingOpenness, marginBand } = evaluateClearingFactor(x, z, clearings)
-      // Allow banana groves along sunlit homestead garden edges (up to clearingOpenness 0.80)
-      if (clearingOpenness > 0.80) continue
+      // Keep banana groves clustered in sheltered moist niches & forest edges — never lonely on bare open hillsides!
+      if (clearingOpenness > 0.48 || slope > 0.38) continue
 
       const grovePatch = sampleCpuGouacheFbm(x * 0.032 - 6.1, z * 0.032 + 4.8)
-      const nearStreamOrRiver = y < terrain.tailraceWaterY + 22.0 || nearCoveShore
-      const nearLaneEmbankment = roadDist <= 30.0
+      const nearStreamOrRiver = y < terrain.tailraceWaterY + 18.0 || nearCoveShore
+      const nearLaneEmbankment = roadDist <= 26.0 && biome.forest > 0.24
       const nearPaddyCorner = paddySigned >= -15.0 && paddySigned <= -3.25
-      const nearVillageEdge =
-        marginBand > 0.18 || (clearingOpenness > 0.16 && clearingOpenness <= 0.80)
+      const nearVillageEdge = marginBand > 0.24 && biome.forest > 0.22
+      if (!nearStreamOrRiver && !nearPaddyCorner && biome.forest < 0.26) continue
 
       const habitatScore =
-        grovePatch * 0.62 +
+        grovePatch * 0.58 +
         (nearStreamOrRiver ? 0.34 : 0.0) +
-        (nearLaneEmbankment ? 0.30 : 0.0) +
+        (nearLaneEmbankment ? 0.26 : 0.0) +
         (nearPaddyCorner ? 0.44 : 0.0) +
-        (nearVillageEdge ? 0.36 : 0.0)
+        (nearVillageEdge ? 0.32 : 0.0)
       const h1 = hash11(seedIdx * 2.13 + 7.9)
       const h2 = hash11(seedIdx * 3.87 + 31.4)
-      if (habitatScore < 0.38 || h1 > Math.min(0.95, (habitatScore - 0.24) * 1.65)) continue
+      if (habitatScore < 0.42 || h1 > Math.min(0.95, (habitatScore - 0.26) * 1.65)) continue
 
       const yaw = h1 * Math.PI * 2.0
       const tiltX = (h2 - 0.5) * 0.08
@@ -4742,6 +4953,7 @@ export function createNaHangForestsAndMeadows(
     isBlossom: false,
     doubleSided: true,
     swayScale: 1.25,
+    keepUnflippedBackfaceNormal: true,
   })
   const bananaFrondMaterial = createPainterlyCanopyMaterial(sharedUniforms, {
     name: 'NaHangVietnameseBananaFrondGouache',
