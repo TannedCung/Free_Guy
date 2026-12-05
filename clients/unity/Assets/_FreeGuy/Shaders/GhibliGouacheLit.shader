@@ -2,15 +2,33 @@ Shader "FreeGuy/GhibliGouacheLit"
 {
     Properties
     {
-        _BaseMap ("Palette Atlas", 2D) = "white" {}
+        _BaseMap ("Palette Atlas / Base Color", 2D) = "white" {}
         [MainColor] _BaseColor ("Tint Color", Color) = (1, 1, 1, 1)
-        _Roughness ("Matte Roughness (>= 0.74)", Range(0.74, 1.0)) = 0.84
-        _Metallic ("Metallic (<= 0.08)", Range(0.0, 0.08)) = 0.02
+        _Roughness ("Roughness Factor", Range(0.0, 1.0)) = 0.84
+        _Metallic ("Metallic Factor", Range(0.0, 1.0)) = 0.02
         _BrushScale ("Brush Grain Scale", Range(0.05, 3.0)) = 0.48
         _BrushStrength ("Brush Grain Strength", Range(0.0, 0.25)) = 0.07
         _UseVertexColorAlbedo ("1 = Vertex Color RGB is Albedo, 0 = Vertex Color R is AO", Float) = 1.0
         _EmissiveWindowWarmth ("Nocturnal Window Glow", Range(0.0, 5.0)) = 2.2
         _CraftMatIdOverride ("Craft Mat ID Override (<0=UV2.y, 0.85=Skin, 0.90=CharCloth/Fauna, 0.94=Hair)", Float) = -1.0
+
+        // AAA Embedded PBR Properties (SRP Batcher compatible, active when _UseAaaPbr > 0.5)
+        _UseAaaPbr ("1 = AAA Embedded PBR Textures", Float) = 0.0
+        _BumpMap ("Normal Map (glTF RGB)", 2D) = "bump" {}
+        _BumpScale ("Normal Scale", Float) = 1.0
+        _HasBumpMap ("1 = Sample Normal Map", Float) = 0.0
+        _MetallicGlossMap ("ORM Map (R=AO, G=Roughness, B=Metallic)", 2D) = "white" {}
+        _HasOrmMap ("1 = Sample ORM Map", Float) = 0.0
+        _OcclusionMap ("Separate Occlusion Map (R)", 2D) = "white" {}
+        _HasOcclusionMap ("1 = Sample Separate Occlusion Map", Float) = 0.0
+        _OcclusionStrength ("Occlusion Strength", Range(0.0, 1.0)) = 1.0
+        _EmissionMap ("Emission Map", 2D) = "white" {}
+        [HDR] _EmissionColor ("Emission Color", Color) = (0, 0, 0, 1)
+        _HasEmissionMap ("1 = Sample Emission Map", Float) = 0.0
+        _AlphaClip ("1 = Alpha Cutout (MASK)", Float) = 0.0
+        _Cutoff ("Alpha Cutoff", Range(0.0, 1.0)) = 0.5
+        _AuxUvChannel ("0 = UV0, 1 = UV1 for Normal/ORM/Occlusion", Float) = 0.0
+        [Enum(UnityEngine.Rendering.CullMode)] _Cull ("Cull Mode", Float) = 2
     }
     SubShader
     {
@@ -20,6 +38,10 @@ Shader "FreeGuy/GhibliGouacheLit"
         #include "Includes/GhibliLighting.hlsl"
 
         TEXTURE2D(_BaseMap); SAMPLER(sampler_BaseMap);
+        TEXTURE2D(_BumpMap); SAMPLER(sampler_BumpMap);
+        TEXTURE2D(_MetallicGlossMap); SAMPLER(sampler_MetallicGlossMap);
+        TEXTURE2D(_OcclusionMap); SAMPLER(sampler_OcclusionMap);
+        TEXTURE2D(_EmissionMap); SAMPLER(sampler_EmissionMap);
 
         #if defined(UNITY_INSTANCING_ENABLED) || defined(UNITY_PROCEDURAL_INSTANCING_ENABLED) || defined(UNITY_STEREO_INSTANCING_ENABLED)
             UNITY_INSTANCING_BUFFER_START(Props)
@@ -33,6 +55,7 @@ Shader "FreeGuy/GhibliGouacheLit"
             float4 _BaseColor;
         #endif
             float4 _BaseMap_ST;
+            float4 _EmissionColor;
             float _Roughness;
             float _Metallic;
             float _BrushScale;
@@ -40,6 +63,17 @@ Shader "FreeGuy/GhibliGouacheLit"
             float _UseVertexColorAlbedo;
             float _EmissiveWindowWarmth;
             float _CraftMatIdOverride;
+            float _UseAaaPbr;
+            float _BumpScale;
+            float _HasBumpMap;
+            float _HasOrmMap;
+            float _HasOcclusionMap;
+            float _OcclusionStrength;
+            float _HasEmissionMap;
+            float _AlphaClip;
+            float _Cutoff;
+            float _AuxUvChannel;
+            float _Cull;
         CBUFFER_END
 
         #if !defined(UNITY_INSTANCING_ENABLED) && !defined(UNITY_PROCEDURAL_INSTANCING_ENABLED) && !defined(UNITY_STEREO_INSTANCING_ENABLED)
@@ -48,7 +82,7 @@ Shader "FreeGuy/GhibliGouacheLit"
 
         float3 ApplyGhibliVertexWindSway(float3 positionOS, float4 color, float2 uv2)
         {
-            if (_UseVertexColorAlbedo > 0.5)
+            if (_UseVertexColorAlbedo > 0.5 || _UseAaaPbr > 0.5)
             {
                 return positionOS;
             }
@@ -324,6 +358,7 @@ Shader "FreeGuy/GhibliGouacheLit"
         {
             Name "ForwardLit"
             Tags { "LightMode"="UniversalForward" }
+            Cull [_Cull]
 
             HLSLPROGRAM
             #pragma target 3.0
@@ -338,6 +373,7 @@ Shader "FreeGuy/GhibliGouacheLit"
             {
                 float4 positionOS : POSITION;
                 float3 normalOS   : NORMAL;
+                float4 tangentOS  : TANGENT;
                 float2 uv         : TEXCOORD0;
                 float2 uv2        : TEXCOORD1;
                 float4 color      : COLOR;
@@ -349,6 +385,7 @@ Shader "FreeGuy/GhibliGouacheLit"
                 float4 positionCS : SV_POSITION;
                 float3 positionWS : TEXCOORD0;
                 float3 normalWS   : TEXCOORD1;
+                float4 tangentWS  : TEXCOORD4;
                 float2 uv         : TEXCOORD2;
                 float2 uv2        : TEXCOORD3;
                 float4 vcol       : COLOR;
@@ -366,19 +403,161 @@ Shader "FreeGuy/GhibliGouacheLit"
                 OUT.positionCS = posInputs.positionCS;
                 OUT.positionWS = posInputs.positionWS;
                 OUT.normalWS = TransformObjectToWorldNormal(IN.normalOS);
+                float tanLenSq = dot(IN.tangentOS.xyz, IN.tangentOS.xyz);
+                if (tanLenSq > 1e-4)
+                {
+                    float3 tanWS = TransformObjectToWorldDir(IN.tangentOS.xyz);
+                    float signW = (IN.tangentOS.w < 0.0 ? -1.0 : 1.0) * GetOddNegativeScale();
+                    OUT.tangentWS = float4(tanWS, signW);
+                }
+                else
+                {
+                    OUT.tangentWS = float4(0.0, 0.0, 0.0, 0.0);
+                }
                 OUT.uv = TRANSFORM_TEX(IN.uv, _BaseMap);
                 OUT.uv2 = IN.uv2;
                 OUT.vcol = IN.color;
                 return OUT;
             }
 
-            half4 frag(Varyings IN) : SV_Target
+            float3 PerturbAaaNormalWS(float3 nWS, float4 tangentWS, float3 posWS, float2 uv, half3 normalTS)
+            {
+                float3 T;
+                float3 B;
+                float tanLenSq = dot(tangentWS.xyz, tangentWS.xyz);
+                if (tanLenSq > 1e-4)
+                {
+                    T = normalize(tangentWS.xyz - nWS * dot(tangentWS.xyz, nWS));
+                    B = cross(nWS, T) * tangentWS.w;
+                }
+                else
+                {
+                    // Screen-space cotangent frame fallback for GLB meshes without pre-baked vertex tangents
+                    float3 dp1 = ddx(posWS);
+                    float3 dp2 = ddy(posWS);
+                    float2 duv1 = ddx(uv);
+                    float2 duv2 = ddy(uv);
+                    float3 dp2perp = cross(dp2, nWS);
+                    float3 dp1perp = cross(nWS, dp1);
+                    T = dp2perp * duv1.x + dp1perp * duv2.x;
+                    B = dp2perp * duv1.y + dp1perp * duv2.y;
+                    float invMax = rsqrt(max(dot(T, T), dot(B, B)) + 1e-8);
+                    T *= invMax;
+                    B *= invMax;
+                }
+                return normalize(T * (float)normalTS.x + B * (float)normalTS.y + nWS * (float)normalTS.z);
+            }
+
+            half4 frag(Varyings IN, bool isFrontFace : SV_IsFrontFace) : SV_Target
             {
                 UNITY_SETUP_INSTANCE_ID(IN);
                 float4 instTint = GHIBLI_GET_BASE_COLOR();
-                half3 texCol = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, IN.uv).rgb;
+                half4 baseSample = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, IN.uv);
+                half3 texCol = baseSample.rgb;
                 float3 nWS = normalize(IN.normalWS);
+                if (!isFrontFace && _Cull < 0.5)
+                {
+                    nWS = -nWS;
+                }
                 float dayF = GhibliSafeDayFactor();
+
+                // 0. AAA Embedded PBR Material Path (preserves glTF BaseColor, Normal, ORM, Emissive, AlphaClip & DoubleSided!)
+                if (_UseAaaPbr > 0.5)
+                {
+                    if (_AlphaClip > 0.5)
+                    {
+                        clip((float)baseSample.a * instTint.a - _Cutoff);
+                    }
+
+                    float2 auxUv = (_AuxUvChannel > 0.5) ? IN.uv2 : IN.uv;
+                    if (_HasBumpMap > 0.5 && abs(_BumpScale) > 1e-4)
+                    {
+                        half4 rawNorm = SAMPLE_TEXTURE2D(_BumpMap, sampler_BumpMap, auxUv);
+                        // glTFast loads embedded PNG/JPEG normal maps as standard tangent-space RGB (not DXT5nm)
+                        half3 normalTS = UnpackNormalRGB(rawNorm, (half)_BumpScale);
+                        nWS = PerturbAaaNormalWS(nWS, IN.tangentWS, IN.positionWS, auxUv, normalTS);
+                    }
+
+                    half ao = 1.0h;
+                    half roughness = (half)saturate(_Roughness);
+                    half metallic = (half)saturate(_Metallic);
+                    if (_HasOrmMap > 0.5)
+                    {
+                        half3 orm = SAMPLE_TEXTURE2D(_MetallicGlossMap, sampler_MetallicGlossMap, auxUv).rgb;
+                        ao = lerp(1.0h, orm.r, (half)_OcclusionStrength);
+                        roughness = saturate(orm.g * (half)_Roughness);
+                        metallic = saturate(orm.b * (half)_Metallic);
+                    }
+                    if (_HasOcclusionMap > 0.5)
+                    {
+                        half occ = SAMPLE_TEXTURE2D(_OcclusionMap, sampler_OcclusionMap, auxUv).r;
+                        ao = min(ao, lerp(1.0h, occ, (half)_OcclusionStrength));
+                    }
+
+                    half3 baseAlbedo = texCol * (half3)instTint.rgb * max(0.32h, ao);
+                    half craftMatId = (_CraftMatIdOverride >= 0.0) ? (half)_CraftMatIdOverride : 0.0h;
+                    bool isCharOrFauna = (craftMatId >= 0.80h);
+
+                    float4 shadowCoord = TransformWorldToShadowCoord(IN.positionWS);
+                    half shadowAtten = MainLightRealtimeShadow(shadowCoord);
+
+                    // Keep Kazuo Oga warm sunlight / cool teal shadow harmony with gentle paper grain so baked calligraphy & fur stay crisp
+                    float unusedCloudAtten;
+                    half3 lit = EvaluateGhibliGouacheLightingRole(
+                        baseAlbedo * (1.0h - metallic * 0.65h),
+                        nWS,
+                        IN.positionWS,
+                        shadowAtten,
+                        (half)_BrushScale,
+                        (half)(_BrushStrength * 0.25),
+                        0.0h,
+                        unusedCloudAtten);
+
+                    lit += EvaluateGhibliAdditionalLights(baseAlbedo, nWS, IN.positionWS);
+
+                    // Physically grounded dielectric & metallic specular sheen + sky reflection fallback
+                    float3 sunDir = GhibliResolveSunDir();
+                    half3 sunCol = GhibliResolveSunColor();
+                    float3 viewDir = normalize(_WorldSpaceCameraPos.xyz - IN.positionWS);
+                    float3 halfVec = normalize(sunDir + viewDir);
+                    float ndh = saturate(dot(nWS, halfVec));
+                    float ndv = saturate(dot(nWS, viewDir));
+                    float smoothness = saturate(1.0 - (float)roughness);
+                    float specExp = lerp(6.0, 96.0, smoothness * smoothness);
+                    float specLobe = pow(max(ndh, 0.0001), specExp) * saturate(dot(nWS, sunDir) * 0.8 + 0.2) * saturate((float)shadowAtten * 0.75 + 0.25);
+                    half3 f0 = lerp(half3(0.04h, 0.04h, 0.04h), baseAlbedo, metallic);
+                    float fresnel = pow(1.0 - ndv, 4.0);
+                    half3 skyRefl = lerp(GhibliResolveSkyHorizon(), GhibliResolveSkyZenith(), (half)saturate(nWS.y * 0.5 + 0.5));
+                    float specEnergy = lerp(0.14, 0.85, smoothness) * (0.28 + 0.72 * dayF);
+                    lit += f0 * sunCol * (half)(specLobe * specEnergy * 1.45);
+                    lit += lerp(f0, half3(1.0h, 1.0h, 1.0h), (half)fresnel) * skyRefl * (half)(smoothness * (0.10 + 0.42 * (float)metallic) * (0.35 + 0.65 * dayF));
+
+                    if (isCharOrFauna)
+                    {
+                        float sunSide = saturate(dot(nWS, sunDir) * 0.55 + 0.45);
+                        float charRim = pow(1.0 - ndv, 2.6) * (0.38 + 0.62 * sunSide);
+                        lit += lerp(GhibliResolveSkyHorizon(), sunCol, 0.64h) * (half)(charRim * lerp(0.08, 0.18, dayF));
+                    }
+
+                    lit = SoftGouacheHighlightRollOff(lit);
+
+                    // Preserved glTF Emissive (lanterns, warm stilt-house windows, hearth coals, boat nav lamps!)
+                    half3 emFactor = (half3)_EmissionColor.rgb;
+                    if (dot(emFactor, half3(1.0h, 1.0h, 1.0h)) > 0.001h)
+                    {
+                        half3 emTex = (_HasEmissionMap > 0.5)
+                            ? SAMPLE_TEXTURE2D(_EmissionMap, sampler_EmissionMap, IN.uv).rgb
+                            : half3(1.0h, 1.0h, 1.0h);
+                        float nocturnalGlow = (_FreeGuyAtmosphereExtra.w > 0.5)
+                            ? saturate(_FreeGuyAtmosphereExtra.x)
+                            : saturate(1.12 - dayF * 1.35);
+                        float emBoost = 1.0 + nocturnalGlow * max(0.85, _EmissiveWindowWarmth * 0.55);
+                        lit += emTex * emFactor * (half)emBoost;
+                    }
+
+                    lit = ApplyGhibliAerialPerspective(lit, IN.positionWS);
+                    return half4(lit, 1.0h);
+                }
 
                 // 1. High-altitude 3D sculpted cumulus cloud ring (y > 265m):
                 //    Kazuo Oga 2-tone ivory cauliflower dome + periwinkle shadow belly + solar rim lining!
@@ -612,6 +791,7 @@ Shader "FreeGuy/GhibliGouacheLit"
         {
             Name "ShadowCaster"
             Tags { "LightMode"="ShadowCaster" }
+            Cull [_Cull]
             ZWrite On
             ZTest LEqual
             ColorMask 0
@@ -630,6 +810,7 @@ Shader "FreeGuy/GhibliGouacheLit"
             {
                 float4 positionOS : POSITION;
                 float3 normalOS   : NORMAL;
+                float2 uv         : TEXCOORD0;
                 float2 uv2        : TEXCOORD1;
                 float4 color      : COLOR;
                 UNITY_VERTEX_INPUT_INSTANCE_ID
@@ -638,6 +819,7 @@ Shader "FreeGuy/GhibliGouacheLit"
             struct Varyings
             {
                 float4 positionCS : SV_POSITION;
+                float2 uv         : TEXCOORD0;
                 UNITY_VERTEX_INPUT_INSTANCE_ID
             };
 
@@ -656,12 +838,18 @@ Shader "FreeGuy/GhibliGouacheLit"
             #endif
                 float4 posCS = TransformWorldToHClip(ApplyShadowBias(posWS, normWS, lightDirWS));
                 OUT.positionCS = ApplyShadowClamping(posCS);
+                OUT.uv = TRANSFORM_TEX(IN.uv, _BaseMap);
                 return OUT;
             }
 
             half4 ShadowFrag(Varyings IN) : SV_Target
             {
                 UNITY_SETUP_INSTANCE_ID(IN);
+                if (_AlphaClip > 0.5)
+                {
+                    half alpha = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, IN.uv).a * (half)GHIBLI_GET_BASE_COLOR().a;
+                    clip((float)alpha - _Cutoff);
+                }
                 return 0;
             }
             ENDHLSL
@@ -671,6 +859,7 @@ Shader "FreeGuy/GhibliGouacheLit"
         {
             Name "DepthOnly"
             Tags { "LightMode"="DepthOnly" }
+            Cull [_Cull]
             ZWrite On
             ColorMask R
 
@@ -683,6 +872,7 @@ Shader "FreeGuy/GhibliGouacheLit"
             struct Attributes
             {
                 float4 positionOS : POSITION;
+                float2 uv         : TEXCOORD0;
                 float2 uv2        : TEXCOORD1;
                 float4 color      : COLOR;
                 UNITY_VERTEX_INPUT_INSTANCE_ID
@@ -691,6 +881,7 @@ Shader "FreeGuy/GhibliGouacheLit"
             struct Varyings
             {
                 float4 positionCS : SV_POSITION;
+                float2 uv         : TEXCOORD0;
                 UNITY_VERTEX_INPUT_INSTANCE_ID
             };
 
@@ -701,12 +892,18 @@ Shader "FreeGuy/GhibliGouacheLit"
                 UNITY_TRANSFER_INSTANCE_ID(IN, OUT);
                 float3 swayedOS = ApplyGhibliVertexWindSway(IN.positionOS.xyz, IN.color, IN.uv2);
                 OUT.positionCS = TransformObjectToHClip(swayedOS);
+                OUT.uv = TRANSFORM_TEX(IN.uv, _BaseMap);
                 return OUT;
             }
 
             half DepthFrag(Varyings IN) : SV_Target
             {
                 UNITY_SETUP_INSTANCE_ID(IN);
+                if (_AlphaClip > 0.5)
+                {
+                    half alpha = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, IN.uv).a * (half)GHIBLI_GET_BASE_COLOR().a;
+                    clip((float)alpha - _Cutoff);
+                }
                 return IN.positionCS.z;
             }
             ENDHLSL
