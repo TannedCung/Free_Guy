@@ -18,6 +18,10 @@ const rawGhibliKitBase =
   (import.meta.env.VITE_ASSET_BASE_URL ? `${ASSET_BASE_URL}/ghibli-kit` : '/ghibli-kit')
 export const GHIBLI_KIT_BASE_URL = stripTrailingSlashes(rawGhibliKitBase)
 
+export const VRM_HERO_SAMPLE_URL =
+  (import.meta.env.VITE_VRM_HERO_URL as string | undefined)?.trim() ||
+  '/vrm/VRM1_Constraint_Twist_Sample.vrm'
+
 export const UNITY_BUILD_BASE_URL = stripTrailingSlashes(
   (import.meta.env.VITE_UNITY_BUILD_BASE_URL as string | undefined) ||
     (import.meta.env.VITE_ASSET_BASE_URL ? `${ASSET_BASE_URL}/unity-build` : '/unity-build'),
