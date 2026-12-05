@@ -230,3 +230,100 @@ def test_unity_csharp_nw_wing_mole_and_training_walls_contracts() -> None:
     )
     assert region_spec.cached_blueprint_json == "packages/regions/na_hang/nahang_blueprint.json"
     assert (REPO_ROOT / region_spec.cached_blueprint_json).exists()
+
+
+def test_nw_spillway_slope_copernicus_dem_fidelity_and_rockcut_forest_masks(
+    compiled_bundle,
+) -> None:
+    import json
+
+    from tools.gis_to_unity.compile_region import sample_grid_bicubic_south_first
+    from tools.gis_to_unity.projection import GeoProjector, WarpAxisConfig
+
+    manifest, heights_m, splat_0, splat_1, _, scatter = compiled_bundle
+    world_w = manifest.meta.world_width_m
+    world_d = manifest.meta.world_depth_m
+
+    spec = RegionSpecYaml.model_validate(
+        yaml.safe_load(NA_HANG_SPEC.read_text(encoding="utf-8"))
+    )
+    bp = json.loads((REPO_ROOT / spec.cached_blueprint_json).read_text(encoding="utf-8"))
+    proj_u = GeoProjector(
+        center_lat=spec.center_lat,
+        center_lon=spec.center_lon,
+        world_width_m=spec.world_width_m,
+        world_depth_m=spec.world_depth_m,
+        mode=spec.projection_mode,
+        warp_x=WarpAxisConfig(**spec.warp_x.model_dump()),
+        warp_z=WarpAxisConfig(**spec.warp_z.model_dump()),
+    )
+    warp_x_rh = proj_u.warp_x
+    warp_z_rh = WarpAxisConfig(
+        rc=-spec.warp_z.rc,
+        s_inner=spec.warp_z.s_inner,
+        s_outer=spec.warp_z.s_outer,
+        knee_m=spec.warp_z.knee_m,
+        offset_m=-spec.warp_z.offset_m,
+    )
+    real_w = float(bp["meta"]["real_width_m"])
+    real_d = float(bp["meta"]["real_depth_m"])
+    dem_core = np.asarray(bp["copernicus_dem"]["core_elev_m"], dtype=np.float32)
+    res_y = spec.hydraulics.reservoir_water_y
+    tail_y = spec.hydraulics.tailrace_water_y
+
+    def raw_dem_y(x_u: float, z_u: float) -> float:
+        rx = warp_x_rh.unwarp(x_u)
+        rz_s = warp_z_rh.unwarp(-z_u)
+        e = sample_grid_bicubic_south_first(
+            dem_core, (rx + real_w * 0.5) / real_w, (real_d * 0.5 - rz_s) / real_d
+        )
+        k_below = (res_y - tail_y) / (104.0 - 42.0)
+        if e <= 104.0:
+            return tail_y + (e - 42.0) * k_below
+        dh = e - 104.0
+        return res_y + dh * (k_below + 0.075 * (1.0 - math.exp(-dh / 85.0)))
+
+    wx_u, wz_u = manifest.spillway.weir_center_xz
+    fx_u, fz_u = manifest.spillway.flow_dir_xz
+    ax_u, az_u = manifest.spillway.weir_axis_dir_xz
+
+    # 1. Natural NW forested hillside follows Copernicus DEM faithfully (no artificial stepped bench cut)
+    dem_diffs = []
+    for s in (10, 30, 50, 70, 90, 105, 120, 140, 165, 200, 240):
+        for lat in (-60, -75, -90, -110):
+            x_u = wx_u + s * fx_u - lat * ax_u
+            z_u = wz_u + s * fz_u - lat * az_u
+            dem_diffs.append(
+                _sample_height_bilinear(heights_m, world_w, world_d, x_u, z_u)
+                - raw_dem_y(x_u, z_u)
+            )
+    rmse = float(np.sqrt(np.mean(np.square(dem_diffs))))
+    max_abs = float(np.max(np.abs(dem_diffs)))
+    assert rmse < 1.0, f"NW forested hillside DEM RMSE too high: {rmse:.2f}m"
+    assert max_abs < 2.5, f"NW forested hillside DEM max distortion too high: {max_abs:.2f}m"
+
+    # 2. Modest weathered-rock apron directly NW of chute (high Karst, 0 riprap, 0 trees)
+    apron_karst, apron_riprap, apron_trees = [], [], []
+    for s in (25, 50, 75, 100, 115):
+        for lat in (-38, -45, -52):
+            x_u = wx_u + s * fx_u - lat * ax_u
+            z_u = wz_u + s * fz_u - lat * az_u
+            r, c = _tex_rc(world_w, world_d, x_u, z_u)
+            apron_karst.append(float(splat_0[r, c, 2]))
+            apron_riprap.append(float(splat_1[r, c, 2]))
+            apron_trees.append(int(scatter[r, c, 0]))
+    assert float(np.mean(apron_karst)) >= 0.45
+    assert float(np.mean(apron_riprap)) < 0.05
+    assert max(apron_trees) == 0
+
+    # 3. Dense restored natural forest on NW hillside behind the rock-cut collar
+    slope_forest, slope_trees = [], []
+    for s in (35, 70, 110, 150, 190, 220):
+        for lat in (-75, -90, -115):
+            x_u = wx_u + s * fx_u - lat * ax_u
+            z_u = wz_u + s * fz_u - lat * az_u
+            r, c = _tex_rc(world_w, world_d, x_u, z_u)
+            slope_forest.append(float(splat_0[r, c, 1]))
+            slope_trees.append(int(scatter[r, c, 0]))
+    assert float(np.mean(slope_forest)) >= 0.75
+    assert float(np.mean(slope_trees)) >= 200.0
