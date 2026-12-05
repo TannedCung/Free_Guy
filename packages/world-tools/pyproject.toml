@@ -14,8 +14,21 @@ dependencies = [
     "PyYAML>=6.0.1",
 ]
 
+[project.scripts]
+freeguy-char-pipeline = "tools.character_pipeline.cli:main"
+
 [tool.setuptools]
-packages = ["tools", "tools.gis_to_unity", "tools.dcc_blender"]
+packages = [
+    "tools",
+    "tools.gis_to_unity",
+    "tools.dcc_blender",
+    "tools.character_pipeline",
+    "tools.character_pipeline.backends",
+]
 
 [tool.setuptools.package-dir]
 "tools" = "."
+
+[tool.ruff.lint]
+# Parent folder `packages/world-tools` uses a hyphen by monorepo convention.
+ignore = ["N999"]
