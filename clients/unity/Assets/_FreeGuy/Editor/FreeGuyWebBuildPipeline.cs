@@ -22,8 +22,16 @@ namespace FreeGuy.Editor
         [MenuItem("FreeGuy/Build/Build Production Web (WebGPU + WebGL2 Brotli)")]
         public static void BuildProductionWeb()
         {
-            // 1. Import Na Hang GIS region bundle into NaHangWorld.unity
-            string scenePath = FreeGuyRegionImporter.ImportRegionBundle("na_hang");
+            // 1. Import Na Hang GIS region bundle into NaHangWorld.unity (skippable on C#-only rebuilds when scene is already fresh)
+            string scenePath = "Assets/_FreeGuy/Scenes/NaHangWorld.unity";
+            bool skipImport = string.Equals(
+                Environment.GetEnvironmentVariable("FG_SKIP_REGION_IMPORT"),
+                "1",
+                StringComparison.Ordinal);
+            if (!skipImport || !File.Exists(Path.Combine(Directory.GetParent(Application.dataPath)!.FullName, scenePath)))
+            {
+                scenePath = FreeGuyRegionImporter.ImportRegionBundle("na_hang");
+            }
             EditorBuildSettings.scenes = new[] { new EditorBuildSettingsScene(scenePath, enabled: true) };
 
             // 2. Configure WebGL 2.0 (OpenGLES3) as the production Web graphics API.

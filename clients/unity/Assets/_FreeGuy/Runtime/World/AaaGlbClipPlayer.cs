@@ -35,9 +35,18 @@ namespace FreeGuy.World
         private AnimationClipPlayable[] _clipPlayables;
         private float[] _clipLengths;
         private bool[] _clipIsLooping;
+        private bool[] _clipPlaying;
+        private float[] _lastWeights;
         private Animator _animator;
         private bool _graphValid;
         private bool _isPaused;
+        private bool _isDistancePaused;
+
+        private static Camera s_cachedMainCam;
+        private static Vector3 s_cachedCamPos;
+        private static int s_cachedCamFrame = -1;
+        private const float DistancePauseEnterSqr = 175f * 175f;
+        private const float DistancePauseExitSqr = 155f * 155f;
 
         private float _targetWalkWeight;
         private float _targetRunWeight;
@@ -243,13 +252,29 @@ namespace FreeGuy.World
             {
                 return;
             }
-            if (paused)
+            SyncGraphPlayState();
+        }
+
+        private void SyncGraphPlayState()
+        {
+            if (!_graphValid || !_graph.IsValid())
             {
-                _graph.Stop();
+                return;
+            }
+            bool shouldPlay = !_isPaused && !_isDistancePaused;
+            if (shouldPlay)
+            {
+                if (!_graph.IsPlaying())
+                {
+                    _graph.Play();
+                }
             }
             else
             {
-                _graph.Play();
+                if (_graph.IsPlaying())
+                {
+                    _graph.Stop();
+                }
             }
         }
 
@@ -273,10 +298,51 @@ namespace FreeGuy.World
 
         private void Update()
         {
-            if (_graphValid && !_isPaused)
+            if (!_graphValid || _isPaused)
             {
-                StepBlend(Time.deltaTime);
+                return;
             }
+
+            // Zero-GC once-per-frame main camera cache for distance-LOD PlayableGraph culling
+            int frame = Time.frameCount;
+            if (s_cachedCamFrame != frame)
+            {
+                s_cachedCamFrame = frame;
+                if (s_cachedMainCam == null || !s_cachedMainCam.isActiveAndEnabled)
+                {
+                    s_cachedMainCam = Camera.main;
+                }
+                if (s_cachedMainCam != null)
+                {
+                    s_cachedCamPos = s_cachedMainCam.transform.position;
+                }
+            }
+
+            if (s_cachedMainCam != null)
+            {
+                Vector3 delta = transform.position - s_cachedCamPos;
+                float sqrDist = delta.sqrMagnitude;
+                if (!_isDistancePaused && sqrDist > DistancePauseEnterSqr)
+                {
+                    _isDistancePaused = true;
+                    SyncGraphPlayState();
+                    return;
+                }
+                if (_isDistancePaused)
+                {
+                    if (sqrDist < DistancePauseExitSqr)
+                    {
+                        _isDistancePaused = false;
+                        SyncGraphPlayState();
+                    }
+                    else
+                    {
+                        return;
+                    }
+                }
+            }
+
+            StepBlend(Time.deltaTime);
         }
 
         private void EnsureGraph()
@@ -313,6 +379,8 @@ namespace FreeGuy.World
             _clipPlayables = new AnimationClipPlayable[count];
             _clipLengths = new float[count];
             _clipIsLooping = new bool[count];
+            _clipPlaying = new bool[count];
+            _lastWeights = new float[count];
 
             int connected = 0;
             for (int i = 0; i < count; i++)
@@ -335,7 +403,10 @@ namespace FreeGuy.World
                     playable.SetTime(_phaseOffsetSec % len);
                 }
                 _graph.Connect(playable, 0, _mixer, i);
+                playable.Pause();
                 _clipPlayables[i] = playable;
+                _clipPlaying[i] = false;
+                _lastWeights[i] = -1f;
                 connected++;
             }
 
@@ -345,6 +416,8 @@ namespace FreeGuy.World
                 _clipPlayables = null;
                 _clipLengths = null;
                 _clipIsLooping = null;
+                _clipPlaying = null;
+                _lastWeights = null;
                 return;
             }
 
@@ -380,7 +453,7 @@ namespace FreeGuy.World
             int count = _clipPlayables.Length;
             for (int i = 0; i < count; i++)
             {
-                if (_clipIsLooping[i] || !_clipPlayables[i].IsValid())
+                if (_clipIsLooping[i] || (_clipPlaying != null && !_clipPlaying[i]) || !_clipPlayables[i].IsValid())
                 {
                     continue;
                 }
@@ -452,7 +525,28 @@ namespace FreeGuy.World
                 if (i == runClipIndex) w += wRun;
                 if (i == waveClipIndex) w += wWave;
                 if (i == workClipIndex) w += wWork;
-                _mixer.SetInputWeight(i, w);
+
+                bool active = w > 0.002f;
+                float appliedW = active ? w : 0f;
+                if (_lastWeights == null || Mathf.Abs(_lastWeights[i] - appliedW) > 0.0005f)
+                {
+                    _mixer.SetInputWeight(i, appliedW);
+                    if (_lastWeights != null) _lastWeights[i] = appliedW;
+                }
+
+                // Pause zero-weight clip playables so Unity does NOT sample 4× unused 66-bone clips every frame!
+                if (_clipPlaying != null && _clipPlaying[i] != active && _clipPlayables[i].IsValid())
+                {
+                    if (active)
+                    {
+                        _clipPlayables[i].Play();
+                    }
+                    else
+                    {
+                        _clipPlayables[i].Pause();
+                    }
+                    _clipPlaying[i] = active;
+                }
             }
         }
 
@@ -469,6 +563,9 @@ namespace FreeGuy.World
             _clipPlayables = null;
             _clipLengths = null;
             _clipIsLooping = null;
+            _clipPlaying = null;
+            _lastWeights = null;
+            _isDistancePaused = false;
         }
 
         public void ResolveSemanticClipIndices()

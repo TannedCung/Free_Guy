@@ -216,9 +216,11 @@ namespace FreeGuy.Editor
                 roadOverlayAssetPath,
                 linearData: false,
                 readable: false,
-                TextureImporterCompression.CompressedHQ,
+                TextureImporterCompression.Compressed,
                 maxTextureSize: 2048,
-                anisoLevel: 8);
+                anisoLevel: 8,
+                crunched: true,
+                crunchQuality: 85);
             ConfigureNoiseLutTexture(noiseLutAssetPath);
             ConfigureNoMipLutTexture(voronoiLutAssetPath, TextureWrapMode.Repeat, TextureImporterCompression.Uncompressed, maxTextureSize: 512);
             ConfigureSkyCathedralLutTexture(skyCathedralLutAssetPath);
@@ -230,9 +232,11 @@ namespace FreeGuy.Editor
                 bakedTerrainAlbedoAssetPath,
                 linearData: false,
                 readable: false,
-                TextureImporterCompression.CompressedHQ,
+                TextureImporterCompression.Compressed,
                 maxTextureSize: 2048,
-                anisoLevel: 8);
+                anisoLevel: 8,
+                crunched: true,
+                crunchQuality: 85);
             ConfigureNoMipLutTexture(bakedTerrainMasksAssetPath, TextureWrapMode.Clamp, TextureImporterCompression.Compressed, maxTextureSize: 512);
 
             EnsureAssetFolder("Assets/_FreeGuy/Resources");
@@ -3445,7 +3449,9 @@ namespace FreeGuy.Editor
             bool readable,
             TextureImporterCompression compression = TextureImporterCompression.Uncompressed,
             int maxTextureSize = 2048,
-            int anisoLevel = 8)
+            int anisoLevel = 8,
+            bool crunched = false,
+            int crunchQuality = 85)
         {
             TextureImporter importer = AssetImporter.GetAtPath(assetPath) as TextureImporter;
             if (importer == null) return;
@@ -3457,6 +3463,11 @@ namespace FreeGuy.Editor
             importer.filterMode = FilterMode.Trilinear;
             importer.anisoLevel = Mathf.Max(1, anisoLevel);
             importer.textureCompression = compression;
+            importer.crunchedCompression = crunched;
+            if (crunched)
+            {
+                importer.compressionQuality = Mathf.Clamp(crunchQuality, 1, 100);
+            }
             importer.SaveAndReimport();
         }
 
@@ -3639,8 +3650,9 @@ namespace FreeGuy.Editor
             importer.maxTextureSize = 2048;
             importer.filterMode = FilterMode.Trilinear;
             importer.anisoLevel = 8;
-            importer.textureCompression = TextureImporterCompression.CompressedHQ;
-            importer.compressionQuality = 100;
+            importer.textureCompression = TextureImporterCompression.Compressed;
+            importer.crunchedCompression = true;
+            importer.compressionQuality = 85;
             importer.SaveAndReimport();
         }
 

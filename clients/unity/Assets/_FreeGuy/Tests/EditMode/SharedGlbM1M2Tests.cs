@@ -708,5 +708,54 @@ namespace FreeGuy.Tests.EditMode
                 UnityEngine.Object.DestroyImmediate(cWork);
             }
         }
+
+        [Test]
+        public void ImportedAaaCastAndFaunaPrefabs_BindAllExpectedAnimationChannels()
+        {
+            if (!System.IO.File.Exists("Assets/_FreeGuy/Art/Models/.aaa_lock"))
+            {
+                Assert.Pass("AAA GLB binary pack not present in this checkout; skipping real-prefab clip check.");
+                return;
+            }
+
+            string[] castPrefabs =
+            {
+                "Assets/_FreeGuy/GeneratedBundle/Cast_ba_hoa_red_dao_matriarch.prefab",
+                "Assets/_FreeGuy/GeneratedBundle/Cast_nahang_fisherman.prefab",
+                "Assets/_FreeGuy/GeneratedBundle/Cast_sim_archetype_blacksmith.prefab",
+                "Assets/_FreeGuy/GeneratedBundle/Cast_nahang_tay_weaver.prefab"
+            };
+            int verifiedCast = 0;
+            foreach (string path in castPrefabs)
+            {
+                GameObject prefab = AssetDatabase.LoadAssetAtPath<GameObject>(path);
+                if (prefab == null) continue;
+                AaaGlbClipPlayer cp = prefab.GetComponent<AaaGlbClipPlayer>();
+                Assert.IsNotNull(cp, $"Expected AaaGlbClipPlayer on {path}");
+                Assert.GreaterOrEqual(cp.IdleClipIndex, 0, $"{path} missing Idle clip");
+                Assert.GreaterOrEqual(cp.WalkClipIndex, 0, $"{path} missing Walk clip");
+                Assert.GreaterOrEqual(cp.RunClipIndex, 0, $"{path} missing Run clip");
+                Assert.GreaterOrEqual(cp.WaveClipIndex, 0, $"{path} missing Wave clip");
+                Assert.GreaterOrEqual(cp.WorkClipIndex, 0, $"{path} missing Work clip");
+                verifiedCast++;
+            }
+
+            if (verifiedCast == 0)
+            {
+                Assert.Pass("GeneratedBundle Cast prefabs not imported yet; run MenuImportNaHang first.");
+                return;
+            }
+
+            GameObject egretPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(
+                "Assets/_FreeGuy/GeneratedBundle/Fauna_fauna_mountain_egret.prefab");
+            if (egretPrefab != null)
+            {
+                AaaGlbClipPlayer ecp = egretPrefab.GetComponent<AaaGlbClipPlayer>();
+                Assert.IsNotNull(ecp);
+                Assert.GreaterOrEqual(ecp.IdleClipIndex, 0, "Egret missing Idle");
+                Assert.GreaterOrEqual(ecp.WalkClipIndex, 0, "Egret missing Walk_Natural");
+                Assert.GreaterOrEqual(ecp.RunClipIndex, 0, "Egret missing Fly_Soar on Run/Aerial channel");
+            }
+        }
     }
 }
