@@ -1221,6 +1221,7 @@ namespace FreeGuy.Editor
 
             // 3 Rotating Tày Bamboo Waterwheels (Cọn Nước) along Sông Gâm (AAA tay_waterwheel_cluster.glb when present!)
             List<Transform> waterwheelRotors = new List<Transform>();
+            List<AaaGlbClipPlayer> waterwheelClipPlayers = new List<AaaGlbClipPlayer>();
             Mesh rotorMesh = !hasWaterwheelGlb ? SaveGeneratedMesh(NaHangLandmarkSynthesizer.BuildWaterwheelRotorMesh(3.4f), "WaterwheelRotor_Mesh") : null;
             var wheelPlacements = NaHangLandmarkSynthesizer.GetSongGamWaterwheelPlacements(manifest.hydraulics.tailrace_water_y);
             for (int w = 0; w < wheelPlacements.Length; w++)
@@ -1237,10 +1238,18 @@ namespace FreeGuy.Editor
                         wwGo.name = $"TayWaterwheelCluster_{w}";
                         Vector3 groundPos = new Vector3(wheelPlacements[w].axlePos.x, manifest.hydraulics.tailrace_water_y, wheelPlacements[w].axlePos.z);
                         wwGo.transform.SetPositionAndRotation(groundPos, wheelPlacements[w].rotation);
-                        Transform rotorNode = SharedGlbRigBinder.FindDeepChild(wwGo.transform, "WaterwheelRotor");
-                        if (rotorNode != null && wwGo.GetComponent<AaaGlbClipPlayer>() == null)
+                        AaaGlbClipPlayer wwClip = wwGo.GetComponent<AaaGlbClipPlayer>();
+                        if (wwClip != null && wwClip.HasClips)
                         {
-                            waterwheelRotors.Add(rotorNode);
+                            waterwheelClipPlayers.Add(wwClip);
+                        }
+                        else
+                        {
+                            Transform rotorNode = SharedGlbRigBinder.FindDeepChild(wwGo.transform, "WaterwheelRotor");
+                            if (rotorNode != null)
+                            {
+                                waterwheelRotors.Add(rotorNode);
+                            }
                         }
                     }
                 }
@@ -1535,6 +1544,15 @@ namespace FreeGuy.Editor
             sharedDetail.SetSlotSubMaterials(SharedGhibliDetailDirector.SlotVnPapayaFruitingTree, papayaSubMats);
             EditorUtility.SetDirty(sharedDetail);
 
+            GameObject aaaFishermanPrefab = null;
+            for (int c = 0; c < savedCastIds.Count; c++)
+            {
+                if (string.Equals(savedCastIds[c], "nahang_fisherman", StringComparison.OrdinalIgnoreCase))
+                {
+                    aaaFishermanPrefab = savedCastPrefabs[c];
+                    break;
+                }
+            }
             vividPonds.ConfigureAssets(
                 vividPondsTextAsset,
                 vectorsTextAsset,
@@ -1545,11 +1563,20 @@ namespace FreeGuy.Editor
                 vividPondShadowMat,
                 vividPondEelgrassMat,
                 vividPondCausticMat,
-                villagerPrefab);
+                aaaFishermanPrefab != null ? aaaFishermanPrefab : villagerPrefab);
             EditorUtility.SetDirty(vividPonds);
 
             SerializedObject dynSo = new SerializedObject(dynAnim);
             AssignTransformArray(dynSo.FindProperty("waterwheelRotors"), waterwheelRotors);
+            SerializedProperty wwClipsProp = dynSo.FindProperty("waterwheelClipPlayers");
+            if (wwClipsProp != null)
+            {
+                wwClipsProp.arraySize = waterwheelClipPlayers.Count;
+                for (int i = 0; i < waterwheelClipPlayers.Count; i++)
+                {
+                    wwClipsProp.GetArrayElementAtIndex(i).objectReferenceValue = waterwheelClipPlayers[i];
+                }
+            }
             AssignTransformArray(dynSo.FindProperty("tainterGatePivots"), tainterGatePivots);
             AssignTransformArray(dynSo.FindProperty("floatingStructures"), floatingTransforms);
             AssignTransformArray(dynSo.FindProperty("mistPuffs"), new List<Transform>(mistPuffs));

@@ -1991,6 +1991,30 @@ namespace FreeGuy.Simulation
             }
         }
 
+        public void TriggerPlayerAction(string actionName)
+        {
+            if (playerController == null || !playerController.HasControlledAvatar || string.IsNullOrEmpty(actionName))
+            {
+                return;
+            }
+            string cleaned = actionName.Trim();
+            if (string.Equals(cleaned, "wave", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(cleaned, "greet", StringComparison.OrdinalIgnoreCase))
+            {
+                playerController.TriggerWave();
+            }
+            else if (string.Equals(cleaned, "work", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(cleaned, "craft", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(cleaned, "emote", StringComparison.OrdinalIgnoreCase))
+            {
+                playerController.TriggerWorkAction();
+            }
+            else if (string.Equals(cleaned, "jump", StringComparison.OrdinalIgnoreCase))
+            {
+                playerController.TriggerJump();
+            }
+        }
+
         public void SelectVillager(string personaId)
         {
             if (agentManager == null)

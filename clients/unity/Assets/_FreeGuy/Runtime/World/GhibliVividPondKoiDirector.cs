@@ -1447,6 +1447,12 @@ namespace FreeGuy.World
                             hand_prop = "none"
                         });
                     }
+                    AaaGlbClipPlayer anglerClip = anglerGo.GetComponent<AaaGlbClipPlayer>();
+                    if (anglerClip != null && anglerClip.HasClips)
+                    {
+                        anglerClip.SetPhaseOffset(i * 1.13f);
+                        anglerClip.SetStateWeights(0f, 0f, 0f, 0.88f, 1.0f, 1.0f);
+                    }
                     anglerDriver = anglerGo.GetComponent<VillagerAnimatorDriver>();
                     if (anglerDriver != null)
                     {

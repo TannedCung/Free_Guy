@@ -1062,19 +1062,51 @@ namespace FreeGuy.Simulation
                             break;
                         case FaunaBehaviorKind.FlutteringButterfly:
                             StepFlutteringButterfly(flock, ref st, m, timeSec, stepDt);
-                            if (st.ClipPlayer != null) st.ClipPlayer.SetBlendTargets(1.0f, 0.0f, 1.0f);
+                            if (st.ClipPlayer != null)
+                            {
+                                float glideCycle = Mathf.Clamp01((Mathf.Sin(timeSec * 0.85f + st.PhaseSeed) - 0.35f) * 2.2f);
+                                float flutterW = 1.0f - glideCycle * 0.75f;
+                                st.ClipPlayer.SetStateWeights(flutterW, 0f, glideCycle, 0f, 1.15f, 1.0f);
+                                st.ClipPlayer.StepBlend(stepDt);
+                            }
                             break;
                         case FaunaBehaviorKind.SoaringAerial:
                             StepSoaringBird(flock, ref st, m, timeSec, stepDt);
-                            if (st.ClipPlayer != null) st.ClipPlayer.SetBlendTargets(1.0f, 0.0f, 1.0f);
+                            if (st.ClipPlayer != null)
+                            {
+                                bool isSwallow = st.SubKind == 2;
+                                if (isSwallow)
+                                {
+                                    // Barn Swallow: Fly_Soar (walk) alternating with Dive_Swoop (run) arcs
+                                    float swoopW = Mathf.Clamp01((Mathf.Sin(timeSec * 0.65f + st.PhaseSeed) - 0.45f) * 2.4f);
+                                    st.ClipPlayer.SetStateWeights(1.0f - swoopW, swoopW, 0f, 0f, 1.15f, 1.05f);
+                                }
+                                else
+                                {
+                                    // Soaring Little Egret: Fly_Soar bound to Run/Aerial channel (falls back to Walk if absent)
+                                    st.ClipPlayer.SetStateWeights(0f, 1.0f, 0f, 0f, 1.0f, 1.0f);
+                                }
+                                st.ClipPlayer.StepBlend(stepDt);
+                            }
                             break;
                         case FaunaBehaviorKind.WadingShoreline:
                             StepWadingEgret(flock, ref st, m, timeSec, stepDt);
-                            if (st.ClipPlayer != null) st.ClipPlayer.SetBlendTargets(0.55f, 0.0f, 0.9f);
+                            if (st.ClipPlayer != null)
+                            {
+                                float stalk01 = Mathf.Clamp01(0.5f + 0.5f * Mathf.Sin(timeSec * 0.42f + st.PhaseSeed));
+                                st.ClipPlayer.SetStateWeights(stalk01 * 0.78f, 0f, 0f, 0f, 0.85f, 1.0f);
+                                st.ClipPlayer.StepBlend(stepDt);
+                            }
                             break;
                         case FaunaBehaviorKind.SwimmingWaterfowl:
                             StepSwimmingWaterfowl(flock, ref st, m, timeSec, stepDt);
-                            if (st.ClipPlayer != null) st.ClipPlayer.SetBlendTargets(0.75f, 0.0f, 1.0f);
+                            if (st.ClipPlayer != null)
+                            {
+                                float quackBurst = Mathf.Clamp01((Mathf.Sin(timeSec * 0.55f + st.PhaseSeed * 1.7f) - 0.62f) * 3.0f);
+                                float swimSpeed = Mathf.Clamp(flock.SpeedMps * st.SpeedScale / 1.15f, 0.75f, 1.45f);
+                                st.ClipPlayer.SetStateWeights(0.82f * (1f - quackBurst), 0f, quackBurst, 0f, swimSpeed, 1.0f);
+                                st.ClipPlayer.StepBlend(stepDt);
+                            }
                             break;
                         case FaunaBehaviorKind.AquaticFishSchool:
                             StepAquaticFish(flock, ref st, m, timeSec, stepDt);
@@ -1084,8 +1116,20 @@ namespace FreeGuy.Simulation
                             if (st.ClipPlayer != null)
                             {
                                 float moveW = Mathf.Clamp01(st.GaitBlend);
-                                float grazeW = (1.0f - moveW) * 0.72f;
-                                st.ClipPlayer.SetBlendTargets(moveW, grazeW, 1.0f);
+                                float restFactor = 1.0f - moveW;
+                                // Naturally alternate Idle_Alive and species Action (Graze_Ruminate / Play_Wag / Reach_Greet) while paused
+                                float actionPulse = Mathf.Clamp01(0.55f + 0.45f * Mathf.Sin(timeSec * 0.48f + st.PhaseSeed));
+                                float actionW = restFactor * actionPulse;
+                                float gaitSpeed = Mathf.Clamp((flock.SpeedMps * st.SpeedScale) / 1.15f, 0.68f, 1.65f);
+                                bool hasWorkClip = st.ClipPlayer.WorkClipIndex >= 0;
+                                st.ClipPlayer.SetStateWeights(
+                                    moveW,
+                                    0f,
+                                    hasWorkClip ? 0f : actionW,
+                                    hasWorkClip ? actionW : 0f,
+                                    gaitSpeed,
+                                    1.0f);
+                                st.ClipPlayer.StepBlend(stepDt);
                             }
                             break;
                     }
