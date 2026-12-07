@@ -35,6 +35,11 @@ import {
   GHIBLI_KIT_BASE_URL,
   type SharedGlbAssetRegistry,
 } from './SharedGlbAssetRegistry'
+import {
+  AAA_CAST_GLB_BY_PERSONA_ID,
+  resolveAaaCastGlbFilenameForSpec,
+  resolveAaaCastGlbUrlForSpec,
+} from './AaaGlbRuntime'
 import type { RenderQualityTier } from '../utils/renderQuality'
 import {
   TWO_PI,
@@ -1013,25 +1018,10 @@ export interface CreateNaHangAgentAvatarsOptions {
   aaaCastBaseUrl?: string
 }
 
-/** Canonical mapping from Na Hang persona IDs to their locked 65-joint skinned AAA `.glb` files. */
-export const AAA_CAST_GLB_BY_PERSONA_ID: Readonly<Record<string, string>> = {
-  ba_hoa: 'ba_hoa_aaa_hero.glb',
-  nahang_elder_weaver: 'ba_hoa_aaa_hero.glb',
-  nahang_tay_weaver: 'nahang_tay_weaver.glb',
-  nahang_evn_inspector: 'nahang_evn_inspector.glb',
-  nahang_tay_schoolchild: 'nahang_tay_schoolchild.glb',
-  nahang_fisherman: 'nahang_fisherman.glb',
-  nahang_barista: 'nahang_barista.glb',
-  nahang_sketch_artist: 'nahang_sketch_artist.glb',
-  nahang_boat_skipper: 'nahang_boat_skipper.glb',
-  nahang_grid_tech: 'nahang_grid_tech.glb',
-  sim_archetype_red_dao_woman: 'sim_archetype_red_dao_woman.glb',
-  sim_archetype_shan_tea_harvester: 'sim_archetype_shan_tea_harvester.glb',
-  sim_archetype_hat_then_musician: 'sim_archetype_hat_then_musician.glb',
-  sim_archetype_ruou_distiller: 'sim_archetype_ruou_distiller.glb',
-  sim_archetype_dao_ritual_master: 'sim_archetype_dao_ritual_master.glb',
-  sim_archetype_flute_youth: 'sim_archetype_flute_youth.glb',
-  sim_archetype_blacksmith: 'sim_archetype_blacksmith.glb',
+export {
+  AAA_CAST_GLB_BY_PERSONA_ID,
+  resolveAaaCastGlbFilenameForSpec,
+  resolveAaaCastGlbUrlForSpec,
 }
 
 export function resolveAaaCastGlbUrl(
@@ -1343,7 +1333,12 @@ export function createNaHangAgentAvatars(
       (opts.vrmHeroPersonaId ? persona.id === opts.vrmHeroPersonaId : idx === 0)
     const aaaCastUrl =
       !isVrmHeroTarget && enableAaaCast
-        ? resolveAaaCastGlbUrl(persona.id, opts.aaaCastBaseUrl ?? GHIBLI_KIT_BASE_URL)
+        ? resolveAaaCastGlbUrlForSpec(
+            persona.appearance,
+            persona.id,
+            persona.roleTitle,
+            opts.aaaCastBaseUrl ?? GHIBLI_KIT_BASE_URL,
+          )
         : null
     const resolvedVrmUrl = isVrmHeroTarget ? opts.vrmHeroAssetUrl ?? null : aaaCastUrl
 
@@ -1361,6 +1356,12 @@ export function createNaHangAgentAvatars(
         assetUrl: resolvedVrmUrl,
         fallbackAssetUrls: isVrmHeroTarget ? opts.vrmHeroFallbackUrls : undefined,
         expression: persona.appearance.face.expression,
+        materialOptions: {
+          sharedUniforms: reg.sharedUniforms,
+          // World NPC crowd skips duplicate 2nd-pass SkinnedMesh outline hulls (2x fewer skinned draw calls!)
+          enableOutlines: isVrmHeroTarget,
+        },
+        allowInJsdom: Boolean(opts.enableAaaCastGlbs || opts.vrmLoadGltf),
         loadGltf: opts.vrmLoadGltf,
       })
       built.root.add(vrmAdapter.root)
@@ -1441,8 +1442,9 @@ export function createNaHangAgentAvatars(
 
   let internalElapsedSec = 0
   let ikFrameCounter = 0
-  const AVATAR_SHADOW_DIST_SQ_M = 95 * 95
-  const AVATAR_THROTTLE_DIST_SQ_M = 150 * 150
+  const AVATAR_SHADOW_DIST_SQ_M = 42 * 42
+  const AVATAR_AAA_LOD_DIST_SQ_M = 95 * 95
+  const AVATAR_THROTTLE_DIST_SQ_M = 75 * 75
 
   function updateImpl(
     rawDtSec: number,
@@ -1779,30 +1781,48 @@ export function createNaHangAgentAvatars(
       const sig = av.motionSignature
       const isSelected = selectedId !== null && selectedId === av.id
       const distSq = camera ? _tmpCamPos.distanceToSquared(av.root.position) : 0
+      const hasVrmLoaded = Boolean(av.vrmAdapter && av.vrmAdapter.mode !== 'procedural_fallback')
+      // Show full 65-joint AAA SkinnedMesh within 135m (100% of street/bridge/cafe/terrace/closeup views);
+      // beyond 135m (distant aerial overview specks <8px tall), swap seamlessly to 2-draw-call LOD1!
+      const useAaaLod0 =
+        hasVrmLoaded && (!camera || isSelected || distSq <= AVATAR_AAA_LOD_DIST_SQ_M)
+      const currentlyVisible = useAaaLod0 ? av.vrmAdapter!.root.visible : av.bodyGroup.visible
       const activeCullDistSq =
-        !snappedCamera && av.bodyGroup.visible ? hideCullDistSq : showCullDistSq
+        !snappedCamera && currentlyVisible ? hideCullDistSq : showCullDistSq
 
       if (camera && !isSelected && distSq > activeCullDistSq) {
         av.bodyGroup.visible = false
+        if (av.vrmAdapter) av.vrmAdapter.root.visible = false
         av.badge.visible = false
         av.selectionRing.visible = false
         av.accumIkDt = 0
         continue
       }
-      av.bodyGroup.visible = true
+      if (useAaaLod0) {
+        // Strictly hide procedural rig when AAA skinned GLB is mounted (zero procedural bleed-through!)
+        av.bodyGroup.visible = false
+        av.vrmAdapter!.root.visible = true
+      } else {
+        av.bodyGroup.visible = true
+        if (av.vrmAdapter) av.vrmAdapter.root.visible = false
+      }
 
       const allowAvatarShadow =
         currentQualityTier === 'high' && (!camera || isSelected || distSq <= AVATAR_SHADOW_DIST_SQ_M)
       if (allowAvatarShadow !== av.shadowActive) {
         av.shadowActive = allowAvatarShadow
-        av.bodyGroup.traverse((obj) => {
-          if (obj instanceof THREE.Mesh) {
-            if (obj.userData.__baseCastShadow === undefined) {
-              obj.userData.__baseCastShadow = obj.castShadow
+        const applyShadowFlag = (target: THREE.Object3D) => {
+          target.traverse((obj) => {
+            if (obj instanceof THREE.Mesh && !obj.userData?.__ghibliMToonOutline) {
+              if (obj.userData.__baseCastShadow === undefined) {
+                obj.userData.__baseCastShadow = obj.castShadow
+              }
+              obj.castShadow = allowAvatarShadow ? Boolean(obj.userData.__baseCastShadow) : false
             }
-            obj.castShadow = allowAvatarShadow ? Boolean(obj.userData.__baseCastShadow) : false
-          }
-        })
+          })
+        }
+        applyShadowFlag(av.bodyGroup)
+        if (av.vrmAdapter) applyShadowFlag(av.vrmAdapter.root)
       }
 
       let stepDt: number
@@ -1982,7 +2002,7 @@ export function createNaHangAgentAvatars(
       _motionParams.talkIntensity = talkIntensity
       _motionParams.skipMicroBones = Boolean(camera) && !isSelected && distSq > 22 * 22
 
-      if (av.vrmAdapter && av.vrmAdapter.mode !== 'procedural_fallback') {
+      if (useAaaLod0 && av.vrmAdapter) {
         av.vrmAdapter.update(_motionParams)
       } else {
         solveCharacterMotionZeroGC(av.characterRig, _motionParams)

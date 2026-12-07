@@ -12,6 +12,8 @@
 import * as THREE from 'three'
 import { KAZUO_OGA_PALETTE } from '../contracts'
 import { sampleTravelingWindGust, type GhibliShaderUniforms } from '../GhibliMaterials'
+import { resolveAaaCastGlbUrlForSpec } from '../AaaGlbRuntime'
+import { GHIBLI_KIT_BASE_URL } from '../SharedGlbAssetRegistry'
 import type { TayForgeArtisanSyncState } from '../objects/TayWatermillAndForge'
 import {
   DEFAULT_GHIBLI_DIORAMA_SCALE,
@@ -34,6 +36,10 @@ import {
 } from './CharacterStudioContracts'
 import { applyHandGripPoseZeroGC, solveCharacterMotionZeroGC } from './MotionEngine'
 import { assembleCharacterInStudio, computeSeamlessSmoothNormals } from './SkeletonRigStudio'
+import {
+  createVrmCharacterAdapter,
+  type VrmCharacterAdapter,
+} from './VrmCharacterAdapter'
 import {
   getRedDaoBrocadeTexture,
   getTayIndigoWeaveTexture,
@@ -76,6 +82,7 @@ export interface NaHangCraftArtisanOptions {
 export interface NaHangCraftArtisanResult {
   group: THREE.Group
   rig: StudioCharacterRig
+  vrmAdapter?: VrmCharacterAdapter | null
   workstationGroup: THREE.Group | null
   nocturnalMaterials: THREE.MeshStandardMaterial[]
   update: (dt: number, elapsed: number) => void
@@ -2122,6 +2129,36 @@ export function createNaHangCraftArtisanGroup(
     Boolean(options.includeWorkstation),
   )
 
+  // Upgrade Craft Artisan to full 65-joint AAA Cast GLB with live `Work_Craft` animation!
+  const isJsdom =
+    typeof navigator !== 'undefined' && /jsdom/i.test(navigator.userAgent || '')
+  let artisanVrmAdapter: VrmCharacterAdapter | null = null
+  if (!isJsdom) {
+    const castUrl = resolveAaaCastGlbUrlForSpec(spec, role, role, GHIBLI_KIT_BASE_URL)
+    artisanVrmAdapter = createVrmCharacterAdapter({
+      spec,
+      existingProceduralRig: rig,
+      buildOptions: {
+        id: role,
+        seed,
+        dioramaScale,
+        sharedUniforms: options.sharedUniforms,
+      },
+      assetUrl: castUrl,
+      expression: spec.face.expression,
+      materialOptions: {
+        sharedUniforms: options.sharedUniforms,
+        enableOutlines: false,
+      },
+      seatedPosture: isSeatedRole ? 'chair' : 'none',
+    })
+    if (isSeatedRole) {
+      // Drop seated AAA artisan hips onto bench height cleanly
+      artisanVrmAdapter.root.position.y = -0.34 * dioramaScale
+    }
+    rig.root.add(artisanVrmAdapter.root)
+  }
+
   const combinedNocturnals =
     extraTracker.nocturnalMaterials.length > 0
       ? [...rig.nocturnalMaterials, ...extraTracker.nocturnalMaterials]
@@ -2221,9 +2258,16 @@ export function createNaHangCraftArtisanGroup(
     motionParams.activityPhase = actPhase
     motionParams.footGroundOffsetYL = footOffL
     motionParams.footGroundOffsetYR = footOffR
+    motionParams.gazeYawRad = Math.sin(elapsed * 0.65 + seed) * 0.14
+    motionParams.gazePitchRad = 0.08 + Math.cos(elapsed * 0.8 + seed) * 0.04
 
-    // Execute unified 32-joint Character Studio biomechanical & spring-damper solver (0 GC!)
-    solveCharacterMotionZeroGC(rig, motionParams)
+    // Drive AAA skinned artisan (`Work_Craft` + additive gaze/wind) when loaded, else procedural rig
+    if (artisanVrmAdapter && artisanVrmAdapter.mode !== 'procedural_fallback') {
+      rig.bodyGroup.visible = false
+      artisanVrmAdapter.update(motionParams)
+    } else {
+      solveCharacterMotionZeroGC(rig, motionParams)
+    }
 
     // ------------------------------------------------------------------------
     // Post-Solver Bespoke Two-Handed Instrument, Prop & Workstation Refinement
@@ -2609,10 +2653,15 @@ export function createNaHangCraftArtisanGroup(
   return {
     group: rig.root,
     rig,
+    vrmAdapter: artisanVrmAdapter,
     workstationGroup,
     nocturnalMaterials: combinedNocturnals,
     update,
     dispose: () => {
+      if (artisanVrmAdapter) {
+        artisanVrmAdapter.root.removeFromParent()
+        artisanVrmAdapter.dispose()
+      }
       disposeStudioTracker(extraTracker)
       rig.dispose()
     },
@@ -2636,56 +2685,88 @@ export function createArticulatedScooterRiderGroup(
           ? 'evn_inspector_vest'
           : 'river_fisher_shirt'
 
-  const rig = assembleCharacterInStudio(
-    {
-      stature: 'average',
-      heightM: 1.64,
-      bodyBuild: 'athletic',
-      widthScale: 1.0,
-      face: {
-        skinTone: '#dfa982',
-        irisColor: '#35241a',
-        blushColor: '#df8c80',
-        expression: 'warm_smile',
-        eyeShape: 'round_warm',
-        browArch: 'soft_arch',
-        noseProfile: 'straight_bridge',
-        ageCharacter: 'adult',
-        glasses: options.headgear === 'evn_hard_hat' ? 'safety_clear' : 'none',
-      },
-      hairStyle:
-        options.headgear === 'khan_cham_tay' || options.headgear === 'khan_do_dao_turban'
-          ? 'tay_chignon_bun'
-          : 'short_parted',
-      hairColor: '#252328',
-      headgear: options.headgear,
-      headgearColor:
-        options.headgear === 'evn_hard_hat'
-          ? '#eab63e'
-          : options.headgear === 'khan_do_dao_turban'
-            ? '#c82624'
-            : options.headgear === 'khan_cham_tay'
-              ? KAZUO_OGA_PALETTE.tayIndigo
-              : '#d8c28a',
-      attire: {
-        style: attireStyle,
-        primaryColor: options.shirtColor,
-        secondaryColor: options.headgear === 'evn_hard_hat' ? '#d97634' : '#232d42',
-        accentColor: '#e6d8b5',
-        trouserColor: options.trouserColor ?? '#2a384f',
-        shoeColor: '#4a3a2e',
-      },
-      heldProp: 'none',
+  const riderSpec: GhibliCharacterSpec = {
+    stature: 'average',
+    heightM: 1.64,
+    bodyBuild: 'athletic',
+    widthScale: 1.0,
+    face: {
+      skinTone: '#dfa982',
+      irisColor: '#35241a',
+      blushColor: '#df8c80',
+      expression: 'warm_smile',
+      eyeShape: 'round_warm',
+      browArch: 'soft_arch',
+      noseProfile: 'straight_bridge',
+      ageCharacter: 'adult',
+      glasses: options.headgear === 'evn_hard_hat' ? 'safety_clear' : 'none',
     },
-    {
-      id: `scooter_rider_${seed}`,
-      seed,
-      dioramaScale: 1.0,
-      seatedPose: true,
-      sharedUniforms: options.sharedUniforms,
-      activityPose: 'riding_scooter',
+    hairStyle:
+      options.headgear === 'khan_cham_tay' || options.headgear === 'khan_do_dao_turban'
+        ? 'tay_chignon_bun'
+        : 'short_parted',
+    hairColor: '#252328',
+    headgear: options.headgear,
+    headgearColor:
+      options.headgear === 'evn_hard_hat'
+        ? '#eab63e'
+        : options.headgear === 'khan_do_dao_turban'
+          ? '#c82624'
+          : options.headgear === 'khan_cham_tay'
+            ? KAZUO_OGA_PALETTE.tayIndigo
+            : '#d8c28a',
+    attire: {
+      style: attireStyle,
+      primaryColor: options.shirtColor,
+      secondaryColor: options.headgear === 'evn_hard_hat' ? '#d97634' : '#232d42',
+      accentColor: '#e6d8b5',
+      trouserColor: options.trouserColor ?? '#2a384f',
+      shoeColor: '#4a3a2e',
     },
-  )
+    heldProp: 'none',
+  }
+
+  const rig = assembleCharacterInStudio(riderSpec, {
+    id: `scooter_rider_${seed}`,
+    seed,
+    dioramaScale: 1.0,
+    seatedPose: true,
+    sharedUniforms: options.sharedUniforms,
+    activityPose: 'riding_scooter',
+  })
+
+  // Upgrade scooter rider to AAA 65-joint Cast GLB with seated scooter posture!
+  const isJsdomRider =
+    typeof navigator !== 'undefined' && /jsdom/i.test(navigator.userAgent || '')
+  let riderVrmAdapter: VrmCharacterAdapter | null = null
+  if (!isJsdomRider) {
+    const riderCastUrl = resolveAaaCastGlbUrlForSpec(
+      riderSpec,
+      `scooter_rider_${seed}`,
+      options.headgear,
+      GHIBLI_KIT_BASE_URL,
+    )
+    riderVrmAdapter = createVrmCharacterAdapter({
+      spec: riderSpec,
+      existingProceduralRig: rig,
+      buildOptions: {
+        id: `scooter_rider_${seed}`,
+        seed,
+        dioramaScale: 0.94,
+        sharedUniforms: options.sharedUniforms,
+      },
+      assetUrl: riderCastUrl,
+      expression: 'warm_smile',
+      materialOptions: {
+        sharedUniforms: options.sharedUniforms,
+        enableOutlines: false,
+      },
+      seatedPosture: 'scooter',
+      castShadow: false,
+    })
+    riderVrmAdapter.root.position.set(0, 0.24, -0.02)
+    rig.root.add(riderVrmAdapter.root)
+  }
 
   // Calibrate `bodyGroup` offset inside `rider.group` (`KineticCorridors` mounts `rider.group` at `(0, 0.12, -0.14)`):
   //  - Places pelvis cleanly on top of the `y = 0.83m` scooter saddle
@@ -2775,7 +2856,15 @@ export function createArticulatedScooterRiderGroup(
     motionParams.gust = gust + speed * 0.08
     motionParams.speedMps = speed
     motionParams.turnRateRadPerSec = -dampedLean * 3.4
+    motionParams.gazeYawRad = -dampedLean * 0.45 + Math.sin(elapsed * 0.85 + seed) * 0.055
     motionParams.activityPhase = elapsed * 2.2 + seed * 0.47
+
+    if (riderVrmAdapter && riderVrmAdapter.mode !== 'procedural_fallback') {
+      rig.bodyGroup.visible = false
+      riderVrmAdapter.root.rotation.z = dampedLean * 0.22
+      riderVrmAdapter.update(motionParams)
+      return
+    }
 
     solveCharacterMotionZeroGC(rig, motionParams)
 
@@ -2870,6 +2959,10 @@ export function createArticulatedScooterRiderGroup(
     scarfPivot,
     update,
     dispose: () => {
+      if (riderVrmAdapter) {
+        riderVrmAdapter.root.removeFromParent()
+        riderVrmAdapter.dispose()
+      }
       disposeStudioTracker(extraTracker)
       rig.dispose()
     },

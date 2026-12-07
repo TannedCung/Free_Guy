@@ -8624,7 +8624,7 @@ export function assembleNaHangWorld(options: WorldAssemblyOptions): WorldAssembl
     const ar = craftArtisanRigs[i]
     const joints: THREE.Object3D[] = collectCharacterJointRoots(ar.rig)
     if (ar.rig.pinwheelRotor) joints.push(ar.rig.pinwheelRotor)
-    coalesceRigToSkinnedMeshes(ar.rig.root, joints, {
+    coalesceRigToSkinnedMeshes(ar.rig.bodyGroup, joints, {
       protectedMaterials,
       sharedUniforms,
       sharedMaterialCache: sharedAssemblyCoalesceMats,
@@ -9400,9 +9400,10 @@ export function assembleNaHangWorld(options: WorldAssemblyOptions): WorldAssembl
       animatedUpdaters[i](dt, elapsed)
     }
 
-    const artisanCullSq =
-      isCaptureMode || currentQualityTier === 'high'
-        ? 420 * 420
+    const artisanCullSq = isCaptureMode
+      ? 420 * 420
+      : currentQualityTier === 'high'
+        ? 165 * 165
         : currentQualityTier === 'balanced'
           ? 80 * 80
           : 68 * 68

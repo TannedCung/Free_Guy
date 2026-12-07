@@ -28,7 +28,13 @@ import {
 } from './GhibliMaterials'
 import { coalesceBelowJoints } from './GhibliMeshCoalescer'
 import { assembleCharacterInStudio, applyInitialHandGripPose } from './character_studio/SkeletonRigStudio'
-import type { GhibliCharacterSpec } from './character_studio/CharacterStudioContracts'
+import type { GhibliCharacterSpec, StudioMotionParams } from './character_studio/CharacterStudioContracts'
+import {
+  createVrmCharacterAdapter,
+  type VrmCharacterAdapter,
+} from './character_studio/VrmCharacterAdapter'
+import { resolveAaaCastGlbUrlForSpec } from './AaaGlbRuntime'
+import { GHIBLI_KIT_BASE_URL } from './SharedGlbAssetRegistry'
 
 export type VividPondPaletteType = 'vivid_turquoise_koi_pond' | 'clear_aqua_weir_stream'
 export type VividFishSpecies = 'kohaku_koi' | 'kohaku_gold_koi' | 'dappled_stream_fish'
@@ -262,6 +268,19 @@ const _swQuat = new THREE.Quaternion()
 const _swEuler = new THREE.Euler(0, 0, 0, 'YXZ')
 const _swScale = new THREE.Vector3()
 const _swMat = new THREE.Matrix4()
+
+const _anglerMotionParams: StudioMotionParams = {
+  stridePhaseRad: 0,
+  gaitBlend: 0,
+  elapsedSec: 0,
+  dt: 1 / 60,
+  gust: 0.2,
+  gazeYawRad: 0,
+  gazePitchRad: 0.08,
+  activityPose: 'seated_rest',
+  activityPhase: 0,
+  talkIntensity: 0,
+}
 
 function clamp01(v: number): number {
   return v < 0.0 ? 0.0 : v > 1.0 ? 1.0 : v
@@ -2281,6 +2300,8 @@ interface MooredSampanAnglerRuntime {
   rodPivot: THREE.Group
   bobberMesh: THREE.Group
   bowLanternMat: THREE.MeshStandardMaterial
+  anglerBodyGroup: THREE.Group
+  anglerVrmAdapter: VrmCharacterAdapter | null
   bobberLocalX: number
   bobberLocalZ: number
   phaseSeed: number
@@ -2551,6 +2572,38 @@ function buildMooredSampanAnglerRig(
   applyInitialHandGripPose(anglerRig, 'cylindrical_grip', 'cylindrical_grip')
   anglerGroup.add(anglerRig.root)
 
+  // Upgrade moored pond angler to full 65-joint AAA Fisherman GLB (`nahang_fisherman.glb`)!
+  const isJsdomAngler =
+    typeof navigator !== 'undefined' && /jsdom/i.test(navigator.userAgent || '')
+  let anglerVrmAdapter: VrmCharacterAdapter | null = null
+  if (!isJsdomAngler) {
+    anglerVrmAdapter = createVrmCharacterAdapter({
+      spec: anglerSpec,
+      existingProceduralRig: anglerRig,
+      buildOptions: {
+        id: `sampan_angler_${spec.id}`,
+        dioramaScale: 0.78,
+        seed: anglerSeed,
+        sharedUniforms,
+      },
+      assetUrl: resolveAaaCastGlbUrlForSpec(
+        anglerSpec,
+        'nahang_fisherman',
+        'River Angler',
+        GHIBLI_KIT_BASE_URL,
+      ),
+      expression: anglerSpec.face.expression,
+      materialOptions: {
+        sharedUniforms,
+        enableOutlines: false,
+      },
+      seatedPosture: 'boat',
+      castShadow: false,
+    })
+    anglerVrmAdapter.root.position.set(0, -0.24, -0.04)
+    anglerGroup.add(anglerVrmAdapter.root)
+  }
+
   // 3. Tapered Bamboo Rod + Catenary Fishing Line (3D TubeGeometry, zero THREE.Line!) -> Red/Ivory Bobber
   const rodPivot = new THREE.Group()
   rodPivot.position.set(0.0, 0.34, 0.27)
@@ -2616,10 +2669,18 @@ function buildMooredSampanAnglerRig(
     rodPivot,
     bobberMesh,
     bowLanternMat,
+    anglerBodyGroup: anglerRig.bodyGroup,
+    anglerVrmAdapter,
     bobberLocalX,
     bobberLocalZ,
     phaseSeed: hash11(spec.posXZ[0] * 0.37 + spec.posXZ[1] * 0.71) * Math.PI * 2.0,
-    disposeAnglerRig: anglerRig.dispose,
+    disposeAnglerRig: () => {
+      if (anglerVrmAdapter) {
+        anglerVrmAdapter.root.removeFromParent()
+        anglerVrmAdapter.dispose()
+      }
+      anglerRig.dispose()
+    },
   }
 }
 
@@ -4188,9 +4249,18 @@ export function createGhibliVividPondsAndKoi(
       disposableGeometries,
       disposableMaterials
     )
-    // Collapse ~29 individual sampan/angler/prop leaf meshes per boat into 3-4 indexed draw calls
-    // while keeping animated hullPivot, rodPivot, bobberMesh & twilight bowLanternMat intact!
-    coalesceBelowJoints(rig.root, [rig.hullPivot, rig.rodPivot, rig.bobberMesh], {
+    // Collapse ~29 individual sampan/prop leaf meshes per boat into 3-4 indexed draw calls
+    // while keeping animated hullPivot, rodPivot, bobberMesh & anglerBodyGroup intact for AAA swap!
+    const protectedJoints: THREE.Object3D[] = [
+      rig.hullPivot,
+      rig.rodPivot,
+      rig.bobberMesh,
+      rig.anglerBodyGroup,
+    ]
+    if (rig.anglerVrmAdapter) {
+      protectedJoints.push(rig.anglerVrmAdapter.root)
+    }
+    coalesceBelowJoints(rig.root, protectedJoints, {
       protectedMaterials: new Set<THREE.Material>([rig.bowLanternMat]),
       sharedUniforms,
       sharedMaterialCache: sampanCoalesceMatCache,
@@ -4721,6 +4791,17 @@ export function createGhibliVividPondsAndKoi(
         const nibbleDip = Math.sin(tP * 8.5) * nibble * 0.032
         rig.rodPivot.rotation.x = -0.04 * nibble + Math.sin(tP * 1.1) * 0.012
         rig.bobberMesh.position.y = Math.sin(tP * 2.3) * 0.014 - nibbleDip
+
+        if (rig.anglerVrmAdapter && rig.anglerVrmAdapter.mode !== 'procedural_fallback') {
+          rig.anglerBodyGroup.visible = false
+          _anglerMotionParams.dt = clampedDt
+          _anglerMotionParams.elapsedSec = swimClockSec
+          _anglerMotionParams.gazeYawRad = Math.sin(tP * 0.48) * 0.22
+          _anglerMotionParams.gazePitchRad = 0.08 + nibble * 0.06
+          _anglerMotionParams.activityPose = nibble > 0.25 ? 'fishing_rod_cast' : 'seated_rest'
+          _anglerMotionParams.activityPhase = tP * 1.4
+          rig.anglerVrmAdapter.update(_anglerMotionParams)
+        }
 
         const bx = sp.posXZ[0] + sp.bobberOffsetXZ[0]
         const bz = sp.posXZ[1] + sp.bobberOffsetXZ[1]

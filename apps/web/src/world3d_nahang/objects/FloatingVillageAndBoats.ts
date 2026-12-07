@@ -1,5 +1,6 @@
 import * as THREE from 'three'
-import { hydrateAaaLandmarkGroup } from '../SharedGlbAssetRegistry'
+import { GHIBLI_KIT_BASE_URL, hydrateAaaLandmarkGroup } from '../SharedGlbAssetRegistry'
+import { resolveAaaCastGlbUrlForSpec } from '../AaaGlbRuntime'
 import {
   KAZUO_OGA_PALETTE,
   type HeroObjectBuildResult,
@@ -9,7 +10,12 @@ import {
   assembleCharacterInStudio,
   applyInitialHandGripPose,
 } from '../character_studio/SkeletonRigStudio'
-import type { GhibliCharacterSpec } from '../character_studio/CharacterStudioContracts'
+import type { GhibliCharacterSpec, StudioMotionParams } from '../character_studio/CharacterStudioContracts'
+import {
+  createVrmCharacterAdapter,
+  RED_DAO_HERO_SPEC,
+  type VrmCharacterAdapter,
+} from '../character_studio/VrmCharacterAdapter'
 import type { GhibliShaderUniforms } from '../GhibliMaterials'
 import { coalesceStaticGouacheLeafMeshes } from '../GhibliMeshCoalescer'
 
@@ -1280,9 +1286,12 @@ function createSeatedBoatCrewRig(
 export function createNaHangTourBoatGroup(options?: {
   variant?: 'hao_nam_cruiser' | 'wooden_sampan'
   sharedUniforms?: GhibliShaderUniforms
+  /** Set true when caller (e.g. `KineticCorridors`) manages its own AAA boat GLB hydration & animation controller. */
+  skipInternalAaaHydration?: boolean
 }): HeroObjectBuildResult {
   const variant = options?.variant ?? 'hao_nam_cruiser'
   const sharedUniforms = options?.sharedUniforms
+  const skipInternalAaaHydration = Boolean(options?.skipInternalAaaHydration)
   const root = new THREE.Group()
   root.name = `na_hang_tour_boat_${variant}`
   const namedNodes: Record<string, THREE.Object3D> = {}
@@ -1493,10 +1502,66 @@ export function createNaHangTourBoatGroup(options?: {
       replacedGeometries: sampanReplaced,
     })
     sampanReplaced.forEach((g) => g.dispose())
-    hydrateAaaLandmarkGroup(root, 'boat_wooden_sampan.glb', {
-      mountParent: boatHull,
-      autoPlayMotion: 'idle',
-    })
+    if (!skipInternalAaaHydration) {
+      hydrateAaaLandmarkGroup(root, 'boat_wooden_sampan.glb', {
+        mountParent: boatHull,
+        autoPlayMotion: 'idle',
+        onHydrated: (glbClone) => {
+          const isJsdomCrew =
+            typeof navigator !== 'undefined' && /jsdom/i.test(navigator.userAgent || '')
+          if (isJsdomCrew) return
+          const rowerSocket = glbClone.getObjectByName('RowerSeatSocket')
+          const boatmanAdapter = createVrmCharacterAdapter({
+            spec: RED_DAO_HERO_SPEC,
+            buildOptions: {
+              id: 'moored_sampan_boatman',
+              dioramaScale: 0.94,
+              seed: 401,
+              sharedUniforms,
+            },
+            assetUrl: resolveAaaCastGlbUrlForSpec(
+              null,
+              'sampan_boatman',
+              'Sampan Boatman',
+              GHIBLI_KIT_BASE_URL,
+            ),
+            expression: 'warm_smile',
+            materialOptions: {
+              sharedUniforms,
+              enableOutlines: false,
+            },
+            seatedPosture: 'boat',
+            castShadow: false,
+          })
+          if (rowerSocket) {
+            boatmanAdapter.root.position.copy(rowerSocket.position)
+            boatmanAdapter.root.position.y -= 0.34
+            rowerSocket.parent?.add(boatmanAdapter.root)
+          } else {
+            boatmanAdapter.root.position.set(0, 0.14, -2.08)
+            glbClone.add(boatmanAdapter.root)
+          }
+          const boatCrewMotion: StudioMotionParams = {
+            stridePhaseRad: 0,
+            gaitBlend: 0,
+            elapsedSec: 0.5,
+            dt: 1 / 60,
+            gust: 0.2,
+            activityPose: 'seated_rest',
+            activityPhase: 0.5,
+          }
+          void boatmanAdapter.readyPromise.then(() => {
+            boatmanAdapter.update(boatCrewMotion)
+          })
+          const existingCrew = root.userData.__aaaCrewAdapters as VrmCharacterAdapter[] | undefined
+          if (existingCrew) {
+            existingCrew.push(boatmanAdapter)
+          } else {
+            root.userData.__aaaCrewAdapters = [boatmanAdapter]
+          }
+        },
+      })
+    }
     return {
       spec: NA_HANG_BOAT_SCULPT_SPEC,
       group: root,
@@ -1933,10 +1998,66 @@ export function createNaHangTourBoatGroup(options?: {
     replacedGeometries: cruiserReplaced,
   })
   cruiserReplaced.forEach((g) => g.dispose())
-  hydrateAaaLandmarkGroup(root, 'boat_hao_nam_cruiser.glb', {
-    mountParent: boatHull,
-    autoPlayMotion: 'idle',
-  })
+  if (!skipInternalAaaHydration) {
+    hydrateAaaLandmarkGroup(root, 'boat_hao_nam_cruiser.glb', {
+      mountParent: boatHull,
+      autoPlayMotion: 'idle',
+      onHydrated: (glbClone) => {
+        const isJsdomCrew =
+          typeof navigator !== 'undefined' && /jsdom/i.test(navigator.userAgent || '')
+        if (isJsdomCrew) return
+        const helmSocket = glbClone.getObjectByName('CaptainHelmSocket')
+        const skipperAdapter = createVrmCharacterAdapter({
+          spec: RED_DAO_HERO_SPEC,
+          buildOptions: {
+            id: 'moored_cruiser_skipper',
+            dioramaScale: 0.96,
+            seed: 503,
+            sharedUniforms,
+          },
+          assetUrl: resolveAaaCastGlbUrlForSpec(
+            null,
+            'cruiser_skipper',
+            'Boat Skipper',
+            GHIBLI_KIT_BASE_URL,
+          ),
+          expression: 'cheerful',
+          materialOptions: {
+            sharedUniforms,
+            enableOutlines: false,
+          },
+          seatedPosture: 'boat',
+          castShadow: false,
+        })
+        if (helmSocket) {
+          skipperAdapter.root.position.copy(helmSocket.position)
+          skipperAdapter.root.position.y -= 0.36
+          helmSocket.parent?.add(skipperAdapter.root)
+        } else {
+          skipperAdapter.root.position.set(0, upperDeckY + 0.16, whCenterZ - 1.58)
+          glbClone.add(skipperAdapter.root)
+        }
+        const skipperMotion: StudioMotionParams = {
+          stridePhaseRad: 0,
+          gaitBlend: 0,
+          elapsedSec: 0.5,
+          dt: 1 / 60,
+          gust: 0.2,
+          activityPose: 'seated_rest',
+          activityPhase: 0.5,
+        }
+        void skipperAdapter.readyPromise.then(() => {
+          skipperAdapter.update(skipperMotion)
+        })
+        const existingCrew = root.userData.__aaaCrewAdapters as VrmCharacterAdapter[] | undefined
+        if (existingCrew) {
+          existingCrew.push(skipperAdapter)
+        } else {
+          root.userData.__aaaCrewAdapters = [skipperAdapter]
+        }
+      },
+    })
+  }
 
   return {
     spec: NA_HANG_BOAT_SCULPT_SPEC,
