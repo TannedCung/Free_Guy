@@ -35,9 +35,21 @@ import {
   disposeHydratedGlbClone,
   findGlbNodeByName,
   getSharedGlbAssetRegistry,
+  GHIBLI_KIT_BASE_URL,
   mountGlbNodeAtPivot,
   type SharedGlbAssetRegistry,
 } from './SharedGlbAssetRegistry'
+import {
+  createAaaAnimationController,
+  resolveAaaCastGlbUrlForSpec,
+  type AaaAnimationController,
+} from './AaaGlbRuntime'
+import {
+  createVrmCharacterAdapter,
+  RED_DAO_HERO_SPEC,
+  type VrmCharacterAdapter,
+} from './character_studio/VrmCharacterAdapter'
+import type { StudioMotionParams } from './character_studio/CharacterStudioContracts'
 import type { RenderQualityTier } from '../utils/renderQuality'
 import type { SkyAndLightingSystem } from './SkyAndLighting'
 import type { CorridorFocalId } from './AgentAvatar3D'
@@ -235,6 +247,20 @@ const _instMat4 = new THREE.Matrix4()
 const _instPos = new THREE.Vector3()
 const _instQuat = new THREE.Quaternion()
 const _instScale = new THREE.Vector3()
+
+const _boatCrewMotionParams: StudioMotionParams = {
+  stridePhaseRad: 0,
+  gaitBlend: 0,
+  elapsedSec: 0,
+  dt: 1 / 60,
+  gust: 0.25,
+  gazeYawRad: 0,
+  gazePitchRad: 0,
+  turnRateRadPerSec: 0,
+  activityPose: 'seated_rest',
+  activityPhase: 0,
+  talkIntensity: 0,
+}
 
 /**
  * Extracts static trunk, bamboo clump, or boulder circle colliders from `InstancedMesh` hierarchies
@@ -1076,6 +1102,8 @@ interface CruisingBoatState {
   rollRad: number
   pitchRad: number
   phaseOffset: number
+  aaaAnimCtrl: AaaAnimationController | null
+  crewAdapter: VrmCharacterAdapter | null
 }
 
 interface CruisingScooterState {
@@ -1098,6 +1126,7 @@ interface CruisingScooterState {
   yawRad: number
   bankRad: number
   pitchRad: number
+  aaaAnimCtrl: AaaAnimationController | null
 }
 
 interface FaunaReactionRecord {
@@ -1289,7 +1318,11 @@ export function createNaHangKineticCorridors(
     speedMps: number,
     phaseOffset: number,
   ): void => {
-    const built = createNaHangTourBoatGroup({ variant, sharedUniforms })
+    const built = createNaHangTourBoatGroup({
+      variant,
+      sharedUniforms,
+      skipInternalAaaHydration: true,
+    })
     for (const m of built.nocturnalMaterials) nocturnalMaterials.push(m)
     const isCruiser = variant === 'hao_nam_cruiser'
     const wakeMesh = createBoatWakeChevronMesh(
@@ -1323,9 +1356,35 @@ export function createNaHangKineticCorridors(
     built.group.rotation.y = initYaw
     root.add(built.group)
 
-    const glbFile = isCruiser ? 'boat_hao_nam_cruiser.glb' : 'boat_wooden_sampan.glb'
     const hullNode = built.namedNodes.boatHull ?? built.group
     const flagNode = built.namedNodes.flagNode ?? null
+    const boatEntry: CruisingBoatState = {
+      variant,
+      focalZone,
+      root: built.group,
+      hullNode,
+      flagNode,
+      wakeMesh,
+      trailingWakeMesh,
+      bowSprayInst,
+      zBowLocal: isCruiser ? 9.15 : 4.18,
+      curve: loop.curve,
+      lengthM: loop.lengthM,
+      waterY,
+      speedMps,
+      u: u0,
+      yawRad: initYaw,
+      rollRad: -initCurv * 2.0,
+      pitchRad: 0,
+      phaseOffset,
+      aaaAnimCtrl: null,
+      crewAdapter: null,
+    }
+    boatStates.push(boatEntry)
+
+    const glbFile = isCruiser ? 'boat_hao_nam_cruiser.glb' : 'boat_wooden_sampan.glb'
+    const isJsdomCorridor =
+      typeof navigator !== 'undefined' && /jsdom/i.test(navigator.userAgent || '')
     void registry
       .hydratePrototypeClone(glbFile)
       .then((glbRoot) => {
@@ -1395,30 +1454,58 @@ export function createNaHangKineticCorridors(
           if (hullNode !== built.group) hullNode.add(flagNode)
         }
         mountGlbNodeAtPivot(glbRoot, hullNode, { markTag: glbFile })
+
+        // Attach & register live boat AnimationController (`Cruise_Lake` / `Helm_Turn` / `Row_Scull`)
+        const boatAnimCtrl = createAaaAnimationController(glbRoot)
+        if (boatAnimCtrl) {
+          registry.registerAnimationController(boatAnimCtrl)
+          boatAnimCtrl.setMotionState('move', 0)
+          boatEntry.aaaAnimCtrl = boatAnimCtrl
+        }
+
+        // Mount live AAA Cast skipper/boatman onto the vessel's helm/rower socket
+        if (!isJsdomCorridor) {
+          const crewId = isCruiser ? 'cruiser_skipper' : 'sampan_boatman'
+          const crewAdapter = createVrmCharacterAdapter({
+            spec: RED_DAO_HERO_SPEC,
+            buildOptions: {
+              id: `cruising_${crewId}_${boatStates.length}`,
+              dioramaScale: isCruiser ? 0.96 : 0.94,
+              seed: 410 + boatStates.length * 19,
+              sharedUniforms,
+            },
+            assetUrl: resolveAaaCastGlbUrlForSpec(
+              null,
+              crewId,
+              isCruiser ? 'Boat Skipper' : 'Sampan Boatman',
+              GHIBLI_KIT_BASE_URL,
+            ),
+            expression: 'warm_smile',
+            materialOptions: {
+              sharedUniforms,
+              enableOutlines: false,
+            },
+            seatedPosture: 'boat',
+            castShadow: false,
+          })
+          const seatSocket = findGlbNodeByName(
+            glbRoot,
+            isCruiser ? 'CaptainHelmSocket' : 'RowerSeatSocket',
+          )
+          if (seatSocket) {
+            crewAdapter.root.position.copy(seatSocket.position)
+            crewAdapter.root.position.y -= isCruiser ? 0.36 : 0.34
+            seatSocket.parent?.add(crewAdapter.root)
+          } else {
+            crewAdapter.root.position.set(0, isCruiser ? 2.45 : 0.14, isCruiser ? 0.57 : -2.08)
+            hullNode.add(crewAdapter.root)
+          }
+          boatEntry.crewAdapter = crewAdapter
+        }
+
         return glbRoot
       })
       .catch(() => null)
-
-    boatStates.push({
-      variant,
-      focalZone,
-      root: built.group,
-      hullNode,
-      flagNode,
-      wakeMesh,
-      trailingWakeMesh,
-      bowSprayInst,
-      zBowLocal: isCruiser ? 9.15 : 4.18,
-      curve: loop.curve,
-      lengthM: loop.lengthM,
-      waterY,
-      speedMps,
-      u: u0,
-      yawRad: initYaw,
-      rollRad: -initCurv * 2.0,
-      pitchRad: 0,
-      phaseOffset,
-    })
   }
 
   spawnCruisingBoat('hao_nam_cruiser', 'bridge_pier_waterfront', resCoveLoop, world.RESERVOIR_WATER_Y, 0.08, 3.4, 0.0)
@@ -1493,6 +1580,29 @@ export function createNaHangKineticCorridors(
     built.root.rotation.y = initYaw
     root.add(built.root)
 
+    const scooterEntry: CruisingScooterState = {
+      id: `scooter_${idx}`,
+      focalZone: cfg.focal,
+      root: built.root,
+      bankGroup: built.bankGroup,
+      wheelFront: built.wheelFront,
+      wheelRear: built.wheelRear,
+      rider: built.rider,
+      curve: cfg.loop.curve,
+      lengthM: cfg.loop.lengthM,
+      speedMps: cfg.speed,
+      liveSpeedMps: cfg.speed,
+      speedFactor: 1.0,
+      hornActive: false,
+      hornPendingTrigger: false,
+      hornCooldownSec: 0,
+      u: cfg.u0,
+      yawRad: initYaw,
+      bankRad: 0,
+      pitchRad: 0,
+      aaaAnimCtrl: null,
+    }
+
     void registry
       .hydratePrototypeClone('vehicle_mountain_scooter.glb')
       .then((glbRoot) => {
@@ -1518,30 +1628,18 @@ export function createNaHangKineticCorridors(
           seatSock.removeFromParent()
         }
         mountGlbNodeAtPivot(glbRoot, built.bankGroup, { markTag: 'vehicle_mountain_scooter.glb' })
+
+        // Attach & register live scooter AnimationController (`Drive_Cruise` / `Steer_Turn` / `Idle_Engine`)
+        const scooterAnimCtrl = createAaaAnimationController(glbRoot)
+        if (scooterAnimCtrl) {
+          registry.registerAnimationController(scooterAnimCtrl)
+          scooterAnimCtrl.setMotionState('move', 0)
+          scooterEntry.aaaAnimCtrl = scooterAnimCtrl
+        }
         return glbRoot
       })
       .catch(() => null)
-    return {
-      id: `scooter_${idx}`,
-      focalZone: cfg.focal,
-      root: built.root,
-      bankGroup: built.bankGroup,
-      wheelFront: built.wheelFront,
-      wheelRear: built.wheelRear,
-      rider: built.rider,
-      curve: cfg.loop.curve,
-      lengthM: cfg.loop.lengthM,
-      speedMps: cfg.speed,
-      liveSpeedMps: cfg.speed,
-      speedFactor: 1.0,
-      hornActive: false,
-      hornPendingTrigger: false,
-      hornCooldownSec: 0,
-      u: cfg.u0,
-      yawRad: initYaw,
-      bankRad: 0,
-      pitchRad: 0,
-    }
+    return scooterEntry
   })
 
   // ==========================================================================
@@ -3033,6 +3131,39 @@ export function createNaHangKineticCorridors(
       } else {
         b.root.visible = true
       }
+
+      if (b.root.visible) {
+        if (b.aaaAnimCtrl) {
+          if (b.variant === 'hao_nam_cruiser' && Math.abs(curv) > 0.012) {
+            b.aaaAnimCtrl.play('Helm_Turn', 0.28)
+          } else {
+            b.aaaAnimCtrl.setMotionState('move', 0.28)
+          }
+          b.aaaAnimCtrl.setTimeScale(THREE.MathUtils.clamp(b.speedMps / 2.6, 0.65, 1.55))
+        }
+        if (b.crewAdapter && b.crewAdapter.mode !== 'procedural_fallback') {
+          const crewDistSq = hasCamPos
+            ? (camX - _ptB.x) * (camX - _ptB.x) + (camZ - _ptB.z) * (camZ - _ptB.z)
+            : 0
+          const crewVisible = !hasCamPos || crewDistSq <= 150 * 150
+          b.crewAdapter.root.visible = crewVisible
+          if (crewVisible) {
+            _boatCrewMotionParams.dt = dt
+            _boatCrewMotionParams.elapsedSec = elapsedSec
+            _boatCrewMotionParams.gust = gust
+            _boatCrewMotionParams.gazeYawRad = THREE.MathUtils.clamp(-curv * 14.0, -0.42, 0.42)
+            _boatCrewMotionParams.turnRateRadPerSec = THREE.MathUtils.clamp(
+              -curv * b.speedMps * 2.5,
+              -1.5,
+              1.5,
+            )
+            _boatCrewMotionParams.activityPose =
+              b.variant === 'wooden_sampan' ? 'fishing_trap' : 'seated_rest'
+            _boatCrewMotionParams.activityPhase = elapsedSec * 1.6 + b.phaseOffset
+            b.crewAdapter.update(_boatCrewMotionParams)
+          }
+        }
+      }
     }
 
     // 2. Scooters: `7.5m` player/obstacle yield braking + gentle horn flag + exact road seating (+0.005m)
@@ -3177,6 +3308,18 @@ export function createNaHangKineticCorridors(
           sc.wheelRear.rotation.x += wheelStep
           const scGust = sampleTravelingWindGust(_ptB.x, _ptB.z, elapsedSec, windDirX, windDirZ, windStrength)
           sc.rider.update(dt, elapsedSec, sc.bankRad, sc.liveSpeedMps, scGust)
+          if (sc.aaaAnimCtrl) {
+            if (sc.liveSpeedMps < 0.25) {
+              sc.aaaAnimCtrl.setMotionState('idle', 0.22)
+              sc.aaaAnimCtrl.setTimeScale(1.0)
+            } else if (Math.abs(sc.bankRad) > 0.1) {
+              sc.aaaAnimCtrl.play('Steer_Turn', 0.2)
+              sc.aaaAnimCtrl.setTimeScale(THREE.MathUtils.clamp(sc.liveSpeedMps / 5.5, 0.7, 1.45))
+            } else {
+              sc.aaaAnimCtrl.setMotionState('move', 0.22)
+              sc.aaaAnimCtrl.setTimeScale(THREE.MathUtils.clamp(sc.liveSpeedMps / 5.5, 0.65, 1.6))
+            }
+          }
         }
       }
 
@@ -3801,6 +3944,27 @@ export function createNaHangKineticCorridors(
 
   const dispose = (): void => {
     root.userData.__corridorsDisposed = true
+    for (let i = 0; i < boatStates.length; i++) {
+      const b = boatStates[i]
+      if (b.aaaAnimCtrl) {
+        registry.unregisterAnimationController(b.aaaAnimCtrl)
+        b.aaaAnimCtrl.dispose()
+        b.aaaAnimCtrl = null
+      }
+      if (b.crewAdapter) {
+        b.crewAdapter.root.removeFromParent()
+        b.crewAdapter.dispose()
+        b.crewAdapter = null
+      }
+    }
+    for (let i = 0; i < scooterStates.length; i++) {
+      const sc = scooterStates[i]
+      if (sc.aaaAnimCtrl) {
+        registry.unregisterAnimationController(sc.aaaAnimCtrl)
+        sc.aaaAnimCtrl.dispose()
+        sc.aaaAnimCtrl = null
+      }
+    }
     for (let i = 0; i < hydratedGlbClones.length; i++) {
       disposeHydratedGlbClone(hydratedGlbClones[i])
     }

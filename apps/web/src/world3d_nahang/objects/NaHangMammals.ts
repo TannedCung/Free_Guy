@@ -300,6 +300,7 @@ export function createWaterBuffaloRig(options: WaterBuffaloRigOptions = {}): Wat
   const rig = sculpted.studioRig
 
   let activeState: WaterBuffaloBehavioralState = isCalf ? 'walking' : 'grazing'
+  let lastEffectiveSpeed = 0.0
   let stateTimer = 2.6 + seededMammalUnit(seed, 5) * 3.2
   const defaultSpeed = isCalf ? 0.76 : 0.58
   const strideLengthM = isCalf ? 0.72 : 1.06
@@ -351,6 +352,8 @@ export function createWaterBuffaloRig(options: WaterBuffaloRigOptions = {}): Wat
       solverBehavior = activeState
     }
 
+    lastEffectiveSpeed = effectiveSpeed
+
     solveQuadrupedGaitZeroGC(rig, {
       dt: safeDt,
       elapsed,
@@ -382,6 +385,7 @@ export function createWaterBuffaloRig(options: WaterBuffaloRigOptions = {}): Wat
     autoPlayMotion: 'idle',
     onHydrated: (_clone, ctrl) => {
       aaaBuffaloCtrl = ctrl
+      rig.root.userData.__aaaAnimCtrl = ctrl
     },
   })
 
@@ -416,9 +420,19 @@ export function createWaterBuffaloRig(options: WaterBuffaloRigOptions = {}): Wat
     getBehavioralState: () => activeState,
     update: (...args: Parameters<typeof update>) => {
       update(...args)
-      const speedMps = args[2] ?? 0
       if (aaaBuffaloCtrl) {
-        aaaBuffaloCtrl.setMotionState(speedMps > 0.12 ? 'move' : 'idle')
+        if (activeState === 'walking' || lastEffectiveSpeed > 0.08) {
+          aaaBuffaloCtrl.setMotionState('move', 0.26)
+          aaaBuffaloCtrl.setTimeScale(
+            Math.max(0.65, Math.min(1.85, Math.max(lastEffectiveSpeed, 0.4) / 0.62)),
+          )
+        } else if (activeState === 'grazing') {
+          aaaBuffaloCtrl.setMotionState('action', 0.3)
+          aaaBuffaloCtrl.setTimeScale(1.0)
+        } else {
+          aaaBuffaloCtrl.setMotionState('idle', 0.3)
+          aaaBuffaloCtrl.setTimeScale(1.0)
+        }
       }
     },
     dispose: () => {
@@ -452,6 +466,7 @@ export function createBacHaVillageDogRig(
   const rig = sculpted.studioRig
 
   let activeState: BacHaDogBehavioralState = 'trotting'
+  let lastEffectiveSpeed = 0.0
   let stateTimer = 2.6 + seededMammalUnit(seed, 7) * 2.5
   const defaultTrotSpeed = 1.36
   const strideLengthM = isPuppy ? 0.42 : 0.56
@@ -496,6 +511,8 @@ export function createBacHaVillageDogRig(
       effectiveSpeed = activeState === 'trotting' ? defaultTrotSpeed : 0.0
     }
 
+    lastEffectiveSpeed = effectiveSpeed
+
     solveQuadrupedGaitZeroGC(rig, {
       dt: safeDt,
       elapsed,
@@ -527,6 +544,7 @@ export function createBacHaVillageDogRig(
     autoPlayMotion: 'idle',
     onHydrated: (_clone, ctrl) => {
       aaaDogCtrl = ctrl
+      rig.root.userData.__aaaAnimCtrl = ctrl
     },
   })
 
@@ -557,9 +575,17 @@ export function createBacHaVillageDogRig(
     getBehavioralState: () => activeState,
     update: (...args: Parameters<typeof update>) => {
       update(...args)
-      const speedMps = args[2] ?? 0
       if (aaaDogCtrl) {
-        aaaDogCtrl.setMotionState(speedMps > 0.14 ? 'move' : 'idle')
+        if (activeState === 'trotting' && lastEffectiveSpeed > 0.08) {
+          aaaDogCtrl.setMotionState('move', 0.22)
+          aaaDogCtrl.setTimeScale(Math.max(0.75, Math.min(1.75, lastEffectiveSpeed / 1.15)))
+        } else if (activeState === 'play_bow' || activeState === 'happy_sniff_wag') {
+          aaaDogCtrl.setMotionState('action', 0.24)
+          aaaDogCtrl.setTimeScale(activeState === 'play_bow' ? 1.25 : 0.95)
+        } else {
+          aaaDogCtrl.setMotionState('idle', 0.26)
+          aaaDogCtrl.setTimeScale(1.0)
+        }
       }
     },
     dispose: () => {
@@ -574,30 +600,65 @@ export function createBacHaVillageDogRig(
 // 5. Hero Species 3: Endemic Tonkin Snub-Nosed Monkey (`Voọc Mũi Hếch`)
 // ============================================================================
 
+function bindTonkinMonkeyAaaHydration(
+  res: TonkinSnubNosedMonkeyRigResult,
+  scale: number,
+  sharedUniforms?: GhibliShaderUniforms,
+): TonkinSnubNosedMonkeyRigResult {
+  let aaaMonkeyCtrl: AaaAnimationController | null = null
+  hydrateAaaLandmarkGroup(res.group, 'fauna_tonkin_monkey.glb', {
+    sharedUniforms,
+    scale,
+    autoPlayMotion: 'idle',
+    onHydrated: (_clone, ctrl) => {
+      aaaMonkeyCtrl = ctrl
+      res.group.userData.__aaaAnimCtrl = ctrl
+    },
+  })
+  const origUpdate = res.update
+  const origDispose = res.dispose
+  const wrappedUpdate: typeof res.update = (...args) => {
+    origUpdate(...args)
+    if (aaaMonkeyCtrl) {
+      const behavior = args[2] ?? res.getBehavioralState()
+      if (behavior === 'canopy_hop') {
+        aaaMonkeyCtrl.setMotionState('move', 0.16)
+        aaaMonkeyCtrl.setTimeScale(1.35)
+      } else if (behavior === 'branch_foraging' || behavior === 'grooming_relaxed') {
+        aaaMonkeyCtrl.setMotionState('action', 0.28)
+        aaaMonkeyCtrl.setTimeScale(1.0)
+      } else {
+        aaaMonkeyCtrl.setMotionState('idle', 0.28)
+        aaaMonkeyCtrl.setTimeScale(1.0)
+      }
+    }
+  }
+  const wrappedDispose = () => {
+    res.group.userData.__aaaDisposed = true
+    disposeHydratedGlbClone(res.group.userData.__aaaGlbClone as THREE.Object3D | undefined)
+    origDispose()
+  }
+  res.update = wrappedUpdate
+  res.dispose = wrappedDispose
+  return res
+}
+
 export function createTonkinSnubNosedMonkeyRig(
   options: TonkinSnubNosedMonkeyOptions = {},
 ): TonkinSnubNosedMonkeyRigResult {
   const res = buildTonkinSnubNosedMonkeyAtelierRig(options)
-  hydrateAaaLandmarkGroup(res.group, 'fauna_tonkin_monkey.glb', {
-    sharedUniforms: options.sharedUniforms,
-    scale: options.dioramaScale ?? 1.0,
-    autoPlayMotion: 'idle',
-  })
-  const origDispose = res.dispose
-  return {
-    ...res,
-    dispose: () => {
-      res.group.userData.__aaaDisposed = true
-      disposeHydratedGlbClone(res.group.userData.__aaaGlbClone as THREE.Object3D | undefined)
-      origDispose()
-    },
-  }
+  return bindTonkinMonkeyAaaHydration(res, options.dioramaScale ?? 1.0, options.sharedUniforms)
 }
 
 export function createTonkinMonkeyCanopyTroop(
   options: TonkinMonkeyCanopyTroopOptions = {},
 ): TonkinMonkeyCanopyTroopResult {
-  return buildTonkinMonkeyCanopyTroopAtelier(options)
+  const troop = buildTonkinMonkeyCanopyTroopAtelier(options)
+  const scale = options.dioramaScale ?? 1.0
+  for (let i = 0; i < troop.monkeys.length; i++) {
+    bindTonkinMonkeyAaaHydration(troop.monkeys[i], scale, options.sharedUniforms)
+  }
+  return troop
 }
 
 // ============================================================================

@@ -16,6 +16,7 @@ import {
   disposeHydratedGlbClone,
   hydrateAaaLandmarkGroup,
 } from '../SharedGlbAssetRegistry'
+import type { AaaAnimationController } from '../AaaGlbRuntime'
 import { type GhibliShaderUniforms } from '../GhibliMaterials'
 import {
   KAZUO_OGA_PALETTE,
@@ -689,6 +690,17 @@ export function createStreamDuckRig(options: StreamDuckRigOptions = {}): StreamD
   const sr = built.studioRig
   const phaseOffset = (seed % 71) * 0.19
 
+  let aaaDuckCtrl: AaaAnimationController | null = null
+  hydrateAaaLandmarkGroup(sr.root, 'fauna_stream_duck.glb', {
+    sharedUniforms,
+    scale,
+    autoPlayMotion: 'move',
+    onHydrated: (_clone, ctrl) => {
+      aaaDuckCtrl = ctrl
+      sr.root.userData.__aaaAnimCtrl = ctrl
+    },
+  })
+
   const update = (
     dt: number,
     elapsed: number,
@@ -729,13 +741,20 @@ export function createStreamDuckRig(options: StreamDuckRigOptions = {}): StreamD
     const outerPulse =
       0.92 + 0.16 * Math.sin(t * 3.4 - 1.1) + sr.state.dabbleBlend * 0.28
     built.wakeRippleOuter.scale.set(outerPulse, 1.0, outerPulse)
-  }
 
-  hydrateAaaLandmarkGroup(sr.root, 'fauna_stream_duck.glb', {
-    sharedUniforms,
-    scale,
-    autoPlayMotion: 'move',
-  })
+    if (aaaDuckCtrl) {
+      if (mode === 'duck_dabble' || mode === 'duck_tail_shake') {
+        aaaDuckCtrl.setMotionState('action', 0.24)
+        aaaDuckCtrl.setTimeScale(1.05)
+      } else if (mode === 'duck_swim') {
+        aaaDuckCtrl.setMotionState('move', 0.24)
+        aaaDuckCtrl.setTimeScale(1.0)
+      } else {
+        aaaDuckCtrl.setMotionState('idle', 0.26)
+        aaaDuckCtrl.setTimeScale(1.0)
+      }
+    }
+  }
 
   return {
     group: sr.root,
@@ -1009,12 +1028,30 @@ export function createSculptedWhiteEgretRig(
     }
 
     built.preyMinnowMesh.visible = mode === 'egret_swallow' && timer < 0.72
+
+    if (aaaWadingEgretCtrl) {
+      if (mode === 'wading_stalk') {
+        aaaWadingEgretCtrl.setMotionState('move', 0.26)
+        aaaWadingEgretCtrl.setTimeScale(faunaClamp(Math.max(effSpeed, 0.16) / 0.22, 0.7, 1.45))
+      } else if (mode === 'egret_spear_strike') {
+        aaaWadingEgretCtrl.play('Fly_Soar', 0.18)
+        aaaWadingEgretCtrl.setTimeScale(1.15)
+      } else {
+        aaaWadingEgretCtrl.setMotionState('idle', 0.28)
+        aaaWadingEgretCtrl.setTimeScale(1.0)
+      }
+    }
   }
 
+  let aaaWadingEgretCtrl: AaaAnimationController | null = null
   hydrateAaaLandmarkGroup(sr.root, 'fauna_mountain_egret.glb', {
     sharedUniforms,
     scale,
     autoPlayMotion: 'idle',
+    onHydrated: (_clone, ctrl) => {
+      aaaWadingEgretCtrl = ctrl
+      sr.root.userData.__aaaAnimCtrl = ctrl
+    },
   })
 
   return {
@@ -1112,6 +1149,38 @@ export function createSoaringEgretBirdRig(
     }
   }
 
+  const isSwallow = scale < 0.85
+  let aaaSoaringCtrl: AaaAnimationController | null = null
+  hydrateAaaLandmarkGroup(
+    sr.root,
+    isSwallow ? 'fauna_river_swallow.glb' : 'fauna_mountain_egret.glb',
+    {
+      sharedUniforms,
+      scale,
+      autoPlayMotion: 'Fly_Soar',
+      onHydrated: (_clone, ctrl) => {
+        aaaSoaringCtrl = ctrl
+        sr.root.userData.__aaaAnimCtrl = ctrl
+      },
+    }
+  )
+
+  const syncSoaringAaaClip = (flapEnv: number): void => {
+    if (!aaaSoaringCtrl) return
+    if (isSwallow) {
+      if (flapEnv < 0.28) {
+        aaaSoaringCtrl.play('Dive_Swoop', 0.24)
+        aaaSoaringCtrl.setTimeScale(0.95)
+      } else {
+        aaaSoaringCtrl.play('Fly_Soar', 0.22)
+        aaaSoaringCtrl.setTimeScale(0.88 + flapEnv * 0.48)
+      }
+    } else {
+      aaaSoaringCtrl.play('Fly_Soar', 0.24)
+      aaaSoaringCtrl.setTimeScale(0.42 + flapEnv * 0.88)
+    }
+  }
+
   const applyWingbeatPhase = (
     phaseRad: number,
     flapEnvelope?: number,
@@ -1131,6 +1200,7 @@ export function createSoaringEgretBirdRig(
       wingPhaseOverrideRad: phaseRad,
     })
     updateSlottedPrimariesZeroGC(phaseRad, resolvedFlap, 1.0 - resolvedFlap)
+    syncSoaringAaaClip(resolvedFlap)
   }
 
   const update = (dt: number, elapsed: number, glideBlend?: number): void => {
@@ -1164,17 +1234,8 @@ export function createSoaringEgretBirdRig(
       1.0 - sr.state.glideBlend,
       sr.state.glideBlend,
     )
+    syncSoaringAaaClip(resolvedFlapEnv)
   }
-
-  hydrateAaaLandmarkGroup(
-    sr.root,
-    scale < 0.85 ? 'fauna_river_swallow.glb' : 'fauna_mountain_egret.glb',
-    {
-      sharedUniforms,
-      scale,
-      autoPlayMotion: 'move',
-    }
-  )
 
   return {
     group: sr.root,
@@ -1458,6 +1519,17 @@ export function createPapilioParisButterflyRig(
     sr.hindwingL.rotation.z = -angleRad * 0.92
   }
 
+  let aaaButterflyCtrl: AaaAnimationController | null = null
+  hydrateAaaLandmarkGroup(sr.root, 'fauna_papilio_butterfly.glb', {
+    sharedUniforms,
+    scale,
+    autoPlayMotion: 'move',
+    onHydrated: (_clone, ctrl) => {
+      aaaButterflyCtrl = ctrl
+      sr.root.userData.__aaaAnimCtrl = ctrl
+    },
+  })
+
   const update = (
     dt: number,
     elapsed: number,
@@ -1472,13 +1544,19 @@ export function createPapilioParisButterflyRig(
       isPerchedBasking,
       glideFactor,
     })
+    if (aaaButterflyCtrl) {
+      if (isPerchedBasking) {
+        aaaButterflyCtrl.setMotionState('idle', 0.22)
+        aaaButterflyCtrl.setTimeScale(1.0)
+      } else if (glideFactor > 0.45) {
+        aaaButterflyCtrl.setMotionState('action', 0.22)
+        aaaButterflyCtrl.setTimeScale(1.0)
+      } else {
+        aaaButterflyCtrl.setMotionState('move', 0.18)
+        aaaButterflyCtrl.setTimeScale(faunaClamp(flapHz / 11.0, 0.75, 1.45))
+      }
+    }
   }
-
-  hydrateAaaLandmarkGroup(sr.root, 'fauna_papilio_butterfly.glb', {
-    sharedUniforms,
-    scale,
-    autoPlayMotion: 'move',
-  })
 
   return {
     group: sr.root,

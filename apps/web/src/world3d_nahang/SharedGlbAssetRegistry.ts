@@ -178,6 +178,9 @@ export class SharedGlbAssetRegistry {
   private readonly ownedMaterials = new Set<THREE.Material>()
   private readonly ownedTextures = new Set<THREE.Texture>()
   private readonly activeAnimControllers = new Set<AaaAnimationController>()
+  private readonly animControllerAccumDt = new WeakMap<AaaAnimationController, number>()
+  private animFrameTick = 0
+  private readonly animWorldPosScratch = new THREE.Vector3()
   private disposed = false
 
   constructor(options?: SharedGlbRegistryOptions) {
@@ -352,11 +355,60 @@ export class SharedGlbAssetRegistry {
     this.activeAnimControllers.delete(ctrl)
   }
 
-  public updateAnimations(deltaSeconds: number): void {
+  public updateAnimations(deltaSeconds: number, cameraPos?: THREE.Vector3 | null): void {
     if (this.disposed || deltaSeconds <= 0 || this.activeAnimControllers.size === 0) return
     const clamped = Math.min(deltaSeconds, 0.1)
+    this.animFrameTick = (this.animFrameTick + 1) & 0x3fff
+    let idx = 0
     for (const ctrl of this.activeAnimControllers) {
-      ctrl.update(clamped)
+      idx++
+      const rootObj = ctrl.mixer.getRoot() as THREE.Object3D | null
+      if (rootObj) {
+        let cur: THREE.Object3D | null = rootObj
+        let hidden = false
+        while (cur) {
+          if (!cur.visible) {
+            hidden = true
+            break
+          }
+          cur = cur.parent
+        }
+        if (hidden) continue
+        if (cameraPos) {
+          rootObj.getWorldPosition(this.animWorldPosScratch)
+          const distSq = cameraPos.distanceToSquared(this.animWorldPosScratch)
+          if (distSq > 240 * 240) {
+            continue
+          }
+          if (distSq > 140 * 140) {
+            const acc = Math.min(0.25, (this.animControllerAccumDt.get(ctrl) ?? 0) + clamped)
+            if (((this.animFrameTick + idx) & 3) !== 0) {
+              this.animControllerAccumDt.set(ctrl, acc)
+              continue
+            }
+            this.animControllerAccumDt.set(ctrl, 0)
+            ctrl.update(acc)
+            continue
+          }
+          if (distSq > 65 * 65) {
+            const acc = Math.min(0.2, (this.animControllerAccumDt.get(ctrl) ?? 0) + clamped)
+            if (((this.animFrameTick + idx) & 1) !== 0) {
+              this.animControllerAccumDt.set(ctrl, acc)
+              continue
+            }
+            this.animControllerAccumDt.set(ctrl, 0)
+            ctrl.update(acc)
+            continue
+          }
+        }
+      }
+      const prevAcc = this.animControllerAccumDt.get(ctrl) ?? 0
+      if (prevAcc > 0) {
+        this.animControllerAccumDt.set(ctrl, 0)
+        ctrl.update(Math.min(0.15, clamped + prevAcc))
+      } else {
+        ctrl.update(clamped)
+      }
     }
   }
 
