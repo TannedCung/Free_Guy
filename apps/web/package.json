@@ -16,6 +16,8 @@
     "test:coverage": "vitest run --coverage"
   },
   "dependencies": {
+    "@pixiv/three-vrm": "^3.6.1",
+    "@pixiv/three-vrm-animation": "^3.6.1",
     "phaser": "^3.90.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",

@@ -3258,13 +3258,20 @@ namespace FreeGuy.World
             b.AddCylinderY(P(-0.08f, 0.89f, 0.30f), 0.38f * s, 0.026f * s, 0.012f * s, 5, ColDaoCrimson, rot * Quaternion.Euler(0f, 0f, -90f));
         }
 
-        public static void AppendTayFoothillCraftCourtyard(GhibliMeshBuilder b, float terraceY)
+        public static void AppendTayFoothillCraftCourtyard(
+            GhibliMeshBuilder b,
+            float terraceY,
+            bool skipBrocadePavilion = false,
+            bool skipTeaPavilion = false)
         {
             // 1. Ceremonial Cây Nêu Festival Pole & Hát Then Sedge Mat Plaza at (-601.5, 66.20, -253.5)
             AppendCayNeuAndHatThenPlaza(b, new Vector3(-601.5f, terraceY, -253.5f));
 
             // 2. Thổ Cẩm Brocade Frame Loom, Sedge Mat & Chàm Indigo Dye Pavilion at (-609.0, 66.20, -261.5)
-            AppendThoCamBrocadeLoomPavilion(b, new Vector3(-609.0f, terraceY, -261.5f), Quaternion.Euler(0f, -38f, 0f));
+            if (!skipBrocadePavilion)
+            {
+                AppendThoCamBrocadeLoomPavilion(b, new Vector3(-609.0f, terraceY, -261.5f), Quaternion.Euler(0f, -38f, 0f));
+            }
 
             // 3. Red Dao Ceremonial Barrel Drum & Graduated Bronze Bell Stand at (-608.5, 66.20, -244.0)
             AppendDaoCeremonialBellDrumCourtyard(b, new Vector3(-608.5f, terraceY, -244.0f), Quaternion.Euler(0f, -52f, 0f));
@@ -3272,7 +3279,10 @@ namespace FreeGuy.World
             // 4. Rượu Men Lá Distillery is instantiated directly from ruou_men_la_distillery.glb by FreeGuyRegionImporter.
 
             // 5. Shan Tuyết Tea Roaster (Cast-Iron Wok + Mẹt Tre Trays) & Tày Hollowed-Log Beehives at (-581.0, 66.20, -243.5)
-            AppendShanTuyetTeaAndBeehivePavilion(b, new Vector3(-581.0f, terraceY, -243.5f), Quaternion.Euler(0f, -122f, 0f));
+            if (!skipTeaPavilion)
+            {
+                AppendShanTuyetTeaAndBeehivePavilion(b, new Vector3(-581.0f, terraceY, -243.5f), Quaternion.Euler(0f, -122f, 0f));
+            }
 
             // 6. Organic Domed Flagstone Courtyard Garden Paths linking all 4 workshops & homesteads (deep -0.35m earth skirts!)
             AppendCourtyardSteppingStoneRun(b, new Vector3(-615.5f, terraceY, -268.0f), new Vector3(-603.5f, terraceY, -255.0f), 9, 1.4f, 11);

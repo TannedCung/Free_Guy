@@ -4,6 +4,11 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import rawPlacements from '@regions/na_hang/ghibli_detail_placements.json' with { type: 'json' }
 import rawFieldsSpec from '@regions/na_hang/nahang_fields_spec.json' with { type: 'json' }
 import {
+  bindAaaGlbToGhibliPipeline,
+  isAaaGltf,
+  type GltfLike,
+} from './AaaGlbRuntime'
+import {
   createGhibliGouacheMaterial,
   createGhibliShaderUniforms,
   DEFAULT_FOLIAGE_INTERACTOR_RADIUS_M,
@@ -1876,9 +1881,14 @@ export function buildCombinedCatenaryWireGeometry(
   return out
 }
 
-export function extractPrototypeGeometryAndSocketsFromGltf(gltf: GLTF): {
+export function extractPrototypeGeometryAndSocketsFromGltf(
+  gltf: GLTF,
+  sharedUniforms?: GhibliShaderUniforms
+): {
   geometry: THREE.BufferGeometry | null
   wireSocketsXYZ: number[] | null
+  materials?: THREE.Material[]
+  textures?: THREE.Texture[]
 } {
   const root = gltf.scene
   root.updateMatrixWorld(true)
@@ -1889,8 +1899,16 @@ export function extractPrototypeGeometryAndSocketsFromGltf(gltf: GLTF): {
     invRoot.identity()
   }
 
+  const isAaa = isAaaGltf(gltf as unknown as GltfLike)
+  let aaaTextures: THREE.Texture[] | undefined
+  if (isAaa) {
+    const aaaBind = bindAaaGlbToGhibliPipeline(root, { sharedUniforms })
+    aaaTextures = aaaBind.textures
+  }
+
   const socketByIndex = new Map<number, [number, number, number]>()
   const parts: THREE.BufferGeometry[] = []
+  const partMaterials: THREE.Material[] = []
   const relMat = new THREE.Matrix4()
   const tmpSocketPos = new THREE.Vector3()
 
@@ -1920,6 +1938,23 @@ export function extractPrototypeGeometryAndSocketsFromGltf(gltf: GLTF): {
       const uvs = new Float32Array(vertCount * 2)
       uvs.fill(0.125)
       g.setAttribute('uv', new THREE.BufferAttribute(uvs, 2))
+    }
+
+    if (isAaa) {
+      // Preserve custom spherical/skyward normals & UVs untouched for AAA baked PBR materials
+      for (const attrName of Object.keys(g.attributes)) {
+        if (attrName !== 'position' && attrName !== 'normal' && attrName !== 'uv') {
+          g.deleteAttribute(attrName)
+        }
+      }
+      const origMat = Array.isArray(node.material) ? node.material[0] : node.material
+      if (origMat) {
+        parts.push(g)
+        partMaterials.push(origMat)
+      } else {
+        g.dispose()
+      }
+      return
     }
 
     // Lift glTF COLOR_0 (`color`) + optional TEXCOORD_1 (`uv1`) into `aGhibliColor0`:
@@ -1964,21 +1999,56 @@ export function extractPrototypeGeometryAndSocketsFromGltf(gltf: GLTF): {
     parts.push(g)
   })
 
-  // Dispose temporary materials/textures created internally by GLTFLoader so nothing leaks!
-  root.traverse((node) => {
-    if (node instanceof THREE.Mesh) {
-      const mats = Array.isArray(node.material) ? node.material : [node.material]
-      for (let i = 0; i < mats.length; i++) {
-        const m = mats[i] as THREE.MeshStandardMaterial | undefined
-        if (!m) continue
-        if (m.map) m.map.dispose()
-        m.dispose()
+  if (!isAaa) {
+    // Dispose temporary materials/textures created internally by GLTFLoader so nothing leaks!
+    root.traverse((node) => {
+      if (node instanceof THREE.Mesh) {
+        const mats = Array.isArray(node.material) ? node.material : [node.material]
+        for (let i = 0; i < mats.length; i++) {
+          const m = mats[i] as THREE.MeshStandardMaterial | undefined
+          if (!m) continue
+          if (m.map) m.map.dispose()
+          m.dispose()
+        }
       }
-    }
-  })
+    })
+  }
 
   let merged: THREE.BufferGeometry | null = null
-  if (parts.length === 1) {
+  let preservedMaterials: THREE.Material[] | undefined
+  if (isAaa && parts.length > 0) {
+    // Group geometries sharing the same material so InstancedMesh emits minimal draw calls
+    const uniqueMats: THREE.Material[] = []
+    const byMat = new Map<THREE.Material, THREE.BufferGeometry[]>()
+    for (let i = 0; i < parts.length; i++) {
+      const m = partMaterials[i]
+      let bucket = byMat.get(m)
+      if (!bucket) {
+        bucket = []
+        byMat.set(m, bucket)
+        uniqueMats.push(m)
+      }
+      bucket.push(parts[i])
+    }
+    const groupedParts: THREE.BufferGeometry[] = []
+    for (let i = 0; i < uniqueMats.length; i++) {
+      const bucket = byMat.get(uniqueMats[i])!
+      if (bucket.length === 1) {
+        groupedParts.push(bucket[0])
+      } else {
+        const combined = mergeGeometries(bucket, false)
+        for (let j = 0; j < bucket.length; j++) bucket[j].dispose()
+        if (combined) groupedParts.push(combined)
+      }
+    }
+    if (groupedParts.length === 1) {
+      merged = groupedParts[0]
+    } else if (groupedParts.length > 1) {
+      merged = mergeGeometries(groupedParts, true)
+      for (let i = 0; i < groupedParts.length; i++) groupedParts[i].dispose()
+    }
+    preservedMaterials = uniqueMats
+  } else if (parts.length === 1) {
     merged = parts[0]
   } else if (parts.length > 1) {
     merged = mergeGeometries(parts, false)
@@ -2002,7 +2072,12 @@ export function extractPrototypeGeometryAndSocketsFromGltf(gltf: GLTF): {
     }
   }
 
-  return { geometry: merged, wireSocketsXYZ }
+  return {
+    geometry: merged,
+    wireSocketsXYZ,
+    materials: preservedMaterials,
+    textures: aaaTextures,
+  }
 }
 
 // ============================================================================
@@ -2051,6 +2126,8 @@ export function createSharedGhibliDetailKit(
     readonly fullCount: number
     lod0Geom: THREE.BufferGeometry
     readonly lod1Geom: THREE.BufferGeometry | null
+    lod0Material: THREE.Material | THREE.Material[]
+    readonly lod1Material: THREE.Material
     readonly minX: number
     readonly maxX: number
     readonly minY: number
@@ -2063,6 +2140,8 @@ export function createSharedGhibliDetailKit(
   }
 
   const materials: THREE.MeshStandardMaterial[] = []
+  const aaaOwnedMaterials = new Set<THREE.Material>()
+  const aaaOwnedTextures = new Set<THREE.Texture>()
   const lod1Geometries: THREE.BufferGeometry[] = []
   const instancedMeshes = {} as Record<GhibliDetailAssetId, THREE.InstancedMesh>
   const detailChunksByAsset = new Map<GhibliDetailAssetId, DetailChunkRecord[]>()
@@ -2177,6 +2256,8 @@ export function createSharedGhibliDetailKit(
         fullCount: cellItems.length,
         lod0Geom: fallbackGeom,
         lod1Geom,
+        lod0Material: mat,
+        lod1Material: mat,
         minX,
         maxX,
         minY: minY - 2,
@@ -2275,6 +2356,7 @@ export function createSharedGhibliDetailKit(
             : rec.fullCount
         rec.mesh.visible = rec.mesh.count > 0
         if (rec.mesh.geometry !== rec.lod0Geom) rec.mesh.geometry = rec.lod0Geom
+        if (rec.mesh.material !== rec.lod0Material) rec.mesh.material = rec.lod0Material
       }
       return
     }
@@ -2341,10 +2423,14 @@ export function createSharedGhibliDetailKit(
         // HIGH always preserves 100% full 3D .glb LOD0 geometry; LOD1 cards apply only on balanced/fast.
         const lodSplitSq =
           rec.spec.category === 'botanical' ? BOTANICAL_LOD1_DIST_SQ : TROPICAL_TREE_LOD1_DIST_SQ
-        const targetGeom =
-          currentTier !== 'high' && distSq > lodSplitSq ? rec.lod1Geom : rec.lod0Geom
+        const useLod1 = currentTier !== 'high' && distSq > lodSplitSq
+        const targetGeom = useLod1 ? rec.lod1Geom : rec.lod0Geom
+        const targetMat = useLod1 ? rec.lod1Material : rec.lod0Material
         if (rec.mesh.geometry !== targetGeom) {
           rec.mesh.geometry = targetGeom
+        }
+        if (rec.mesh.material !== targetMat) {
+          rec.mesh.material = targetMat
         }
       }
       if (!visible || !rec.spec.castShadow || currentTier === 'fast') {
@@ -2436,15 +2522,36 @@ export function createSharedGhibliDetailKit(
           if (!spec) return
           try {
             const gltf = await gltfLoader.loadAsync(`${baseUrl}/${spec.glbFile}`)
-            const extracted = extractPrototypeGeometryAndSocketsFromGltf(gltf)
+            const extracted = extractPrototypeGeometryAndSocketsFromGltf(gltf, sharedUniforms)
             if (disposed) {
               extracted.geometry?.dispose()
+              if (extracted.materials) {
+                for (const m of extracted.materials) m.dispose()
+              }
+              if (extracted.textures) {
+                for (const t of extracted.textures) t.dispose()
+              }
               return
             }
             if (extracted.geometry) {
+              const nextAaaMat: THREE.Material | THREE.Material[] | null =
+                extracted.materials && extracted.materials.length > 0
+                  ? extracted.materials.length === 1
+                    ? extracted.materials[0]
+                    : extracted.materials
+                  : null
+              if (extracted.materials) {
+                for (const m of extracted.materials) aaaOwnedMaterials.add(m)
+              }
+              if (extracted.textures) {
+                for (const t of extracted.textures) aaaOwnedTextures.add(t)
+              }
               const im = instancedMeshes[assetId]
               const prevGeom = im.geometry
               im.geometry = extracted.geometry
+              if (nextAaaMat) {
+                im.material = nextAaaMat
+              }
               im.computeBoundingSphere()
               const chunks = detailChunksByAsset.get(assetId)
               if (chunks) {
@@ -2452,8 +2559,14 @@ export function createSharedGhibliDetailKit(
                   const rec = chunks[c]
                   const wasLod0 = rec.mesh.geometry === rec.lod0Geom
                   rec.lod0Geom = extracted.geometry
+                  if (nextAaaMat) {
+                    rec.lod0Material = nextAaaMat
+                  }
                   if (wasLod0) {
                     rec.mesh.geometry = extracted.geometry
+                    if (nextAaaMat) {
+                      rec.mesh.material = nextAaaMat
+                    }
                     rec.mesh.computeBoundingSphere()
                   }
                 }
@@ -2579,6 +2692,10 @@ export function createSharedGhibliDetailKit(
     for (let i = 0; i < materials.length; i++) {
       materials[i].dispose()
     }
+    for (const m of aaaOwnedMaterials) m.dispose()
+    for (const t of aaaOwnedTextures) t.dispose()
+    aaaOwnedMaterials.clear()
+    aaaOwnedTextures.clear()
     fallbackAtlas.dispose()
     if (loadedAtlas) {
       loadedAtlas.dispose()

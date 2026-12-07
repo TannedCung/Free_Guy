@@ -81,6 +81,7 @@ namespace FreeGuy.Simulation
             public Transform PreyMinnow;
             public Transform WadingRipple;
             public Transform StrikeRipple;
+            public AaaGlbClipPlayer ClipPlayer;
 
             public Vector3 AnchorXZ;
             public float OrbitPhase;
@@ -728,6 +729,21 @@ namespace FreeGuy.Simulation
             if (inst != null)
             {
                 inst.name = $"{z.zone_id}_{memberIndex}";
+                AaaGlbClipPlayer clipPlayer = inst.GetComponent<AaaGlbClipPlayer>();
+                if (clipPlayer != null && clipPlayer.HasClips)
+                {
+                    state.ClipPlayer = clipPlayer;
+                    clipPlayer.SetPhaseOffset(state.PhaseSeed);
+                    // Skinned AAA glTF clips own bone transforms; clear procedural bone overrides so they never conflict
+                    state.LeftWing = null;
+                    state.RightWing = null;
+                    state.LegFL = null;
+                    state.LegFR = null;
+                    state.LegBL = null;
+                    state.LegBR = null;
+                    state.NeckHead = null;
+                    state.Tail = null;
+                }
             }
             return inst;
         }
@@ -736,10 +752,10 @@ namespace FreeGuy.Simulation
         {
             GameObject go = Instantiate(prefab, parent);
             go.SetActive(true);
-            MeshRenderer[] mrs = go.GetComponentsInChildren<MeshRenderer>(includeInactive: true);
-            for (int i = 0; i < mrs.Length; i++)
+            Renderer[] rends = go.GetComponentsInChildren<Renderer>(includeInactive: true);
+            for (int i = 0; i < rends.Length; i++)
             {
-                if (mrs[i] != null) mrs[i].SetPropertyBlock(null);
+                if (rends[i] != null) rends[i].SetPropertyBlock(null);
             }
             return go;
         }
@@ -821,10 +837,10 @@ namespace FreeGuy.Simulation
                 state.Tail = SharedGlbRigBinder.FindDeepChild(tr, "TailPivot") ?? SharedGlbRigBinder.FindDeepChild(tr, "Tail");
                 if (species == TerrestrialSpeciesId.TonkinMonkey)
                 {
-                    state.LegFL = SharedGlbRigBinder.FindDeepChild(tr, "ArmL");
-                    state.LegFR = SharedGlbRigBinder.FindDeepChild(tr, "ArmR");
-                    state.LegBL = SharedGlbRigBinder.FindDeepChild(tr, "LegL");
-                    state.LegBR = SharedGlbRigBinder.FindDeepChild(tr, "LegR");
+                    state.LegFL = SharedGlbRigBinder.FindDeepChild(tr, "ArmL") ?? SharedGlbRigBinder.FindDeepChild(tr, "upperArmL");
+                    state.LegFR = SharedGlbRigBinder.FindDeepChild(tr, "ArmR") ?? SharedGlbRigBinder.FindDeepChild(tr, "upperArmR");
+                    state.LegBL = SharedGlbRigBinder.FindDeepChild(tr, "LegL") ?? SharedGlbRigBinder.FindDeepChild(tr, "upperLegL");
+                    state.LegBR = SharedGlbRigBinder.FindDeepChild(tr, "LegR") ?? SharedGlbRigBinder.FindDeepChild(tr, "upperLegR");
                 }
                 else
                 {
@@ -1046,21 +1062,31 @@ namespace FreeGuy.Simulation
                             break;
                         case FaunaBehaviorKind.FlutteringButterfly:
                             StepFlutteringButterfly(flock, ref st, m, timeSec, stepDt);
+                            if (st.ClipPlayer != null) st.ClipPlayer.SetBlendTargets(1.0f, 0.0f, 1.0f);
                             break;
                         case FaunaBehaviorKind.SoaringAerial:
                             StepSoaringBird(flock, ref st, m, timeSec, stepDt);
+                            if (st.ClipPlayer != null) st.ClipPlayer.SetBlendTargets(1.0f, 0.0f, 1.0f);
                             break;
                         case FaunaBehaviorKind.WadingShoreline:
                             StepWadingEgret(flock, ref st, m, timeSec, stepDt);
+                            if (st.ClipPlayer != null) st.ClipPlayer.SetBlendTargets(0.55f, 0.0f, 0.9f);
                             break;
                         case FaunaBehaviorKind.SwimmingWaterfowl:
                             StepSwimmingWaterfowl(flock, ref st, m, timeSec, stepDt);
+                            if (st.ClipPlayer != null) st.ClipPlayer.SetBlendTargets(0.75f, 0.0f, 1.0f);
                             break;
                         case FaunaBehaviorKind.AquaticFishSchool:
                             StepAquaticFish(flock, ref st, m, timeSec, stepDt);
                             break;
                         default:
                             StepGrazingTerrestrial(flock, members, ref st, m, timeSec, stepDt);
+                            if (st.ClipPlayer != null)
+                            {
+                                float moveW = Mathf.Clamp01(st.GaitBlend);
+                                float grazeW = (1.0f - moveW) * 0.72f;
+                                st.ClipPlayer.SetBlendTargets(moveW, grazeW, 1.0f);
+                            }
                             break;
                     }
                 }

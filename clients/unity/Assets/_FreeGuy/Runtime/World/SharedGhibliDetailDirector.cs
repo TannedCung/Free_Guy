@@ -320,6 +320,15 @@ namespace FreeGuy.World
         [SerializeField] private Mesh papayaFruitingTreeMesh;
         [SerializeField] private Material papayaFruitingTreeMaterial;
 
+        [Serializable]
+        public sealed class SlotMaterialSet
+        {
+            public Material[] subMaterials = Array.Empty<Material>();
+        }
+
+        [Header("Multi-Material AAA PBR Slot Overrides (length = AssetSlotCount)")]
+        [SerializeField] private SlotMaterialSet[] slotSubMaterialSets = new SlotMaterialSet[AssetSlotCount];
+
         [Header("Sagging Utility Pole Catenary Wires & Na Hang Contour Rice Paddies")]
         [SerializeField] private Material catenaryWireMaterial;
         [SerializeField] private Material paddyWaterMaterial;
@@ -328,6 +337,7 @@ namespace FreeGuy.World
         private readonly Mesh[] _slotMeshes = new Mesh[AssetSlotCount];
         private readonly int[] _slotSubMeshCounts = new int[AssetSlotCount];
         private readonly Material[] _slotMaterials = new Material[AssetSlotCount];
+        private readonly Material[][] _slotSubMaterials = new Material[AssetSlotCount][];
         private readonly bool[] _slotIsBotanical = new bool[AssetSlotCount];
         private readonly bool[] _slotCastShadows = new bool[AssetSlotCount];
         private readonly float[] _slotBaseCullDistM = new float[AssetSlotCount];
@@ -366,6 +376,22 @@ namespace FreeGuy.World
         public Mesh CatenaryWireMesh => _catenaryWireMesh;
         public Mesh PaddyWaterMesh => _paddyWaterMesh;
         public Mesh PaddyBundMesh => _paddyBundMesh;
+
+        public void SetSlotSubMaterials(int slot, Material[] materials)
+        {
+            if (slot < 0 || slot >= AssetSlotCount)
+            {
+                return;
+            }
+            if (slotSubMaterialSets == null || slotSubMaterialSets.Length != AssetSlotCount)
+            {
+                slotSubMaterialSets = new SlotMaterialSet[AssetSlotCount];
+            }
+            slotSubMaterialSets[slot] = new SlotMaterialSet
+            {
+                subMaterials = materials ?? Array.Empty<Material>()
+            };
+        }
 
         public static void ConfigureSharedGlbMaterial(
             Material mat,
@@ -1052,17 +1078,19 @@ namespace FreeGuy.World
                     ShadowCastingMode shadowMode = ShadowCastingMode.Off;
                     if (_slotCastShadows[s])
                     {
-                        if (isBotanical && allowBotanicalShadows && horizDistSq < 180.0f * 180.0f)
+                        // Match tightened 120m realtime shadow frustum (GhibliStaticShadowCacheFeature covers +-560m static shadows!)
+                        if (isBotanical && allowBotanicalShadows && horizDistSq < 95.0f * 95.0f)
                         {
                             shadowMode = ShadowCastingMode.On;
                         }
-                        else if (!isBotanical && allowTreeShadows && horizDistSq < 280.0f * 280.0f)
+                        else if (!isBotanical && allowTreeShadows && horizDistSq < 110.0f * 110.0f)
                         {
                             shadowMode = ShadowCastingMode.On;
                         }
                     }
 
                     int subMeshes = _slotSubMeshCounts[s];
+                    Material[] subMats = _slotSubMaterials[s];
                     RenderParams rp = new RenderParams(mat)
                     {
                         matProps = _sharedPropertyBlock,
@@ -1083,6 +1111,10 @@ namespace FreeGuy.World
 
                         for (int sub = 0; sub < subMeshes; sub++)
                         {
+                            Material subMat = (subMats != null && sub < subMats.Length && subMats[sub] != null)
+                                ? subMats[sub]
+                                : mat;
+                            rp.material = subMat;
                             Graphics.RenderMeshInstanced(in rp, mesh, sub, batch.Matrices, drawCount);
                         }
                     }
@@ -1756,12 +1788,21 @@ namespace FreeGuy.World
 
             for (int s = 0; s < AssetSlotCount; s++)
             {
-                if (_slotMeshes[s] != null && _slotMeshes[s].subMeshCount > 1 && _slotMeshes[s].isReadable)
+                Material[] explicitSubMats = (slotSubMaterialSets != null && s < slotSubMaterialSets.Length && slotSubMaterialSets[s] != null)
+                    ? slotSubMaterialSets[s].subMaterials
+                    : null;
+                bool hasMultiSubMaterials = explicitSubMats != null && explicitSubMats.Length > 1;
+
+                if (_slotMeshes[s] != null && _slotMeshes[s].subMeshCount > 1 && _slotMeshes[s].isReadable && !hasMultiSubMaterials)
                 {
                     _slotMeshes[s] = FlattenIdenticalMaterialSubMeshes(_slotMeshes[s]);
                 }
                 _slotSubMeshCounts[s] = _slotMeshes[s] != null ? Mathf.Max(1, _slotMeshes[s].subMeshCount) : 1;
                 Material m = serializedMats[s];
+                if (m == null && explicitSubMats != null && explicitSubMats.Length > 0 && explicitSubMats[0] != null)
+                {
+                    m = explicitSubMats[0];
+                }
                 if (m == null && gouacheShader != null)
                 {
                     m = new Material(gouacheShader)
@@ -1789,6 +1830,31 @@ namespace FreeGuy.World
                     m = instMat;
                 }
                 _slotMaterials[s] = m;
+
+                if (explicitSubMats != null && explicitSubMats.Length > 0)
+                {
+                    Material[] resolvedSubs = new Material[explicitSubMats.Length];
+                    for (int sm = 0; sm < explicitSubMats.Length; sm++)
+                    {
+                        Material subMat = explicitSubMats[sm] != null ? explicitSubMats[sm] : m;
+                        if (subMat != null && !subMat.enableInstancing)
+                        {
+                            Material instSub = new Material(subMat)
+                            {
+                                name = subMat.name + "_Instanced",
+                                enableInstancing = true
+                            };
+                            _runtimeOwnedObjects.Add(instSub);
+                            subMat = instSub;
+                        }
+                        resolvedSubs[sm] = subMat;
+                    }
+                    _slotSubMaterials[s] = resolvedSubs;
+                }
+                else
+                {
+                    _slotSubMaterials[s] = null;
+                }
             }
 
             if (catenaryWireMaterial == null && gouacheShader != null)

@@ -1,0 +1,5 @@
+# Keep local VRM / rigged GLB sample binaries out of git (externalized to R2 / fetched on demand)
+*.vrm
+*.vrma
+*.glb
+*.gltf

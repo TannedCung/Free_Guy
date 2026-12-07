@@ -9,6 +9,7 @@ import {
   disposeHydratedGlbClone,
   findGlbNodeByName,
   getSharedGlbAssetRegistry,
+  hydrateAaaLandmarkGroup,
   mountGlbNodeAtPivot,
   type SharedGlbAssetRegistry,
 } from '../SharedGlbAssetRegistry'
@@ -1883,6 +1884,9 @@ export function createSubstation220kVGroup(
     root.scale.setScalar(scale)
   }
   enableShadows(root)
+  hydrateAaaLandmarkGroup(root, 'powerhouse_220kv.glb', {
+    proceduralNodesToHide: root.children.filter((c) => c !== outgoingLatticePylonGroup),
+  })
 
   return {
     spec: SUBSTATION_SCULPT_SPEC,

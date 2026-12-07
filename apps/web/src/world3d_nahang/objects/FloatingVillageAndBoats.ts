@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { hydrateAaaLandmarkGroup } from '../SharedGlbAssetRegistry'
 import {
   KAZUO_OGA_PALETTE,
   type HeroObjectBuildResult,
@@ -1075,6 +1076,10 @@ export function createFloatingFishCageVillageGroup(options?: {
   namedNodes.doorwaySocket = doorwaySocket
 
   enableShadows(root)
+  hydrateAaaLandmarkGroup(
+    root,
+    variant === 'cage_grid' ? 'floating_fish_raft.glb' : 'floating_restaurant_raft.glb'
+  )
 
   return {
     spec: FLOATING_VILLAGE_SCULPT_SPEC,
@@ -1488,6 +1493,10 @@ export function createNaHangTourBoatGroup(options?: {
       replacedGeometries: sampanReplaced,
     })
     sampanReplaced.forEach((g) => g.dispose())
+    hydrateAaaLandmarkGroup(root, 'boat_wooden_sampan.glb', {
+      mountParent: boatHull,
+      autoPlayMotion: 'idle',
+    })
     return {
       spec: NA_HANG_BOAT_SCULPT_SPEC,
       group: root,
@@ -1924,6 +1933,10 @@ export function createNaHangTourBoatGroup(options?: {
     replacedGeometries: cruiserReplaced,
   })
   cruiserReplaced.forEach((g) => g.dispose())
+  hydrateAaaLandmarkGroup(root, 'boat_hao_nam_cruiser.glb', {
+    mountParent: boatHull,
+    autoPlayMotion: 'idle',
+  })
 
   return {
     spec: NA_HANG_BOAT_SCULPT_SPEC,
@@ -2262,6 +2275,7 @@ export function createTouristPierGroup(): HeroObjectBuildResult {
   namedNodes.doorwaySocket = doorwaySocket
 
   enableShadows(root)
+  hydrateAaaLandmarkGroup(root, 'tourist_pier_pavilion.glb')
 
   return {
     spec: TOURIST_PIER_SCULPT_SPEC,

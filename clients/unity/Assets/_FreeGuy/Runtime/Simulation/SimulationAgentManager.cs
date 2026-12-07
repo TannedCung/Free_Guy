@@ -34,9 +34,13 @@ namespace FreeGuy.Simulation
             public Transform RootTransform;
             public CharacterAppearanceBinder AppearanceBinder;
             public VillagerAnimatorDriver AnimatorDriver;
+            public AaaGlbClipPlayer AaaClipPlayer;
+            public bool IsAaaCastPrefab;
         }
 
         [SerializeField] private GameObject villagerHumanoidPrefab;
+        [SerializeField] private string[] aaaCastIds = Array.Empty<string>();
+        [SerializeField] private GameObject[] aaaCastPrefabs = Array.Empty<GameObject>();
 
         private readonly Dictionary<string, VillagerEntity> _agentsById = new Dictionary<string, VillagerEntity>(64);
         private readonly List<VillagerEntity> _agentList = new List<VillagerEntity>(64);
@@ -128,6 +132,12 @@ namespace FreeGuy.Simulation
         {
             _heightSampler = sampler;
             _projector = projector;
+        }
+
+        public void AssignAaaCastPrefabs(string[] ids, GameObject[] prefabs)
+        {
+            aaaCastIds = ids ?? Array.Empty<string>();
+            aaaCastPrefabs = prefabs ?? Array.Empty<GameObject>();
         }
 
         public void SyncPersonas(PersonaStatePayload[] personas)
@@ -223,7 +233,7 @@ namespace FreeGuy.Simulation
                     string.Equals(_locallyControlledPersonaId, p.persona_id, StringComparison.Ordinal);
                 ent.IsPlayerControlled = p.is_player_controlled || locallyPossessed;
 
-                if (!isNew && p.appearance != null && HasExplicitAppearanceOverride(p.appearance))
+                if (!isNew && !ent.IsAaaCastPrefab && ent.AppearanceBinder != null && p.appearance != null && HasExplicitAppearanceOverride(p.appearance))
                 {
                     ent.AppearanceBinder.ApplyAppearance(p.appearance);
                 }
@@ -434,9 +444,21 @@ namespace FreeGuy.Simulation
             int indexHint,
             bool isOfflineSeed)
         {
-            GameObject go = villagerHumanoidPrefab != null
-                ? Instantiate(villagerHumanoidPrefab, transform)
-                : new GameObject($"Villager_{p.persona_id}");
+            PersonaAppearancePayload appearance = ResolveOrSynthesizeAppearance(p, indexHint);
+            GameObject aaaPrefab = ResolveAaaCastPrefab(p, appearance, indexHint);
+            bool useAaaCast = aaaPrefab != null;
+
+            GameObject go;
+            if (useAaaCast)
+            {
+                go = Instantiate(aaaPrefab, transform);
+            }
+            else
+            {
+                go = villagerHumanoidPrefab != null
+                    ? Instantiate(villagerHumanoidPrefab, transform)
+                    : new GameObject($"Villager_{p.persona_id}");
+            }
             go.name = $"Villager_{p.persona_id}";
             go.SetActive(true);
 
@@ -444,20 +466,39 @@ namespace FreeGuy.Simulation
                 new Vector3(wx, wy, wz),
                 Quaternion.Euler(0f, p.yaw_rad * Mathf.Rad2Deg, 0f));
 
-            CharacterAppearanceBinder binder = go.GetComponent<CharacterAppearanceBinder>();
-            if (binder == null)
-            {
-                binder = go.AddComponent<CharacterAppearanceBinder>();
-            }
-            PersonaAppearancePayload appearance = ResolveOrSynthesizeAppearance(p, indexHint);
-            binder.ApplyAppearance(appearance);
+            CharacterAppearanceBinder binder = null;
+            VillagerAnimatorDriver anim = null;
+            AaaGlbClipPlayer clipPlayer = null;
 
-            VillagerAnimatorDriver anim = go.GetComponent<VillagerAnimatorDriver>();
-            if (anim == null)
+            if (useAaaCast)
             {
-                anim = go.AddComponent<VillagerAnimatorDriver>();
+                if (appearance != null && appearance.height_scale > 0.5f && appearance.height_scale < 1.35f)
+                {
+                    float hs = Mathf.Clamp(appearance.height_scale, 0.86f, 1.12f);
+                    go.transform.localScale = new Vector3(hs, hs, hs);
+                }
+                clipPlayer = go.GetComponent<AaaGlbClipPlayer>();
+                if (clipPlayer != null)
+                {
+                    clipPlayer.SetPhaseOffset((indexHint * 0.73f) % 4.0f);
+                }
             }
-            anim.InitializeRigLinks();
+            else
+            {
+                binder = go.GetComponent<CharacterAppearanceBinder>();
+                if (binder == null)
+                {
+                    binder = go.AddComponent<CharacterAppearanceBinder>();
+                }
+                binder.ApplyAppearance(appearance);
+
+                anim = go.GetComponent<VillagerAnimatorDriver>();
+                if (anim == null)
+                {
+                    anim = go.AddComponent<VillagerAnimatorDriver>();
+                }
+                anim.InitializeRigLinks();
+            }
 
             CapsuleCollider col = go.GetComponent<CapsuleCollider>();
             if (col == null)
@@ -485,8 +526,84 @@ namespace FreeGuy.Simulation
                 TargetYawDeg = p.yaw_rad * Mathf.Rad2Deg,
                 TargetSpeedMps = p.speed_m_per_s,
                 AppearanceBinder = binder,
-                AnimatorDriver = anim
+                AnimatorDriver = anim,
+                AaaClipPlayer = clipPlayer,
+                IsAaaCastPrefab = useAaaCast
             };
+        }
+
+        private GameObject ResolveAaaCastPrefab(PersonaStatePayload p, PersonaAppearancePayload app, int indexHint)
+        {
+            if (aaaCastPrefabs == null || aaaCastPrefabs.Length == 0)
+            {
+                return null;
+            }
+
+            string idLow = (p.persona_id ?? "").ToLowerInvariant();
+            string occLow = (p.occupation ?? "").ToLowerInvariant();
+            string styleLow = (app != null ? (app.clothing_style ?? "") : "").ToLowerInvariant();
+            string hatLow = (app != null ? (app.hat_type ?? "") : "").ToLowerInvariant();
+            string propLow = (app != null ? (app.held_prop ?? "") : "").ToLowerInvariant();
+            string ageLow = (app != null ? (app.age_tier ?? "") : "").ToLowerInvariant();
+
+            string desiredKey = null;
+            if (idLow.Contains("blacksmith") || occLow.Contains("blacksmith") || occLow.Contains("forge") || propLow.Contains("hammer"))
+                desiredKey = "sim_archetype_blacksmith";
+            else if (idLow.Contains("distill") || occLow.Contains("distill") || occLow.Contains("rượu") || propLow.Contains("wine"))
+                desiredKey = "sim_archetype_ruou_distiller";
+            else if (idLow.Contains("artisan_tea") || idLow.Contains("ba_luyen") || styleLow.Contains("shan_tea") || occLow.Contains("tea"))
+                desiredKey = "sim_archetype_shan_tea_harvester";
+            else if (idLow.Contains("dao_ritual") || hatLow.Contains("dao_ritual_crown") || occLow.Contains("ritual"))
+                desiredKey = "sim_archetype_dao_ritual_master";
+            else if (idLow.Contains("hat_then") || propLow.Contains("dan_tinh") || occLow.Contains("then") || occLow.Contains("musician"))
+                desiredKey = "sim_archetype_hat_then_musician";
+            else if (idLow.Contains("brocade") || idLow.Contains("weaver") || occLow.Contains("weaver") || occLow.Contains("brocade"))
+                desiredKey = "nahang_tay_weaver";
+            else if (idLow.Contains("ky_su") || idLow.Contains("evn_inspector") || styleLow.Contains("evn_inspector") || occLow.Contains("dam"))
+                desiredKey = "nahang_evn_inspector";
+            else if (idLow.Contains("grid") || occLow.Contains("grid") || occLow.Contains("substation") || occLow.Contains("electric"))
+                desiredKey = "nahang_grid_tech";
+            else if (idLow.Contains("anh_tuan") || idLow.Contains("skipper") || styleLow.Contains("skipper") || occLow.Contains("boat"))
+                desiredKey = "nahang_boat_skipper";
+            else if (idLow.Contains("chi_ha") || idLow.Contains("barista") || styleLow.Contains("barista") || occLow.Contains("cafe"))
+                desiredKey = "nahang_barista";
+            else if (idLow.Contains("fish") || styleLow.Contains("fisher") || occLow.Contains("fish") || propLow.Contains("fishing"))
+                desiredKey = "nahang_fisherman";
+            else if (idLow.Contains("sketch") || idLow.Contains("artist") || occLow.Contains("artist") || occLow.Contains("paint"))
+                desiredKey = "nahang_sketch_artist";
+            else if (ageLow == "child" || idLow.Contains("child") || occLow.Contains("student") || occLow.Contains("school"))
+                desiredKey = "nahang_tay_schoolchild";
+            else if (ageLow == "youth" || idLow.Contains("flute") || propLow.Contains("flute"))
+                desiredKey = "sim_archetype_flute_youth";
+            else if (idLow.Contains("ba_hoa") || (hatLow.Contains("dao") && ageLow == "elder"))
+                desiredKey = "ba_hoa_red_dao_matriarch";
+            else if (idLow.Contains("red_dao") || hatLow.Contains("dao") || occLow.Contains("dao"))
+                desiredKey = "sim_archetype_red_dao_woman";
+
+            if (!string.IsNullOrEmpty(desiredKey) && aaaCastIds != null)
+            {
+                int count = Mathf.Min(aaaCastIds.Length, aaaCastPrefabs.Length);
+                for (int i = 0; i < count; i++)
+                {
+                    if (aaaCastPrefabs[i] != null && string.Equals(aaaCastIds[i], desiredKey, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return aaaCastPrefabs[i];
+                    }
+                }
+            }
+
+            // Deterministic spread across all loaded AAA cast prefabs so every villager in Na Hang is AAA!
+            uint h = HashFnv1a(!string.IsNullOrEmpty(p.persona_id) ? p.persona_id : indexHint.ToString());
+            int start = (int)(h % (uint)aaaCastPrefabs.Length);
+            for (int k = 0; k < aaaCastPrefabs.Length; k++)
+            {
+                GameObject cand = aaaCastPrefabs[(start + k) % aaaCastPrefabs.Length];
+                if (cand != null)
+                {
+                    return cand;
+                }
+            }
+            return null;
         }
 
         private static bool HasExplicitAppearanceOverride(PersonaAppearancePayload a)
@@ -749,7 +866,15 @@ namespace FreeGuy.Simulation
                     targetRot,
                     1.0f - Mathf.Exp(-8.5f * dt));
 
-                if (!_isHeadlessMode && ent.AnimatorDriver != null)
+                if (!_isHeadlessMode && ent.AaaClipPlayer != null && ent.AaaClipPlayer.HasClips)
+                {
+                    float walk01 = Mathf.Clamp01(movedSpeed / 1.05f);
+                    float action01 = (walk01 < 0.15f && (string.Equals(animActivity, "converse", StringComparison.Ordinal) || !string.IsNullOrEmpty(ent.ChattingWith)))
+                        ? 0.85f
+                        : 0.0f;
+                    ent.AaaClipPlayer.SetBlendTargets(walk01, action01, Mathf.Clamp(movedSpeed / 1.15f, 0.78f, 1.40f));
+                }
+                else if (!_isHeadlessMode && ent.AnimatorDriver != null)
                 {
                     if (!hasCam || isSelected)
                     {

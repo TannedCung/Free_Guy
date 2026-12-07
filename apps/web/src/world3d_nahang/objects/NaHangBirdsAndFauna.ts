@@ -12,6 +12,10 @@
  * `WorldAssembly.ts`, `FaunaStudio.test.ts`, and `validate_world.ts`.
  */
 import * as THREE from 'three'
+import {
+  disposeHydratedGlbClone,
+  hydrateAaaLandmarkGroup,
+} from '../SharedGlbAssetRegistry'
 import { type GhibliShaderUniforms } from '../GhibliMaterials'
 import {
   KAZUO_OGA_PALETTE,
@@ -727,6 +731,12 @@ export function createStreamDuckRig(options: StreamDuckRigOptions = {}): StreamD
     built.wakeRippleOuter.scale.set(outerPulse, 1.0, outerPulse)
   }
 
+  hydrateAaaLandmarkGroup(sr.root, 'fauna_stream_duck.glb', {
+    sharedUniforms,
+    scale,
+    autoPlayMotion: 'move',
+  })
+
   return {
     group: sr.root,
     variant,
@@ -742,7 +752,11 @@ export function createStreamDuckRig(options: StreamDuckRigOptions = {}): StreamD
     wakeRippleOuter: built.wakeRippleOuter,
     studioRig: sr,
     update,
-    dispose: built.dispose,
+    dispose: () => {
+      sr.root.userData.__aaaDisposed = true
+      disposeHydratedGlbClone(sr.root.userData.__aaaGlbClone as THREE.Object3D | undefined)
+      built.dispose()
+    },
   }
 }
 
@@ -997,6 +1011,12 @@ export function createSculptedWhiteEgretRig(
     built.preyMinnowMesh.visible = mode === 'egret_swallow' && timer < 0.72
   }
 
+  hydrateAaaLandmarkGroup(sr.root, 'fauna_mountain_egret.glb', {
+    sharedUniforms,
+    scale,
+    autoPlayMotion: 'idle',
+  })
+
   return {
     group: sr.root,
     pelvisPivot: sr.keelBodyGroup,
@@ -1016,7 +1036,11 @@ export function createSculptedWhiteEgretRig(
     strikeRippleRing: built.strikeRippleRing,
     studioRig: sr,
     update,
-    dispose: built.dispose,
+    dispose: () => {
+      sr.root.userData.__aaaDisposed = true
+      disposeHydratedGlbClone(sr.root.userData.__aaaGlbClone as THREE.Object3D | undefined)
+      built.dispose()
+    },
   }
 }
 
@@ -1142,6 +1166,16 @@ export function createSoaringEgretBirdRig(
     )
   }
 
+  hydrateAaaLandmarkGroup(
+    sr.root,
+    scale < 0.85 ? 'fauna_river_swallow.glb' : 'fauna_mountain_egret.glb',
+    {
+      sharedUniforms,
+      scale,
+      autoPlayMotion: 'move',
+    }
+  )
+
   return {
     group: sr.root,
     fuselagePivot: sr.keelBodyGroup,
@@ -1162,7 +1196,11 @@ export function createSoaringEgretBirdRig(
     studioRig: sr,
     applyWingbeatPhase,
     update,
-    dispose: built.dispose,
+    dispose: () => {
+      sr.root.userData.__aaaDisposed = true
+      disposeHydratedGlbClone(sr.root.userData.__aaaGlbClone as THREE.Object3D | undefined)
+      built.dispose()
+    },
   }
 }
 
@@ -1436,6 +1474,12 @@ export function createPapilioParisButterflyRig(
     })
   }
 
+  hydrateAaaLandmarkGroup(sr.root, 'fauna_papilio_butterfly.glb', {
+    sharedUniforms,
+    scale,
+    autoPlayMotion: 'move',
+  })
+
   return {
     group: sr.root,
     thoraxPivot: sr.thoraxPivot,
@@ -1450,7 +1494,11 @@ export function createPapilioParisButterflyRig(
     studioRig: sr,
     setWingFlapAngle,
     update,
-    dispose: built.dispose,
+    dispose: () => {
+      sr.root.userData.__aaaDisposed = true
+      disposeHydratedGlbClone(sr.root.userData.__aaaGlbClone as THREE.Object3D | undefined)
+      built.dispose()
+    },
   }
 }
 

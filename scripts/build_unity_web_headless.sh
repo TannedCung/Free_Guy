@@ -38,7 +38,16 @@ PYTHON_BIN="${REPO_ROOT}/.venv/bin/python"
 
 echo "[1/4] Compiling Na Hang GIS bundle & clean-slate GLB kit..."
 "${PYTHON_BIN}" -m tools.gis_to_unity.compile_region --spec packages/regions/na_hang/region_spec.yaml
-"${PYTHON_BIN}" -m tools.dcc_blender.generate_clean_glb_kit
+# AAA guard: the procedural clean-slate kit would overwrite the deployed AAA GLBs in
+# clients/unity/Assets/_FreeGuy/Art/Models/ and apps/web/public/ghibli-kit/. Skip it when
+# FG_SKIP_GLB_KIT=1 or when either AAA lock file exists.
+if [[ "${FG_SKIP_GLB_KIT:-0}" == "1" \
+   || -f "${REPO_ROOT}/apps/web/public/ghibli-kit/.aaa_lock" \
+   || -f "${REPO_ROOT}/clients/unity/Assets/_FreeGuy/Art/Models/.aaa_lock" ]]; then
+  echo "      Skipping tools.dcc_blender.generate_clean_glb_kit (AAA GLB lock active; FG_SKIP_GLB_KIT=${FG_SKIP_GLB_KIT:-0})."
+else
+  "${PYTHON_BIN}" -m tools.dcc_blender.generate_clean_glb_kit
+fi
 
 # 2. Optionally install Unity 6000.0 LTS + WebGL module via Unity CLI
 find_unity_binary() {

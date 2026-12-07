@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { hydrateAaaLandmarkGroup } from '../SharedGlbAssetRegistry'
 import {
   KAZUO_OGA_PALETTE,
   type HeroObjectBuildResult,
@@ -1326,6 +1327,12 @@ export function createGamRiverBridgeGroup(
       child.castShadow = true
       child.receiveShadow = true
     }
+  })
+
+  hydrateAaaLandmarkGroup(root, 'gam_river_bridge.glb', {
+    mountParent: bridgeAssembly,
+    rotationY: Math.PI * 0.5,
+    scale: [1, 1, spanLengthM / 72.4],
   })
 
   const dynamicSpec: ObjectSculptSpec = {

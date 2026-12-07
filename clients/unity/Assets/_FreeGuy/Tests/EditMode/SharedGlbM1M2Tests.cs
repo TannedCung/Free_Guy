@@ -87,7 +87,9 @@ namespace FreeGuy.Tests.EditMode
                 GameObject asset = AssetDatabase.LoadAssetAtPath<GameObject>(path);
                 Assert.IsNotNull(asset, $"Missing imported .glb asset: {path}");
 
+                bool isAaaPbr = SharedGlbRigBinder.IsAaaPbrHierarchy(asset);
                 MeshFilter[] filters = asset.GetComponentsInChildren<MeshFilter>(includeInactive: true);
+                SkinnedMeshRenderer[] skinned = asset.GetComponentsInChildren<SkinnedMeshRenderer>(includeInactive: true);
                 bool hasVertexData = false;
                 for (int f = 0; f < filters.Length; f++)
                 {
@@ -95,10 +97,37 @@ namespace FreeGuy.Tests.EditMode
                     if (m == null || m.vertexCount == 0) continue;
                     hasVertexData = true;
                     Assert.IsTrue(m.uv != null && m.uv.Length == m.vertexCount, $"Missing UV0 on {path}:{filters[f].name}");
-                    Assert.IsTrue(m.uv2 != null && m.uv2.Length == m.vertexCount, $"Missing TEXCOORD_1 (uv2) on {path}:{filters[f].name}");
-                    Assert.IsTrue(m.colors32 != null && m.colors32.Length == m.vertexCount, $"Missing COLOR_0 on {path}:{filters[f].name}");
+                    if (!isAaaPbr)
+                    {
+                        Assert.IsTrue(m.uv2 != null && m.uv2.Length == m.vertexCount, $"Missing TEXCOORD_1 (uv2) on {path}:{filters[f].name}");
+                        Assert.IsTrue(m.colors32 != null && m.colors32.Length == m.vertexCount, $"Missing COLOR_0 on {path}:{filters[f].name}");
+                    }
                 }
-                Assert.IsTrue(hasVertexData, $"Expected at least one non-empty MeshFilter in {path}");
+                for (int s = 0; s < skinned.Length; s++)
+                {
+                    Mesh m = skinned[s].sharedMesh;
+                    if (m == null || m.vertexCount == 0) continue;
+                    hasVertexData = true;
+                    // Untextured solid cornea shells (e.g. Cornea_L/Cornea_R) do not require UV0; verify UV0 on all textured skinned meshes
+                    bool hasTexturedMat = false;
+                    Material[] smMats = skinned[s].sharedMaterials;
+                    if (smMats != null)
+                    {
+                        for (int mi = 0; mi < smMats.Length; mi++)
+                        {
+                            if (SharedGlbRigBinder.IsAaaPbrMaterial(smMats[mi]))
+                            {
+                                hasTexturedMat = true;
+                                break;
+                            }
+                        }
+                    }
+                    if (hasTexturedMat)
+                    {
+                        Assert.IsTrue(m.uv != null && m.uv.Length == m.vertexCount, $"Missing UV0 on textured skinned {path}:{skinned[s].name}");
+                    }
+                }
+                Assert.IsTrue(hasVertexData, $"Expected at least one non-empty MeshFilter or SkinnedMeshRenderer in {path}");
             }
 
             // Canonical M2 Hero Landmark Nodes
@@ -380,7 +409,9 @@ namespace FreeGuy.Tests.EditMode
 
                 Assert.IsNotNull(SharedGlbRigBinder.FindDeepChild(host.transform, "EgretPerchSocket"));
                 Assert.IsNotNull(SharedGlbRigBinder.FindDeepChild(host.transform, "LegFL"));
-                Assert.IsNotNull(SharedGlbRigBinder.FindDeepChild(host.transform, "ArmL"));
+                Assert.IsNotNull(
+                    SharedGlbRigBinder.FindDeepChild(host.transform, "ArmL")
+                    ?? SharedGlbRigBinder.FindDeepChild(host.transform, "upperArmL"));
                 Transform beeTr = host.transform.Find("test_honeybee_0");
                 Assert.IsNotNull(beeTr, "Expected procedural fallback honeybee to spawn.");
                 MeshRenderer beeMr = beeTr.GetComponentInChildren<MeshRenderer>();
@@ -440,6 +471,87 @@ namespace FreeGuy.Tests.EditMode
                 UnityEngine.Object.DestroyImmediate(host);
                 UnityEngine.Object.DestroyImmediate(egretAtlasProxy);
                 UnityEngine.Object.DestroyImmediate(atlasMat);
+            }
+        }
+
+        [Test]
+        public void AaaPbrMaterialPath_PreservesEmbeddedTextures_AndKeepsLegacyAtlasFallback()
+        {
+            Shader ghibliShader = Shader.Find("FreeGuy/GhibliGouacheLit");
+            Assert.IsNotNull(ghibliShader);
+
+            Texture2D fakeBase = new Texture2D(4, 4) { name = "AAA_House_BaseColor" };
+            Texture2D fakeNorm = new Texture2D(4, 4) { name = "AAA_House_Normal" };
+            Texture2D fakeOrm  = new Texture2D(4, 4) { name = "AAA_House_ORM" };
+            Texture2D fakeEm   = new Texture2D(4, 4) { name = "AAA_House_Emissive" };
+            Texture2D fakeAtlas = new Texture2D(4, 4) { name = "KazuoOgaPaletteAtlas" };
+
+            Material legacyAtlasFallback = new Material(ghibliShader) { name = "Mat_LegacyAtlas" };
+            legacyAtlasFallback.SetTexture("_BaseMap", fakeAtlas);
+            legacyAtlasFallback.SetFloat("_UseVertexColorAlbedo", 0.0f);
+
+            // Simulate an imported AAA material with embedded PBR maps + alpha cutout + double-sided
+            Material aaaSrc = new Material(ghibliShader) { name = "Mat_SrcAaa" };
+            aaaSrc.SetTexture("_BaseMap", fakeBase);
+            aaaSrc.SetTexture("_BumpMap", fakeNorm);
+            aaaSrc.SetTexture("_MetallicGlossMap", fakeOrm);
+            aaaSrc.SetTexture("_EmissionMap", fakeEm);
+            aaaSrc.SetColor("_EmissionColor", new Color(1.0f, 0.7f, 0.2f, 1.0f));
+            aaaSrc.SetFloat("_AlphaClip", 1.0f);
+            aaaSrc.SetFloat("_Cutoff", 0.42f);
+            aaaSrc.SetFloat("_Cull", 0.0f);
+
+            Material legacySrc = new Material(ghibliShader) { name = "Mat_SrcLegacy" };
+            legacySrc.SetTexture("_BaseMap", fakeAtlas);
+
+            GameObject aaaGo = new GameObject("TestAaaRoot");
+            GameObject legacyGo = new GameObject("TestLegacyRoot");
+            Material convertedAaaMat = null;
+
+            try
+            {
+                MeshRenderer aaaMr = aaaGo.AddComponent<MeshRenderer>();
+                aaaMr.sharedMaterial = aaaSrc;
+                Assert.IsTrue(SharedGlbRigBinder.IsAaaPbrHierarchy(aaaGo));
+
+                SharedGlbRigBinder.ApplyGhibliGlbMaterialToHierarchy(aaaGo, legacyAtlasFallback, isCharacterOrFauna: true);
+                convertedAaaMat = aaaMr.sharedMaterial;
+                Assert.IsNotNull(convertedAaaMat);
+                Assert.AreNotSame(legacyAtlasFallback, convertedAaaMat, "AAA PBR hierarchy must never be overwritten by flat palette atlas.");
+                Assert.AreEqual(ghibliShader, convertedAaaMat.shader);
+                Assert.AreEqual(1.0f, convertedAaaMat.GetFloat("_UseAaaPbr"), 1e-4f);
+                Assert.AreSame(fakeBase, convertedAaaMat.GetTexture("_BaseMap"));
+                Assert.AreSame(fakeNorm, convertedAaaMat.GetTexture("_BumpMap"));
+                Assert.AreSame(fakeOrm, convertedAaaMat.GetTexture("_MetallicGlossMap"));
+                Assert.AreSame(fakeEm, convertedAaaMat.GetTexture("_EmissionMap"));
+                Assert.AreEqual(1.0f, convertedAaaMat.GetFloat("_AlphaClip"), 1e-4f);
+                Assert.AreEqual(0.42f, convertedAaaMat.GetFloat("_Cutoff"), 1e-4f);
+                Assert.AreEqual(0.0f, convertedAaaMat.GetFloat("_Cull"), 1e-4f);
+                Assert.AreEqual(0.90f, convertedAaaMat.GetFloat("_CraftMatIdOverride"), 1e-4f);
+                Assert.IsFalse(convertedAaaMat.enableInstancing, "Scene AAA material must keep enableInstancing = false for URP SRP Batcher.");
+
+                MeshRenderer legMr = legacyGo.AddComponent<MeshRenderer>();
+                legMr.sharedMaterial = legacySrc;
+                Assert.IsFalse(SharedGlbRigBinder.IsAaaPbrHierarchy(legacyGo));
+                SharedGlbRigBinder.ApplyGhibliGlbMaterialToHierarchy(legacyGo, legacyAtlasFallback);
+                Assert.AreSame(legacyAtlasFallback, legMr.sharedMaterial, "Legacy palette-atlas GLB must preserve fallback material binding.");
+            }
+            finally
+            {
+                if (convertedAaaMat != null && convertedAaaMat != aaaSrc && convertedAaaMat != legacyAtlasFallback)
+                {
+                    UnityEngine.Object.DestroyImmediate(convertedAaaMat);
+                }
+                UnityEngine.Object.DestroyImmediate(aaaGo);
+                UnityEngine.Object.DestroyImmediate(legacyGo);
+                UnityEngine.Object.DestroyImmediate(aaaSrc);
+                UnityEngine.Object.DestroyImmediate(legacySrc);
+                UnityEngine.Object.DestroyImmediate(legacyAtlasFallback);
+                UnityEngine.Object.DestroyImmediate(fakeBase);
+                UnityEngine.Object.DestroyImmediate(fakeNorm);
+                UnityEngine.Object.DestroyImmediate(fakeOrm);
+                UnityEngine.Object.DestroyImmediate(fakeEm);
+                UnityEngine.Object.DestroyImmediate(fakeAtlas);
             }
         }
     }
