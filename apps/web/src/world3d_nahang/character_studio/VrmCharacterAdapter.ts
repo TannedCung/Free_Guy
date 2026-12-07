@@ -23,6 +23,7 @@
  */
 import * as THREE from 'three'
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js'
+import { clone as skeletonClone } from 'three/examples/jsm/utils/SkeletonUtils.js'
 import {
   MToonMaterial,
   MToonMaterialOutlineWidthMode,
@@ -143,6 +144,10 @@ export interface VrmCharacterAdapterOptions {
   loadGltf?: (url: string) => Promise<GLTF>
   /** Optional lifecycle callback fired when render mode changes (`vrm`, `skinned_glb`, or fallback). */
   onModeChange?: (mode: VrmRenderMode, detail?: { url?: string; error?: unknown }) => void
+  /** Optional seated posture overlay (`'chair' | 'scooter' | 'boat'`) applied additively for seated cast. */
+  seatedPosture?: 'none' | 'chair' | 'scooter' | 'boat'
+  /** Allow mounted SkinnedMeshes to cast directional shadows (default true; disable for seated boat/scooter crew). */
+  castShadow?: boolean
 }
 
 export interface VrmPlayAnimationOptions {
@@ -774,10 +779,28 @@ export function harmonizeVrmMaterialsForGhibli(
     const isSkinned = obj instanceof THREE.SkinnedMesh
     if (isSkinned) {
       skinnedMeshes++
-      obj.frustumCulled = false // Prevent skinned bounding-sphere pop-out during locomotion
+      // Pad bounding sphere once so animated limbs never pop out while preserving real GPU frustum culling!
+      if (obj.geometry && !obj.geometry.userData.__paddedSkinnedSphere) {
+        obj.geometry.computeBoundingSphere()
+        if (obj.geometry.boundingSphere) {
+          obj.geometry.boundingSphere.radius = Math.max(
+            obj.geometry.boundingSphere.radius * 1.85,
+            obj.geometry.boundingSphere.radius + 1.25,
+          )
+        }
+        obj.geometry.userData.__paddedSkinnedSphere = true
+      }
+      obj.frustumCulled = true
     }
     if (obj instanceof THREE.Mesh) {
-      obj.castShadow = true
+      const matList = Array.isArray(obj.material) ? obj.material : [obj.material]
+      const meshLabel = `${obj.name || ''} ${matList[0]?.name || ''}`
+      const isTinyDetail =
+        matList.length === 1 &&
+        /eye|iris|cornea|sclera|pupil|glint|lash|brow|teeth|tongue|tassel|bead|clasp|earring|ribbon|silver|jewelry|coin|button|pin|hairband|trim|buckle|mustache/i.test(
+          meshLabel,
+        )
+      obj.castShadow = !isTinyDetail
       obj.receiveShadow = true
       if (Array.isArray(obj.material)) {
         let hasOutlineSlot = false
@@ -840,7 +863,7 @@ export function harmonizeVrmMaterialsForGhibli(
     outlineMesh.bind(source.skeleton, source.bindMatrix)
     outlineMesh.morphTargetDictionary = source.morphTargetDictionary
     outlineMesh.morphTargetInfluences = source.morphTargetInfluences
-    outlineMesh.frustumCulled = false
+    outlineMesh.frustumCulled = true
     outlineMesh.castShadow = false
     outlineMesh.receiveShadow = false
     outlineMesh.userData.__ghibliMToonOutline = true
@@ -910,6 +933,84 @@ export function createVrmGltfLoader(): GLTFLoader {
   loader.register((parser) => new VRMLoaderPlugin(parser))
   loader.register((parser) => new VRMAnimationLoaderPlugin(parser))
   return loader
+}
+
+// ============================================================================
+// 2B. Shared URL-Keyed Prototype Cache for Rigged SkinnedMesh GLBs
+// ============================================================================
+
+interface CachedSkinnedGlbPrototype {
+  scene: THREE.Object3D
+  animations: THREE.AnimationClip[]
+  skinnedCount: number
+  harmonized: boolean
+}
+
+let _sharedVrmGltfLoader: GLTFLoader | null = null
+const _sharedSkinnedGlbProtoCache = new Map<string, Promise<CachedSkinnedGlbPrototype | null>>()
+let _sharedProtoCacheFetchCount = 0
+let _sharedProtoCacheCloneCount = 0
+
+function getSharedVrmGltfLoader(): GLTFLoader {
+  if (!_sharedVrmGltfLoader) {
+    _sharedVrmGltfLoader = createVrmGltfLoader()
+  }
+  return _sharedVrmGltfLoader
+}
+
+function buildSkinnedProtoCacheKey(
+  url: string,
+  harmonize: boolean,
+  materialOptions?: VrmMaterialHarmonizeOptions,
+): string {
+  if (!harmonize) return `${url}|h=0`
+  const upgrade = materialOptions?.upgradeSkinnedGlbToMToon ?? true
+  const outlines = materialOptions?.enableOutlines ?? true
+  return `${url}|h=1|m=${upgrade ? 1 : 0}|o=${outlines ? 1 : 0}`
+}
+
+/**
+ * Re-links any cloned `__ghibliMToonOutline` mesh's `morphTargetInfluences` to its sibling source
+ * `SkinnedMesh` so blinking, expressions & speech visemes deform both surface and ink outline in sync.
+ */
+function relinkClonedOutlineMorphInfluences(clonedRoot: THREE.Object3D): void {
+  const sourceByName = new Map<string, THREE.SkinnedMesh>()
+  const outlines: THREE.SkinnedMesh[] = []
+  clonedRoot.traverse((obj) => {
+    if (!(obj instanceof THREE.SkinnedMesh)) return
+    if (obj.userData?.__ghibliMToonOutline) {
+      outlines.push(obj)
+    } else if (obj.morphTargetInfluences) {
+      sourceByName.set(`${obj.name || 'skinned'}_ghibli_outline`, obj)
+    }
+  })
+  for (let i = 0; i < outlines.length; i++) {
+    const om = outlines[i]
+    const src = sourceByName.get(om.name)
+    if (src && src.morphTargetInfluences) {
+      om.morphTargetDictionary = src.morphTargetDictionary
+      om.morphTargetInfluences = src.morphTargetInfluences
+    }
+    om.frustumCulled = true
+  }
+}
+
+export function getSharedVrmPrototypeCacheStats(): {
+  cachedUrls: number
+  fetchCount: number
+  cloneCount: number
+} {
+  return {
+    cachedUrls: _sharedSkinnedGlbProtoCache.size,
+    fetchCount: _sharedProtoCacheFetchCount,
+    cloneCount: _sharedProtoCacheCloneCount,
+  }
+}
+
+export function clearSharedVrmPrototypeCache(): void {
+  _sharedSkinnedGlbProtoCache.clear()
+  _sharedProtoCacheFetchCount = 0
+  _sharedProtoCacheCloneCount = 0
 }
 
 /**
@@ -1138,6 +1239,26 @@ function applyGlbBoneCharacterDeltaZeroGC(
   entry.node.quaternion.multiplyQuaternions(_tmpQuatB, entry.restLocalQuat)
 }
 
+/**
+ * Layers a character-space Euler delta `(rx, ry, rz)` ADDITIVELY on top of a bone's live
+ * `AnimationMixer`-evaluated quaternion (`q_final = parentInv * q_delta * parent * q_animated`).
+ * Never overwrites or locks `AnimationMixer` tracks! (Zero-GC)
+ */
+function applyGlbBoneAdditiveDeltaZeroGC(
+  entry: RiggedGlbBoneEntry | null,
+  rx: number,
+  ry: number,
+  rz: number,
+): void {
+  if (!entry) return
+  if (Math.abs(rx) < 1e-5 && Math.abs(ry) < 1e-5 && Math.abs(rz) < 1e-5) return
+  _tmpEuler.set(rx, ry, rz, 'XYZ')
+  _tmpDeltaQuat.setFromEuler(_tmpEuler)
+  _tmpQuatA.multiplyQuaternions(entry.parentWorldRestQuatInv, _tmpDeltaQuat)
+  _tmpQuatB.multiplyQuaternions(_tmpQuatA, entry.parentWorldRestQuat)
+  entry.node.quaternion.premultiply(_tmpQuatB)
+}
+
 function discoverRiggedGlbBones(root: THREE.Object3D): RiggedGlbBoneMap {
   root.updateMatrixWorld(true)
   const rootWorldQuatInv = new THREE.Quaternion()
@@ -1347,10 +1468,13 @@ export class VrmCharacterAdapter {
   private readonly allowInJsdom: boolean
   private readonly customLoadGltf?: (url: string) => Promise<GLTF>
   private readonly onModeChange?: (mode: VrmRenderMode, detail?: { url?: string; error?: unknown }) => void
+  private readonly seatedPosture: 'none' | 'chair' | 'scooter' | 'boat'
+  private readonly allowCastShadow: boolean
 
   private _mode: VrmRenderMode = 'procedural_fallback'
   private _vrm: VRM | null = null
   private _skinnedRoot: THREE.Object3D | null = null
+  private _isSharedPrototypeClone = false
   private _skinnedMeshCount = 0
   private _activeUrl: string | null = null
   private _disposed = false
@@ -1365,6 +1489,7 @@ export class VrmCharacterAdapter {
   private _mixer: THREE.AnimationMixer | null = null
   private _activeAction: THREE.AnimationAction | null = null
   private _activeClipName: string | null = null
+  private _activeClipSlot: 'idle' | 'walk' | 'run' | 'greet' | 'work' | 'other' = 'idle'
   private _activeClipHasMorphTracks = false
   private _clipOverride: string | null = null
   private _embeddedClips: THREE.AnimationClip[] = []
@@ -1372,8 +1497,10 @@ export class VrmCharacterAdapter {
   private _embeddedSlotClips: {
     idle: THREE.AnimationClip | null
     walk: THREE.AnimationClip | null
+    run: THREE.AnimationClip | null
     greet: THREE.AnimationClip | null
-  } = { idle: null, walk: null, greet: null }
+    work: THREE.AnimationClip | null
+  } = { idle: null, walk: null, run: null, greet: null, work: null }
   private _springRests: SpringBoneRestGravity[] = []
 
   // Zero-GC damped expression / viseme / pose & secondary spring registers
@@ -1386,6 +1513,9 @@ export class VrmCharacterAdapter {
   private _smoothRun = 0
   private _smoothHeadYaw = 0
   private _smoothHeadPitch = 0
+  private _smoothTurnBank = 0
+  private _smoothSlopeLean = 0
+  private _smoothTimeScale = 1.0
   private _smoothWaveBlend = 0
   private _smoothConverseBlend = 0
   private _secWindPitch = 0
@@ -1410,6 +1540,8 @@ export class VrmCharacterAdapter {
     this.customLoadGltf = options.loadGltf
     this.allowInJsdom = Boolean(options.allowInJsdom || options.loadGltf)
     this.onModeChange = options.onModeChange
+    this.seatedPosture = options.seatedPosture ?? 'none'
+    this.allowCastShadow = options.castShadow ?? true
 
     this.root = new THREE.Group()
     this.root.name = `vrm_character_adapter_${options.buildOptions?.id ?? 'hero'}`
@@ -1470,6 +1602,14 @@ export class VrmCharacterAdapter {
     return this._activeClipName
   }
 
+  public get activeTimeScale(): number {
+    return this._activeAction?.timeScale ?? this._smoothTimeScale
+  }
+
+  public get isSharedPrototypeClone(): boolean {
+    return this._isSharedPrototypeClone
+  }
+
   public isDisposed(): boolean {
     return this._disposed
   }
@@ -1519,15 +1659,38 @@ export class VrmCharacterAdapter {
     }
 
     let lastError: unknown = null
-    let sharedLoader: GLTFLoader | null = null
 
     for (let i = 0; i < urls.length; i++) {
       if (this._disposed) return 'procedural_fallback'
       const url = urls[i]
       try {
+        // Fast shared prototype cache for non-VRM rigged `.glb` Cast assets (single fetch + shared GPU buffers!)
+        const isGlbUrl = /\.glb(\?|#|$)/i.test(url)
+        if (!this.customLoadGltf && isGlbUrl) {
+          const proto = await this.loadOrGetSharedSkinnedGlbPrototype(url)
+          if (this._disposed) return 'procedural_fallback'
+          if (proto) {
+            const clonedScene = skeletonClone(proto.scene)
+            relinkClonedOutlineMorphInfluences(clonedScene)
+            _sharedProtoCacheCloneCount++
+            const mounted = this.mountSkinnedGlbScene(
+              clonedScene,
+              proto.animations,
+              proto.skinnedCount,
+              url,
+              true,
+              proto.harmonized,
+            )
+            if (mounted !== 'procedural_fallback') {
+              return mounted
+            }
+          }
+          continue
+        }
+
         const gltf = this.customLoadGltf
           ? await this.customLoadGltf(url)
-          : await (sharedLoader ?? (sharedLoader = createVrmGltfLoader())).loadAsync(url)
+          : await getSharedVrmGltfLoader().loadAsync(url)
 
         if (this._disposed) {
           this.disposeGltfPayload(gltf)
@@ -1548,6 +1711,42 @@ export class VrmCharacterAdapter {
       this.onModeChange?.('procedural_fallback', { error: lastError })
     }
     return 'procedural_fallback'
+  }
+
+  private loadOrGetSharedSkinnedGlbPrototype(
+    url: string,
+  ): Promise<CachedSkinnedGlbPrototype | null> {
+    const cacheKey = buildSkinnedProtoCacheKey(url, this.harmonizeMaterials, this.materialOptions)
+    const existing = _sharedSkinnedGlbProtoCache.get(cacheKey)
+    if (existing) return existing
+
+    _sharedProtoCacheFetchCount++
+    const pending = getSharedVrmGltfLoader()
+      .loadAsync(url)
+      .then((gltf): CachedSkinnedGlbPrototype | null => {
+        if (!gltf.scene) return null
+        const skinnedCount = countSkinnedMeshes(gltf.scene)
+        if (skinnedCount <= 0) {
+          this.disposeGltfPayload(gltf)
+          return null
+        }
+        if (this.harmonizeMaterials) {
+          harmonizeVrmMaterialsForGhibli(gltf.scene, null, this.materialOptions)
+        }
+        return {
+          scene: gltf.scene,
+          animations: Array.isArray(gltf.animations) ? gltf.animations : [],
+          skinnedCount,
+          harmonized: this.harmonizeMaterials,
+        }
+      })
+      .catch(() => {
+        _sharedSkinnedGlbProtoCache.delete(cacheKey)
+        return null
+      })
+
+    _sharedSkinnedGlbProtoCache.set(cacheKey, pending)
+    return pending
   }
 
   private disposeGltfPayload(gltf: GLTF): void {
@@ -1615,39 +1814,70 @@ export class VrmCharacterAdapter {
     if (gltf.scene) {
       const skinnedCount = countSkinnedMeshes(gltf.scene)
       if (skinnedCount > 0) {
-        if (this.harmonizeMaterials) {
-          harmonizeVrmMaterialsForGhibli(gltf.scene, null, this.materialOptions)
-        }
-        normalizeAndGroundSkinnedRoot(gltf.scene, this.targetHeightM)
-
-        this._vrm = null
-        this._skinnedRoot = gltf.scene
-        this._skinnedMeshCount = skinnedCount
-        this._activeUrl = url
-        this._glbBones = discoverRiggedGlbBones(gltf.scene)
-        this._glbMorphBindings = discoverGlbMorphTargetBindings(gltf.scene)
-        this._hipsBaseY = this._glbBones.hips?.node.position.y ?? 0
-        this._mixer = new THREE.AnimationMixer(gltf.scene)
-        this._embeddedClips = Array.isArray(gltf.animations) ? gltf.animations : []
-        this.indexEmbeddedClips(this._embeddedClips)
-        const initialClip =
-          (this._clipOverride ? this.findEmbeddedClip(this._clipOverride) : null) ??
-          this._embeddedSlotClips.idle ??
-          this._embeddedClips[0] ??
-          null
-        if (initialClip) {
-          this.activateEmbeddedClip(initialClip, { fadeSec: 0 })
-        }
-
-        this.root.add(gltf.scene)
-        this.proceduralRig.bodyGroup.visible = false
-        this._mode = 'skinned_glb'
-        this.onModeChange?.('skinned_glb', { url })
-        return 'skinned_glb'
+        return this.mountSkinnedGlbScene(
+          gltf.scene,
+          Array.isArray(gltf.animations) ? gltf.animations : [],
+          skinnedCount,
+          url,
+          false,
+          false,
+        )
       }
     }
 
     return 'procedural_fallback'
+  }
+
+  private mountSkinnedGlbScene(
+    scene: THREE.Object3D,
+    animations: THREE.AnimationClip[],
+    skinnedCount: number,
+    url: string,
+    isSharedClone: boolean,
+    alreadyHarmonized: boolean,
+  ): VrmRenderMode {
+    if (this.harmonizeMaterials && !alreadyHarmonized) {
+      harmonizeVrmMaterialsForGhibli(scene, null, this.materialOptions)
+    }
+    normalizeAndGroundSkinnedRoot(scene, this.targetHeightM)
+
+    this._vrm = null
+    this._skinnedRoot = scene
+    this._isSharedPrototypeClone = isSharedClone
+    this._skinnedMeshCount = skinnedCount
+    this._activeUrl = url
+    this._glbBones = discoverRiggedGlbBones(scene)
+    this._glbMorphBindings = discoverGlbMorphTargetBindings(scene)
+    this._hipsBaseY = this._glbBones.hips?.node.position.y ?? 0
+    this._mixer = new THREE.AnimationMixer(scene)
+    this._embeddedClips = animations
+    this.indexEmbeddedClips(this._embeddedClips)
+    const initialClip =
+      (this._clipOverride ? this.findEmbeddedClip(this._clipOverride) : null) ??
+      this._embeddedSlotClips.idle ??
+      this._embeddedClips[0] ??
+      null
+    if (initialClip) {
+      const action = this.activateEmbeddedClip(initialClip, { fadeSec: 0 })
+      // Desynchronize starting phase across 30+ cast members (only when not locked via override)
+      if (action && !this._clipOverride && initialClip.duration > 0.1) {
+        action.time = seededUnit(this.seed, 71) * initialClip.duration
+      }
+    }
+
+    if (!this.allowCastShadow) {
+      scene.traverse((obj) => {
+        if (obj instanceof THREE.Mesh) {
+          obj.castShadow = false
+          obj.userData.__baseCastShadow = false
+        }
+      })
+    }
+    this.root.add(scene)
+    this.proceduralRig.bodyGroup.visible = false
+    this._mode = 'skinned_glb'
+    this.onModeChange?.('skinned_glb', { url })
+    return 'skinned_glb'
   }
 
   private cacheVrmHumanoidBones(vrm: VRM): CachedVrmBones {
@@ -1702,7 +1932,7 @@ export class VrmCharacterAdapter {
 
   private indexEmbeddedClips(clips: readonly THREE.AnimationClip[]): void {
     this._embeddedClipMap.clear()
-    this._embeddedSlotClips = { idle: null, walk: null, greet: null }
+    this._embeddedSlotClips = { idle: null, walk: null, run: null, greet: null, work: null }
     for (let i = 0; i < clips.length; i++) {
       const c = clips[i]
       if (!c) continue
@@ -1711,13 +1941,33 @@ export class VrmCharacterAdapter {
       if (!this._embeddedSlotClips.idle && /idle|stand|breath/i.test(c.name)) {
         this._embeddedSlotClips.idle = c
       }
-      if (!this._embeddedSlotClips.walk && /walk|locomot|stride|run/i.test(c.name)) {
+      if (!this._embeddedSlotClips.run && /\brun\b|run_|sprint|jog/i.test(c.name)) {
+        this._embeddedSlotClips.run = c
+      }
+      if (!this._embeddedSlotClips.walk && /walk|locomot|stride/i.test(c.name)) {
         this._embeddedSlotClips.walk = c
       }
       if (!this._embeddedSlotClips.greet && /greet|wave|talk|convers/i.test(c.name)) {
         this._embeddedSlotClips.greet = c
       }
+      if (
+        !this._embeddedSlotClips.work &&
+        /work|craft|forge|weav|distill|roast|play|drum|sketch|fish|serv|inspect/i.test(c.name)
+      ) {
+        this._embeddedSlotClips.work = c
+      }
     }
+  }
+
+  private classifyClipSlot(
+    clip: THREE.AnimationClip,
+  ): 'idle' | 'walk' | 'run' | 'greet' | 'work' | 'other' {
+    if (clip === this._embeddedSlotClips.run) return 'run'
+    if (clip === this._embeddedSlotClips.walk) return 'walk'
+    if (clip === this._embeddedSlotClips.work) return 'work'
+    if (clip === this._embeddedSlotClips.greet) return 'greet'
+    if (clip === this._embeddedSlotClips.idle) return 'idle'
+    return 'other'
   }
 
   private findEmbeddedClip(nameOrPattern: string): THREE.AnimationClip | null {
@@ -1730,8 +1980,14 @@ export class VrmCharacterAdapter {
     }
     if (norm === 'idle') return this._embeddedSlotClips.idle
     if (norm === 'walk' || norm === 'locomotion') return this._embeddedSlotClips.walk
+    if (norm === 'run' || norm === 'sprint' || norm === 'jog') {
+      return this._embeddedSlotClips.run ?? this._embeddedSlotClips.walk
+    }
     if (norm === 'greet' || norm === 'waving' || norm === 'conversing') {
       return this._embeddedSlotClips.greet
+    }
+    if (norm === 'work' || norm === 'craft') {
+      return this._embeddedSlotClips.work ?? this._embeddedSlotClips.greet
     }
     return null
   }
@@ -1759,6 +2015,7 @@ export class VrmCharacterAdapter {
 
     this._activeAction = nextAction
     this._activeClipName = clip.name
+    this._activeClipSlot = this.classifyClipSlot(clip)
     this._activeClipHasMorphTracks = clip.tracks.some((t) =>
       /morphTargetInfluences/i.test(t.name),
     )
@@ -1832,6 +2089,7 @@ export class VrmCharacterAdapter {
       solveCharacterMotionZeroGC(this.proceduralRig, params)
       return
     }
+    if (!this.root.visible) return
 
     const dt = clamp(Number.isFinite(params.dt) ? params.dt : 0.016, 0, 0.05)
     const elapsed = Number.isFinite(params.elapsedSec) ? params.elapsedSec : 0
@@ -1839,11 +2097,27 @@ export class VrmCharacterAdapter {
     const talkIntensity = clamp01(params.talkIntensity ?? 0)
     const gust = Number.isFinite(params.gust) ? (params.gust as number) : 0
 
-    // Semantic clip selection & crossfade for embedded mocap glTF AnimationClips
+    // Semantic clip selection, smooth crossfade & velocity-matched timeScale for embedded glTF AnimationClips
     if (this._mode === 'skinned_glb' && this._embeddedClips.length > 0 && !this._clipOverride) {
-      const targetClip = this.resolveSemanticClipForMotion(pose, params.gaitBlend)
+      const targetClip = this.resolveSemanticClipForMotion(
+        pose,
+        params.gaitBlend,
+        params.runBlend ?? 0,
+        params.speedMps ?? 0,
+      )
       if (targetClip && targetClip.name !== this._activeClipName) {
-        this.activateEmbeddedClip(targetClip, { fadeSec: 0.22 })
+        const fadeSec = this._activeClipSlot === 'run' || targetClip === this._embeddedSlotClips.run ? 0.16 : 0.22
+        this.activateEmbeddedClip(targetClip, { fadeSec })
+      }
+      if (this._activeAction) {
+        const targetTimeScale = this.computeVelocityMatchedTimeScale(
+          params.gaitBlend,
+          params.runBlend ?? 0,
+          params.speedMps ?? 0,
+        )
+        this._smoothTimeScale =
+          dt <= 1e-6 ? targetTimeScale : expDamp(this._smoothTimeScale, targetTimeScale, 9.5, dt)
+        this._activeAction.timeScale = this._smoothTimeScale
       }
     }
 
@@ -1865,31 +2139,200 @@ export class VrmCharacterAdapter {
     }
 
     if (this._mode === 'skinned_glb') {
-      if (this._glbBones && !this._activeAction) {
-        this.applyProceduralGlbPose(this._glbBones, params, pose, dt, elapsed)
+      if (this._glbBones) {
+        if (!this._activeAction) {
+          this.applyProceduralGlbPose(this._glbBones, params, pose, dt, elapsed)
+        } else if (!this._clipOverride) {
+          // Layer additive head gaze, eye look, subtle torso turn-banking, cloth wind & seated posture
+          // cleanly AFTER AnimationMixer evaluation without clobbering clip bone tracks!
+          this.applyAdditiveGlbMotionPostMixer(this._glbBones, params, pose, dt, elapsed, gust)
+        }
       }
       const hasManualMorphOverride =
         this._blinkOverride !== null || Object.keys(this._morphOverrides).length > 0
+      const hasSpeechOrAutoMorph = talkIntensity > 0.02 || !this._activeClipHasMorphTracks
       if (
         this._glbMorphBindings.length > 0 &&
-        (!this._activeAction || !this._activeClipHasMorphTracks || hasManualMorphOverride)
+        (!this._activeAction || hasSpeechOrAutoMorph || hasManualMorphOverride)
       ) {
         this.applyGlbExpressionsAndVisemes(pose, talkIntensity, dt, elapsed)
       }
     }
   }
 
+  private isCraftOrWorkPose(pose: CharacterActivityPose): boolean {
+    switch (pose) {
+      case 'weaving_loom':
+      case 'distilling_wine':
+      case 'drumming_ritual':
+      case 'roasting_tea':
+      case 'forging_iron':
+      case 'playing_dan_tinh':
+      case 'playing_flute':
+      case 'inspecting_clipboard':
+      case 'serving_phin_coffee':
+      case 'fishing_trap':
+      case 'fishing_rod_cast':
+      case 'sketching_easel':
+        return true
+      default:
+        return false
+    }
+  }
+
   private resolveSemanticClipForMotion(
     pose: CharacterActivityPose,
     gaitBlend: number,
+    runBlend = 0,
+    speedMps = 0,
   ): THREE.AnimationClip | null {
-    if (pose === 'waving' || pose === 'conversing') {
+    const gait = clamp01(gaitBlend)
+    const run = clamp01(runBlend)
+    const spd = Math.max(0, Number.isFinite(speedMps) ? speedMps : 0)
+
+    if (pose === 'waving' && gait < 0.45) {
       return this._embeddedSlotClips.greet ?? this._embeddedSlotClips.idle ?? this._embeddedClips[0] ?? null
     }
-    if (pose === 'locomotion' && clamp01(gaitBlend) > 0.15) {
-      return this._embeddedSlotClips.walk ?? this._embeddedSlotClips.idle ?? this._embeddedClips[0] ?? null
+    if (pose === 'conversing' && gait < 0.35) {
+      return (
+        this._embeddedSlotClips.greet ??
+        this._embeddedSlotClips.work ??
+        this._embeddedSlotClips.idle ??
+        this._embeddedClips[0] ??
+        null
+      )
+    }
+    // Active locomotion takes priority even when carrying a prop (e.g. Chị Hương serving phin tray while walking)
+    if (gait > 0.14 && pose !== 'seated_rest' && pose !== 'riding_scooter') {
+      if ((run > 0.42 || spd > 3.6) && this._embeddedSlotClips.run) {
+        return this._embeddedSlotClips.run
+      }
+      return (
+        this._embeddedSlotClips.walk ??
+        this._embeddedSlotClips.run ??
+        this._embeddedSlotClips.idle ??
+        this._embeddedClips[0] ??
+        null
+      )
+    }
+    if (this.isCraftOrWorkPose(pose)) {
+      return (
+        this._embeddedSlotClips.work ??
+        this._embeddedSlotClips.greet ??
+        this._embeddedSlotClips.idle ??
+        this._embeddedClips[0] ??
+        null
+      )
     }
     return this._embeddedSlotClips.idle ?? this._embeddedClips[0] ?? null
+  }
+
+  private computeVelocityMatchedTimeScale(
+    gaitBlend: number,
+    runBlend: number,
+    speedMps: number,
+  ): number {
+    const gait = clamp01(gaitBlend)
+    const run = clamp01(runBlend)
+    const spd = Math.max(0, Number.isFinite(speedMps) ? speedMps : 0)
+
+    if (this._activeClipSlot === 'run') {
+      const target = spd > 0.1 ? spd / 4.4 : 1.0 + run * 0.2
+      return clamp(target, 0.72, 1.55)
+    }
+    if (this._activeClipSlot === 'walk') {
+      if (spd > 0.05) {
+        const boost = !this._embeddedSlotClips.run && run > 0.25 ? 1.0 + run * 0.35 : 1.0
+        return clamp((spd / 1.32) * boost, 0.55, 2.2)
+      }
+      return clamp(0.65 + gait * 0.45 + run * 0.45, 0.55, 1.6)
+    }
+    // Organic subtle variation on idle/work/greet so nearby villagers never cycle in lockstep
+    return 0.94 + seededUnit(this.seed, 83) * 0.12
+  }
+
+  private applyAdditiveGlbMotionPostMixer(
+    b: RiggedGlbBoneMap,
+    params: StudioMotionParams,
+    pose: CharacterActivityPose,
+    dt: number,
+    elapsed: number,
+    gust: number,
+  ): void {
+    const rawYaw = clamp(params.gazeYawRad ?? 0, -0.82, 0.82)
+    const rawPitch = clamp(params.gazePitchRad ?? 0, -0.45, 0.45)
+    const turnRate = clamp(params.turnRateRadPerSec ?? 0, -3.0, 3.0)
+    const slope = clamp(params.groundSlopeRad ?? 0, -0.32, 0.32)
+    const gait = clamp01(params.gaitBlend)
+
+    this._smoothHeadYaw = dt <= 1e-6 ? rawYaw : expDamp(this._smoothHeadYaw, rawYaw, 7.0, dt)
+    this._smoothHeadPitch = dt <= 1e-6 ? rawPitch : expDamp(this._smoothHeadPitch, rawPitch, 7.0, dt)
+    this._smoothTurnBank =
+      dt <= 1e-6 ? -turnRate * 0.045 : expDamp(this._smoothTurnBank, -turnRate * 0.045, 8.0, dt)
+    this._smoothSlopeLean =
+      dt <= 1e-6 ? slope * 0.18 * gait : expDamp(this._smoothSlopeLean, slope * 0.18 * gait, 6.5, dt)
+
+    // 1. Subtle torso curve banking & uphill/downhill lean
+    applyGlbBoneAdditiveDeltaZeroGC(b.spine, this._smoothSlopeLean, 0, this._smoothTurnBank * 0.55)
+    applyGlbBoneAdditiveDeltaZeroGC(b.chest, this._smoothSlopeLean * 0.5, 0, this._smoothTurnBank * 0.45)
+
+    // 2. Expressive additive head & neck gaze + eye tracking
+    applyGlbBoneAdditiveDeltaZeroGC(
+      b.neck,
+      this._smoothHeadPitch * 0.24,
+      this._smoothHeadYaw * 0.28,
+      0,
+    )
+    applyGlbBoneAdditiveDeltaZeroGC(
+      b.head,
+      this._smoothHeadPitch * 0.38,
+      this._smoothHeadYaw * 0.46,
+      0,
+    )
+    const eyeYaw = clamp(this._smoothHeadYaw * 0.28, -0.18, 0.18)
+    const eyePitch = clamp(this._smoothHeadPitch * 0.25, -0.12, 0.12)
+    applyGlbBoneAdditiveDeltaZeroGC(b.leftEye, eyePitch, eyeYaw, 0)
+    applyGlbBoneAdditiveDeltaZeroGC(b.rightEye, eyePitch, eyeYaw, 0)
+
+    // 3. Subtle secondary cloth/tassel wind response layered atop clip motion
+    if (Math.abs(gust) > 0.03) {
+      const breeze = clamp(gust, -1.2, 1.2)
+      const flutter = Math.sin(elapsed * 3.8 + this.seed) * 0.04
+      const wp = breeze * 0.12 + flutter
+      const wr = breeze * 0.09
+      applyGlbBoneAdditiveDeltaZeroGC(b.secondary.sashTailL1, wp, 0, wr)
+      applyGlbBoneAdditiveDeltaZeroGC(b.secondary.sashTailL2, wp * 1.25, 0, wr * 1.15)
+      applyGlbBoneAdditiveDeltaZeroGC(b.secondary.sashTailR1, wp, 0, wr)
+      applyGlbBoneAdditiveDeltaZeroGC(b.secondary.sashTailR2, wp * 1.25, 0, wr * 1.15)
+      applyGlbBoneAdditiveDeltaZeroGC(b.secondary.tasselL1, wp * 1.1, 0, wr * 1.1)
+      applyGlbBoneAdditiveDeltaZeroGC(b.secondary.tasselR1, wp * 1.1, 0, wr * 1.1)
+    }
+
+    // 4. Optional seated posture overlay (scooter riders, boat crew, pond anglers, seated weavers/singers)
+    const activeSeat =
+      this.seatedPosture !== 'none'
+        ? this.seatedPosture
+        : pose === 'riding_scooter'
+          ? 'scooter'
+          : pose === 'seated_rest'
+            ? 'chair'
+            : 'none'
+    if (activeSeat !== 'none') {
+      const hipPitch = activeSeat === 'scooter' ? -1.18 : activeSeat === 'boat' ? -1.24 : -1.28
+      const kneeBend = activeSeat === 'scooter' ? 1.28 : 1.32
+      applyGlbBoneAdditiveDeltaZeroGC(b.leftUpperLeg, hipPitch, 0, 0.06)
+      applyGlbBoneAdditiveDeltaZeroGC(b.rightUpperLeg, hipPitch, 0, -0.06)
+      applyGlbBoneAdditiveDeltaZeroGC(b.leftLowerLeg, kneeBend, 0, 0)
+      applyGlbBoneAdditiveDeltaZeroGC(b.rightLowerLeg, kneeBend, 0, 0)
+      if (activeSeat === 'scooter') {
+        // Slight forward riding lean & reach toward handlebars
+        applyGlbBoneAdditiveDeltaZeroGC(b.spine, 0.14, 0, 0)
+        applyGlbBoneAdditiveDeltaZeroGC(b.leftUpperArm, -0.62, 0, 0)
+        applyGlbBoneAdditiveDeltaZeroGC(b.rightUpperArm, -0.62, 0, 0)
+      } else if (activeSeat === 'boat') {
+        applyGlbBoneAdditiveDeltaZeroGC(b.spine, 0.08, 0, 0)
+      }
+    }
   }
 
   private applyProceduralVrmPose(
@@ -2456,17 +2899,22 @@ export class VrmCharacterAdapter {
       this._vrm = null
     } else if (this._skinnedRoot) {
       this._skinnedRoot.removeFromParent()
-      disposeObjectSubtree(this._skinnedRoot)
+      // Shared prototype clones share GPU geometries/materials/textures owned by the cache — never dispose them!
+      if (!this._isSharedPrototypeClone) {
+        disposeObjectSubtree(this._skinnedRoot)
+      }
     }
     this._skinnedRoot = null
+    this._isSharedPrototypeClone = false
     this._vrmBones = null
     this._glbBones = null
     this._glbMorphBindings = []
     this._springRests = []
     this._embeddedClips = []
     this._embeddedClipMap.clear()
-    this._embeddedSlotClips = { idle: null, walk: null, greet: null }
+    this._embeddedSlotClips = { idle: null, walk: null, run: null, greet: null, work: null }
     this._activeClipName = null
+    this._activeClipSlot = 'idle'
     this._activeClipHasMorphTracks = false
     this._clipOverride = null
 

@@ -2,9 +2,14 @@ import * as THREE from 'three'
 import { describe, expect, it, vi } from 'vitest'
 import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import {
+  AAA_CAST_GLB_BY_PERSONA_ID,
+  AAA_CAST_GLB_LIST,
+  AaaAnimationController,
   getAaaClips,
   isAaaGltf,
   isAaaPbrMaterial,
+  resolveAaaCastGlbFilenameForSpec,
+  resolveAaaCastGlbUrlForSpec,
   type GltfLike,
 } from './AaaGlbRuntime'
 import { createGhibliShaderUniforms } from './GhibliMaterials'
@@ -15,7 +20,16 @@ import {
   hydrateAaaLandmarkGroup,
   SharedGlbAssetRegistry,
 } from './SharedGlbAssetRegistry'
-import { AAA_CAST_GLB_BY_PERSONA_ID, resolveAaaCastGlbUrl } from './AgentAvatar3D'
+import {
+  NA_HANG_PERSONAS,
+  resolveAaaCastGlbUrl,
+  resolvePersonasFromAgents,
+} from './AgentAvatar3D'
+import {
+  CRAFT_ARTISAN_ROLES,
+  getCraftArtisanStudioSpec,
+} from './character_studio/CraftArtisansCatalog'
+import { DEFAULT_PLAYER_PRESETS } from './PlayerController'
 
 function makeTex(r: number, g: number, b: number): THREE.DataTexture {
   const t = new THREE.DataTexture(new Uint8Array([r, g, b, 255]), 1, 1, THREE.RGBAFormat)
@@ -204,6 +218,9 @@ describe('AaaGlbRuntime & Track 3 PBR-Preserving Hydration', () => {
 
   it('maps all 16 Na Hang persona IDs to their locked AAA cast GLBs', () => {
     expect(Object.keys(AAA_CAST_GLB_BY_PERSONA_ID).length).toBeGreaterThanOrEqual(16)
+    expect(resolveAaaCastGlbUrl('ba_hoa', '/ghibli-kit')).toBe(
+      '/ghibli-kit/ba_hoa_red_dao_matriarch.glb'
+    )
     expect(resolveAaaCastGlbUrl('nahang_tay_weaver', '/ghibli-kit')).toBe(
       '/ghibli-kit/nahang_tay_weaver.glb'
     )
@@ -211,5 +228,131 @@ describe('AaaGlbRuntime & Track 3 PBR-Preserving Hydration', () => {
       '/ghibli-kit/sim_archetype_blacksmith.glb'
     )
     expect(resolveAaaCastGlbUrl('unknown_npc_999', '/ghibli-kit')).toBeNull()
+  })
+
+  it('guarantees 100% deterministic AAA Cast GLB coverage across all 31 villagers, external agents, artisans & player presets', () => {
+    const validFiles = new Set(AAA_CAST_GLB_LIST)
+    expect(NA_HANG_PERSONAS.length).toBeGreaterThanOrEqual(31)
+
+    for (const persona of NA_HANG_PERSONAS) {
+      const fn = resolveAaaCastGlbFilenameForSpec(
+        persona.appearance,
+        persona.id,
+        persona.roleTitle
+      )
+      expect(validFiles.has(fn)).toBe(true)
+      const url = resolveAaaCastGlbUrlForSpec(
+        persona.appearance,
+        persona.id,
+        persona.roleTitle,
+        '/ghibli-kit'
+      )
+      expect(url).toBe(`/ghibli-kit/${fn}`)
+    }
+
+    const externalMock = resolvePersonasFromAgents([
+      { id: 'ext_1', name: 'Nguyễn Văn An', currently: 'Brewing corn wine' } as never,
+      { id: 'ext_2', name: 'Lý Thị Mai', currently: 'Harvesting Shan Tuyết tea' } as never,
+      { id: 'ext_3', name: 'Trần Minh Quân', currently: 'Checking 220kV switchyard' } as never,
+      { id: 'ext_4', name: 'Random Visitor 99', currently: 'Walking around town' } as never,
+    ])
+    for (const p of externalMock) {
+      const fn = resolveAaaCastGlbFilenameForSpec(p.appearance, p.id, p.roleTitle)
+      expect(validFiles.has(fn)).toBe(true)
+    }
+
+    for (const role of CRAFT_ARTISAN_ROLES) {
+      const fn = resolveAaaCastGlbFilenameForSpec(getCraftArtisanStudioSpec(role), role, role)
+      expect(validFiles.has(fn)).toBe(true)
+    }
+    for (const preset of DEFAULT_PLAYER_PRESETS) {
+      const fn = resolveAaaCastGlbFilenameForSpec(preset.studioSpec, preset.id, preset.label)
+      expect(validFiles.has(fn)).toBe(true)
+    }
+  })
+
+  it('routes all 7 Fauna v2 species & moving vehicle clips across idle/move/action states', () => {
+    const cases: Array<{
+      name: string
+      clips: string[]
+      idle: string
+      move: string
+      action: string
+    }> = [
+      {
+        name: 'fauna_water_buffalo',
+        clips: ['Idle_Alive', 'Walk_Natural', 'Graze_Ruminate'],
+        idle: 'Idle_Alive',
+        move: 'Walk_Natural',
+        action: 'Graze_Ruminate',
+      },
+      {
+        name: 'fauna_bac_ha_dog',
+        clips: ['Idle_Alive', 'Walk_Natural', 'Play_Wag'],
+        idle: 'Idle_Alive',
+        move: 'Walk_Natural',
+        action: 'Play_Wag',
+      },
+      {
+        name: 'fauna_tonkin_monkey',
+        clips: ['Idle_Alive', 'Walk_Natural', 'Reach_Greet'],
+        idle: 'Idle_Alive',
+        move: 'Walk_Natural',
+        action: 'Reach_Greet',
+      },
+      {
+        name: 'fauna_stream_duck',
+        clips: ['Idle_Alive', 'Walk_Natural', 'Flap_Quack'],
+        idle: 'Idle_Alive',
+        move: 'Walk_Natural',
+        action: 'Flap_Quack',
+      },
+      {
+        name: 'fauna_river_swallow',
+        clips: ['Idle_Alive', 'Fly_Soar', 'Dive_Swoop'],
+        idle: 'Idle_Alive',
+        move: 'Fly_Soar',
+        action: 'Dive_Swoop',
+      },
+      {
+        name: 'fauna_papilio_butterfly',
+        clips: ['Idle_Alive', 'Fly_Flutter', 'Glide_Soar'],
+        idle: 'Idle_Alive',
+        move: 'Fly_Flutter',
+        action: 'Glide_Soar',
+      },
+      {
+        name: 'vehicle_mountain_scooter',
+        clips: ['Idle_Engine', 'Drive_Cruise', 'Steer_Turn'],
+        idle: 'Idle_Engine',
+        move: 'Drive_Cruise',
+        action: 'Steer_Turn',
+      },
+      {
+        name: 'boat_hao_nam_cruiser',
+        clips: ['Idle_Moored', 'Cruise_Lake', 'Helm_Turn'],
+        idle: 'Idle_Moored',
+        move: 'Cruise_Lake',
+        action: 'Helm_Turn',
+      },
+    ]
+
+    for (const c of cases) {
+      const dummyRoot = new THREE.Group()
+      const clips = c.clips.map(
+        (name) =>
+          new THREE.AnimationClip(name, 1.0, [
+            new THREE.VectorKeyframeTrack('.position', [0, 1], [0, 0, 0, 0, 0.1, 0]),
+          ])
+      )
+      const ctrl = new AaaAnimationController(dummyRoot, clips)
+      expect(ctrl.setMotionState('idle', 0)).toBe(true)
+      expect(ctrl.activeClipName).toBe(c.idle)
+      expect(ctrl.setMotionState('move', 0)).toBe(true)
+      expect(ctrl.activeClipName).toBe(c.move)
+      expect(ctrl.setMotionState('action', 0)).toBe(true)
+      expect(ctrl.activeClipName).toBe(c.action)
+      ctrl.dispose()
+    }
   })
 })

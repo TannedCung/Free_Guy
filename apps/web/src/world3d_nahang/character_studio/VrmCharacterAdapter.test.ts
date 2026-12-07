@@ -1054,4 +1054,96 @@ describe('VrmCharacterAdapter — runtime hydration, signal mapping & procedural
     adapter.clearMorphOverrides()
     adapter.dispose()
   })
+
+  it('drives full 5-clip cast state machine (Idle/Walk/Run/Wave/Work), velocity-matched timeScale, additive gaze & zero AgentAvatar3D procedural bleed-through', async () => {
+    const makeFiveClipRig = () => {
+      const { gltf, headBone } = createMockRiggedGlb()
+      const qId = new THREE.Quaternion()
+      const qRun = new THREE.Quaternion().setFromEuler(new THREE.Euler(0.25, 0, 0))
+      const qWork = new THREE.Quaternion().setFromEuler(new THREE.Euler(0.18, 0.2, 0))
+      const mkClip = (name: string, dur: number, qMid: THREE.Quaternion) =>
+        new THREE.AnimationClip(name, dur, [
+          new THREE.QuaternionKeyframeTrack(
+            'mixamorig:Head.quaternion',
+            [0, dur * 0.5, dur],
+            [qId.x, qId.y, qId.z, qId.w, qMid.x, qMid.y, qMid.z, qMid.w, qId.x, qId.y, qId.z, qId.w],
+          ),
+        ])
+      gltf.animations = [
+        mkClip('Idle_Alive', 3.6, qId),
+        mkClip('Walk_Natural', 1.2, qId),
+        mkClip('Run_Natural', 0.7, qRun),
+        mkClip('Greet_Wave_Talk', 3.0, qId),
+        mkClip('Work_Craft', 3.2, qWork),
+      ]
+      return { gltf, headBone }
+    }
+
+    const { gltf, headBone } = makeFiveClipRig()
+    const adapter = createVrmCharacterAdapter({
+      spec: RED_DAO_HERO_SPEC,
+      assetUrl: '/ghibli-kit/ba_hoa_red_dao_matriarch.glb',
+      loadGltf: async () => gltf,
+    })
+
+    expect(await adapter.readyPromise).toBe('skinned_glb')
+    expect(adapter.activeClipName).toBe('Idle_Alive')
+
+    // Walking -> Walk_Natural with velocity-matched timeScale
+    adapter.update(makeMotionParams({ activityPose: 'locomotion', gaitBlend: 0.9, speedMps: 2.64, runBlend: 0, dt: 0 }))
+    expect(adapter.activeClipName).toBe('Walk_Natural')
+    expect(adapter.activeTimeScale).toBeGreaterThan(1.7)
+
+    // Walking while carrying tray/prop (Chị Hương regression!) -> STILL Walk_Natural
+    adapter.update(makeMotionParams({ activityPose: 'serving_phin_coffee', gaitBlend: 0.85, speedMps: 1.32, runBlend: 0, dt: 0 }))
+    expect(adapter.activeClipName).toBe('Walk_Natural')
+    expect(adapter.activeTimeScale).toBeCloseTo(1.0, 1)
+
+    // Sprinting -> Run_Natural
+    adapter.update(makeMotionParams({ activityPose: 'locomotion', gaitBlend: 1.0, speedMps: 5.4, runBlend: 0.95, dt: 0 }))
+    expect(adapter.activeClipName).toBe('Run_Natural')
+    expect(adapter.activeTimeScale).toBeGreaterThan(1.05)
+
+    // Craft work when stationary -> Work_Craft
+    adapter.update(makeMotionParams({ activityPose: 'forging_iron', gaitBlend: 0, speedMps: 0, runBlend: 0, dt: 0 }))
+    expect(adapter.activeClipName).toBe('Work_Craft')
+
+    // Waving -> Greet_Wave_Talk
+    adapter.update(makeMotionParams({ activityPose: 'waving', gaitBlend: 0, speedMps: 0, runBlend: 0, dt: 0 }))
+    expect(adapter.activeClipName).toBe('Greet_Wave_Talk')
+
+    // Additive head gaze rotates head bone cleanly AFTER mixer evaluation
+    adapter.update(makeMotionParams({ activityPose: 'locomotion', gaitBlend: 0, speedMps: 0, gazeYawRad: 0.72, dt: 0 }))
+    expect(headBone.quaternion.angleTo(new THREE.Quaternion())).toBeGreaterThan(0.15)
+    adapter.dispose()
+
+    // AgentAvatar3D zero procedural bleed-through check across update frames!
+    const avatars = createNaHangAgentAvatars(
+      { getWalkableHeight: () => 10 },
+      {
+        enableAaaCastGlbs: true,
+        vrmLoadGltf: async () => makeFiveClipRig().gltf,
+      },
+    )
+    expect(avatars.avatars.length).toBeGreaterThanOrEqual(31)
+    await Promise.all(avatars.avatars.map((a) => a.vrmAdapter?.readyPromise))
+    const cam = new THREE.PerspectiveCamera(45, 16 / 9, 0.5, 1000)
+    cam.position.copy(avatars.avatars[0].root.position).add(new THREE.Vector3(0, 4, 8))
+    avatars.update(0.016, 1.0, cam)
+    let lod0Count = 0
+    for (const av of avatars.avatars) {
+      expect(av.vrmAdapter?.mode).toBe('skinned_glb')
+      const dist = av.root.position.distanceTo(cam.position)
+      if (dist <= 95) {
+        lod0Count++
+        expect(av.bodyGroup.visible).toBe(false)
+        expect(av.vrmAdapter?.root.visible).toBe(true)
+      } else {
+        // Distant LOD1 handoff must remain strictly mutually exclusive (never double-rendered)
+        expect(av.vrmAdapter?.root.visible).toBe(false)
+      }
+    }
+    expect(lod0Count).toBeGreaterThanOrEqual(1)
+    avatars.dispose()
+  })
 })
