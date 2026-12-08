@@ -36,6 +36,9 @@ namespace FreeGuy.Simulation
             public VillagerAnimatorDriver AnimatorDriver;
             public AaaGlbClipPlayer AaaClipPlayer;
             public bool IsAaaCastPrefab;
+            public Renderer[] ShadowRenderers;
+            public bool ShadowsEnabled;
+            public bool ShadowsInitialized;
         }
 
         [SerializeField] private GameObject villagerHumanoidPrefab;
@@ -469,6 +472,7 @@ namespace FreeGuy.Simulation
             CharacterAppearanceBinder binder = null;
             VillagerAnimatorDriver anim = null;
             AaaGlbClipPlayer clipPlayer = null;
+            Renderer[] shadowRenderers = null;
 
             if (useAaaCast)
             {
@@ -482,6 +486,7 @@ namespace FreeGuy.Simulation
                 {
                     clipPlayer.SetPhaseOffset((indexHint * 0.73f) % 4.0f);
                 }
+                shadowRenderers = ConfigureAaaCastShadowRenderers(go);
             }
             else
             {
@@ -528,8 +533,53 @@ namespace FreeGuy.Simulation
                 AppearanceBinder = binder,
                 AnimatorDriver = anim,
                 AaaClipPlayer = clipPlayer,
-                IsAaaCastPrefab = useAaaCast
+                IsAaaCastPrefab = useAaaCast,
+                ShadowRenderers = shadowRenderers,
+                ShadowsEnabled = true,
+                ShadowsInitialized = false
             };
+        }
+
+        private static readonly string[] NonShadowSubmeshTokens =
+        {
+            "cornea", "eyes", "eye_", "teeth", "tongue", "visor", "clasp",
+            "hardware", "tassel", "mustache", "tools", "lash", "brow", "flute", "gourd"
+        };
+
+        private static Renderer[] ConfigureAaaCastShadowRenderers(GameObject root)
+        {
+            if (root == null) return Array.Empty<Renderer>();
+            Renderer[] all = root.GetComponentsInChildren<Renderer>(includeInactive: true);
+            if (all == null || all.Length == 0) return Array.Empty<Renderer>();
+            List<Renderer> mainCasters = new List<Renderer>(all.Length);
+            for (int i = 0; i < all.Length; i++)
+            {
+                Renderer r = all[i];
+                if (r == null) continue;
+                string rName = (r.gameObject.name ?? "").ToLowerInvariant();
+                string mName = (r.sharedMaterial != null && r.sharedMaterial.name != null)
+                    ? r.sharedMaterial.name.ToLowerInvariant()
+                    : "";
+                bool skipShadow = false;
+                for (int k = 0; k < NonShadowSubmeshTokens.Length; k++)
+                {
+                    string tok = NonShadowSubmeshTokens[k];
+                    if (rName.Contains(tok) || mName.Contains(tok))
+                    {
+                        skipShadow = true;
+                        break;
+                    }
+                }
+                if (skipShadow)
+                {
+                    r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                }
+                else
+                {
+                    mainCasters.Add(r);
+                }
+            }
+            return mainCasters.ToArray();
         }
 
         private GameObject ResolveAaaCastPrefab(PersonaStatePayload p, PersonaAppearancePayload app, int indexHint)
@@ -819,7 +869,39 @@ namespace FreeGuy.Simulation
                 {
                     next.y = _heightSampler.SampleWalkableHeight(next.x, next.z);
                 }
+                if (string.Equals(ent.CurrentLandmarkId, "substation_220kv", StringComparison.Ordinal))
+                {
+                    if (Physics.Raycast(new Vector3(next.x, next.y + 4.5f, next.z), Vector3.down, out RaycastHit deckHit, 8.0f))
+                    {
+                        if (deckHit.point.y > next.y && deckHit.point.y < next.y + 3.5f)
+                        {
+                            next.y = deckHit.point.y;
+                        }
+                    }
+                }
                 ent.RootTransform.position = next;
+
+                // Zero-GC distance shadow culling on multi-submesh AAA Cast villagers (45m cutoff w/ 42m hysteresis)
+                if (hasCam && ent.ShadowRenderers != null && ent.ShadowRenderers.Length > 0)
+                {
+                    float camDistSqShadow = (next - camPos).sqrMagnitude;
+                    bool wantShadows = isSelected || ent.IsPlayerControlled || (ent.ShadowsEnabled ? camDistSqShadow <= 45f * 45f : camDistSqShadow <= 42f * 42f);
+                    if (!ent.ShadowsInitialized || ent.ShadowsEnabled != wantShadows)
+                    {
+                        ent.ShadowsInitialized = true;
+                        ent.ShadowsEnabled = wantShadows;
+                        UnityEngine.Rendering.ShadowCastingMode mode = wantShadows
+                            ? UnityEngine.Rendering.ShadowCastingMode.On
+                            : UnityEngine.Rendering.ShadowCastingMode.Off;
+                        for (int sr = 0; sr < ent.ShadowRenderers.Length; sr++)
+                        {
+                            if (ent.ShadowRenderers[sr] != null)
+                            {
+                                ent.ShadowRenderers[sr].shadowCastingMode = mode;
+                            }
+                        }
+                    }
+                }
 
                 if (shouldCull)
                 {
@@ -896,7 +978,10 @@ namespace FreeGuy.Simulation
                     float runSpeed = Mathf.Clamp(movedSpeed / 3.80f, 0.85f, 1.80f);
                     ent.AaaClipPlayer.SetPaused(false);
                     ent.AaaClipPlayer.SetStateWeights(walk01, run01, wave01, work01, walkSpeed, runSpeed);
-                    ent.AaaClipPlayer.StepBlend(dt);
+                    if (!Application.isPlaying)
+                    {
+                        ent.AaaClipPlayer.StepBlend(dt);
+                    }
                     float leanDeg = isMoving ? Mathf.Clamp(-turnRateDegPerSec * 0.03f, -6.5f, 6.5f) : 0f;
                     ent.AaaClipPlayer.ApplyTurnLean(leanDeg, dt);
                 }

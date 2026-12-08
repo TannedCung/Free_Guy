@@ -397,6 +397,39 @@ namespace FreeGuy.World
                 || srcMat.IsKeywordEnabled("_ALPHATEST_ON")
                 || srcMat.renderQueue == (int)RenderQueue.AlphaTest;
 
+            string safeName = string.IsNullOrEmpty(srcMat.name) ? "AaaMat" : srcMat.name;
+            bool isAlphaBlendGlass = !alphaClip && (
+                srcMat.renderQueue >= (int)RenderQueue.Transparent
+                || baseColor.a < 0.85f
+                || safeName.IndexOf("Cornea", StringComparison.OrdinalIgnoreCase) >= 0
+                || safeName.IndexOf("VisorGlass", StringComparison.OrdinalIgnoreCase) >= 0);
+
+            if (isAlphaBlendGlass)
+            {
+                Shader urpLit = Shader.Find("Universal Render Pipeline/Lit") ?? targetShader;
+                UnityEngine.Material glassDst = new UnityEngine.Material(urpLit)
+                {
+                    name = $"Mat_AaaGlass_{safeName}",
+                    enableInstancing = enableInstancing
+                };
+                if (glassDst.HasProperty("_Surface")) glassDst.SetFloat("_Surface", 1.0f); // Transparent
+                if (glassDst.HasProperty("_Blend")) glassDst.SetFloat("_Blend", 0.0f);     // Alpha
+                if (glassDst.HasProperty("_SrcBlend")) glassDst.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
+                if (glassDst.HasProperty("_DstBlend")) glassDst.SetFloat("_DstBlend", (float)BlendMode.OneMinusSrcAlpha);
+                if (glassDst.HasProperty("_ZWrite")) glassDst.SetFloat("_ZWrite", 0.0f);
+                if (glassDst.HasProperty("_AlphaClip")) glassDst.SetFloat("_AlphaClip", 0.0f);
+                if (glassDst.HasProperty("_Cull")) glassDst.SetFloat("_Cull", (srcMat.HasProperty(IdCull) && srcMat.GetFloat(IdCull) < 0.5f) ? 0.0f : 2.0f);
+                if (glassDst.HasProperty(IdBaseColor)) glassDst.SetColor(IdBaseColor, baseColor);
+                if (glassDst.HasProperty(IdBaseMap) && baseTex != null) glassDst.SetTexture(IdBaseMap, baseTex);
+                if (glassDst.HasProperty("_Smoothness")) glassDst.SetFloat("_Smoothness", Mathf.Clamp01(1.0f - roughness));
+                if (glassDst.HasProperty("_Metallic")) glassDst.SetFloat("_Metallic", Mathf.Clamp01(metallic));
+                glassDst.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+                glassDst.DisableKeyword("_ALPHATEST_ON");
+                glassDst.SetOverrideTag("RenderType", "Transparent");
+                glassDst.renderQueue = (int)RenderQueue.Transparent;
+                return glassDst;
+            }
+
             bool doubleSided = srcMat.HasProperty(IdCull) && srcMat.GetFloat(IdCull) < 0.5f;
             float auxUvChannel = 0.0f;
             if ((srcMat.HasProperty(IdGltfNormalTexCoord) && srcMat.GetFloat(IdGltfNormalTexCoord) > 0.5f)
@@ -407,7 +440,6 @@ namespace FreeGuy.World
                 auxUvChannel = 1.0f;
             }
 
-            string safeName = string.IsNullOrEmpty(srcMat.name) ? "AaaMat" : srcMat.name;
             UnityEngine.Material dst = new UnityEngine.Material(targetShader)
             {
                 name = $"Mat_Aaa_{safeName}",

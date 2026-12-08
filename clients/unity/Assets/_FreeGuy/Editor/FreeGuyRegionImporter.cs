@@ -220,7 +220,7 @@ namespace FreeGuy.Editor
                 maxTextureSize: 2048,
                 anisoLevel: 8,
                 crunched: true,
-                crunchQuality: 85);
+                crunchQuality: 78);
             ConfigureNoiseLutTexture(noiseLutAssetPath);
             ConfigureNoMipLutTexture(voronoiLutAssetPath, TextureWrapMode.Repeat, TextureImporterCompression.Uncompressed, maxTextureSize: 512);
             ConfigureSkyCathedralLutTexture(skyCathedralLutAssetPath);
@@ -236,7 +236,7 @@ namespace FreeGuy.Editor
                 maxTextureSize: 2048,
                 anisoLevel: 8,
                 crunched: true,
-                crunchQuality: 85);
+                crunchQuality: 78);
             ConfigureNoMipLutTexture(bakedTerrainMasksAssetPath, TextureWrapMode.Clamp, TextureImporterCompression.Compressed, maxTextureSize: 512);
 
             EnsureAssetFolder("Assets/_FreeGuy/Resources");
@@ -3046,29 +3046,32 @@ namespace FreeGuy.Editor
             int baseMax = isSignboard ? 1024 : (isCharacterOrFauna ? 256 : 512);
             int auxMax = isCharacterOrFauna ? 128 : 256;
 
+            int baseQuality = isSignboard ? 72 : (isCharacterOrFauna ? 48 : 52);
+            int auxQuality = isCharacterOrFauna ? 42 : 48;
+
             if (mat.HasProperty("_BaseMap") && mat.GetTexture("_BaseMap") is Texture2D baseTex)
             {
-                Texture2D cBase = ExtractAndCompressAaaTexture(baseTex, $"{glbToken}_Base", isLinearData: false, preserveAlpha: alphaClip, maxTextureSize: baseMax, crunchQuality: isSignboard ? 72 : 55);
+                Texture2D cBase = ExtractAndCompressAaaTexture(baseTex, $"{glbToken}_Base", isLinearData: false, preserveAlpha: alphaClip, maxTextureSize: baseMax, crunchQuality: baseQuality);
                 mat.SetTexture("_BaseMap", cBase);
             }
             if (mat.HasProperty("_BumpMap") && mat.GetTexture("_BumpMap") is Texture2D bumpTex)
             {
-                Texture2D cBump = ExtractAndCompressAaaTexture(bumpTex, $"{glbToken}_Norm", isLinearData: true, preserveAlpha: false, maxTextureSize: auxMax, crunchQuality: 52);
+                Texture2D cBump = ExtractAndCompressAaaTexture(bumpTex, $"{glbToken}_Norm", isLinearData: true, preserveAlpha: false, maxTextureSize: auxMax, crunchQuality: auxQuality);
                 mat.SetTexture("_BumpMap", cBump);
             }
             if (mat.HasProperty("_MetallicGlossMap") && mat.GetTexture("_MetallicGlossMap") is Texture2D ormTex)
             {
-                Texture2D cOrm = ExtractAndCompressAaaTexture(ormTex, $"{glbToken}_ORM", isLinearData: true, preserveAlpha: false, maxTextureSize: auxMax, crunchQuality: 50);
+                Texture2D cOrm = ExtractAndCompressAaaTexture(ormTex, $"{glbToken}_ORM", isLinearData: true, preserveAlpha: false, maxTextureSize: auxMax, crunchQuality: auxQuality);
                 mat.SetTexture("_MetallicGlossMap", cOrm);
             }
             if (mat.HasProperty("_OcclusionMap") && mat.GetTexture("_OcclusionMap") is Texture2D occTex)
             {
-                Texture2D cOcc = ExtractAndCompressAaaTexture(occTex, $"{glbToken}_Occ", isLinearData: true, preserveAlpha: false, maxTextureSize: auxMax, crunchQuality: 50);
+                Texture2D cOcc = ExtractAndCompressAaaTexture(occTex, $"{glbToken}_Occ", isLinearData: true, preserveAlpha: false, maxTextureSize: auxMax, crunchQuality: auxQuality);
                 mat.SetTexture("_OcclusionMap", cOcc);
             }
             if (mat.HasProperty("_EmissionMap") && mat.GetTexture("_EmissionMap") is Texture2D emTex)
             {
-                Texture2D cEm = ExtractAndCompressAaaTexture(emTex, $"{glbToken}_Em", isLinearData: false, preserveAlpha: false, maxTextureSize: auxMax, crunchQuality: 55);
+                Texture2D cEm = ExtractAndCompressAaaTexture(emTex, $"{glbToken}_Em", isLinearData: false, preserveAlpha: false, maxTextureSize: auxMax, crunchQuality: 50);
                 mat.SetTexture("_EmissionMap", cEm);
             }
         }
