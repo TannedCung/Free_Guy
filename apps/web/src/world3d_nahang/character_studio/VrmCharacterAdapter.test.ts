@@ -391,10 +391,10 @@ describe('VrmCharacterAdapter — pure expression, viseme, blink & material help
     expect(report.outlineMeshesCreated).toBe(1)
 
     const mats = mesh.material as THREE.Material[]
-    // Face skin: luminous Studio Ghibli softness & ZERO black ink outline
+    // Face skin: luminous Studio Ghibli softness & ZERO black ink outline (point-light safe!)
     expect(mats[0]).toBeInstanceOf(MToonMaterial)
-    expect((mats[0] as MToonMaterial).shadingToonyFactor).toBeCloseTo(0.36, 2)
-    expect((mats[0] as MToonMaterial).giEqualizationFactor).toBeCloseTo(0.95, 2)
+    expect((mats[0] as MToonMaterial).shadingToonyFactor).toBeCloseTo(0.42, 2)
+    expect((mats[0] as MToonMaterial).giEqualizationFactor).toBeCloseTo(0.72, 2)
     expect((mats[0] as MToonMaterial).outlineWidthMode).toBe(MToonMaterialOutlineWidthMode.None)
     expect((mats[0] as MToonMaterial).outlineWidthFactor).toBe(0)
     // Indigo cloth: soft painterly indigo-sepia cel contour (0.0013m)
@@ -1134,7 +1134,7 @@ describe('VrmCharacterAdapter — runtime hydration, signal mapping & procedural
     for (const av of avatars.avatars) {
       expect(av.vrmAdapter?.mode).toBe('skinned_glb')
       const dist = av.root.position.distanceTo(cam.position)
-      if (dist <= 95) {
+      if (dist <= 78) {
         lod0Count++
         expect(av.bodyGroup.visible).toBe(false)
         expect(av.vrmAdapter?.root.visible).toBe(true)

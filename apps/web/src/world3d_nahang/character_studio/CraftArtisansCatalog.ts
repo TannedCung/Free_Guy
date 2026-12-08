@@ -2153,8 +2153,8 @@ export function createNaHangCraftArtisanGroup(
       seatedPosture: isSeatedRole ? 'chair' : 'none',
     })
     if (isSeatedRole) {
-      // Drop seated AAA artisan hips onto bench height cleanly
-      artisanVrmAdapter.root.position.y = -0.34 * dioramaScale
+      // Seat AAA artisan hips cleanly on top of bench with knees & shins clearing the front edge
+      artisanVrmAdapter.root.position.set(0, -0.26 * dioramaScale, 0.1 * dioramaScale)
     }
     rig.root.add(artisanVrmAdapter.root)
   }

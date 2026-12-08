@@ -531,7 +531,9 @@ export function createTayWatermillAndForgeGroup(
   verticalFrameSawAndLogCarriage.add(sawdustInst)
 
   // Tier-3 hearth light & rising ember motes
-  const hearthPointLight = new THREE.PointLight('#ff842e', 2.4, 16, 1.6)
+  // Warm golden-amber hearth fire glow with physical inverse-square decay so stone masonry
+  // glows richly without clipping the Blacksmith's Studio Ghibli skin tones into flat orange
+  const hearthPointLight = new THREE.PointLight('#ffa85c', 1.45, 9.5, 2.0)
   hearthPointLight.castShadow = false
   hearthPointLight.position.set(HEARTH_X, 1.38, HEARTH_Z + 0.18)
   stoneCoalHearthAndChimney.add(hearthPointLight)
@@ -1132,7 +1134,7 @@ export function createTayWatermillAndForgeGroup(
     }
 
     const draftShimmer = 0.95 + 0.05 * Math.sin(elapsed * 10.7) * Math.cos(elapsed * 6.9)
-    hearthPointLight.intensity = (0.45 + 3.2 * hGlow + 1.35 * bellowsAir) * draftShimmer
+    hearthPointLight.intensity = (0.35 + 1.25 * hGlow + 0.98 * bellowsAir) * draftShimmer
 
     for (let i = 0; i < EMBER_MOTE_COUNT; i++) {
       const rate = 0.34 + 0.45 * hGlow + 0.55 * bellowsAir + (i % 4) * 0.06

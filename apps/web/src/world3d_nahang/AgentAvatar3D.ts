@@ -1442,8 +1442,8 @@ export function createNaHangAgentAvatars(
 
   let internalElapsedSec = 0
   let ikFrameCounter = 0
-  const AVATAR_SHADOW_DIST_SQ_M = 42 * 42
-  const AVATAR_AAA_LOD_DIST_SQ_M = 95 * 95
+  const AVATAR_SHADOW_DIST_SQ_M = 36 * 36
+  const AVATAR_AAA_LOD_DIST_SQ_M = 78 * 78
   const AVATAR_THROTTLE_DIST_SQ_M = 75 * 75
 
   function updateImpl(

@@ -331,7 +331,7 @@ export function isGlossyCorneaMaterial(mat: THREE.Material): boolean {
   if (!(mat instanceof THREE.MeshStandardMaterial)) return false
   const n = mat.name || ''
   if (mat.metalness >= 0.5 || /wire|frame|rim/i.test(n)) return false
-  if (/cornea|eye_?gloss|eye_?shell|glass_?shell|lens|tear/i.test(n)) return true
+  if (/cornea|eye_?gloss|eye_?shell|glass_?shell|visor_?glass|lens|tear/i.test(n)) return true
   return mat.transparent && mat.opacity < 0.9 && /eye|glass|visor/i.test(n)
 }
 
@@ -357,14 +357,14 @@ export function convertStandardMaterialToGlossyCornea(
       ? { normalMap: stdMat.normalMap, normalScale: stdMat.normalScale.clone() }
       : {}),
     transparent: true,
-    opacity: clamp(stdMat.opacity < 0.9 ? stdMat.opacity : 0.14, 0.08, 0.2),
+    opacity: clamp(stdMat.opacity < 0.9 ? stdMat.opacity : 0.16, 0.1, 0.22),
     roughness: 0.04,
     metalness: 0.0,
     clearcoat: 1.0,
     clearcoatRoughness: 0.03,
     ior: 1.44,
     reflectivity: 0.95,
-    envMapIntensity: 1.55,
+    envMapIntensity: 1.65,
     depthWrite: false,
     side: THREE.FrontSide,
     fog: !disableFog,
@@ -404,9 +404,11 @@ function resolveGhibliMToonProfile(
       litBoostG: 1.0,
       litBoostB: 1.0,
       shadeTint: _KAZUO_OGA_EYE_SHADE,
-      shadingToonyFactor: 0.38,
-      shadingShiftFactor: -0.2,
-      giEqualizationFactor: 0.96,
+      shadingToonyFactor: 0.25,
+      shadingShiftFactor: -0.18,
+      giEqualizationFactor: 0.86,
+      ambientEmissiveHex: '#181412',
+      ambientEmissiveIntensity: 0.04,
       rimColor: new THREE.Color('#2a2420'),
       rimLift: 0.0,
       rimFresnelPower: 6.5,
@@ -419,14 +421,14 @@ function resolveGhibliMToonProfile(
     return {
       litBoostR: 0.98,
       litBoostG: 0.96,
-      litBoostB: 0.94,
+      litBoostB: 0.95,
       shadeTint: _KAZUO_OGA_SKIN_SHADE,
-      shadingToonyFactor: 0.36,
-      shadingShiftFactor: -0.22,
-      giEqualizationFactor: 0.95,
+      shadingToonyFactor: 0.42,
+      shadingShiftFactor: -0.1,
+      giEqualizationFactor: 0.72,
       rimColor: new THREE.Color('#5e4334'),
-      rimLift: 0.018,
-      rimFresnelPower: 5.5,
+      rimLift: 0.015,
+      rimFresnelPower: 5.8,
       outlineEnabled: false, // Zero dark face/eyelid/ear outline — warm luminous Studio Ghibli softness
       outlineColor: _KAZUO_OGA_STUDIO_INK,
       outlineWidthScale: 0,
@@ -2318,10 +2320,10 @@ export class VrmCharacterAdapter {
             ? 'chair'
             : 'none'
     if (activeSeat !== 'none') {
-      const hipPitch = activeSeat === 'scooter' ? -1.18 : activeSeat === 'boat' ? -1.24 : -1.28
-      const kneeBend = activeSeat === 'scooter' ? 1.28 : 1.32
-      applyGlbBoneAdditiveDeltaZeroGC(b.leftUpperLeg, hipPitch, 0, 0.06)
-      applyGlbBoneAdditiveDeltaZeroGC(b.rightUpperLeg, hipPitch, 0, -0.06)
+      const hipPitch = activeSeat === 'scooter' ? -1.18 : activeSeat === 'boat' ? -1.28 : -1.42
+      const kneeBend = activeSeat === 'scooter' ? 1.28 : activeSeat === 'boat' ? 1.35 : 1.44
+      applyGlbBoneAdditiveDeltaZeroGC(b.leftUpperLeg, hipPitch, 0, 0.08)
+      applyGlbBoneAdditiveDeltaZeroGC(b.rightUpperLeg, hipPitch, 0, -0.08)
       applyGlbBoneAdditiveDeltaZeroGC(b.leftLowerLeg, kneeBend, 0, 0)
       applyGlbBoneAdditiveDeltaZeroGC(b.rightLowerLeg, kneeBend, 0, 0)
       if (activeSeat === 'scooter') {
