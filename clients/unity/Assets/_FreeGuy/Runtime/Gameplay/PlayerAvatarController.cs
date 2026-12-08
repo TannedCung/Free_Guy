@@ -25,6 +25,8 @@ namespace FreeGuy.Gameplay
         private const float MaxWadeDepthM = 0.42f;
         private const float WalkStrideMeters = 1.15f;
         private const float SprintStrideMeters = 0.95f;
+        private const float JumpInitialVelocityMps = 5.6f;
+        private const float JumpGravityMps2 = 18.0f;
 
         private WorldHeightSampler _heightSampler;
         private GeoProjector _projector = GeoProjector.CreateDefaultNaHang();
@@ -34,8 +36,14 @@ namespace FreeGuy.Gameplay
         private string _controlledPersonaId = "";
         private Transform _avatarTransform;
         private VillagerAnimatorDriver _animDriver;
+        private AaaGlbClipPlayer _aaaClipPlayer;
         private Vector3 _playerWorldPos;
         private float _playerYawDeg;
+        private float _jumpHeightOffsetM;
+        private float _jumpVelocityY;
+        private bool _isJumping;
+        private float _waveTimerSec;
+        private float _workTimerSec;
         private bool _dropModeActive;
         private bool _hasClickDestination;
         private Vector3 _clickDestination;
@@ -47,6 +55,10 @@ namespace FreeGuy.Gameplay
         private bool _isHeadlessMode;
 
         public bool HasControlledAvatar => _avatarTransform != null;
+        public bool HasAaaClipPlayer => _aaaClipPlayer != null && _aaaClipPlayer.HasClips;
+        public bool IsJumping => _isJumping;
+        public bool IsWaving => _waveTimerSec > 0f;
+        public bool IsWorking => _workTimerSec > 0f;
         public string ControlledPersonaId => _controlledPersonaId;
         public bool IsHeadlessMode => _isHeadlessMode;
 
@@ -90,17 +102,50 @@ namespace FreeGuy.Gameplay
             _dropModeActive = enabled;
         }
 
+        public void TriggerWave(float durationSec = 2.6f)
+        {
+            _waveTimerSec = Mathf.Max(0.4f, durationSec);
+            _workTimerSec = 0f;
+        }
+
+        public void TriggerWorkAction(float durationSec = 3.0f)
+        {
+            _workTimerSec = Mathf.Max(0.4f, durationSec);
+            _waveTimerSec = 0f;
+        }
+
+        public void TriggerJump()
+        {
+            if (!_isJumping)
+            {
+                _isJumping = true;
+                _jumpVelocityY = JumpInitialVelocityMps;
+                _waveTimerSec = 0f;
+                _workTimerSec = 0f;
+            }
+        }
+
         public void BindControlledAgent(string personaId, Transform agentTransform)
         {
             _hasClickDestination = false;
             _stepDistAccum = 0f;
+            _isJumping = false;
+            _jumpHeightOffsetM = 0f;
+            _jumpVelocityY = 0f;
+            _waveTimerSec = 0f;
+            _workTimerSec = 0f;
 
             if (agentTransform == null || string.IsNullOrEmpty(personaId))
             {
                 bool hadAvatar = _avatarTransform != null;
+                if (_aaaClipPlayer != null)
+                {
+                    _aaaClipPlayer.ApplyTurnLean(0f, 0.1f);
+                }
                 _controlledPersonaId = "";
                 _avatarTransform = null;
                 _animDriver = null;
+                _aaaClipPlayer = null;
                 if (_cameraDirector != null && _cameraDirector.CurrentMode == FreeGuyCameraDirector.CameraMode.ThirdPersonFollow)
                 {
                     _cameraDirector.SetFollowTarget(null);
@@ -121,6 +166,12 @@ namespace FreeGuy.Gameplay
             }
             _playerYawDeg = agentTransform.eulerAngles.y;
             _animDriver = agentTransform.GetComponent<VillagerAnimatorDriver>();
+            _aaaClipPlayer = agentTransform.GetComponent<AaaGlbClipPlayer>()
+                ?? agentTransform.GetComponentInChildren<AaaGlbClipPlayer>(includeInactive: true);
+            if (_aaaClipPlayer != null)
+            {
+                _aaaClipPlayer.SetPaused(false);
+            }
 
             if (_bridge != null)
             {
@@ -163,6 +214,18 @@ namespace FreeGuy.Gameplay
                 if (Input.GetKey(KeyCode.W) || Input.GetKey(KeyCode.UpArrow)) v += 1f;
                 if (Input.GetKey(KeyCode.S) || Input.GetKey(KeyCode.DownArrow)) v -= 1f;
                 sprinting = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
+                if (Input.GetKeyDown(KeyCode.Space))
+                {
+                    TriggerJump();
+                }
+                if (Input.GetKeyDown(KeyCode.F))
+                {
+                    TriggerWave();
+                }
+                else if (Input.GetKeyDown(KeyCode.E))
+                {
+                    TriggerWorkAction();
+                }
             }
             float moveSpeed = sprinting ? sprintSpeedMps : walkSpeedMps;
 
@@ -194,7 +257,9 @@ namespace FreeGuy.Gameplay
             }
 
             float actualSpeed = 0f;
+            float turnRateDegPerSec = 0f;
             Vector3 prevPlayerPos = _playerWorldPos;
+            float prevYawDeg = _playerYawDeg;
             float waterSurfaceY = _playerWorldPos.y - 10.0f;
             bool isWet = false;
             if (moveDir.sqrMagnitude > 0.001f)
@@ -236,11 +301,12 @@ namespace FreeGuy.Gameplay
                 float desiredYawDeg = Mathf.Atan2(moveDir.x, moveDir.z) * Mathf.Rad2Deg;
                 float turnAlpha = 1.0f - Mathf.Exp(-14.0f * dt);
                 _playerYawDeg = Mathf.LerpAngle(_playerYawDeg, desiredYawDeg, turnAlpha);
+                turnRateDegPerSec = dt > 1e-4f ? Mathf.DeltaAngle(prevYawDeg, _playerYawDeg) / dt : 0f;
 
                 float stepDx = _playerWorldPos.x - prevPlayerPos.x;
                 float stepDz = _playerWorldPos.z - prevPlayerPos.z;
                 float movedDist = Mathf.Sqrt(stepDx * stepDx + stepDz * stepDz);
-                if (movedDist > 1e-4f)
+                if (movedDist > 1e-4f && !_isJumping)
                 {
                     _stepDistAccum += movedDist;
                     float strideThreshold = sprinting ? SprintStrideMeters : WalkStrideMeters;
@@ -263,12 +329,31 @@ namespace FreeGuy.Gameplay
                 _playerWorldPos.y = _heightSampler.SampleWalkableHeight(_playerWorldPos.x, _playerWorldPos.z);
             }
 
-            // Pin authoritative player pose after SimulationAgentManager.Update()
-            _avatarTransform.SetPositionAndRotation(_playerWorldPos, Quaternion.Euler(0f, _playerYawDeg, 0f));
-
-            if (!_isHeadlessMode && _animDriver != null)
+            // Parabolic vertical jump arc grounded cleanly onto terrain/bridge/dam surface
+            if (_isJumping)
             {
-                _animDriver.TickLocomotion(actualSpeed, "exploring Na Hang valley", _heightSampler, dt);
+                _jumpVelocityY -= JumpGravityMps2 * dt;
+                _jumpHeightOffsetM += _jumpVelocityY * dt;
+                if (_jumpHeightOffsetM <= 0f)
+                {
+                    _jumpHeightOffsetM = 0f;
+                    _jumpVelocityY = 0f;
+                    _isJumping = false;
+                    if (!_isHeadlessMode && tactileVfxDirector != null)
+                    {
+                        tactileVfxDirector.NotifyLocomotionStep(_playerWorldPos, true, isWet, waterSurfaceY);
+                    }
+                }
+            }
+
+            // Pin authoritative player pose after SimulationAgentManager.Update()
+            Vector3 posedPos = _playerWorldPos;
+            posedPos.y += _jumpHeightOffsetM;
+            _avatarTransform.SetPositionAndRotation(posedPos, Quaternion.Euler(0f, _playerYawDeg, 0f));
+
+            if (!_isHeadlessMode)
+            {
+                StepPlayerAnimation(actualSpeed, sprinting, turnRateDegPerSec, dt);
             }
 
             // Throttled 4 Hz pose & Reverie tile emission
@@ -283,6 +368,54 @@ namespace FreeGuy.Gameplay
                     float yawRad = _playerYawDeg * Mathf.Deg2Rad;
                     _bridge.EmitPlayerPoseToBackend(_controlledPersonaId, _playerWorldPos, yawRad, tile);
                 }
+            }
+        }
+
+        /// <summary>
+        /// Zero-GC animation state driver for both AAA Cast GLB (<see cref="AaaGlbClipPlayer"/>)
+        /// and legacy procedural (<see cref="VillagerAnimatorDriver"/>) player avatars.
+        /// </summary>
+        public void StepPlayerAnimation(float actualSpeedMps, bool sprinting, float turnRateDegPerSec, float dt)
+        {
+            if (actualSpeedMps > 0.25f)
+            {
+                _waveTimerSec = 0f;
+                _workTimerSec = 0f;
+            }
+            else
+            {
+                if (_waveTimerSec > 0f) _waveTimerSec = Mathf.Max(0f, _waveTimerSec - dt);
+                if (_workTimerSec > 0f) _workTimerSec = Mathf.Max(0f, _workTimerSec - dt);
+            }
+
+            if (_aaaClipPlayer != null && _aaaClipPlayer.HasClips)
+            {
+                bool isMoving = actualSpeedMps > 0.12f;
+                bool isRunning = isMoving && (sprinting || actualSpeedMps >= 5.0f);
+                float run01 = isRunning ? Mathf.Clamp01((actualSpeedMps - 2.6f) / 3.2f) : 0f;
+                float walk01 = isMoving ? Mathf.Clamp01(actualSpeedMps / 2.2f) * (1f - run01) : 0f;
+                float wave01 = (!isMoving && _waveTimerSec > 0f) ? 1f : 0f;
+                float work01 = (!isMoving && _workTimerSec > 0f) ? 1f : 0f;
+
+                // Velocity-matched playback speeds so feet plant cleanly on terrain/bridges (zero foot-sliding!)
+                float walkSpeed = Mathf.Clamp(actualSpeedMps / 1.85f, 0.75f, 1.85f);
+                float runSpeed = Mathf.Clamp(actualSpeedMps / 4.2f, 0.85f, 1.85f);
+                _aaaClipPlayer.SetStateWeights(walk01, run01, wave01, work01, walkSpeed, runSpeed);
+                _aaaClipPlayer.StepBlend(dt);
+
+                float leanTargetDeg = isMoving
+                    ? Mathf.Clamp(-turnRateDegPerSec * (isRunning ? 0.045f : 0.025f), -7.5f, 7.5f)
+                    : 0f;
+                _aaaClipPlayer.ApplyTurnLean(leanTargetDeg, dt);
+                return;
+            }
+
+            if (_animDriver != null)
+            {
+                string act = _waveTimerSec > 0f
+                    ? "converse"
+                    : (_workTimerSec > 0f ? "crafting" : "exploring Na Hang valley");
+                _animDriver.TickLocomotion(actualSpeedMps, act, _heightSampler, dt);
             }
         }
 
@@ -324,7 +457,9 @@ namespace FreeGuy.Gameplay
                 }
 
                 // Let villager click-selection handle clicks directly on NPCs instead of walking onto them
-                if (hit.collider != null && hit.collider.GetComponentInParent<CharacterAppearanceBinder>() != null)
+                if (hit.collider != null
+                    && (hit.collider.GetComponentInParent<CharacterAppearanceBinder>() != null
+                        || hit.collider.GetComponentInParent<AaaGlbClipPlayer>() != null))
                 {
                     return;
                 }

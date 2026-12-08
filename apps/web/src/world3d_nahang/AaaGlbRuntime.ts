@@ -29,7 +29,8 @@ export const FG_AAA_EXTRAS_KEY = 'fg_aaa'
 
 /** Every AAA GLB produced by the Na Hang pipeline (Phases A–D). Used when extras are unavailable. */
 export const AAA_GLB_FILENAMES: ReadonlySet<string> = new Set([
-  // Phase A — cast
+  // Phase A — cast (16 locked 65-joint rigged GLBs)
+  'ba_hoa_red_dao_matriarch.glb',
   'ba_hoa_aaa_hero.glb',
   'nahang_tay_weaver.glb',
   'nahang_evn_inspector.glb',
@@ -415,8 +416,18 @@ export function bindAaaGlbToGhibliPipeline(
     meshCount++
     if ((mesh as THREE.SkinnedMesh).isSkinnedMesh) {
       skinnedMeshCount++
-      // Skinned bounds follow the bind pose; never let animated limbs pop out of view.
-      mesh.frustumCulled = false
+      // Pad bounding sphere once so animated limbs never pop out while preserving real GPU frustum culling!
+      if (mesh.geometry && !mesh.geometry.userData.__paddedSkinnedSphere) {
+        mesh.geometry.computeBoundingSphere()
+        if (mesh.geometry.boundingSphere) {
+          mesh.geometry.boundingSphere.radius = Math.max(
+            mesh.geometry.boundingSphere.radius * 1.9,
+            mesh.geometry.boundingSphere.radius + 1.4,
+          )
+        }
+        mesh.geometry.userData.__paddedSkinnedSphere = true
+      }
+      mesh.frustumCulled = true
     }
     mesh.castShadow = options?.castShadow ?? true
     mesh.receiveShadow = options?.receiveShadow ?? true
@@ -482,9 +493,236 @@ export function findAaaClip(
 export type AaaMotionState = 'idle' | 'move' | 'action'
 
 export const AAA_MOTION_CLIP_PREFERENCES: Record<AaaMotionState, readonly string[]> = {
-  idle: ['Idle_Alive', 'Idle_Moored', 'Idle_Engine', 'Idle', 'Rest', 'Graze', 'Perch', 'Hover', 'Spin_Steady'],
-  move: ['Walk_Natural', 'Walk', 'Trot', 'Run', 'Fly', 'Flap', 'Swim', 'Paddle', 'Cruise', 'Drive', 'Row', 'Spin_Brisk'],
-  action: ['Greet_Wave_Talk', 'Wave', 'Talk', 'Dive', 'Swoop', 'Steer', 'Turn', 'Helm', 'Forage', 'Peck'],
+  idle: ['Idle_Alive', 'Idle_Moored', 'Idle_Engine', 'Idle', 'Rest', 'Perch', 'Hover', 'Spin_Steady'],
+  move: [
+    'Walk_Natural',
+    'Run_Natural',
+    'Walk',
+    'Trot',
+    'Run',
+    'Fly_Soar',
+    'Fly_Flutter',
+    'Fly',
+    'Flap',
+    'Swim',
+    'Paddle',
+    'Cruise_Lake',
+    'Cruise_River',
+    'Drive_Cruise',
+    'Row_Scull',
+    'Cruise',
+    'Drive',
+    'Row',
+    'Spin_Brisk',
+  ],
+  action: [
+    'Play_Wag',
+    'Graze_Ruminate',
+    'Reach_Greet',
+    'Flap_Quack',
+    'Dive_Swoop',
+    'Glide_Soar',
+    'Greet_Wave_Talk',
+    'Work_Craft',
+    'Helm_Turn',
+    'Steer_Turn',
+    'Wave',
+    'Talk',
+    'Dive',
+    'Swoop',
+    'Steer',
+    'Turn',
+    'Helm',
+    'Forage',
+    'Peck',
+  ],
+}
+
+/**
+ * All 16 canonical 65-joint Na Hang AAA Cast GLBs (deployed under `ghibli-kit/`).
+ */
+export const AAA_CAST_GLB_LIST: readonly string[] = [
+  'ba_hoa_red_dao_matriarch.glb',
+  'nahang_tay_weaver.glb',
+  'nahang_evn_inspector.glb',
+  'nahang_tay_schoolchild.glb',
+  'nahang_fisherman.glb',
+  'nahang_barista.glb',
+  'nahang_sketch_artist.glb',
+  'nahang_boat_skipper.glb',
+  'nahang_grid_tech.glb',
+  'sim_archetype_red_dao_woman.glb',
+  'sim_archetype_shan_tea_harvester.glb',
+  'sim_archetype_hat_then_musician.glb',
+  'sim_archetype_ruou_distiller.glb',
+  'sim_archetype_dao_ritual_master.glb',
+  'sim_archetype_flute_youth.glb',
+  'sim_archetype_blacksmith.glb',
+]
+
+/** Canonical direct mapping from Na Hang persona / artisan / player IDs to locked 65-joint AAA Cast GLBs. */
+export const AAA_CAST_GLB_BY_PERSONA_ID: Readonly<Record<string, string>> = {
+  ba_hoa: 'ba_hoa_red_dao_matriarch.glb',
+  nahang_elder_weaver: 'ba_hoa_red_dao_matriarch.glb',
+  ba_hoa_red_dao_matriarch: 'ba_hoa_red_dao_matriarch.glb',
+  nahang_tay_weaver: 'nahang_tay_weaver.glb',
+  tay_brocade_weaver: 'nahang_tay_weaver.glb',
+  tay_artisan: 'nahang_tay_weaver.glb',
+  nahang_evn_inspector: 'nahang_evn_inspector.glb',
+  dam_engineer: 'nahang_evn_inspector.glb',
+  nahang_tay_schoolchild: 'nahang_tay_schoolchild.glb',
+  valley_sprinter: 'nahang_tay_schoolchild.glb',
+  nahang_fisherman: 'nahang_fisherman.glb',
+  cove_angler: 'nahang_fisherman.glb',
+  sampan_boatman: 'nahang_fisherman.glb',
+  nahang_barista: 'nahang_barista.glb',
+  cafe_host: 'nahang_barista.glb',
+  nahang_sketch_artist: 'nahang_sketch_artist.glb',
+  explorer_artist: 'nahang_sketch_artist.glb',
+  nahang_boat_skipper: 'nahang_boat_skipper.glb',
+  river_skipper: 'nahang_boat_skipper.glb',
+  cruiser_skipper: 'nahang_boat_skipper.glb',
+  nahang_grid_tech: 'nahang_grid_tech.glb',
+  grid_specialist: 'nahang_grid_tech.glb',
+  sim_archetype_red_dao_woman: 'sim_archetype_red_dao_woman.glb',
+  red_dao_explorer: 'sim_archetype_red_dao_woman.glb',
+  sim_archetype_shan_tea_harvester: 'sim_archetype_shan_tea_harvester.glb',
+  shan_tea_roaster: 'sim_archetype_shan_tea_harvester.glb',
+  shan_tea_trekker: 'sim_archetype_shan_tea_harvester.glb',
+  sim_archetype_hat_then_musician: 'sim_archetype_hat_then_musician.glb',
+  tay_hat_then_singer: 'sim_archetype_hat_then_musician.glb',
+  tay_hat_then_traveler: 'sim_archetype_hat_then_musician.glb',
+  sim_archetype_ruou_distiller: 'sim_archetype_ruou_distiller.glb',
+  tay_ruou_distiller: 'sim_archetype_ruou_distiller.glb',
+  sim_archetype_dao_ritual_master: 'sim_archetype_dao_ritual_master.glb',
+  dao_ritual_drummer: 'sim_archetype_dao_ritual_master.glb',
+  dao_ritual_master: 'sim_archetype_dao_ritual_master.glb',
+  sim_archetype_flute_youth: 'sim_archetype_flute_youth.glb',
+  buffalo_flute_child: 'sim_archetype_flute_youth.glb',
+  highland_flute_wanderer: 'sim_archetype_flute_youth.glb',
+  sim_archetype_blacksmith: 'sim_archetype_blacksmith.glb',
+  tay_dao_blacksmith: 'sim_archetype_blacksmith.glb',
+}
+
+export interface AaaCastSpecHint {
+  attire?: { style?: string }
+  headgear?: string
+  heldProp?: string
+  face?: { ageCharacter?: string; facialHair?: string }
+}
+
+function hashCastSeedFNV1a(input: string): number {
+  let h = 0x811c9dc5
+  for (let i = 0; i < input.length; i++) {
+    h ^= input.charCodeAt(i)
+    h = Math.imul(h, 0x01000193)
+  }
+  return h >>> 0
+}
+
+/**
+ * Resolves a deterministic 65-joint AAA Cast GLB filename for ANY human character
+ * (31 built-in villagers, external Django/FastAPI agents, Player archetypes, Craft Artisans,
+ * boat crew, scooter riders, pond anglers) — guaranteeing 100% cast coverage with zero fallbacks.
+ */
+export function resolveAaaCastGlbFilenameForSpec(
+  spec?: AaaCastSpecHint | null,
+  personaId?: string | null,
+  roleTitle?: string | null
+): string {
+  const idKey = (personaId ?? '').trim().toLowerCase()
+  if (idKey && AAA_CAST_GLB_BY_PERSONA_ID[idKey]) {
+    return AAA_CAST_GLB_BY_PERSONA_ID[idKey]
+  }
+
+  const prop = spec?.heldProp ?? ''
+  if (prop === 'forging_tongs_hammer') return 'sim_archetype_blacksmith.glb'
+  if (prop === 'dao_drum_beater_bell') return 'sim_archetype_dao_ritual_master.glb'
+  if (prop === 'dan_tinh_lute') return 'sim_archetype_hat_then_musician.glb'
+  if (prop === 'bamboo_flute_sao') return 'sim_archetype_flute_youth.glb'
+  if (prop === 'bamboo_wine_ladle') return 'sim_archetype_ruou_distiller.glb'
+  if (prop === 'shan_tea_gui_basket' || prop === 'tea_roasting_paddle') {
+    return 'sim_archetype_shan_tea_harvester.glb'
+  }
+  if (prop === 'phin_coffee_tray') return 'nahang_barista.glb'
+  if (prop === 'dam_clipboard_gauge') return 'nahang_evn_inspector.glb'
+  if (prop === 'hv_insulated_meter') return 'nahang_grid_tech.glb'
+  if (prop === 'plein_air_sketchbook') return 'nahang_sketch_artist.glb'
+  if (prop === 'coiled_mooring_rope') return 'nahang_boat_skipper.glb'
+  if (prop === 'bamboo_fish_trap' || prop === 'bamboo_fishing_rod') return 'nahang_fisherman.glb'
+  if (prop === 'school_satchel_pinwheel') return 'nahang_tay_schoolchild.glb'
+  if (prop === 'loom_shuttle_beater') return 'nahang_tay_weaver.glb'
+
+  const attire = spec?.attire?.style ?? ''
+  const headgear = spec?.headgear ?? ''
+  const age = spec?.face?.ageCharacter ?? ''
+  const facialHair = spec?.face?.facialHair ?? 'none'
+
+  if (attire === 'dao_shaman_ritual_robe' || headgear === 'dao_ritual_crown') {
+    return 'sim_archetype_dao_ritual_master.glb'
+  }
+  if (attire === 'dao_do_ceremonial_tunic' || headgear === 'khan_do_dao_turban') {
+    return age === 'elder' ? 'ba_hoa_red_dao_matriarch.glb' : 'sim_archetype_red_dao_woman.glb'
+  }
+  if (attire === 'evn_inspector_vest') return 'nahang_evn_inspector.glb'
+  if (attire === 'hv_grid_coveralls') return 'nahang_grid_tech.glb'
+  if (attire === 'barista_linen_apron') return 'nahang_barista.glb'
+  if (attire === 'skipper_life_vest' || headgear === 'skipper_visored_cap') {
+    return 'nahang_boat_skipper.glb'
+  }
+  if (attire === 'plein_air_smock' || headgear === 'canvas_sun_hat') {
+    return 'nahang_sketch_artist.glb'
+  }
+  if (attire === 'school_scarf_uniform' || age === 'child') return 'nahang_tay_schoolchild.glb'
+  if (attire === 'shan_tea_harvester_tunic') return 'sim_archetype_shan_tea_harvester.glb'
+  if (attire === 'river_fisher_shirt') return 'nahang_fisherman.glb'
+
+  const hay = `${idKey} ${(roleTitle ?? '').toLowerCase()}`
+  if (/blacksmith|forge|anvil|rèn/.test(hay)) return 'sim_archetype_blacksmith.glb'
+  if (/distill|rượu|ruou|men lá|wine/.test(hay)) return 'sim_archetype_ruou_distiller.glb'
+  if (/tea|chè|trà|shan/.test(hay)) return 'sim_archetype_shan_tea_harvester.glb'
+  if (/then|lute|singer|musician|đàn tính/.test(hay)) return 'sim_archetype_hat_then_musician.glb'
+  if (/flute|sáo/.test(hay)) return 'sim_archetype_flute_youth.glb'
+  if (/ritual|drum|shaman|thầy|cấp sắc/.test(hay)) return 'sim_archetype_dao_ritual_master.glb'
+  if (/dao|matriarch|bà hoa|ba_hoa/.test(hay)) {
+    return age === 'elder' || /elder|matriarch|bà/.test(hay)
+      ? 'ba_hoa_red_dao_matriarch.glb'
+      : 'sim_archetype_red_dao_woman.glb'
+  }
+  if (/skipper|captain|ferry|cruiser|pier/.test(hay)) return 'nahang_boat_skipper.glb'
+  if (/fish|angler|sampan|cove|net|bè cá/.test(hay)) return 'nahang_fisherman.glb'
+  if (/barista|cafe|coffee|quán|la cà/.test(hay)) return 'nahang_barista.glb'
+  if (/artist|sketch|paint|watercolor/.test(hay)) return 'nahang_sketch_artist.glb'
+  if (/grid|220kv|substation|switchyard|tech/.test(hay)) return 'nahang_grid_tech.glb'
+  if (/evn|dam|hydro|spillway|engineer|inspector/.test(hay)) return 'nahang_evn_inspector.glb'
+  if (/school|child|student|kid|bé/.test(hay)) return 'nahang_tay_schoolchild.glb'
+  if (/weaver|brocade|loom|thổ cẩm/.test(hay)) return 'nahang_tay_weaver.glb'
+
+  if (age === 'youth') return 'sim_archetype_flute_youth.glb'
+  if (attire === 'tay_cham_indigo_tunic' || headgear === 'khan_cham_tay') {
+    if (facialHair && facialHair !== 'none') return 'sim_archetype_ruou_distiller.glb'
+    if (age === 'elder') return 'ba_hoa_red_dao_matriarch.glb'
+    return 'nahang_tay_weaver.glb'
+  }
+  if (headgear === 'evn_hard_hat') return 'nahang_evn_inspector.glb'
+  if (headgear === 'non_la_conical') {
+    return facialHair && facialHair !== 'none'
+      ? 'nahang_fisherman.glb'
+      : 'sim_archetype_shan_tea_harvester.glb'
+  }
+
+  const seedStr = idKey || roleTitle || `${attire}:${headgear}:${age}` || 'nahang_villager'
+  return AAA_CAST_GLB_LIST[hashCastSeedFNV1a(seedStr) % AAA_CAST_GLB_LIST.length]
+}
+
+export function resolveAaaCastGlbUrlForSpec(
+  spec?: AaaCastSpecHint | null,
+  personaId?: string | null,
+  roleTitle?: string | null,
+  baseUrl = '/ghibli-kit'
+): string {
+  const filename = resolveAaaCastGlbFilenameForSpec(spec, personaId, roleTitle)
+  return `${baseUrl.replace(/\/+$/, '')}/${filename}`
 }
 
 /**
@@ -508,6 +746,10 @@ export class AaaAnimationController {
 
   get activeClipName(): string | null {
     return this.active?.getClip().name ?? null
+  }
+
+  get currentMotionState(): AaaMotionState | null {
+    return this.activeState
   }
 
   play(nameOrPreferences: string | readonly string[], fadeSeconds = 0.25): THREE.AnimationAction | null {
@@ -540,7 +782,9 @@ export class AaaAnimationController {
   }
 
   setTimeScale(scale: number): void {
-    if (this.active) this.active.timeScale = scale
+    if (this.active && Number.isFinite(scale)) {
+      this.active.timeScale = Math.max(0, scale)
+    }
   }
 
   update(deltaSeconds: number): void {

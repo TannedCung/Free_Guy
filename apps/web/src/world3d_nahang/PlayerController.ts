@@ -11,9 +11,12 @@
  *     7D+ Appearance Resolver, and Zero-GC Nintendo/Ghibli Biomechanical Locomotion (`solveCharacterMotionZeroGC`)
  */
 import * as THREE from 'three'
+import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { KAZUO_OGA_PALETTE } from './contracts'
 import type { LandmarkCategory, NaHangWorldModel, Vec2XZ } from './core/worldTypes'
 import { sampleTravelingWindGust, type GhibliShaderUniforms } from './GhibliMaterials'
+import { resolveAaaCastGlbUrlForSpec } from './AaaGlbRuntime'
+import { GHIBLI_KIT_BASE_URL } from './SharedGlbAssetRegistry'
 import {
   DEFAULT_GHIBLI_DIORAMA_SCALE,
   TWO_PI,
@@ -35,6 +38,10 @@ import {
 } from './character_studio/CharacterStudioContracts'
 import { solveCharacterMotionZeroGC } from './character_studio/MotionEngine'
 import { assembleCharacterInStudio } from './character_studio/SkeletonRigStudio'
+import {
+  createVrmCharacterAdapter,
+  type VrmCharacterAdapter,
+} from './character_studio/VrmCharacterAdapter'
 
 export const REVERIE_MAX_TILE_X = 139
 export const REVERIE_MAX_TILE_Y = 99
@@ -2088,6 +2095,12 @@ export interface NaHangPlayerControllerOptions {
   world: NaHangWorldModel
   collisionWorld?: PlayerCollisionAdapter
   sharedUniforms?: GhibliShaderUniforms
+  /** Enable automatic AAA 65-joint SkinnedMesh Cast upgrade for the Player avatar (default: true in browser, false in jsdom). */
+  enableAaaCastGlbs?: boolean
+  /** Base URL for AAA Cast GLBs (defaults to `GHIBLI_KIT_BASE_URL`). */
+  aaaCastBaseUrl?: string
+  /** Dependency-injected GLTF loader for deterministic unit tests. */
+  vrmLoadGltf?: (url: string) => Promise<GLTF>
   onMaterialCreated?: (root: THREE.Object3D) => void
   onFootstepOrLand?: (event: PlayerFootstepOrLandEvent) => void
   onObstacleBump?: (
@@ -2113,6 +2126,7 @@ export interface NaHangPlayerControllerHandle {
   ) => void
   hasActivePlayer(): boolean
   getPlayerSpec(): PlayerCharacterSpec | null
+  getVrmAdapter?(): VrmCharacterAdapter | null
   getPosition(out: THREE.Vector3): boolean
   getHeadingYaw(): number
   /** Drops / spawns or teleports the player character onto the nearest walkable point around `(x, z)` */
@@ -2313,6 +2327,7 @@ export function createNaHangPlayerController(
   let activeSpec: PlayerCharacterSpec | null = null
   let activeProfile: ResolvedPlayerStudioProfile | null = null
   let builtRig: StudioCharacterRig | null = null
+  let playerVrmAdapter: VrmCharacterAdapter | null = null
   let badgeSprite: THREE.Sprite | null = null
   let badgeMat: THREE.SpriteMaterial | null = null
   let badgeTex: THREE.CanvasTexture | null = null
@@ -2374,6 +2389,13 @@ export function createNaHangPlayerController(
       badgeMat.dispose()
       badgeMat = null
     }
+    if (playerVrmAdapter) {
+      if (playerVrmAdapter.root.parent) {
+        playerVrmAdapter.root.parent.remove(playerVrmAdapter.root)
+      }
+      playerVrmAdapter.dispose()
+      playerVrmAdapter = null
+    }
     if (builtRig) {
       if (builtRig.root.parent) builtRig.root.parent.remove(builtRig.root)
       builtRig.dispose()
@@ -2394,6 +2416,34 @@ export function createNaHangPlayerController(
       sharedUniforms,
     })
     onMaterialCreated?.(built.root)
+
+    // Upgrade Player avatar to full 65-joint AAA Cast GLB with live Idle/Walk/Run/Wave/Work crossfades!
+    const isJsdom =
+      typeof navigator !== 'undefined' && /jsdom/i.test(navigator.userAgent || '')
+    const enableAaaCast = options.enableAaaCastGlbs ?? (Boolean(options.vrmLoadGltf) || !isJsdom)
+    if (enableAaaCast) {
+      const castUrl = resolveAaaCastGlbUrlForSpec(
+        profile.studioSpec,
+        spec.agentId || profile.preset.id,
+        profile.preset.label,
+        options.aaaCastBaseUrl ?? GHIBLI_KIT_BASE_URL,
+      )
+      playerVrmAdapter = createVrmCharacterAdapter({
+        spec: profile.studioSpec,
+        existingProceduralRig: built,
+        buildOptions: {
+          id: spec.agentId || `player_${spec.characterId ?? 'local'}`,
+          seed: profile.seed,
+          dioramaScale: DEFAULT_GHIBLI_DIORAMA_SCALE,
+          sharedUniforms,
+        },
+        assetUrl: castUrl,
+        expression: profile.studioSpec.face.expression,
+        allowInJsdom: Boolean(options.enableAaaCastGlbs || options.vrmLoadGltf),
+        loadGltf: options.vrmLoadGltf,
+      })
+      built.root.add(playerVrmAdapter.root)
+    }
 
     auraGroup = new THREE.Group()
     auraGroup.position.y = 0.025
@@ -2599,7 +2649,12 @@ export function createNaHangPlayerController(
       activeEmotePose === 'playing_dan_tinh'
         ? 0.65
         : 0
-    solveCharacterMotionZeroGC(builtRig, motionParams)
+    if (playerVrmAdapter && playerVrmAdapter.mode !== 'procedural_fallback') {
+      builtRig.bodyGroup.visible = false
+      playerVrmAdapter.update(motionParams)
+    } else {
+      solveCharacterMotionZeroGC(builtRig, motionParams)
+    }
   }
 
   function removePlayer(): void {
@@ -2637,6 +2692,7 @@ export function createNaHangPlayerController(
     onObstacleBump: options.onObstacleBump,
     hasActivePlayer: () => Boolean(activeSpec && builtRig),
     getPlayerSpec: () => (activeSpec ? { ...activeSpec } : null),
+    getVrmAdapter: () => playerVrmAdapter,
     getPosition: (out: THREE.Vector3) => {
       if (!activeSpec || !builtRig) return false
       out.set(posX, posY, posZ)
@@ -3029,7 +3085,12 @@ export function createNaHangPlayerController(
         ? 0.65
         : 0
 
-    solveCharacterMotionZeroGC(builtRig, motionParams)
+    if (playerVrmAdapter && playerVrmAdapter.mode !== 'procedural_fallback') {
+      builtRig.bodyGroup.visible = false
+      playerVrmAdapter.update(motionParams)
+    } else {
+      solveCharacterMotionZeroGC(builtRig, motionParams)
+    }
 
     if (auraGroup) {
       auraGroup.rotation.z = elapsedSec * (0.85 + runBlend * 0.9)

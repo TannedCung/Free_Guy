@@ -1,6 +1,7 @@
 using System;
 using System.Reflection;
 using FreeGuy.Characters;
+using FreeGuy.Gameplay;
 using FreeGuy.Mechanics;
 using FreeGuy.Simulation;
 using FreeGuy.World;
@@ -552,6 +553,208 @@ namespace FreeGuy.Tests.EditMode
                 UnityEngine.Object.DestroyImmediate(fakeOrm);
                 UnityEngine.Object.DestroyImmediate(fakeEm);
                 UnityEngine.Object.DestroyImmediate(fakeAtlas);
+            }
+        }
+
+        [Test]
+        public void AaaGlbClipPlayer_ResolvesFiveCastAndEgretChannels_BlendsCleanly_AndStepsZeroGc()
+        {
+            GameObject castGo = new GameObject("TestAaaCastClipHost");
+            GameObject childVisual = new GameObject("CastRootVisual");
+            childVisual.transform.SetParent(castGo.transform, worldPositionStays: false);
+
+            AnimationClip cIdle = new AnimationClip { name = "Idle_Alive" };
+            AnimationClip cWalk = new AnimationClip { name = "Walk_Natural" };
+            AnimationClip cRun  = new AnimationClip { name = "Run_Natural" };
+            AnimationClip cWave = new AnimationClip { name = "Greet_Wave_Talk" };
+            AnimationClip cWork = new AnimationClip { name = "Work_Craft" };
+
+            GameObject egretGo = new GameObject("TestAaaEgretClipHost");
+            AnimationClip eFly = new AnimationClip { name = "Fly_Soar" };
+
+            try
+            {
+                AaaGlbClipPlayer cp = castGo.AddComponent<AaaGlbClipPlayer>();
+                cp.ConfigureClips(new[] { cIdle, cWalk, cRun, cWave, cWork }, autoPlay: false);
+
+                Assert.AreEqual(0, cp.IdleClipIndex);
+                Assert.AreEqual(1, cp.WalkClipIndex);
+                Assert.AreEqual(2, cp.RunClipIndex);
+                Assert.AreEqual(3, cp.WaveClipIndex);
+                Assert.AreEqual(4, cp.WorkClipIndex);
+
+                // Transition to Walk (velocity-matched speed)
+                cp.SetStateWeights(walkWeight01: 1f, runWeight01: 0f, waveWeight01: 0f, workWeight01: 0f, walkPlaybackSpeed: 1.45f, runPlaybackSpeed: 1.0f);
+                for (int i = 0; i < 40; i++) cp.StepBlend(0.03f);
+                Assert.Greater(cp.ActiveWalkWeight, 0.90f);
+                Assert.AreEqual(1.45f, cp.ActiveWalkSpeed, 1e-3f);
+
+                // Transition to Run
+                cp.SetStateWeights(walkWeight01: 0f, runWeight01: 1f, waveWeight01: 0f, workWeight01: 0f, walkPlaybackSpeed: 1.0f, runPlaybackSpeed: 1.65f);
+                for (int i = 0; i < 40; i++) cp.StepBlend(0.03f);
+                Assert.Greater(cp.ActiveRunWeight, 0.90f);
+                Assert.AreEqual(1.65f, cp.ActiveRunSpeed, 1e-3f);
+
+                // Transition to Wave
+                cp.SetStateWeights(0f, 0f, 1f, 0f);
+                for (int i = 0; i < 40; i++) cp.StepBlend(0.03f);
+                Assert.Greater(cp.ActiveWaveWeight, 0.90f);
+
+                // Transition to Work
+                cp.SetStateWeights(0f, 0f, 0f, 1f);
+                for (int i = 0; i < 40; i++) cp.StepBlend(0.03f);
+                Assert.Greater(cp.ActiveWorkWeight, 0.90f);
+
+                // Zero-GC warm loop verification
+                cp.ApplyTurnLean(5.0f, 0.016f);
+                long b0 = GC.GetAllocatedBytesForCurrentThread();
+                for (int i = 0; i < 60; i++)
+                {
+                    cp.SetStateWeights(0.8f, 0.2f, 0f, 0f, 1.2f, 1.4f);
+                    cp.StepBlend(0.016f);
+                    cp.ApplyTurnLean(4.5f, 0.016f);
+                }
+                long b1 = GC.GetAllocatedBytesForCurrentThread();
+                Assert.LessOrEqual(b1 - b0, 0L, "AaaGlbClipPlayer hot loop must allocate 0 GC bytes.");
+
+                // Verify Little Egret dual-locomotion (Walk_Natural -> walk, Fly_Soar -> run/aerial!)
+                AaaGlbClipPlayer egretCp = egretGo.AddComponent<AaaGlbClipPlayer>();
+                egretCp.ConfigureClips(new[] { cIdle, cWalk, eFly }, autoPlay: false);
+                Assert.AreEqual(0, egretCp.IdleClipIndex);
+                Assert.AreEqual(1, egretCp.WalkClipIndex);
+                Assert.AreEqual(2, egretCp.RunClipIndex, "Fly_Soar must bind to Run/Aerial channel when Walk_Natural is present.");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(castGo);
+                UnityEngine.Object.DestroyImmediate(egretGo);
+                UnityEngine.Object.DestroyImmediate(cIdle);
+                UnityEngine.Object.DestroyImmediate(cWalk);
+                UnityEngine.Object.DestroyImmediate(cRun);
+                UnityEngine.Object.DestroyImmediate(cWave);
+                UnityEngine.Object.DestroyImmediate(cWork);
+                UnityEngine.Object.DestroyImmediate(eFly);
+            }
+        }
+
+        [Test]
+        public void PlayerAvatarController_BindsAaaClipPlayer_DrivesWalkRunWaveWorkJump_AndZeroGc()
+        {
+            GameObject ctrlGo = new GameObject("TestPlayerControllerHost");
+            GameObject avatarGo = new GameObject("TestAaaPlayerAvatar");
+            GameObject visualChild = new GameObject("PlayerVisualRoot");
+            visualChild.transform.SetParent(avatarGo.transform, worldPositionStays: false);
+
+            AnimationClip cIdle = new AnimationClip { name = "Idle_Alive" };
+            AnimationClip cWalk = new AnimationClip { name = "Walk_Natural" };
+            AnimationClip cRun  = new AnimationClip { name = "Run_Natural" };
+            AnimationClip cWave = new AnimationClip { name = "Greet_Wave_Talk" };
+            AnimationClip cWork = new AnimationClip { name = "Work_Craft" };
+
+            try
+            {
+                AaaGlbClipPlayer cp = avatarGo.AddComponent<AaaGlbClipPlayer>();
+                cp.ConfigureClips(new[] { cIdle, cWalk, cRun, cWave, cWork }, autoPlay: false);
+
+                PlayerAvatarController ctrl = ctrlGo.AddComponent<PlayerAvatarController>();
+                ctrl.BindControlledAgent("player_na_hang", avatarGo.transform);
+
+                Assert.IsTrue(ctrl.HasControlledAvatar);
+                Assert.IsTrue(ctrl.HasAaaClipPlayer);
+
+                // 1. Walk state
+                for (int i = 0; i < 40; i++) ctrl.StepPlayerAnimation(actualSpeedMps: 2.4f, sprinting: false, turnRateDegPerSec: 35f, dt: 0.03f);
+                Assert.Greater(cp.ActiveWalkWeight, 0.85f);
+                Assert.Greater(cp.ActiveWalkSpeed, 1.1f);
+
+                // 2. Sprint / Run state
+                for (int i = 0; i < 40; i++) ctrl.StepPlayerAnimation(actualSpeedMps: 7.6f, sprinting: true, turnRateDegPerSec: -40f, dt: 0.03f);
+                Assert.Greater(cp.ActiveRunWeight, 0.85f);
+                Assert.Greater(cp.ActiveRunSpeed, 1.4f);
+
+                // 3. Wave emote while idle
+                ctrl.TriggerWave(2.0f);
+                Assert.IsTrue(ctrl.IsWaving);
+                for (int i = 0; i < 40; i++) ctrl.StepPlayerAnimation(actualSpeedMps: 0f, sprinting: false, turnRateDegPerSec: 0f, dt: 0.03f);
+                Assert.Greater(cp.ActiveWaveWeight, 0.85f);
+
+                // 4. Work emote while idle
+                ctrl.TriggerWorkAction(2.0f);
+                Assert.IsTrue(ctrl.IsWorking);
+                for (int i = 0; i < 40; i++) ctrl.StepPlayerAnimation(actualSpeedMps: 0f, sprinting: false, turnRateDegPerSec: 0f, dt: 0.03f);
+                Assert.Greater(cp.ActiveWorkWeight, 0.85f);
+
+                // 5. Jump trigger
+                ctrl.TriggerJump();
+                Assert.IsTrue(ctrl.IsJumping);
+
+                // 6. Zero-GC verification
+                long b0 = GC.GetAllocatedBytesForCurrentThread();
+                for (int i = 0; i < 60; i++)
+                {
+                    ctrl.StepPlayerAnimation(actualSpeedMps: 4.2f, sprinting: false, turnRateDegPerSec: 15f, dt: 0.016f);
+                }
+                long b1 = GC.GetAllocatedBytesForCurrentThread();
+                Assert.LessOrEqual(b1 - b0, 0L, "PlayerAvatarController.StepPlayerAnimation must allocate 0 GC bytes.");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(ctrlGo);
+                UnityEngine.Object.DestroyImmediate(avatarGo);
+                UnityEngine.Object.DestroyImmediate(cIdle);
+                UnityEngine.Object.DestroyImmediate(cWalk);
+                UnityEngine.Object.DestroyImmediate(cRun);
+                UnityEngine.Object.DestroyImmediate(cWave);
+                UnityEngine.Object.DestroyImmediate(cWork);
+            }
+        }
+
+        [Test]
+        public void ImportedAaaCastAndFaunaPrefabs_BindAllExpectedAnimationChannels()
+        {
+            if (!System.IO.File.Exists("Assets/_FreeGuy/Art/Models/.aaa_lock"))
+            {
+                Assert.Pass("AAA GLB binary pack not present in this checkout; skipping real-prefab clip check.");
+                return;
+            }
+
+            string[] castPrefabs =
+            {
+                "Assets/_FreeGuy/GeneratedBundle/Cast_ba_hoa_red_dao_matriarch.prefab",
+                "Assets/_FreeGuy/GeneratedBundle/Cast_nahang_fisherman.prefab",
+                "Assets/_FreeGuy/GeneratedBundle/Cast_sim_archetype_blacksmith.prefab",
+                "Assets/_FreeGuy/GeneratedBundle/Cast_nahang_tay_weaver.prefab"
+            };
+            int verifiedCast = 0;
+            foreach (string path in castPrefabs)
+            {
+                GameObject prefab = AssetDatabase.LoadAssetAtPath<GameObject>(path);
+                if (prefab == null) continue;
+                AaaGlbClipPlayer cp = prefab.GetComponent<AaaGlbClipPlayer>();
+                Assert.IsNotNull(cp, $"Expected AaaGlbClipPlayer on {path}");
+                Assert.GreaterOrEqual(cp.IdleClipIndex, 0, $"{path} missing Idle clip");
+                Assert.GreaterOrEqual(cp.WalkClipIndex, 0, $"{path} missing Walk clip");
+                Assert.GreaterOrEqual(cp.RunClipIndex, 0, $"{path} missing Run clip");
+                Assert.GreaterOrEqual(cp.WaveClipIndex, 0, $"{path} missing Wave clip");
+                Assert.GreaterOrEqual(cp.WorkClipIndex, 0, $"{path} missing Work clip");
+                verifiedCast++;
+            }
+
+            if (verifiedCast == 0)
+            {
+                Assert.Pass("GeneratedBundle Cast prefabs not imported yet; run MenuImportNaHang first.");
+                return;
+            }
+
+            GameObject egretPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(
+                "Assets/_FreeGuy/GeneratedBundle/Fauna_fauna_mountain_egret.prefab");
+            if (egretPrefab != null)
+            {
+                AaaGlbClipPlayer ecp = egretPrefab.GetComponent<AaaGlbClipPlayer>();
+                Assert.IsNotNull(ecp);
+                Assert.GreaterOrEqual(ecp.IdleClipIndex, 0, "Egret missing Idle");
+                Assert.GreaterOrEqual(ecp.WalkClipIndex, 0, "Egret missing Walk_Natural");
+                Assert.GreaterOrEqual(ecp.RunClipIndex, 0, "Egret missing Fly_Soar on Run/Aerial channel");
             }
         }
     }

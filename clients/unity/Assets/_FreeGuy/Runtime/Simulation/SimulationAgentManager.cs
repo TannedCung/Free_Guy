@@ -860,19 +860,45 @@ namespace FreeGuy.Simulation
                     }
                 }
 
+                float prevYawDeg = ent.RootTransform.eulerAngles.y;
                 Quaternion targetRot = Quaternion.Euler(0f, desiredYawDeg, 0f);
                 ent.RootTransform.rotation = Quaternion.Slerp(
                     ent.RootTransform.rotation,
                     targetRot,
                     1.0f - Mathf.Exp(-8.5f * dt));
+                float newYawDeg = ent.RootTransform.eulerAngles.y;
+                float turnRateDegPerSec = dt > 1e-4f ? Mathf.DeltaAngle(prevYawDeg, newYawDeg) / dt : 0f;
 
                 if (!_isHeadlessMode && ent.AaaClipPlayer != null && ent.AaaClipPlayer.HasClips)
                 {
-                    float walk01 = Mathf.Clamp01(movedSpeed / 1.05f);
-                    float action01 = (walk01 < 0.15f && (string.Equals(animActivity, "converse", StringComparison.Ordinal) || !string.IsNullOrEmpty(ent.ChattingWith)))
-                        ? 0.85f
-                        : 0.0f;
-                    ent.AaaClipPlayer.SetBlendTargets(walk01, action01, Mathf.Clamp(movedSpeed / 1.15f, 0.78f, 1.40f));
+                    bool isMoving = movedSpeed > 0.12f;
+                    bool isRunning = isMoving && movedSpeed > 2.45f;
+                    float run01 = isRunning ? Mathf.Clamp01((movedSpeed - 2.2f) / 2.2f) : 0f;
+                    float walk01 = isMoving ? Mathf.Clamp01(movedSpeed / 1.15f) * (1f - run01) : 0f;
+
+                    float wave01 = 0f;
+                    float work01 = 0f;
+                    if (!isMoving)
+                    {
+                        int actId = VillagerAnimatorDriver.ClassifyActivityId(animActivity);
+                        if (actId == VillagerAnimatorDriver.ActivityConverse
+                            || !string.IsNullOrEmpty(ent.ChattingWith))
+                        {
+                            wave01 = 0.92f;
+                        }
+                        else if (actId != VillagerAnimatorDriver.ActivityLocomotion)
+                        {
+                            work01 = 0.95f;
+                        }
+                    }
+
+                    float walkSpeed = Mathf.Clamp(movedSpeed / 1.25f, 0.70f, 1.65f);
+                    float runSpeed = Mathf.Clamp(movedSpeed / 3.80f, 0.85f, 1.80f);
+                    ent.AaaClipPlayer.SetPaused(false);
+                    ent.AaaClipPlayer.SetStateWeights(walk01, run01, wave01, work01, walkSpeed, runSpeed);
+                    ent.AaaClipPlayer.StepBlend(dt);
+                    float leanDeg = isMoving ? Mathf.Clamp(-turnRateDegPerSec * 0.03f, -6.5f, 6.5f) : 0f;
+                    ent.AaaClipPlayer.ApplyTurnLean(leanDeg, dt);
                 }
                 else if (!_isHeadlessMode && ent.AnimatorDriver != null)
                 {

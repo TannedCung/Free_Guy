@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest'
 import * as THREE from 'three'
+import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { getNaHangWorldModel } from './core/worldModel'
 import {
   MAX_STEP_HEIGHT_DELTA_M,
@@ -523,6 +524,97 @@ describe('PlayerController — Na Hang 3D Drop & Control', () => {
       expect(ctrl.sampleTelemetry()?.activeEmote).toBe('drumming_ritual')
 
       ctrl.dispose()
+    })
+
+    it('upgrades the player avatar to a 65-joint AAA Cast GLB with live Idle/Walk/Run/Wave clip transitions and zero procedural bleed-through', async () => {
+      const makeMockPlayerGlb = (): GLTF => {
+        const scene = new THREE.Group()
+        const hips = new THREE.Bone()
+        hips.name = 'hips'
+        const head = new THREE.Bone()
+        head.name = 'head'
+        hips.add(head)
+        const geo = new THREE.BoxGeometry(0.4, 1.65, 0.25)
+        geo.translate(0, 0.825, 0)
+        const posCount = geo.attributes.position.count
+        const skinWeights = new Float32Array(posCount * 4)
+        for (let i = 0; i < posCount; i++) skinWeights[i * 4] = 1
+        geo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(new Uint16Array(posCount * 4), 4))
+        geo.setAttribute('skinWeight', new THREE.Float32BufferAttribute(skinWeights, 4))
+        const skinned = new THREE.SkinnedMesh(geo, new THREE.MeshStandardMaterial({ color: '#455a78' }))
+        skinned.add(hips)
+        skinned.bind(new THREE.Skeleton([hips, head]))
+        scene.add(skinned)
+
+        const mk = (name: string, dur: number) =>
+          new THREE.AnimationClip(name, dur, [
+            new THREE.VectorKeyframeTrack('hips.position', [0, dur], [0, 0.9, 0, 0, 0.95, 0]),
+          ])
+        return {
+          scene,
+          scenes: [scene],
+          animations: [
+            mk('Idle_Alive', 3.6),
+            mk('Walk_Natural', 1.2),
+            mk('Run_Natural', 0.7),
+            mk('Greet_Wave_Talk', 3.0),
+            mk('Work_Craft', 3.2),
+          ],
+          cameras: [],
+          asset: { version: '2.0' },
+          parser: {},
+          userData: {},
+        } as unknown as GLTF
+      }
+
+      const loadedUrls: string[] = []
+      const ctrl = createNaHangPlayerController({
+        world,
+        enableAaaCastGlbs: true,
+        vrmLoadGltf: async (url) => {
+          loadedUrls.push(url)
+          return makeMockPlayerGlb()
+        },
+      })
+
+      const dropSpot = ctrl.dropPlaces[0]
+      ctrl.dropPlayerAt(
+        { name: 'Player Hero', pronunciatio: '☕', styleIndex: 3 },
+        dropSpot.x,
+        dropSpot.z,
+        0,
+      )
+      const adapter = ctrl.getVrmAdapter?.()
+      expect(adapter).not.toBeNull()
+      expect(await adapter!.readyPromise).toBe('skinned_glb')
+      expect(loadedUrls[0]).toContain('nahang_barista.glb')
+      expect(adapter!.proceduralRig.bodyGroup.visible).toBe(false)
+
+      const cam = new THREE.PerspectiveCamera(45, 16 / 9, 1, 2000)
+      cam.position.set(dropSpot.x, dropSpot.y + 8, dropSpot.z + 14)
+      cam.lookAt(dropSpot.x, dropSpot.y + 1.5, dropSpot.z)
+      cam.updateMatrixWorld()
+
+      const idleKeys = new Set<string>()
+      for (let i = 0; i < 12; i++) ctrl.update(0.05, i * 0.05, cam, idleKeys, true, 0.2)
+      expect(adapter!.activeClipName).toBe('Idle_Alive')
+      expect(adapter!.proceduralRig.bodyGroup.visible).toBe(false)
+
+      const walkKeys = new Set<string>(['w'])
+      for (let i = 0; i < 10; i++) ctrl.update(0.05, 1.0 + i * 0.05, cam, walkKeys, true, 0.2)
+      expect(adapter!.activeClipName).toBe('Walk_Natural')
+
+      const runKeys = new Set<string>(['w', 'shift'])
+      for (let i = 0; i < 12; i++) ctrl.update(0.05, 2.0 + i * 0.05, cam, runKeys, true, 0.2)
+      expect(adapter!.activeClipName).toBe('Run_Natural')
+
+      for (let i = 0; i < 12; i++) ctrl.update(0.05, 3.0 + i * 0.05, cam, idleKeys, true, 0.2)
+      ctrl.triggerEmote('waving')
+      ctrl.update(0.05, 4.0, cam, idleKeys, true, 0.2)
+      expect(adapter!.activeClipName).toBe('Greet_Wave_Talk')
+
+      ctrl.dispose()
+      expect(adapter!.isDisposed()).toBe(true)
     })
   })
 

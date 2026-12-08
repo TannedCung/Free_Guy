@@ -23,6 +23,7 @@ namespace FreeGuy.World
         private const float MaxTainterGateOpenDeg = 18.5f;
 
         [SerializeField] private Transform[] waterwheelRotors = Array.Empty<Transform>();
+        [SerializeField] private AaaGlbClipPlayer[] waterwheelClipPlayers = Array.Empty<AaaGlbClipPlayer>();
         [SerializeField] private Transform[] tainterGatePivots = Array.Empty<Transform>();
         [SerializeField] private Transform[] floatingStructures = Array.Empty<Transform>();
         [SerializeField] private Transform[] mistPuffs = Array.Empty<Transform>();
@@ -249,6 +250,23 @@ namespace FreeGuy.World
                     {
                         // +X rotation sweeps submerged bottom (-Y) toward local -Z (downstream Sông Gâm current)
                         wheel.localRotation = _wheelBaseLocalRot[i] * Quaternion.Euler(angleDeg + i * 24.0f, 0f, 0f);
+                    }
+                }
+            }
+
+            if (waterwheelClipPlayers != null && waterwheelClipPlayers.Length > 0)
+            {
+                float flow = Mathf.Clamp(_smoothedRiverFlow, 0f, 2f);
+                float briskW = Mathf.Clamp01((flow - 0.95f) / 0.65f);
+                float steadyW = flow > 0.04f ? (1.0f - briskW) : 0f;
+                float spinSpeed = Mathf.Clamp(flow, 0.25f, 1.85f);
+                for (int i = 0; i < waterwheelClipPlayers.Length; i++)
+                {
+                    AaaGlbClipPlayer cp = waterwheelClipPlayers[i];
+                    if (cp != null && cp.HasClips)
+                    {
+                        cp.SetStateWeights(steadyW, briskW, 0f, 0f, spinSpeed, spinSpeed);
+                        cp.StepBlend(dt);
                     }
                 }
             }

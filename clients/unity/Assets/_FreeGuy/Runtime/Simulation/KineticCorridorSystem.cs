@@ -37,6 +37,7 @@ namespace FreeGuy.Simulation
             public Transform RearWheel;
             public Transform WakeTransform;
             public Transform BowSprayTransform;
+            public AaaGlbClipPlayer ClipPlayer;
         }
 
         private Vector3[][] _corridorKnots = Array.Empty<Vector3[]>();
@@ -548,6 +549,7 @@ namespace FreeGuy.Simulation
                     Transform wheelR = null;
                     Transform wakeTf = null;
                     Transform bowSprayTf = null;
+                    AaaGlbClipPlayer clipPlayer = null;
                     float initialU = (k * 0.25f + c * 0.09f) % 1.0f;
                     float speedFactor = useSampan && !isDedicatedSampanCorridor ? 0.78f : 1.0f;
                     float speedMps = baseSpeedMps * speedFactor * (0.90f + k * 0.07f);
@@ -683,6 +685,11 @@ namespace FreeGuy.Simulation
                         }
 
                         instRoot.SetPositionAndRotation(initPos, Quaternion.Euler(0f, initYawRad * Mathf.Rad2Deg, 0f));
+                        clipPlayer = go.GetComponent<AaaGlbClipPlayer>();
+                        if (clipPlayer != null && clipPlayer.HasClips)
+                        {
+                            clipPlayer.SetPhaseOffset((c * 2.1f + k * 1.63f) % 4.0f);
+                        }
                     }
 
                     _vehicles[writeIdx++] = new CorridorVehicleAgent
@@ -704,7 +711,8 @@ namespace FreeGuy.Simulation
                         FrontWheel = wheelF,
                         RearWheel = wheelR,
                         WakeTransform = wakeTf,
-                        BowSprayTransform = bowSprayTf
+                        BowSprayTransform = bowSprayTf,
+                        ClipPlayer = clipPlayer
                     };
                 }
             }
@@ -887,19 +895,36 @@ namespace FreeGuy.Simulation
                                 v.BowSprayTransform.localScale = Vector3.zero;
                             }
                         }
+
+                        if (v.ClipPlayer != null && v.ClipPlayer.HasClips)
+                        {
+                            float helmTurnW = Mathf.Clamp01(Mathf.Abs(curvature) * 18.0f) * 0.55f;
+                            v.ClipPlayer.SetStateWeights(1.0f - helmTurnW * 0.4f, 0f, 0f, helmTurnW, speedNorm, 1.0f);
+                            v.ClipPlayer.StepBlend(clampedDt);
+                        }
                     }
                     else
                     {
-                        // Centered toroidal tire radius = 0.273m -> angular speed = v / r (in degrees)
-                        v.WheelAngleDeg = Mathf.Repeat(v.WheelAngleDeg + (v.SpeedMps * clampedDt / 0.273f) * Mathf.Rad2Deg, 360.0f);
-                        Quaternion wheelRot = Quaternion.Euler(v.WheelAngleDeg, 0f, 0f);
-                        if (v.FrontWheel != null)
+                        if (v.ClipPlayer != null && v.ClipPlayer.HasClips)
                         {
-                            v.FrontWheel.localRotation = wheelRot;
+                            float scooterSpeedScale = Mathf.Clamp(v.SpeedMps / 5.5f, 0.55f, 1.85f);
+                            float steerW = Mathf.Clamp01(Mathf.Abs(curvature) * 14.0f) * 0.55f;
+                            v.ClipPlayer.SetStateWeights(1.0f - steerW * 0.35f, 0f, 0f, steerW, scooterSpeedScale, 1.0f);
+                            v.ClipPlayer.StepBlend(clampedDt);
                         }
-                        if (v.RearWheel != null)
+                        else
                         {
-                            v.RearWheel.localRotation = wheelRot;
+                            // Centered toroidal tire radius = 0.273m -> angular speed = v / r (in degrees)
+                            v.WheelAngleDeg = Mathf.Repeat(v.WheelAngleDeg + (v.SpeedMps * clampedDt / 0.273f) * Mathf.Rad2Deg, 360.0f);
+                            Quaternion wheelRot = Quaternion.Euler(v.WheelAngleDeg, 0f, 0f);
+                            if (v.FrontWheel != null)
+                            {
+                                v.FrontWheel.localRotation = wheelRot;
+                            }
+                            if (v.RearWheel != null)
+                            {
+                                v.RearWheel.localRotation = wheelRot;
+                            }
                         }
                     }
                 }
